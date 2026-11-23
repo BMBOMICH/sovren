@@ -4469,3 +4469,40 @@ not care which names the language happens to add next.  Its self-test -- putting
 Both cores are clean today: x86-64 has 350 tasks with 342 reachable from `main`,
 ARM64 has 358 with 334 reachable, and every unreachable task in both still only
 names symbols the file defines.
+
+## P2.4 step 1: live intervals, before anything is emitted (2026-11-14)
+
+Both cores now compute per-task live intervals in the slice, before the prologue
+is emitted (`IR_VDEF_AT` / `IR_VLU_AT`, the free window above the IR arenas, one
+8-byte row per value id).  Step 1 has **no behaviour change by construction** --
+nothing reads the tables yet -- and that is checked, not assumed: the lowered
+tasks emit exactly the same bytes as before, 260,030 B against the parser's
+81,600 B.
+
+Two decisions worth recording:
+
+* Both operand slots of every row count as reads, whatever the opcode, and a
+  task containing any jump marks every value defined at or after the first jump
+  live to the last row.  A lifetime that is overstated is safe; one that is
+  understated silently drops a value.  The cost is visible in the numbers below
+  and disappears in step 5, when loops get real back-edge reasoning.
+* The tables are indexed by the stored value id (ids are stored +1) and cleared
+  with a single bounded sweep, so a stale row from the previous task cannot leak
+  into the next one.
+
+What the intervals say about the 111 lowered tasks:
+
+| measure | value |
+|---|---|
+| values defined | 10,038 |
+| values read by exactly one row | 725 (7%) |
+| mean interval length | 1.4 rows |
+| peak live values per task | 42 of 111 tasks peak at 8 or fewer; 9 peak at 4 or fewer |
+
+The 7% single-use figure is the same fact that killed the one-row forwarding
+experiment (1.3%): these bodies reuse their intermediates, so the win has to come
+from keeping values across many rows, which is what steps 2-4 are for.  The peak
+figures are the register-pressure budget: with jumps inflating the peaks by
+construction, 42 tasks fit in eight registers and 9 fit in four, so the
+caller-saved pool alone covers more than a third of the corpus before any
+callee-saved register or spill slot is needed.

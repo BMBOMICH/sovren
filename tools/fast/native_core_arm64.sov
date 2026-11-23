@@ -45,6 +45,11 @@ LIR_FIX_AT: 324320000
 IR_ARG_AT: 324400000
 IR_ARG_PV: 324700000
 IR_ARG_SV: 324975000
+# P2.4 live intervals, one 8-byte row per value id (ids are stored +1, so a
+# value id never exceeds ir_vn and the tables are ir_vn + 1 entries).
+IR_VDEF_AT: 330000000
+IR_VLU_AT: 330600000
+IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
 B_IRV: 16881408
@@ -5838,6 +5843,142 @@ lir_a_lab_clear n:
 # displacement into whatever the slice left there.  Every record at or past the
 # task's first byte belongs to the body being replaced, so the slice drops
 # exactly those and appends the ones it recorded itself.
+# P2.4 step 1 -- live intervals, per task, before anything is emitted.
+#
+# Every row defines at most one value and names at most two, so a value's life is
+# a single interval [def_row, last_use_row].  That is all a linear scan needs, and
+# computing it up front is what lets the prologue know which callee-saved
+# registers the task will clobber before it emits a single byte.
+lir_a_defs op:
+  if op >= 3
+    if op <= 24
+      return 1
+  if op is IROP_PARAM
+    return 1
+  if op is IROP_CONST_I
+    return 1
+  if op is IROP_LD_LOC
+    return 1
+  if op is IROP_MOV
+    return 1
+  if op is IROP_NEG
+    return 1
+  if op is IROP_NOT
+    return 1
+  if op is IROP_MEM_LD
+    return 1
+  if op is IROP_CALL
+    return 1
+  if op is IROP_LD_GLOB
+    return 1
+  if op is IROP_LEA_GLOB
+    return 1
+  if op is IROP_PHI
+    return 1
+  return 0
+lir_a_ivals f n:
+  lai_i: 0
+  as long as lai_i <= ir_vn
+    poke_i64(arena + IR_VDEF_AT,lai_i * 8,0 - 1)
+    poke_i64(arena + IR_VLU_AT,lai_i * 8,0 - 1)
+    lai_i: lai_i + 1
+  # A back edge means the rows are not straight-line, and the textual last use
+  # of a value inside a loop is not its real one: the body re-enters.  Until
+  # step 5 lowers loops, a task with any jump marks everything from the first
+  # jump onwards live to the end of the task, which is conservative and cannot
+  # understate a lifetime.
+  lai_br: 0 - 1
+  lai_j: f
+  as long as lai_j < n
+    lai_p: ir_base + lai_j * 16
+    lai_op: band(peek_i64(lai_p,0),255)
+    lai_d: band(bshr(peek_i64(lai_p,0),48),65535) + band(peek_i64(lai_p,8),255) * 65536
+    lai_u0: band(bshr(peek_i64(lai_p,8),8),16777215)
+    lai_u1: band(bshr(peek_i64(lai_p,8),32),16777215)
+    if lai_op is IROP_JMP
+      if lai_br < 0
+        lai_br: lai_j
+    if lai_op is IROP_BR
+      if lai_br < 0
+        lai_br: lai_j
+    if lai_d > 0
+      if lai_d <= ir_vn
+        lai_def: lir_a_defs(lai_op)
+        if lai_def is 1
+          poke_i64(arena + IR_VDEF_AT,lai_d * 8,lai_j)
+    # both operand slots are counted as reads whatever the opcode, because a
+    # lifetime that is overstated is safe and one that is understated is not
+    if lai_u0 > 0
+      if lai_u0 <= ir_vn
+        poke_i64(arena + IR_VLU_AT,lai_u0 * 8,lai_j)
+    if lai_u1 > 0
+      if lai_u1 <= ir_vn
+        poke_i64(arena + IR_VLU_AT,lai_u1 * 8,lai_j)
+    lai_j: lai_j + 1
+  if lai_br >= 0
+    lai_j: f
+    as long as lai_j < n
+      lai_d: band(bshr(peek_i64(ir_base + lai_j * 16,0),48),65535) + band(peek_i64(ir_base + lai_j * 16,8),255) * 65536
+      if lai_d > 0
+        if lai_d <= ir_vn
+          if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= 0
+            if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= lai_br
+              poke_i64(arena + IR_VLU_AT,lai_d * 8,n - 1)
+      lai_j: lai_j + 1
+  return 0
+# how many values the task defines, how long the longest interval is, and how
+# many values are read by exactly one row -- the numbers the allocator's register
+# pressure will be made of
+lir_a_ivstats f n:
+  lai_c: 0
+  lai_live: 0
+  lai_max: 0
+  lai_single: 0
+  lai_j: f
+  as long as lai_j < n
+    lai_d: band(bshr(peek_i64(ir_base + lai_j * 16,0),48),65535) + band(peek_i64(ir_base + lai_j * 16,8),255) * 65536
+    if lai_d > 0
+      if lai_d <= ir_vn
+        lai_vs: peek_i64(arena + IR_VDEF_AT,lai_d * 8)
+        lai_ve: peek_i64(arena + IR_VLU_AT,lai_d * 8)
+        if lai_vs >= 0
+          if lai_ve > lai_vs
+            lai_c: lai_c + 1
+            if lai_ve - lai_vs > lai_max
+              lai_max: lai_ve - lai_vs
+            if lai_ve - lai_vs is 1
+              lai_single: lai_single + 1
+    lai_j: lai_j + 1
+  # how many values are live at the same time at the worst point, by sweeping:
+  # for each row count the intervals that straddle it
+  lai_j: f
+  as long as lai_j < n
+    lai_k: f
+    lai_at: 0
+    as long as lai_k < n
+      lai_d2: band(bshr(peek_i64(ir_base + lai_k * 16,0),48),65535) + band(peek_i64(ir_base + lai_k * 16,8),255) * 65536
+      if lai_d2 > 0
+        if lai_d2 <= ir_vn
+          lai_vs2: peek_i64(arena + IR_VDEF_AT,lai_d2 * 8)
+          lai_ve2: peek_i64(arena + IR_VLU_AT,lai_d2 * 8)
+          if lai_vs2 >= 0
+            if lai_vs2 <= lai_j
+              if lai_ve2 >= lai_j
+                if lai_ve2 > lai_vs2
+                  lai_at: lai_at + 1
+      lai_k: lai_k + 1
+    if lai_at > lai_live
+      lai_live: lai_at
+    lai_j: lai_j + 1
+  if IVAL_DUMP is 1
+    print 960
+    print task_id
+    print lai_c
+    print lai_max
+    print lai_single
+    print lai_live
+  return 0
+
 lir_a_rf_keep lim lo hi:
   lar_k: 0
   lar_j: 0
@@ -6072,6 +6213,8 @@ lower_ir_arm64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_a_lab_clear(cfg_n + 1)
+  dummy: lir_a_ivals(ir_fn_start,ir_body_n)
+  dummy: lir_a_ivstats(ir_fn_start,ir_body_n)
   lae_i: ir_fn_start
   as long as lae_i < ir_body_n
     lae_p: ir_base + lae_i * 16

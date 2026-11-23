@@ -47,6 +47,12 @@ IR_ARG_PV: 324700000
 # past the node table: 324,700,000 + 65,536 nodes x 4 B ends at 324,962,144, so
 # the saved-tail stack (256 x 8 B) starts above that instead of inside it.
 IR_ARG_SV: 324975000
+# P2.4 live intervals, one 8-byte row per value id (ids are stored +1, so a
+# value id never exceeds ir_vn and the tables are ir_vn + 1 entries).  This is
+# the free window above the IR arenas and below ARENA_LEN; nothing else is here.
+IR_VDEF_AT: 330000000
+IR_VLU_AT: 330600000
+IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
 B_IRV: 16881408
@@ -7381,6 +7387,142 @@ lir_lab_clear n:
 # displacement into whatever the slice left there.  Every record at or past the
 # task's first byte belongs to the body being replaced, so the slice drops
 # exactly those and appends the ones it recorded itself.
+# P2.4 step 1 -- live intervals, per task, before anything is emitted.
+#
+# Every row defines at most one value and names at most two, so a value's life is
+# a single interval [def_row, last_use_row].  That is all a linear scan needs, and
+# computing it up front is what lets the prologue know which callee-saved
+# registers the task will clobber before it emits a single byte.
+lir_x_defs op:
+  if op >= 3
+    if op <= 24
+      return 1
+  if op is IROP_PARAM
+    return 1
+  if op is IROP_CONST_I
+    return 1
+  if op is IROP_LD_LOC
+    return 1
+  if op is IROP_MOV
+    return 1
+  if op is IROP_NEG
+    return 1
+  if op is IROP_NOT
+    return 1
+  if op is IROP_MEM_LD
+    return 1
+  if op is IROP_CALL
+    return 1
+  if op is IROP_LD_GLOB
+    return 1
+  if op is IROP_LEA_GLOB
+    return 1
+  if op is IROP_PHI
+    return 1
+  return 0
+lir_x_ivals f n:
+  lxi_i: 0
+  as long as lxi_i <= ir_vn
+    poke_i64(arena + IR_VDEF_AT,lxi_i * 8,0 - 1)
+    poke_i64(arena + IR_VLU_AT,lxi_i * 8,0 - 1)
+    lxi_i: lxi_i + 1
+  # A back edge means the rows are not straight-line, and the textual last use
+  # of a value inside a loop is not its real one: the body re-enters.  Until
+  # step 5 lowers loops, a task with any jump marks everything from the first
+  # jump onwards live to the end of the task, which is conservative and cannot
+  # understate a lifetime.
+  lxi_br: 0 - 1
+  lxi_j: f
+  as long as lxi_j < n
+    lxi_p: ir_base + lxi_j * 16
+    lxi_op: band(peek_i64(lxi_p,0),255)
+    lxi_d: band(bshr(peek_i64(lxi_p,0),48),65535) + band(peek_i64(lxi_p,8),255) * 65536
+    lxi_u0: band(bshr(peek_i64(lxi_p,8),8),16777215)
+    lxi_u1: band(bshr(peek_i64(lxi_p,8),32),16777215)
+    if lxi_op is IROP_JMP
+      if lxi_br < 0
+        lxi_br: lxi_j
+    if lxi_op is IROP_BR
+      if lxi_br < 0
+        lxi_br: lxi_j
+    if lxi_d > 0
+      if lxi_d <= ir_vn
+        lxi_def: lir_x_defs(lxi_op)
+        if lxi_def is 1
+          poke_i64(arena + IR_VDEF_AT,lxi_d * 8,lxi_j)
+    # both operand slots are counted as reads whatever the opcode, because a
+    # lifetime that is overstated is safe and one that is understated is not
+    if lxi_u0 > 0
+      if lxi_u0 <= ir_vn
+        poke_i64(arena + IR_VLU_AT,lxi_u0 * 8,lxi_j)
+    if lxi_u1 > 0
+      if lxi_u1 <= ir_vn
+        poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
+    lxi_j: lxi_j + 1
+  if lxi_br >= 0
+    lxi_j: f
+    as long as lxi_j < n
+      lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
+      if lxi_d > 0
+        if lxi_d <= ir_vn
+          if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= 0
+            if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= lxi_br
+              poke_i64(arena + IR_VLU_AT,lxi_d * 8,n - 1)
+      lxi_j: lxi_j + 1
+  return 0
+# how many values the task defines, how long the longest interval is, and how
+# many values are read by exactly one row -- the numbers the allocator's register
+# pressure will be made of
+lir_x_ivstats f n:
+  lxi_c: 0
+  lxi_live: 0
+  lxi_max: 0
+  lxi_single: 0
+  lxi_j: f
+  as long as lxi_j < n
+    lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
+    if lxi_d > 0
+      if lxi_d <= ir_vn
+        lxi_vs: peek_i64(arena + IR_VDEF_AT,lxi_d * 8)
+        lxi_ve: peek_i64(arena + IR_VLU_AT,lxi_d * 8)
+        if lxi_vs >= 0
+          if lxi_ve > lxi_vs
+            lxi_c: lxi_c + 1
+            if lxi_ve - lxi_vs > lxi_max
+              lxi_max: lxi_ve - lxi_vs
+            if lxi_ve - lxi_vs is 1
+              lxi_single: lxi_single + 1
+    lxi_j: lxi_j + 1
+  # how many values are live at the same time at the worst point, by sweeping:
+  # for each row count the intervals that straddle it
+  lxi_j: f
+  as long as lxi_j < n
+    lxi_k: f
+    lxi_at: 0
+    as long as lxi_k < n
+      lxi_d2: band(bshr(peek_i64(ir_base + lxi_k * 16,0),48),65535) + band(peek_i64(ir_base + lxi_k * 16,8),255) * 65536
+      if lxi_d2 > 0
+        if lxi_d2 <= ir_vn
+          lxi_vs2: peek_i64(arena + IR_VDEF_AT,lxi_d2 * 8)
+          lxi_ve2: peek_i64(arena + IR_VLU_AT,lxi_d2 * 8)
+          if lxi_vs2 >= 0
+            if lxi_vs2 <= lxi_j
+              if lxi_ve2 >= lxi_j
+                if lxi_ve2 > lxi_vs2
+                  lxi_at: lxi_at + 1
+      lxi_k: lxi_k + 1
+    if lxi_at > lxi_live
+      lxi_live: lxi_at
+    lxi_j: lxi_j + 1
+  if IVAL_DUMP is 1
+    print 960
+    print task_id
+    print lxi_c
+    print lxi_max
+    print lxi_single
+    print lxi_live
+  return 0
+
 lir_x_rf_keep lim lo hi:
   lxrk_k: 0
   lxrk_j: 0
@@ -7718,6 +7860,8 @@ lower_ir_x64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
+  dummy: lir_x_ivals(ir_fn_start,ir_body_n)
+  dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
   lxe_i: ir_fn_start
   as long as lxe_i < ir_body_n
     lxe_p: ir_base + lxe_i * 16
