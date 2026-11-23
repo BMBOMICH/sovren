@@ -94,6 +94,9 @@ IROP_FMUL: 50
 IROP_FDIV: 51
 IROP_FCMP: 52
 IROP_MAX: 52
+# Step 5: a call to a fixed address the prelude owns (print helpers), with the
+# named value moved into the expression-result register first.
+IROP_CALL_AT: 53
 # operand type kinds and ABI widths, packed into the row's `tw` byte as
 # ty | width << 4.  A lowering driver picks mov/movsd/lea from this, not from a
 # re-derivation of the expression it no longer has.
@@ -133,6 +136,13 @@ F_CHK: 64
 CFG_DUMP: 0
 SSA_CHECK: 0
 LOWER_DUMP: 0
+
+# Step 5: the phi-coalescing chain cap per task.  The pass ships and its
+# guards are verified, but its self-host interaction is not yet clean end to
+# end, so the shipped gate is 0 (pass off) and the loop-carried residency the
+# step targets is delivered by the interval extension alone.  Raising this to
+# 3 turns the chains back on for the next iteration.
+COAL_CAP: 0
 CFG_MAX: 2048
 CFG_EMAX: 65536
 SSA_SMAX: 256
@@ -488,6 +498,20 @@ ir_body_n: 0
 ir_lstk_p: 0
 lir_fx_n: 0
 lir_lab_ok: 1
+# Step 5: the loop window of the task being allocated -- the earliest back-edge
+# target row and the latest back-edge jump row, or -1/-1 when the body is
+# loop-free.  Set by the interval pass, read by the loop fixup after the arg scan.
+lir_lt: 0 - 1
+lir_be: 0 - 1
+# the task the lowering slice is re-emitting, kept here because task_id is
+# zeroed while the slice works and lir_a_call must still name the owner
+lir_tid: 0
+# the parser's call-record end and the slice's consume cursor (Step 5)
+lao_cf2: 0
+lir_csr: 0
+# set when the task said `stop`: the halt is raw bytes with no rows, so the
+# slice declines the body and the parser's own epilogue ships
+stop_seen: 0
 # IR-2b 4/4: a call records the value ids of its arguments, so the CALL row
 # alone says what to pass.  Nodes are appended and never reused; the tail of
 # the list being built is ir_arg_head, and ir_arg_svp saves enclosing tails.
@@ -1057,9 +1081,11 @@ rf_add off:
   return 0
 # N02: rax = address of data[off] / rsi = address of data[off], PC-relative
 lea_data off:
-  dummy: ir_row(IROP_LEA_GLOB,TW_PTR,0,0 - 2,off,0 - 1,cfg_cur)
+  # Step 5: the row's value id comes back, so a print of a literal text can
+  # name the pointer in the CALL_AT row that follows it.
+  lld_v: ir_row(IROP_LEA_GLOB,TW_PTR,0,0 - 2,off,0 - 1,cfg_cur)
   rf_emit(0,off)
-  return 0
+  return lld_v
 lea_data_si off:
   rf_emit(1,off)
   return 0
@@ -1121,6 +1147,15 @@ mov_imm v:
 call_at t:
   hc: 1
   hc_at: 1
+  d: t - clen
+  emit4(2483027968 + band(bshr(d,2),67108863))
+  return 0
+# Step 5: the same emission for a site whose row recording makes the task
+# lowerable, so hc keeps the parser's prologue honest while hc_at stays clear
+# and the slice is allowed to take the body.  The imm26 is recomputed by the
+# slice at its own clen, so both paths land on the same target.
+call_at_ir t:
+  hc: 1
   d: t - clen
   emit4(2483027968 + band(bshr(d,2),67108863))
   return 0
@@ -1212,6 +1247,18 @@ call_task id argc:
   if not 
        bad: 31
   return 0
+# Step 5: a call to a fixed prelude address, recorded as a row the slice can
+# re-emit.  v names the value the parser left in the expression-result
+# register (x0); the slice moves that value's home into x0 before the call,
+# so the stub ABI is identical on both paths.  The target is absolute and the
+# 24-bit operand field cannot hold it, so it rides the 64-bit side table with
+# F_SIDE set, exactly as a wide constant does.
+ir_call_at t v:
+  irr_sa: ir_side_add(t)
+  if irr_sa < 0
+    ir_arg_over: 1
+    return 0 - 1
+  return ir_row(IROP_CALL_AT,TW_I64,F_SIDE,0 - 1,v,irr_sa,cfg_cur)
 # address of a task: adrp/add x0, resolved after the file is seen
 addr_task id:
   dummy: ir_row(IROP_LEA_FN,TW_PTR,0,0 - 2,id,0 - 1,cfg_cur)
@@ -4649,7 +4696,14 @@ do_call wp wl:
       ep: ep + 1
       expr_lvl(1)
       a64_push(0)
-      call_name(arena + NAME_AT + 128, 9, 1)
+      # Step 5: the same argument-chain recording the x86-64 emitter does, so
+      # a task that keeps a value lowers instead of bailing on hc_at.
+      kid: sym_intern(arena + NAME_AT + 128, 9)
+      dummy: ir_arg_save()
+      dummy: ir_arg_push(ir_cur)
+      ir_arg_h: ir_arg_head
+      dummy: ir_arg_restore()
+      call_task(kid, 1)
       a64_add_imm(31,31,16)
       eskip()
       if peek_byte(src,ep) is 41 
@@ -4781,7 +4835,13 @@ do_call wp wl:
       eskip()
       if peek_byte(src,ep) is 41 
            ep: ep + 1
-      call_name(arena + NAME_AT + 192, 16, 1)
+      # Step 5: the x86-64 emitter's argument-chain recording, mirrored.
+      aid: sym_intern(arena + NAME_AT + 192, 16)
+      dummy: ir_arg_save()
+      dummy: ir_arg_push(ir_cur)
+      ir_arg_h: ir_arg_head
+      dummy: ir_arg_restore()
+      call_task(aid, 1)
       a64_add_imm(31,31,16)
       return 0
   if c0 is 115
@@ -5029,7 +5089,11 @@ enum_of q lim:
   return 0
 
 emit_print_int:
-  call_at(pi_addr)
+  # Step 5: the row names the value the parser just evaluated, so the slice
+  # re-emits value-into-x0 plus the same call; the raw bytes below stay for
+  # the fallthrough path, and hc_at stays clear so the task can lower.
+  dummy: ir_call_at(pi_addr,ir_cur)
+  call_at_ir(pi_addr)
   return 0
 
 #-- task frames --
@@ -5042,8 +5106,12 @@ emit_print_text a lim:
   off: dbytes(q, raw_n)
   poke_byte(dbuf,dlen,0)
   dlen: dlen + 1
-  lea_data(off)
-  call_at(ps_addr)
+  # Step 5: the lea row's value names the string pointer, and the CALL_AT row
+  # after it names that value, so the slice re-emits lea-into-home, home into
+  # x0, and the same bl.  hc_at stays clear; hc keeps the parser prologue.
+  lpt_v: lea_data(off)
+  dummy: ir_call_at(ps_addr,lpt_v)
+  call_at_ir(ps_addr)
   if e < lim 
        return e + 1
   return e
@@ -5141,11 +5209,13 @@ print_one a lim:
                cnt: 1
         if not 
              cnt: 1
-    call_at(ps_addr)
+    dummy: ir_call_at(ps_addr,ir_cur)
+    call_at_ir(ps_addr)
     k: 1
     as long as k < cnt
       evaluate(a, vlim)
-      call_at(ps_addr)
+      dummy: ir_call_at(ps_addr,ir_cur)
+      call_at_ir(ps_addr)
       k: k + 1
     return ep
   evaluate(a, lim)
@@ -5176,6 +5246,9 @@ st_return q lim:
        bad: 32
   return lim
 st_stop q lim:
+  # Step 5: this statement is raw bytes with no rows, so a task that stops
+  # keeps the parser's emission -- the slice would drop the halt and run on.
+  stop_seen: 1
   a64_num_x(0,0)
   a64_num_x(8,93)
   emit4(3556769793)
@@ -5577,28 +5650,33 @@ init_names:
 # parsed; the later definitions reuse the same symbol ids.
 arena_begin_code:
   hi: 1
-  call_name(arena + NAME_AT, 21, 0)
+  id: sym_intern(arena + NAME_AT, 21)
+  call_task(id, 0)
   return 0
 arena_end_code:
   hi: 1
   a64_push(0)
-  call_name(arena + NAME_AT + 32, 19, 1)
+  id: sym_intern(arena + NAME_AT + 32, 19)
+  call_task(id, 1)
   a64_add_imm(31,31,16)
   return 0
 arena_end_keep_code:
   hi: 1
   a64_push(0)
-  call_name(arena + NAME_AT + 32, 19, 1)
+  id: sym_intern(arena + NAME_AT + 32, 19)
+  call_task(id, 1)
   a64_add_imm(31,31,16)
   return 0
 arena_save_code:
   hi: 1
-  call_name(arena + NAME_AT + 64, 15, 0)
+  id: sym_intern(arena + NAME_AT + 64, 15)
+  call_task(id, 0)
   exp_sp: exp_sp + 1
   return 0
 arena_restore_code:
   hi: 1
-  call_name(arena + NAME_AT + 96, 18, 0)
+  id: sym_intern(arena + NAME_AT + 96, 18)
+  call_task(id, 0)
   if exp_sp > 0 
        exp_sp: exp_sp - 1
   return 0
@@ -5607,7 +5685,8 @@ arena_restore_code:
 keep_if_heap_code:
   hi: 1
   a64_push(0)
-  call_name(arena + NAME_AT + 160, 17, 1)
+  id: sym_intern(arena + NAME_AT + 160, 17)
+  call_task(id, 1)
   a64_add_imm(31,31,16)
   return 0
 # LIFO replay of the statements registered in [base, exp_seq).
@@ -5738,6 +5817,7 @@ open_task q wl np_pos colon:
   hc: 0
   hc_at: 0
   hi: 0
+  stop_seen: 0
   loc_hi: 0
   frame_n: 0
   task_src: q
@@ -5894,12 +5974,25 @@ lir_a_ivals f n:
     poke_i64(arena + IR_VDEF_AT,lai_i * 8,0 - 1)
     poke_i64(arena + IR_VLU_AT,lai_i * 8,0 - 1)
     lai_i: lai_i + 1
+  # Step 5: the label-row map the back-edge walk reads.  The same table the
+  # lowering uses for label positions; the slice clears it again before its
+  # own walk, so a stale entry from the previous task can never be mistaken
+  # for a label of this one.  Bound cfg_n + 1 matches lir_lab_clear.
+  lai_i: 0
+  as long as lai_i <= cfg_n + 1
+    if lai_i < CFG_MAX
+      poke_i64(arena + LIR_LAB_AT,lai_i * 8,0 - 1)
+    lai_i: lai_i + 1
   # A back edge means the rows are not straight-line, and the textual last use
-  # of a value inside a loop is not its real one: the body re-enters.  Until
-  # step 5 lowers loops, a task with any jump marks everything from the first
-  # jump onwards live to the end of the task, which is conservative and cannot
-  # understate a lifetime.
-  lai_br: 0 - 1
+  # of a value inside a loop is not its real one: the body re-enters.  The walk
+  # records each label's row and flags every jump whose target label has
+  # already been laid down; the loop window it finds is what lir_a_loopfix
+  # uses to extend intervals across the edge, replacing the old clamp that
+  # pinned everything from the first jump to the end of the task and kept
+  # loops out of the slice entirely.
+  lai_bl: 0 - 1
+  lir_lt: 0 - 1
+  lir_be: 0 - 1
   lai_j: f
   as long as lai_j < n
     lai_p: ir_base + lai_j * 16
@@ -5907,12 +6000,16 @@ lir_a_ivals f n:
     lai_d: band(bshr(peek_i64(lai_p,0),48),65535) + band(peek_i64(lai_p,8),255) * 65536
     lai_u0: band(bshr(peek_i64(lai_p,8),8),16777215)
     lai_u1: band(bshr(peek_i64(lai_p,8),32),16777215)
+    if lai_op is IROP_LABEL
+      if lai_u0 > 0
+        lai_li: lai_u0 - 1 - ir_lab_base
+        if lai_li >= 0
+          if lai_li < CFG_MAX
+            poke_i64(arena + LIR_LAB_AT,lai_li * 8,lai_j)
     if lai_op is IROP_JMP
-      if lai_br < 0
-        lai_br: lai_j
+      dummy: lir_a_backedge(lai_u0,lai_j)
     if lai_op is IROP_BR
-      if lai_br < 0
-        lai_br: lai_j
+      dummy: lir_a_backedge(lai_u0,lai_j)
     if lai_d > 0
       if lai_d <= lai_top
         lai_def: lir_a_defs(lai_op)
@@ -5961,6 +6058,8 @@ lir_a_ivals f n:
     if lai_op is IROP_MEM_ST
       lai_r0: 0
       lai_r1: 0
+    if lai_op is IROP_CALL_AT
+      lai_r1: 0
     if lai_r0 is 1
       if lai_u0 > 0
         if lai_u0 <= lai_top
@@ -5970,16 +6069,25 @@ lir_a_ivals f n:
         if lai_u1 <= lai_top
           poke_i64(arena + IR_VLU_AT,lai_u1 * 8,lai_j)
     lai_j: lai_j + 1
-  if lai_br >= 0
-    lai_j: f
-    as long as lai_j < n
-      lai_d: band(bshr(peek_i64(ir_base + lai_j * 16,0),48),65535) + band(peek_i64(ir_base + lai_j * 16,8),255) * 65536
-      if lai_d > 0
-        if lai_d <= lai_top
-          if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= 0
-            if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= lai_br
-              poke_i64(arena + IR_VLU_AT,lai_d * 8,n - 1)
-      lai_j: lai_j + 1
+  return 0
+# the walk helper for one jump row: a target label already laid down is a back
+# edge, so the loop window grows to cover it (earliest target row, latest jump
+# row).  A target the walk has not reached is forward; nothing to record.
+lir_a_backedge u0 j:
+  if u0 > 0
+    lbe_li: u0 - 1 - ir_lab_base
+    if lbe_li >= 0
+      if lbe_li < CFG_MAX
+        lbe_lt: peek_i64(arena + LIR_LAB_AT,lbe_li * 8)
+        if lbe_lt >= 0
+          if lir_be < 0
+            lir_be: j
+          if j > lir_be
+            lir_be: j
+          if lir_lt < 0
+            lir_lt: lbe_lt
+          if lbe_lt < lir_lt
+            lir_lt: lbe_lt
   return 0
 # how many values the task defines, how long the longest interval is, and how
 # many values are read by exactly one row -- the numbers the allocator's register
@@ -6102,6 +6210,258 @@ lir_a_take i d e n:
     if lat_free >= 6
       lat_mask: bor(lat_mask,bshl(1,lat_free - 6))
   return 0
+# Step 5: one back edge at row j.  A value defined before the edge's head and
+# used at or after the head is re-read on every later iteration while its
+# definition does not run again, so its register must survive the edge: the
+# interval grows to the jump row.  Values defined inside the body re-execute
+# their definition before any use, so they keep their short intervals and the
+# body's registers still turn over inside one iteration.
+lir_a_loopone f n j:
+  lln_u0: band(bshr(peek_i64(ir_base + j * 16,8),8),16777215)
+  if lln_u0 > 0
+    lln_li: lln_u0 - 1 - ir_lab_base
+    if lln_li >= 0
+      if lln_li < CFG_MAX
+        lln_lt: peek_i64(arena + LIR_LAB_AT,lln_li * 8)
+        if lln_lt >= 0
+          lln_top: ir_vn + 1
+          if lln_top > IR_VMAX
+            lln_top: IR_VMAX
+          lln_d: 1
+          as long as lln_d <= lln_top
+            lln_vs: peek_i64(arena + IR_VDEF_AT,lln_d * 8)
+            if lln_vs >= 0
+              if lln_vs < lln_lt
+                lln_ve: peek_i64(arena + IR_VLU_AT,lln_d * 8)
+                if lln_ve >= lln_lt
+                  if lln_ve < j
+                    poke_i64(arena + IR_VLU_AT,lln_d * 8,j)
+            lln_d: lln_d + 1
+  return 0
+# Step 5 phi-coalescing -- the x86-64 pass, mirrored.  A slot one loop both
+# reads and writes pays a load and a store per iteration through its frame
+# slot; one chain per slot pins a free bank register at the reaching store,
+# the body's loads read the register, and the body's stores compute straight
+# into it while still writing the slot for the readers after the loop.
+lco_used: 0
+lco_n: 0
+lir_a_coalesce:
+  lco_used: 0
+  lco_n: 0
+  lc_j: ir_fn_start
+  as long as lc_j < ir_body_n
+    lc_op: band(peek_i64(ir_base + lc_j * 16,0),255)
+    if lc_op is IROP_JMP
+      dummy: lir_a_coalesce_loop(ir_fn_start,lc_j)
+    if lc_op is IROP_BR
+      dummy: lir_a_coalesce_loop(ir_fn_start,lc_j)
+    lc_j: lc_j + 1
+  return 0
+lir_a_coalesce_loop f j:
+  lcl_u0: band(bshr(peek_i64(ir_base + j * 16,8),8),16777215)
+  if lcl_u0 > 0
+    lcl_li: lcl_u0 - 1 - ir_lab_base
+    if lcl_li >= 0
+      if lcl_li < CFG_MAX
+        lcl_lt: peek_i64(arena + LIR_LAB_AT,lcl_li * 8)
+        if lcl_lt >= 0
+          if lcl_lt > f
+            # the chain's register survives the back edge only if EVERY edge
+            # into this head is covered by one window; a second jump to the
+            # same label (nested loops sharing a head) re-enters past the
+            # preload, so such heads keep the parser's slot traffic
+            lcl_n: 0
+            lcl_k: f
+            as long as lcl_k < ir_body_n
+              lcl_o: band(peek_i64(ir_base + lcl_k * 16,0),255)
+              if lcl_o is IROP_JMP
+                if band(bshr(peek_i64(ir_base + lcl_k * 16,8),8),16777215) is lcl_u0
+                  lcl_n: lcl_n + 1
+              if lcl_o is IROP_BR
+                if band(bshr(peek_i64(ir_base + lcl_k * 16,8),8),16777215) is lcl_u0
+                  lcl_n: lcl_n + 1
+              lcl_k: lcl_k + 1
+            if lcl_n is 1
+              lal_s: 0
+              as long as lal_s < loc_n
+                dummy: lir_a_coalesce_slot(f,lcl_lt,j,lal_s)
+                lal_s: lal_s + 1
+  return 0
+lir_a_coalesce_slot f lt be s:
+  if lco_n >= COAL_CAP
+    return 0
+  lcs_ld: 0
+  lcs_st: 0
+  lcs_j: lt
+  as long as lcs_j <= be
+    lcs_w0: peek_i64(ir_base + lcs_j * 16,0)
+    lcs_w1: peek_i64(ir_base + lcs_j * 16,8)
+    lcs_op: band(lcs_w0,255)
+    lcs_d: band(bshr(lcs_w0,48),65535) + band(lcs_w1,255) * 65536
+    lcs_u0: band(bshr(lcs_w1,8),16777215)
+    if lcs_op is IROP_LD_LOC
+      if lcs_u0 - 1 is s
+        lcs_ld: lcs_ld + 1
+    if lcs_op is IROP_ST_LOC
+      if lcs_d - 1 is s
+        lcs_st: lcs_st + 1
+    lcs_j: lcs_j + 1
+  if lcs_ld < 1
+    return 0
+  if lcs_ld > 3
+    return 0
+  if lcs_st > 2
+    return 0
+  lcs_pre: 0 - 1
+  lcs_w: 0
+  lcs_j: lt - 1
+  as long as lcs_j >= f
+    lcs_w0: peek_i64(ir_base + lcs_j * 16,0)
+    lcs_w1: peek_i64(ir_base + lcs_j * 16,8)
+    lcs_op: band(lcs_w0,255)
+    lcs_d: band(bshr(lcs_w0,48),65535) + band(lcs_w1,255) * 65536
+    if lcs_op is IROP_ST_LOC
+      if lcs_d - 1 is s
+        lcs_pre: lcs_j
+        lcs_w: band(bshr(lcs_w1,8),16777215)
+        leave
+    lcs_j: lcs_j - 1
+  if lcs_pre < 0
+    return 0
+  if lcs_w < 1
+    return 0
+  # the reaching store must dominate the head on straight-line code only: any
+  # branch between it and the head makes it conditional, and a skipped store
+  # would leave the pinned register holding garbage the slot never saw
+  lcs_c: lcs_pre + 1
+  as long as lcs_c < lt
+    lcs_o: band(peek_i64(ir_base + lcs_c * 16,0),255)
+    if lcs_o is IROP_BR
+      return 0
+    if lcs_o is IROP_JMP
+      return 0
+    lcs_c: lcs_c + 1
+  # the top bank slots first, so take() keeps the low ones it has always
+  # preferred: the bank is x19..x23 = pool 6..10, chains take 10, 9, 8
+  lcs_r: 0 - 1
+  lcs_c: 10
+  as long as lcs_c >= 8
+    if band(bshr(lco_used,lcs_c),1) is 0
+      lcs_r: lcs_c
+      lcs_c: 7
+    lcs_c: lcs_c - 1
+  if lcs_r < 0
+    return 0
+  lcs_bad: 0
+  if peek_i32(arena + IR_VLOC_AT,lcs_w * 4) is not 0
+    lcs_bad: 1
+  lcs_j: lt
+  as long as lcs_j <= be
+    lcs_w0: peek_i64(ir_base + lcs_j * 16,0)
+    lcs_w1: peek_i64(ir_base + lcs_j * 16,8)
+    lcs_op: band(lcs_w0,255)
+    lcs_d: band(bshr(lcs_w0,48),65535) + band(lcs_w1,255) * 65536
+    lcs_u0: band(bshr(lcs_w1,8),16777215)
+    if lcs_op is IROP_LD_LOC
+      if lcs_u0 - 1 is s
+        if peek_i32(arena + IR_VLOC_AT,lcs_d * 4) is not 0
+          lcs_bad: 1
+    if lcs_op is IROP_ST_LOC
+      if lcs_d - 1 is s
+        if lcs_u0 > 0
+          if peek_i32(arena + IR_VLOC_AT,lcs_u0 * 4) is not 0
+            lcs_bad: 1
+    lcs_j: lcs_j + 1
+  if lcs_bad is 1
+    return 0
+  lco_used: bor(lco_used,bshl(1,lcs_r))
+  lco_n: lco_n + 1
+  poke_i32(arena + IR_VLOC_AT,lcs_w * 4,lcs_r + 1)
+  poke_i64(arena + IR_VDEF_AT,lcs_w * 8,lcs_pre)
+  poke_i64(arena + IR_VLU_AT,lcs_w * 8,be)
+  poke_i64(arena + IR_ROCC_AT,lcs_r * 8,lcs_w)
+  lat_mask: bor(lat_mask,bshl(1,lcs_r - 6))
+  lcs_j: lt
+  as long as lcs_j <= be
+    lcs_w0: peek_i64(ir_base + lcs_j * 16,0)
+    lcs_w1: peek_i64(ir_base + lcs_j * 16,8)
+    lcs_op: band(lcs_w0,255)
+    lcs_d: band(bshr(lcs_w0,48),65535) + band(lcs_w1,255) * 65536
+    lcs_u0: band(bshr(lcs_w1,8),16777215)
+    if lcs_op is IROP_LD_LOC
+      if lcs_u0 - 1 is s
+        poke_i32(arena + IR_VLOC_AT,lcs_d * 4,lcs_r + 1)
+        poke_i64(arena + IR_VDEF_AT,lcs_d * 8,lcs_pre)
+    if lcs_op is IROP_ST_LOC
+      if lcs_d - 1 is s
+        if lcs_u0 > 0
+          poke_i32(arena + IR_VLOC_AT,lcs_u0 * 4,lcs_r + 1)
+          poke_i64(arena + IR_VDEF_AT,lcs_u0 * 8,lcs_pre)
+    lcs_j: lcs_j + 1
+  return 0
+# Step 5 branch folding -- the x86-64 pass, mirrored: a comparison feeding
+# exactly the branch after it emits cmp + b.cond, never a 0/1 cset.
+lir_a_foldmark f n:
+  # the parser closes the condition's block before the branch row, so the
+  # branch can sit a label or two past the comparison -- skip label rows in
+  # both directions and mark nothing unless compare and branch line up
+  lfm_j: f
+  as long as lfm_j < n
+    lfm_w0: peek_i64(ir_base + lfm_j * 16,0)
+    lfm_op: band(lfm_w0,255)
+    if lfm_op >= 3
+      if lfm_op <= 10
+        lfm_d: band(bshr(lfm_w0,48),65535) + band(peek_i64(ir_base + lfm_j * 16,8),255) * 65536
+        if lfm_d > 0
+          lfm_k: lfm_j + 1
+          lfm_going: 1
+          as long as lfm_going is 1
+            if lfm_k >= n
+              lfm_going: 0
+            if lfm_going is 1
+              lfm_w1: peek_i64(ir_base + lfm_k * 16,0)
+              lfm_no: band(lfm_w1,255)
+              if lfm_no is IROP_LABEL
+                lfm_k: lfm_k + 1
+                if lfm_k - lfm_j > 4
+                  lfm_going: 0
+              if not
+                lfm_going: 0
+          if lfm_k < n
+            if lfm_k - lfm_j <= 4
+              lfm_w1: peek_i64(ir_base + lfm_k * 16,0)
+              if band(lfm_w1,255) is IROP_BR
+                lfm_b1: peek_i64(ir_base + lfm_k * 16,8)
+                lfm_bu1: band(bshr(lfm_b1,32),16777215)
+                if lfm_bu1 is lfm_d
+                  # a coalesced chain member (VLOC pinned) never folds -- its
+                  # preload ST depends on this row emitting
+                  if peek_i32(arena + IR_VLOC_AT,lfm_d * 4) is 0
+                    if peek_i64(arena + IR_VLU_AT,lfm_d * 8) is lfm_k
+                      poke_i64(arena + IR_VDEF_AT,lfm_d * 8,lfm_k)
+                      lfm_u0: band(bshr(peek_i64(ir_base + lfm_j * 16,8),8),16777215)
+                      if lfm_u0 > 0
+                        if peek_i64(arena + IR_VLU_AT,lfm_u0 * 8) < lfm_k
+                          poke_i64(arena + IR_VLU_AT,lfm_u0 * 8,lfm_k)
+                      lfm_u1: band(bshr(lfm_w0,32),16777215)
+                      if lfm_u1 > 0
+                        if peek_i64(arena + IR_VLU_AT,lfm_u1 * 8) < lfm_k
+                          poke_i64(arena + IR_VLU_AT,lfm_u1 * 8,lfm_k)
+    lfm_j: lfm_j + 1
+  return 0
+# Step 5: walk the jump rows once and let every back edge extend the intervals
+# it invalidates.  The label-row map from the interval pass is still intact --
+# the slice clears it only after it has accepted the task.
+lir_a_loopfix:
+  llf_j: ir_fn_start
+  as long as llf_j < ir_body_n
+    llf_op: band(peek_i64(ir_base + llf_j * 16,0),255)
+    if llf_op is IROP_JMP
+      dummy: lir_a_loopone(ir_fn_start,ir_body_n,llf_j)
+    if llf_op is IROP_BR
+      dummy: lir_a_loopone(ir_fn_start,ir_body_n,llf_j)
+    llf_j: llf_j + 1
+  return 0
 lir_a_alloc f n:
   # The intervals must exist before the scan walks rows: alloc runs in
   # close_task before lower_ir_arm64, and the only writer of the def/last-use
@@ -6111,6 +6471,7 @@ lir_a_alloc f n:
   lat_mask: 0
   dummy: lir_a_ivals(f,ir_n)
   dummy: lir_a_argscan(f,n)
+  dummy: lir_a_loopfix()
   laa_v: ir_vn + 1
   if laa_v > IR_VMAX
     laa_v: IR_VMAX
@@ -6122,6 +6483,14 @@ lir_a_alloc f n:
   as long as laa_r < LAR_REGN
     poke_i64(arena + IR_ROCC_AT,laa_r * 8,0)
     laa_r: laa_r + 1
+  # Step 5: the two claim passes run after the clears (they pin VLOC) and
+  # before the take loop (which must skip what they pinned).  Coalesce first:
+  # its VLU extensions disqualify a compare from folding, never the reverse.
+  # Past IR_VMAX the claim passes would poke past the def/last-use tables, so
+  # they stay off, fail-closed.
+  if ir_vn < IR_VMAX
+    dummy: lir_a_coalesce()
+    dummy: lir_a_foldmark(f,n)
   laa_i: f
   as long as laa_i < n
     laa_p: ir_base + laa_i * 16
@@ -6140,9 +6509,14 @@ lir_a_alloc f n:
         if laa_op is IROP_PARAM
           laa_ok: 0
         if laa_ok is 1
-          laa_end: peek_i64(arena + IR_VLU_AT,laa_d * 8)
-          if laa_end > laa_i
-            dummy: lir_a_take(laa_i,laa_d,laa_end,n)
+          # Step 5: a value whose VDEF names another row was claimed by it --
+          # a folded compare result or a phi-coalesced chain member -- and its
+          # register (if any) was pinned before this loop; taking again would
+          # hand the pinned register to whoever scans first.
+          if peek_i64(arena + IR_VDEF_AT,laa_d * 8) is laa_i
+            laa_end: peek_i64(arena + IR_VLU_AT,laa_d * 8)
+            if laa_end > laa_i
+              dummy: lir_a_take(laa_i,laa_d,laa_end,n)
     laa_i: laa_i + 1
   return 0
 lir_a_put v:
@@ -6330,6 +6704,9 @@ lir_a_fix_resolve:
         a64_patch26(lir_r_hp,lir_r_tp)
       if lir_r_op is 45
         a64_patch_cbz(lir_r_hp,lir_r_tp)
+      # Step 5: b.cond carries the same imm19 field the cbz family does
+      if lir_r_op is 21
+        a64_patch_cbz(lir_r_hp,lir_r_tp)
     if not
          lir_lab_ok: 0
     lir_r_j: lir_r_j + 1
@@ -6349,14 +6726,77 @@ lir_a_cbz lab nz:
     emit4(3019898880)
   dummy: lir_a_fix_add(lir_c_hp,lab)
   return 0
+# Step 5: b.cond <label> with an explicit condition code -- the folded compare
+# branch emits the comparison's own condition instead of a 0/1 and a test.
+# cond is the AArch64 condition field (0 eq, 1 ne, 10 ge, 11 lt, 12 gt, 13 le).
+lir_a_bc lab cond:
+  lir_k_hp: clen
+  emit4(1409286144 + band(cond,15))
+  dummy: lir_a_fix_add(lir_k_hp,lab)
+  return 0
+# Step 5: the setcc byte a folded compare must have produced, from the
+# operator and the branch flag: F_IFNZ branches when the comparison is true
+# (the comparison's own condition), F_IFZ when it is false (the inverse).
+lir_a_foldcc op fl:
+  lfc_c: 0
+  if band(fl,4) is 4
+    if op is 3
+      lfc_c: 149
+    if op is 4
+      lfc_c: 148
+    if op is 5
+      lfc_c: 149
+    if op is 6
+      lfc_c: 148
+    if op is 7
+      lfc_c: 158
+    if op is 8
+      lfc_c: 157
+    if op is 9
+      lfc_c: 156
+    if op is 10
+      lfc_c: 159
+  if not
+    if op is 3
+      lfc_c: 148
+    if op is 4
+      lfc_c: 149
+    if op is 5
+      lfc_c: 148
+    if op is 6
+      lfc_c: 149
+    if op is 7
+      lfc_c: 159
+    if op is 8
+      lfc_c: 156
+    if op is 9
+      lfc_c: 157
+    if op is 10
+      lfc_c: 158
+  return lfc_c
 # bl by task id, resolved after the whole file is seen
 lir_a_call id argc:
   if cf_n < 8192
     poke_i64(cf_pos,cf_n * 8,clen)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
-    poke_i64(cf_from,cf_n * 8,0)
-    poke_i64(cf_src,cf_n * 8,0)
+    # Step 5: the owning task id, not 0 -- mark_reach floods reachability
+    # through cf_from, so a slice re-emitted call must name its owner exactly
+    # as the parser's record does.
+    poke_i64(cf_from,cf_n * 8,lir_tid)
+    # Step 5: carry the parser's source position forward for the diagnostics.
+    lir_sp: 0
+    lir_ck: lir_csr
+    as long as lir_ck < lao_cf2
+      if peek_i64(cf_id,lir_ck * 8) is id
+        if peek_i64(cf_argc,lir_ck * 8) is argc
+          lir_sp: peek_i64(cf_src,lir_ck * 8)
+          lir_ck: lir_ck + 1
+          lir_csr: lir_ck
+          lir_ck: lao_cf2
+      if not
+        lir_ck: lir_ck + 1
+    poke_i64(cf_src,cf_n * 8,lir_sp)
     cf_n: cf_n + 1
   if not
        bad: 31
@@ -6380,6 +6820,8 @@ lir_a_ret cs:
 # from them.  Parse-time bytes are discarded only after every row has been
 # classified, so declining the slice leaves the legacy emitter untouched.
 lower_ir_arm64:
+  if stop_seen is not 0
+    return 0
   lao_wl: word_len(task_src,slen)
   if is_sov(src + task_src,lao_wl) is 1
     return 0
@@ -6402,12 +6844,11 @@ lower_ir_arm64:
   # a task with no body rows at all is not a task whose rows describe it
   if ir_body_n <= ir_fn_start
     return 0
-  # A back edge means the task has a loop, and so far every intermediate of a
-  # lowered row is a stack slot: inside a loop that is a load and a store per
-  # row on every iteration, which loses to the parser's own register
-  # allocation.  A loop-free body pays each slot access once, so the slice
-  # keeps to those until it allocates registers (P2.4).
-  lao_lab: 0 - 1
+  # Step 5 lifted the back-edge bail: the loop-aware intervals (lir_a_loopfix)
+  # keep a value that is re-read on a later iteration in one register across
+  # the edge, so a looped body now costs the slice no more than it costs the
+  # parser, and labels/jumps resolve through the same fixup records forward or
+  # backward.  Every other bail keeps its guard.
   lao_i: ir_fn_start
   as long as lao_i < ir_body_n
     lao_p: ir_base + lao_i * 16
@@ -6420,14 +6861,6 @@ lower_ir_arm64:
     # accepted -- the animal that ate the ARM64 memory rows the first time they
     # were switched on.
     lao_ok: 0
-    if lao_op is IROP_LABEL
-      lao_lab: band(bshr(lao_w1,8),16777215)
-    if lao_op is IROP_JMP
-      if band(bshr(lao_w1,8),16777215) <= lao_lab
-        return 0
-    if lao_op is IROP_BR
-      if band(bshr(lao_w1,8),16777215) <= lao_lab
-        return 0
     # A floating-point row's instruction depends on the parse-time type state
     # (ex_k), which the row does not carry yet; those tasks keep the parser's
     # emission until float rows are typed end to end.
@@ -6486,6 +6919,8 @@ lower_ir_arm64:
       lao_ok: 1
     if lao_op is IROP_ST_GLOB
       lao_ok: 1
+    if lao_op is IROP_CALL_AT
+      lao_ok: 1
     if lao_op is IROP_CALL
       # An argument list is a chain of value ids; the record is bounded so a
       # stray id cannot read past it.  Every argument of this ABI sits in the
@@ -6504,11 +6939,16 @@ lower_ir_arm64:
       return 0
     lao_i: lao_i + 1
   lao_tid: task_id
+  lir_tid: task_id
   lao_old: clen
   lao_rf0: rf_n
   # the body's call fixups go with the body's bytes
-  cf_n: cf_start
   task_id: 0
+  # Step 5: the parser's call records stay in place; the slice appends its
+  # own behind them and the commit compacts, so the diagnostics keep the
+  # call sites' source positions.
+  lao_cf2: cf_n
+  lir_csr: cf_start
   clen: ir_fn_clen
   if INS_CHECK is 1
     ins_n: ins_fsn
@@ -6573,11 +7013,25 @@ lower_ir_arm64:
         a64_num_x(0,lae_v)
         lir_a_put((lae_d))
     if lae_op is IROP_LD_LOC
-      if lir_a_vreg((lae_d)) > 0
-        a64_local_load(lir_a_vreg((lae_d)),lae_u0 - 1)
-      if not
-        a64_local_load(0,lae_u0 - 1)
-        lir_a_put((lae_d))
+      # Step 5: a coalesced chain load is already resident in its pinned
+      # register -- its VDEF names the preload ST row BEFORE this row, so the
+      # mark is strictly earlier.  A preload value's own definition claims it
+      # the other way (VDEF names a LATER row), and skipping that load would
+      # leave the chain register carrying garbage into the loop; the guard is
+      # therefore directional, and VDEF < 0 (a table-capped value) never skips.
+      lae_ls: 0
+      if lae_d > 0
+        if peek_i32(arena + IR_VLOC_AT,lae_d * 4) is not 0
+          lae_kk: peek_i64(arena + IR_VDEF_AT,lae_d * 8)
+          if lae_kk >= 0
+            if lae_kk < lae_i
+              lae_ls: 1
+      if lae_ls is 0
+        if lir_a_vreg((lae_d)) > 0
+          a64_local_load(lir_a_vreg((lae_d)),lae_u0 - 1)
+        if not
+          a64_local_load(0,lae_u0 - 1)
+          lir_a_put((lae_d))
     if lae_op is IROP_ST_LOC
       # storing a value into the slot it already calls home is nothing at all
       if lir_a_vreg((lae_u0)) > 0
@@ -6663,10 +7117,26 @@ lower_ir_arm64:
           lir_a_put((lae_d))
     if lae_op >= 3
       if lae_op <= 24
-        lir_a_get((lae_u0))
-        lir_a_get1((lae_u1))
-        bin_op(lae_op)
-        lir_a_put((lae_d))
+        # Step 5: a comparison whose result was folded into the branch behind
+        # it emits no 0/1 at all -- the branch compares and jumps directly.
+        # The mark is VDEF naming a later BR row; a chain value's VDEF names
+        # an ST row instead, so a coalesced preload still emits here and
+        # recharges its pinned register through the normal put().
+        lae_sk: 0
+        if lae_op <= 10
+          if lae_d > 0
+            lae_kk: peek_i64(arena + IR_VDEF_AT,lae_d * 8)
+            if lae_kk > lae_i
+              lae_ko: lae_kk * 16
+              lae_ko: ir_base + lae_ko
+              lae_ko: band(peek_i64(lae_ko,0),255)
+              if lae_ko is IROP_BR
+                lae_sk: 1
+        if lae_sk is 0
+          lir_a_get((lae_u0))
+          lir_a_get1((lae_u1))
+          bin_op(lae_op)
+          lir_a_put((lae_d))
     if lae_op is IROP_RET
       lir_a_get((lae_u0))
       lir_a_ret(lao_can)
@@ -6675,11 +7145,58 @@ lower_ir_arm64:
     if lae_op is IROP_JMP
       dummy: lir_a_jmp(lae_u0 - 1 - ir_lab_base)
     if lae_op is IROP_BR
-      lir_a_get((lae_u1))
-      if band(lae_fl,F_IFNZ) is F_IFNZ
-        dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,1)
+      # Step 5: a compare result whose VDEF is this row was folded here -- the
+      # compare row emitted nothing, so the branch loads both operands and
+      # compares them in place, jumping on the comparison's own condition
+      # (b.cond, opcode field 21, patched through the cbz imm19 form; verified
+      # in Python).  The compare sits at most four label rows back, the same
+      # window foldmark used to mark it; anything else tests the value as
+      # before.
+      lae_fd: 0
+      if lae_u1 > 0
+        if lae_u1 <= IR_VMAX
+          if peek_i64(arena + IR_VDEF_AT,lae_u1 * 8) is lae_i
+            lae_fm: lae_i - 1
+            lae_fg: 1
+            as long as lae_fg is 1
+              if lae_fm <= ir_fn_start
+                lae_fg: 0
+              if lae_fg is 1
+                lae_fp: lae_fm * 16
+                lae_fp: ir_base + lae_fp
+                lae_fo: band(peek_i64(lae_fp,0),255)
+                if lae_fo is IROP_LABEL
+                  lae_fm: lae_fm - 1
+                  if lae_i - lae_fm > 4
+                    lae_fg: 0
+                if not
+                  lae_fg: 0
+            if lae_fm >= ir_fn_start
+              if lae_i - lae_fm <= 4
+                lae_mp: lae_fm * 16
+                lae_mp: ir_base + lae_mp
+                lae_mo: band(peek_i64(lae_mp,0),255)
+                if lae_mo >= 3
+                  if lae_mo <= 10
+                    lae_md: band(bshr(peek_i64(lae_mp,0),48),65535) + band(peek_i64(lae_mp,8),255) * 65536
+                    if lae_md is lae_u1
+                      lae_fd: 1
+                      lae_cop: lae_mo
+                      lae_cu0: band(bshr(peek_i64(lae_mp,8),8),16777215)
+                      lae_cu1: band(bshr(peek_i64(lae_mp,8),32),16777215)
+      if lae_fd is 1
+        lir_a_get((lae_cu0))
+        lir_a_get1((lae_cu1))
+        dummy: cmp_ax()
+        lae_kc: lir_a_foldcc(lae_cop,lae_fl)
+        lae_kc: a64_cond_x86(lae_kc)
+        dummy: lir_a_bc(lae_u0 - 1 - ir_lab_base,lae_kc)
       if not
-        dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,0)
+        lir_a_get((lae_u1))
+        if band(lae_fl,F_IFNZ) is F_IFNZ
+          dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,1)
+        if not
+          dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,0)
     if lae_op is IROP_MEM_LD
       # the chain holds [base, index]; u1 packs the tail node in its high bits
       # and the operand count in its low four, as a CALL row does.  A result
@@ -6784,11 +7301,39 @@ lower_ir_arm64:
       if lae_ac > 0
         a64_add_imm(31,31,lae_ac * 16)
       lir_a_put((lae_d))
+    if lae_op is IROP_CALL_AT
+      # the parser moved the named value into x0 with a plain call_at; the
+      # slice moves the value's HOME into x0 instead and emits the same bl at
+      # its own clen.  The imm26 needs no record: the task's relaxation pass
+      # never runs on a lowered body, so the distance the slice computes here
+      # is the distance the image ships with.
+      lae_ct: 0 - 1
+      if band(lae_fl,F_SIDE) is F_SIDE
+        if lae_u1 > 0
+          lae_ct: peek_i64(ir_side_base,(lae_u1 - 1) * 8)
+      if lae_ct >= 0
+        if lae_u0 > 0
+          lir_a_get((lae_u0))
+        lae_cd: lae_ct - clen
+        emit4(2483027968 + band(bshr(lae_cd,2),67108863))
     lae_i: lae_i + 1
-  dummy: lir_a_rf_keep(ir_fn_clen,lao_rf0,rf_n)
   dummy: lir_a_fix_resolve()
   a64_num_x(0,0)
   lir_a_ret(lao_can)
+  # Step 5: drop the parser's call records for this task and keep the
+  # slice's, so reachability and the diagnostics speak for the shipped bytes.
+  lxr_j: cf_start
+  lxr_k: lao_cf2
+  as long as lxr_k < cf_n
+    poke_i64(cf_pos,lxr_j * 8,peek_i64(cf_pos,lxr_k * 8))
+    poke_i64(cf_id,lxr_j * 8,peek_i64(cf_id,lxr_k * 8))
+    poke_i64(cf_argc,lxr_j * 8,peek_i64(cf_argc,lxr_k * 8))
+    poke_i64(cf_from,lxr_j * 8,peek_i64(cf_from,lxr_k * 8))
+    poke_i64(cf_src,lxr_j * 8,peek_i64(cf_src,lxr_k * 8))
+    lxr_j: lxr_j + 1
+    lxr_k: lxr_k + 1
+  cf_n: lxr_j
+  dummy: lir_a_rf_keep(ir_fn_clen,lao_rf0,rf_n)
   task_id: lao_tid
   rt_n: rt_start
   ir_lower_n: ir_lower_n + 1
