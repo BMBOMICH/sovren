@@ -49,6 +49,10 @@ IR_ARG_SV: 324975000
 # value id never exceeds ir_vn and the tables are ir_vn + 1 entries).
 IR_VDEF_AT: 330000000
 IR_VLU_AT: 330600000
+IR_VLOC_AT: 331200000
+IR_ROCC_AT: 331600000
+IR_VMAX: 74000
+LAR_REGN: 6
 IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
@@ -5979,6 +5983,156 @@ lir_a_ivstats f n:
     print lai_live
   return 0
 
+# P2.4 step 2, ARM64 -- the same scan as x86-64.  The pool is x3..x8: x0
+# accumulates, x1 and x2 carry operands, x9 and x10 hold the data address and
+# the canary cookie, x29/x30 and sp are the frame.  A call loads its arguments
+# into x0..x7, so a value whose interval reaches a call row (or any memory row,
+# which sequences through x1/x2) keeps its slot -- step 4 gives those a
+# callee-saved home.
+lir_a_argscan n:
+  las_i: 0
+  as long as las_i < ir_arg_n
+    las_v: peek_i32(arena + IR_ARG_AT,las_i * 4) + 1
+    if las_v > 0
+      if las_v <= IR_VMAX
+        poke_i64(arena + IR_VLU_AT,las_v * 8,n - 1)
+    las_i: las_i + 1
+  return 0
+lir_a_take i d e n:
+  lat_s: i
+  lat_e: e
+  if lat_e >= n
+    lat_e: n - 1
+  as long as lat_s <= lat_e
+    lat_o: band(peek_i64(ir_base + lat_s * 16,0),255)
+    if lat_o is IROP_CALL
+      return 0
+    if lat_o is IROP_MEM_LD
+      return 0
+    if lat_o is IROP_MEM_ST
+      return 0
+    lat_s: lat_s + 1
+  lat_r: 0
+  lat_free: 0 - 1
+  as long as lat_r < LAR_REGN
+    if peek_i64(arena + IR_ROCC_AT,lat_r * 8) is 0
+      if lat_free < 0
+        lat_free: lat_r
+    lat_r: lat_r + 1
+  if lat_free >= 0
+    poke_i32(arena + IR_VLOC_AT,d * 4,lat_free + 1)
+    poke_i64(arena + IR_ROCC_AT,lat_free * 8,d)
+  return 0
+lir_a_alloc f n:
+  dummy: lir_a_argscan(n)
+  laa_v: ir_vn
+  if laa_v > IR_VMAX
+    laa_v: IR_VMAX
+  laa_i: 0
+  as long as laa_i <= laa_v
+    poke_i32(arena + IR_VLOC_AT,laa_i * 4,0)
+    laa_i: laa_i + 1
+  laa_r: 0
+  as long as laa_r < LAR_REGN
+    poke_i64(arena + IR_ROCC_AT,laa_r * 8,0)
+    laa_r: laa_r + 1
+  laa_i: f
+  as long as laa_i < n
+    laa_p: ir_base + laa_i * 16
+    laa_op: band(peek_i64(laa_p,0),255)
+    laa_r: 0
+    as long as laa_r < LAR_REGN
+      laa_o: peek_i64(arena + IR_ROCC_AT,laa_r * 8)
+      if laa_o > 0
+        if peek_i64(arena + IR_VLU_AT,laa_o * 8) < laa_i
+          poke_i64(arena + IR_ROCC_AT,laa_r * 8,0)
+      laa_r: laa_r + 1
+    laa_d: band(bshr(peek_i64(laa_p,0),48),65535) + band(peek_i64(laa_p,8),255) * 65536
+    if laa_d > 0
+      if laa_d <= laa_v
+        laa_ok: 0
+        if laa_op >= 3
+          if laa_op <= 24
+            laa_ok: 1
+        if laa_ok is 1
+          laa_end: peek_i64(arena + IR_VLU_AT,laa_d * 8)
+          if laa_end > laa_i
+            dummy: lir_a_take(laa_i,laa_d,laa_end,n)
+    laa_i: laa_i + 1
+  return 0
+lir_a_put v:
+  lap_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lap_l is 0
+    a64_local_store(0,lir_a_vslot(v))
+    return 0
+  if lap_l is 1
+    emit4(2852127715)
+  if lap_l is 2
+    emit4(2852127716)
+  if lap_l is 3
+    emit4(2852127717)
+  if lap_l is 4
+    emit4(2852127718)
+  if lap_l is 5
+    emit4(2852127719)
+  if lap_l is 6
+    emit4(2852127720)
+  return 0
+lir_a_get v:
+  lag_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lag_l is 0
+    a64_local_load(0,lir_a_vslot(v))
+    return 0
+  if lag_l is 1
+    emit4(2852324320)
+  if lag_l is 2
+    emit4(2852389856)
+  if lag_l is 3
+    emit4(2852455392)
+  if lag_l is 4
+    emit4(2852520928)
+  if lag_l is 5
+    emit4(2852586464)
+  if lag_l is 6
+    emit4(2852652000)
+  return 0
+lir_a_get1 v:
+  lah_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lah_l is 0
+    a64_local_load(1,lir_a_vslot(v))
+    return 0
+  if lah_l is 1
+    emit4(2852324321)
+  if lah_l is 2
+    emit4(2852389857)
+  if lah_l is 3
+    emit4(2852455393)
+  if lah_l is 4
+    emit4(2852520929)
+  if lah_l is 5
+    emit4(2852586465)
+  if lah_l is 6
+    emit4(2852652001)
+  return 0
+lir_a_get2 v:
+  laz_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if laz_l is 0
+    a64_local_load(2,lir_a_vslot(v))
+    return 0
+  if laz_l is 1
+    emit4(2852324322)
+  if laz_l is 2
+    emit4(2852389858)
+  if laz_l is 3
+    emit4(2852455394)
+  if laz_l is 4
+    emit4(2852520930)
+  if laz_l is 5
+    emit4(2852586466)
+  if laz_l is 6
+    emit4(2852652002)
+  return 0
+
 lir_a_rf_keep lim lo hi:
   lar_k: 0
   lar_j: 0
@@ -6213,7 +6367,7 @@ lower_ir_arm64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_a_lab_clear(cfg_n + 1)
-  dummy: lir_a_ivals(ir_fn_start,ir_body_n)
+  dummy: lir_a_ivals(ir_fn_start,ir_n)
   dummy: lir_a_ivstats(ir_fn_start,ir_body_n)
   lae_i: ir_fn_start
   as long as lae_i < ir_body_n
@@ -6233,39 +6387,39 @@ lower_ir_arm64:
       if band(lae_fl,F_SIDE) is F_SIDE
         lae_v: peek_i64(ir_side_base,(lae_u1 - 1) * 8)
       a64_num_x(0,lae_v)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_LD_LOC
       a64_local_load(0,lae_u0 - 1)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_ST_LOC
-      a64_local_load(0,lir_a_vslot(lae_u0))
+      lir_a_get((lae_u0))
       a64_local_store(0,lae_d - 1)
     if lae_op is IROP_MOV
-      a64_local_load(0,lir_a_vslot(lae_u0))
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_get((lae_u0))
+      lir_a_put((lae_d))
     if lae_op is IROP_NEG
-      a64_local_load(0,lir_a_vslot(lae_u0))
+      lir_a_get((lae_u0))
       emit4(3405775840)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_NOT
-      a64_local_load(0,lir_a_vslot(lae_u0))
+      lir_a_get((lae_u0))
       emit4(2854224864)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op >= 3
       if lae_op <= 24
-        a64_local_load(0,lir_a_vslot(lae_u0))
-        a64_local_load(1,lir_a_vslot(lae_u1))
+        lir_a_get((lae_u0))
+        lir_a_get1((lae_u1))
         bin_op(lae_op)
-        a64_local_store(0,lir_a_vslot(lae_d))
+        lir_a_put((lae_d))
     if lae_op is IROP_RET
-      a64_local_load(0,lir_a_vslot(lae_u0))
+      lir_a_get((lae_u0))
       lir_a_ret(lao_can)
     if lae_op is IROP_LABEL
       dummy: lir_a_lab_set(lae_u0 - 1 - ir_lab_base)
     if lae_op is IROP_JMP
       dummy: lir_a_jmp(lae_u0 - 1 - ir_lab_base)
     if lae_op is IROP_BR
-      a64_local_load(0,lir_a_vslot(lae_u1))
+      lir_a_get((lae_u1))
       if band(lae_fl,F_IFNZ) is F_IFNZ
         dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,1)
       if not
@@ -6277,10 +6431,10 @@ lower_ir_arm64:
       lae_ix: peek_i32(arena + IR_ARG_AT,lae_pk * 4)
       lae_kb: peek_i32(arena + IR_ARG_PV,lae_pk * 4) - 1
       lae_bs: peek_i32(arena + IR_ARG_AT,lae_kb * 4)
-      a64_local_load(1,lir_a_vslot(lae_ix + 1))
-      a64_local_load(0,lir_a_vslot(lae_bs + 1))
+      lir_a_get1((lae_ix + 1))
+      lir_a_get((lae_bs + 1))
       dummy: lir_a_ld_w(band(bshr(lae_w0,8),255))
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_MEM_ST
       # the chain holds [base, index, value]
       lae_pk: bshr(lae_u1 - 1,4)
@@ -6289,18 +6443,18 @@ lower_ir_arm64:
       lae_i1: peek_i32(arena + IR_ARG_AT,lae_k1 * 4)
       lae_k2: peek_i32(arena + IR_ARG_PV,lae_k1 * 4) - 1
       lae_b1: peek_i32(arena + IR_ARG_AT,lae_k2 * 4)
-      a64_local_load(2,lir_a_vslot(lae_v0 + 1))
-      a64_local_load(1,lir_a_vslot(lae_i1 + 1))
-      a64_local_load(0,lir_a_vslot(lae_b1 + 1))
+      lir_a_get2((lae_v0 + 1))
+      lir_a_get1((lae_i1 + 1))
+      lir_a_get((lae_b1 + 1))
       dummy: lir_a_st_w(band(bshr(lae_w0,8),255))
     if lae_op is IROP_LD_GLOB
       dummy: ld_abs(lae_u0 - 1)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_LEA_GLOB
       dummy: lea_data(lae_u0 - 1)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     if lae_op is IROP_ST_GLOB
-      a64_local_load(0,lir_a_vslot(lae_u0))
+      lir_a_get((lae_u0))
       # st_abs raises the owning arena mark for a heap pointer going into the
       # data section, but its guard reads task_id, which the slice zeroes while
       # it emits rows; the slice knows the task and raises the same mark here.
@@ -6323,14 +6477,14 @@ lower_ir_arm64:
       # the stack in the order this ABI expects after a reversal
       lae_j: 0
       as long as lae_j < lae_ac
-        a64_local_load(0,lir_a_vslot(peek_i32(arena + IR_ARG_AT,lae_k * 4) + 1))
+        lir_a_get((peek_i32(arena + IR_ARG_AT,lae_k * 4) + 1))
         a64_push(0)
         lae_k: peek_i32(arena + IR_ARG_PV,lae_k * 4) - 1
         lae_j: lae_j + 1
       dummy: lir_a_call(lae_u0 - 1,lae_ac)
       if lae_ac > 0
         a64_add_imm(31,31,lae_ac * 16)
-      a64_local_store(0,lir_a_vslot(lae_d))
+      lir_a_put((lae_d))
     lae_i: lae_i + 1
   dummy: lir_a_rf_keep(ir_fn_clen,lao_rf0,rf_n)
   dummy: lir_a_fix_resolve()
@@ -6375,6 +6529,7 @@ close_task:
   # lowering slice reads the body's own rows, so its output cannot depend on
   # whether the checker ran.
   ir_body_n: ir_n
+  dummy: lir_a_alloc(ir_fn_start,ir_body_n)
   dummy: ir_verify(clen)
   if ir_fail > 0
     if bad is 0

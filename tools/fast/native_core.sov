@@ -52,6 +52,10 @@ IR_ARG_SV: 324975000
 # the free window above the IR arenas and below ARENA_LEN; nothing else is here.
 IR_VDEF_AT: 330000000
 IR_VLU_AT: 330600000
+IR_VLOC_AT: 331200000
+IR_ROCC_AT: 331600000
+IR_VMAX: 74000
+LIR_REGN: 4
 IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
@@ -7387,6 +7391,23 @@ lir_lab_clear n:
 # displacement into whatever the slice left there.  Every record at or past the
 # task's first byte belongs to the body being replaced, so the slice drops
 # exactly those and appends the ones it recorded itself.
+# P2.4 step 2 -- the linear scan.  A value keeps one home for all of its life:
+# a pool register if the scan can give it one, otherwise the stack slot it had
+# before this step.  Rows are visited in order, which for straight-line rows is
+# also interval-start order, so the scan needs no sort, and nothing is evicted
+# mid-life: moving a live value out of a register would need its defining row to
+# have written a copy as well, and that is the store this step removes.
+#
+# The pool is rsi, rdi, r8 and r9.  Every other register is spoken for by a row
+# sequence that knows nothing about allocation: rax carries the accumulator and
+# the idiv dividend, rcx the second operand, the shift count and the index of a
+# memory load, rdx the idiv remainder, r10 the data-section address, r11 the
+# canary cookie, rsp and rbp the frame.  A call pops its arguments into rdi,
+# rsi, rdx, rcx, r8 and r9 -- four of the pool -- so a value whose interval
+# reaches a call row is not given a register at all and stays in its slot, which
+# is always correct and costs only the load the slot form already emitted.  Step
+# 4 gives those values a callee-saved home instead.
+
 # P2.4 step 1 -- live intervals, per task, before anything is emitted.
 #
 # Every row defines at most one value and names at most two, so a value's life is
@@ -7590,6 +7611,76 @@ lir_x_call id argc:
   if not
        bad: 31
   return 0
+lir_x_argscan n:
+  lxs_i: 0
+  as long as lxs_i < ir_arg_n
+    lxs_v: peek_i32(arena + IR_ARG_AT,lxs_i * 4) + 1
+    if lxs_v > 0
+      if lxs_v <= IR_VMAX
+        poke_i64(arena + IR_VLU_AT,lxs_v * 8,n - 1)
+    lxs_i: lxs_i + 1
+  return 0
+
+lir_x_take i d e n:
+  # a call row inside the interval owns all four pool registers for its argument
+  # pops, so this value keeps its slot
+  lxt_s: i
+  lxt_e: e
+  if lxt_e >= n
+    lxt_e: n - 1
+  as long as lxt_s <= lxt_e
+    if band(peek_i64(ir_base + lxt_s * 16,0),255) is IROP_CALL
+      return 0
+    lxt_s: lxt_s + 1
+  lxt_r: 0
+  lxt_free: 0 - 1
+  as long as lxt_r < LIR_REGN
+    if peek_i64(arena + IR_ROCC_AT,lxt_r * 8) is 0
+      if lxt_free < 0
+        lxt_free: lxt_r
+    lxt_r: lxt_r + 1
+  if lxt_free >= 0
+    poke_i32(arena + IR_VLOC_AT,d * 4,lxt_free + 1)
+    poke_i64(arena + IR_ROCC_AT,lxt_free * 8,d)
+  return 0
+lir_x_alloc f n:
+  dummy: lir_x_argscan(n)
+  lxa_v: ir_vn
+  if lxa_v > IR_VMAX
+    lxa_v: IR_VMAX
+  lxa_i: 0
+  as long as lxa_i <= lxa_v
+    poke_i32(arena + IR_VLOC_AT,lxa_i * 4,0)
+    lxa_i: lxa_i + 1
+  lxa_r: 0
+  as long as lxa_r < LIR_REGN
+    poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
+    lxa_r: lxa_r + 1
+  lxa_i: f
+  as long as lxa_i < n
+    lxa_p: ir_base + lxa_i * 16
+    lxa_op: band(peek_i64(lxa_p,0),255)
+    lxa_r: 0
+    as long as lxa_r < LIR_REGN
+      lxa_o: peek_i64(arena + IR_ROCC_AT,lxa_r * 8)
+      if lxa_o > 0
+        if peek_i64(arena + IR_VLU_AT,lxa_o * 8) < lxa_i
+          poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
+      lxa_r: lxa_r + 1
+    lxa_d: band(bshr(peek_i64(lxa_p,0),48),65535) + band(peek_i64(lxa_p,8),255) * 65536
+    if lxa_d > 0
+      if lxa_d <= lxa_v
+        lxa_def: 0
+        if lxa_op >= 3
+          if lxa_op <= 24
+            lxa_def: 1
+        if lxa_def is 1
+          lxa_end: peek_i64(arena + IR_VLU_AT,lxa_d * 8)
+          if lxa_end > lxa_i
+            lir_x_take(lxa_i,lxa_d,lxa_end,n)
+    lxa_i: lxa_i + 1
+  return 0
+
 lir_x_vslot raw:
   return loc_n + raw - 2
 # A memory primitive is one instruction once its operands are in place: a load
@@ -7623,6 +7714,49 @@ lir_x_st_w tw:
   poke_i32(code,clen,168069448)
   clen: clen + 4
   return 0
+# A row writes its result to the register the scan gave that value, or to the
+# value's slot when the scan gave it nothing.
+lir_x_put v:
+  lpv_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lpv_l is 0
+    lpv_s: lir_x_vslot(v) + 1
+    poke_byte(code,clen,72)
+    poke_byte(code,clen + 1,137)
+    poke_byte(code,clen + 2,133)
+    poke_i32(code,clen + 3,0 - lpv_s * 8)
+    clen: clen + 7
+    return 0
+  if lpv_l is 1
+    poke_i32(code,clen,13011272)
+  if lpv_l is 2
+    poke_i32(code,clen,13076808)
+  if lpv_l is 3
+    poke_i32(code,clen,12618057)
+  if lpv_l is 4
+    poke_i32(code,clen,12683593)
+  clen: clen + 3
+  return 0
+lir_x_get v:
+  lgv_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lgv_l is 0
+    lgv_s: lir_x_vslot(v) + 1
+    poke_byte(code,clen,72)
+    poke_byte(code,clen + 1,139)
+    poke_byte(code,clen + 2,133)
+    poke_i32(code,clen + 3,0 - lgv_s * 8)
+    clen: clen + 7
+    return 0
+  if lgv_l is 1
+    poke_i32(code,clen,15763784)
+  if lgv_l is 2
+    poke_i32(code,clen,16288072)
+  if lgv_l is 3
+    poke_i32(code,clen,12618060)
+  if lgv_l is 4
+    poke_i32(code,clen,13142348)
+  clen: clen + 3
+  return 0
+
 lir_x_load_slot s:
   lxls_o: 0 - (s + 1) * 8
   poke_byte(code,clen,72)
@@ -7860,7 +7994,7 @@ lower_ir_x64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
-  dummy: lir_x_ivals(ir_fn_start,ir_body_n)
+  dummy: lir_x_ivals(ir_fn_start,ir_n)
   dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
   lxe_i: ir_fn_start
   as long as lxe_i < ir_body_n
@@ -7880,45 +8014,45 @@ lower_ir_x64:
       if band(lxe_fl,F_SIDE) is F_SIDE
         lxe_v: peek_i64(ir_side_base,(lxe_u1 - 1) * 8)
       mov_imm(lxe_v)
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_LD_LOC
       lir_x_load_slot(lxe_u0 - 1)
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_ST_LOC
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
+      lir_x_get((lxe_u0))
       lir_x_store_slot(lxe_d - 1)
     if lxe_op is IROP_MOV
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_get((lxe_u0))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_NEG
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
+      lir_x_get((lxe_u0))
       poke_i32(code,clen,14219080)
       clen: clen + 3
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_NOT
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
+      lir_x_get((lxe_u0))
       poke_i32(code,clen,13694792)
       clen: clen + 3
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op >= 3
       if lxe_op <= 24
-        lir_x_load_slot(lir_x_vslot(lxe_u0))
+        lir_x_get((lxe_u0))
         poke_byte(code,clen,80)
         clen: clen + 1
-        lir_x_load_slot(lir_x_vslot(lxe_u1))
+        lir_x_get((lxe_u1))
         poke_i32(code,clen,1489078600)
         clen: clen + 4
         bin_op(lxe_op)
-        lir_x_store_slot(lir_x_vslot(lxe_d))
+        lir_x_put((lxe_d))
     if lxe_op is IROP_RET
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
+      lir_x_get((lxe_u0))
       lir_x_ret(lxo_can)
     if lxe_op is IROP_LABEL
       dummy: lir_lab_set(lxe_u0 - 1 - ir_lab_base)
     if lxe_op is IROP_JMP
       dummy: lir_x_jmp(lxe_u0 - 1 - ir_lab_base)
     if lxe_op is IROP_BR
-      lir_x_load_slot(lir_x_vslot(lxe_u1))
+      lir_x_get((lxe_u1))
       dummy: test_rax()
       if band(lxe_fl,F_IFNZ) is F_IFNZ
         dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,1)
@@ -7932,11 +8066,11 @@ lower_ir_x64:
       lxe_ix: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
       lxe_kb: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
       lxe_bs: peek_i32(arena + IR_ARG_AT,lxe_kb * 4)
-      lir_x_load_slot(lir_x_vslot(lxe_ix + 1))
+      lir_x_get((lxe_ix + 1))
       w3(72,137,193)              # mov rcx, rax
-      lir_x_load_slot(lir_x_vslot(lxe_bs + 1))
+      lir_x_get((lxe_bs + 1))
       dummy: lir_x_ld_w(band(bshr(lxe_w0,8),255))
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_MEM_ST
       # the chain holds [base, index, value]: park the value, then fill rcx and
       # rdx from the tail back to the base
@@ -7946,24 +8080,24 @@ lower_ir_x64:
       lxe_i1: peek_i32(arena + IR_ARG_AT,lxe_k1 * 4)
       lxe_k2: peek_i32(arena + IR_ARG_PV,lxe_k1 * 4) - 1
       lxe_b1: peek_i32(arena + IR_ARG_AT,lxe_k2 * 4)
-      lir_x_load_slot(lir_x_vslot(lxe_v0 + 1))
+      lir_x_get((lxe_v0 + 1))
       poke_byte(code,clen,80)     # push rax
       clen: clen + 1
-      lir_x_load_slot(lir_x_vslot(lxe_i1 + 1))
+      lir_x_get((lxe_i1 + 1))
       w3(72,137,193)              # mov rcx, rax
-      lir_x_load_slot(lir_x_vslot(lxe_b1 + 1))
+      lir_x_get((lxe_b1 + 1))
       w3(72,137,194)              # mov rdx, rax
       poke_byte(code,clen,88)     # pop rax
       clen: clen + 1
       dummy: lir_x_st_w(band(bshr(lxe_w0,8),255))
     if lxe_op is IROP_LD_GLOB
       dummy: ld_abs(lxe_u0 - 1)
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_LEA_GLOB
       dummy: lea_data(lxe_u0 - 1)
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     if lxe_op is IROP_ST_GLOB
-      lir_x_load_slot(lir_x_vslot(lxe_u0))
+      lir_x_get((lxe_u0))
       # st_abs raises the owning arena mark when the value going into the data
       # section is a heap pointer, but its guard reads task_id, which the slice
       # zeroes while it emits rows.  The slice knows the task, so it raises the
@@ -7997,7 +8131,7 @@ lower_ir_x64:
       # ends up on top of the stack and the pops fill rdi, rsi, rdx, rcx, ...
       lxe_j: 0
       as long as lxe_j < lxe_ac
-        lir_x_load_slot(lir_x_vslot(peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1))
+        lir_x_get((peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1))
         poke_byte(code,clen,80)
         clen: clen + 1
         lxe_k: peek_i32(arena + IR_ARG_PV,lxe_k * 4) - 1
@@ -8015,7 +8149,7 @@ lower_ir_x64:
         poke_byte(code,clen + 2,196)
         poke_byte(code,clen + 3,16)
         clen: clen + 4
-      lir_x_store_slot(lir_x_vslot(lxe_d))
+      lir_x_put((lxe_d))
     lxe_i: lxe_i + 1
   dummy: lir_x_rf_keep(ir_fn_clen,lxo_rf0,rf_n)
   dummy: lir_fix_resolve()
@@ -8058,6 +8192,7 @@ close_task:
   # lowering slice reads the body's own rows, so its output cannot depend on
   # whether the checker ran.
   ir_body_n: ir_n
+  dummy: lir_x_alloc(ir_fn_start,ir_body_n)
   dummy: ir_verify(clen)
   if ir_fail > 0
     if bad is 0

@@ -4506,3 +4506,30 @@ figures are the register-pressure budget: with jumps inflating the peaks by
 construction, 42 tasks fit in eight registers and 9 fit in four, so the
 caller-saved pool alone covers more than a third of the corpus before any
 callee-saved register or spill slot is needed.
+
+## P2.4 step 2: linear scan, caller-saved pool, both ISAs (2026-11-14)
+
+A value now keeps one home for its whole life: a pool register if the scan can give it
+one, otherwise the stack slot it already had.  Pool x86-64 `rsi, rdi, r8, r9`; ARM64
+`x3..x8`.  `rax/rcx/rdx/r10/r11` (x86-64) and `x0/x1/x2/x9/x10` (ARM64) stay reserved as
+scratch, so no row sequence can clobber an allocated value.
+
+Step 2 allocates arithmetic results only (`IROP 3..24`).  `IROP_PARAM` is excluded: that
+row stores through a raw local slot, not the value accessor.  A value whose interval
+touches a `CALL` or memory row keeps its slot -- those rows read operands through the
+argument table, which a row's `u0`/`u1` do not show, and a call loads its arguments into
+the very registers the pool hands out.  Argument reads are accounted for without decoding
+a chain: `lir_x_argscan`/`lir_a_argscan` walk the task's argument table once and mark
+every value named there live to the end of the task.
+
+| measurement | before | after |
+|---|---|---|
+| x86-64 slice, `native_core_arm64.sov` as input | 53,766 B | **53,366 B** (ratio 3.410x -> 3.385x) |
+| ARM64 slice, same input | 54,104 B | see `LOWER_DUMP` |
+| 63-program differential, x86-64 | 61/0/2 | **61/0/1** |
+| 63-program differential, ARM64 | 61/0/2 | **61/0/1** |
+
+Gates: `rebuild.py` `shipped == gen1 == gen2` both ISAs (461,939 B / 395,196 B),
+`bootstrap.sh` clean, `fast_verify.py` 22/22, self-host fixpoint `gen2 == gen3` both ISAs.
+The win is small because most values cross a call row; step 4 lifts that with the
+callee-saved bank.
