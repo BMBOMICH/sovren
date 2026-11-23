@@ -6050,10 +6050,9 @@ lir_a_alloc f n:
     laa_d: band(bshr(peek_i64(laa_p,0),48),65535) + band(peek_i64(laa_p,8),255) * 65536
     if laa_d > 0
       if laa_d <= laa_v
-        laa_ok: 0
-        if laa_op >= 3
-          if laa_op <= 24
-            laa_ok: 1
+        laa_ok: lir_a_defs(laa_op)
+        if laa_op is IROP_PARAM
+          laa_ok: 0
         if laa_ok is 1
           laa_end: peek_i64(arena + IR_VLU_AT,laa_d * 8)
           if laa_end > laa_i

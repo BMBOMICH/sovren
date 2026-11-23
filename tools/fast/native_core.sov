@@ -7670,10 +7670,9 @@ lir_x_alloc f n:
     lxa_d: band(bshr(peek_i64(lxa_p,0),48),65535) + band(peek_i64(lxa_p,8),255) * 65536
     if lxa_d > 0
       if lxa_d <= lxa_v
-        lxa_def: 0
-        if lxa_op >= 3
-          if lxa_op <= 24
-            lxa_def: 1
+        lxa_def: lir_x_defs(lxa_op)
+        if lxa_op is IROP_PARAM
+          lxa_def: 0
         if lxa_def is 1
           lxa_end: peek_i64(arena + IR_VLU_AT,lxa_d * 8)
           if lxa_end > lxa_i

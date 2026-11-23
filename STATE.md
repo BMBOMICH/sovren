@@ -4533,3 +4533,24 @@ Gates: `rebuild.py` `shipped == gen1 == gen2` both ISAs (461,939 B / 395,196 B),
 `bootstrap.sh` clean, `fast_verify.py` 22/22, self-host fixpoint `gen2 == gen3` both ISAs.
 The win is small because most values cross a call row; step 4 lifts that with the
 callee-saved bank.
+
+## P2.4 step 3: every row class allocates (2026-11-14)
+
+The arith-only restriction from step 2 is gone: any value `lir_[xa]_defs` reports may take
+a register, except `IROP_PARAM`, whose row stores through a raw local slot instead of the
+value accessor.  Rows that produce their result through the argument table (call results,
+`MEM_LD`) still keep their slot, because their interval reaches a call or memory row.
+
+| measurement | step 2 | step 3 |
+|---|---|---|
+| x86-64 slice, `native_core_arm64.sov` as input | 53,366 B | **52,982 B** (3.385x -> 3.360x) |
+| x86-64 shipped compiler | 461,939 B | **460,647 B** |
+| 63-program differential, x86-64 | 61/0/1 | **61/0/1** |
+| 63-program differential, ARM64 | 61/0/1 | **61/0/1** |
+
+ARM64 output is byte-identical to step 2 (395,196 B): every lowered ARM64 task has a call
+or memory row in the interval of each value it defines, so the scan declines them all --
+harmless, and exactly what step 4's callee-saved bank unlocks.  Gates green on both ISAs:
+`rebuild` shipped == gen1 == gen2, `bootstrap.sh` clean, `fast_verify.py` 22/22, self-host
+fixpoint `gen2 == gen3`.
+
