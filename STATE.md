@@ -4554,3 +4554,55 @@ harmless, and exactly what step 4's callee-saved bank unlocks.  Gates green on b
 `rebuild` shipped == gen1 == gen2, `bootstrap.sh` clean, `fast_verify.py` 22/22, self-host
 fixpoint `gen2 == gen3`.
 
+## P2.4 step 4: callee-saved bank, x86-64, and the table-index bug that was hiding under it (2026-11-14)
+
+A value whose interval reaches a `CALL` row could not keep a caller-saved register: the
+call pops its arguments into `rsi/rdi/r8/r9`, the very registers the pool hands out.  The
+scan now gives those values the callee-saved half of the pool -- `rbx, r12..r15` -- and the
+prologue saves exactly the mask of registers the scan used, the epilogue restores it before
+every `return`.  The mask is known before the first prologue byte is emitted because
+`lir_x_alloc` runs in `close_task`, ahead of `lower_ir_x64`.
+
+The alignment bytes the bank needs are free: an odd push count leaves `rsp` eight bytes off
+the sixteen a call needs, so eight more bytes go into the frame (`sub rsp, n`) instead of an
+`sub`/`add` pair in the prologue and every epilogue.  The epilogue is `leave`, which drops
+the frame whatever its size, so the adjust costs nothing to undo.  Dropping the pad pair is
+what makes the step a win at all: with the pad the slice grew to 53,356 B.
+
+**The bug.**  The first attempt at the bank failed four programs (`mand`, `strwork`,
+`strsortprobe`, `library_collections_smoke`); `mand` printed `0` instead of `15825`, and
+`LIR_SKIP` at every task id but 86 still failed -- task 86 was the one that mattered.  Dumping
+that task's lowered bytes under `LIR_REGN: 4` and `5` and disassembling both showed a
+`mov %rbx,%rax` in a task whose mask was zero and whose allocation had assigned nothing.  The
+cause is a value-index off-by-one that predates this step: a row stores its def as `id+1`, so
+the indexes a task uses are `2..ir_vn+1`, but `lir_x_ivals` cleared `IR_VDEF/IR_VLU` and
+`lir_x_alloc` cleared `IR_VLOC/IR_ROCC` only up to `ir_vn`, and the allocator only considered
+values up to `ir_vn`.  The last value of every task therefore read the *previous* task's
+`VLOC` entry.  That is self-consistent while the lie points at a caller-saved register -- the
+task writes and reads the same register -- which is why the corpus never caught it at the
+caller-saved pool widths; with `rbx` in the pool the same stale entry named a register the
+task never saved, so a caller's value died across the call.  Both cores now bound their
+tables and the allocation by `ir_vn + 1`.
+
+| measurement | step 3 | step 4 |
+|---|---|---|
+| x86-64 slice, `native_core_arm64.sov` as input (parser total 15,767 B) | 52,982 B (3.360x) | **52,852 B (3.352x)** |
+| same, `LIR_REGN: 4` (caller-saved only) + the index fix | 52,990 B (3.361x) | -- |
+| x86-64 shipped compiler (self-host, `gen2 == gen3`) | 460,647 B | 463,380 B |
+| 149-program differential over `tests/**/*.sov`, x86-64 | -- | **117 identical, 0 behavioural, 31 both-reject** |
+| 63-program differential, ARM64 (qemu) | 61/0/1 | **61/0/2** |
+
+The shipped size grows by 2,733 B although the slice shrinks.  The index fix is the reason:
+values that the stale entry had (wrongly, but harmlessly at the caller-saved widths) put in a
+register now spill honestly, and a self-host build has far more of those than the slice input
+does.  The bank recovers 138 B of it.  The 149-program differential's only reported difference
+is `tests/termkit-demo.sov`, which prints heap addresses and differs between any two runs.
+
+Gates, both ISAs: `rebuild.py` `shipped == gen1 == gen2` (x86-64 463,380 B, ARM64 395,352 B),
+`bootstrap.sh` clean (`shipped == gen1 == gen2 == gen3`), `fast_verify.py` 22/22, `gen2 ==
+gen3`.  Probes unchanged: `eqprobe` prints `1 0 1 0 0 1 1 4097 20000`, `mand` prints `15825`.
+
+Not delivered in this step: the ARM64 callee-saved bank (`x19..x28`).  The ARM64 core carries
+the index fix and its output moves by 156 B because of it, but no ARM64 value reaches a
+register yet, so ARM64 has no bank to save.  Step 5 (`IROP_PHI`, loop unlock, `call_at`,
+Goose-16) is untouched.

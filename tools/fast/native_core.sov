@@ -55,7 +55,9 @@ IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
 IR_VMAX: 74000
-LIR_REGN: 4
+LIR_REGN: 5
+lcr_mask: 0
+lcr_pad: 0
 IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
@@ -7442,8 +7444,15 @@ lir_x_defs op:
     return 1
   return 0
 lir_x_ivals f n:
+  # A value's index in these tables is its id stored +1, so the highest index a
+  # task can use is ir_vn + 1.  Clearing only up to ir_vn leaves the last value
+  # of every task holding the previous task's entry, which the lowering then
+  # reads as if the scan had given this task a register.
+  lxi_top: ir_vn + 1
+  if lxi_top > IR_VMAX
+    lxi_top: IR_VMAX
   lxi_i: 0
-  as long as lxi_i <= ir_vn
+  as long as lxi_i <= lxi_top
     poke_i64(arena + IR_VDEF_AT,lxi_i * 8,0 - 1)
     poke_i64(arena + IR_VLU_AT,lxi_i * 8,0 - 1)
     lxi_i: lxi_i + 1
@@ -7467,17 +7476,17 @@ lir_x_ivals f n:
       if lxi_br < 0
         lxi_br: lxi_j
     if lxi_d > 0
-      if lxi_d <= ir_vn
+      if lxi_d <= lxi_top
         lxi_def: lir_x_defs(lxi_op)
         if lxi_def is 1
           poke_i64(arena + IR_VDEF_AT,lxi_d * 8,lxi_j)
     # both operand slots are counted as reads whatever the opcode, because a
     # lifetime that is overstated is safe and one that is understated is not
     if lxi_u0 > 0
-      if lxi_u0 <= ir_vn
+      if lxi_u0 <= lxi_top
         poke_i64(arena + IR_VLU_AT,lxi_u0 * 8,lxi_j)
     if lxi_u1 > 0
-      if lxi_u1 <= ir_vn
+      if lxi_u1 <= lxi_top
         poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
     lxi_j: lxi_j + 1
   if lxi_br >= 0
@@ -7485,7 +7494,7 @@ lir_x_ivals f n:
     as long as lxi_j < n
       lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
       if lxi_d > 0
-        if lxi_d <= ir_vn
+        if lxi_d <= lxi_top
           if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= 0
             if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= lxi_br
               poke_i64(arena + IR_VLU_AT,lxi_d * 8,n - 1)
@@ -7495,6 +7504,9 @@ lir_x_ivals f n:
 # many values are read by exactly one row -- the numbers the allocator's register
 # pressure will be made of
 lir_x_ivstats f n:
+  lxi_top2: ir_vn + 1
+  if lxi_top2 > IR_VMAX
+    lxi_top2: IR_VMAX
   lxi_c: 0
   lxi_live: 0
   lxi_max: 0
@@ -7503,7 +7515,7 @@ lir_x_ivstats f n:
   as long as lxi_j < n
     lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
     if lxi_d > 0
-      if lxi_d <= ir_vn
+      if lxi_d <= lxi_top2
         lxi_vs: peek_i64(arena + IR_VDEF_AT,lxi_d * 8)
         lxi_ve: peek_i64(arena + IR_VLU_AT,lxi_d * 8)
         if lxi_vs >= 0
@@ -7523,7 +7535,7 @@ lir_x_ivstats f n:
     as long as lxi_k < n
       lxi_d2: band(bshr(peek_i64(ir_base + lxi_k * 16,0),48),65535) + band(peek_i64(ir_base + lxi_k * 16,8),255) * 65536
       if lxi_d2 > 0
-        if lxi_d2 <= ir_vn
+        if lxi_d2 <= lxi_top2
           lxi_vs2: peek_i64(arena + IR_VDEF_AT,lxi_d2 * 8)
           lxi_ve2: peek_i64(arena + IR_VLU_AT,lxi_d2 * 8)
           if lxi_vs2 >= 0
@@ -7622,17 +7634,19 @@ lir_x_argscan n:
   return 0
 
 lir_x_take i d e n:
-  # a call row inside the interval owns all four pool registers for its argument
-  # pops, so this value keeps its slot
+  # A call row pops its arguments into the caller-saved half of the pool, so a
+  # value whose interval reaches one may only live in rbx/r12..r15 -- the
+  # prologue saves those for exactly the mask this scan sets.
+  lxt_need: 0
   lxt_s: i
   lxt_e: e
   if lxt_e >= n
     lxt_e: n - 1
   as long as lxt_s <= lxt_e
     if band(peek_i64(ir_base + lxt_s * 16,0),255) is IROP_CALL
-      return 0
+      lxt_need: 4
     lxt_s: lxt_s + 1
-  lxt_r: 0
+  lxt_r: lxt_need
   lxt_free: 0 - 1
   as long as lxt_r < LIR_REGN
     if peek_i64(arena + IR_ROCC_AT,lxt_r * 8) is 0
@@ -7642,10 +7656,15 @@ lir_x_take i d e n:
   if lxt_free >= 0
     poke_i32(arena + IR_VLOC_AT,d * 4,lxt_free + 1)
     poke_i64(arena + IR_ROCC_AT,lxt_free * 8,d)
+    if lxt_free >= 4
+      lxt_bit: lxt_free - 4
+      lcr_mask: bor(lcr_mask,bshl(1,lxt_bit))
   return 0
 lir_x_alloc f n:
+  lcr_mask: 0
+  lcr_pad: 0
   dummy: lir_x_argscan(n)
-  lxa_v: ir_vn
+  lxa_v: ir_vn + 1
   if lxa_v > IR_VMAX
     lxa_v: IR_VMAX
   lxa_i: 0
@@ -7733,6 +7752,16 @@ lir_x_put v:
     poke_i32(code,clen,12618057)
   if lpv_l is 4
     poke_i32(code,clen,12683593)
+  if lpv_l is 5
+    poke_i32(code,clen,12814664)
+  if lpv_l is 6
+    poke_i32(code,clen,12880201)
+  if lpv_l is 7
+    poke_i32(code,clen,12945737)
+  if lpv_l is 8
+    poke_i32(code,clen,13011273)
+  if lpv_l is 9
+    poke_i32(code,clen,13076809)
   clen: clen + 3
   return 0
 lir_x_get v:
@@ -7753,6 +7782,16 @@ lir_x_get v:
     poke_i32(code,clen,12618060)
   if lgv_l is 4
     poke_i32(code,clen,13142348)
+  if lgv_l is 5
+    poke_i32(code,clen,14190920)
+  if lgv_l is 6
+    poke_i32(code,clen,14715212)
+  if lgv_l is 7
+    poke_i32(code,clen,15239500)
+  if lgv_l is 8
+    poke_i32(code,clen,15763788)
+  if lgv_l is 9
+    poke_i32(code,clen,16288076)
   clen: clen + 3
   return 0
 
@@ -7797,7 +7836,67 @@ lir_x_arg i:
   poke_byte(code,clen + 3,16)
   clen: clen + 4
   return 0
+# The callee-saved registers a task's values live in have to be saved around
+# it, and only those: the mask comes from the scan, which runs before the
+# prologue is a single byte long.  An odd number of pushes would break the
+# sixteen-byte alignment a call needs, so the prologue also reserves eight bytes
+# in that case and the epilogue gives them back.
+lxs_mask_push:
+  lmp_b: 0
+  lmp_k: 0
+  as long as lmp_b < 5
+    if band(bshr(lcr_mask,lmp_b),1) is 1
+      lmp_k: lmp_k + 1
+      if lmp_b is 0
+        poke_byte(code,clen,83)
+        clen: clen + 1
+      if lmp_b is 1
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,84)
+        clen: clen + 2
+      if lmp_b is 2
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,85)
+        clen: clen + 2
+      if lmp_b is 3
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,86)
+        clen: clen + 2
+      if lmp_b is 4
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,87)
+        clen: clen + 2
+    lmp_b: lmp_b + 1
+  lcr_pad: 0
+  return 0
+lxs_mask_pop:
+  lmp_b: 4
+  as long as lmp_b >= 0
+    if band(bshr(lcr_mask,lmp_b),1) is 1
+      if lmp_b is 0
+        poke_byte(code,clen,91)
+        clen: clen + 1
+      if lmp_b is 1
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,92)
+        clen: clen + 2
+      if lmp_b is 2
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,93)
+        clen: clen + 2
+      if lmp_b is 3
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,94)
+        clen: clen + 2
+      if lmp_b is 4
+        poke_byte(code,clen,65)
+        poke_byte(code,clen + 1,95)
+        clen: clen + 2
+    lmp_b: lmp_b - 1
+  return 0
+
 lir_x_ret cs:
+  dummy: lxs_mask_pop()
   if cs >= 0
     poke_byte(code,clen,80)
     poke_byte(code,clen + 1,80)
@@ -7970,8 +8069,21 @@ lower_ir_x64:
     lxo_can: lxo_slots
     lxo_slots: lxo_slots + 1
   lxo_frame: (lxo_slots * 8 + 15) / 16 * 16
+  # An odd number of saved registers leaves rsp eight bytes off the sixteen a
+  # call needs.  Eight more bytes of frame fix that for free: the epilogue is
+  # `leave`, which drops the frame whatever its size, so no add/sub pair is
+  # emitted for the alignment alone.
+  lxo_pc: 0
+  lxo_mb: 0
+  as long as lxo_mb < 5
+    if band(bshr(lcr_mask,lxo_mb),1) is 1
+      lxo_pc: lxo_pc + 1
+    lxo_mb: lxo_mb + 1
+  if band(lxo_pc,1) is 1
+    lxo_frame: lxo_frame + 8
   poke_i32(code,clen,lxo_frame)
   clen: clen + 4
+  dummy: lxs_mask_push()
   if lxo_can >= 0
     # The cookie is built in r11, not rcx: the rows that follow bind the
     # parameters out of the ABI registers, and rcx is the fourth of them.

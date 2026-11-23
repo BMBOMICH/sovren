@@ -508,3 +508,40 @@ moved clear of it.
 * `<= sa` translation-speed parity, `<= 0.6 ms` hello, and the §4A.4 rooflines.
 * Constant-time crypto timing, TLS handshakes, Wycheproof vectors.
 * `--tiny` (`p_align=1`) mode, which is not implemented in this revision.
+
+### IR-2b 5/5: the callee-saved bank, and the index bug it exposed (step 4)
+
+Values that live across a call may not keep a caller-saved register, because a call pops its
+arguments into `rsi/rdi/r8/r9`.  The scan now hands those values `rbx` and `r12..r15` and the
+task saves exactly the mask it used; the alignment the extra pushes cost goes into the frame
+rather than into a `sub`/`add` pair, since the epilogue is `leave`.
+
+Getting there needed a fix that was overdue: **a row stores its def as `id+1`, so a task's
+value indexes run `2..ir_vn+1`, and every table in the lowering was cleared and bounded at
+`ir_vn`.**  The last value of each task read the previous task's `VLOC` entry.  While the pool
+was caller-saved only, that lie stayed self-consistent -- the task wrote and read the same
+register -- and only became a wrong answer once the register it named was one the task had to
+save.  `mand` printing `0` instead of `15825` was the first symptom; dumping the lowered bytes
+of the one task (`LIR_SKIP: 86`) whose parser emission hid the fault and disassembling them
+under both widths found a `mov %rbx,%rax` in a task with an empty mask.
+
+| measurement | step 3 | step 4 |
+|---|---|---|
+| x86-64 slice (`LOWER_DUMP`: parser total 15,767 B over 43 tasks) | 52,982 B = 3.360x | **52,852 B = 3.352x** |
+| x86-64 slice at `LIR_REGN: 4` with the index fix only | -- | 52,990 B = 3.361x |
+| x86-64 shipped compiler (self-host fixed point) | 460,647 B | 463,380 B |
+| ARM64 shipped compiler | 395,196 B | 395,352 B |
+| 149-program differential, x86-64 (`tests/**/*.sov`) | -- | 117 identical, 0 behavioural, 31 both-reject |
+| 63-program differential, ARM64 under qemu | 61/0/1 | 61/0/2 |
+| `fast_verify.py` | 22/22 | 22/22 |
+| `rebuild.py` + `bootstrap.sh` | clean | clean, both ISAs `shipped == gen1 == gen2 == gen3` |
+
+The shipped x86-64 size grows 0.6 % while the slice shrinks: the index fix makes several
+hundred values that the stale entry had (harmlessly, at the caller-saved widths) placed in a
+register spill honestly instead, and a self-host build contains far more of those than the
+slice input does.  The bank pays back 138 B of the 2,733 B.  The one non-identical program in
+the 149-program differential is `tests/termkit-demo.sov`, which prints heap addresses.
+
+The ARM64 core carries the index fix but not the bank: no ARM64 value reaches a register yet
+(every lowered ARM64 task has a call or memory row inside each value's interval), so there is
+nothing for a bank to save.  `x19..x28` is the planned pool and remains step 4's open half.

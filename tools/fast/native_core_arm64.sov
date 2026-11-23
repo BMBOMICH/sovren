@@ -5881,8 +5881,15 @@ lir_a_defs op:
     return 1
   return 0
 lir_a_ivals f n:
+  # A value's index in these tables is its id stored +1, so the highest index a
+  # task can use is ir_vn + 1.  Clearing only up to ir_vn leaves the last value
+  # of every task holding the previous task's entry, which the lowering then
+  # reads as if the scan had given this task a register.
+  lai_top: ir_vn + 1
+  if lai_top > IR_VMAX
+    lai_top: IR_VMAX
   lai_i: 0
-  as long as lai_i <= ir_vn
+  as long as lai_i <= lai_top
     poke_i64(arena + IR_VDEF_AT,lai_i * 8,0 - 1)
     poke_i64(arena + IR_VLU_AT,lai_i * 8,0 - 1)
     lai_i: lai_i + 1
@@ -5906,17 +5913,17 @@ lir_a_ivals f n:
       if lai_br < 0
         lai_br: lai_j
     if lai_d > 0
-      if lai_d <= ir_vn
+      if lai_d <= lai_top
         lai_def: lir_a_defs(lai_op)
         if lai_def is 1
           poke_i64(arena + IR_VDEF_AT,lai_d * 8,lai_j)
     # both operand slots are counted as reads whatever the opcode, because a
     # lifetime that is overstated is safe and one that is understated is not
     if lai_u0 > 0
-      if lai_u0 <= ir_vn
+      if lai_u0 <= lai_top
         poke_i64(arena + IR_VLU_AT,lai_u0 * 8,lai_j)
     if lai_u1 > 0
-      if lai_u1 <= ir_vn
+      if lai_u1 <= lai_top
         poke_i64(arena + IR_VLU_AT,lai_u1 * 8,lai_j)
     lai_j: lai_j + 1
   if lai_br >= 0
@@ -5924,7 +5931,7 @@ lir_a_ivals f n:
     as long as lai_j < n
       lai_d: band(bshr(peek_i64(ir_base + lai_j * 16,0),48),65535) + band(peek_i64(ir_base + lai_j * 16,8),255) * 65536
       if lai_d > 0
-        if lai_d <= ir_vn
+        if lai_d <= lai_top
           if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= 0
             if peek_i64(arena + IR_VDEF_AT,lai_d * 8) >= lai_br
               poke_i64(arena + IR_VLU_AT,lai_d * 8,n - 1)
@@ -5934,6 +5941,9 @@ lir_a_ivals f n:
 # many values are read by exactly one row -- the numbers the allocator's register
 # pressure will be made of
 lir_a_ivstats f n:
+  lai_top2: ir_vn + 1
+  if lai_top2 > IR_VMAX
+    lai_top2: IR_VMAX
   lai_c: 0
   lai_live: 0
   lai_max: 0
@@ -5942,7 +5952,7 @@ lir_a_ivstats f n:
   as long as lai_j < n
     lai_d: band(bshr(peek_i64(ir_base + lai_j * 16,0),48),65535) + band(peek_i64(ir_base + lai_j * 16,8),255) * 65536
     if lai_d > 0
-      if lai_d <= ir_vn
+      if lai_d <= lai_top2
         lai_vs: peek_i64(arena + IR_VDEF_AT,lai_d * 8)
         lai_ve: peek_i64(arena + IR_VLU_AT,lai_d * 8)
         if lai_vs >= 0
@@ -5962,7 +5972,7 @@ lir_a_ivstats f n:
     as long as lai_k < n
       lai_d2: band(bshr(peek_i64(ir_base + lai_k * 16,0),48),65535) + band(peek_i64(ir_base + lai_k * 16,8),255) * 65536
       if lai_d2 > 0
-        if lai_d2 <= ir_vn
+        if lai_d2 <= lai_top2
           lai_vs2: peek_i64(arena + IR_VDEF_AT,lai_d2 * 8)
           lai_ve2: peek_i64(arena + IR_VLU_AT,lai_d2 * 8)
           if lai_vs2 >= 0
@@ -6025,7 +6035,7 @@ lir_a_take i d e n:
   return 0
 lir_a_alloc f n:
   dummy: lir_a_argscan(n)
-  laa_v: ir_vn
+  laa_v: ir_vn + 1
   if laa_v > IR_VMAX
     laa_v: IR_VMAX
   laa_i: 0
