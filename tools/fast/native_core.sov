@@ -10653,18 +10653,11 @@ emit_prelude:
 #
 # Throughput: the round constants moved from a 64-arm if-chain into a table and
 # the compression body is the same one the SHA-NI kernel replaces on hardware.
-bid_ch x y z:
-    return bxor(band(x, y), band(bxor(x, 4294967295), z))
-bid_maj x y z:
-    return bxor(bxor(band(x, y), band(x, z)), band(y, z))
-bid_bs0 x:
-    return wxor(wxor(rotr(x, 2), rotr(x, 13)), rotr(x, 22))
-bid_bs1 x:
-    return wxor(wxor(rotr(x, 6), rotr(x, 11)), rotr(x, 25))
-bid_ss0 x:
-    return wxor(wxor(rotr(x, 7), rotr(x, 18)), shr(x, 3))
-bid_ss1 x:
-    return wxor(wxor(rotr(x, 17), rotr(x, 19)), shr(x, 10))
+# The six round helpers that used to sit here named `wxor`, `rotr` and `shr`,
+# none of which exist as intrinsics, and nothing called them: bid_sw below
+# computes the same steps inline.  They survived only because reachability DCE
+# dropped them, which turned any change to the slice's own reachability answer
+# into an unresolved-symbol error in an unrelated task.
 bid_k i:
     if i is 0 
          return 1116352408

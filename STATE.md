@@ -4426,3 +4426,30 @@ about whether to give the runtime an IR form; and the `_sov_*` primitives are
 deliberately excluded by name.  The 5 `hc_at` tasks are the only ones that are
 simply "not implemented yet" -- they need rows for a data-section lea and a
 write syscall.
+
+## P2.4, measured before it was built (2026-11-14)
+
+The plan for P2.4 was to collapse the slice's 3.2x byte bloat.  Before writing a
+register allocator, the cheapest version of the same idea was tried: a value
+whose only reader is the very next row does not need a stack slot at all, so the
+defining row leaves it in `rax` and the consuming row skips its load
+(`lir_x_read` / `lir_x_keep` / `lir_x_uses`, with an argument-table walk so a
+call's operands count as readers).
+
+It is correct -- 63-program differential 61 identical / 0 differ / 2 both
+rejected, and the three globals probes still print 6, 1 7, 13 16 -- and it is
+worth **1.3%**: 260,030 B becomes 256,530 B over the 111 lowered tasks.  That is
+the useful result.  The bloat is not a store/load pair that a one-row window can
+delete, because the values in these bodies are read by more than one row and
+often several rows later; only real live intervals, a register file, and spilling
+move the number.  The patch was reverted rather than kept: 1.3% does not earn a
+second code path through the hot loop of both cores, and the infrastructure only
+becomes useful once intervals exist.
+
+The experiment did find one real thing on the way: the six `bid_*` round helpers
+that were deleted in this session were not the only dead code that cannot
+compile, they were just the ones reachability happened to surface.  Both cores
+still carry tasks that no reachable path calls, and every change to the slice's
+reachability answer can promote one of them into a build error in an unrelated
+task.  A dead-code sweep that keeps only what a root can reach -- and that
+*compiles* everything it keeps -- belongs at the start of P2.4, not after it.
