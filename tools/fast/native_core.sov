@@ -55,7 +55,7 @@ IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
 IR_VMAX: 74000
-LIR_REGN: 5
+LIR_REGN: 9
 lcr_mask: 0
 lcr_pad: 0
 IVAL_DUMP: 0
@@ -7480,14 +7480,59 @@ lir_x_ivals f n:
         lxi_def: lir_x_defs(lxi_op)
         if lxi_def is 1
           poke_i64(arena + IR_VDEF_AT,lxi_d * 8,lxi_j)
-    # both operand slots are counted as reads whatever the opcode, because a
-    # lifetime that is overstated is safe and one that is understated is not
-    if lxi_u0 > 0
-      if lxi_u0 <= lxi_top
-        poke_i64(arena + IR_VLU_AT,lxi_u0 * 8,lxi_j)
-    if lxi_u1 > 0
-      if lxi_u1 <= lxi_top
-        poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
+    # Exact operand reads.  A row that does not name values through u0/u1 --
+    # constants, labels, global ids, symbols, chain pointers -- used to count
+    # both slots as reads whatever the opcode, and every small immediate or
+    # label id then overstated some low value id's lifetime, which pinned
+    # registers the task could have reused.  The default stays fail-closed:
+    # both slots read, cleared only for the opcodes whose lowering provably
+    # keeps their values elsewhere, and the argument-table reads are counted
+    # by the arg scan against the consuming row.
+    lxi_r0: 1
+    lxi_r1: 1
+    if lxi_op is IROP_ENTER
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_PARAM
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_CONST_I
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_LD_LOC
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_LABEL
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_JMP
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_BR
+      lxi_r0: 0
+    if lxi_op is IROP_LD_GLOB
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_LEA_GLOB
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_CALL
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_MEM_LD
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_op is IROP_MEM_ST
+      lxi_r0: 0
+      lxi_r1: 0
+    if lxi_r0 is 1
+      if lxi_u0 > 0
+        if lxi_u0 <= lxi_top
+          poke_i64(arena + IR_VLU_AT,lxi_u0 * 8,lxi_j)
+    if lxi_r1 is 1
+      if lxi_u1 > 0
+        if lxi_u1 <= lxi_top
+          poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
     lxi_j: lxi_j + 1
   if lxi_br >= 0
     lxi_j: f
@@ -7623,26 +7668,56 @@ lir_x_call id argc:
   if not
        bad: 31
   return 0
-lir_x_argscan n:
-  lxs_i: 0
-  as long as lxs_i < ir_arg_n
-    lxs_v: peek_i32(arena + IR_ARG_AT,lxs_i * 4) + 1
-    if lxs_v > 0
-      if lxs_v <= IR_VMAX
-        poke_i64(arena + IR_VLU_AT,lxs_v * 8,n - 1)
+lir_x_argscan f n:
+  # The argument table names a value's consumer through the row that owns the
+  # chain, so the exact last use is the consuming row itself, not the end of
+  # the task.  Clamping every argument to n-1 held one register per argument
+  # for the whole task and forced the callee-saved bank onto values that die
+  # inside the very call they feed.  The walk follows each row's chain from
+  # its tail node, so a value's register turns over as soon as it is read,
+  # and a value used by two calls keeps callee-saved (the earlier call's pops
+  # would clobber a caller-saved home between the uses).
+  lxs_i: f
+  as long as lxs_i < n
+    lxs_c: 0
+    lxs_op: band(peek_i64(ir_base + lxs_i * 16,0),255)
+    if lxs_op is IROP_CALL
+      lxs_c: 1
+    if lxs_op is IROP_MEM_LD
+      lxs_c: 1
+    if lxs_op is IROP_MEM_ST
+      lxs_c: 1
+    if lxs_c is 1
+      lxs_pk: band(bshr(peek_i64(ir_base + lxs_i * 16,8),32),16777215) - 1
+      lxs_n: band(lxs_pk,15)
+      lxs_k: bshr(lxs_pk,4)
+      lxs_j: 0
+      as long as lxs_j < lxs_n
+        lxs_v: peek_i32(arena + IR_ARG_AT,lxs_k * 4) + 1
+        if lxs_v > 0
+          if lxs_v <= IR_VMAX
+            if peek_i64(arena + IR_VLU_AT,lxs_v * 8) < lxs_i
+              poke_i64(arena + IR_VLU_AT,lxs_v * 8,lxs_i)
+        lxs_k: peek_i32(arena + IR_ARG_PV,lxs_k * 4) - 1
+        lxs_j: lxs_j + 1
     lxs_i: lxs_i + 1
   return 0
 
 lir_x_take i d e n:
   # A call row pops its arguments into the caller-saved half of the pool, so a
-  # value whose interval reaches one may only live in rbx/r12..r15 -- the
-  # prologue saves those for exactly the mask this scan sets.
+  # value that must SURVIVE one may only live in rbx/r12..r15 -- the prologue
+  # saves those for exactly the mask this scan sets.  The scan stops one row
+  # short of the interval end: a value whose last use is the call row itself
+  # is read while its argument is pushed, before any pop clobbers the pool,
+  # so the caller-saved half is safe for it.  A call strictly inside the
+  # interval forces the bank (and a value used by two calls keeps it, since
+  # the first call's pops would erase a caller-saved home between the uses).
   lxt_need: 0
   lxt_s: i
   lxt_e: e
   if lxt_e >= n
     lxt_e: n - 1
-  as long as lxt_s <= lxt_e
+  as long as lxt_s < lxt_e
     if band(peek_i64(ir_base + lxt_s * 16,0),255) is IROP_CALL
       lxt_need: 4
     lxt_s: lxt_s + 1
@@ -7663,7 +7738,16 @@ lir_x_take i d e n:
 lir_x_alloc f n:
   lcr_mask: 0
   lcr_pad: 0
-  dummy: lir_x_argscan(n)
+  # The intervals must exist before the scan walks rows: alloc runs in
+  # close_task before lower_ir_x64, and the only writer of the def/last-use
+  # tables used to sit inside the slice -- behind the very reads that needed
+  # it.  With the tables stale at scan time, take() could fire for arguments
+  # only (the arg scan's n-1 clamp was the sole live entry), so every value
+  # that was not a call or memory operand stayed in its slot no matter how
+  # short its interval.  ir_n here is ir_body_n: close_task set it from ir_n
+  # the line before this call, and nothing appends rows in between.
+  dummy: lir_x_ivals(f,ir_n)
+  dummy: lir_x_argscan(f,n)
   lxa_v: ir_vn + 1
   if lxa_v > IR_VMAX
     lxa_v: IR_VMAX
@@ -7919,6 +8003,206 @@ lir_x_ret cs:
   poke_byte(code,clen + 1,195)
   clen: clen + 2
   return 0
+#-- P2.4 commit 1: direct-register forms for the slice -----------------------
+# The pool is rsi/rdi/r8/r9/rbx/r12..r15; everything below speaks x86 register
+# numbers (rax=0, rcx=1, rdx=2, rbx=3, rsi=6, rdi=7, r8..r15=8..15) so the
+# REX bits come straight out of the register number.  rax/rcx/rdx/r10/r11 stay
+# strictly scratch and never appear as a value home.
+lir_x_vreg v:
+  lvr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lvr_l is 1
+    return 6
+  if lvr_l is 2
+    return 7
+  if lvr_l is 3
+    return 8
+  if lvr_l is 4
+    return 9
+  if lvr_l is 5
+    return 3
+  if lvr_l is 6
+    return 12
+  if lvr_l is 7
+    return 13
+  if lvr_l is 8
+    return 14
+  if lvr_l is 9
+    return 15
+  return 0
+lir_x_movrr d s:
+  lmr_b: 72
+  if s >= 8
+    lmr_b: lmr_b + 4
+  if d >= 8
+    lmr_b: lmr_b + 1
+  lmr_m: 192 + band(s,7) * 8
+  poke_byte(code,clen,lmr_b)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,lmr_m + band(d,7))
+  clen: clen + 3
+  return 0
+lir_x_getr r v:
+  lgr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lgr_l is 0
+    lgr_s: lir_x_vslot(v) + 1
+    lgr_m: 128 + band(r,7) * 8
+    lgr_b: 72
+    if r >= 8
+      lgr_b: 76
+    poke_byte(code,clen,lgr_b)
+    poke_byte(code,clen + 1,139)
+    poke_byte(code,clen + 2,lgr_m + 5)
+    poke_i32(code,clen + 3,0 - lgr_s * 8)
+    clen: clen + 7
+    return 0
+  lgr_h: lir_x_vreg(v)
+  if lgr_h is r
+    return 0
+  lir_x_movrr(r,lgr_h)
+  return 0
+lir_x_stom r s:
+  lso_m: 128 + band(r,7) * 8
+  lso_b: 72
+  if r >= 8
+    lso_b: 76
+  poke_byte(code,clen,lso_b)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,lso_m + 5)
+  poke_i32(code,clen + 3,0 - (s + 1) * 8)
+  clen: clen + 7
+  return 0
+lir_x_ldfm r s:
+  lfd_m: 128 + band(r,7) * 8
+  lfd_b: 72
+  if r >= 8
+    lfd_b: 76
+  poke_byte(code,clen,lfd_b)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,lfd_m + 5)
+  poke_i32(code,clen + 3,0 - (s + 1) * 8)
+  clen: clen + 7
+  return 0
+lir_x_immr r v:
+  # the destination sits in the rm field (C7 /0) or the opcode's low bits
+  # (B8+r), so a high register needs REX.B -- not REX.R, which would rename
+  # the wrong field and turn mov r12 into mov rsp
+  lim_b: 72
+  if r >= 8
+    lim_b: 73
+  if v >= 0 - 2147483648
+    if v < 2147483647
+      if r is 0
+        poke_i64(code,clen,bor(12633928,bshl(v,24)))
+        clen: clen + 7
+        return 0
+      poke_byte(code,clen,lim_b)
+      poke_byte(code,clen + 1,199)
+      poke_byte(code,clen + 2,192 + band(r,7))
+      poke_i32(code,clen + 3,v)
+      clen: clen + 7
+      return 0
+  if r is 0
+    poke_i32(code,clen,47176)
+    clen: clen + 2
+    poke_i64(code,clen,v)
+    clen: clen + 8
+    return 0
+  poke_byte(code,clen,lim_b)
+  poke_byte(code,clen + 1,184 + band(r,7))
+  clen: clen + 2
+  poke_i64(code,clen,v)
+  clen: clen + 8
+  return 0
+lir_x_negr r:
+  # F7 /3: the operand is the rm field, so a high register needs REX.B
+  lne_b: 72
+  if r >= 8
+    lne_b: 73
+  poke_byte(code,clen,lne_b)
+  poke_byte(code,clen + 1,247)
+  poke_byte(code,clen + 2,216 + band(r,7))
+  clen: clen + 3
+  return 0
+lir_x_notr r:
+  lnt_b: 72
+  if r >= 8
+    lnt_b: 73
+  poke_byte(code,clen,lnt_b)
+  poke_byte(code,clen + 1,247)
+  poke_byte(code,clen + 2,208 + band(r,7))
+  clen: clen + 3
+  return 0
+# load/store through a base register plus rcx, SIB-encoded like lir_x_ld_w
+# (pointer widths scale the index by eight, the rest by one); a base whose low
+# three bits are rbp needs mod=01 with a zero disp byte, or mod=00 would mean
+# disp32 with no base at all.
+lir_x_ldrr d b tw:
+  llr_sib: 8 + band(b,7)
+  llr_mod: 4
+  if band(b,7) is 5
+    llr_mod: 68
+  if tw is TW_PTR
+    llr_sib: 200 + band(b,7)
+  llr_b: 64
+  if tw is not MW_BYTE
+    if tw is not MW_I32
+      llr_b: 72
+  if d >= 8
+    llr_b: llr_b + 4
+  if b >= 8
+    llr_b: llr_b + 1
+  if tw is MW_BYTE
+    poke_byte(code,clen,llr_b)
+    poke_byte(code,clen + 1,15)
+    poke_byte(code,clen + 2,182)
+    poke_byte(code,clen + 3,llr_mod + band(d,7) * 8)
+    poke_byte(code,clen + 4,llr_sib)
+    clen: clen + 5
+    if llr_mod is 68
+      poke_byte(code,clen,0)
+      clen: clen + 1
+    return 0
+  poke_byte(code,clen,llr_b)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,llr_mod + band(d,7) * 8)
+  poke_byte(code,clen + 3,llr_sib)
+  clen: clen + 4
+  if llr_mod is 68
+    poke_byte(code,clen,0)
+    clen: clen + 1
+  return 0
+lir_x_strr s b tw:
+  lsr_sib: 8 + band(b,7)
+  lsr_mod: 4
+  if band(b,7) is 5
+    lsr_mod: 68
+  lsr_b: 64
+  if tw is not MW_BYTE
+    if tw is not MW_I32
+      lsr_b: 72
+  if s >= 8
+    lsr_b: lsr_b + 4
+  if b >= 8
+    lsr_b: lsr_b + 1
+  if tw is MW_BYTE
+    poke_byte(code,clen,lsr_b)
+    poke_byte(code,clen + 1,136)
+    poke_byte(code,clen + 2,lsr_mod + band(s,7) * 8)
+    poke_byte(code,clen + 3,lsr_sib)
+    clen: clen + 4
+    if lsr_mod is 68
+      poke_byte(code,clen,0)
+      clen: clen + 1
+    return 0
+  poke_byte(code,clen,lsr_b)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,lsr_mod + band(s,7) * 8)
+  poke_byte(code,clen + 3,lsr_sib)
+  clen: clen + 4
+  if lsr_mod is 68
+    poke_byte(code,clen,0)
+    clen: clen + 1
+  return 0
 # IR-2b 4/4 slice 1: a straight-line, call-free task is re-emitted from its
 # verified rows.  Parse-time bytes are discarded only after every row has been
 # classified, so declining the slice leaves the legacy emitter untouched.
@@ -8105,7 +8389,8 @@ lower_ir_x64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
-  dummy: lir_x_ivals(ir_fn_start,ir_n)
+  # the intervals were computed by lir_x_alloc in close_task; re-walking rows
+  # here would only repeat it behind the register assignment it must precede
   dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
   lxe_i: ir_fn_start
   as long as lxe_i < ir_body_n
@@ -8124,35 +8409,93 @@ lower_ir_x64:
       lxe_v: lxe_u0 - 1
       if band(lxe_fl,F_SIDE) is F_SIDE
         lxe_v: peek_i64(ir_side_base,(lxe_u1 - 1) * 8)
-      mov_imm(lxe_v)
-      lir_x_put((lxe_d))
+      if lir_x_vreg((lxe_d)) > 0
+        lir_x_immr(lir_x_vreg((lxe_d)),lxe_v)
+      if not
+        mov_imm(lxe_v)
+        lir_x_put((lxe_d))
     if lxe_op is IROP_LD_LOC
-      lir_x_load_slot(lxe_u0 - 1)
-      lir_x_put((lxe_d))
+      if lir_x_vreg((lxe_d)) > 0
+        lir_x_ldfm(lir_x_vreg((lxe_d)),lxe_u0 - 1)
+      if not
+        lir_x_load_slot(lxe_u0 - 1)
+        lir_x_put((lxe_d))
     if lxe_op is IROP_ST_LOC
-      lir_x_get((lxe_u0))
-      lir_x_store_slot(lxe_d - 1)
+      # storing a value into the slot it already calls home is nothing at all
+      if lir_x_vreg((lxe_u0)) > 0
+        lir_x_stom(lir_x_vreg((lxe_u0)),lxe_d - 1)
+      if not
+        if lir_x_vslot(lxe_u0) is not lxe_d - 1
+          lir_x_get((lxe_u0))
+          lir_x_store_slot(lxe_d - 1)
     if lxe_op is IROP_MOV
-      lir_x_get((lxe_u0))
-      lir_x_put((lxe_d))
+      # a copy between two known homes collapses to one instruction, and a
+      # copy onto the source's own home collapses to none
+      if lir_x_vreg((lxe_d)) > 0
+        if lir_x_vreg((lxe_u0)) > 0
+          if lir_x_vreg((lxe_d)) is not lir_x_vreg((lxe_u0))
+            lir_x_movrr(lir_x_vreg((lxe_d)),lir_x_vreg((lxe_u0)))
+        if not
+          lir_x_ldfm(lir_x_vreg((lxe_d)),lir_x_vslot(lxe_u0))
+      if not
+        if lir_x_vreg((lxe_u0)) > 0
+          lir_x_stom(lir_x_vreg((lxe_u0)),lir_x_vslot(lxe_d))
+        if not
+          if lir_x_vslot(lxe_d) is not lir_x_vslot(lxe_u0)
+            lir_x_get((lxe_u0))
+            lir_x_put((lxe_d))
     if lxe_op is IROP_NEG
-      lir_x_get((lxe_u0))
-      poke_i32(code,clen,14219080)
-      clen: clen + 3
-      lir_x_put((lxe_d))
+      if lir_x_vreg((lxe_u0)) > 0
+        if lir_x_vreg((lxe_d)) is lir_x_vreg((lxe_u0))
+          lir_x_negr(lir_x_vreg((lxe_u0)))
+        if not
+          if lir_x_vreg((lxe_d)) > 0
+            lir_x_movrr(lir_x_vreg((lxe_d)),lir_x_vreg((lxe_u0)))
+            lir_x_negr(lir_x_vreg((lxe_d)))
+          if not
+            lir_x_get((lxe_u0))
+            poke_i32(code,clen,14219080)
+            clen: clen + 3
+            lir_x_put((lxe_d))
+      if not
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_ldfm(lir_x_vreg((lxe_d)),lir_x_vslot(lxe_u0))
+          lir_x_negr(lir_x_vreg((lxe_d)))
+        if not
+          lir_x_get((lxe_u0))
+          poke_i32(code,clen,14219080)
+          clen: clen + 3
+          lir_x_put((lxe_d))
     if lxe_op is IROP_NOT
-      lir_x_get((lxe_u0))
-      poke_i32(code,clen,13694792)
-      clen: clen + 3
-      lir_x_put((lxe_d))
+      if lir_x_vreg((lxe_u0)) > 0
+        if lir_x_vreg((lxe_d)) is lir_x_vreg((lxe_u0))
+          lir_x_notr(lir_x_vreg((lxe_u0)))
+        if not
+          if lir_x_vreg((lxe_d)) > 0
+            lir_x_movrr(lir_x_vreg((lxe_d)),lir_x_vreg((lxe_u0)))
+            lir_x_notr(lir_x_vreg((lxe_d)))
+          if not
+            lir_x_get((lxe_u0))
+            poke_i32(code,clen,13694792)
+            clen: clen + 3
+            lir_x_put((lxe_d))
+      if not
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_ldfm(lir_x_vreg((lxe_d)),lir_x_vslot(lxe_u0))
+          lir_x_notr(lir_x_vreg((lxe_d)))
+        if not
+          lir_x_get((lxe_u0))
+          poke_i32(code,clen,13694792)
+          clen: clen + 3
+          lir_x_put((lxe_d))
     if lxe_op >= 3
       if lxe_op <= 24
-        lir_x_get((lxe_u0))
-        poke_byte(code,clen,80)
-        clen: clen + 1
-        lir_x_get((lxe_u1))
-        poke_i32(code,clen,1489078600)
-        clen: clen + 4
+        # left into rax, right into rcx, with no push/move/pop in between:
+        # the right operand loads straight into rcx and nothing the two loads
+        # touch is a value home (rax/rcx are scratch, pool homes are rsi and
+        # up), so the order u0 then u1 cannot clobber an operand in flight
+        lir_x_getr(0,lxe_u0)
+        lir_x_getr(1,lxe_u1)
         bin_op(lxe_op)
         lir_x_put((lxe_d))
     if lxe_op is IROP_RET
@@ -8173,34 +8516,52 @@ lower_ir_x64:
       # the chain holds [base, index]: index first, then the base loads last so
       # it can use rax while the index waits in rcx.  u1 packs the tail node in
       # its high bits and the operand count in its low four, as a CALL row does.
+      # A base already living in a pool register addresses the load directly;
+      # a result in a pool register receives it directly; each elision drops a
+      # move through rax that the old form paid on every memory row.
       lxe_pk: bshr(lxe_u1 - 1,4)
       lxe_ix: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
       lxe_kb: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
       lxe_bs: peek_i32(arena + IR_ARG_AT,lxe_kb * 4)
-      lir_x_get((lxe_ix + 1))
-      w3(72,137,193)              # mov rcx, rax
-      lir_x_get((lxe_bs + 1))
-      dummy: lir_x_ld_w(band(bshr(lxe_w0,8),255))
-      lir_x_put((lxe_d))
+      lir_x_getr(1,(lxe_ix + 1))
+      if lir_x_vreg((lxe_bs + 1)) > 0
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_ldrr(lir_x_vreg((lxe_d)),lir_x_vreg((lxe_bs + 1)),band(bshr(lxe_w0,8),255))
+        if not
+          lir_x_ldrr(0,lir_x_vreg((lxe_bs + 1)),band(bshr(lxe_w0,8),255))
+          lir_x_put((lxe_d))
+      if not
+        lir_x_getr(0,(lxe_bs + 1))
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_ldrr(lir_x_vreg((lxe_d)),0,band(bshr(lxe_w0,8),255))
+        if not
+          lir_x_ld_w(band(bshr(lxe_w0,8),255))
+          lir_x_put((lxe_d))
     if lxe_op is IROP_MEM_ST
-      # the chain holds [base, index, value]: park the value, then fill rcx and
-      # rdx from the tail back to the base
+      # the chain holds [base, index, value]: fill rcx and the base register
+      # from the tail back to the base, then store straight from the value's
+      # home; a spilled value parks in r10 (reserved scratch) instead of the
+      # push/pop pair the old form paid for
       lxe_pk: bshr(lxe_u1 - 1,4)
       lxe_v0: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
       lxe_k1: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
       lxe_i1: peek_i32(arena + IR_ARG_AT,lxe_k1 * 4)
       lxe_k2: peek_i32(arena + IR_ARG_PV,lxe_k1 * 4) - 1
       lxe_b1: peek_i32(arena + IR_ARG_AT,lxe_k2 * 4)
-      lir_x_get((lxe_v0 + 1))
-      poke_byte(code,clen,80)     # push rax
-      clen: clen + 1
-      lir_x_get((lxe_i1 + 1))
-      w3(72,137,193)              # mov rcx, rax
-      lir_x_get((lxe_b1 + 1))
-      w3(72,137,194)              # mov rdx, rax
-      poke_byte(code,clen,88)     # pop rax
-      clen: clen + 1
-      dummy: lir_x_st_w(band(bshr(lxe_w0,8),255))
+      lir_x_getr(1,(lxe_i1 + 1))
+      if lir_x_vreg((lxe_b1 + 1)) > 0
+        if lir_x_vreg((lxe_v0 + 1)) > 0
+          lir_x_strr(lir_x_vreg((lxe_v0 + 1)),lir_x_vreg((lxe_b1 + 1)),band(bshr(lxe_w0,8),255))
+        if not
+          lir_x_getr(10,(lxe_v0 + 1))
+          lir_x_strr(10,lir_x_vreg((lxe_b1 + 1)),band(bshr(lxe_w0,8),255))
+      if not
+        lir_x_getr(2,(lxe_b1 + 1))
+        if lir_x_vreg((lxe_v0 + 1)) > 0
+          lir_x_strr(lir_x_vreg((lxe_v0 + 1)),2,band(bshr(lxe_w0,8),255))
+        if not
+          lir_x_getr(10,(lxe_v0 + 1))
+          lir_x_strr(10,2,band(bshr(lxe_w0,8),255))
     if lxe_op is IROP_LD_GLOB
       dummy: ld_abs(lxe_u0 - 1)
       lir_x_put((lxe_d))

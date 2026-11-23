@@ -52,7 +52,8 @@ IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
 IR_VMAX: 74000
-LAR_REGN: 6
+LAR_REGN: 11
+lat_mask: 0
 IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
 B_IRR: 16880896
@@ -5917,14 +5918,57 @@ lir_a_ivals f n:
         lai_def: lir_a_defs(lai_op)
         if lai_def is 1
           poke_i64(arena + IR_VDEF_AT,lai_d * 8,lai_j)
-    # both operand slots are counted as reads whatever the opcode, because a
-    # lifetime that is overstated is safe and one that is understated is not
-    if lai_u0 > 0
-      if lai_u0 <= lai_top
-        poke_i64(arena + IR_VLU_AT,lai_u0 * 8,lai_j)
-    if lai_u1 > 0
-      if lai_u1 <= lai_top
-        poke_i64(arena + IR_VLU_AT,lai_u1 * 8,lai_j)
+    # Exact operand reads, fail-closed: both slots read unless the opcode's
+    # lowering provably keeps its values elsewhere (constants, labels, global
+    # ids, symbols, chain pointers); the argument-table reads are counted by
+    # the arg scan against the consuming row.  Counting every slot used to
+    # overstate some low value id's lifetime on every immediate or label id,
+    # which pinned registers the task could have reused.
+    lai_r0: 1
+    lai_r1: 1
+    if lai_op is IROP_ENTER
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_PARAM
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_CONST_I
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_LD_LOC
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_LABEL
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_JMP
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_BR
+      lai_r0: 0
+    if lai_op is IROP_LD_GLOB
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_LEA_GLOB
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_CALL
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_MEM_LD
+      lai_r0: 0
+      lai_r1: 0
+    if lai_op is IROP_MEM_ST
+      lai_r0: 0
+      lai_r1: 0
+    if lai_r0 is 1
+      if lai_u0 > 0
+        if lai_u0 <= lai_top
+          poke_i64(arena + IR_VLU_AT,lai_u0 * 8,lai_j)
+    if lai_r1 is 1
+      if lai_u1 > 0
+        if lai_u1 <= lai_top
+          poke_i64(arena + IR_VLU_AT,lai_u1 * 8,lai_j)
     lai_j: lai_j + 1
   if lai_br >= 0
     lai_j: f
@@ -5993,36 +6037,59 @@ lir_a_ivstats f n:
     print lai_live
   return 0
 
-# P2.4 step 2, ARM64 -- the same scan as x86-64.  The pool is x3..x8: x0
-# accumulates, x1 and x2 carry operands, x9 and x10 hold the data address and
-# the canary cookie, x29/x30 and sp are the frame.  A call loads its arguments
-# into x0..x7, so a value whose interval reaches a call row (or any memory row,
-# which sequences through x1/x2) keeps its slot -- step 4 gives those a
-# callee-saved home.
-lir_a_argscan n:
-  las_i: 0
-  as long as las_i < ir_arg_n
-    las_v: peek_i32(arena + IR_ARG_AT,las_i * 4) + 1
-    if las_v > 0
-      if las_v <= IR_VMAX
-        poke_i64(arena + IR_VLU_AT,las_v * 8,n - 1)
+# P2.4 commit 1, ARM64 -- the same exact-lifetime scan as x86-64.  The pool is
+# x3..x8 (x0 accumulates, x1 and x2 carry operands, x9 holds the data address,
+# x10 the canary cookie, x29/x30 and sp the frame) plus the callee-saved bank
+# x19..x23 a call-crossing value can live in: a call loads its arguments into
+# x0..x7 and the bl erases x0..x17, so a value that must survive one keeps a
+# register the prologue saves and the epilogue restores.  Memory rows sequence
+# through x0/x1/x2 only, so they no longer bar allocation.
+lir_a_argscan f n:
+  # The exact last use of an argument-table value is the row that consumes it,
+  # not the end of the task; the walk follows each row's chain from its tail
+  # node and takes the maximum with whatever the interval pass already wrote.
+  las_i: f
+  as long as las_i < n
+    las_c: 0
+    las_op: band(peek_i64(ir_base + las_i * 16,0),255)
+    if las_op is IROP_CALL
+      las_c: 1
+    if las_op is IROP_MEM_LD
+      las_c: 1
+    if las_op is IROP_MEM_ST
+      las_c: 1
+    if las_c is 1
+      las_pk: band(bshr(peek_i64(ir_base + las_i * 16,8),32),16777215) - 1
+      las_n: band(las_pk,15)
+      las_k: bshr(las_pk,4)
+      las_j: 0
+      as long as las_j < las_n
+        las_v: peek_i32(arena + IR_ARG_AT,las_k * 4) + 1
+        if las_v > 0
+          if las_v <= IR_VMAX
+            if peek_i64(arena + IR_VLU_AT,las_v * 8) < las_i
+              poke_i64(arena + IR_VLU_AT,las_v * 8,las_i)
+        las_k: peek_i32(arena + IR_ARG_PV,las_k * 4) - 1
+        las_j: las_j + 1
     las_i: las_i + 1
   return 0
 lir_a_take i d e n:
+  # A call erases x0..x17, so a value that must SURVIVE one keeps a
+  # callee-saved register; a value whose last use is the call row itself is
+  # read while its argument is pushed, before the bl runs, so the scan stops
+  # one row short of the interval end.  A call strictly inside the interval
+  # (or an earlier call when the value is used by two) forces the bank.
+  lat_need: 0
   lat_s: i
   lat_e: e
   if lat_e >= n
     lat_e: n - 1
-  as long as lat_s <= lat_e
+  as long as lat_s < lat_e
     lat_o: band(peek_i64(ir_base + lat_s * 16,0),255)
     if lat_o is IROP_CALL
-      return 0
-    if lat_o is IROP_MEM_LD
-      return 0
-    if lat_o is IROP_MEM_ST
-      return 0
+      lat_need: 6
     lat_s: lat_s + 1
-  lat_r: 0
+  lat_r: lat_need
   lat_free: 0 - 1
   as long as lat_r < LAR_REGN
     if peek_i64(arena + IR_ROCC_AT,lat_r * 8) is 0
@@ -6032,9 +6099,18 @@ lir_a_take i d e n:
   if lat_free >= 0
     poke_i32(arena + IR_VLOC_AT,d * 4,lat_free + 1)
     poke_i64(arena + IR_ROCC_AT,lat_free * 8,d)
+    if lat_free >= 6
+      lat_mask: bor(lat_mask,bshl(1,lat_free - 6))
   return 0
 lir_a_alloc f n:
-  dummy: lir_a_argscan(n)
+  # The intervals must exist before the scan walks rows: alloc runs in
+  # close_task before lower_ir_arm64, and the only writer of the def/last-use
+  # tables used to sit inside the slice -- behind the very reads that needed
+  # it.  ir_n here is ir_body_n: close_task set it from ir_n the line before
+  # this call, and nothing appends rows in between.
+  lat_mask: 0
+  dummy: lir_a_ivals(f,ir_n)
+  dummy: lir_a_argscan(f,n)
   laa_v: ir_vn + 1
   if laa_v > IR_VMAX
     laa_v: IR_VMAX
@@ -6086,6 +6162,16 @@ lir_a_put v:
     emit4(2852127719)
   if lap_l is 6
     emit4(2852127720)
+  if lap_l is 7
+    emit4(2852127731)
+  if lap_l is 8
+    emit4(2852127732)
+  if lap_l is 9
+    emit4(2852127733)
+  if lap_l is 10
+    emit4(2852127734)
+  if lap_l is 11
+    emit4(2852127735)
   return 0
 lir_a_get v:
   lag_l: peek_i32(arena + IR_VLOC_AT,v * 4)
@@ -6104,6 +6190,16 @@ lir_a_get v:
     emit4(2852586464)
   if lag_l is 6
     emit4(2852652000)
+  if lag_l is 7
+    emit4(2853372896)
+  if lag_l is 8
+    emit4(2853438432)
+  if lag_l is 9
+    emit4(2853503968)
+  if lag_l is 10
+    emit4(2853569504)
+  if lag_l is 11
+    emit4(2853635040)
   return 0
 lir_a_get1 v:
   lah_l: peek_i32(arena + IR_VLOC_AT,v * 4)
@@ -6122,6 +6218,16 @@ lir_a_get1 v:
     emit4(2852586465)
   if lah_l is 6
     emit4(2852652001)
+  if lah_l is 7
+    emit4(2853372897)
+  if lah_l is 8
+    emit4(2853438433)
+  if lah_l is 9
+    emit4(2853503969)
+  if lah_l is 10
+    emit4(2853569505)
+  if lah_l is 11
+    emit4(2853635041)
   return 0
 lir_a_get2 v:
   laz_l: peek_i32(arena + IR_VLOC_AT,v * 4)
@@ -6140,6 +6246,54 @@ lir_a_get2 v:
     emit4(2852586466)
   if laz_l is 6
     emit4(2852652002)
+  if laz_l is 7
+    emit4(2853372898)
+  if laz_l is 8
+    emit4(2853438434)
+  if laz_l is 9
+    emit4(2853503970)
+  if laz_l is 10
+    emit4(2853569506)
+  if laz_l is 11
+    emit4(2853635042)
+  return 0
+# the register number a value's home names (x86-style xN numbering; 0 means
+# the value has no register and lives in its slot): the caller pool x3..x8,
+# the bank x19..x23
+lir_a_vreg v:
+  lvr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lvr_l > 6
+    return lvr_l + 12
+  if lvr_l > 0
+    return lvr_l + 2
+  return 0
+# one str/ldr per saved register, addressed off sp into the save area the
+# prologue carved at the bottom of the frame.  The offset counts set bits, not
+# register positions, so a mask with a hole still lands inside the area the
+# popcount rounded out.
+lat_mask_save:
+  # str x(19+j), [sp, #(8*p)] = 0xF9000000 | (p << 10) | (31 << 5) | (19 + j);
+  # the decimal bases are written out because a three-term expression may not
+  # appear inside a call argument
+  lms_j: 0
+  lms_p: 0
+  as long as lms_j < 5
+    if band(bshr(lat_mask,lms_j),1) is 1
+      lms_w: 4177527795 + lms_p * 1024
+      emit4(lms_w + lms_j)
+      lms_p: lms_p + 1
+    lms_j: lms_j + 1
+  return 0
+lat_mask_restore:
+  # ldr x(19+j), [sp, #(8*p)] = 0xF9400000 | (p << 10) | (31 << 5) | (19 + j)
+  lmr_j: 0
+  lmr_p: 0
+  as long as lmr_j < 5
+    if band(bshr(lat_mask,lmr_j),1) is 1
+      lmr_w: 4181722099 + lmr_p * 1024
+      emit4(lmr_w + lmr_j)
+      lmr_p: lmr_p + 1
+    lmr_j: lmr_j + 1
   return 0
 
 lir_a_rf_keep lim lo hi:
@@ -6209,6 +6363,9 @@ lir_a_call id argc:
   emit4(2483027968)
   return 0
 lir_a_ret cs:
+  # the bank comes home first, while sp still names the bottom of the frame
+  if lat_mask is not 0
+    dummy: lat_mask_restore()
   if cs >= 0
     a64_push(0)
     a64_local_load(0,cs)
@@ -6365,8 +6522,22 @@ lower_ir_arm64:
     lao_can: lao_slots
     lao_slots: lao_slots + 1
   lao_frame: (lao_slots * 8 + 15) / 16 * 16
+  # the callee-saved save area sits at the bottom of the frame, below every
+  # local slot and the canary cell: the frame grows by its rounded size, sp
+  # keeps the sixteen a call site needs whatever the register count, and the
+  # x29-relative locals keep every offset they had
+  if lat_mask is not 0
+    lao_pc: 0
+    lao_mb: 0
+    as long as lao_mb < 5
+      if band(bshr(lat_mask,lao_mb),1) is 1
+        lao_pc: lao_pc + 1
+      lao_mb: lao_mb + 1
+    lao_frame: lao_frame + (lao_pc * 8 + 15) / 16 * 16
   a64_num_x(9,lao_frame)
   emit4(3408487423)
+  if lat_mask is not 0
+    dummy: lat_mask_save()
   if lao_can >= 0
     # the cookie is built in x10, not x1: the rows that follow bind parameters
     # from the caller's frame, and a helper that clobbers x1 is not assumed.
@@ -6376,7 +6547,8 @@ lower_ir_arm64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_a_lab_clear(cfg_n + 1)
-  dummy: lir_a_ivals(ir_fn_start,ir_n)
+  # the intervals were computed by lir_a_alloc in close_task; re-walking rows
+  # here would only repeat it behind the register assignment it must precede
   dummy: lir_a_ivstats(ir_fn_start,ir_body_n)
   lae_i: ir_fn_start
   as long as lae_i < ir_body_n
@@ -6395,25 +6567,100 @@ lower_ir_arm64:
       lae_v: lae_u0 - 1
       if band(lae_fl,F_SIDE) is F_SIDE
         lae_v: peek_i64(ir_side_base,(lae_u1 - 1) * 8)
-      a64_num_x(0,lae_v)
-      lir_a_put((lae_d))
+      if lir_a_vreg((lae_d)) > 0
+        a64_num_x(lir_a_vreg((lae_d)),lae_v)
+      if not
+        a64_num_x(0,lae_v)
+        lir_a_put((lae_d))
     if lae_op is IROP_LD_LOC
-      a64_local_load(0,lae_u0 - 1)
-      lir_a_put((lae_d))
+      if lir_a_vreg((lae_d)) > 0
+        a64_local_load(lir_a_vreg((lae_d)),lae_u0 - 1)
+      if not
+        a64_local_load(0,lae_u0 - 1)
+        lir_a_put((lae_d))
     if lae_op is IROP_ST_LOC
-      lir_a_get((lae_u0))
-      a64_local_store(0,lae_d - 1)
+      # storing a value into the slot it already calls home is nothing at all
+      if lir_a_vreg((lae_u0)) > 0
+        a64_local_store(lir_a_vreg((lae_u0)),lae_d - 1)
+      if not
+        if lir_a_vslot(lae_u0) is not lae_d - 1
+          lir_a_get((lae_u0))
+          a64_local_store(0,lae_d - 1)
     if lae_op is IROP_MOV
-      lir_a_get((lae_u0))
-      lir_a_put((lae_d))
+      # a copy between two known homes collapses to one instruction, and a
+      # copy onto the source's own home collapses to none
+      if lir_a_vreg((lae_d)) > 0
+        if lir_a_vreg((lae_u0)) > 0
+          if lir_a_vreg((lae_d)) is not lir_a_vreg((lae_u0))
+            lae_rs: lir_a_vreg((lae_u0))
+            lae_rd: lir_a_vreg((lae_d))
+            lae_w: 2852127712 + lae_rs * 65536
+            emit4(lae_w + lae_rd)
+        if not
+          a64_local_load(lir_a_vreg((lae_d)),lir_a_vslot(lae_u0))
+      if not
+        if lir_a_vreg((lae_u0)) > 0
+          a64_local_store(lir_a_vreg((lae_u0)),lir_a_vslot(lae_d))
+        if not
+          if lir_a_vslot(lae_d) is not lir_a_vslot(lae_u0)
+            lir_a_get((lae_u0))
+            lir_a_put((lae_d))
     if lae_op is IROP_NEG
-      lir_a_get((lae_u0))
-      emit4(3405775840)
-      lir_a_put((lae_d))
+      if lir_a_vreg((lae_u0)) > 0
+        if lir_a_vreg((lae_d)) is lir_a_vreg((lae_u0))
+          lae_rd: lir_a_vreg((lae_d))
+          lae_w: 3405775840 + lae_rd * 65536
+          emit4(lae_w + lae_rd)
+        if not
+          if lir_a_vreg((lae_d)) > 0
+            lae_rs: lir_a_vreg((lae_u0))
+            lae_rd: lir_a_vreg((lae_d))
+            lae_w: 2852127712 + lae_rs * 65536
+            emit4(lae_w + lae_rd)
+            lae_w: 3405775840 + lae_rd * 65536
+            emit4(lae_w + lae_rd)
+          if not
+            lir_a_get((lae_u0))
+            emit4(3405775840)
+            lir_a_put((lae_d))
+      if not
+        if lir_a_vreg((lae_d)) > 0
+          lae_rd: lir_a_vreg((lae_d))
+          a64_local_load(lae_rd,lir_a_vslot(lae_u0))
+          lae_w: 3405775840 + lae_rd * 65536
+          emit4(lae_w + lae_rd)
+        if not
+          lir_a_get((lae_u0))
+          emit4(3405775840)
+          lir_a_put((lae_d))
     if lae_op is IROP_NOT
-      lir_a_get((lae_u0))
-      emit4(2854224864)
-      lir_a_put((lae_d))
+      if lir_a_vreg((lae_u0)) > 0
+        if lir_a_vreg((lae_d)) is lir_a_vreg((lae_u0))
+          lae_rd: lir_a_vreg((lae_d))
+          lae_w: 2854224864 + lae_rd * 65536
+          emit4(lae_w + lae_rd)
+        if not
+          if lir_a_vreg((lae_d)) > 0
+            lae_rs: lir_a_vreg((lae_u0))
+            lae_rd: lir_a_vreg((lae_d))
+            lae_w: 2852127712 + lae_rs * 65536
+            emit4(lae_w + lae_rd)
+            lae_w: 2854224864 + lae_rd * 65536
+            emit4(lae_w + lae_rd)
+          if not
+            lir_a_get((lae_u0))
+            emit4(2854224864)
+            lir_a_put((lae_d))
+      if not
+        if lir_a_vreg((lae_d)) > 0
+          lae_rd: lir_a_vreg((lae_d))
+          a64_local_load(lae_rd,lir_a_vslot(lae_u0))
+          lae_w: 2854224864 + lae_rd * 65536
+          emit4(lae_w + lae_rd)
+        if not
+          lir_a_get((lae_u0))
+          emit4(2854224864)
+          lir_a_put((lae_d))
     if lae_op >= 3
       if lae_op <= 24
         lir_a_get((lae_u0))
@@ -6435,27 +6682,70 @@ lower_ir_arm64:
         dummy: lir_a_cbz(lae_u0 - 1 - ir_lab_base,0)
     if lae_op is IROP_MEM_LD
       # the chain holds [base, index]; u1 packs the tail node in its high bits
-      # and the operand count in its low four, as a CALL row does
+      # and the operand count in its low four, as a CALL row does.  A result
+      # living in a pool register receives the load directly instead of
+      # passing through x0 and a move.
       lae_pk: bshr(lae_u1 - 1,4)
       lae_ix: peek_i32(arena + IR_ARG_AT,lae_pk * 4)
       lae_kb: peek_i32(arena + IR_ARG_PV,lae_pk * 4) - 1
       lae_bs: peek_i32(arena + IR_ARG_AT,lae_kb * 4)
       lir_a_get1((lae_ix + 1))
       lir_a_get((lae_bs + 1))
-      dummy: lir_a_ld_w(band(bshr(lae_w0,8),255))
-      lir_a_put((lae_d))
+      if band(bshr(lae_w0,8),255) is TW_PTR
+        a64_add_reg(1,1,1)
+        a64_add_reg(1,1,1)
+        a64_add_reg(1,1,1)
+      a64_add_reg(9,0,1)
+      if lir_a_vreg((lae_d)) > 0
+        if band(bshr(lae_w0,8),255) is MW_BYTE
+          a64_ldrb_w(lir_a_vreg((lae_d)),9,0)
+        if not
+          if band(bshr(lae_w0,8),255) is MW_I32
+            a64_ldr_w(lir_a_vreg((lae_d)),9,0)
+          if not
+            a64_ldr_x(lir_a_vreg((lae_d)),9,0)
+      if not
+        if band(bshr(lae_w0,8),255) is MW_BYTE
+          a64_ldrb_w(0,9,0)
+        if not
+          if band(bshr(lae_w0,8),255) is MW_I32
+            a64_ldr_w(0,9,0)
+          if not
+            a64_ldr_x(0,9,0)
+        lir_a_put((lae_d))
     if lae_op is IROP_MEM_ST
-      # the chain holds [base, index, value]
+      # the chain holds [base, index, value]; a value living in a pool
+      # register stores straight from its home instead of passing through x2
       lae_pk: bshr(lae_u1 - 1,4)
       lae_v0: peek_i32(arena + IR_ARG_AT,lae_pk * 4)
       lae_k1: peek_i32(arena + IR_ARG_PV,lae_pk * 4) - 1
       lae_i1: peek_i32(arena + IR_ARG_AT,lae_k1 * 4)
       lae_k2: peek_i32(arena + IR_ARG_PV,lae_k1 * 4) - 1
       lae_b1: peek_i32(arena + IR_ARG_AT,lae_k2 * 4)
-      lir_a_get2((lae_v0 + 1))
       lir_a_get1((lae_i1 + 1))
       lir_a_get((lae_b1 + 1))
-      dummy: lir_a_st_w(band(bshr(lae_w0,8),255))
+      # the address lands in x9 only after the value is in hand: a spilled
+      # value loads through x9 as its address temp, which would otherwise
+      # erase the base+index sum before the store runs
+      if lir_a_vreg((lae_v0 + 1)) > 0
+        a64_add_reg(9,0,1)
+        if band(bshr(lae_w0,8),255) is MW_BYTE
+          a64_strb_w(lir_a_vreg((lae_v0 + 1)),9,0)
+        if not
+          if band(bshr(lae_w0,8),255) is MW_I32
+            a64_str_w(lir_a_vreg((lae_v0 + 1)),9,0)
+          if not
+            a64_str_x(lir_a_vreg((lae_v0 + 1)),9,0)
+      if not
+        lir_a_get2((lae_v0 + 1))
+        a64_add_reg(9,0,1)
+        if band(bshr(lae_w0,8),255) is MW_BYTE
+          a64_strb_w(2,9,0)
+        if not
+          if band(bshr(lae_w0,8),255) is MW_I32
+            a64_str_w(2,9,0)
+          if not
+            a64_str_x(2,9,0)
     if lae_op is IROP_LD_GLOB
       dummy: ld_abs(lae_u0 - 1)
       lir_a_put((lae_d))

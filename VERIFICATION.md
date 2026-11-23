@@ -545,3 +545,71 @@ the 149-program differential is `tests/termkit-demo.sov`, which prints heap addr
 The ARM64 core carries the index fix but not the bank: no ARM64 value reaches a register yet
 (every lowered ARM64 task has a call or memory row inside each value's interval), so there is
 nothing for a bank to save.  `x19..x28` is the planned pool and remains step 4's open half.
+
+### P2.4 commit 1: exact argument lifetimes, the ARM64 bank, and direct-register forms (2026-11-24)
+
+Three findings drove this step, and the first one rewrites what steps 1-4 actually measured.
+
+**The intervals were computed behind the reads that needed them.**  `lir_x_ivals` ran inside
+`lower_ir_x64`, but `lir_x_alloc` runs in `close_task` -- before the slice.  At scan time the
+def/last-use tables therefore held the *previous* task's rows, and since rows accumulate
+across tasks every stale end sat below the current task's `fn_start`, so `take()`'s
+`end > def_row` gate never fired for anything the arg scan had not clamped to `n-1`.  Every
+value that was not a call or memory operand stayed in its slot no matter how short its
+interval; the disassembly of a lowered task at a71a3e1 shows all-slot code with one `rbx`
+home for a call argument and nothing else.  `lir_[xa]_alloc` now calls the interval pass
+itself, ahead of the arg scan, and the slice's own call is gone.
+
+**Exact lifetimes, both directions.**  The interval pass counted both operand slots as reads
+whatever the opcode, so every small immediate, label id and global id overstated some low
+value id's lifetime; and the arg scan clamped every argument to `n-1`, holding one register
+per argument for the whole task.  The pass now clears its slots per opcode (fail-closed:
+cleared only for the opcodes whose lowering provably keeps values elsewhere), and the arg
+scan walks each `CALL`/`MEM_LD`/`MEM_ST` row's chain and writes the consuming row as the
+last use.  `take()` stops its call-scan one row short of the interval end: a value whose
+last use is the call row itself is read while its argument is pushed, before any pop
+clobbers the pool, so it keeps the caller-saved half.  A call strictly inside the interval
+-- or an earlier call when a value feeds two calls -- still forces the bank.
+
+**The ARM64 bank, and the two bugs it exposed.**  `LAR_REGN` is 11: the caller pool
+`x3..x8` plus `x19..x23`, the first five of the planned `x19..x28`.  A call-crossing value
+gets a bank register; the prologue extends the frame by the popcount-rounded save area at
+the bottom of the frame (x29-relative locals keep every offset) and stores each mask
+register with one `str` off `sp`; the epilogue restores them before the canary check.  The
+obsolete `MEM_LD`/`MEM_ST` allocation skip is gone -- memory rows sequence through
+`x0/x1/x2` only, so they never clobber the pool.  Two bugs found on the way, both caught by
+the self-host fixed point rather than by tests: the first save/restore constants decoded as
+`str x19, [sp, #16624]` (a store 16 KB past the frame that small programs never noticed and
+the core's deeper stack faulted on), and the new `MEM_ST` computed the base+index sum into
+`x9` before the spilled-value load, which uses `x9` as its own address temp.
+
+**Direct-register forms.**  `MOV`, `ST_LOC`, `LD_LOC`, `CONST_I` now speak to a value's home
+directly (reg-reg copy, store-from-reg, load-into-reg, immediate-into-reg, and nothing at
+all when the target is the source's own slot); binary rows load `u0` into rax and `u1` into
+rcx with no push/move/pop between; `NEG`/`NOT` operate in place on a register home;
+`MEM_LD` addresses through a pool-register base and receives into a pool-register home;
+`MEM_ST` stores straight from the value's home (a spilled value parks in `r10`, reserved
+scratch, instead of the old push/pop pair).  `LIR_REGN` is 9, so the x86-64 bank is the full
+`rbx/r12..r15` the step-4 encodings already carried.
+
+| measurement | a71a3e1 | commit 1 |
+|---|---|---|
+| x86-64 slice, `native_core_arm64.sov` (a71a3e1 text) as input, parser total 15,767 B over 43 tasks | 52,852 B (3.352x) | **42,273 B (2.681x)** |
+| x86-64 slice on the current `native_core.sov` (123 tasks, parser 87,959 B) | 277,250 B (3.152x) | **230,243 B (2.618x)** |
+| ARM64 slice on the current `native_core_arm64.sov` (43 tasks, parser 27,992 B) | 59,492 B (2.125x) | **52,020 B (1.858x)** |
+| x86-64 shipped compiler (`gen2 == gen3`) | 463,380 B | **433,632 B** |
+| ARM64 shipped compiler (`gen2 == gen3`) | 395,352 B | 395,848 B |
+| 149-program differential over `tests/**/*.sov`, x86-64 | 117 identical, 0 behavioural, 31 both-reject | **117 identical, 0 behavioural, 31 both-reject** |
+| 149-program differential, ARM64 under qemu | 61/0/2 (63-program) | **117 identical, 0 behavioural, 32 both-reject** |
+| `fast_verify.py` | 22/22 | 22/22 |
+| `rebuild.py` + `bootstrap.sh` | clean | clean, both ISAs `shipped == gen1 == gen2 == gen3` |
+
+The x86-64 shipped compiler shrinks 29,748 B (6.4 %) because its own tasks finally reach
+registers; the ARM64 binary grows 496 B -- the bank machinery and the new forms cost more
+rows than the slice saves on 43 tasks.  The canonical ratio reproduces the step-4 number
+digit-for-digit under the old rules, so the 2.681x is measured the same way.  The one
+differential difference on x86-64 remains `tests/termkit-demo.sov` (heap addresses).
+
+Not delivered in this step: `IROP_PHI` lowering, loop unlock, `call_at`, and the reg-reg
+binary-operator forms that would take the ratio under 2x.  Slice coverage beyond the
+canonical input is unchanged (x86-64 lowers 123 of its own 350 tasks; ARM64 43 of 358).

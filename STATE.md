@@ -4606,3 +4606,41 @@ Not delivered in this step: the ARM64 callee-saved bank (`x19..x28`).  The ARM64
 the index fix and its output moves by 156 B because of it, but no ARM64 value reaches a
 register yet, so ARM64 has no bank to save.  Step 5 (`IROP_PHI`, loop unlock, `call_at`,
 Goose-16) is untouched.
+
+## P2.4 commit 1: exact argument lifetimes, the ARM64 callee-saved bank, direct-register forms (2026-11-24)
+
+The interval pass moved from `lower_ir_[xa]` into `lir_[xa]_alloc` -- at scan time the
+def/last-use tables held the previous task's rows, so `take()`'s gate never fired for any
+value the arg scan had not clamped to task end, and every non-argument value lived in its
+slot whatever its interval.  Operand reads are exact per opcode (fail-closed: both slots
+count unless the lowering provably keeps values elsewhere), and `lir_[xa]_argscan` walks
+each `CALL`/`MEM_LD`/`MEM_ST` chain and writes the consuming row as the last use, so
+argument registers turn over at their real reader.  `take()` stops its call scan one row
+short of the interval end: a value whose last use is the call row is read while its
+argument is pushed, before the pops, so the caller-saved half is safe for it.
+
+`LIR_REGN: 9` (full x86-64 bank `rbx/r12..r15`) and `LAR_REGN: 11` (ARM64 pool `x3..x8`
+plus bank `x19..x23`, first five of the planned `x19..x28`): the ARM64 prologue extends the
+frame by the popcount-rounded save area, stores each mask register off `sp`, and the
+epilogue restores before the canary check.  The ARM64 `MEM_LD`/`MEM_ST` allocation skip is
+gone.  `MOV`/`ST_LOC`/`LD_LOC`/`CONST_I` speak to homes directly, binary rows load u0 into
+rax and u1 into rcx with no push/move/pop, `NEG`/`NOT` operate in place, `MEM_LD` addresses
+through a pool base into a pool home, `MEM_ST` stores from the value's home (spilled values
+park in `r10`).
+
+| measurement | a71a3e1 | commit 1 |
+|---|---|---|
+| x86-64 slice, `native_core_arm64.sov` (a71a3e1 text) as input | 52,852 B (3.352x) | **42,273 B (2.681x)** |
+| x86-64 shipped compiler | 463,380 B | **433,632 B** |
+| ARM64 shipped compiler | 395,352 B | 395,848 B |
+| 149-program differential, x86-64 | 117/0/31 | **117/0/31** |
+| 149-program differential, ARM64 (qemu) | 61/0/2 (63-prog) | **117/0/32** |
+| `fast_verify.py` / `bootstrap.sh` | 22/22, clean | 22/22, clean |
+
+Two self-host-only bugs fixed on the way: the first ARM64 save/restore constants decoded as
+`str x19, [sp, #16624]` (deep stacks faulted, small programs tolerated the wild store), and
+the new `MEM_ST` computed the base+index sum into `x9` before the spilled-value load, which
+uses `x9` as its address temp.  Gates: `rebuild.py` shipped == gen1 == gen2 both ISAs
+(x86-64 433,632 B, ARM64 395,848 B), `bootstrap.sh` clean (`gen2 == gen3` both), canonical
+ratio reproduces the step-4 3.352x digit-for-digit under the old rules.  Next: step 5
+(`IROP_PHI`, loop unlock 51/42, `call_at` 293, `print "text"` 5, Goose-16 benchmark).
