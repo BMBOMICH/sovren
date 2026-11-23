@@ -7374,6 +7374,31 @@ lir_lab_clear n:
       poke_i64(arena + LIR_LAB_AT,lir_c_i * 8,0 - 1)
     lir_c_i: lir_c_i + 1
   return 0
+# The parser emits a task body before the slice is asked about it, and a
+# data-section reference in that body records a fixup at its own site.  The
+# slice then rewrites the body from the task's first byte, so those sites point
+# at code that no longer exists and flush_image would patch a stray four-byte
+# displacement into whatever the slice left there.  Every record at or past the
+# task's first byte belongs to the body being replaced, so the slice drops
+# exactly those and appends the ones it recorded itself.
+lir_x_rf_keep lim lo hi:
+  lxrk_k: 0
+  lxrk_j: 0
+  as long as lxrk_j < lo
+    if peek_i64(arena + RF_POS,lxrk_j * 8) < lim
+      poke_i64(arena + RF_POS,lxrk_k * 8,peek_i64(arena + RF_POS,lxrk_j * 8))
+      poke_i64(arena + RF_OFF,lxrk_k * 8,peek_i64(arena + RF_OFF,lxrk_j * 8))
+      lxrk_k: lxrk_k + 1
+    lxrk_j: lxrk_j + 1
+  lxrk_j: lo
+  as long as lxrk_j < hi
+    poke_i64(arena + RF_POS,lxrk_k * 8,peek_i64(arena + RF_POS,lxrk_j * 8))
+    poke_i64(arena + RF_OFF,lxrk_k * 8,peek_i64(arena + RF_OFF,lxrk_j * 8))
+    lxrk_k: lxrk_k + 1
+    lxrk_j: lxrk_j + 1
+  rf_n: lxrk_k
+  return 0
+
 lir_fix_resolve:
   lir_r_j: 0
   as long as lir_r_j < lir_fx_n
@@ -7653,6 +7678,7 @@ lower_ir_x64:
     lxo_i: lxo_i + 1
   lxo_tid: task_id
   lxo_old: clen
+  lxo_rf0: rf_n
   cf_n: cf_start
   ir_arg_n: 0
   ir_arg_head: 0 - 1
@@ -7794,6 +7820,17 @@ lower_ir_x64:
       lir_x_store_slot(lir_x_vslot(lxe_d))
     if lxe_op is IROP_ST_GLOB
       lir_x_load_slot(lir_x_vslot(lxe_u0))
+      # st_abs raises the owning arena mark when the value going into the data
+      # section is a heap pointer, but its guard reads task_id, which the slice
+      # zeroes while it emits rows.  The slice knows the task, so it raises the
+      # same mark here, around the value the parser would have pushed.
+      if lxo_tid > 0
+        if band(peek_byte(id_t,lxo_tid),2) is 2
+          poke_byte(code,clen,80)
+          clen: clen + 1
+          dummy: keep_if_heap_code()
+          poke_byte(code,clen,88)
+          clen: clen + 1
       dummy: st_abs(lxe_d - 1)
     if lxe_op is IROP_CALL
       lxe_pk: lxe_u1 - 1
@@ -7836,6 +7873,7 @@ lower_ir_x64:
         clen: clen + 4
       lir_x_store_slot(lir_x_vslot(lxe_d))
     lxe_i: lxe_i + 1
+  dummy: lir_x_rf_keep(ir_fn_clen,lxo_rf0,rf_n)
   dummy: lir_fix_resolve()
   poke_byte(code,clen,49)
   poke_byte(code,clen + 1,192)

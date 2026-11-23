@@ -5831,6 +5831,31 @@ lir_a_lab_clear n:
       poke_i64(arena + LIR_LAB_AT,lir_c_i * 8,0 - 1)
     lir_c_i: lir_c_i + 1
   return 0
+# The parser emits a task body before the slice is asked about it, and a
+# data-section reference in that body records a fixup at its own site.  The
+# slice then rewrites the body from the task's first byte, so those sites point
+# at code that no longer exists and flush_image would patch a stray four-byte
+# displacement into whatever the slice left there.  Every record at or past the
+# task's first byte belongs to the body being replaced, so the slice drops
+# exactly those and appends the ones it recorded itself.
+lir_a_rf_keep lim lo hi:
+  lar_k: 0
+  lar_j: 0
+  as long as lar_j < lo
+    if peek_i64(arena + RF_POS,lar_j * 8) < lim
+      poke_i64(arena + RF_POS,lar_k * 8,peek_i64(arena + RF_POS,lar_j * 8))
+      poke_i64(arena + RF_OFF,lar_k * 8,peek_i64(arena + RF_OFF,lar_j * 8))
+      lar_k: lar_k + 1
+    lar_j: lar_j + 1
+  lar_j: lo
+  as long as lar_j < hi
+    poke_i64(arena + RF_POS,lar_k * 8,peek_i64(arena + RF_POS,lar_j * 8))
+    poke_i64(arena + RF_OFF,lar_k * 8,peek_i64(arena + RF_OFF,lar_j * 8))
+    lar_k: lar_k + 1
+    lar_j: lar_j + 1
+  rf_n: lar_k
+  return 0
+
 lir_a_fix_resolve:
   lir_r_j: 0
   as long as lir_r_j < lir_fx_n
@@ -5994,6 +6019,12 @@ lower_ir_arm64:
       lao_ok: 1
     if lao_op is IROP_MEM_ST
       lao_ok: 1
+    if lao_op is IROP_LD_GLOB
+      lao_ok: 1
+    if lao_op is IROP_LEA_GLOB
+      lao_ok: 1
+    if lao_op is IROP_ST_GLOB
+      lao_ok: 1
     if lao_op is IROP_CALL
       # An argument list is a chain of value ids; the record is bounded so a
       # stray id cannot read past it.  Every argument of this ABI sits in the
@@ -6013,6 +6044,7 @@ lower_ir_arm64:
     lao_i: lao_i + 1
   lao_tid: task_id
   lao_old: clen
+  lao_rf0: rf_n
   # the body's call fixups go with the body's bytes
   cf_n: cf_start
   task_id: 0
@@ -6118,6 +6150,28 @@ lower_ir_arm64:
       a64_local_load(1,lir_a_vslot(lae_i1 + 1))
       a64_local_load(0,lir_a_vslot(lae_b1 + 1))
       dummy: lir_a_st_w(band(bshr(lae_w0,8),255))
+    if lae_op is IROP_LD_GLOB
+      dummy: ld_abs(lae_u0 - 1)
+      a64_local_store(0,lir_a_vslot(lae_d))
+    if lae_op is IROP_LEA_GLOB
+      dummy: lea_data(lae_u0 - 1)
+      a64_local_store(0,lir_a_vslot(lae_d))
+    if lae_op is IROP_ST_GLOB
+      a64_local_load(0,lir_a_vslot(lae_u0))
+      # st_abs raises the owning arena mark for a heap pointer going into the
+      # data section, but its guard reads task_id, which the slice zeroes while
+      # it emits rows; the slice knows the task and raises the same mark here.
+      if lao_tid > 0
+        if band(peek_byte(id_t,lao_tid),2) is 2
+          a64_push(0)
+          a64_push(1)
+          a64_push(2)
+          a64_mov_reg(0,2)
+          dummy: keep_if_heap_code()
+          a64_pop(2)
+          a64_pop(1)
+          a64_pop(0)
+      dummy: st_abs(lae_d - 1)
     if lae_op is IROP_CALL
       lae_pk: lae_u1 - 1
       lae_ac: band(lae_pk,15)
@@ -6135,6 +6189,7 @@ lower_ir_arm64:
         a64_add_imm(31,31,lae_ac * 16)
       a64_local_store(0,lir_a_vslot(lae_d))
     lae_i: lae_i + 1
+  dummy: lir_a_rf_keep(ir_fn_clen,lao_rf0,rf_n)
   dummy: lir_a_fix_resolve()
   a64_num_x(0,0)
   lir_a_ret(lao_can)

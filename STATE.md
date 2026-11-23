@@ -4361,3 +4361,39 @@ posix_spawn, no caches: A median 4.494-4.508 ms / minflt 17, B median
 -1.314/-1.332 ms).  perf(1)/perf_event_open are blocked in this container,
 so instructions/cycles/IPC were not capturable; wall-clock + minor-fault
 receipts: tools/fast/evidence/stageN1-timing.txt.
+
+## IR-2b(8/8): data-section rows lower, and the fixup table the slice forgot (2026-11-14)
+
+The IR lowering slice now emits `LD_GLOB`, `LEA_GLOB` and `ST_GLOB` from rows on
+both ISAs, so a task that touches a global is compiled by the IR path instead of
+the parser.  On x86-64 the store reproduces the parser's arena-escape raise
+around the value (`push rax` / `keep_if_heap_code()` / `pop rax`); on ARM64 the
+same raise goes through `a64_push`/`a64_pop`.  The slice raises it itself
+because `st_abs`'s guard reads `task_id`, which the slice zeroes while it emits.
+
+The first attempt looked like a front-end bug: `1 + 1`-sized programs with a
+global crashed with SIGILL/SIGSEGV, and the two-generation chain went
+277,452 B -> 455,458 B on x86-64 and crashed on generation three on ARM64.  The
+cause was the slice's contract with `flush_image`.  The parser emits a task body
+before asking the slice about it, and a data-section reference in that body
+records a register-fixup site.  The slice then rewrites the body from the task's
+first byte, so those recorded sites pointed at code that no longer existed, and
+`flush_image` patched a stray four-byte displacement into the middle of a fresh
+instruction -- `48 8b 85 e8 ff ff ff` came out as `48 8b cc e3 ff ff ff`.  The
+slice now drops every record whose site is at or past the task's first byte and
+appends the records it made itself (`lir_x_rf_keep` / `lir_a_rf_keep`).  This
+was latent for every row class: globals were simply the first one that emitted a
+fixup of its own.
+
+Gates: `rebuild.py` + `bootstrap.sh` show shipped == gen1 == gen2 == gen3 on both
+ISAs; `fast_verify.py` 21/21; `lower_ir.py` ok on both; 63-program differential
+61 identical / 0 behavioural differences / 2 both-rejected on both ISAs
+(x86-64 50 s, ARM64 7 m 10 s).  Probes: `g: 5 / t: return g + 1` prints 6 and
+`g: 0 / t n: g: n` then `t(7); print g` prints 1 and 7 on both ISAs.
+
+Also in this session: `bid_ch`/`bid_maj` were written with `wand`/`wnot`, which
+are not intrinsics; nothing called them, so reachability DCE hid the unresolved
+names until a lowering change moved the reachability answer.  They now say
+`band`/`bxor`.  The workspace snapshot dropped `.git` when the tree went over
+budget, so history restarts at the re-baseline commit; `qemu-user-static`,
+`time` and `binutils-aarch64-linux-gnu` were reinstalled in the fresh sandbox.
