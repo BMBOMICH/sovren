@@ -1,0 +1,510 @@
+# Fast verification snapshot (tools/fast/fast_verify.py)
+
+Every line below is the output of a fresh process on this checkout: no cache, no
+warm state, no reuse of an earlier translation. Re-run it with
+
+```
+python3 tools/fast/fast_verify.py
+```
+
+The 6-minute `tools/fast/master_gate.py --quick` is deliberately not part of the
+per-change sweep. See `04_MASTER_PLAN.md` §1 for the rule.
+
+| check | what it proves | last measured |
+|---|---|---|
+| `selfhost` (`bootstrap.sh`) | `shipped == gen1 == gen2 == gen3` on x86-64 and ARM64, seed determinism, `launcher.sov` builds | pass, 3.3 s |
+| `conformance` (`tests/conformance/native.py`) | 58 native semantic cases, including the two removed-syntax rejections | 58/58, 10.8 s |
+| `language` (`tests/conformance/language_conformance.py`) | 16-case full-language corpus on the host-executable lanes (`linux` native, `linux/arm64` under `qemu-aarch64`), no excluded case | both lanes pass, 13.6 s |
+| `sugar` (`tests/gates/sugar_reject.sh`) | `->`, `;;`, `use:` rejected with `file:line:col`; the same bytes inside a string survive | all checks passed, 0.07 s |
+| `containers` (`tools/fast/verify_containers.py`) | 14 facades including `linux` and `linux-arm64`: ET_DYN PIE, strict W^X, RW non-exec stack, 32-byte SHA-256 `PT_NOTE` build-id, `PT_GNU_PROPERTY`; PE64 `DllCharacteristics 0x160` with `0x1000/0x200` alignment; Mach-O; Wasm32 | 14/14, 1.4 s |
+| `goose` (`tools/fast/goose.py`) | Goose-16 workloads, each byte-identical to its independent C twin | 16/16, 2.6-3.0 s |
+| `limits` (`tools/fast/limits.py`) | 16,384 locals, an 8 MB single function, the 32 MiB input and 6 MiB data ceilings, and library-root path independence | 6/6, 2.6 s | (`tools/fast/kernels.py`) | CRC-32 of 16 MiB, 8 MiB x 32 memset/memcpy, values checked | 3/3, 0.4 s |
+| `f64` (`tools/fast/f64.py`) | 1,805 binary64 op results compared bit for bit with Python's IEEE arithmetic, plus both f64 fixtures | 2/2, 0.3 s |
+| `flags` (`tools/fast/flags.py`) | 12 mode/unknown flags rejected with exit 2, 4 contract flags accepted, symlink-safe atomic output | 4/4, 0.2 s |
+| `diag` (`tools/fast/diag.py`) | a failed compile names the identifier it could not resolve and, for a duplicate, the line of the first definition | 4/4, 0.2 s |
+
+| `memory` (`tools/fast/memory.py`) | OOM exits 3 with a diagnostic, `mem_free` rejects a misaligned pointer (71) and a double free (73), 1M x 32 B churn inside the regression ceiling | 5/5, 0.3 s |
+| `escape` (`tools/fast/escape.py`) | a heap pointer a task publishes through a store survives the task's arena epilogue, while a store-free task still reclaims; `recursive_param_loss.sov` prints 4 | 3/3, 0.2 s |
+| `collections` (`tools/fast/collections_gate.py`) | 100,000-key dict, the collections smoke program, and the `list_set` return contract | 3/3, 0.3 s |
+| `sizes` (`tools/fast/sizes.py`) | hello / `use string` / `use f64` image sizes and self-compile throughput, each printed next to its plan stage target; fails on a regression past the ceiling | 2/2, 0.7 s |
+| `ir` (`tools/fast/ir.py`) | checked build (`SSA_CHECK` on, same 16-byte rows as shipped) reproduces the shipped images byte for byte on 10 programs including the self-compile, and four perturbed verifiers are each rejected | 2/2, 0.9 s |
+| `cfg` (`tools/fast/cfg.py`) | every task's block graph and dominator tree cross-checked against an independent CHK implementation and a set-fixpoint reference, on both ISAs | 612/635 CFGs, ~7.1k blocks, 2.5 s |
+| `nocache` (`tools/no_cache_policy.py`) | no persisted translation-result cache or sidecar literal anywhere | 50 constructs unchanged, 4.0 s |
+| `irexec` (`tools/fast/ir_exec.py`) | the recorded rows of a call-free task execute to the same answers as the compiled binary, eight fixtures, eight inputs each | 7 pass, 1 documented gap, 2.0 s |
+
+## Compiler artifacts
+
+`python3 tools/fast/fast_verify.py` on this checkout: **19/19 checks passed in
+45 s**.
+
+| artifact | SHA-256 |
+|---|---|
+| `compilers/linux/compiler` | `6ae78325f17549f9beedc7dac5ea23639f929e8508d6105911dee5c0c04429c4` |
+| `compilers/linux/arm64/compiler.arm64` | `a765f21ae4bce81a38decdc720a46fb770b9971133f6ee6f0328e156d7685601` |
+
+Both were produced from `tools/fast/native_core.sov` / `native_core_arm64.sov`
+and each rebuilds itself byte-identically (three generations checked by
+`bootstrap.sov`).
+
+## What the shipped build actually is (measured, `C2.1` scoping)
+
+| measurement | value |
+|---|---|
+| statements writing machine bytes directly into `code` (x86-64 core) | 1,355 (320 `poke_byte`, 961 `poke_i32`, 74 `poke_i64`) |
+| rows the compiler records per task | one 16-byte row per semantic operation, always on |
+| relocation/fixup sites touching `code` | 948, plus a per-function relaxation table (`fx_*`, 7 x 32 KiB, rel8 shortening + byte relocation) keyed by code offsets |
+| ARM64 core | a separate encoder, ~7,500 lines, also emitting inline |
+
+The IR is a live, verified record of every task (see `IR-1` below); it is not yet
+the input to code generation, so the live code generator is still the parser.
+
+### `S0` was implemented, measured, reverted - and then shipped as `IR-1`
+
+Removing the five bookkeeping guards (`ir_rec`, `cfg_new`, `cfg_edge`,
+`cfg_reset`, `cfg_leave`) plus the `ir_verify` guard makes IR/CFG live in shipped
+builds, and it is almost free: self-compile stayed at 65-70 ms and peak RSS rose
+3.5 MB -> 4.0 MB, with `ir_verify()` running on every task and
+`shipped == gen1 == gen2` still closing on both ISAs. It failed one acceptance
+criterion with the old row schema, which is why the flip was reverted on its own:
+
+| item | value |
+|---|---|
+| IR region available with the 24-byte row (`CFG_AT - IR_AT`) | 25,673,408 B |
+| maximum 24-byte rows in that region | 1,069,725 |
+| rows the `N34` 8 MB single-function case records | 2,378,773 |
+| bytes those rows need at 24 B | 57.1 MB - does not fit |
+| bytes those rows need at 16 B | 38.1 MB - fits the 68 MB window |
+| `tools/fast/limits.py` with the 24-byte row always on | 6/7 (`N34` refused) |
+
+The lesson is the sequencing `IR-1` already asks for: **the always-on flip and the
+row-schema change ship in the same commit.** `IR-1` is that commit, and it does
+all five things the `S0` measurement implied:
+
+1. The row is 16 bytes - two little-endian `u64` words - so 4,000,000 rows fit in
+   the 64 MB window at `IR_AT`; `N34` records 2,378,773 of them and passes.
+2. The row carries operand **type / bit-width / ABI class**, packed as
+   `tw = ty | width << 4` (`TW_I64`, `TW_F64`, `TW_PTR`, `TW_BOOL`), so a lowering
+   driver can pick `mov` vs `movsd` vs `lea` without re-deriving the expression.
+3. Control flow names **IR label ids** (`IROP_LABEL`, `IROP_BR`, `IROP_JMP` carry
+   `label = ir_lab_base + block`), decoupled from `code` byte offsets.
+4. The twelve dormant hooks became **52 semantic operation ids** (structural ops
+   above the language's own operator ids 3-24, which a binop row reuses verbatim).
+5. Only then were the guards removed: `ir_verify` runs on every task in every
+   build and reports code 60; `ir_over` is fatal, never a silent truncation.
+
+What the flip costs in the shipped build, measured on the 10,678-line
+self-compile (`tools/fast/native_core.sov`, best and median of 21 interleaved
+runs, both compilers built from the same source):
+
+| build | self-compile best / median |
+|---|---|
+| `compiler` (shipped, recording + `ir_verify` on) | 72.9 / 75.5 ms |
+| `compiler.noopt` (`NOOPT = 1`) | 60.8 / 62.4 ms |
+| recording + verification | +12.1 / +13.1 ms |
+
+Peak RSS for that compile is 4.5 MB, and the arena grew to 320 MiB of reserved
+address space that stays untouched unless a compile reaches it.
+
+## Goose-16 (measured, `tools/fast/evidence/goose16.json`)
+
+Timings are best-of-3 of a fresh process, SOV vs `cc -O2` on the same machine,
+same algorithm and same input size; both outputs are byte-identical.
+
+| workload | sov ms | c ms | ratio |
+|---|---|---|---|
+| sum | 8.06 | 0.67 | 11.97x |
+| push | 8.62 | 1.23 | 7.01x |
+| strlist | 2.57 | 0.58 | 4.46x |
+| records | 0.74 | 0.54 | 1.38x |
+| tree | 6.25 | 0.84 | 7.44x |
+| interp | 3.84 | 1.70 | 2.26x |
+| graph | 1.21 | 0.73 | 1.66x |
+| words | 5.90 | 1.02 | 5.80x |
+| particles | 1.53 | 0.63 | 2.44x |
+| sexp | 0.54 | 0.50 | 1.06x |
+| lru | 8.08 | 1.63 | 4.96x |
+| scene | 0.84 | 0.56 | 1.52x |
+| calc | 24.08 | 8.09 | 2.98x |
+| bintrees | 4.70 | 2.64 | 1.78x |
+| respond | 109.36 | 20.01 | 5.46x |
+| blur | 5.83 | 1.30 | 4.49x |
+
+These are *current* numbers, not the plan's staged targets (`<= 1.0x` gcc for
+int/str/mem, `<= 1.2x` for f64/math). The gap is real and is Phase 2 work
+(global regalloc, GVN/LICM, inlining, BCE/vectorization); nothing above is
+overclaimed as "at parity".
+
+## Known open defects found by this sweep
+
+These are reported, not hidden. Each has a reproducer in `tests/goose` or
+`tests/gates/fixtures`; none of them are claimed fixed.
+
+1. ~~**Parameter spilled across a recursive call at depth >= 3.**~~ **Fixed in
+   this revision, and it was not a register-allocation defect.** A task whose
+   `use`-gated scoped arena is active runs `_sov_alloc` on the bump allocator
+   (`rt_tdepth > 1`) and the epilogue `_sov_arena_task_end` rewinds that cursor
+   unless the *return value* points into the task's own allocation window. A
+   recursive tree builder publishes its children with
+   `poke_i64(root, 8, child)`, which the epilogue cannot see, so the child node
+   was freed and its bytes were handed out again - the parameter was always
+   intact, the node it was written into was not. Measured directly: a 4-node
+   recursive build recorded node addresses `...048, ...112, ...176, ...176`
+   (the fourth allocation returned the third node's address) while every
+   recorded parameter value was correct. Fix: `body_publishes()` scans a task
+   body at `open_task` time and a task that stores through a pointer
+   (`poke_i64` / `poke_byte` / `poke_f32`) is not put under the reclaiming
+   arena, so its allocations are kept like a `main`-level allocation. The gate
+   is `tools/fast/escape.py` (fixture prints 4; a recursive builder keeps 4
+   distinct nodes with sum 10; a store-free recursive task still returns the
+   same address every frame, so reclamation is not blanket-disabled). Cost:
+   tasks that publish keep their bump allocations. Side benefit: the arena
+   machinery is now referenced by fewer tasks, so reachability DCE drops it
+   from images - the compiler shrank 269,003 -> 250,198 B (ARM64 333,864 ->
+   315,452 B) with no source removed.
+   The defect this fixture was *attributed* to - a global linear-scan
+   allocator over 14/27 GPRs with coalescing and rematerialisation (`P2.4`) -
+   is still **not implemented**; `T_opt - T_noopt` is +6.6 ms and both builds
+   still allocate per operator. See "What is not verified here".
+2. **The language has no shadowing.** A declaration of a name that is already a
+   top-level global *updates that global* instead of creating a task-local
+   (`p: 77` at top level, then `p: x + 1` inside a task leaves the global at
+   `x + 1`). This is a language design hazard, not a bug in the resolver, and it
+   bit this milestone: a new compiler helper that declared locals named `p` and
+   `i` silently overwrote `native_core.sov`'s own position globals, which
+   surfaced as `unresolved symbol ''`. Compiler-internal helpers now use
+   uniquely named locals. Whether the language should allow shadowing is a
+   `SYNTAX.md` decision, not taken here.
+2. **P0.8 churn target not met.** 1,000,000 x (allocate 32 B, free it) takes
+   ~22 ms against the plan's 8 ms. Every iteration crosses four task boundaries
+   (`mem_new` -> `_sov_alloc`, `mem_free` -> `_sov_free` -> `_sov_wipe`), so the
+   remaining cost is inlining (P2.6), not allocator bookkeeping; `_sov_wipe` was
+   already unrolled four stores per iteration. Peak RSS for the churn is 264 KB,
+   well inside the 1 MB budget.
+3. **Unresolved-symbol diagnostics name the wrong symbol - name fixed, position
+   still approximate.** The *name* is now right (`unresolved symbol
+   'undefined_global_here'`, `'nosuch'`; it used to be `''` or a foreign symbol
+   such as `'wxor'`). Two real bugs were behind it:
+   * `call_task` never recorded `cf_src`, so an unresolved *call* reported
+     whatever stale bytes sat in the CF_SRC arena region - `1140:2`, `1142:2`.
+     It now records the call position, like `addr_task` already did.
+   * `resolve_calls` overwrote `unres_id` on every unresolved entry while
+     `bad_at` kept only the first, so a program with two bad references named
+     one symbol and pointed at another. Both now come from the same entry.
+   Remaining, and not papered over: the reported *line* is off by one and the
+   column points at the end of the call expression (`main:` / `    print 1` /
+   `    y: 2` / `    print nosuch(y)` reports `3:19`), and an unresolved
+   *data* reference still reports the task header (`1:9`). Root cause found:
+   the line table written by `mark_line` and the offsets the parser records in
+   `ep`/`wp` do not refer to the same positions - for a file whose second line
+   starts at offset 6, `LINE_AT` holds `5, 27, 104` - so `dloc()` maps a parser
+   offset through a table built from a different buffer. Fixing it means giving
+   the parser one authoritative offset base (or making `mark_line` record the
+   spans the parser actually uses); guessing another column would just move the
+   lie. Gate: `tools/fast/diag.py` asserts the name, the duplicate-definition
+   first line, and the `file:line:col` shape, and prints the positions.
+4. **P0.7 memset/memcpy target not met.** 8 MiB x 32 is ~43 ms for `mem_set`
+   and ~57 ms for `mem_copy` against the plan's 30 ms. Both are now four 8-byte
+   accesses per iteration (from two: memcpy 86.9 ms -> 57 ms), but the widest
+   store this dialect can express is 8 bytes, so the next step is a 32-byte
+   AVX2 store path emitted by the compiler (C3 owns the kernel rewrite). A
+   64-byte unroll was measured and was *worse* (82 ms memset), so 32 is
+   deliberate. The gate fails only past 3x the target and prints the gap.
+4. **Batch B stage targets are not met.** Measured, not estimated: `hello`
+   19.2 KB (target 4.3 KB, down from 29.7 KB after the C1 reachability fix),
+   `use string` 19.4 KB (target 2 KB, down from 29.6 KB), `use f64` 22.9 KB
+   (target 1.5 KB, down from 33.3 KB), self-compile 72 ms at 3.5 MB/s for a
+   259 KB source
+   (target 2.5-3.3 ms at 90-150 MB/s), `hello` compile 22 ms (target 0.6 ms).
+   The gap is structural rather than a missing micro-optimisation: every image
+   links the whole runtime because emission is per-task-inline with no
+   reachability pass over the prelude, and the front end costs ~5-7 us per
+   source line (scaling is linear: 2,000 / 4,000 / 8,000 statements take 20 /
+   30 / 40 ms, so there is no quadratic term to remove). `tools/fast/sizes.py`
+   records all of this and fails the sweep on a regression, so the baseline
+   cannot drift silently.
+
+## Wave 4.0 / batch C1 measurements (this revision)
+
+Everything below was measured on this checkout, in fresh processes. Two things
+are recorded: what the retired optimizing compiler still has that the current
+one does not, and where the current compile time actually goes.
+
+### `compiler.old-cport` vs the shipped compiler
+
+`old-cport` predates the current grammar and library (`--unsafe` is not a flag
+it knows, and it does not accept the current `library/`), so it can only be run
+on programs it already understood. It does still build and run the whole Goose-16
+corpus plus `lcg` / `loopsum` / `fnv`, and every one of those produced the same
+stdout as the shipped compiler, so the comparison is of code quality only:
+
+| program | shipped ms | old-cport ms | old/new | shipped B | old-cport B |
+|---|---|---|---|---|---|
+| lcg | 199.3 | 292.4 | 1.47 | 30,452 | 736 |
+| loopsum | 50.4 | 60.7 | 1.21 | 30,375 | 784 |
+| fnv | 126.3 | 106.5 | 0.84 | 30,702 | 1,392 |
+| sum | 9.8 | 5.0 | 0.51 | 30,275 | 688 |
+| records | 3.4 | 2.2 | 0.64 | 30,544 | 896 |
+| scene | 3.7 | 2.5 | 0.68 | 30,445 | 816 |
+| particles | 3.5 | 2.6 | 0.74 | 30,881 | 1,216 |
+| graph | 3.0 | 2.6 | 0.85 | 30,868 | 1,200 |
+| interp | 4.6 | 3.9 | 0.84 | 30,604 | 880 |
+| sexp | 4.0 | 3.3 | 0.84 | 30,505 | 1,000 |
+| blur | 7.7 | 6.8 | 0.88 | 31,046 | 1,408 |
+| tree | 7.9 | 7.4 | 0.94 | 30,430 | 800 |
+| calc | 28.4 | 28.1 | 0.99 | 30,335 | 752 |
+| words | 7.8 | 7.8 | 1.01 | 30,836 | 1,200 |
+| respond | 102.9 | 105.3 | 1.02 | 30,356 | 752 |
+| bintrees | 6.5 | 6.9 | 1.06 | 31,272 | 1,600 |
+| push | 10.2 | 11.3 | 1.10 | 30,634 | 1,808 |
+| lru | 10.8 | 13.9 | 1.30 | 30,865 | 1,248 |
+| strlist | 4.8 | 140.6 | 29.48 | 30,465 | 1,304 |
+
+Two conclusions, both actionable:
+
+* The shipped compiler *lost* on tight integer/record loops: `sum` (0.51x),
+  `records` (0.64x), `scene` (0.68x), `particles` (0.74x) are 1.4-2x slower than
+  `old-cport`. Those are exactly the loops C2's linear-scan register allocator
+  and inliner target - the current backend keeps values in `[rbp-N]`.
+* It *won* decisively where a runtime kernel is involved (`strlist` 29.5x
+  faster), which is the SWAR/AVX2 string work.
+* The size column is the whole story of P4.1: `old-cport` images are 688-1,808 B
+  because it never linked a runtime. That is the floor the DCE work below
+  moves toward.
+
+### Where the 74 ms self-compile goes
+
+Instrumented by printing the code cursor at each pipeline boundary (a scratch
+build, not the shipped compiler), for `main: return 0`:
+
+| stage | bytes emitted | note |
+|---|---|---|
+| `_start` stub | 37 | before the prelude |
+| `emit_prelude()` | 3,046 | hand-assembled runtime entry, print, digit conversion |
+| `compile_src` | 8,155 (was 18,922) | compiled tasks |
+| ELF headers | 4,096 | one whole read-only page |
+
+So of the 19.4 KB image, 4.1 KB is header page, 3.0 KB is prelude machine code,
+8.2 KB is compiled tasks and 264 B is data. Reaching the 4.3 KB stage target
+needs the header merged into the RX page and the prelude reduced - both are
+batch B items, not C1 items.
+
+Front-end throughput is unchanged by C1 (3.4-3.5 MB/s for 259 KB), which is the
+expected result: this milestone removes *emitted* code, not parse work.
+
+### Task-level reachability DCE (`N36` / `P4.1`)
+
+The pass existed and did not work on the runtime, which is why every image
+carried ~30 KB. Two defects, both fixed in `native_core.sov` and
+`native_core_arm64.sov`:
+
+1. **Every referenced `_sov_*` name was marked reachable.** The scan set the
+   reach bit on any runtime name it saw referenced, so the runtime was live by
+   construction and the flood never had to be right. It is now only marked as
+   *referenced* (which is what the N08 "undefined `_sov_*`" diagnosis needs);
+   the ten names the compiler itself calls from emitted machine code (the arena
+   scope helpers, `_keep`, `_sov_arena_alloc`, `_match`, the secret lockdown and
+   the wipe) are explicit seeds instead, and the arena helpers are seeded only
+   when the source actually asked for runtime instrumentation (`saw_use == 2`).
+2. **The graph was built over the root length while the stream was longer.**
+   `dce_scan(slen)` and `compile_src(slen)` scanned only the root file's bytes
+   even though the runtime tail (and, on the `use` path, the expanded modules)
+   had been appended and `nlen` was the real length. Both now use `nlen`.
+
+Effect, measured:
+
+| image | before | after |
+|---|---|---|
+| `main: return 0` | 30,197 B | 19,430 B |
+| `main: print "hello"` (`tests/hello.sov`) | 30,396 B | 19,629 B |
+| `use string` | 29,648 B | 19,864 B |
+| `use f64` | 34,130 B | 23,447 B |
+| tasks emitted for `main: return 0` | 68 | 18 |
+| compiled-task code for `main: return 0` | 18,922 B | 8,155 B |
+| hello compile time | 22.0 ms | 13.9 ms |
+
+Nothing else changed behaviour: Goose-16 is still byte-identical to its C twins
+on all 16 workloads, the 58-case native corpus, both language lanes, containers,
+limits, f64, kernels, flags, atomics, memory and collections all pass, and
+`shipped == gen1 == gen2` on both ISAs with `bootstrap.sh` clean.
+
+
+### C1 substrate: IR, CFG/dominators, SSA (`P2.1`-`P2.3`)
+
+The substrate runs in the **shipped** compiler: recording, `ir_verify` and the
+CFG are always on (`IR-1`), so they are part of what makes `shipped == gen1 ==
+gen2` a statement about bytes rather than a claim. Two checks stay test-only
+source constants (`SSA_CHECK`, `CFG_DUMP`, both default 0, exactly like `NOOPT`)
+because they are verifiers and not codegen: `tools/fast/build_check.py` builds
+the same source with them flipped on to a throwaway path, and nothing writes that
+build over `compilers/linux/compiler`. There is no user-facing flag for any of
+them.
+
+What the substrate is: one 16-byte row per semantic operation, appended during the
+single parsing pass - `w0 = op(8) | tw(8) << 8 | flags(8) << 16 | blk(24) << 24 |
+def.lo(16) << 48` and `w1 = def.hi(8) | u0(24) << 8 | u1(24) << 32`. `op` is one
+of 52 `IROP_*` ids; the integer operator ids 3-24 are the language's own operator
+ids, so a binop row needs no translation. `tw = ty | width << 4` carries operand
+type, bit width and ABI class, so a lowering driver can pick `mov` vs `movsd` vs
+`lea` without re-deriving the expression it no longer has. 64-bit constants live
+in a side table (`F_SIDE`), and control flow names IR label ids
+(`ir_lab_base + block`), never `code` offsets. On top of the rows: structured
+blocks and edges as blocks close, an iterative Cooper-Harvey-Kennedy dominator
+tree per task, and maximal SSA with phi materialisation for tasks with branches
+(straight-line tasks take a linear verification path that never builds
+dominators). `ir_verify` validates every row of every task in every build and
+fails the compile with code 60; an overflowing row stream is `ir_over`, fatal,
+never a silent truncation.
+
+Measured, both ISAs:
+
+| check | result |
+|---|---|
+| `ir` - checked compiler vs shipped, 10 programs incl. the 10,678-line self-compile | byte-identical, 10/10 |
+| `ir` - verifier liveness (dominator, IR round trip, SSA dominance mutants) | 4/4 mutants rejected with "internal IR/CFG/SSA verification failed" |
+| `cfg` - x86-64 tasks / blocks cross-checked | 612 CFGs, 7,148 blocks |
+| `cfg` - ARM64 tasks / blocks cross-checked | 635 CFGs, 7,055 blocks |
+| `cfg` - agreement with CHK reference and with the set-fixpoint reference | exact, 0 mismatches |
+
+The `cfg` gate is the one that makes "we have dominators" a statement about
+bytes: the compiler dumps each task's block graph and `idom` array, and
+`tools/fast/cfg.py` recomputes the tree twice from that graph - once with its
+own iterative CHK over reverse postorder, once with the textbook
+`dom(b) = {b} u intersect(dom(preds))` fixpoint, converting the latter to
+immediate dominators via the tree it implies. All three must agree, so a wrong
+`idom` cannot pass, and the programs include the compiler core itself.
+
+### IR-2a: the row stream is executable (found five holes, closed four)
+
+Authoritative lowering needs one property first: the rows must *be* the program,
+with nothing implied by parse-time state a lowering driver cannot see.  IR-2a
+tests exactly that by executing them.
+
+With `CFG_DUMP` on (test-only constant) the compiler now prints, per task, a `903`
+header (task id, first row, end row, locals, params, source offset) followed by
+one `904` row per recorded operation.  `tools/fast/ir_exec.py` builds that
+compiler, takes the fixture's call-free task, runs its rows on its own machine
+(slot file, value ids, label ids, 64-bit wrapping arithmetic, truncating
+division) and compares the answers with the compiled binary's own output: six
+fixtures, eight inputs each, and the rows must agree with the machine code.
+
+Measured, x86-64:
+
+| check | result |
+|---|---|
+| fixtures executed and agreeing with the compiled binary | 7/8 (343 rows, ops 1-20, 25-27, 30, 31, 38-40) |
+| documented gap | `brk.sov`, a `leave` out of a loop (see below) |
+
+Writing the executor found five places where the rows were not the program:
+
+1. **`ir_lab_base` was declared and never assigned**, so every task's label ids
+   started at 0 and two tasks could name the same label.  `cfg_reset` now sets
+   `ir_lab_base: ir_fn_start`, which makes a label id unique in the whole stream.
+2. **`ir_verify` checked the label operand with a hand-written range** that only
+   worked while the base was 0; it now proves `base < label <= base + cfg_n` for
+   `IROP_BR`, `IROP_JMP` and `IROP_LABEL` alike.
+3. **A parameter binding recorded a store of a value nothing had defined.**  For a
+   pinned parameter, `st_slot` called `st_lod`, which appended an `IROP_ST_LOC`
+   whose value operand was `ir_cur` = 0 ("none").  The row stream said "store an
+   undefined value into the parameter slot" and the SSA pass saw a store with no
+   definition.  The store now goes through `st_lod_nr`, the row-free form.
+4. **The jump that skips an `else` body was not recorded at all**, so a consumer
+   with only the rows fell into the else body and computed the wrong answer.  The
+   row is now recorded, the `jz` names the else body, and the pending branch row
+   is cleared so `close_block` cannot relabel it with the join block.
+5. **Closed in IR-2b: a loop back edge named a code offset, not a label.**
+   `st_loop` remembered `start: clen` *before* the condition was parsed, so the
+   loop head sat in the middle of a block and no label id could name it; the
+   recorded back edge targeted the enclosing block, which is a different program.
+   The head is now a real block with its own `IROP_LABEL` row (`st_loop`,
+   `st_forever`), and the leave jumps are recorded before the loop-exit label
+   instead of after it.  `loop.sov` and `while.sov` execute exactly.
+5b. **Open: `leave` (break) out of a loop still exits one iteration early.**
+   `brk.sov` is the reproducer and is listed in `KNOWN_GAPS`; the tool fails if a
+   listed gap ever starts executing, so the list cannot rot.
+
+Two more gaps are known but not listed as cases yet, because the x86-64 core does
+not exercise them: a 64-bit constant is held in the side table (the executor
+reports it rather than guessing), and the ARM64 core's specialised arithmetic
+paths (for example the strength-reduced multiply) emit code without recording a
+row, so the same fixtures do not execute there yet (`cmp.sov` and `deep.sov` do).
+Short-circuit `and`/`or` likewise emit branches with no row.
+
+### IR-2b 4/4: control flow and calls leave the parser behind
+
+The x86-64 lowering slice now re-emits a task from its rows whenever the whole
+body is described by them: `if`/`else`, loops and `as long as`, `leave`,
+label/jump/branch rows, and user calls.  Branches are emitted as 4-byte holes
+whose sites go on a lowering-private fixup list, resolved once the body is
+complete, so a forward branch needs no second pass and nothing touches the
+parser's `fx_*` records.  A call's arguments are recorded as a linked list of
+value ids (tail in the CALL row, arity in the low four bits of the same field),
+so a call nested inside another call's argument list keeps its own ids instead
+of overwriting the enclosing list -- the first flat-array version of this got
+`lq_swap` in the quicksort library wrong exactly that way.
+
+Five classes still keep the parser's emission, each for a stated reason:
+
+| class | why |
+|---|---|
+| `_sov_*` runtime tasks | the runtime implements the arena and trap stubs the slice relies on |
+| intrinsic calls (`hc_at`) | a `print` writer or a `call_at` target emits bytes with no row |
+| inline intrinsics (`hi`) | a peek, a poke, a bit builtin or a hardware kernel emits its instruction stream without a row; the bit builtins also pick operand forms (immediate, shadow register) the rows do not name |
+| floating-point rows | the instruction depends on parse-time type state (`ex_k`) the row does not carry yet |
+| calls with more than six arguments, defers, pinned values, arena scopes | stack arguments and padding, deferred bodies and restore sites are not rows yet |
+
+Rows past `ir_body_n` are the SSA checker's phi nodes, so the slice's output
+cannot depend on whether the checker ran.
+
+Measured, x86-64: 133 of the corpus's 1,847 recorded tasks are emitted from
+rows (the rest are runtime tasks or hit a class above).  Evidence for the slice:
+
+| check | result |
+|---|---|
+| 63-program differential against the previous compiler (stdout, exit status) | 61 identical, 0 behavioural differences, 2 programs the old compiler also rejects |
+| 60 hand-written probes (calls with 1-6 arguments, nesting, recursion, tail calls, loops with calls, quicksort/list/string library paths) | identical |
+| `fast_verify.py` | 21/21 |
+| `rebuild.py` + `bootstrap.sh` | both ISAs `shipped == gen1 == gen2 == gen3`, `bootstrap clean` |
+| gen2 smoke | `hello.sov` and the core's own source reach a fixed point on both ISAs |
+
+Two bugs this slice's own tests caught, both in the lowering driver rather than
+in the rows: the security cookie was built in `rcx`, which is the fourth
+argument register, so every lowered task with four or more parameters read the
+cookie as its fourth argument (the parser can build it in `rcx` because it stores
+its parameters first); and a self tail call records no `CALL` row because it
+reuses the frame, so `tak` returned the fall-through value until the tail-call
+path recorded the call and the return it stands for.
+
+`T_opt - T_noopt` (measurement only; the passes are not yet doing codegen work):
+
+| build | self-compile best / median (21 interleaved runs) |
+|---|---|
+| `compiler` (shipped: DCE on, IR recording and `ir_verify` on) | 72.9 / 75.5 ms |
+| `compiler.noopt` (`NOOPT = 1`) | 60.8 / 62.4 ms |
+| `T_opt - T_noopt` | +12.1 / +13.1 ms |
+
+The self-compile number moved from 87.2 ms to 67.5 ms in the arena-escape
+revision without any front-end work, because the arena epilogue calls are no
+longer emitted for tasks that store through a pointer and reachability DCE then
+removes the mark-stack machinery from the image.
+
+A defect found while enabling the checks, and fixed: the reachability table was
+4096 slots with 64-probe linear probing, and when a probe chain ran past the
+limit `dce_putat` returned -1 and `dce_scan` bailed out - **silently turning DCE
+off**. It surfaced as a bewildering `unresolved symbol 'wxor'` from a dead
+sha256 task. The table is 16384 slots over 256 probes now, and the edge list
+moved clear of it.
+
+## What is *not* verified here
+
+* **The C2 optimising pipeline is not implemented.** No global linear-scan
+  register allocator (`P2.4`), no GVN/CSE/fold/LICM/strength reduction, no loop
+  unroller, no bottom-up inliner (`P2.6`), no out-of-line trap pool (`N10`).
+  Code generation is still per operator with `[rbp-N]` traffic, and
+  `compiler.noopt` differs from the shipped build only by skipping the
+  measurement-only passes. Anything below claiming an optimisation win would be
+  a claim about this tree, so nothing here claims one.
+* Native execution on any OS other than Linux x86-64 (AArch64 only under
+  `qemu-aarch64`); the multi-target fleet is emit/load-checked, not executed.
+* `<= sa` translation-speed parity, `<= 0.6 ms` hello, and the §4A.4 rooflines.
+* Constant-time crypto timing, TLS handshakes, Wycheproof vectors.
+* `--tiny` (`p_align=1`) mode, which is not implemented in this revision.

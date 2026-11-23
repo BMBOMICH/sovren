@@ -1,0 +1,18 @@
+# sov 0.1.0 unified CLI entry point.
+# The release front end is bin/sov; this native shim preserves the canonical
+# command surface (build/run/test/fmt/lsp/version/targets) while the tooling
+# implementation lives in bin/sov.py so fmt/LSP edits never require a compiler
+# rebuild.  argv is forwarded unchanged.
+use core/base
+
+main argc argv:
+    av: _sov_alloc((argc + 2) * 8)
+    poke_i64(av, 0, "/usr/bin/python3")
+    poke_i64(av, 8, "bin/sov.py")
+    i: 1
+    as long as i < argc
+        poke_i64(av, (i + 1) * 8, peek_ptr(argv, i))
+        i: i + 1
+    poke_i64(av, (argc + 1) * 8, 0)
+    syscall(59, "/usr/bin/python3", av, 0, 0, 0, 0)
+    return 127

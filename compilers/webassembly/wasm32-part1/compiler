@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Wasm32 Part 1 compiler entry point.
+
+Keeps the promoted Part 1 frontend at compilers/linux/compiler untouched and
+uses tools/fast/port_wasm.py for the Wasm32/WASI (or browser) image.
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+raise SystemExit(subprocess.call(
+    [sys.executable, str(ROOT / "tools/fast/port_wasm.py"), *sys.argv[1:]],
+    cwd=ROOT,
+))

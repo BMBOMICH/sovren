@@ -1,0 +1,109 @@
+write_elf path:
+    if had_err is 1 
+         return 0
+    clen: oc_n
+    sl: _sov_buf_len(strb)
+    gfoff: (HDR + clen + 4095) / 4096 * 4096
+    sl8: (sl + 7) / 8 * 8
+    str_addr: gfoff
+    glob_addr: gfoff + sl8 + 8
+    pad: _sov_list_len(glob_names) * 8
+    sbtot: 0
+    sw: 0
+    as long as sw < _sov_list_len(sbss_sizes)
+        sbtot: (sbtot + 15) / 16 * 16 + peek_i64(sbss_sizes, 16 + sw * 8)
+        sw: sw + 1
+    so_names: _sov_list_new()
+    so_idx: _sov_list_new()
+    so_strings: _sov_buf_new()
+    so_strings: _sov_buf_u8(so_strings, 0)
+    fi: 0
+    as long as fi < _sov_list_len(names)
+        if peek_i64(task_user, 16 + fi * 8) is 1
+            nm: peek_i64(names, 16 + fi * 8)
+            so_names: _sov_list_add(so_names, nm)
+            so_idx: _sov_list_add(so_idx, _sov_buf_len(so_strings))
+            ni: 0
+            as long as ni < length(nm)
+                so_strings: _sov_buf_u8(so_strings, peek_byte(nm, ni))
+                ni: ni + 1
+            so_strings: _sov_buf_u8(so_strings, 0)
+        fi: fi + 1
+    so_n: _sov_list_len(so_names) + 1
+    dyn_at: (glob_addr + pad + sbtot + 7) / 8 * 8
+    sym_at: dyn_at + 96
+    hash_at: sym_at + so_n * 24
+    str_at: hash_at + (so_n + 3) * 4
+    filesz: str_at + _sov_buf_len(so_strings)
+    flat: _sov_heap_alloc(filesz + 64)
+    _sov_bzero(flat, filesz + 64)
+    poke4(flat, 0, 1179403647)
+    poke4(flat, 4, 65794)
+    poke2(flat, 16, 3)
+    poke2(flat, 18, 183)
+    poke4(flat, 20, 1)
+    poke8(flat, 32, 64)
+    poke2(flat, 52, 64)
+    poke2(flat, 54, 56)
+    poke2(flat, 56, 4)
+    poke4(flat, 64, 1)
+    poke4(flat, 68, 5)
+    poke8(flat, 96, gfoff)
+    poke8(flat, 104, gfoff)
+    poke8(flat, 112, 4096)
+    poke4(flat, 120, 1)
+    poke4(flat, 124, 6)
+    poke8(flat, 128, gfoff)
+    poke8(flat, 136, gfoff)
+    poke8(flat, 144, gfoff)
+    poke8(flat, 152, filesz - gfoff)
+    poke8(flat, 160, filesz - gfoff)
+    poke8(flat, 168, 4096)
+    poke4(flat, 176, 1685382481)
+    poke4(flat, 180, 6)
+    poke8(flat, 224, 16)
+    poke4(flat, 232, 2)
+    poke4(flat, 236, 6)
+    poke8(flat, 240, dyn_at)
+    poke8(flat, 248, dyn_at)
+    poke8(flat, 256, dyn_at)
+    poke8(flat, 264, 96)
+    poke8(flat, 272, 96)
+    poke8(flat, 280, 8)
+    _sov_blit(flat + HDR, oc, clen)
+    _sov_blit(flat + gfoff, strb + 16, sl)
+    a64_fixup_apply(flat, 0, str_addr, glob_addr)
+    if had_err is 1 
+         return 0
+    poke8(flat, dyn_at, 4)
+    poke8(flat, dyn_at + 8, hash_at)
+    poke8(flat, dyn_at + 16, 5)
+    poke8(flat, dyn_at + 24, str_at)
+    poke8(flat, dyn_at + 32, 6)
+    poke8(flat, dyn_at + 40, sym_at)
+    poke8(flat, dyn_at + 48, 10)
+    poke8(flat, dyn_at + 56, _sov_buf_len(so_strings))
+    poke8(flat, dyn_at + 64, 11)
+    poke8(flat, dyn_at + 72, 24)
+    poke4(flat, hash_at, 1)
+    poke4(flat, hash_at + 4, so_n)
+    if so_n > 1 
+         poke4(flat, hash_at + 8, 1)
+    fi: 1
+    as long as fi < so_n
+        nm: peek_i64(so_names, 8 + fi * 8)
+        off: a64_tgt(join("__a64_abi_", nm))
+        at: sym_at + fi * 24
+        poke4(flat, at, peek_i64(so_idx, 8 + fi * 8))
+        poke_byte(flat, at + 4, 18)
+        poke2(flat, at + 6, 1)
+        poke8(flat, at + 8, HDR + off)
+        if fi + 1 < so_n 
+             poke4(flat, hash_at + 12 + fi * 4, fi + 1)
+        fi: fi + 1
+    _sov_blit(flat + str_at, so_strings + 16, _sov_buf_len(so_strings))
+    w: _sov_write_n(path, flat, filesz)
+    if w < 0
+        print "Error: cannot write output"
+        fail()
+    return 0

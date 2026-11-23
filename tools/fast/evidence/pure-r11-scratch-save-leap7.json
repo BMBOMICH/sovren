@@ -1,0 +1,126 @@
+{
+  "milestone": "Leap 7: call-epoch-safe r11 scratch save for binary operators, and removal of the token-array huge-page advice",
+  "date": "2026-11-16",
+  "scope": "The left operand of a binary operator now waits in r11 instead of on the machine stack whenever the right-hand side performs no call or syscall; the pre-existing MADV_HUGEPAGE request is gone.",
+
+  "requested_cut_1_strip_hugepage": {
+    "done": true,
+    "call_site": "fast_singlepass.c lex_scan: the guarded madvise(toks, ..., MADV_HUGEPAGE) block is replaced by a comment explaining why it is not wanted",
+    "runtime": "port_runtime.sov's pc_madvise stub (syscall 28) is deleted; nothing called it any more",
+    "verification": "MADV_HUGEPAGE occurrences in the prototype source: 0 calls, 1 comment. pc_madvise / syscall 28 in the port: 0. madvise in the installed image: 0.",
+    "side_effects": "token_huge_advised is gone; token_huge_disabled survives only so existing scripts that set FAST_NO_TOKEN_HUGE still work."
+  },
+
+  "requested_cut_2_r11_save": {
+    "premise_check": {
+      "user_estimate": "4,909 pure-ALU non-call-straddling pushes",
+      "measured": "4,934 of 5,321 pushes in the Leap-6 image close before any call; the difference is the 25 that do straddle one",
+      "r11_freedom": "0 static uses of r11 in the whole Leap-6 image (all emitted tasks and all planted AVX2 leaves), and 0 in port_runtime, so r11 is genuinely free; r10 is not (49 uses) and was left alone"
+    },
+    "mechanism": {
+      "why_a_flag_is_not_enough": "whether the right-hand side needs the stack is only known after it has been emitted, so a single r11_live flag cannot decide the save up front. The save is therefore written optimistically as a 3-byte `mov r11,rax` and converted afterwards.",
+      "epoch": "rhs_epoch is bumped by call_now (the single chokepoint every emitted call goes through, so it also covers the pc_* stubs whose bodies syscall) and by the three inline `syscall` sites.",
+      "demotion": "if the epoch moved while the right-hand side was emitted, the already-written 3 bytes are rewritten in place to `push rax ; nop ; nop`, which is the same length, and the restore then emits the original `mov rcx,rax ; pop rax`. Both paths leave the stack balanced, and the recorded offset cannot go stale because no saving site rewinds clen while a save is live.",
+      "nesting": "only the outermost save uses r11; rhs_depth > 0 means an outer save owns it, so nested saves keep the ordinary push/pop and the LIFO order is unchanged.",
+      "restore_shapes": "restore_lhs_rcx leaves rcx = right, rax = left; restore_lhs_rcx_only leaves rcx = left and rax = right, for the sites that combine without needing rax back."
+    },
+    "converted_sites": "21: wrap_add, wrap_sub, wrap_mul, wrap_div/mod, band, bor, bxor, bshl, bshr, bsar, peek_byte, peek_ptr, peek_i64/i32, poke_byte, poke_i64/i32 (single-save forms), plus sum_level, mul_level, expr, comparison_expr, cond_chain and cond",
+    "left_alone": "argument pushes for syscall and call setup, and the two-operand poke forms that push both address and value, because those are not a saved left operand"
+  },
+
+  "pipeline_defect_found_and_fixed": {
+    "symptom": "the first build failed with UNSUPPORTED in port_refuse_self_assignment after 4 new statics were inserted",
+    "root_cause": "port_runtime.sov hardcoded `epoch: pg_92_fn_epoch`. Globals are numbered by declaration order, so adding four statics before fn_epoch silently retargeted that name to a global that no longer existed.",
+    "fix": "the runtime now spells the reference `@gnames:fn_epoch@` and port_source.py resolves it against the same name table the port body uses, with an assertion if the name is unknown. The runtime is inlined rather than included so the substitution can happen at generation time.",
+    "knock_on": "refuse.py keyed on the bare name port_refuse_self_assignment, which the inlined runtime now defines, so it wrongly reported the guard as present. It now keys on the call form and asserts exactly one occurrence.",
+    "why_it_matters": "this class of failure is silent: the number still parses, it just means a different global."
+  },
+
+  "hashes": {
+    "baseline_compiler": "eeb225a8d7842aabd2df0900b445735447d787d714c70a4b72ed4b9078828a40",
+    "compiler": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+    "gen1": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+    "gen2": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+    "gen3": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+    "post_promotion": ["4a2861c3", "4a2861c3", "4a2861c3"],
+    "fast_singlepass_c": "ad08788ce6ddfc6978e712318b4080319f1645a7f01b149b8a9765851ba612aa",
+    "port_source_py": "eedabc1d30c9943663d1020f4ab9033080da1776f125bff336d1f7f3333faad3",
+    "port_runtime_sov": "318fd4e1e7fb569064b1714d3476d2626d9211c78ae37f5284c33c3c2460f613",
+    "refuse_py": "17faf5524b186af99cf4efe490ed0c6a80c0dbca9260443d518ad10d4dc9d615",
+    "pure_engine_sov": "3a704eebdce2b3efb454fb230176cf3d58437943a2056b872d5c1782d59966b1",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+
+  "static_code": {
+    "binary_bytes": {"baseline": 312824, "candidate": 320304, "delta": 7480},
+    "binary_bytes_explained": "a converted site goes from `push rax` (1) + `mov rcx,rax` (3) + `pop rax` (1) = 5 bytes to `mov r11,rax` (3) + `mov rcx,rax` (3) + `mov rax,r11` (3) = 9 bytes. 1,874 conversions at +4 bytes is +7,496, which is the whole delta. The bytes buy the removal of the stack round trip; this is deliberately a size-for-latency trade and the wall clock is the deciding metric.",
+    "push_rax": {"baseline": 5047, "candidate": 3173, "delta": -1874},
+    "pop_rax": {"baseline_measured": 3122, "candidate": 1819, "delta": -1303},
+    "r11_uses_in_image": {"baseline": 0, "candidate": 3730},
+    "image_instructions": {"baseline": 81811, "candidate": 81846, "delta": 35},
+    "madvise_in_image": 0
+  },
+
+  "fixed_point": "gen1 == gen2 == gen3 == installed (4a2861c3); the installed compiler reproduces itself post1 == post2 == post3",
+
+  "gates": {
+    "generations": "gen1 == gen2 == gen3 == 4a2861c3",
+    "workload51": "51/51",
+    "behaviour_over_51": "49 exact + 2 differing only in the ASLR address lines verified by the address gate; 27 identical refusals; 37/51 images byte-identical, the rest differ by at most 192 bytes of r11 saves",
+    "semantics": "15/15 pure-vs-pure",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073 verified",
+    "sweep": "20 match + 2 address-verified + 18 skip",
+    "address_verified": ["abi_probe", "termkit-demo"]
+  },
+
+  "paired_ab": {
+    "conditions": "WSL2; Linux filesystem source snapshot; alternating fresh processes; zero translation cache",
+    "workload": "compiler compiles compilers/linux/compiler.sov (its own source)",
+    "run_101": {"baseline_median_ms": 26.186, "candidate_median_ms": 25.578, "median_change_percent": -2.321, "candidate_faster": "86/101"},
+    "run_201": {"baseline_median_ms": 26.160, "candidate_median_ms": 25.395, "median_change_percent": -2.923, "candidate_faster": "179/201"},
+    "adopted": "201-pair result: -2.92%, candidate faster in 179/201"
+  },
+
+  "perf_stat": {
+    "method": "5 interleaved single-process runs per lane on the Linux snapshot; medians reported",
+    "baseline": {"instructions": 271970736, "cycles": 105624298, "branches": 26535765, "branch_misses": 328015, "minor_faults": 626},
+    "candidate": {"instructions": 272902297, "cycles": 101999351, "branches": 26597555, "branch_misses": 326204, "minor_faults": 624},
+    "change_percent": {"instructions": 0.34, "cycles": -3.43, "branches": 0.23, "branch_misses": -0.55, "minor_faults": -0.32},
+    "instruction_ranges": {"baseline": [270924208, 272014701], "candidate": [271819920, 272918194]},
+    "ipc": {"baseline": 2.575, "candidate": 2.676},
+    "interpretation": "Instructions are flat to slightly up - the helper tasks add retire work - while cycles fall 3.43% and IPC rises 3.9%. The removed push/pop pairs cost store-forwarding latency rather than throughput, so trading them for register moves buys latency with retire slots. Minor faults are unchanged, confirming the huge-page removal did not cost page faults."
+  },
+
+  "warm_solo_101": {"min_ms": 33.628, "median_ms": 36.500, "mean_ms": 36.488},
+
+  "updated_profile": {
+    "method": "perf record -F 4000 -e cycles:u over 60 self-builds (6722 samples); IPs attributed to emitted task starts from a FAST_MAP symbol map",
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 15.65,
+      "pf_index_scan": 7.41,
+      "pf_identifier_id": 6.17,
+      "pf_primary": 5.86,
+      "pc_find": 4.28,
+      "pf_e1": 3.85,
+      "pf_builtin_call": 3.38,
+      "pf_cmp_op": 3.12,
+      "pf_pin_select": 2.84,
+      "pf_stmt": 2.77
+    }
+  },
+
+  "rule_audit": {
+    "ternaries_added": 0,
+    "define_added": 0,
+    "array_initializers_added": 0,
+    "rep_movsb_scasb_cmpsb": 0,
+    "madv_hugepage": "removed: 0 calls in the prototype, 0 pc_madvise in the port, 0 madvise in the image",
+    "caches": "none; ast dump, port, guard, refuse and every binary rebuilt from scratch",
+    "sa": "untouched at e9092efb"
+  },
+
+  "promotion": "accepted and installed at compilers/linux/compiler; rollback preserved as compiler.rollback-eeb225a8"
+}

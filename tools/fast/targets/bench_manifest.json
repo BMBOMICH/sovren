@@ -1,0 +1,255 @@
+{
+  "canonical_rule": "One workload per row. A row carries source path, exact input, compiler command, expected exit status, pinned stdout SHA-256 and the twin it is compared against. No row may substitute a different size or workload. status=unverified rows contribute no number.",
+  "corpora": {
+    "core": {
+      "manifest": "tools/fast/targets/bench_manifest.json (this file, rows[])",
+      "runner": "tools/fast/master_gate.py"
+    },
+    "goose-16": {
+      "manifest": "tools/fast/evidence/goose16.json",
+      "sources": "tests/goose/<name>.sov",
+      "twins": "tools/fast/twins/goose/<name>.c",
+      "runner": "tools/fast/goose.py",
+      "rule": "Each row is verified byte-identical to its independent C twin before any timing is recorded; a differing row is a failure, not a number.",
+      "workloads": ["sum", "push", "strlist", "records", "tree", "interp", "graph", "words", "particles", "sexp", "lru", "scene", "calc", "bintrees", "respond", "blur"]
+    }
+  },
+  "rows": [
+    {
+      "name": "hello",
+      "source": "tests/hello.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "8e6647ddebc421ed3fe749e566ffe001452c5fb403b1bf9923471b70123524d0",
+      "twin": "",
+      "tier": "core",
+      "status": "verified",
+      "notes": "smallest measurable image; no runtime import"
+    },
+    {
+      "name": "fib",
+      "source": "tests/exec/fib.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "3e01be60139c8e55182a9388e0133537d417649b097c820c766aaf403dcdfc11",
+      "twin": "tools/fast/twins/fib.c",
+      "tier": "core",
+      "status": "verified",
+      "notes": "fib(34), recursive, no allocation"
+    },
+    {
+      "name": "lcg",
+      "source": "tests/exec/lcg.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "617aacc345ddc0bbc3cdd1d272bed92d040ba3e4a1d18f0db64906bef5476c1a",
+      "twin": "tools/fast/twins/lcg.c",
+      "tier": "core",
+      "status": "verified",
+      "notes": "200M wrapping LCG steps, low 31 bits"
+    },
+    {
+      "name": "tak",
+      "source": "tests/exec/tak.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
+      "twin": "tools/fast/twins/tak.c",
+      "tier": "core",
+      "status": "verified",
+      "notes": "tak(24,16,8), deep non-tail recursion"
+    },
+    {
+      "name": "fnv",
+      "source": "tests/exec/fnv.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "e69b992cff64ecdd137719723fe3614875e91956e44300b4dd98af6f6fe720ea",
+      "twin": "",
+      "tier": "core",
+      "status": "verified",
+      "notes": "FNV-1a over a 16 MiB string built by str_cat doubling; twin pending (needs str_cat semantics)"
+    },
+    {
+      "name": "sortqs",
+      "source": "tests/exec/sortqs.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": "b6c1c31a11d236780589ced8023449e33346f35421a3ab67533ff4776cd618d0",
+      "twin": "",
+      "tier": "core",
+      "status": "verified",
+      "notes": "1M LCG values through use sort; twin pending (needs library sort semantics)"
+    },
+    {
+      "name": "divbench",
+      "source": "tests/exec/divbench.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": null,
+      "twin": "",
+      "tier": "extra",
+      "status": "verified",
+      "notes": "integer division throughput"
+    },
+    {
+      "name": "loopsum",
+      "source": "tests/exec/loopsum.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": null,
+      "twin": "",
+      "tier": "extra",
+      "status": "verified",
+      "notes": "argv-driven accumulation loop"
+    },
+    {
+      "name": "strcat",
+      "source": "tests/exec/strcat.sov",
+      "compiler": "compilers/linux/compiler",
+      "args": [],
+      "expect_rc": 0,
+      "stdout_sha256": null,
+      "twin": "",
+      "tier": "extra",
+      "status": "unverified",
+      "reason": "30k str_cat appends reach 2.54 GB RSS (N37); not gated until the arena reclamation fix lands"
+    },
+    {
+      "name": "goose-sum",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "integer accumulation / numeric loop"
+    },
+    {
+      "name": "goose-push",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "stack or queue push/pop workload"
+    },
+    {
+      "name": "goose-strlist",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "linked list of strings"
+    },
+    {
+      "name": "goose-records",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "record/struct allocation and access"
+    },
+    {
+      "name": "goose-tree",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "tree build and traversal"
+    },
+    {
+      "name": "goose-interp",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "small interpreter / bytecode dispatch"
+    },
+    {
+      "name": "goose-graph",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "graph traversal or shortest path"
+    },
+    {
+      "name": "goose-words",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "word count / frequency map"
+    },
+    {
+      "name": "goose-particles",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "particle or N-body simulation"
+    },
+    {
+      "name": "goose-sexp",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "s-expression parser"
+    },
+    {
+      "name": "goose-lru",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "LRU cache"
+    },
+    {
+      "name": "goose-scene",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "scene graph / geometry traversal"
+    },
+    {
+      "name": "goose-calc",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "expression parser and evaluator"
+    },
+    {
+      "name": "goose-bintrees",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "binary-tree allocation / checksum"
+    },
+    {
+      "name": "goose-respond",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "request/response or HTTP-style handler"
+    },
+    {
+      "name": "goose-blur",
+      "source": null,
+      "tier": "goose",
+      "status": "unverified",
+      "reason": "source absent from checkout; definition pinned, no twins, no expected output",
+      "definition": "image blur / convolution kernel"
+    }
+  ]
+}

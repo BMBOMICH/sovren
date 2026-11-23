@@ -1,0 +1,58 @@
+name: gates
+
+# P0.15: every push and every pull request must run the full gate set and go
+# red on any failure.  There is one compiler engine (tools/fast/native_core.sov)
+# and no disk caches, so the whole tree is reproducible from the checkout: the
+# shipped compiler binaries are in the repository, which is what these steps
+# execute.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@v4
+
+      - name: Install the cross-architecture runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binutils python3
+          qemu-aarch64 --version
+
+      - name: Shipped binaries are executable
+        run: |
+          chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
+          ./compilers/linux/compiler --version || true
+          qemu-aarch64 compilers/linux/arm64/compiler.arm64 --version || true
+
+      - name: Zero-sugar grammar gate
+        run: bash tests/gates/sugar_reject.sh
+
+      - name: Library import gate
+        run: bash tests/gates/library_imports.sh
+
+      - name: Bootstrap (two-generation self-host) gate
+        run: |
+          ./compilers/linux/compiler bootstrap.sov -o /tmp/bootstrap
+          /tmp/bootstrap
+
+      - name: Master gate (quick)
+        run: python3 tools/fast/master_gate.py --quick
+
+      - name: Upload the gate log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: master-gate-log
+          path: |
+            tools/fast/targets/baseline_lock.json
+          if-no-files-found: ignore

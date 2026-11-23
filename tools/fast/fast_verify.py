@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Fast verification sweep (Sub-batch 0).
+
+Runs the targeted gates that must stay green on every change, each as a fresh
+process, and prints one line per check with its wall time.  No disk cache is
+consulted or written: every check recompiles from source.
+
+The 6-minute master_gate.py --quick is deliberately NOT part of this sweep; the
+contract is a targeted check per change (see 04_MASTER_PLAN.md §1 rules).
+
+Usage:
+  tools/fast/fast_verify.py            # all checks
+  tools/fast/fast_verify.py --list
+  tools/fast/fast_verify.py --only selfhost,conformance
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PY = sys.executable or 'python3'
+SH = 'sh'
+# (id, description, command, timeout_seconds)
+CHECKS = [
+    ('selfhost', 'two-generation self-host fixed point (both ISAs) + launcher',
+     [SH, 'bootstrap.sh'], 300),
+    ('conformance', 'native semantic corpus (58 cases)',
+     [PY, 'tests/conformance/native.py'], 120),
+    ('language', '16-case full-language corpus (host-executable lanes)',
+     [PY, 'tests/conformance/language_conformance.py', '--output', '/tmp/sov-lc.json'], 180),
+    ('sugar', 'removed-syntax rejection with positioned diagnostics',
+     [SH, 'tests/gates/sugar_reject.sh'], 60),
+    ('containers', 'ELF64 / PE64 / Mach-O / Wasm32 container structure',
+     [PY, 'tools/fast/verify_containers.py'], 60),
+    ('goose', 'Goose-16 differential vs independent C twins',
+     [PY, 'tools/fast/goose.py', '--verify-only'], 120),
+    ('limits', 'locals/function/input/data ceilings + path independence',
+     [PY, 'tools/fast/limits.py'], 120),
+    ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
+     [PY, 'tools/fast/f64.py'], 180),
+    ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
+     [PY, 'tools/fast/kernels.py'], 300),
+    ('flags', 'single compiler mode, atomic output, exit codes',
+     [PY, 'tools/fast/flags.py'], 120),
+    ('diag', 'a failed compile names the identifier and the first definition line',
+     [PY, 'tools/fast/diag.py'], 60),
+    ('sizes', 'image sizes and front-end throughput against staged targets',
+     [PY, 'tools/fast/sizes.py'], 200),
+    ('atomics', 'lock xadd/xchg/cmpxchg and ldaxr/stlxr, semantics on both ISAs',
+     [PY, 'tools/fast/atomics.py'], 180),
+    ('ir', '16-byte IR row verifier, SSA proof and liveness mutants',
+     [PY, 'tools/fast/ir.py'], 300),
+    ('cfg', 'per-task CFG and dominator tree vs two independent references',
+     [PY, 'tools/fast/cfg.py'], 300),
+    ('irexec', 'the recorded rows execute to the compiled program (independent IR executor)',
+     [PY, 'tools/fast/ir_exec.py'], 180),
+    ('lowerir', 'verified straight-line tasks are emitted authoritatively from IR rows',
+     [PY, 'tools/fast/lower_ir.py'], 180),
+    ('memory', 'OOM exit 3, validated free, allocator churn + peak RSS',
+     [PY, 'tools/fast/memory.py'], 180),
+    ('escape', 'arena escape: published pointer survives, store-free task reclaims',
+     [PY, 'tools/fast/escape.py'], 120),
+    ('collections', 'dict 100k keys, collections smoke, list_set contract',
+     [PY, 'tools/fast/collections_gate.py'], 180),
+    ('nocache', 'no persisted-translation-cache constructs',
+     [PY, 'tools/no_cache_policy.py'], 60),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--only', default='')
+    ap.add_argument('--list', action='store_true')
+    a = ap.parse_args()
+    if a.list:
+        for cid, desc, _, _ in CHECKS:
+            print(f'{cid:<12} {desc}')
+        return 0
+    selected = [c for c in CHECKS if not a.only or c[0] in a.only.split(',')]
+    results, total = [], 0.0
+    for cid, desc, cmd, timeout in selected:
+        t0 = time.time()
+        try:
+            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
+            rc, tail = r.returncode, (r.stdout + r.stderr).decode(errors='replace')
+        except FileNotFoundError as exc:
+            rc, tail = 127, str(exc)
+        except subprocess.TimeoutExpired:
+            rc, tail = 124, f'timeout after {timeout}s'
+        dt = time.time() - t0
+        # A wall-clock adjustment during a run must not print a negative
+        # duration or shrink the total; clamp instead of trusting the clock.
+        if dt < 0.0:
+            dt = 0.0
+        total += dt
+        ok = rc == 0
+        results.append((cid, ok, dt, tail))
+        print(f'{"ok  " if ok else "FAIL"} {cid:<12} {dt:7.2f}s  {desc}')
+        if not ok:
+            for line in tail.strip().splitlines()[-12:]:
+                print(f'     | {line}')
+    bad = [c for c in results if not c[1]]
+    print(f'\n{len(results) - len(bad)}/{len(results)} checks passed in {total:.2f}s')
+    return 0 if not bad else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

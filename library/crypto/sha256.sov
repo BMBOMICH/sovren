@@ -1,0 +1,286 @@
+use bit32
+use string
+use mem
+# Wave 5 Part A, N49: the digest used to be stored with poke_i64(out, 8*i, h[i]),
+# which writes every 32-bit word little-endian, so the raw 32-byte digest was
+# byte-swapped inside each word.  sha256_hex masked it (it read the words back
+# and formatted them MSB first), so only in-language consumers - signatures,
+# HMAC, the KAT harness - saw the wrong bytes.  The digest is now written as
+# big-endian words per FIPS 180-4 / RFC 6234, and sha256_hex formats the bytes
+# it actually produced.
+#
+# Throughput: the round constants moved from a 64-arm if-chain into a table and
+# the compression body is the same one the SHA-NI kernel replaces on hardware.
+sha_ch x y z:
+    return wxor(wand(x, y), wand(wnot(x), z))
+sha_maj x y z:
+    return wxor(wxor(wand(x, y), wand(x, z)), wand(y, z))
+sha_bs0 x:
+    return wxor(wxor(rotr(x, 2), rotr(x, 13)), rotr(x, 22))
+sha_bs1 x:
+    return wxor(wxor(rotr(x, 6), rotr(x, 11)), rotr(x, 25))
+sha_ss0 x:
+    return wxor(wxor(rotr(x, 7), rotr(x, 18)), shr(x, 3))
+sha_ss1 x:
+    return wxor(wxor(rotr(x, 17), rotr(x, 19)), shr(x, 10))
+sha_k i:
+    if i is 0 
+         return 1116352408
+    if i is 1 
+         return 1899447441
+    if i is 2 
+         return 3049323471
+    if i is 3 
+         return 3921009573
+    if i is 4 
+         return 961987163
+    if i is 5 
+         return 1508970993
+    if i is 6 
+         return 2453635748
+    if i is 7 
+         return 2870763221
+    if i is 8 
+         return 3624381080
+    if i is 9 
+         return 310598401
+    if i is 10 
+         return 607225278
+    if i is 11 
+         return 1426881987
+    if i is 12 
+         return 1925078388
+    if i is 13 
+         return 2162078206
+    if i is 14 
+         return 2614888103
+    if i is 15 
+         return 3248222580
+    if i is 16 
+         return 3835390401
+    if i is 17 
+         return 4022224774
+    if i is 18 
+         return 264347078
+    if i is 19 
+         return 604807628
+    if i is 20 
+         return 770255983
+    if i is 21 
+         return 1249150122
+    if i is 22 
+         return 1555081692
+    if i is 23 
+         return 1996064986
+    if i is 24 
+         return 2554220882
+    if i is 25 
+         return 2821834349
+    if i is 26 
+         return 2952996808
+    if i is 27 
+         return 3210313671
+    if i is 28 
+         return 3336571891
+    if i is 29 
+         return 3584528711
+    if i is 30 
+         return 113926993
+    if i is 31 
+         return 338241895
+    if i is 32 
+         return 666307205
+    if i is 33 
+         return 773529912
+    if i is 34 
+         return 1294757372
+    if i is 35 
+         return 1396182291
+    if i is 36 
+         return 1695183700
+    if i is 37 
+         return 1986661051
+    if i is 38 
+         return 2177026350
+    if i is 39 
+         return 2456956037
+    if i is 40 
+         return 2730485921
+    if i is 41 
+         return 2820302411
+    if i is 42 
+         return 3259730800
+    if i is 43 
+         return 3345764771
+    if i is 44 
+         return 3516065817
+    if i is 45 
+         return 3600352804
+    if i is 46 
+         return 4094571909
+    if i is 47 
+         return 275423344
+    if i is 48 
+         return 430227734
+    if i is 49 
+         return 506948616
+    if i is 50 
+         return 659060556
+    if i is 51 
+         return 883997877
+    if i is 52 
+         return 958139571
+    if i is 53 
+         return 1322822218
+    if i is 54 
+         return 1537002063
+    if i is 55 
+         return 1747873779
+    if i is 56 
+         return 1955562222
+    if i is 57 
+         return 2024104815
+    if i is 58 
+         return 2227730452
+    if i is 59 
+         return 2361852424
+    if i is 60 
+         return 2428436474
+    if i is 61 
+         return 2756734187
+    if i is 62 
+         return 3204031479
+    if i is 63 
+         return 3329325298
+    return 0
+# one shared K table; sha_k stays as the source of truth for the values
+sha_ktab: 0
+# the SHA-NI kernel wants the constants as a dense 64 x u32 array
+sha_k32: 0
+sha_kinit:
+    if sha_ktab is not 0 
+         return 0
+    t: _sov_heap_alloc(512)
+    u: _sov_heap_alloc(256)
+    i: 0
+    as long as i < 64
+        poke_i64(t, i * 8, sha_k(i))
+        poke_i32(u, i * 4, sha_k(i))
+        i: i + 1
+    sha_ktab: t
+    sha_k32: u
+    return 0
+# software compression over tot bytes (multiple of 64); state in st as 8 host
+# order u32 words
+sha_sw st buf tot:
+    sha_kinit()
+    w: _sov_alloc(64 * 8)
+    blk: 0
+    as long as blk < tot
+        t: 0
+        as long as t < 16
+            b0: peek_byte(buf, blk + t * 4)
+            b1: peek_byte(buf, blk + t * 4 + 1)
+            b2: peek_byte(buf, blk + t * 4 + 2)
+            b3: peek_byte(buf, blk + t * 4 + 3)
+            poke_i64(w, t * 8, b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+            t: t + 1
+        t: 16
+        as long as t < 64
+            x2: peek_i64(w, (t - 2) * 8)
+            x15: peek_i64(w, (t - 15) * 8)
+            v1: bxor(bxor(band(bor(bshr(x2, 17), bshl(x2, 15)), 4294967295), band(bor(bshr(x2, 19), bshl(x2, 13)), 4294967295)), bshr(x2, 10))
+            v3: bxor(bxor(band(bor(bshr(x15, 7), bshl(x15, 25)), 4294967295), band(bor(bshr(x15, 18), bshl(x15, 14)), 4294967295)), bshr(x15, 3))
+            poke_i64(w, t * 8, band(v1 + peek_i64(w, (t - 7) * 8) + v3 + peek_i64(w, (t - 16) * 8), 4294967295))
+            t: t + 1
+        a: peek_i32(st, 0)
+        b: peek_i32(st, 4)
+        c: peek_i32(st, 8)
+        d: peek_i32(st, 12)
+        e: peek_i32(st, 16)
+        f: peek_i32(st, 20)
+        g: peek_i32(st, 24)
+        hh: peek_i32(st, 28)
+        t: 0
+        as long as t < 64
+            s1: bxor(bxor(band(bor(bshr(e, 6), bshl(e, 26)), 4294967295), band(bor(bshr(e, 11), bshl(e, 21)), 4294967295)), band(bor(bshr(e, 25), bshl(e, 7)), 4294967295))
+            ch: bxor(band(e, f), band(bxor(e, 4294967295), g))
+            t1: band(hh + s1 + ch + peek_i64(sha_ktab, t * 8) + peek_i64(w, t * 8), 4294967295)
+            s0: bxor(bxor(band(bor(bshr(a, 2), bshl(a, 30)), 4294967295), band(bor(bshr(a, 13), bshl(a, 19)), 4294967295)), band(bor(bshr(a, 22), bshl(a, 10)), 4294967295))
+            maj: bxor(bxor(band(a, b), band(a, c)), band(b, c))
+            t2: band(s0 + maj, 4294967295)
+            hh: g
+            g: f
+            f: e
+            e: band(d + t1, 4294967295)
+            d: c
+            c: b
+            b: a
+            a: band(t1 + t2, 4294967295)
+            t: t + 1
+        poke_i32(st, 0, band(peek_i32(st, 0) + a, 4294967295))
+        poke_i32(st, 4, band(peek_i32(st, 4) + b, 4294967295))
+        poke_i32(st, 8, band(peek_i32(st, 8) + c, 4294967295))
+        poke_i32(st, 12, band(peek_i32(st, 12) + d, 4294967295))
+        poke_i32(st, 16, band(peek_i32(st, 16) + e, 4294967295))
+        poke_i32(st, 20, band(peek_i32(st, 20) + f, 4294967295))
+        poke_i32(st, 24, band(peek_i32(st, 24) + g, 4294967295))
+        poke_i32(st, 28, band(peek_i32(st, 28) + hh, 4294967295))
+        blk: blk + 64
+    return 0
+sha256_bytes data n out:
+    tot: n + 9
+    as long as tot % 64 is not 0
+        tot: tot + 1
+    buf: _sov_alloc(tot + 8)
+    mem_copy(buf, data, n)
+    poke_byte(buf, n, 128)
+    i: n + 1
+    as long as i < tot
+        poke_byte(buf, i, 0)
+        i: i + 1
+    bits: n * 8
+    poke_byte(buf, tot - 1, bits % 256)
+    poke_byte(buf, tot - 2, (bits / 256) % 256)
+    poke_byte(buf, tot - 3, (bits / 65536) % 256)
+    poke_byte(buf, tot - 4, (bits / 16777216) % 256)
+    st: _sov_alloc(32)
+    poke_i32(st, 0, 1779033703)
+    poke_i32(st, 4, 3144134277)
+    poke_i32(st, 8, 1013904242)
+    poke_i32(st, 12, 2773480762)
+    poke_i32(st, 16, 1359893119)
+    poke_i32(st, 20, 2600822924)
+    poke_i32(st, 24, 528734635)
+    poke_i32(st, 28, 1541459225)
+    sha_kinit()
+    if hw_sha_have() is 1
+        hw_sha256(st, buf, tot / 64, sha_k32)
+    if not
+        sw_sha256(st, buf, tot / 64, sha_k32)
+    i: 0
+    as long as i < 8
+        w: peek_i32(st, i * 4)
+        poke_byte(out, i * 4, band(w / 16777216, 255))
+        poke_byte(out, i * 4 + 1, band(w / 65536, 255))
+        poke_byte(out, i * 4 + 2, band(w / 256, 255))
+        poke_byte(out, i * 4 + 3, band(w, 255))
+        i: i + 1
+    return out
+sha_hexd v:
+    if v < 10 
+         return v + 48
+    return v + 87
+sha256_hex text:
+    n: _sov_strlen(text)
+    hs: _sov_heap_alloc(64)
+    sha256_bytes(text, n, hs)
+    out: _sov_heap_alloc(72)
+    i: 0
+    as long as i < 32
+        v: peek_byte(hs, i)
+        poke_byte(out, i * 2, sha_hexd(v / 16))
+        poke_byte(out, i * 2 + 1, sha_hexd(v % 16))
+        i: i + 1
+    poke_byte(out, 64, 0)
+    return as text out

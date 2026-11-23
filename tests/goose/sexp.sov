@@ -1,0 +1,21 @@
+use string
+# Goose-16 workload: nested s-expression node count (paren depth walk).
+main:
+    src: "((a(b(c(d(e))))) ((f)(g)) (h(i(j))))"
+    n: str_len(src)
+    depth: 0
+    peak: 0
+    nodes: 0
+    i: 0
+    as long as i < n
+        c: peek_byte(src, i)
+        if c is 40
+            depth: depth + 1
+            nodes: nodes + 1
+            if depth > peak
+                peak: depth
+        if c is 41
+            depth: depth - 1
+        i: i + 1
+    print nodes
+    print peak

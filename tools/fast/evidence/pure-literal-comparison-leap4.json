@@ -1,0 +1,113 @@
+{
+  "milestone": "Leap 4: direct literal comparison in condition lowering",
+  "date": "2026-11-16",
+  "scope": "cond_chain() — the if/loop condition path — now folds a literal right-hand side into one cmp (or test for zero) instead of the push rax / mov imm / mov rcx / pop rax / cmp round trip. The same zero->test refinement is applied to the literal path comparison_expr() already had.",
+
+  "rules": {
+    "translation_result_caching": false,
+    "persistent_translation_state": false,
+    "build_caches": false,
+    "rep_string_instructions": false,
+    "madv_hugepage": false,
+    "new_ternaries": false,
+    "new_define_constants": false,
+    "new_array_initializers": false,
+    "boolean_to_int_stays_explicit": true,
+    "full_pipeline": [
+      "clang -Xclang -ast-dump=json -fsyntax-only tools/fast_singlepass.c > /tmp/m7/port-ast.json",
+      "python3 tools/fast/port_source.py",
+      "python3 tools/fast/guard.py tools/fast/pure_engine.sov",
+      "python3 tools/fast/refuse.py tools/fast/pure_engine.sov"
+    ]
+  },
+
+  "change": {
+    "diff_size": "27 added lines, 1 replaced, in two places",
+    "places": [
+      "comparison_expr: literal RHS with value 0 against == / != now emits `test rax,rax` (3 bytes) instead of `cmp rax,0`",
+      "cond_chain: new literal-RHS fast path — emits `cmp rax,imm32` (imm8 form when it fits) or `test rax,rax` for zero, then setcc, instead of push rax / mov imm / mov rcx / pop rax / cmp"
+    ],
+    "why_cond_chain": "comparison_expr already folded literal right-hand sides, but cond_chain — the path every if and every as-long-as condition goes through — only had the local and pinned fast paths. The port wraps conditions as `if (<expr>) != 0`, so this gap covered essentially every branch in the compiler.",
+    "zero_handling": "cmp rax,0 and test rax,rax set the same ZF; test clears CF and OF, so the substitution is only applied for CC_E and CC_NE.",
+    "imm64_safety": "The fold is restricted to -2147483648..2147483647, matching the sign-extended imm32 form. This matters because mov_rax_imm zero-extends for values in [2^31,2^32) while emit_alu_imm sign-extends imm32; values outside the signed range keep the existing movabs-and-compare path, which never used push/pop for rcx anyway.",
+    "opportunity_counts_in_the_generated_source": {
+      "note": "counted in tools/fast/pure_engine.sov before the change",
+      "comparison_against_literal": {"not_equal_0": 1462, "is_0": 457, "greater_0": 161, "minus_1": 2},
+      "arithmetic_operator_with_literal": {"plus": 0, "and": 0, "or": 0, "xor": 0, "shl": 0, "shr": 0, "minus": 75},
+      "why_no_immediate_alu_cut": "The port lowers arithmetic operators to wrap_add/wrap_sub/band/bor/bxor/bshl/bshr/bsar builtin calls (5631 call sites), so operator-with-literal arithmetic essentially does not occur. The 75 `- <num>` sites are already covered by the existing sum_rhs_direct immediate path. An immediate add/sub/and/or/xor/shift cut would therefore have had zero static opportunity, so it was measured and not implemented rather than added unexercised."
+    }
+  },
+
+  "hashes": {
+    "baseline_compiler": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52",
+    "compiler": "426307b710c39201c2dbe0f03a0f381a837e37fef71e94a7589ae231fbe71eb1",
+    "gen1": "426307b710c39201c2dbe0f03a0f381a837e37fef71e94a7589ae231fbe71eb1",
+    "gen2": "426307b710c39201c2dbe0f03a0f381a837e37fef71e94a7589ae231fbe71eb1",
+    "gen3": "426307b710c39201c2dbe0f03a0f381a837e37fef71e94a7589ae231fbe71eb1",
+    "fast_singlepass_c": "345aca783e1f12a2bdb8881b45233f8738bd851f7506d0257e2fa3ffeecb9c99",
+    "pure_engine_sov": "c12b558c618c915a6dc1075e76bd0717d3ee2ccbc281207e4cc4d93ee79f4856",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+
+  "binary_bytes": {"baseline": 355160, "candidate": 326104, "delta": -29056, "delta_percent": -8.1813},
+
+  "eliminated_stack_traffic": {
+    "method": "objdump -D -b binary -m i386:x86-64 over the file payload from offset 0x80; absolute counts include data bytes decoded as code, so the delta is the signal",
+    "push_rax_sites": {"baseline": 8384, "candidate": 5320, "removed": 3064, "removed_percent": -36.55},
+    "pop_rax_sites": {"baseline": 6437, "candidate": 3373, "removed": 3064},
+    "note": "push and pop removals match exactly, which is the expected signature of removing balanced round trips."
+  },
+
+  "fixed_point": "gen1 == gen2 == gen3 == installed compiler (426307b7), byte-identical; the installed compiler also reproduces itself as post1 == post2 == post3",
+
+  "gates": {
+    "generations": "gen1 == gen2 == gen3 == 426307b7",
+    "workload51": "51/51 (post-promotion determinism gate, control == gen2 == 426307b7)",
+    "behaviour_over_51": "49 exact + 2 differing only in the ASLR address lines already verified by the address gate; 27 identical refusals; 0 behavioural mismatches outside those 2 address lines",
+    "semantics": "15/15 pure-vs-pure (9 exact behaviour + 6 refusal matches)",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073 verified",
+    "sweep": "20 match + 2 address-verified + 18 skip (unchanged baseline shape)",
+    "address_verified": ["abi_probe", "termkit-demo"]
+  },
+
+  "paired_ab": {
+    "conditions": "WSL2; Linux filesystem source snapshot; alternating fresh processes; zero translation cache; OS page cache uncontrolled",
+    "workload": "compiler compiles compilers/linux/compiler.sov (its own source)",
+    "run_101": {"baseline_median_ms": 39.160, "candidate_median_ms": 33.726, "median_change_percent": -13.877, "candidate_faster": "96/101"},
+    "run_201": {"baseline_median_ms": 39.520, "candidate_median_ms": 33.632, "median_change_percent": -14.901, "candidate_faster": "189/201"},
+    "adopted": "201-pair result: -14.90%, candidate faster in 189/201 runs",
+    "warm_solo_101_candidate": {"min_ms": 30.552}
+  },
+
+  "perf_stat": {
+    "method": "5 interleaved single-process runs per lane on the Linux snapshot; medians reported",
+    "baseline": {"instructions": 350008026, "cycles": 160355326, "branches": 26853257, "branch_misses": 330138, "minor_faults": 634},
+    "candidate": {"instructions": 283810492, "cycles": 131940149, "branches": 26614175, "branch_misses": 330331, "minor_faults": 626},
+    "change_percent": {"instructions": -18.91, "cycles": -17.72, "branches": -0.89, "branch_misses": 0.06, "minor_faults": -1.26},
+    "instruction_ranges": {"baseline": [348951393, 350093007], "candidate": [282762487, 283983804]},
+    "ipc": {"baseline": 2.183, "candidate": 2.151},
+    "interpretation": "Instructions fall by 18.9% and cycles by 17.7% with non-overlapping instruction ranges. The 3 convergent instructions per folded condition (push, mov imm, mov rcx, pop, cmp become cmp/test) are pure ALU/stack work, so removing them lowers IPC slightly while lowering total time, which is the expected shape for this cut."
+  },
+
+  "updated_profile": {
+    "method": "perf record -F 4000 -e cycles:u over 60 self-builds (8504 samples); IPs attributed to emitted task starts from a FAST_MAP symbol map",
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 15.46,
+      "pf_index_scan": 9.74,
+      "pf_identifier_id": 6.82,
+      "pf_primary": 6.68,
+      "pf_builtin_call": 4.20,
+      "pc_find": 3.39,
+      "pf_e1": 3.10,
+      "pf_stmt": 2.90,
+      "pf_pin_select": 2.62,
+      "pf_record_token": 2.59
+    },
+    "note": "Shares are of a smaller pie: total cycles fell 17.7%. pf_lex_scan drops from 17.76% to 15.46% and the broad mid-tail (pf_cmp_op 3.30->2.39, pf_stmt 2.41->2.90 of a 17% smaller total) reflects the removal of the round trip from every condition."
+  },
+
+  "promotion": "accepted and installed at compilers/linux/compiler"
+}

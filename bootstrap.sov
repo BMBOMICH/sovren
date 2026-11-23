@@ -1,0 +1,140 @@
+# Bootstrap gate (P0.21): two-generation self-host verification.
+#
+# tools/fast/native_core.sov is the single compiler source (P0.11/P0.13).  One
+# generation is NOT enough to prove a runtime or codegen change: the seed (the
+# shipped binary) rebuilds the core into image g1, and g1 rebuilds it into g2.
+# The artefact a release ships must be g2, and g2 must be the fixed point of
+# itself (g2 == g3).  So the check is:
+#
+#     shipped(S) --core--> g1 --core--> g2 --core--> g3
+#     g1 == g2 == g3 == S
+#
+# The intermediate binaries must live next to the shipped one: a compiler
+# resolves its runtime prelude and its library root relative to its own path,
+# so a copy in /tmp would silently compile against the wrong tree (that is how
+# a "clean" chain in /tmp produced a bogus `removed syntax '->'` error at a
+# line past the end of the file).
+use shell
+use string
+use num
+use file
+use sys
+
+bo_fail: 0
+bo_det: 1
+bo_seed: 'compilers/linux/compiler'
+bo_arm: 'compilers/linux/arm64/compiler.arm64'
+bo_dir: 'compilers/linux'
+bo_dir_arm: 'compilers/linux/arm64'
+bo_core: 'tools/fast/native_core.sov'
+bo_core_arm: 'tools/fast/native_core_arm64.sov'
+bo_g1: 'compilers/linux/.bs-g1'
+bo_g2: 'compilers/linux/.bs-g2'
+bo_g3: 'compilers/linux/.bs-g3'
+bo_d1: 'compilers/linux/.bs-d1'
+bo_d2: 'compilers/linux/.bs-d2'
+bo_a1: 'compilers/linux/arm64/.bs-g1'
+bo_a2: 'compilers/linux/arm64/.bs-g2'
+bo_a3: 'compilers/linux/arm64/.bs-g3'
+bo_lc: 'compilers/linux/.bs-lc'
+bo_ok what:
+    print str_cat('ok ', what)
+    return 0
+bo_bad what:
+    print str_cat('FAIL ', what)
+    bo_fail: bo_fail + 1
+    return 0
+bo_note what:
+    write_out(what)
+    write_out("\n")
+    return 0
+bo_same a b:
+    cmd: str_cat('cmp -s ', str_cat(a, str_cat(' ', b)))
+    cmd: str_cat(cmd, ' && echo SAME')
+    out: shell_out(cmd)
+    if str_has(out, 'SAME') = 1
+        return 1
+    return 0
+bo_sha p:
+    cmd: str_cat('sha256sum ', str_cat(p, ' 2>/dev/null'))
+    return shell_out(cmd)
+# bo_build pre bin src out -> 1 on success.  `pre` is the host prefix needed
+# to run `bin` (empty on x86-64, "qemu-aarch64 " for the ARM64 twin).
+bo_build pre bin src out:
+    cmd: str_cat(pre, bin)
+    cmd: str_cat(cmd, ' ')
+    cmd: str_cat(cmd, src)
+    cmd: str_cat(cmd, ' -o ')
+    cmd: str_cat(cmd, out)
+    cmd: str_cat(cmd, ' --unsafe 2>&1')
+    res: shell_out(cmd)
+    if str_has(res, 'error') = 1
+        print res
+        return 0
+    if file_exists(out) = 1
+        return 1
+    return 0
+# bo_chain pre src seed g1 g2 g3 tag -> verify shipped == g1 == g2 == g3
+bo_chain pre src seed g1 g2 g3 tag:
+    if bo_build(pre, seed, src, g1) = 0
+        bo_bad(str_cat(tag, ' gen1 build'))
+        return 0
+    if bo_build(pre, g1, src, g2) = 0
+        bo_bad(str_cat(tag, ' gen2 build'))
+        return 0
+    if bo_build(pre, g2, src, g3) = 0
+        bo_bad(str_cat(tag, ' gen3 build'))
+        return 0
+    if bo_same(g1, g2) = 0
+        bo_bad(str_cat(tag, ' gen1 != gen2 (runtime change needs one more generation)'))
+        return 0
+    if bo_same(g2, g3) = 0
+        bo_bad(str_cat(tag, ' gen2 != gen3 (not a fixed point)'))
+        return 0
+    if bo_same(seed, g2) = 0
+        bo_bad(str_cat(tag, ' shipped != gen2 (ship the second generation)'))
+        return 0
+    bo_ok(str_cat(tag, ' shipped == gen1 == gen2 == gen3'))
+    bo_note(bo_sha(seed))
+    return 1
+bo_budget:
+    out: shell_out('du -scb compilers/shared compilers/linux library tools/fast/rt.sov tools/fast/native_core.sov 2>/dev/null | tail -1')
+    bo_note(str_cat('core-bytes ', out))
+    return 0
+bo_clean:
+    shell_sh('rm -f compilers/linux/.bs-g1 compilers/linux/.bs-g2 compilers/linux/.bs-g3 compilers/linux/.bs-d1 compilers/linux/.bs-d2 compilers/linux/.bs-lc compilers/linux/arm64/.bs-g1 compilers/linux/arm64/.bs-g2 compilers/linux/arm64/.bs-g3 /tmp/sov-bs-*')
+    return 0
+main:
+    if file_exists(bo_seed) = 0
+        bo_bad(str_cat('missing seed ', bo_seed))
+        return 1
+    dummy: bo_chain('', bo_core, bo_seed, bo_g1, bo_g2, bo_g3, 'x86-64')
+    if bo_det = 1
+        if bo_build('', bo_seed, bo_core, bo_d1) = 1
+            if bo_build('', bo_seed, bo_core, bo_d2) = 1
+                if bo_same(bo_d1, bo_d2) = 1
+                    bo_ok('x86-64 determinism (two seed builds identical)')
+                if not
+                    bo_bad('x86-64 determinism (rebuild differs)')
+    if file_exists(bo_arm) = 1
+        hasq: shell_out('command -v qemu-aarch64')
+        if str_len(hasq) > 0
+            dummy: bo_chain('qemu-aarch64 ', bo_core_arm, bo_arm, bo_a1, bo_a2, bo_a3, 'arm64')
+        if not
+            bo_note('skip arm64 (qemu-aarch64 not installed)')
+    if not
+        bo_note('skip arm64 (no compilers/linux/arm64/compiler.arm64)')
+    if file_exists('launcher.sov') = 1
+        if bo_build('', bo_seed, 'launcher.sov', bo_lc) = 1
+            bo_ok('launcher.sov builds')
+        if not
+            bo_bad('launcher.sov build')
+    dummy: bo_budget()
+    dummy: bo_clean()
+    print ''
+    if bo_fail = 0
+        print 'bootstrap clean'
+        return 0
+    write_out(num_text(bo_fail))
+    print ' bootstrap step(s) failed'
+    return 1

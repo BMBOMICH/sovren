@@ -1,0 +1,3050 @@
+# native_core.sov - single-pass compiler core: [rbp-N] frames, indented
+# blocks, jump patching, prec climbing.  Build: compilers/linux/compiler
+# native_core.sov -o /tmp/nc.  No rep movs*/MADV_HUGEPAGE/cache.
+#-- constants --
+BASE: 4194304
+ARENA_LEN: 67108864
+CODE_AT: 0
+DATA_AT: 4194304
+SCRATCH_AT: 6291456
+CLASS_AT: 8388608
+SYMS_AT: 8392704
+T_AT: 16777216
+INPUT_AT: 33554432
+HDR_LEN: 120
+TAB_MASK: 4095
+# no global initialises from another; ~110 tasks, ~800 fixups
+B_IND: 16777216
+B_KIND: 16778240
+B_JZ: 16779264
+B_PEND: 16780288
+B_LV: 16781312
+B_START: 16782336
+PL: 16783360
+LV: 16816128
+RT: 16848896
+CF_POS: 17408000
+CF_ID: 17472000
+LOC_PTR: 17825792
+LOC_LEN: 19922944
+LHASH: 22020096
+KINDS: 16920576
+VALS: 16928768
+PATHBUF: 6295552
+TEMPBUF: 6307840
+OUT_AT: 50331648
+NORM_AT: 41943040
+FBUF: 30670848
+FPATH: 32243712
+FPTR: 32300000
+FLEN: 32300200
+STK_F: 32300400
+STK_P: 32300600
+STK_UB: 32300800
+ID_SOV: 16990208
+ID_T: 16961536
+LOC_T: 30408704
+PARAMS: 16965888
+CF_ARGC: 17536000
+CF_FROM: 17600000
+REACH: 17668608
+PSN: 17684992
+#-- state --
+arena: 0
+code: 0
+clen: 0
+dbuf: 0
+dlen: 0
+scratch: 0
+cls: 0
+syms: 0
+src: 0
+slen: 0
+in_path: 0
+out_path: 0
+nsym: 0
+p: 0
+ind: 0
+le: 0
+ep: 0
+eend: 0
+cep: 0
+cend: 0
+edepth: 0
+b_top: 0
+pl_n: 0
+lv_n: 0
+rt_n: 0
+cf_n: 0
+task_id: 0
+frame_n: 0
+frame_patch: 0
+rt_start: 0
+loc_n: 0
+b_ind: 0
+b_kind: 0
+b_jz: 0
+b_pend: 0
+b_lv: 0
+b_start: 0
+p_list: 0
+lv_list: 0
+rt_list: 0
+cf_pos: 0
+cf_id: 0
+cf_from: 0
+reach: 0
+psn: 0
+nrm: 0
+loc_ptr: 0
+loc_len: 0
+lhash: 0
+loc_gen: 0
+dm0: 0
+dm1: 0
+dm2: 0
+dm3: 0
+hc: 0
+loc_hi: 0
+pp_bx: 0
+pp_12: 0
+pp_13: 0
+pp_14: 0
+po_14: 0
+po_13: 0
+po_12: 0
+po_bx: 0
+fr_sub: 0
+lmsk: 0
+n_kinds: 0
+n_vals: 0
+npaths: 0
+src_out: 0
+exp_nf: 0
+exp_sp: 0
+exp_out: 0
+fbuf_tab: 0
+fpath_tab: 0
+fptr_tab: 0
+flen_tab: 0
+stk_f: 0
+stk_p: 0
+stk_ub: 0
+rtpath: "compilers/operating-systems/dragonfly/rt.sov"
+libprefix: "library/"
+libsuffix: ".sov"
+id_sov: 0
+stub_at: 0
+exp_seq: 0
+rep_lim: 0
+rep_n: 0
+id_t: 0
+loc_t: 0
+params: 0
+cf_argc: 0
+psn_n: 0
+pi_addr: 0
+ps_addr: 0
+nl_off: 0
+main_addr: 0
+first_task: 0
+root_entry: 0
+entry_next: 0
+root_marked: 0
+saw_use: 0
+entry_fix: 0
+bad: 0
+#-- byte emitters --
+w3 a b c:
+  poke_i32(code,clen,bor(band(a,255),bor(bshl(band(b,255),8),bshl(band(c,255),16))))
+  clen: clen+3
+  return 0
+# disp32 filled in later
+hole:
+  r: clen
+  poke_i32(code,clen,0)
+  clen: clen+4
+  return r
+patch_at pos:
+  poke_i32(code,pos,clen - pos - 4)
+  return 0
+# forward jumps
+jmp_f:
+  r: clen + 1
+  poke_i64(code,clen,233)
+  clen: clen+5
+  return r
+jz_f:
+  r: clen + 2
+  poke_i64(code,clen,33807)
+  clen: clen+6
+  return r
+jnz_f:
+  r: clen + 2
+  poke_i64(code,clen,34063)
+  clen: clen+6
+  return r
+# backward jumps, target known
+jmp_b t:
+  poke_i64(code,clen,bor(233,bshl(t-clen-5,8)))
+  clen: clen+5
+  return 0
+jcc_b op t:
+  poke_i64(code,clen,bor(bor(15,bshl(band(op,255),8)),bshl(t-clen-6,16)))
+  clen: clen+6
+  return 0
+#-- memory --
+core_init:
+  arena: syscall(9, 0, ARENA_LEN, 3, 34, 0 - 1, 0)
+  if arena < 0 
+       return 1
+  # THP=always: first-touch of a 2 MB region = 2 MB zero fault;
+  syscall(28, arena, ARENA_LEN, 15, 0, 0, 0)
+  code: arena + CODE_AT
+  dbuf: arena + DATA_AT
+  scratch: arena + SCRATCH_AT
+  cls: arena + CLASS_AT
+  syms: arena + SYMS_AT
+  src: arena + INPUT_AT
+  b_ind: arena + B_IND
+  b_kind: arena + B_KIND
+  b_jz: arena + B_JZ
+  b_pend: arena + B_PEND
+  b_lv: arena + B_LV
+  b_start: arena + B_START
+  p_list: arena + PL
+  lv_list: arena + LV
+  rt_list: arena + RT
+  cf_pos: arena + CF_POS
+  cf_id: arena + CF_ID
+  loc_ptr: arena + LOC_PTR
+  loc_len: arena + LOC_LEN
+  lhash: arena + LHASH
+  lmsk: 262143
+  n_kinds: arena + KINDS
+  n_vals: arena + VALS
+  npaths: 0
+  src_out: arena + OUT_AT
+  nrm: arena + NORM_AT
+  fbuf_tab: arena + FBUF
+  fpath_tab: arena + FPATH
+  fptr_tab: arena + FPTR
+  flen_tab: arena + FLEN
+  stk_f: arena + STK_F
+  stk_p: arena + STK_P
+  stk_ub: arena + STK_UB
+  id_sov: arena + ID_SOV
+  stub_at: 0
+  id_t: arena + ID_T
+  loc_t: arena + LOC_T
+  params: arena + PARAMS
+  cf_argc: arena + CF_ARGC
+  cf_from: arena + CF_FROM
+  reach: arena + REACH
+  psn: arena + PSN
+  clen: 0
+  dlen: 0
+  nsym: 0
+  b_top: 0
+  pl_n: 0
+  lv_n: 0
+  rt_n: 0
+  cf_n: 0
+  psn_n: 0
+  loc_n: 0
+  bad: 0
+  return 0
+# cls: 1 word, 3 space/tab/CR, 5 LF, 7 stop byte
+build_classes:
+  i: 0
+  as long as i < 256
+    c: 0
+    if i > 47
+      if i < 58 
+           c: 1
+    if i > 64
+      if i < 91 
+           c: 1
+    if i > 96
+      if i < 123 
+           c: 1
+    if i is 95 
+         c: 1
+    if i is 32 
+         c: 3
+    if i is 9 
+         c: 3
+    if i is 13 
+         c: 3
+    if i is 39 
+         c: 7
+    if i is 34 
+         c: 7
+    if i is 35 
+         c: 7
+    if i is 59 
+         c: 7
+    if i is 45 
+         c: 7
+    if i is 58 
+         c: 7
+    if i is 10 
+         c: 5
+    poke_byte(cls,i,c)
+    i: i + 1
+  return 0
+is_wordc c:
+  return peek_byte(cls,c) is 1
+is_sp c:
+  return peek_byte(cls,c) is 3
+#-- identifiers --
+id_hash p n:
+  h: 5381
+  i: 0
+  as long as i + 8 <= n
+    q: peek_i64(p,i)
+    h: band(bxor(h, q) * 33, 262143)
+    i: i + 8
+  as long as i < n
+    h: band(h * 33 + peek_byte(p,i),262143)
+    i: i + 1
+  return band(h, TAB_MASK)
+str_eq a b n:
+  i: 0
+  as long as i + 8 <= n
+    if peek_i64(a,i) != peek_i64(b,i) 
+         return 0
+    i: i + 8
+  as long as i < n
+    if peek_byte(a,i) != peek_byte(b,i) 
+         return 0
+    i: i + 1
+  return 1
+# global namespace; id or 0
+is_sov p n:
+  if n < 5 
+       return 0
+  if peek_byte(p,0) != 95 
+       return 0
+  if peek_byte(p,1) != 115 
+       return 0
+  if peek_byte(p,2) != 111 
+       return 0
+  if peek_byte(p,3) != 118 
+       return 0
+  if peek_byte(p,4) != 95 
+       return 0
+  return 1
+sym_intern p n:
+  slot: id_hash(p, n)
+  probe: 0
+  as long as probe < 64
+    base: (slot + probe) * 32
+    cur: peek_i64(syms,base + 16)
+    if cur is 0
+      poke_i64(syms,base,slot)
+      poke_i64(syms,base + 8,p)
+      poke_i64(syms,base + 16,n)
+      nsym: nsym + 1
+      poke_i64(syms,base + 24,nsym)
+      poke_byte(id_sov,nsym,is_sov(p,n))
+      return nsym
+    if cur is n
+      if n < 9
+        mk: bshr(18446744073709551615,64 - n * 8)
+        if band(peek_i64(peek_i64(syms,base + 8),0),mk) is band(peek_i64(p,0),mk) 
+             return peek_i64(syms,base + 24)
+      if str_eq(peek_i64(syms,base + 8),p,n) is 1 
+           return peek_i64(syms,base + 24)
+    probe: probe + 1
+  return 0
+sym_find p n:
+  slot: id_hash(p, n)
+  probe: 0
+  as long as probe < 64
+    base: (slot + probe) * 32
+    cur: peek_i64(syms,base + 16)
+    if cur is 0 
+         return 0
+    if cur is n
+      if n < 9
+        mk: bshr(18446744073709551615,64 - n * 8)
+        if band(peek_i64(peek_i64(syms,base + 8),0),mk) is band(peek_i64(p,0),mk) 
+             return peek_i64(syms,base + 24)
+      if str_eq(peek_i64(syms,base + 8),p,n) is 1 
+           return peek_i64(syms,base + 24)
+    probe: probe + 1
+  return 0
+kind_of id:
+  return peek_byte(n_kinds,id)
+set_kind id k:
+  poke_byte(n_kinds,id,k)
+  return 0
+val_of id:
+  return peek_i64(n_vals,id * 8)
+set_val id v:
+  poke_i64(n_vals,id * 8,v)
+  return 0
+#-- local scopes --
+loc_hash p n:
+  h: 0
+  i: 0
+  as long as i < n
+    h: (h * 131 + peek_byte(p,i)) & lmsk
+    i: i + 1
+  return h
+loc_find p n:
+  if loc_n is 0 
+       return 0 - 1
+  h: loc_hash(p, n)
+  k: 0
+  as long as k < 256
+    e: lhash + h * 32
+    if peek_i64(e,0) != loc_gen 
+         return 0 - 1
+    if peek_i64(e,16) is n
+      if n < 9
+        mk: bshr(18446744073709551615,64 - n * 8)
+        if band(peek_i64(peek_i64(e,8),0),mk) is band(peek_i64(p,0),mk) 
+             return peek_i64(e,24)
+      if str_eq(peek_i64(e,8),p,n) is 1 
+           return peek_i64(e,24)
+    h: (h + 1) & lmsk
+    k: k + 1
+  return 0 - 1
+loc_new p n:
+  if loc_n >= 262144 
+       bad: 34
+  slot: loc_n
+  loc_n: loc_n + 1
+  h: loc_hash(p, n)
+  as long as 1 = 1
+    e: lhash + h * 32
+    if peek_i64(e,0) != loc_gen
+      poke_i64(e,0,loc_gen)
+      poke_i64(e,8,p)
+      poke_i64(e,16,n)
+      poke_i64(e,24,slot)
+      if slot >= frame_n 
+           frame_n: slot + 1
+      if slot >= loc_hi 
+           loc_hi: slot + 1
+      return slot
+    h: (h + 1) & lmsk
+  return slot
+#-- literal pool --
+dbytes p n:
+  o: dlen
+  i: 0
+  as long as i < n
+    poke_byte(dbuf,dlen,peek_byte(src,p + i))
+    dlen: dlen + 1
+    i: i + 1
+  return o
+dcell:
+  as long as band(dlen, 7) != 0
+    poke_byte(dbuf,dlen,0)
+    dlen: dlen + 1
+  o: dlen
+  poke_i64(dbuf,dlen,0)
+  dlen: dlen + 8
+  return o
+data_addr off:
+  return BASE + HDR_LEN + off
+#-- code shapes --
+# mov rax,[rbp-off]
+ld_lod slot:
+  d: 0 - (slot + 1) * 8
+  if slot is 0
+    if dm0 is 0
+      poke_i32(code,clen,14190920)
+      clen: clen+3
+      return 0
+  if slot is 1
+    if dm1 is 0
+      poke_i32(code,clen,14715212)
+      clen: clen+3
+      return 0
+  if slot is 2
+    if dm2 is 0
+      poke_i32(code,clen,15239500)
+      clen: clen+3
+      return 0
+  if slot is 3
+    if dm3 is 0
+      poke_i32(code,clen,15763788)
+      clen: clen+3
+      return 0
+  if slot < 16
+    poke_i64(code,clen,bor(4557640,bshl(band(d,255),24)))
+    clen: clen+4
+    return 0
+  poke_i64(code,clen,bor(8751944,bshl(d,24)))
+  clen: clen+7
+  return 0
+# mov [rbp-off],rax
+st_lod slot:
+  d: 0 - (slot + 1) * 8
+  if slot is 0
+    if dm0 is 0
+      poke_i32(code,clen,12814664)
+      clen: clen+3
+      return 0
+  if slot is 1
+    if dm1 is 0
+      poke_i32(code,clen,12880201)
+      clen: clen+3
+      return 0
+  if slot is 2
+    if dm2 is 0
+      poke_i32(code,clen,12945737)
+      clen: clen+3
+      return 0
+  if slot is 3
+    if dm3 is 0
+      poke_i32(code,clen,13011273)
+      clen: clen+3
+      return 0
+  if slot < 16
+    poke_i64(code,clen,bor(4557128,bshl(band(d,255),24)))
+    clen: clen+4
+    return 0
+  poke_i64(code,clen,bor(8751432,bshl(d,24)))
+  clen: clen+7
+  return 0
+# mov [disp32],rax
+st_abs off:
+  poke_i64(code,clen,bor(621054280,bshl(data_addr(off),32)))
+  clen: clen+8
+  return 0
+# mov rax,[disp32]
+ld_abs off:
+  poke_i64(code,clen,bor(621054792,bshl(data_addr(off),32)))
+  clen: clen+8
+  return 0
+mov_imm v:
+  if v >= 0
+    if v < 2147483647
+      poke_i64(code,clen,bor(12633928,bshl(v,24)))
+      clen: clen+7
+      return 0
+  poke_i32(code,clen,47176)
+  clen: clen+2
+  poke_i64(code,clen,v)
+  clen: clen+8
+  return 0
+# call a target with known address
+call_at t:
+  hc: 1
+  poke_i64(code,clen,bor(232,bshl(t-clen-5,8)))
+  clen: clen+5
+  return 0
+# call task by id, resolved after the file is seen
+call_task id argc:
+  hc: 1
+  pos: clen + 1
+  poke_i64(code,clen,232)
+  clen: clen+5
+  if cf_n < 8192
+    poke_i64(cf_pos,cf_n * 8,pos)
+    poke_i64(cf_id,cf_n * 8,id)
+    poke_i64(cf_argc,cf_n * 8,argc)
+    poke_i64(cf_from,cf_n * 8,task_id)
+    cf_n: cf_n + 1
+  if not 
+       bad: 31
+  return 0
+#-- source inclusion --
+load_into path buf max:
+  fd: syscall(2, path, 0, 0, 0, 0, 0)
+  if fd < 0 
+       return 0 - 1
+  n: 0
+  got: 1
+  as long as got > 0
+    got: syscall(0, fd, buf + n, max - n, 0, 0, 0)
+    if got > 0 
+         n: n + got
+  syscall(3, fd, 0, 0, 0, 0, 0)
+  poke_byte(buf,n,0)
+  return n
+kw_at b q lit n:
+  i: 0
+  as long as i < n
+    if peek_byte(b,q + i) != peek_byte(lit,i) 
+         return 0
+    i: i + 1
+  if is_wordc(peek_byte(b,q + n)) is 1 
+       return 0
+  return 1
+streq a b:
+  i: 0
+  as long as 1 = 1
+    ca: peek_byte(a,i)
+    cb: peek_byte(b,i)
+    if ca != cb 
+         return 0
+    if ca is 0 
+         return 1
+    i: i + 1
+path_seen p:
+  i: 0
+  as long as i < npaths
+    if streq(arena + PATHBUF + i * 192, p) is 1 
+         return 1
+    i: i + 1
+  return 0
+path_add p:
+  if npaths >= 16 
+       return 0
+  i: 0
+  as long as i < 190
+    c: peek_byte(p,i)
+    poke_byte(arena + PATHBUF + npaths * 192,i,c)
+    if c is 0 
+         leave
+    i: i + 1
+  poke_byte(arena + PATHBUF + npaths * 192,190,0)
+  npaths: npaths + 1
+  return 0
+# no tab indent, no task-header trailing comment; SWAR scan
+lint base bn:
+  p: 0
+  as long as p < bn
+    le: p
+    as long as le + 8 <= bn
+      w: bxor(peek_i64(base,le),723401728380766730)
+      if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0 
+           leave
+      le: le + 8
+    as long as le < bn
+      if peek_byte(base,le) is 10 
+           leave
+      le: le + 1
+    if peek_byte(base,p) is 9 
+         bad: 40
+    if peek_byte(base,p) != 32
+      i: p
+      colon: 0 - 1
+      okname: 1
+      as long as i < le
+        c: peek_byte(base,i)
+        if c is 32 
+             okname: 0
+        if c is 58 
+             colon: i
+        if colon >= 0 
+             leave
+        i: i + 1
+      if colon > 0
+        if okname is 1
+          j: colon + 1
+          as long as j < le
+            if peek_byte(base,j) is 32 
+                 j: j + 1
+            if not 
+                 leave
+          if j < le
+            if peek_byte(base,j) is 35 
+                 bad: 41
+    p: le + 1
+  return 0
+# dependency expansion, explicit stack; use -> library/
+cpyn p dst max:
+  i: 0
+  as long as i < max
+    c: peek_byte(p,i)
+    poke_byte(dst,i,c)
+    if c is 0 
+         leave
+    i: i + 1
+  poke_byte(dst,i,0)
+  return i
+path_len p:
+  i: 0
+  as long as i < 4096
+    if peek_byte(p,i) is 0 
+         return i
+    i: i + 1
+  return i
+dir_of p n dst:
+  l: 0 - 1
+  i: 0
+  as long as i < n
+    if peek_byte(p,i) is 47 
+         l: i
+    i: i + 1
+  if l < 0 
+       return 0
+  i: 0
+  as long as i <= l
+    poke_byte(dst,i,peek_byte(p,i))
+    i: i + 1
+  poke_byte(dst,i,0)
+  return i
+cat_lit lit n dst st:
+  i: 0
+  as long as i < n
+    c: peek_byte(lit,i)
+    if c is 0 
+         leave
+    poke_byte(dst,st + i,c)
+    i: i + 1
+  return st + i
+file_of p dst st:
+  i: 0
+  as long as i < 300
+    c: peek_byte(p,i)
+    if c is 0 
+         leave
+    if c is 32 
+         leave
+    if c is 35 
+         leave
+    if c is 13 
+         leave
+    if c is 10 
+         leave
+    if c is 58 
+         leave
+    poke_byte(dst,st + i,c)
+    i: i + 1
+  poke_byte(dst,st + i,0)
+  return st + i
+# a ;; b -> 2 statements; head -> body -> header + body
+pad_to k:
+  j: 0
+  as long as j < k
+    poke_byte(nrm,exp_out,32)
+    exp_out: exp_out + 1
+    j: j + 1
+  return 0
+normalise p n:
+  exp_out: 0
+  i: 0
+  ind: 0
+  q: 0
+  cmt: 0
+  bol: 0
+  as long as i < n
+    c: peek_byte(p,i)
+    if c is not 32 
+         bol: 0
+    # plain run: bytes outside {LF,#,'," ; -} copy verbatim; leading
+    # spaces at a line start count the indent (replaces the j scan)
+    fb: 0
+    if cmt is 0
+      if q is 0
+        if peek_byte(cls,c) is not 5
+          if peek_byte(cls,c) is not 7
+            if c is 32
+              if bol is 1 
+                   ind: ind + 1
+            poke_byte(nrm,exp_out,c)
+            exp_out: exp_out + 1
+            fb: 1
+            as long as i + 1 < n
+              d: peek_byte(p,i + 1)
+              dk: peek_byte(cls,d)
+              if dk is 5 
+                   leave
+              if dk is 7 
+                   leave
+              if d is 32
+                if bol is 1 
+                     ind: ind + 1
+              if not 
+                   bol: 0
+              poke_byte(nrm,exp_out,d)
+              exp_out: exp_out + 1
+              i: i + 1
+    if fb is 0
+      if c is 10
+        poke_byte(nrm,exp_out,10)
+        exp_out: exp_out + 1
+        q: 0
+        cmt: 0
+        ind: 0
+        bol: 1
+      if c is not 10
+        if cmt is 1
+          poke_byte(nrm,exp_out,c)
+          exp_out: exp_out + 1
+          as long as i + 8 <= n
+            w: peek_i64(p,i + 1)
+            wt: bxor(w,723401728380766730)
+            if band(band(wt - 72340172838076673,bnot(wt)),9259542123273814144) is not 0 
+                 leave
+            poke_i64(nrm,exp_out,w)
+            exp_out: exp_out + 8
+            i: i + 8
+        if not
+          did: 0
+          if q is 0
+            if c is 35 
+                 cmt: 1
+            if c is 39 
+                 q: 39
+            if c is 34 
+                 q: 34
+
+
+          if not
+            if c is q 
+                 q: 0
+          if did is 0
+            poke_byte(nrm,exp_out,c)
+            exp_out: exp_out + 1
+    i: i + 1
+  poke_byte(nrm,exp_out,10)
+  exp_out: exp_out + 1
+  return exp_out
+has_sov p n:
+  i: 0
+  as long as i + 5 <= n
+    c: peek_byte(p,i)
+    if c > 93
+      if c is 119
+        if peek_byte(p,i + 1) is 114
+          if peek_byte(p,i + 2) is 97
+            if peek_byte(p,i + 3) is 112
+              if peek_byte(p,i + 4) is 95 
+                   return 1
+      if c is 95
+        if peek_byte(p,i + 1) is 115
+          if peek_byte(p,i + 2) is 111
+            if peek_byte(p,i + 3) is 118
+              if peek_byte(p,i + 4) is 95 
+                   return 1
+        if peek_byte(p,i + 1) is 114
+          if peek_byte(p,i + 2) is 97
+            if peek_byte(p,i + 3) is 119 
+                 return 1
+      if c is 97
+        if peek_byte(p,i + 1) is 116
+          if peek_byte(p,i + 2) is 111
+            if peek_byte(p,i + 3) is 109
+              if peek_byte(p,i + 4) is 105
+                if peek_byte(p,i + 5) is 99
+                  if peek_byte(p,i + 6) is 95 
+                       return 1
+    i: i + 1
+  return 0
+span_cp b a z:
+  i: a
+  as long as i + 32 <= z
+    dummy: poke_i64(arena + OUT_AT,exp_out,peek_i64(b,i))
+    dummy2: poke_i64(arena + OUT_AT,exp_out + 8,peek_i64(b,i + 8))
+    dummy3: poke_i64(arena + OUT_AT,exp_out + 16,peek_i64(b,i + 16))
+    dummy4: poke_i64(arena + OUT_AT,exp_out + 24,peek_i64(b,i + 24))
+    exp_out: exp_out + 32
+    i: i + 32
+  as long as i + 8 <= z
+    dummy: poke_i64(arena + OUT_AT,exp_out,peek_i64(b,i))
+    exp_out: exp_out + 8
+    i: i + 8
+  as long as i < z
+    poke_byte(arena + OUT_AT,exp_out,peek_byte(b,i))
+    exp_out: exp_out + 1
+    i: i + 1
+  return 0
+expand root bn:
+  cpyn(in_path, fpath_tab, 300)
+  poke_i64(fptr_tab,0,root)
+  poke_i64(flen_tab,0,bn)
+  exp_nf: 1
+  exp_sp: 1
+  exp_out: 0
+  exp_seq: 0
+  poke_i64(stk_f,0,0)
+  poke_i64(stk_p,0,0)
+  poke_i64(stk_ub,0,0)
+  as long as exp_sp > 0
+    exp_seq: exp_seq + 1
+    if exp_seq > 400000 
+         bad: 48
+    if bad != 0 
+         return 0
+    top: exp_sp - 1
+    fi: peek_i64(stk_f,top * 8)
+    pp: peek_i64(stk_p,top * 8)
+    ub: peek_i64(stk_ub,top * 8)
+    bp: peek_i64(fptr_tab,fi * 8)
+    bl: peek_i64(flen_tab,fi * 8)
+    if pp >= bl 
+         exp_sp: exp_sp - 1
+    if not
+      if exp_out > 4194304 
+           bad: 46
+      le: pp
+      as long as le < bl
+        if peek_byte(bp,le) is 10 
+             leave
+        le: le + 1
+      q: pp
+      as long as q < le
+        if is_sp(peek_byte(bp,q)) is 1 
+             q: q + 1
+        if not 
+             leave
+      ind: q - pp
+      hit: 0
+      if ub is 0
+        c0: peek_byte(bp,q)
+        if c0 is 105
+          if kw_at(bp, q, "include", 7) is 1 
+               hit: 1
+        if c0 is 117
+          if kw_at(bp, q, "use", 3) is 1 
+               hit: 2
+      if hit is 0
+        if root_marked is 0
+          if top is 0
+            if saw_use is 1
+              if is_wordc(peek_byte(bp,pp)) is 1
+                k: pp
+                ok: 0
+                as long as k < le
+                  if peek_byte(bp,k) is 58 
+                       leave
+                  k: k + 1
+                if k < le
+                  if k + 1 >= le 
+                       ok: 1
+                  if k + 1 < le
+                    if peek_byte(bp,k - 1) is 32 
+                         ok: 1
+                if ok is 1
+                  poke_byte(arena + OUT_AT,exp_out,35)
+                  poke_byte(arena + OUT_AT,exp_out + 1,126)
+                  poke_byte(arena + OUT_AT,exp_out + 2,10)
+                  exp_out: exp_out + 3
+                  root_marked: 1
+        span_cp(bp, pp, le)
+        poke_byte(arena + OUT_AT,exp_out,10)
+        exp_out: exp_out + 1
+        poke_i64(stk_p,top * 8,le + 1)
+      if hit > 0
+        ns: q
+        if hit is 1 
+             ns: skip_at(bp, q + 7, le)
+        if hit is 2
+          saw_use: 1
+          ns: skip_at(bp, q + 3, le)
+          if peek_byte(bp,ns) is 58
+            bad: 1
+        if hit is not 0
+          tp: fpath_tab + exp_nf * 320
+          if hit is 1
+            if peek_byte(bp,ns) is 47 
+                 file_of(bp + ns,tp,0)
+            if not
+              d: dir_of(fpath_tab + fi * 320, path_len(fpath_tab + fi * 320), tp)
+              file_of(bp + ns, tp, d)
+          if hit > 1
+            st: cat_lit(libprefix, 24, tp, 0)
+            st: file_of(bp + ns, tp, st)
+            st: cat_lit(libsuffix, 8, tp, st)
+            poke_byte(tp,st,0)
+          found: 0
+          i: 0
+          as long as i < exp_nf
+            if streq(tp, fpath_tab + i * 320) is 1 
+                 found: 1
+            i: i + 1
+          if found is 1
+            if hit is 1 
+                 bad: 40
+            poke_i64(stk_p,top * 8,le + 1)
+          if found is 0
+            m: load_into(tp, fbuf_tab + exp_nf * 65536, 65536)
+            if m <= 0 
+                 bad: 42
+            if m >= 65536 
+                 bad: 44
+            if bad is 0
+              poke_i64(fptr_tab,exp_nf * 8,fbuf_tab + exp_nf * 65536)
+              poke_i64(flen_tab,exp_nf * 8,m)
+              poke_i64(stk_f,exp_sp * 8,exp_nf)
+              poke_i64(stk_p,exp_sp * 8,0)
+              poke_i64(stk_ub,exp_sp * 8,0)
+              exp_nf: exp_nf + 1
+              exp_sp: exp_sp + 1
+              poke_i64(stk_p,top * 8,le + 1)
+              if exp_sp > 16 
+                   bad: 45
+              if exp_nf > 24 
+                   bad: 45
+            if bad != 0 
+                 poke_i64(stk_p,top * 8,le + 1)
+  if bad is 0
+    if has_sov(arena + OUT_AT, exp_out) is 1
+      m: load_into(rtpath, fbuf_tab, 65536)
+      if m > 0
+        span_cp(fbuf_tab, 0, m)
+        poke_byte(arena + OUT_AT,exp_out,10)
+        exp_out: exp_out + 1
+  return 0
+skip_at b q n:
+  i: q
+  as long as i < n
+    if is_sp(peek_byte(b,i)) is 0 
+         return i
+    i: i + 1
+  return i
+#-- scanner --
+skip_space q n:
+  i: q
+  as long as i < n
+    if peek_byte(cls,peek_byte(src,i)) is not 3 
+         return i
+    i: i + 1
+  return i
+line_end q n:
+  i: q
+  as long as i + 8 <= n
+    w: bxor(peek_i64(src,i),723401728380766730)
+    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0 
+         leave
+    i: i + 8
+  as long as i < n
+    if peek_byte(src,i) is 10 
+         return i
+    i: i + 1
+  return n
+indent_of q:
+  i: 0
+  as long as peek_byte(src,q + i) is 32
+    i: i + 1
+  return i
+word_len q n:
+  i: 0
+  as long as q + i < n
+    if peek_byte(cls,peek_byte(src,q + i)) is not 1 
+         return i
+    i: i + 1
+  return i
+# literal compare vs constant
+kw_is q lit n:
+  i: 0
+  as long as i < n
+    if peek_byte(src,q + i) != peek_byte(lit,i) 
+         return 0
+    i: i + 1
+  if is_wordc(peek_byte(src,q + n)) is 1 
+       return 0
+  return 1
+num_at q n:
+  v: 0
+  i: 0
+  as long as q + i < n
+    c: peek_byte(src,q + i)
+    if c < 48 
+         return v
+    if c > 57 
+         return v
+    v: v * 10 + (c - 48)
+    i: i + 1
+  return v
+num_len q n:
+  i: 0
+  as long as q + i < n
+    c: peek_byte(src,q + i)
+    if c < 48 
+         return i
+    if c > 57 
+         return i
+    i: i + 1
+  return i
+#-- blocks --
+push_block k indv start:
+  if b_top >= 64 
+       return 0
+  poke_i64(b_ind,b_top * 8,indv)
+  poke_i64(b_kind,b_top * 8,k)
+  poke_i64(b_jz,b_top * 8,0 - 1)
+  poke_i64(b_pend,b_top * 8,0 - 1)
+  poke_i64(b_lv,b_top * 8,lv_n)
+  poke_i64(b_start,b_top * 8,start)
+  b_top: b_top + 1
+  return 0
+close_block:
+  if b_top <= 0 
+       return 0
+  b_top: b_top - 1
+  k: peek_i64(b_kind,b_top * 8)
+  if k is 1
+    j: peek_i64(b_jz,b_top * 8)
+    if j >= 0 
+         patch_at(j)
+    q: peek_i64(b_pend,b_top * 8)
+    if q >= 0 
+         patch_at(q)
+    return 0
+  # loop: jump back, then release the leave patches
+  jmp_b(peek_i64(b_start,b_top * 8))
+  j2: peek_i64(b_jz,b_top * 8)
+  if j2 >= 0 
+       patch_at(j2)
+  st: peek_i64(b_lv,b_top * 8)
+  as long as lv_n > st
+    lv_n: lv_n - 1
+    patch_at(peek_i64(lv_list,lv_n * 8))
+  return 0
+# close blocks deeper than iv: an `if not` finds its own `if`.
+close_deeper iv:
+  as long as b_top > 0
+    if peek_i64(b_ind,(b_top - 1) * 8) <= iv 
+         leave
+    close_block()
+  return 0
+close_to iv:
+  as long as b_top > 0
+    if peek_i64(b_ind,(b_top - 1) * 8) < iv 
+         leave
+    close_block()
+  return 0
+close_all:
+  as long as b_top > 0
+    close_block()
+  return 0
+# innermost loop or -1
+cur_loop:
+  i: b_top - 1
+  as long as i >= 0
+    if peek_i64(b_kind,i * 8) >= 2 
+         return i
+    i: i - 1
+  return 0 - 1
+#-- expressions --
+eskip:
+  if peek_byte(cls,peek_byte(src,ep)) is 3 
+       ep: skip_space(ep, eend)
+  return 0
+# operator probe: packed op|prec<<5|len<<8; 0 = none. Precedence
+# climbing: one probe per token, not the 7-level descent.
+peek_op:
+  c: peek_byte(src,ep)
+  if c is 43 
+       return 432
+  if c is 45
+    if peek_byte(src,ep + 1) is 62 
+         return 0
+    return 433
+  if c is 42 
+       return 498
+  if c is 47 
+       return 499
+  if c is 37 
+       return 500
+  if c is 38 
+       return 461
+  if c is 124 
+       return 395
+  if c is 94 
+       return 396
+  if c is 60
+    if peek_byte(src,ep + 1) is 61 
+         return 615
+    if peek_byte(src,ep + 1) is 60 
+         return 750
+    return 361
+  if c is 62
+    if peek_byte(src,ep + 1) is 61 
+         return 616
+    if peek_byte(src,ep + 1) is 62 
+         return 751
+    return 362
+  if c is 61
+    if peek_byte(src,ep + 1) is 61 
+         return 614
+    return 356
+  if c is 33
+    if peek_byte(src,ep + 1) is 61 
+         return 613
+    return 0
+  if c is 111
+    if kw_is(ep, "or", 2) is 1 
+         return 545
+    return 0
+  if c is 97
+    if kw_is(ep, "and", 3) is 1 
+         return 834
+    return 0
+  if c is 105
+    if kw_is(ep, "is", 2) is 1
+      if kw_is(ep + 3, "not", 3) is 1 
+           return 1635
+      return 612
+  return 0
+setcc op:
+  poke_i64(code,clen,bor(bshl(band(op,255),8),211888180822031))
+  clen: clen+6
+  return 0
+cmp_ax:
+  poke_i32(code,clen,13121864)
+  clen: clen+3
+  return 0
+# --- immediate right-operand folding ---
+# x op <literal> skips push/mov/pop: fits imm32
+# (imm8 for shifts); the op goes straight against rax.
+op_follows_tight lvl q:
+  c: peek_byte(src,q)
+  if c is 43 
+       return 1
+  if c is 45 
+       return 1
+  if c is 42 
+       return 1
+  if c is 47 
+       return 1
+  if c is 37 
+       return 1
+  if c is 38 
+       return 1
+  if c is 124 
+       return 1
+  if c is 94 
+       return 1
+  if c is 60 
+       return 1
+  if c is 62 
+       return 1
+  if c is 61 
+       return 1
+  if c is 33 
+       return 1
+  if c is 111 
+       return 1
+  if c is 97 
+       return 1
+  if c is 105 
+       return 1
+  return 0
+fold_imm op lvl:
+  q: skip_space(ep, eend)
+  c: peek_byte(src,q)
+  if c < 48 
+       return 0
+  if c > 57 
+       return 0
+  v: num_at(q, eend)
+  if v < 0 
+       return 0
+  if v > 2147483647 
+       return 0
+  q2: skip_space(q + num_len(q, eend), eend)
+  if op_follows_tight(lvl, q2) is 1 
+       return 0
+  if op is 19 
+       return 0
+  if op is 20 
+       return 0
+  if fold_emit(op, v) is 0 
+       return 0
+  ep: q2
+  return 1
+fold_mem_emit op s:
+  d: 0 - (s + 1) * 8
+  pv: 0
+  if s is 0
+    if dm0 is 0 
+         pv: 1
+  if s is 1
+    if dm1 is 0 
+         pv: 1
+  if s is 2
+    if dm2 is 0 
+         pv: 1
+  if s is 3
+    if dm3 is 0 
+         pv: 1
+  if pv is 1
+    ob: 0
+    if op >= 3
+      if op <= 10 
+           ob: 59
+    if op is 16 
+         ob: 3
+    if op is 17 
+         ob: 43
+    if op is 13 
+         ob: 35
+    if op is 11 
+         ob: 11
+    if op is 12 
+         ob: 51
+    if ob is not 0
+      rx: 72
+      md: 195 + s
+      if s is not 0 
+           rx: 73
+      poke_i32(code,clen,bor(band(rx,255),bor(bshl(band(ob,255),8),bshl(band(md,255),16))))
+      clen: clen+3
+      if op >= 3
+        if op <= 10 
+             dummy: cmp_tail(op)
+      return 1
+    if op is 18
+      rx2: 72
+      md2: 195
+      if s is not 0
+        rx2: 73
+        if s is 1 
+             md2: 196
+        if s is 2 
+             md2: 197
+        if s is 3 
+             md2: 198
+      poke_i32(code,clen,bor(band(rx2,255),bor(11472640,bshl(band(md2,255),24))))
+      clen: clen+4
+      return 1
+  if op >= 3
+    if op <= 10
+      poke_i64(code,clen,bor(8731464,bshl(d,24)))
+      clen: clen+7
+      dummy: cmp_tail(op)
+      return 1
+  if op is 16
+    poke_i64(code,clen,bor(8717128,bshl(d,24)))
+    clen: clen+7
+    return 1
+  if op is 17
+    poke_i64(code,clen,bor(8727368,bshl(d,24)))
+    clen: clen+7
+    return 1
+  if op is 13
+    poke_i64(code,clen,bor(8725320,bshl(d,24)))
+    clen: clen+7
+    return 1
+  if op is 11
+    poke_i64(code,clen,bor(8719176,bshl(d,24)))
+    clen: clen+7
+    return 1
+  if op is 12
+    poke_i64(code,clen,bor(8729416,bshl(d,24)))
+    clen: clen+7
+    return 1
+  if op is 18
+    poke_i64(code,clen,bor(2242842440,bshl(d,32)))
+    clen: clen+8
+    return 1
+  return 0
+fold_mem op lvl:
+  q: skip_space(ep, eend)
+  if is_wordc(peek_byte(src,q)) is 0 
+       return 0
+  wl: word_len(q, eend)
+  if wl is 0 
+       return 0
+  q2: skip_space(q + wl, eend)
+  if peek_byte(src,q2) is 40 
+       return 0
+  if peek_byte(src,q2) is 91 
+       return 0
+  if op_follows_tight(lvl, q2) is 1 
+       return 0
+  s: loc_find(src + q, wl)
+  if s < 0 
+       return 0
+  if fold_mem_emit(op, s) is 0 
+       return 0
+  ep: q2
+  return 1
+fold_emit op v:
+  if op >= 3
+    if op <= 10
+      poke_i64(code,clen,bor(15688,bshl(band(v,4294967295),16)))
+      clen: clen+6
+      dummy: cmp_tail(op)
+      return 1
+  if op is 16
+    poke_i64(code,clen,bor(1352,bshl(band(v,4294967295),16)))
+    clen: clen+6
+    return 1
+  if op is 17
+    poke_i64(code,clen,bor(11592,bshl(band(v,4294967295),16)))
+    clen: clen+6
+    return 1
+  if op is 13
+    poke_i64(code,clen,bor(9544,bshl(band(v,4294967295),16)))
+    clen: clen+6
+    return 1
+  if op is 11
+    poke_i64(code,clen,bor(3400,bshl(band(v,4294967295),16)))
+    clen: clen+6
+    return 1
+  if op is 12
+    poke_i64(code,clen,bor(13640,bshl(band(v,4294967295),16)))
+    clen: clen+6
+    return 1
+  if op is 18
+    poke_i64(code,clen,bor(12609864,bshl(band(v,4294967295),24)))
+    clen: clen+7
+    return 1
+  if v > 63 
+       return 0
+  if op is 14
+    poke_i32(code,clen,bor(14729544,bshl(band(v,255),24)))
+    clen: clen+4
+    return 1
+  if op is 21
+    poke_i32(code,clen,bor(15253832,bshl(band(v,255),24)))
+    clen: clen+4
+    return 1
+  if op is 15
+    poke_i32(code,clen,bor(16302408,bshl(band(v,255),24)))
+    clen: clen+4
+    return 1
+  return 0
+bin_op op:
+  # left in rax, right in rcx
+  if op >= 3
+    if op <= 10
+      cmp_ax()
+      return cmp_tail(op)
+  return bin_alu(op)
+# comparison result from the flags already set by cmp
+cmp_tail op:
+  if op is 4 
+       return setcc(148)      # is / ==
+  if op is 3 
+       return setcc(149)      # is not
+  if op is 5 
+       return setcc(149)      # !=
+  if op is 6 
+       return setcc(148)      # ==
+  if op is 7 
+       return setcc(158)      # <=
+  if op is 8 
+       return setcc(157)      # >=
+  if op is 9 
+       return setcc(156)      # <
+  if op is 10 
+       return setcc(159)     # >
+  return 0
+bin_alu op:
+  if op is 11
+    poke_i32(code,clen,13109576)
+    clen: clen+3
+    return 0
+  if op is 12
+    poke_i32(code,clen,13119816)
+    clen: clen+3
+    return 0
+  if op is 13
+    poke_i32(code,clen,13115720)
+    clen: clen+3
+    return 0
+  if op is 14
+    poke_i32(code,clen,14734152)
+    clen: clen+3
+    return 0
+  if op is 15
+    poke_i32(code,clen,16307016)
+    clen: clen+3
+    return 0
+  if op is 16
+    poke_i32(code,clen,13107528)
+    clen: clen+3
+    return 0
+  if op is 17
+    poke_i32(code,clen,13117768)
+    clen: clen+3
+    return 0
+  if op is 18
+    poke_i32(code,clen,3249475400)
+    clen: clen+4
+    return 0
+  if op is 19
+    poke_i64(code,clen,1073595586888)
+    clen: clen+5
+    return 0
+  if op is 21
+    poke_i32(code,clen,15258440)
+    clen: clen+3
+    return 0
+  # 20: remainder
+  poke_i64(code,clen,15026621870131157320)
+  clen: clen+8
+  return 0
+boolize:
+  test_rax()
+  poke_i64(code,clen,211888180860175)
+  clen: clen+6
+  return 0
+# and/or sides both evaluated, then booleanised (oracle match).
+apply_op op lvl:
+  if op is 1
+    boolize()
+    poke_i32(code,clen,80)
+    clen: clen+1
+    edepth: edepth + 1
+    expr_lvl(lvl + 1)
+    boolize()
+    rhs_rcx()
+    return bin_op(11)
+  if op is 2
+    boolize()
+    poke_i32(code,clen,80)
+    clen: clen+1
+    edepth: edepth + 1
+    expr_lvl(lvl + 1)
+    boolize()
+    rhs_rcx()
+    return bin_op(13)
+  if fold_imm(op, lvl) is 1 
+       return 0
+  if fold_mem(op, lvl) is 1 
+       return 0
+  poke_i32(code,clen,80)
+  clen: clen+1
+  edepth: edepth + 1
+  expr_lvl(lvl + 1)
+  rhs_rcx()
+  return bin_op(op)
+rhs_rcx:
+  poke_i32(code,clen,1489078600)
+  clen: clen+4
+  edepth: edepth - 1
+  return 0
+expr_lvl lvl:
+  if lvl > 7 
+       return unary_expr()
+  unary_expr()
+  as long as 1 = 1
+    eskip()
+    if ep >= eend 
+         return 0
+    v: peek_op()
+    if v is 0 
+         return 0
+    if band(bshr(v,5),7) < lvl 
+         return 0
+    ep: ep + band(bshr(v,8),7)
+    apply_op(band(v,31), band(bshr(v,5),7))
+  return 0
+test_rax:
+  poke_i32(code,clen,12617032)
+  clen: clen+3
+  return 0
+unary_expr:
+  eskip()
+  if peek_byte(src,ep) is 45
+    if peek_byte(src,ep + 1) != 62
+      ep: ep + 1
+      unary_expr()
+      poke_i32(code,clen,14219080)
+      clen: clen+3
+      return 0
+  return primary()
+primary:
+  eskip()
+  as long as kw_is(ep, "as", 2) is 1
+    ep: ep + 2
+    eskip()
+    if kw_is(ep, "text", 4) is 1 
+         ep: ep + 4
+    if kw_is(ep, "ptr", 3) is 1 
+         ep: ep + 3
+    eskip()
+  c: peek_byte(src,ep)
+  if c is 40
+    ep: ep + 1
+    expr_lvl(1)
+    eskip()
+    if peek_byte(src,ep) is 41 
+         ep: ep + 1
+    return 0
+  if c is 39
+    e: ep + 1
+    as long as e < eend
+      if peek_byte(src,e) is 39 
+           leave
+      e: e + 1
+    off: dstrz(ep + 1, e - ep - 1)
+    ep: e + 1
+    mov_imm(data_addr(off))
+    return 0
+  if c is 34
+    e2: ep + 1
+    as long as e2 < eend
+      if peek_byte(src,e2) is 34 
+           leave
+      e2: e2 + 1
+    off2: dstrz(ep + 1, e2 - ep - 1)
+    ep: e2 + 1
+    mov_imm(data_addr(off2))
+    return 0
+  if c > 47
+    if c < 58
+      v: num_at(ep, eend)
+      nl3: num_len(ep, eend)
+      if peek_byte(src,ep + nl3) is 46 
+           bad: 36
+      ep: ep + nl3
+      mov_imm(v)
+      return 0
+  if is_wordc(c) is 0
+    bad: 1
+    mov_imm(0)
+    return 0
+  wp: ep
+  wl: word_len(ep, eend)
+  ep: ep + wl
+  if kw_is(wp, "addr_of", 7) is 1
+    eskip()
+    w2: word_len(ep, eend)
+    addr_name(ep, w2)
+    ep: ep + w2
+    return 0
+  if kw_is(wp, "blank", 5) is 1
+    mov_imm(data_addr(dstrz(ep, 0)))
+    return 0
+  eskip()
+  if peek_byte(src,ep) is 40 
+       return do_call(wp,wl)
+  return load_name(wp, wl)
+# pinned slot address: spill back to its frame slot.
+spill s:
+  if s is 0
+    poke_i64(code,clen,72057593914034504)
+    clen: clen+7
+    dm0: 1
+    return 0
+  if s is 1
+    poke_i64(code,clen,72057593780341068)
+    clen: clen+7
+    dm1: 1
+    return 0
+  if s is 2
+    poke_i64(code,clen,72057593646647628)
+    clen: clen+7
+    dm2: 1
+    return 0
+  poke_i64(code,clen,72057593512954188)
+  clen: clen+7
+  dm3: 1
+  return 0
+addr_name wp wl:
+  s: loc_find(src + wp, wl)
+  if s >= 0
+    if s is 0
+      if dm0 is 0 
+           spill(0)
+    if s is 1
+      if dm1 is 0 
+           spill(1)
+    if s is 2
+      if dm2 is 0 
+           spill(2)
+    if s is 3
+      if dm3 is 0 
+           spill(3)
+    poke_i64(code,clen,bor(8752456,bshl(0-(s+1)*8,24)))
+    clen: clen+7
+    return 0
+  id: sym_find(src + wp, wl)
+  if id > 0
+    if kind_of(id) is 3
+      mov_imm(data_addr(val_of(id)))
+      return 0
+  if task_id > 0
+    if psn_n < 255
+      poke_i64(psn,psn_n * 8,task_id)
+      psn_n: psn_n + 1
+  if task_id is 0 
+       bad: 1
+  mov_imm(0)
+  return 0
+load_name wp wl:
+  s: loc_find(src + wp, wl)
+  if s >= 0
+    ld_lod(s)
+    return 0
+  id: sym_find(src + wp, wl)
+  if id > 0
+    if kind_of(id) is 3
+      ld_abs(val_of(id))
+      return 0
+  if task_id > 0
+    if psn_n < 255
+      poke_i64(psn,psn_n * 8,task_id)
+      psn_n: psn_n + 1
+  if task_id is 0 
+       bad: 1
+  mov_imm(0)
+  return 0
+# arg list through ')'
+arg_list:
+  # returns the number of arguments pushed
+  n: 0
+  eskip()
+  if peek_byte(src,ep) is 41
+    ep: ep + 1
+    return 0
+  as long as 1 = 1
+    expr_lvl(1)
+    poke_i32(code,clen,80)
+    clen: clen+1
+    edepth: edepth + 1
+    n: n + 1
+    eskip()
+    c: peek_byte(src,ep)
+    if c is 44 
+         ep: ep + 1
+    if not
+      if c is 41
+        ep: ep + 1
+        return n
+      return n
+pop_reg i:
+  if i is 0
+    poke_i32(code,clen,95)
+    clen: clen+1
+    return 0
+  if i is 1
+    poke_i32(code,clen,94)
+    clen: clen+1
+    return 0
+  if i is 2
+    poke_i32(code,clen,90)
+    clen: clen+1
+    return 0
+  if i is 3
+    poke_i32(code,clen,89)
+    clen: clen+1
+    return 0
+  if i is 4
+    poke_i32(code,clen,22593)
+    clen: clen+2
+    return 0
+  poke_i32(code,clen,22849)
+  clen: clen+2
+  return 0
+# NUL-terminated copy into literal pool
+dstrz q n:
+  o: dlen
+  i: 0
+  as long as i < n
+    poke_byte(dbuf,dlen,peek_byte(src,q + i))
+    dlen: dlen + 1
+    i: i + 1
+  poke_byte(dbuf,dlen,0)
+  dlen: dlen + 1
+  return o
+#-- memory intrinsics: ptr rax, idx rcx --
+mem_byte:
+  poke_i32(code,clen,134526479)
+  clen: clen+4
+  return 0
+mem_u32:
+  poke_i32(code,clen,525451)
+  clen: clen+3
+  return 0
+mem_i64:
+  poke_i32(code,clen,134515528)
+  clen: clen+4
+  return 0
+mem_ptr:
+  poke_i32(code,clen,3355741000)
+  clen: clen+4
+  return 0
+# value in rax, index in rcx, base in rdx
+st_byte:
+  poke_i32(code,clen,656520)
+  clen: clen+3
+  return 0
+st_u32:
+  poke_i32(code,clen,656521)
+  clen: clen+3
+  return 0
+st_i64:
+  poke_i32(code,clen,168069448)
+  clen: clen+4
+  return 0
+# two args inside a call: ptr in rax, index in rcx
+two_args:
+  expr_lvl(1)
+  poke_i32(code,clen,80)
+  clen: clen+1
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  rhs_rcx()
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+# parse three arguments: value in rax, index in rcx, base in rdx
+three_args:
+  expr_lvl(1)
+  poke_i32(code,clen,80)
+  clen: clen+1
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  poke_i32(code,clen,80)
+  clen: clen+1
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)                  # value stays in rax
+  poke_i32(code,clen,23129)
+  clen: clen+2
+  edepth: edepth - 2
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+pop_sys i:
+  if i is 0
+    poke_i32(code,clen,88)
+    clen: clen+1
+    return 0
+  if i is 1
+    poke_i32(code,clen,95)
+    clen: clen+1
+    return 0
+  if i is 2
+    poke_i32(code,clen,94)
+    clen: clen+1
+    return 0
+  if i is 3
+    poke_i32(code,clen,90)
+    clen: clen+1
+    return 0
+  if i is 4
+    poke_i32(code,clen,23105)
+    clen: clen+2
+    return 0
+  if i is 5
+    poke_i32(code,clen,22593)
+    clen: clen+2
+    return 0
+  poke_i32(code,clen,22849)
+  clen: clen+2
+  return 0
+# syscall(num, a1..a6): pushed, popped in order
+intr_syscall:
+  ep: ep + 1
+  n: 0
+  eskip()
+  if peek_byte(src,ep) is 41
+    ep: ep + 1
+    poke_i32(code,clen,1295)
+    clen: clen+2
+    return 0
+  as long as 1 = 1
+    expr_lvl(1)
+    poke_i32(code,clen,80)
+    clen: clen+1
+    edepth: edepth + 1
+    n: n + 1
+    eskip()
+    c: peek_byte(src,ep)
+    if c is 44 
+         ep: ep + 1
+    if not
+      if c is 41 
+           ep: ep + 1
+      i: n - 1
+      as long as i >= 0
+        pop_sys(i)
+        edepth: edepth - 1
+        i: i - 1
+      poke_i32(code,clen,1295)
+      clen: clen+2
+      return 0
+do_call wp wl:
+  # first-byte gate skips intrinsic probes for user names
+  c0: peek_byte(src,wp)
+  if c0 is 112
+    if kw_is(wp, "peek_byte", 9) is 1
+      two_args()
+      return mem_byte()
+    if kw_is(wp, "poke_i64", 8) is 1
+      three_args()
+      return st_i64()
+    if kw_is(wp, "poke_i32", 8) is 1
+      three_args()
+      return st_u32()
+    if kw_is(wp, "poke_byte", 9) is 1
+      three_args()
+      return st_byte()
+    if kw_is(wp, "peek_i64", 8) is 1
+      two_args()
+      return mem_i64()
+    if kw_is(wp, "peek_i32", 8) is 1
+      two_args()
+      return mem_u32()
+    if kw_is(wp, "peek_ptr", 8) is 1
+      two_args()
+      return mem_ptr()
+  if c0 is 98
+    if kw_is(wp, "bor", 3) is 1 
+         return bin_call(11)
+    if kw_is(wp, "bshl", 4) is 1 
+         return bin_call(14)
+    if kw_is(wp, "band", 4) is 1 
+         return bin_call(13)
+    if kw_is(wp, "bxor", 4) is 1 
+         return bin_call(12)
+    if kw_is(wp, "bshr", 4) is 1 
+         return bin_call(21)
+    if kw_is(wp, "bsar", 4) is 1 
+         return bin_call(15)
+    if kw_is(wp, "bnot", 4) is 1
+      ep: ep + 1
+      expr_lvl(1)
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      poke_i32(code,clen,13694792)
+      clen: clen+3
+      return 0
+  if c0 is 115
+    if kw_is(wp, "syscall", 7) is 1 
+         return intr_syscall()
+  ep: ep + 1                    # step over '(' for a user call
+  id: sym_intern(src + wp, wl)
+  n: arg_list()
+  # pop the arguments into the ABI registers, last first; past the
+  # sixth they go on the stack, where SysV expects them
+  i: n - 1
+  if n > 6
+    poke_i32(code,clen,23361)
+    clen: clen+2
+    i: 5
+  as long as i >= 0
+    pop_reg(i)
+    edepth: edepth - 1
+    i: i - 1
+  # rsp stays 16-byte aligned; padding sits *below* any
+  # stack arg, or the callee reads padding as its argument
+  pad: 0
+  if band(edepth, 1) is 1
+    pad: 1
+    poke_i32(code,clen,149717832)
+    clen: clen+4
+  if n > 6
+    poke_i32(code,clen,21313)
+    clen: clen+2
+  call_task(id, n)
+  if n > 6
+    poke_i32(code,clen,147096392)
+    clen: clen+4
+  if pad is 1
+    poke_i32(code,clen,147096392)
+    clen: clen+4
+  return 0
+# two-argument intrinsic: left, right, then the raw op
+bin_call op:
+  ep: ep + 1
+  expr_lvl(1)
+  poke_i32(code,clen,80)
+  clen: clen+1
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  poke_i32(code,clen,1489078600)
+  clen: clen+4
+  edepth: edepth - 1
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return bin_op(op)
+evaluate q lim:
+  ep: q
+  eend: lim
+  edepth: 0
+  expr_lvl(1)
+  return 0
+#-- statements --
+lit_off q lim:
+  a: skip_space(q, lim)
+  c: peek_byte(src,a)
+  e: a + 1
+  as long as e < lim
+    if peek_byte(src,e) is c 
+         leave
+    e: e + 1
+  return dstrz(a + 1, e - a - 1)
+# text only when the expression is a literal, name,
+# call or blank; anything compound is integer territory.
+skip_parens q lim:
+  i: q
+  d: 0
+  as long as i < lim
+    c: peek_byte(src,i)
+    if c is 40 
+         d: d + 1
+    if c is 41
+      d: d - 1
+      if d is 0 
+           return i + 1
+    i: i + 1
+  return i
+text_tail q lim:
+  a: skip_space(q, lim)
+  if a >= lim 
+       return 1
+  c: peek_byte(src,a)
+  if c is 35 
+       return 1
+  if c is 59 
+       return 1
+  return 0
+is_text q lim:
+  a: skip_space(q, lim)
+  c: peek_byte(src,a)
+  if c is 39 
+       return 1
+  if c is 34 
+       return 1
+  if kw_is(a, "blank", 5) is 1 
+       return text_tail(a + 5, lim)
+  wl: word_len(a, lim)
+  if wl is 0 
+       return 0
+  r: skip_space(a + wl, lim)
+  if r < lim
+    if peek_byte(src,r) is 40
+      if text_tail(skip_parens(r, lim), lim) is 0 
+           return 0
+      id: sym_find(src + a, wl)
+      if id > 0 
+           return peek_byte(id_t,id)
+      return 0
+  if text_tail(r, lim) is 0 
+       return 0
+  slot: loc_find(src + a, wl)
+  if slot >= 0 
+       return peek_byte(loc_t,slot)
+  id2: sym_find(src + a, wl)
+  if id2 > 0
+    if kind_of(id2) is 3 
+         return peek_byte(id_t,id2)
+  return 0
+emit_print_int:
+  call_at(pi_addr)
+  return 0
+emit_print_text a lim:
+  q: a + 1
+  e: q
+  as long as e < lim
+    if peek_byte(src,e) is 39 
+         leave
+    if peek_byte(src,e) is 34 
+         leave
+    e: e + 1
+  ln: e - q
+  if ln < 0 
+       ln: 0
+  off: dbytes(q, ln)
+  poke_byte(dbuf,dlen,10)
+  dlen: dlen + 1
+  poke_i64(code,clen,447)
+  clen: clen+5
+  poke_i64(code,clen,bor(190,bshl(data_addr(off),8)))
+  clen: clen+5
+  poke_i64(code,clen,bor(186,bshl(ln+1,8)))
+  clen: clen+5
+  poke_i64(code,clen,1208)
+  clen: clen+5
+  poke_i32(code,clen,1295)
+  clen: clen+2
+  if e < lim 
+       return e + 1
+  return e
+rep_count a lim:
+  rep_lim: lim
+  e: lim
+  as long as e > a
+    if is_sp(peek_byte(src,e - 1)) is 1 
+         e: e - 1
+    if not 
+         leave
+  if e - a < 7 
+       return 1
+  if kw_is(e - 5, "times", 5) is 0 
+       return 1
+  d: e - 5
+  as long as d > a
+    if is_sp(peek_byte(src,d - 1)) is 1 
+         d: d - 1
+    if not 
+         leave
+  if d <= a 
+       return 1
+  if peek_byte(src,d - 1) < 48 
+       return 1
+  if peek_byte(src,d - 1) > 57 
+       return 1
+  s2: d
+  k: 0
+  as long as k is 0
+    if s2 > a
+      if peek_byte(src,s2 - 1) > 47
+        if peek_byte(src,s2 - 1) < 58 
+             s2: s2 - 1
+        if not 
+             k: 1
+      if not 
+           k: 1
+    if not 
+         k: 1
+  rep_lim: s2
+  rep_n: num_at(s2, d)
+  if rep_n > 4096 
+       bad: 47
+  return rep_n
+st_print q lim:
+  a: skip_space(q + 5, lim)
+  if a >= lim 
+       return lim
+  cnt: rep_count(a, lim)
+  vl: rep_lim
+  if cnt > 1
+    if is_text(a, vl) is 0 
+         bad: 47
+  if cnt > 0 
+       print_one(a, vl)
+  k: 1
+  as long as k < cnt
+    print_one(a, vl)
+    k: k + 1
+  return lim
+print_one a lim:
+  if peek_byte(src,a) is 40
+    a2: skip_space(a + 1, lim)
+    if peek_byte(src,a2) is 34 
+         return emit_print_text(a2,lim)
+    if peek_byte(src,a2) is 39 
+         return emit_print_text(a2,lim)
+  c: peek_byte(src,a)
+  if c is 39 
+       return emit_print_text(a, lim)
+  if c is 34 
+       return emit_print_text(a, lim)
+  if is_text(a, lim) is 1
+    evaluate(a, lim)
+    ep: skip_space(ep, lim)
+    cnt: 1
+    vlim: ep
+    if ep < lim
+      if peek_byte(src,ep) > 47
+        if peek_byte(src,ep) < 58
+          cnt: num_at(ep, lim)
+          tl: skip_space(ep + num_len(ep, lim), lim)
+          if kw_is(tl, "times", 5) is 1
+            ep: skip_space(tl + 5, lim)
+            if cnt < 1 
+                 cnt: 1
+            if cnt > 4096 
+                 bad: 47
+          if not 
+               cnt: 1
+        if not 
+             cnt: 1
+    call_at(ps_addr)
+    k: 1
+    as long as k < cnt
+      evaluate(a, vlim)
+      call_at(ps_addr)
+      k: k + 1
+    return ep
+  evaluate(a, lim)
+  ep: skip_space(ep, lim)
+  if ep < lim
+    if peek_byte(src,ep) is not 35 
+         bad: 47
+  emit_print_int()
+  return ep
+st_return q lim:
+  a: skip_space(q + 6, lim)
+  if a < lim
+    if is_text(a,lim) is 1 
+         poke_byte(id_t,task_id,1)
+    evaluate(a, lim)
+  pos: clen + 1
+  poke_i64(code,clen,233)
+  clen: clen+5
+  if rt_n < 4000
+    poke_i64(rt_list,rt_n * 8,pos)
+    rt_n: rt_n + 1
+  if not 
+       bad: 32
+  return lim
+st_stop q lim:
+  poke_i64(code,clen,491481697616312)
+  clen: clen+8
+  poke_i32(code,clen,84869120)
+  clen: clen+4
+  return lim
+st_leave q lim:
+  li: cur_loop()
+  if li < 0
+    bad: 1
+    return lim
+  pos: clen + 1
+  poke_i64(code,clen,233)
+  clen: clen+5
+  if lv_n < 4000
+    poke_i64(lv_list,lv_n * 8,pos)
+    lv_n: lv_n + 1
+  if not 
+       bad: 33
+  return lim
+st_decl q lim wl:
+  r: skip_space(q + wl, lim)
+  v: skip_space(r + 1, lim)
+  tf: is_text(v, lim)
+  s: loc_find(src + q, wl)
+  if s >= 0
+    evaluate(v, lim)
+    poke_byte(loc_t,s,tf)
+    st_lod(s)
+    return ep
+  id: sym_find(src + q, wl)
+  if id > 0
+    if kind_of(id) is 3
+      evaluate(v, lim)
+      st_abs(val_of(id))
+      return ep
+  evaluate(v, lim)
+  s2: loc_new(src + q, wl)
+  poke_byte(loc_t,s2,tf)
+  st_lod(s2)
+  return ep
+st_if q lim:
+  a: skip_space(q + 2, lim)
+  evaluate(a, lim)
+  ep: skip_space(ep, lim)
+  test_rax()
+  jz: jz_f()
+  push_block(1, ind, 0)
+  poke_i64(b_jz,(b_top - 1) * 8,jz)
+  return lim
+st_loop q lim:
+  a: skip_space(q + 10, lim)
+  start: clen
+  evaluate(a, lim)
+  ep: skip_space(ep, lim)
+  test_rax()
+  jz: jz_f()
+  push_block(2, ind, start)
+  poke_i64(b_jz,(b_top - 1) * 8,jz)
+  return lim
+st_forever q lim:
+  start: clen
+  push_block(3, ind, start)
+  return lim
+# name: <expr> in a task: declare or assign
+# `wipe x` zeroes the string the expression points at (byte loop).
+st_wipe q lim:
+  a: skip_space(q + 4, lim)
+  evaluate(a, lim)
+  poke_i32(code,clen,51505)
+  clen: clen+2
+  top: clen
+  poke_i64(code,clen,145199959915648)
+  clen: clen+6
+  je_h: hole()                 # je done
+  poke_i64(code,clen,16844024766045619398)
+  clen: clen+8
+  jmp_h: hole()                # jmp top
+  poke_i32(code,jmp_h,top - jmp_h - 4)
+  patch_at(je_h)
+  return ep
+stmt_at q lim:
+  q: skip_space(q, lim)
+  if q >= lim 
+       return lim
+  c: peek_byte(src,q)
+  if c is 35 
+       return lim
+  wl: word_len(q, lim)
+  if wl is 0 
+       return q + 1
+  # first-byte dispatch: most statements are assignments,
+  # skipping six keyword probes per statement.
+  if c is 105
+    if kw_is(q, "if", 2) is 1 
+         return st_if(q, lim)
+  if c is 97
+    r: skip_space(q + 2, lim)
+    if kw_is(r, "long", 4) is 1 
+         return st_loop(q, lim)
+  if c is 100
+    if kw_is(q, "do", 2) is 1 
+         return st_forever(q, lim)
+  if c is 108
+    if kw_is(q, "leave", 5) is 1 
+         return st_leave(q, lim)
+  if c is 114
+    if kw_is(q, "return", 6) is 1 
+         return st_return(q, lim)
+  if c is 115
+    if kw_is(q, "stop", 4) is 1 
+         return st_stop(q, lim)
+  if c is 112
+    if kw_is(q, "print", 5) is 1 
+         return st_print(q, lim)
+  if c is 119
+    if kw_is(q, "wipe", 4) is 1 
+         return st_wipe(q, lim)
+  r2: skip_space(q + wl, lim)
+  if r2 < lim
+    if peek_byte(src,r2) is 58 
+         return st_decl(q,lim,wl)
+  # bare expression statement: evaluate and drop
+  evaluate(q, lim)
+  return ep
+#-- tasks --
+nops off n:
+  k: 0
+  as long as k < n
+    poke_byte(code,off + k,144)
+    k: k + 1
+  return 0
+append_rt p n:
+  if has_sov(p, n) is 0 
+       return n
+  m: load_into(rtpath, fbuf_tab, 65536)
+  if m <= 0 
+       return n
+  i: 0
+  as long as i + 8 <= m
+    dummy: poke_i64(p,n,peek_i64(fbuf_tab,i))
+    n: n + 8
+    i: i + 8
+  as long as i < m
+    poke_byte(p,n,peek_byte(fbuf_tab,i))
+    n: n + 1
+    i: i + 1
+  poke_byte(p,n,10)
+  n: n + 1
+  return n
+has_dirs p n:
+  i: 0
+  as long as i < n
+    q: i
+    as long as q < n
+      if peek_byte(p,q) is 32 
+           q: q + 1
+      if not 
+           leave
+    if q < n
+      c0: peek_byte(p,q)
+      if c0 is 105
+        if kw_at(p, q, "include", 7) is 1 
+             return 1
+      if c0 is 117
+        if kw_at(p, q, "use", 3) is 1 
+             return 1
+    le: i
+    as long as le + 8 <= n
+      w: bxor(peek_i64(p,le),723401728380766730)
+      if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0 
+           leave
+      le: le + 8
+    as long as le < n
+      if peek_byte(p,le) is 10 
+           leave
+      le: le + 1
+    i: le + 1
+  return 0
+open_task q wl np_pos colon:
+  id: sym_intern(src + q, wl)
+  set_kind(id, 1)
+  set_val(id, clen)
+  if first_task is 0 
+       first_task: clen
+  if entry_next is 1
+    root_entry: clen
+    entry_next: 0
+  if kw_is(q, "main", 4) is 1 
+       main_addr: clen
+  poke_byte(params,id,0)
+  task_id: id
+  poke_byte(id_t,id,0)
+  loc_n: 0
+  loc_gen: loc_gen + 1
+  dm0: 0
+  dm1: 0
+  dm2: 0
+  dm3: 0
+  hc: 0
+  loc_hi: 0
+  frame_n: 0
+  rt_start: rt_n
+  poke_i32(code,clen,3850979413)
+  clen: clen+4
+  fr_sub: clen                 # offset of the frame-allocation instruction
+  poke_i32(code,clen,15499592)
+  clen: clen+3
+  fpos: hole()
+  frame_patch: fpos
+  pp_bx: clen                  # callee-saved saves (patched in close_task)
+  poke_i32(code,clen,83)
+  clen: clen+1
+  pp_12: clen
+  poke_i32(code,clen,21569)
+  clen: clen+2
+  pp_13: clen
+  poke_i32(code,clen,21825)
+  clen: clen+2
+  pp_14: clen
+  poke_i32(code,clen,22081)
+  clen: clen+2
+  # parameters become the first slots
+  i: 0
+  a: skip_space(np_pos, colon)
+  as long as a < colon
+    pw: word_len(a, colon)
+    if pw > 0
+      if i >= 7 
+           bad: 37
+      s: loc_new(src + a, pw)
+      st_slot(i, s)
+      i: i + 1
+      a: skip_space(a + pw, colon)
+    if not
+      a: a + 1
+    if a < colon
+      if peek_byte(src,a) is 44 
+           a: skip_space(a + 1,colon)
+  poke_byte(params,id,i)
+  return 0
+# every parameter lands in its slot here.
+st_slot i s:
+  off: 0 - (s + 1) * 8
+  pv: 0
+  if s is 0
+    if dm0 is 0 
+         pv: 1
+  if s is 1
+    if dm1 is 0 
+         pv: 1
+  if s is 2
+    if dm2 is 0 
+         pv: 1
+  if s is 3
+    if dm3 is 0 
+         pv: 1
+  if pv is 1
+    if i is 0 
+         w3(72, 137, 248)
+    if i is 1 
+         w3(72, 137, 240)
+    if i is 2 
+         w3(72, 137, 208)
+    if i is 3 
+         w3(72, 137, 200)
+    if i is 4 
+         w3(76, 137, 192)
+    if i >= 5
+      if i is 6
+        poke_i32(code,clen,272993096)
+        clen: clen+4
+      if not
+        poke_i32(code,clen,13142348)
+        clen: clen+3
+    st_lod(s)
+    return 0
+  if i is 0
+    poke_i64(code,clen,bor(12421448,bshl(off,24)))
+    clen: clen+7
+    return 0
+  if i is 1
+    poke_i64(code,clen,bor(11897160,bshl(off,24)))
+    clen: clen+7
+    return 0
+  if i is 2
+    poke_i64(code,clen,bor(9800008,bshl(off,24)))
+    clen: clen+7
+    return 0
+  if i is 3
+    poke_i64(code,clen,bor(9275720,bshl(off,24)))
+    clen: clen+7
+    return 0
+  if i is 6
+    poke_i32(code,clen,272993096)
+    clen: clen+4
+    st_lod(s)
+    return 0
+  if i is 4
+    poke_i64(code,clen,bor(8751436,bshl(off,24)))
+    clen: clen+7
+    return 0
+  poke_i64(code,clen,bor(9275724,bshl(off,24)))
+  clen: clen+7
+  return 0
+close_task:
+  if task_id is 0 
+       return 0
+  close_all()
+  poke_i32(code,clen,49201)
+  clen: clen+2
+  as long as rt_n > rt_start
+    rt_n: rt_n - 1
+    patch_at(peek_i64(rt_list,rt_n * 8))
+  po_14: clen
+  poke_i32(code,clen,24129)
+  clen: clen+2
+  po_13: clen
+  poke_i32(code,clen,23873)
+  clen: clen+2
+  po_12: clen
+  poke_i32(code,clen,23617)
+  clen: clen+2
+  po_bx: clen
+  poke_i32(code,clen,12831067)
+  clen: clen+3
+  f: (frame_n * 8 + 15) / 16 * 16
+  poke_i32(code,frame_patch,f)
+  # J2: a task with no call needs no frame or callee-saved saves: its
+  # slots live in the leaf red zone at [rbp-d], so nop the
+  # frame allocation and save/restore pairs.
+  fr: 0
+  if hc is 0
+    if frame_n is 0 - 1 
+         fr: 1
+  if fr is 1
+    nops(fr_sub, 7)
+    nops(pp_bx, 1)
+    nops(pp_12, 2)
+    nops(pp_13, 2)
+    nops(pp_14, 2)
+    nops(po_14, 2)
+    nops(po_13, 2)
+    nops(po_12, 2)
+    nops(po_bx, 1)
+  if fr is 0
+    # J1: only pins allocated
+    if loc_hi < 4
+      nops(pp_14, 2)
+      nops(po_14, 2)
+    if loc_hi < 3
+      nops(pp_13, 2)
+      nops(po_13, 2)
+    if loc_hi < 2
+      nops(pp_12, 2)
+      nops(po_12, 2)
+    if loc_hi < 1
+      nops(pp_bx, 1)
+      nops(po_bx, 1)
+  task_id: 0
+  return 0
+#-- compile-time constants --
+cs:
+  cep: skip_space(cep, cend)
+  return 0
+cmat lvl:
+  c: peek_byte(src,cep)
+  if lvl is 2
+    if c is 42
+      cep: cep + 1
+      return 1
+    if c is 47
+      cep: cep + 1
+      return 2
+    if c is 37
+      cep: cep + 1
+      return 3
+    return 0
+  if c is 43
+    cep: cep + 1
+    return 4
+  if c is 45
+    cep: cep + 1
+    return 5
+  if c is 124
+    cep: cep + 1
+    return 6
+  if c is 38
+    cep: cep + 1
+    return 7
+  if c is 94
+    cep: cep + 1
+    return 8
+  return 0
+cexpr lvl:
+  if lvl is 3 
+       return cunary()
+  a: cexpr(lvl + 1)
+  as long as 1 = 1
+    cs()
+    if cep >= cend 
+         return a
+    op: cmat(lvl)
+    if op is 0 
+         return a
+    b: cexpr(lvl + 1)
+    if op is 1 
+         a: a * b
+    if op is 2 
+         a: a / b
+    if op is 3 
+         a: a - (a / b) * b
+    if op is 4 
+         a: a + b
+    if op is 5 
+         a: a - b
+    if op is 6 
+         a: bor(a, b)
+    if op is 7 
+         a: band(a, b)
+    if op is 8 
+         a: bxor(a, b)
+  return a
+cunary:
+  cs()
+  if peek_byte(src,cep) is 45
+    cep: cep + 1
+    return 0 - cunary()
+  return cprimary()
+cprimary:
+  cs()
+  c: peek_byte(src,cep)
+  if c is 40
+    cep: cep + 1
+    v: cexpr(1)
+    cs()
+    if peek_byte(src,cep) is 41 
+         cep: cep + 1
+    return v
+  if c > 47
+    if c < 58
+      v2: num_at(cep, cend)
+      cep: cep + num_len(cep, cend)
+      return v2
+  if is_wordc(c) is 1
+    wp: cep
+    wl: word_len(cep, cend)
+    cep: cep + wl
+    id: sym_find(src + wp, wl)
+    if id > 0
+      if kind_of(id) is 3 
+           return peek_i64(dbuf,val_of(id))
+  bad: 1
+  return 0
+ceval q lim:
+  cep: q
+  cend: lim
+  return cexpr(1)
+#-- top level --
+top_line q lim:
+  q: skip_space(q, lim)
+  if q >= lim 
+       return 0
+  if peek_byte(src,q) is 35
+    if peek_byte(src,q + 1) is 126 
+         entry_next: 1
+    return 0
+  wl: word_len(q, lim)
+  if wl is 0 
+       return 0
+  r: q + wl
+  # find the ':' that closes a header
+  colon: 0 - 1
+  i: r
+  as long as i < lim
+    if peek_byte(src,i) is 58 
+         colon: i
+    if peek_byte(src,i) is 35 
+         i: lim
+    i: i + 1
+  if colon < 0
+    close_task()
+    stmt_at(q, lim)
+    return 0
+  after: skip_space(colon + 1, lim)
+  if after >= lim
+    close_task()
+    open_task(q, wl, r, colon)
+    return 0
+  if peek_byte(src,after) is 35
+    close_task()
+    open_task(q, wl, r, colon)
+    return 0
+  # global constant cell
+  close_task()
+  id: sym_intern(src + q, wl)
+  set_kind(id, 3)
+  off: dcell()
+  set_val(id, off)
+  if is_text(after, lim) is 1
+    poke_byte(id_t,id,1)
+    poke_i64(dbuf,off,data_addr(lit_off(after,lim)))
+  if not 
+       poke_i64(dbuf,off,ceval(after,lim))
+  return 0
+# only reachable tasks compile; unknown
+# names tolerated in dead tasks; mark_reach floods calls.
+mark_reach:
+  i: 0
+  as long as i <= nsym
+    if i < 8192 
+         poke_byte(reach,i,0)
+    i: i + 1
+  e: 0
+  i: 1
+  as long as i <= nsym
+    if kind_of(i) is 1
+      if val_of(i) is main_addr 
+           e: i
+    i: i + 1
+  if e is 0 
+       return 0
+  poke_byte(reach,e,1)
+  changed: 1
+  guard: 0
+  as long as changed is 1
+    changed: 0
+    guard: guard + 1
+    if guard > 64 
+         return 0
+    # backward: call sites are appended in source order, so the entry
+    # task's fixups sit at the end and reachability floods in one pass
+    j: cf_n - 1
+    as long as j >= 0
+      f: peek_i64(cf_from,j * 8)
+      if f > 0
+        if peek_byte(reach,f) is 1
+          t: peek_i64(cf_id,j * 8)
+          if t > 0
+            if peek_byte(reach,t) is 0
+              poke_byte(reach,t,1)
+              changed: 1
+      j: j - 1
+  return 0
+compile_src n:
+  p: 0
+  as long as p < n
+    ind: indent_of(p)
+    le: line_end(p, n)
+    if ind is 0 
+         top_line(p, le)
+    if not
+      body_line(p, le)
+    p: le + 1
+  close_task()
+  close_all()
+  resolve_calls()
+  return 0
+body_line q lim:
+  q: skip_space(q, lim)
+  if q >= lim 
+       return close_to(ind)
+  if peek_byte(src,q) is 35 
+       return close_to(ind)
+  close_deeper(ind)
+  if else_head(q, lim) is 1 
+       return 0
+  close_to(ind)
+  if else_head(q, lim) is 1 
+       return 0
+  stmts_run(q, lim)
+  return 0
+# `if not` continuing the block above: this is the else branch
+else_head q lim:
+  if b_top <= 0 
+       return 0
+  if peek_i64(b_kind,(b_top - 1) * 8) != 1 
+       return 0
+  if peek_i64(b_ind,(b_top - 1) * 8) != ind 
+       return 0
+  if peek_i64(b_pend,(b_top - 1) * 8) >= 0 
+       return 0
+  if kw_is(q, "if", 2) is 0 
+       return 0
+  r: skip_space(q + 2, lim)
+  if kw_is(r, "not", 3) is 0 
+       return 0
+  pnd: jmp_f()
+  poke_i64(b_pend,(b_top - 1) * 8,pnd)
+  j: peek_i64(b_jz,(b_top - 1) * 8)
+  if j >= 0
+    patch_at(j)
+    poke_i64(b_jz,(b_top - 1) * 8,0 - 1)
+  a: skip_space(r + 3, lim)
+  if a < lim
+    if peek_byte(src,a) is 45
+      if peek_byte(src,a + 1) is 62 
+           stmt_at(skip_space(a + 2,lim),lim)
+  return 1
+stmts_run q lim:
+  as long as q < lim
+    if peek_byte(src,q) is 35 
+         leave
+    nq: stmt_at(q, lim)
+    if nq > q 
+         q: nq
+    if not 
+         q: q + 1
+    q: skip_space(q, lim)
+    as long as q < lim
+      if peek_byte(src,q) is 59 
+           q: skip_space(q + 1,lim)
+      if not 
+           leave
+  return 0
+resolve_calls:
+  i: 0
+  as long as i < cf_n
+    id: peek_i64(cf_id,i * 8)
+    pos: peek_i64(cf_pos,i * 8)
+    t: val_of(id)
+    if kind_of(id) is 1
+      # oracle refuses wrong argument counts
+      if peek_i64(cf_argc,i * 8) != peek_byte(params,id) 
+           bad: 38
+      poke_i32(code,pos,t - pos - 4)
+    if not
+      if peek_byte(id_sov,id) is 1
+        if stub_at is 0
+          stub_at: clen
+          poke_i32(code,clen,12828721)
+          clen: clen+3
+        poke_i32(code,pos,stub_at - pos - 4)
+      if not
+        cf: peek_i64(cf_from,i * 8)
+        if cf > 0
+          if psn_n < 255
+            poke_i64(psn,psn_n * 8,cf)
+            psn_n: psn_n + 1
+        if cf is 0 
+             bad: 31
+    i: i + 1
+  return 0
+#-- runtime --
+# print_str: rax = NUL-terminated text, writes +newline
+emit_print_str:
+  ps_addr: clen
+  poke_i64(code,clen,3586705099428808789)
+  clen: clen+8
+  poke_i32(code,clen,210)
+  clen: clen+1
+  sl: clen
+  poke_i32(code,clen,1457280)
+  clen: clen+4
+  poke_i32(code,clen,33807)
+  clen: clen+2
+  sdh: hole()                  # je done
+  poke_i32(code,clen,12779336)
+  clen: clen+3
+  jmp_b(sl)                    # jmp scan
+  patch_at(sdh)
+  poke_i64(code,clen,1328210046353855)
+  clen: clen+8
+  poke_i64(code,clen,1919935250432)
+  clen: clen+8
+  poke_i32(code,clen,48640)
+  clen: clen+2
+  poke_i32(code,clen,data_addr(nl_off))
+  clen: clen+4
+  poke_i64(code,clen,1328210046353850)
+  clen: clen+8
+  poke_i64(code,clen,215268140711936)
+  clen: clen+6
+  return 0
+# print_int: rax = value, prints decimal+NL
+emit_prelude:
+  pi_addr: clen
+  poke_i64(code,clen,3525336957436119125)
+  clen: clen+8
+  poke_i64(code,clen,61697196605410636)
+  clen: clen+7
+  test_rax()
+  poke_i32(code,clen,35087)
+  clen: clen+2
+  hp1: hole()
+  poke_i64(code,clen,1903775250248)
+  clen: clen+8
+  poke_i32(code,clen,0)
+  clen: clen+1
+  patch_at(hp1)
+  poke_i64(code,clen,702792)
+  clen: clen+8
+  poke_i32(code,clen,0)
+  clen: clen+2
+  dl: clen
+  poke_i64(code,clen,3513512436026626609)
+  clen: clen+8
+  poke_i64(code,clen,19276916981577)
+  clen: clen+6
+  test_rax()
+  jcc_b(133, dl)               # jnz digits
+  poke_i32(code,clen,14386501)
+  clen: clen+3
+  poke_i32(code,clen,33807)
+  clen: clen+2
+  hs: hole()
+  poke_i64(code,clen,12668324970889033)
+  clen: clen+7
+  patch_at(hs)
+  poke_i64(code,clen,5542393233947968966)
+  clen: clen+8
+  poke_i64(code,clen,492368764389929)
+  clen: clen+8
+  poke_i64(code,clen,1080863910648086528)
+  clen: clen+8
+  poke_i32(code,clen,12830981)
+  clen: clen+3
+  nl_off: dlen
+  poke_byte(dbuf,dlen,10)
+  dlen: dlen + 1
+  emit_print_str()
+  return 0
+# --- ELF64 ---
+elf_header img csz dsz:
+  poke_byte(img,0,127)
+  poke_byte(img,1,69)
+  poke_byte(img,2,76)
+  poke_byte(img,3,70)
+  poke_byte(img,4,2)
+  poke_byte(img,5,1)
+  poke_byte(img,6,1)
+  poke_byte(img,16,2)
+  poke_byte(img,18,62)
+  poke_byte(img,20,1)
+  i: 0
+  as long as i < 4
+    poke_byte(img,24 + i,band(bshr(BASE + HDR_LEN + dsz,i * 8),255))
+    poke_byte(img,32 + i,band(bshr(64,i * 8),255))
+    i: i + 1
+  poke_i64(img,40,0)
+  poke_byte(img,52,64)
+  poke_byte(img,54,56)
+  poke_byte(img,56,1)
+  poke_byte(img,58,64)
+  poke_byte(img,60,0)
+  poke_byte(img,62,0)
+  poke_byte(img,64,1)
+  poke_byte(img,68,7)                        # PF_R | PF_W | PF_X
+  poke_i64(img,72,0)
+  poke_i64(img,80,BASE)
+  poke_i64(img,88,BASE)
+  poke_i64(img,96,HDR_LEN + csz + dsz)
+  poke_i64(img,104,HDR_LEN + csz + dsz)
+  poke_i64(img,112,4096)
+  return 0
+flush_image out csz dsz:
+  fd: syscall(2, out, 577, 493, 0, 0, 0)
+  if fd < 0 
+       return 1
+  hdr: arena + 12582912
+  elf_header(hdr, csz, dsz)
+  iov: arena + SCRATCH_AT + 2048
+  poke_i64(iov,0,hdr)
+  poke_i64(iov,8,HDR_LEN)
+  poke_i64(iov,16,dbuf)
+  poke_i64(iov,24,dsz)
+  poke_i64(iov,32,code)
+  poke_i64(iov,40,csz)
+  w: syscall(20, fd, iov, 3, 0, 0, 0)
+  syscall(3, fd, 0, 0, 0, 0, 0)
+  if w < 0 
+       return 1
+  return 0
+load_file path:
+  fd: syscall(2, path, 0, 0, 0, 0, 0)
+  if fd < 0 
+       return 0 - 1
+  n: 0
+  got: 1
+  as long as got > 0
+    got: syscall(0, fd, src + n, 8388608 - n, 0, 0, 0)
+    if got > 0 
+         n: n + got
+  syscall(3, fd, 0, 0, 0, 0, 0)
+  poke_byte(src,n,0)
+  return n
+#-- main --
+main argc argv:
+  if argc < 4
+    print "usage: nc file.sov -o out"
+    return 2
+  if core_init() != 0
+    print "arena failed"
+    return 1
+  build_classes()
+  in_path: peek_ptr(argv,1)
+  out_path: peek_ptr(argv,3)
+  slen: load_file(in_path)
+  lb: 4096
+  as long as lb < 262144
+    if lb * 6 >= slen 
+         leave
+    lb: lb * 2
+  lmsk: lb - 1
+  if slen > 0
+    # J3: no use/include in root -> output is input
+    # followed by the rt prelude.  Append rt in place - INPUT_AT
+    # headroom - never copying source through EXP_AT.
+    if has_dirs(arena + INPUT_AT, slen) is 0
+      src: arena + INPUT_AT
+      slen: append_rt(arena + INPUT_AT, slen)
+    if not
+      expand(arena + INPUT_AT, slen)
+      src: arena + OUT_AT
+      slen: exp_out
+  if slen < 0
+    print "cannot read input"
+    return 1
+  # _start: argv on the initial stack
+  poke_i64(code,clen,2626879823648951112)
+  clen: clen+8
+  poke_i32(code,clen,59400)
+  clen: clen+2
+  main_fix: hole()
+  entry_fix: main_fix
+  poke_i64(code,clen,1080863910597805961)
+  clen: clen+8
+  poke_i32(code,clen,5)
+  clen: clen+1
+  nlen: normalise(src, slen)
+  src: arena + NORM_AT
+  slen: nlen
+  lint(src, slen)
+  if bad != 0 
+       return 2
+  emit_prelude()
+  compile_src(slen)
+  # resolve the entry point now tasks are known
+  if main_addr is 0
+    if root_entry is not 0 
+         main_addr: root_entry
+  if main_addr is 0 
+       main_addr: first_task
+  if main_addr > 0 
+       poke_i32(code,entry_fix,main_addr - entry_fix - 4)
+  if not 
+       bad: 1
+  if psn_n > 0
+    mark_reach()
+    pk: 0
+    as long as pk < psn_n
+      if peek_byte(reach,peek_i64(psn,pk * 8)) is 1 
+           bad: 47
+      pk: pk + 1
+  if bad != 0 
+       return 2
+  as long as band(dlen, 7) != 0
+    poke_byte(dbuf,dlen,0)
+    dlen: dlen + 1
+  csz: clen
+  dsz: dlen
+  if flush_image(out_path, csz, dsz) != 0
+    print "cannot write output"
+    return 1
+  return 0

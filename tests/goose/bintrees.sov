@@ -1,0 +1,47 @@
+# Goose-16 workload: 20k discrete insertions into an index-linked BST
+# (iterative: at most 7 locals live across the descent, no recursion).
+main:
+    cap: 20000
+    left: _sov_alloc(cap * 8)
+    right: _sov_alloc(cap * 8)
+    key: _sov_alloc(cap * 8)
+    n: 0
+    seq: 7
+    i: 0
+    as long as i < cap
+        seq: (seq * 1103515245 + 12345) % 2147483648
+        v: seq % 100003
+        if n is 0
+            poke_i64(key, 0, v)
+            poke_i64(left, 0, 0 - 1)
+            poke_i64(right, 0, 0 - 1)
+            n: 1
+        if not
+            cur: 0
+            placed: 0
+            as long as placed is 0
+                k: peek_i64(key, cur * 8)
+                if v < k
+                    nx: peek_i64(left, cur * 8)
+                    if nx < 0
+                        poke_i64(key, n * 8, v)
+                        poke_i64(left, n * 8, 0 - 1)
+                        poke_i64(right, n * 8, 0 - 1)
+                        poke_i64(left, cur * 8, n)
+                        n: n + 1
+                        placed: 1
+                    if not
+                        cur: nx
+                if v >= k
+                    nx2: peek_i64(right, cur * 8)
+                    if nx2 < 0
+                        poke_i64(key, n * 8, v)
+                        poke_i64(left, n * 8, 0 - 1)
+                        poke_i64(right, n * 8, 0 - 1)
+                        poke_i64(right, cur * 8, n)
+                        n: n + 1
+                        placed: 1
+                    if not
+                        cur: nx2
+        i: i + 1
+    print n

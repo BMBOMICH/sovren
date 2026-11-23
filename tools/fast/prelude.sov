@@ -1,0 +1,286 @@
+# prelude.sov - the _sov_* runtime helpers, written in Sovren.
+# Appended after user code by fast_singlepass; unreferenced functions are
+# removed by reachability DCE, so only what a program uses is emitted.
+_sov_strlen s:
+    if s < 4096 
+         return 0
+    n: 0
+    as long as peek_byte(s, n) != 0
+        n: n + 1
+    return n
+
+_sov_mem_set p v n:
+    i: 0
+    as long as i < n
+        poke_byte(p, i, v)
+        i: i + 1
+    return p
+
+_sov_mem_copy d s n:
+    i: 0
+    as long as i < n
+        poke_byte(d, i, peek_byte(s, i))
+        i: i + 1
+    return d
+
+_sov_memcpy d s n:
+    return _sov_mem_copy(d, s, n)
+
+_sov_bzero p n:
+    return _sov_mem_set(p, 0, n)
+
+_sov_heap_alloc n:
+    return _sov_alloc(n)
+
+_sov_free p:
+    return 0
+
+_sov_str_eq a b:
+    if a is b 
+         return 1
+    if a is 0 
+         return 0
+    if b is 0 
+         return 0
+    n: 0
+    as long as 1 > 0
+        x: peek_byte(a, n)
+        y: peek_byte(b, n)
+        if x != y 
+             return 0
+        if x is 0 
+             return 1
+        n: n + 1
+    return 0
+
+_sov_strcat a b:
+    la: _sov_strlen(a)
+    lb: _sov_strlen(b)
+    p: _sov_alloc(la + lb + 1)
+    _sov_mem_copy(p, a, la)
+    _sov_mem_copy(p + la, b, lb)
+    poke_byte(p, la + lb, 0)
+    return p
+
+_sov_substring s a b:
+    if s < 4096 
+         return blank
+    nmax: _sov_strlen(s)
+    if a < 0 
+         a: 0
+    if b > nmax 
+         b: nmax
+    if b < a 
+         b: a
+    n: b - a
+    if n < 0 
+         n: 0
+    p: _sov_alloc(n + 1)
+    i: 0
+    as long as i < n
+        poke_byte(p, i, peek_byte(s, a + i))
+        i: i + 1
+    poke_byte(p, n, 0)
+    return p
+
+_sov_starts_at s n i:
+    if s is 0 
+         return 0
+    if n is 0 
+         return 1
+    j: 0
+    as long as peek_byte(n, j) != 0
+        if peek_byte(s, i + j) != peek_byte(n, j) 
+             return 0
+        j: j + 1
+    return 1
+
+_sov_starts_with s p:
+    return _sov_starts_at(s, p, 0)
+
+_sov_find_text s n:
+    if s is 0 
+         return 0 - 1
+    if n is 0 
+         return 0
+    ls: _sov_strlen(s)
+    ln: _sov_strlen(n)
+    if ln is 0 
+         return 0
+    i: 0
+    as long as i + ln <= ls
+        if _sov_starts_at(s, n, i) is 1 
+             return i
+        i: i + 1
+    return 0 - 1
+
+_sov_print s:
+    n: _sov_strlen(s)
+    if n > 0 
+         syscall(1, 1, s, n, 0, 0, 0)
+    syscall(1, 1, "\n", 1, 0, 0, 0)
+    return n
+
+_sov_print_int v:
+    print v
+    return 0
+
+_sov_byte_at p i:
+    return peek_byte(p, i)
+
+_sov_char_at p i:
+    return peek_byte(p, i)
+
+_sov_set_byte p i v:
+    poke_byte(p, i, v)
+    return v
+
+# lists use the runtime layout: [0]=cap, [8]=len, [16 + i*8]=item
+_sov_list_new:
+    h: _sov_heap_alloc(208)
+    poke_i64(h, 0, 24)
+    poke_i64(h, 8, 0)
+    return h
+
+_sov_list_len l:
+    if l is 0
+        return 0
+    return peek_i64(l, 8)
+
+_sov_list_get l i:
+    if l is 0
+        return 0
+    if i < 0
+        return 0
+    if i >= peek_i64(l, 8)
+        return 0
+    return peek_i64(l, 16 + i * 8)
+
+_sov_list_set l i v:
+    if l is 0
+        return l
+    if i < 0
+        return l
+    if i >= peek_i64(l, 8)
+        return l
+    poke_i64(l, 16 + i * 8, v)
+    return l
+
+_sov_list_add l v:
+    if l is 0
+        l: _sov_list_new()
+    n: peek_i64(l, 8)
+    cap: peek_i64(l, 0)
+    if n >= cap
+        nc: cap * 2
+        b: _sov_heap_alloc(16 + nc * 8)
+        poke_i64(b, 0, nc)
+        poke_i64(b, 8, n)
+        _sov_mem_copy(b + 16, l + 16, n * 8)
+        l: b
+    poke_i64(l, 16 + n * 8, v)
+    poke_i64(l, 8, n + 1)
+    return l
+
+_sov_is_space c:
+    if c > 32 
+         return 0
+    return 1
+
+_sov_trim s:
+    n: _sov_strlen(s)
+    a: 0
+    st1: 0
+    as long as st1 is 0
+        if a >= n 
+             st1: 1
+        if st1 is 0 
+            
+            if _sov_is_space(peek_byte(s, a)) is 1 
+                 a: a + 1
+            if _sov_is_space(peek_byte(s, a)) is 0 
+                 st1: 1
+    b: n
+    st2: 0
+    as long as st2 is 0
+        if b <= a 
+             st2: 1
+        if st2 is 0 
+            
+            if _sov_is_space(peek_byte(s, b - 1)) is 1 
+                 b: b - 1
+            if _sov_is_space(peek_byte(s, b - 1)) is 0 
+                 st2: 1
+    return _sov_substring(s, a, b)
+
+# ---- growable byte buffers -------------------------------------------------
+_sov_buf_new:
+    h: _sov_alloc(80)
+    poke_i64(h, 0, 64)
+    poke_i64(h, 8, 0)
+    return h
+
+_sov_buf_len b:
+    if b is 0 
+         return 0
+    return peek_i64(b, 8)
+
+_sov_buf_u8 b v:
+    if b is 0 
+         b: _sov_buf_new()
+    n: peek_i64(b, 8)
+    c: peek_i64(b, 0)
+    if n >= c
+        nd: _sov_alloc(16 + c * 2)
+        poke_i64(nd, 0, c * 2)
+        _sov_mem_copy(nd + 16, b + 16, n)
+        b: nd
+    poke_byte(b, 16 + n, v)
+    poke_i64(b, 8, n + 1)
+    return b
+
+_sov_buf_ptr b:
+    return b + 16
+
+_sov_buf_at b i:
+    if b is 0 
+         return 0
+    if i < 0 
+         return 0
+    if i >= peek_i64(b, 8) 
+         return 0
+    return peek_byte(b, 16 + i)
+
+# ---- thin syscall wrappers -------------------------------------------------
+_sov_open p f:
+    return syscall(2, p, f, 438, 0, 0, 0)
+
+_sov_read fd b n:
+    return syscall(0, fd, b, n, 0, 0, 0)
+
+_sov_close fd:
+    return syscall(3, fd, 0, 0, 0, 0, 0)
+
+_sov_lseek fd o w:
+    return syscall(8, fd, o, w, 0, 0, 0)
+
+_sov_chmod p m:
+    return syscall(90, p, m, 0, 0, 0, 0)
+
+_sov_write_n path b n:
+    fd: syscall(257, 0 - 100, path, 577, 420, 0, 0)
+    if fd < 0 
+         return 0
+    done: 0
+    as long as done < n
+        w: syscall(1, fd, b + done, n - done, 0, 0, 0)
+        if w <= 0
+            _sov_close(fd)
+            return 0
+        done: done + w
+    _sov_close(fd)
+    return 1
+
+_sov_oom:
+    syscall(60, 1, 0, 0, 0, 0, 0)
+    return 0

@@ -1,0 +1,33 @@
+use file
+use string
+use num
+use sys
+main:
+    # N24: the fixture is a private per-process temp file, not a fixed shared
+    # path, and it is removed before exit so a failed run leaves nothing behind.
+    p: str_cat('/tmp/sovren-io-', str_cat(num_text(sys_getpid()), '.txt'))
+    nl: str_chr(10)
+    line: ""
+    i: 0
+    as long as i < 16
+        line: str_cat(line, "0123456789abcdef0123456789abcde")
+        line: str_cat(line, nl)
+        i: i + 1
+    s: line
+    i: 0
+    as long as i < 15
+        s: str_cat(s, s)
+        i: i + 1
+    file_write_all(p, s)
+    s: file_read_all(p)
+    n: str_len(s)
+    c: 0
+    i: 0
+    as long as i < n
+        if peek_byte(s, i) is 10
+            c: c + 1
+        i: i + 1
+    print c
+    print n
+    file_delete(p)
+    return 0

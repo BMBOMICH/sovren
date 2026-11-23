@@ -1,0 +1,16 @@
+# Leaf runtime wrappers: importing core/base here creates
+# base -> string -> mem -> base.
+mem_new n:
+    return _sov_alloc(n)
+mem_zero p n:
+    dummy: _sov_mem_set(p, 0, n)
+    return p
+mem_copy dst src n:
+    return _sov_mem_copy(dst, src, n)
+# P0.2: the runtime's validated release had no entry point, so nothing outside
+# rt.sov could free a block at all.  mem_free is that entry point: it returns 0
+# for null, wipes and relinks a live block, and aborts with its own exit code
+# (71 misaligned, 72 not a live block, 73 double free, 74 corrupt header) rather
+# than writing through a bad pointer.
+mem_free p:
+    return _sov_free(p)

@@ -1,0 +1,156 @@
+{
+  "milestone": "Leap 1: AVX2 pc_find plus 64-bit SWAR identifier hash/compare",
+  "date": "2026-11-15",
+  "rules": {
+    "translation_result_caching": false,
+    "rep_string_instructions": false,
+    "pipeline": [
+      "clang -Xclang -ast-dump=json -fsyntax-only tools/fast_singlepass.c > /tmp/m7/port-ast.json",
+      "python3 tools/fast/port_source.py",
+      "python3 tools/fast/guard.py tools/fast/pure_engine.sov",
+      "python3 tools/fast/refuse.py tools/fast/pure_engine.sov"
+    ]
+  },
+  "hashes": {
+    "compiler": "53c33a227862955a035d4ca63ae6f635501a173aa30fea35ce58b5243ff1a278",
+    "fast_singlepass_c": "f5edeb2b582632d0357c82f337c5ea94dfaa8240d8feea8c459755433624312a",
+    "pure_engine_sov": "09774c7845c6bcd5534c4479710f1dc138e55b7aa17d6de7c734ce14e6e7dffe",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "gen1": "98cecdbd395845e5f797e4426f34e3b6250104e101db1f76e745a9b9bc4be300",
+    "gen2": "53c33a227862955a035d4ca63ae6f635501a173aa30fea35ce58b5243ff1a278",
+    "gen3": "53c33a227862955a035d4ca63ae6f635501a173aa30fea35ce58b5243ff1a278"
+  },
+  "binary_bytes": 359280,
+  "fixed_point": "gen2 == gen3 and installed compiler == gen3, byte-identical",
+  "gates": {
+    "workload51": {
+      "passed": 51,
+      "total": 51,
+      "fallbacks": 29
+    },
+    "semantics": {
+      "passed": 15,
+      "total": 15
+    },
+    "ingestion": {
+      "passed": 17,
+      "total": 17
+    },
+    "large_locals": [
+      4095,
+      4096,
+      131073
+    ],
+    "sweep": {
+      "match": 20,
+      "wrong": 2,
+      "fallback": 0,
+      "skip": 18
+    },
+    "address_verified": [
+      "abi_probe",
+      "termkit-demo"
+    ]
+  },
+  "paired_101": {
+    "baseline_sha256": "efe4833e5184aab1dd70de230eedcd65522abee8a7aae7b86f782ee471d3c7d1",
+    "candidate_sha256": "53c33a227862955a035d4ca63ae6f635501a173aa30fea35ce58b5243ff1a278",
+    "summary": {
+      "baseline": {
+        "min_ms": 37.7003,
+        "median_ms": 39.026501,
+        "mean_ms": 39.74236617821782,
+        "p25_ms": 38.468600499999994,
+        "p75_ms": 40.413951
+      },
+      "candidate": {
+        "min_ms": 34.718501,
+        "median_ms": 36.136301,
+        "mean_ms": 36.666779831683165,
+        "p25_ms": 35.6487005,
+        "p75_ms": 36.920550500000004
+      }
+    },
+    "median_change_percent": -7.405736937574803,
+    "fresh_processes": true,
+    "translation_cache": false
+  },
+  "warm_solo_101": {
+    "compiler": {
+      "runs": 101,
+      "min_ms": 35.120301,
+      "median_ms": 36.0827,
+      "mean_ms": 36.872505653465346
+    },
+    "sa": {
+      "runs": 101,
+      "min_ms": 2.9051,
+      "median_ms": 3.0459,
+      "mean_ms": 3.129287188118812
+    }
+  },
+  "perf_101": {
+    "cycles": 145802015,
+    "instructions": 380738094,
+    "ipc": 2.61,
+    "branches": 28541838,
+    "branch_misses": 311042,
+    "l1_icache_load_misses": 1683168,
+    "dtlb_load_misses": 10821,
+    "minor_faults": 674
+  },
+  "top_hotspots": [
+    {
+      "samples": 2922,
+      "percent": 20.51,
+      "function": "pf_lex_scan"
+    },
+    {
+      "samples": 1962,
+      "percent": 13.77,
+      "function": "pf_index_scan"
+    },
+    {
+      "samples": 997,
+      "percent": 7.0,
+      "function": "pf_primary"
+    },
+    {
+      "samples": 641,
+      "percent": 4.5,
+      "function": "pf_identifier_id"
+    },
+    {
+      "samples": 564,
+      "percent": 3.96,
+      "function": "pf_builtin_call"
+    },
+    {
+      "samples": 428,
+      "percent": 3.0,
+      "function": "pf_cmp_op"
+    },
+    {
+      "samples": 415,
+      "percent": 2.91,
+      "function": "pc_find"
+    },
+    {
+      "samples": 401,
+      "percent": 2.81,
+      "function": "pf_stmt"
+    },
+    {
+      "samples": 368,
+      "percent": 2.58,
+      "function": "pf_pin_select"
+    },
+    {
+      "samples": 368,
+      "percent": 2.58,
+      "function": "pf_expr"
+    }
+  ],
+  "note": "The compiler image emitted from the older benchmark snapshot changes because pc_find is deliberately replaced by a native AVX2 body; behavioral equivalence is established by the six gates."
+}

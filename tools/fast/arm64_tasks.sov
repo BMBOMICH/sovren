@@ -1,0 +1,1615 @@
+# ARM64 task bodies grafted onto the Part 1 native_core frontend.
+# Register model for emitted programs:
+#   x0 accumulator, x1 rhs, x2 third, x29 frame anchor,
+#   locals at [x29,-(slot+1)*8], args on the caller stack.
+# The compiler tasks that produce this code are themselves built by the
+# legacy ARM64 compiler, so they use that compiler's normal calling
+# convention; only the emitted program uses this stack-arg convention.
+
+emit4 v:
+  poke_byte(code,clen,band(v,255))
+  poke_byte(code,clen + 1,band(bshr(v,8),255))
+  poke_byte(code,clen + 2,band(bshr(v,16),255))
+  poke_byte(code,clen + 3,band(bshr(v,24),255))
+  clen: clen + 4
+  return 0
+
+a64_get32 at:
+  return peek_byte(code,at) + peek_byte(code,at + 1) * 256 + peek_byte(code,at + 2) * 65536 + peek_byte(code,at + 3) * 16777216
+
+a64_put32 at v:
+  poke_byte(code,at,band(v,255))
+  poke_byte(code,at + 1,band(bshr(v,8),255))
+  poke_byte(code,at + 2,band(bshr(v,16),255))
+  poke_byte(code,at + 3,band(bshr(v,24),255))
+  return 0
+
+a64_num_x rd n:
+  emit4(0xD2800000 + band(n,65535) * 32 + rd)
+  k: 1
+  as long as k < 4
+    part: band(bshr(n,k * 16),65535)
+    if part is not 0
+      emit4(0xF2A00000 + (k - 1) * 2097152 + part * 32 + rd)
+    k: k + 1
+  return 0
+
+a64_mov_reg rd rn:
+  emit4(0xAA0003E0 + rn * 65536 + rd)
+  return 0
+
+a64_add_imm rd rn imm:
+  emit4(0x91000000 + band(imm,4095) * 1024 + rn * 32 + rd)
+  return 0
+
+a64_sub_imm rd rn imm:
+  emit4(0xD1000000 + band(imm,4095) * 1024 + rn * 32 + rd)
+  return 0
+
+a64_add_reg rd rn rm:
+  emit4(0x8B000000 + rm * 65536 + rn * 32 + rd)
+  return 0
+
+a64_sub_reg rd rn rm:
+  emit4(0xCB000000 + rm * 65536 + rn * 32 + rd)
+  return 0
+
+a64_ldr_x rt rn off:
+  emit4(0xF9400000 + (off / 8) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_str_x rt rn off:
+  emit4(0xF9000000 + (off / 8) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_ldr_w rt rn off:
+  emit4(0xB9400000 + (off / 4) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_str_w rt rn off:
+  emit4(0xB9000000 + (off / 4) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_ldrb_w rt rn off:
+  emit4(0x39400000 + band(off,4095) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_strb_w rt rn off:
+  emit4(0x39000000 + band(off,4095) * 1024 + rn * 32 + rt)
+  return 0
+
+a64_cmp_reg rn rm:
+  emit4(0xEB00001F + rm * 65536 + rn * 32)
+  return 0
+
+a64_cmp_imm rn imm:
+  emit4(0xF100001F + band(imm,4095) * 1024 + rn * 32)
+  return 0
+
+a64_push r:
+  emit4(0xF81F0FE0 + r)
+  return 0
+
+a64_pop r:
+  emit4(0xF84107E0 + r)
+  return 0
+
+a64_bcond cond:
+  return 0x54000000 + band(cond,15)
+
+a64_ret_code:
+  return 0xD65F03C0
+
+a64_svc_code:
+  return 0xD4000001
+
+a64_cset rd cond:
+  emit4(0x9A9F07E0 + bxor(band(cond,15),1) * 4096 + rd)
+  return 0
+
+a64_reverse_args n:
+  i: 0
+  as long as i < n / 2
+    j: n - 1 - i
+    a64_ldr_x(9,31,i * 16)
+    a64_ldr_x(10,31,j * 16)
+    a64_str_x(10,31,i * 16)
+    a64_str_x(9,31,j * 16)
+    i: i + 1
+  return 0
+
+a64_patch26 pos target:
+  w: a64_get32(pos)
+  d: target - pos
+  a64_put32(pos,band(w,4278190080) + band(bshr(d,2),67108863))
+  return 0
+
+a64_patch19 pos target:
+  w: a64_get32(pos)
+  d: target - pos
+  a64_put32(pos,band(w,4278190111) + band(bshr(d,2),524287) * 32)
+  return 0
+
+a64_patch_cbz pos target:
+  w: a64_get32(pos)
+  d: target - pos
+  a64_put32(pos,band(w,4278190080) + band(bshr(d,2),524287) * 32 + band(w,31))
+  return 0
+
+a64_patch_movz pos v:
+  w: a64_get32(pos)
+  a64_put32(pos,band(w,4292870175) + band(v,65535) * 32)
+  return 0
+
+a64_patch_movk pos v:
+  w: a64_get32(pos)
+  a64_put32(pos,band(w,4292870175) + band(v,65535) * 32)
+  return 0
+
+a64_cond_x86 op:
+  if op is 148 
+       return 0
+  if op is 149 
+       return 1
+  if op is 158 
+       return 13
+  if op is 157 
+       return 10
+  if op is 156 
+       return 11
+  if op is 159 
+       return 12
+  if op is 133 
+       return 1
+  return 0
+
+a64_local_addr rd s:
+  off: (s + 1) * 8
+  if off < 4096
+    a64_sub_imm(rd,29,off)
+    return 0
+  a64_num_x(rd,off)
+  a64_sub_reg(rd,29,rd)
+  return 0
+
+a64_local_load rd s:
+  a64_local_addr(9,s)
+  a64_ldr_x(rd,9,0)
+  return 0
+
+a64_local_store rs s:
+  a64_local_addr(9,s)
+  a64_str_x(rs,9,0)
+  return 0
+
+a64_arg_load rd i:
+  off: 16 + i * 16
+  if off < 32760
+    a64_ldr_x(rd,29,off)
+    return 0
+  a64_num_x(9,off)
+  a64_add_reg(9,29,9)
+  a64_ldr_x(rd,9,0)
+  return 0
+
+#-- byte emitters / branches --
+w3 a b c:
+  return 0
+
+hole:
+  r: clen
+  emit4(0)
+  return r
+
+patch_at pos:
+  w: a64_get32(pos)
+  opc: band(bshr(w,26),63)
+  if opc is 5
+    a64_patch26(pos,clen)
+    return 0
+  if opc is 37
+    a64_patch26(pos,clen)
+    return 0
+  if band(w,4278190096) is 1409286144
+    a64_patch19(pos,clen)
+    return 0
+  return 0
+
+jmp_f:
+  r: clen
+  emit4(0x14000000)
+  return r
+
+jz_f:
+  r: clen
+  emit4(0x54000000)
+  return r
+
+jnz_f:
+  r: clen
+  emit4(0x54000001)
+  return r
+
+jmp_b t:
+  d: t - clen
+  emit4(0x14000000 + band(bshr(d,2),67108863))
+  return 0
+
+jcc_b op t:
+  d: t - clen
+  emit4(a64_bcond(a64_cond_x86(op)) + band(bshr(d,2),524287) * 32)
+  return 0
+
+#-- init --
+core_init:
+  arena: syscall(222, 0, ARENA_LEN, 3, 34, 0 - 1, 0)
+  if arena < 0 
+       return 1
+  syscall(233, arena, ARENA_LEN, 15, 0, 0, 0)
+  code: arena + CODE_AT
+  dbuf: arena + DATA_AT
+  scratch: arena + SCRATCH_AT
+  cls: arena + CLASS_AT
+  syms: arena + SYMS_AT
+  src: arena + INPUT_AT
+  b_ind: arena + B_IND
+  b_kind: arena + B_KIND
+  b_jz: arena + B_JZ
+  b_pend: arena + B_PEND
+  b_lv: arena + B_LV
+  b_start: arena + B_START
+  p_list: arena + PL
+  lv_list: arena + LV
+  rt_list: arena + RT
+  cf_pos: arena + CF_POS
+  cf_id: arena + CF_ID
+  loc_ptr: arena + LOC_PTR
+  loc_len: arena + LOC_LEN
+  lhash: arena + LHASH
+  lmsk: 262143
+  n_kinds: arena + KINDS
+  n_vals: arena + VALS
+  npaths: 0
+  src_out: arena + OUT_AT
+  nrm: arena + NORM_AT
+  fbuf_tab: arena + FBUF
+  fpath_tab: arena + FPATH
+  fptr_tab: arena + FPTR
+  flen_tab: arena + FLEN
+  stk_f: arena + STK_F
+  stk_p: arena + STK_P
+  stk_ub: arena + STK_UB
+  id_sov: arena + ID_SOV
+  stub_at: 0
+  id_t: arena + ID_T
+  loc_t: arena + LOC_T
+  params: arena + PARAMS
+  cf_argc: arena + CF_ARGC
+  cf_from: arena + CF_FROM
+  reach: arena + REACH
+  psn: arena + PSN
+  clen: 0
+  dlen: 0
+  nsym: 0
+  b_top: 0
+  pl_n: 0
+  lv_n: 0
+  rt_n: 0
+  cf_n: 0
+  psn_n: 0
+  loc_n: 0
+  bad: 0
+  return 0
+
+#-- code shapes --
+ld_lod slot:
+  a64_local_load(0,slot)
+  return 0
+
+st_lod slot:
+  a64_local_store(0,slot)
+  return 0
+
+# N02: ADRP+ADD relative data reference.  The page displacement vs. the code
+# page depends on co = align_up(DAT_AT + dsz), so both instruction fields are
+# left at 0 here and patched by flush_image once the data section is final.
+rf_emit rd off:
+  if rf_n < RF_MAX
+    poke_i64(arena + RF_POS,rf_n * 8,clen)
+    poke_i64(arena + RF_OFF,rf_n * 8,off)
+    rf_n: rf_n + 1
+  emit4(0x90000000 + rd)
+  emit4(0x91000000 + rd * 33)
+  return 0
+
+# x86 register roles: rax for lea_data, rsi for lea_data_si.
+rf_add off:
+  rf_emit(10,off)
+  return 0
+
+lea_data off:
+  rf_emit(0,off)
+  return 0
+
+lea_data_si off:
+  rf_emit(1,off)
+  return 0
+
+st_abs off:
+  if task_id > 0
+    if band(peek_byte(id_t,task_id),2) is 2
+      a64_push(0)
+      a64_push(1)
+      a64_push(2)
+      a64_mov_reg(0,2)
+      keep_if_heap_code()
+      a64_pop(2)
+      a64_pop(1)
+      a64_pop(0)
+  rf_emit(10,off)
+  a64_str_x(0,10,0)
+  return 0
+
+ld_abs off:
+  rf_emit(10,off)
+  a64_ldr_x(0,10,0)
+  return 0
+
+mov_imm v:
+  a64_num_x(0,v)
+  return 0
+
+call_at t:
+  d: t - clen
+  emit4(0x94000000 + band(bshr(d,2),67108863))
+  return 0
+
+call_task id argc:
+  hc: 1
+  pos: clen
+  emit4(0x94000000)
+  if cf_n < 8192
+    poke_i64(cf_pos,cf_n * 8,pos)
+    poke_i64(cf_id,cf_n * 8,id)
+    poke_i64(cf_argc,cf_n * 8,argc)
+    poke_i64(cf_from,cf_n * 8,task_id)
+    cf_n: cf_n + 1
+  if not 
+       bad: 31
+  return 0
+
+call_name p n argc:
+  hc: 1
+  pos: clen
+  emit4(0x94000000)
+  if cf_n < 8192
+    poke_i64(cf_pos,cf_n * 8,pos + argc * 4294967296)
+    poke_i64(cf_id,cf_n * 8,0 - p)
+    poke_i64(cf_argc,cf_n * 8,n)
+    poke_i64(cf_from,cf_n * 8,task_id)
+    cf_n: cf_n + 1
+  if not 
+       bad: 31
+  return 0
+
+#-- expressions --
+setcc op:
+  a64_cset(0,a64_cond_x86(op))
+  return 0
+
+cmp_ax:
+  a64_cmp_reg(0,1)
+  return 0
+
+fold_imm op lvl:
+  return 0
+
+fold_mem_emit op s:
+  return 0
+
+fold_mem op lvl:
+  return 0
+
+fold_emit op v:
+  return 0
+
+# N32: float arithmetic on IEEE bit patterns in x0/x1, scalar VFP only.
+flt_conv_l:
+  emit4(0x9E620000)            # scvtf d0,x0
+  emit4(0x9E660000)            # fmov x0,d0
+  return 0
+flt_conv_r:
+  emit4(0x9E620021)            # scvtf d1,x1
+  emit4(0x9E660021)            # fmov x1,d1
+  return 0
+flt_op op lf rf:
+  if lf is 0 
+       flt_conv_l()
+  if rf is 0 
+       flt_conv_r()
+  emit4(0x9E670000)            # fmov d0,x0
+  emit4(0x9E670021)            # fmov d1,x1
+  if op >= 3
+    if op <= 10
+      emit4(0x1E612000)        # fcmp d0,d1
+      if op is 4 
+           emit4(0x1A9F17E0)
+      if op is 6 
+           emit4(0x1A9F17E0)
+      if op is 3 
+           emit4(0x1A9F07E0)
+      if op is 5 
+           emit4(0x1A9F07E0)
+      if op is 7 
+           emit4(0x1A9FC7E0)
+      if op is 8 
+           emit4(0x1A9FB7E0)
+      if op is 9 
+           emit4(0x1A9FA7E0)
+      if op is 10 
+           emit4(0x1A9FD7E0)
+      ex_k: 0
+      return 0
+  if op is 16 
+       emit4(0x1E612800)   # fadd
+  if op is 17 
+       emit4(0x1E613800)   # fsub
+  if op is 18 
+       emit4(0x1E610800)   # fmul
+  if op is 19 
+       emit4(0x1E611800)   # fdiv
+  emit4(0x9E660000)                 # fmov x0,d0
+  ex_k: 1
+  return 0
+bin_op op:
+  ex_k: 0
+  if op >= 3
+    if op <= 10
+      cmp_ax()
+      return cmp_tail(op)
+  return bin_alu(op)
+
+# N10: fail closed on integer division/modulo by zero and on INT64_MIN / -1.
+div_guard:
+  if safe_checks() is 0 
+       return 0
+  emit4(3036676161)            # cbnz x1,+8
+  emit4(3558866944)            # brk #0
+  emit4(2969568319)            # cmn x1,#1
+  emit4(1409286305)            # b.ne +20
+  emit4(3538944002)            # movz x2,#32768,lsl 48
+  emit4(3942776863)            # cmp x0,x2
+  emit4(1409286209)            # b.ne +8
+  emit4(3558866944)            # brk #0
+  return 0
+bin_alu op:
+  if op is 19 
+       div_guard()
+  if op is 20 
+       div_guard()
+  if op is 11
+    emit4(2852192256)
+    return 0
+  if op is 12
+    emit4(3389063168)
+    return 0
+  if op is 13
+    emit4(2315321344)
+    return 0
+  if op is 14
+    emit4(2596347904)
+    return 0
+  if op is 15
+    emit4(2596349952)
+    return 0
+  if op is 16
+    if safe_checks() is 0
+      emit4(2332098560)        # add x0,x0,x1
+      return 0
+    emit4(2868969472)          # adds x0,x0,x1
+    overflow_guard()
+    return 0
+  if op is 17
+    if safe_checks() is 0
+      emit4(3405840384)        # sub x0,x0,x1
+      return 0
+    emit4(3942711296)          # subs x0,x0,x1
+    overflow_guard()
+    return 0
+  if op is 18
+    if safe_checks() is 0
+      emit4(2600565760)        # mul x0,x0,x1
+      return 0
+    emit4(2604760073)          # smulh x9,x0,x1
+    emit4(2600565760)          # mul x0,x0,x1
+    emit4(2474638346)          # asr x10,x0,#63
+    emit4(3943301439)          # cmp x9,x10
+    emit4(1409286208)          # b.eq +8
+    emit4(3558866944)          # brk #0
+    return 0
+  if op is 19
+    emit4(2596342784)
+    return 0
+  if op is 21
+    emit4(2596348928)
+    return 0
+  # Explicit wrapping arithmetic builtins use private op ids 22..24.  Safe
+  # source operators still take the overflow guards above.
+  if op is 22
+    emit4(2332098560)          # add x0,x0,x1
+    return 0
+  if op is 23
+    emit4(3405840384)          # sub x0,x0,x1
+    return 0
+  if op is 24
+    emit4(2600565760)          # mul x0,x0,x1
+    return 0
+  emit4(2596342793)
+  emit4(2600567072)
+  return 0
+boolize:
+  a64_cmp_imm(0,0)
+  a64_cset(0,1)
+  return 0
+
+test_rax:
+  a64_cmp_imm(0,0)
+  return 0
+
+apply_op op lvl:
+  lf: band(ex_k,1)
+  if op is 1
+    boolize()
+    test_rax()
+    skip: jnz_f()
+    expr_lvl(lvl + 1)
+    boolize()
+    a64_patch19(skip,clen)
+    ex_k: 0
+    return 0
+  if op is 2
+    boolize()
+    test_rax()
+    skip2: jz_f()
+    expr_lvl(lvl + 1)
+    boolize()
+    a64_patch19(skip2,clen)
+    ex_k: 0
+    return 0
+  a64_push(0)
+  edepth: edepth + 1
+  expr_lvl(lvl + 1)
+  rf: band(ex_k,1)
+  rhs_rcx()
+  if lf is 1 
+       return flt_op(op,1,rf)
+  if rf is 1 
+       return flt_op(op,0,1)
+  return bin_op(op)
+rhs_rcx:
+  a64_mov_reg(1,0)
+  a64_pop(0)
+  edepth: edepth - 1
+  return 0
+
+unary_expr:
+  eskip()
+  if peek_byte(src,ep) is 45
+    if peek_byte(src,ep + 1) != 62
+      ep: ep + 1
+      unary_expr()
+      if band(ex_k,1) is 1
+        emit4(0xD2F00009)      # movz x9,#0x8000,lsl 48
+        emit4(0xCA090000)      # eor x0,x0,x9
+        return 0
+      emit4(0xCB0003E0)
+      return 0
+  return primary()
+
+#-- locals --
+spill s:
+  a64_local_store(0,s)
+  if s is 0 
+       dm0: 1
+  if s is 1 
+       dm1: 1
+  if s is 2 
+       dm2: 1
+  if s is 3 
+       dm3: 1
+  return 0
+
+addr_name wp wl:
+  s: loc_find(src + wp, wl)
+  if s >= 0
+    a64_local_addr(0,s)
+    return 0
+  id: sym_find(src + wp, wl)
+  if id > 0
+    if kind_of(id) is 3
+      lea_data(val_of(id))
+      return 0
+  if task_id > 0
+    if psn_n < 255
+      poke_i64(psn,psn_n * 8,task_id)
+      psn_n: psn_n + 1
+  if task_id is 0 
+       bad: 1
+  mov_imm(0)
+  return 0
+
+load_name wp wl:
+  s: loc_find(src + wp, wl)
+  if s >= 0
+    ld_lod(s)
+    eb: peek_byte(loc_t,s)
+    ex_k: band(bshr(eb,1),1) + band(eb,240)
+    return 0
+  id: sym_find(src + wp, wl)
+  if id > 0
+    if kind_of(id) is 3
+      if peek_byte(id_t,id) is 1
+        lea_data(peek_i64(dbuf,val_of(id)))
+        ex_k: 0
+        return 0
+      ld_abs(val_of(id))
+      eb2: peek_byte(id_t,id)
+      ex_k: band(bshr(eb2,1),1) + band(eb2,240)
+      return 0
+  if task_id > 0
+    if psn_n < 255
+      poke_i64(psn,psn_n * 8,task_id)
+      psn_n: psn_n + 1
+  if task_id is 0 
+       bad: 1
+  mov_imm(0)
+  return 0
+# arg list through ')'
+arg_list:
+  n: 0
+  eskip()
+  if peek_byte(src,ep) is 41
+    ep: ep + 1
+    return 0
+  as long as 1 = 1
+    expr_lvl(1)
+    a64_push(0)
+    edepth: edepth + 1
+    n: n + 1
+    eskip()
+    c: peek_byte(src,ep)
+    if c is 44 
+         ep: ep + 1
+    if not
+      if c is 41
+        ep: ep + 1
+        return n
+      return n
+
+pop_reg i:
+  return 0
+
+#-- memory intrinsics: value/pointer in x0, index in x1, base in x2 --
+mem_byte:
+  a64_add_reg(9,0,1)
+  a64_ldrb_w(0,9,0)
+  return 0
+
+mem_u32:
+  a64_add_reg(9,0,1)
+  a64_ldr_w(0,9,0)
+  return 0
+
+mem_i64:
+  a64_add_reg(9,0,1)
+  a64_ldr_x(0,9,0)
+  return 0
+
+mem_ptr:
+  a64_add_reg(1,1,1)
+  a64_add_reg(1,1,1)
+  a64_add_reg(1,1,1)
+  a64_add_reg(9,0,1)
+  a64_ldr_x(0,9,0)
+  return 0
+
+st_byte:
+  a64_add_reg(9,0,1)
+  a64_strb_w(2,9,0)
+  return 0
+
+st_u32:
+  a64_add_reg(9,0,1)
+  a64_str_w(2,9,0)
+  return 0
+
+st_i64:
+  if task_id > 0
+    if band(peek_byte(id_t,task_id),2) is 2
+      a64_push(0)
+      a64_push(1)
+      a64_push(2)
+      a64_mov_reg(1,0)
+      keep_if_heap_code()
+      a64_pop(2)
+      a64_pop(1)
+      a64_pop(0)
+  a64_add_reg(9,0,1)
+  a64_str_x(2,9,0)
+  return 0
+
+two_args:
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  rhs_rcx()
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+
+three_args:
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  a64_mov_reg(2,0)
+  a64_pop(1)
+  a64_pop(0)
+  edepth: edepth - 2
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+# Four checked-memory arguments: base x0, index x1, length x2, value x3.
+pop_sys i:
+  return 0
+
+intr_syscall:
+  ep: ep + 1
+  n: 0
+  eskip()
+  if peek_byte(src,ep) is 41
+    ep: ep + 1
+    emit4(0xD2800008)
+    emit4(0xD4000001)
+    return 0
+  as long as 1 = 1
+    expr_lvl(1)
+    a64_push(0)
+    edepth: edepth + 1
+    n: n + 1
+    eskip()
+    c: peek_byte(src,ep)
+    if c is 44 
+         ep: ep + 1
+    if not
+      if c is 41 
+           ep: ep + 1
+      a64_ldr_x(8,31,(n - 1) * 16)
+      i: 1
+      as long as i < n
+        if i <= 6 
+             a64_ldr_x(i - 1,31,(n - 1 - i) * 16)
+        i: i + 1
+      emit4(0xD4000001)
+      a64_add_imm(31,31,n * 16)
+      edepth: edepth - n
+      return 0
+
+do_call wp wl:
+  c0: peek_byte(src,wp)
+  if c0 is 98
+    if kw_is(wp, "bounds_i64", 10) is 1 
+         return bounds_i64_intr()
+    if kw_is(wp, "bounds_byte", 11) is 1 
+         return bounds_byte_intr()
+    if kw_is(wp, "bounds_poke", 11) is 1 
+         return bounds_poke_intr()
+    if kw_is(wp, "bounds_poke_byte", 16) is 1 
+         return bounds_poke_byte_intr()
+  if c0 is 112
+    if kw_is(wp, "peek_byte", 9) is 1
+      two_args()
+      return mem_byte()
+    if kw_is(wp, "poke_i64", 8) is 1
+      three_args()
+      return st_i64()
+    if kw_is(wp, "poke_i32", 8) is 1
+      three_args()
+      return st_u32()
+    if kw_is(wp, "poke_byte", 9) is 1
+      three_args()
+      return st_byte()
+    if kw_is(wp, "peek_i64", 8) is 1
+      two_args()
+      return mem_i64()
+    if kw_is(wp, "peek_i32", 8) is 1
+      two_args()
+      return mem_u32()
+    if kw_is(wp, "peek_ptr", 8) is 1
+      two_args()
+      return mem_ptr()
+  if c0 is 98
+    if kw_is(wp, "bor", 3) is 1 
+         return bin_call(11)
+    if kw_is(wp, "bshl", 4) is 1 
+         return bin_call(14)
+    if kw_is(wp, "band", 4) is 1 
+         return bin_call(13)
+    if kw_is(wp, "bxor", 4) is 1 
+         return bin_call(12)
+    if kw_is(wp, "bshr", 4) is 1 
+         return bin_call(21)
+    if kw_is(wp, "bsar", 4) is 1 
+         return bin_call(15)
+    if kw_is(wp, "bnot", 4) is 1
+      ep: ep + 1
+      expr_lvl(1)
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      emit4(2854224864)
+      return 0
+  if c0 is 107
+    if kw_is(wp, "keep", 4) is 1
+      ep: ep + 1
+      expr_lvl(1)
+      a64_push(0)
+      call_name(arena + NAME_AT + 128, 9, 1)
+      a64_add_imm(31,31,16)
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      return 0
+  if c0 is 97
+    #-- hardware atomics: ARM64 LDARX/STLXR exclusive monitor --
+    if kw_is(wp, "atomic_add", 10) is 1
+      two_args()
+      lp: clen
+      emit4(3361733641)
+      emit4(2332098857)
+      emit4(3356163081)
+      cb: clen
+      emit4(889192448 + 10)
+      a64_patch_cbz(cb, lp)
+      emit4(3405840672)
+      return 0
+    if kw_is(wp, "atomic_load", 11) is 1
+      ep: ep + 1
+      expr_lvl(1)
+      emit4(3370122249)
+      a64_mov_reg(0,9)
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      return 0
+    if kw_is(wp, "atomic_store", 12) is 1
+      two_args()
+      emit4(3365927937)
+      a64_mov_reg(0,1)
+      return 0
+    if kw_is(wp, "atomic_swap", 11) is 1
+      two_args()
+      lp: clen
+      emit4(3361733641)
+      emit4(3356163073)
+      cb: clen
+      emit4(889192448 + 10)
+      a64_patch_cbz(cb, lp)
+      a64_mov_reg(0,9)
+      return 0
+    if kw_is(wp, "atomic_cas", 10) is 1
+      three_args()
+      lp: clen
+      emit4(3361733641)
+      emit4(3942711615)
+      bn: clen
+      emit4(1409286241)
+      emit4(3356163074)
+      cb: clen
+      emit4(889192448 + 10)
+      a64_patch_cbz(cb, lp)
+      a64_patch_cbz(bn, clen)
+      a64_mov_reg(0,9)
+      return 0
+    if kw_is(wp, "atomic_fence", 12) is 1
+      ep: ep + 1
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      emit4(3573758911)
+      return 0
+  if c0 is 116
+    if kw_is(wp, "trap", 4) is 1
+      ep: ep + 1
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      emit4(3558866944)
+      return 0
+  if c0 is 119
+    if kw_is(wp, "wrap_add", 8) is 1 
+         return bin_call(22)
+    if kw_is(wp, "wrap_sub", 8) is 1 
+         return bin_call(23)
+    if kw_is(wp, "wrap_mul", 8) is 1 
+         return bin_call(24)
+  if c0 is 97
+    if kw_is(wp, "arena_alloc", 11) is 1
+      ep: ep + 1
+      expr_lvl(1)
+      a64_push(0)
+      eskip()
+      if peek_byte(src,ep) is 41 
+           ep: ep + 1
+      call_name(arena + NAME_AT + 192, 16, 1)
+      a64_add_imm(31,31,16)
+      return 0
+  if c0 is 115
+    if kw_is(wp, "syscall", 7) is 1 
+         return intr_syscall()
+  ep: ep + 1
+  id: sym_find(src + wp, wl)
+  n: arg_list()
+  a64_reverse_args(n)
+  if id > 0
+    call_task(id, n)
+  if not
+    call_name(src + wp, wl, n)
+  if n > 0 
+       a64_add_imm(31,31,n * 16)
+  edepth: edepth - n
+  ex_k: 0
+  return 0
+# two-argument intrinsic: left, right, then the raw op
+bin_call op:
+  ep: ep + 1
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  rhs_rcx()
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return bin_op(op)
+
+#-- statements --
+st_return q lim:
+  a: skip_space(q + 6, lim)
+  if a < lim
+    if is_text(a,lim) is 1 
+         poke_byte(id_t,task_id,bor(peek_byte(id_t,task_id),1))
+    evaluate(a, lim)
+  if exp_seq > 0
+    a64_push(0)
+    defer_emit(0)
+    a64_pop(0)
+  pos: clen
+  emit4(0x14000000)
+  if rt_n < 4000
+    poke_i64(rt_list,rt_n * 8,pos)
+    rt_n: rt_n + 1
+  if not 
+       bad: 32
+  return lim
+
+st_stop q lim:
+  a64_num_x(0,0)
+  a64_num_x(8,93)
+  emit4(0xD4000001)
+  return lim
+
+st_wipe q lim:
+  a: skip_space(q + 4, lim)
+  evaluate(a, lim)
+  a64_mov_reg(9,0)
+  top: clen
+  a64_ldrb_w(10,9,0)
+  a64_cmp_imm(10,0)
+  j: jz_f()
+  a64_strb_w(31,9,0)
+  a64_add_imm(9,9,1)
+  jmp_b(top)
+  patch_at(j)
+  return ep
+
+#-- print helpers --
+emit_print_text a lim:
+  q: a + 1
+  e: quote_end(a,lim)
+  raw_n: e - q
+  if raw_n < 0 
+       raw_n: 0
+  off: dbytes(q, raw_n)
+  poke_byte(dbuf,dlen,0)
+  dlen: dlen + 1
+  lea_data(off)
+  call_at(ps_addr)
+  if e < lim 
+       return e + 1
+  return e
+emit_print_str:
+  return 0
+
+emit_print_int:
+  call_at(pi_addr)
+  return 0
+
+#-- task frames --
+st_slot i s:
+  a64_arg_load(0,i)
+  a64_local_store(0,s)
+  return 0
+
+open_task q wl np_pos colon:
+  id: sym_intern(src + q, wl)
+  set_kind(id, 1)
+  set_val(id, clen)
+  if first_task is 0 
+       first_task: clen
+  if entry_next is 1
+    root_entry: clen
+    entry_next: 0
+  if kw_is(q, "main", 4) is 1 
+       main_addr: clen
+  poke_byte(params,id,0)
+  task_id: id
+  poke_byte(id_t,id,0)
+  exp_seq: 0
+  exp_sp: 0
+  loc_n: 0
+  loc_gen: loc_gen + 1
+  dm0: 0
+  dm1: 0
+  dm2: 0
+  dm3: 0
+  hc: 0
+  loc_hi: 0
+  frame_n: 0
+  rt_start: rt_n
+  emit4(0xA9BF7BFD)
+  emit4(0x910003FD)
+  frame_patch: clen
+  emit4(0xD2800009)
+  emit4(0xF2A00009)
+  emit4(0xCB2963FF)
+  i: 0
+  a: skip_space(np_pos, colon)
+  as long as a < colon
+    pw: word_len(a, colon)
+    if pw > 0
+      if i >= 7 
+           bad: 37
+      s: loc_new(src + a, pw)
+      st_slot(i, s)
+      i: i + 1
+      a: skip_space(a + pw, colon)
+    if not
+      a: a + 1
+    if a < colon
+      if peek_byte(src,a) is 44 
+           a: skip_space(a + 1,colon)
+  poke_byte(params,id,i)
+  if band(saw_use,2) is 2
+    if is_sov(src + q, wl) is 0
+      poke_byte(id_t,id,2)
+      arena_begin_code()
+  return 0
+
+close_task:
+  if task_id is 0 
+       return 0
+  close_all()
+  if exp_seq > 0
+    defer_emit(0)
+    exp_seq: 0
+  emit4(0xD2800000)
+  as long as rt_n > rt_start
+    rt_n: rt_n - 1
+    patch_at(peek_i64(rt_list,rt_n * 8))
+  if band(peek_byte(id_t,task_id),2) is 2
+    arena_end_code()
+  f: (frame_n * 8 + 15) / 16 * 16
+  a64_patch_movz(frame_patch,f)
+  a64_patch_movk(frame_patch + 4,bshr(f,16))
+  emit4(0x910003BF)
+  emit4(0xA8C17BFD)
+  emit4(0xD65F03C0)
+  task_id: 0
+  return 0
+
+st_match q lim:
+  a: skip_space(q + 5, lim)
+  colon: 0 - 1
+  i: a
+  as long as i < lim
+    if peek_byte(src,i) is 58
+      colon: i
+      i: lim
+    if peek_byte(src,i) is 59 
+         i: lim
+    i: i + 1
+  if colon < 0
+    bad: 1
+    return lim
+  evaluate(a,colon)
+  me: band(bshr(ex_k,4),15)
+  s: loc_new(arena + NAME_AT + 224,6)
+  st_lod(s)
+  mend_n: 0
+  mcatch: 0
+  i: 0
+  as long as i < 64
+    poke_byte(arena + SEEN_AT,i,0)
+    i: i + 1
+  p: skip_space(colon + 1,lim)
+  as long as p < lim
+    if peek_byte(src,p) is 59 
+         p: skip_space(p + 1,lim)
+    if p < lim
+      wl: word_len(p,lim)
+      if wl is 0
+        bad: 1
+        p: lim
+      if not
+        ar: skip_space(p + wl,lim)
+        if peek_byte(src,ar) is 58
+            ar: skip_space(ar + 1,lim)
+            bend: ar
+            as long as bend < lim
+              if peek_byte(src,bend) is 59 
+                   leave
+              bend: bend + 1
+            if wl is 1
+              if peek_byte(src,p) is 95
+                mcatch: 1
+                stmt_at(ar,bend)
+                h: jmp_f()
+                if mend_n < 64
+                  poke_i64(arena + MEND_AT,mend_n * 8,h)
+                  mend_n: mend_n + 1
+                p: bend
+            if not
+                id: sym_find(src + p,wl)
+                if id <= 0
+                  bad: 1
+                if not
+                  ve: band(bshr(peek_byte(id_t,id),4),15)
+                  if me > 0
+                    if ve != me 
+                         bad: 1
+                  if bad is 0
+                    ld_lod(s)
+                    vv: peek_i64(dbuf,val_of(id))
+                    a64_cmp_imm(0,band(vv,4095))
+                    nh: jnz_f()
+                    stmt_at(ar,bend)
+                    h2: jmp_f()
+                    if mend_n < 64
+                      poke_i64(arena + MEND_AT,mend_n * 8,h2)
+                      mend_n: mend_n + 1
+                    a64_patch19(nh,clen)
+                    if ve > 0
+                      if band(vv,255) < 64
+                        poke_byte(arena + SEEN_AT,band(vv,255),1)
+                p: bend
+  if bad is 0
+    if mcatch is 0
+      if me is 0 
+           bad: 1
+      if me is not 0
+        e: me - 1
+        cnt: peek_i64(arena + ENUM_AT + e * 8,0)
+        k: 0
+        as long as k < cnt
+          if peek_byte(arena + SEEN_AT,k) is 0 
+               bad: 1
+          k: k + 1
+  i: 0
+  as long as i < mend_n
+    h3: peek_i64(arena + MEND_AT,i * 8)
+    a64_patch26(h3,clen)
+    i: i + 1
+  if bad != 0 
+       return lim
+  return lim
+init_names:
+  cpyn("@sov_arena_task_begin", arena + NAME_AT, 32)
+  poke_byte(arena + NAME_AT, 0, 95)
+  cpyn("@sov_arena_task_end", arena + NAME_AT + 32, 32)
+  poke_byte(arena + NAME_AT + 32, 0, 95)
+  cpyn("@sov_arena_save", arena + NAME_AT + 64, 32)
+  poke_byte(arena + NAME_AT + 64, 0, 95)
+  cpyn("@sov_arena_restore", arena + NAME_AT + 96, 32)
+  poke_byte(arena + NAME_AT + 96, 0, 95)
+  cpyn("@sov_keep", arena + NAME_AT + 128, 32)
+  poke_byte(arena + NAME_AT + 128, 0, 95)
+  cpyn("@sov_keep_if_heap", arena + NAME_AT + 160, 32)
+  poke_byte(arena + NAME_AT + 160, 0, 95)
+  cpyn("@sov_arena_alloc", arena + NAME_AT + 192, 32)
+  poke_byte(arena + NAME_AT + 192, 0, 95)
+  return 0
+
+#-- arena helper calls --
+arena_begin_code:
+  call_name(arena + NAME_AT, 21, 0)
+  return 0
+
+arena_end_code:
+  a64_push(0)
+  call_name(arena + NAME_AT + 32, 19, 1)
+  a64_add_imm(31,31,16)
+  return 0
+
+arena_end_keep_code:
+  a64_push(0)
+  call_name(arena + NAME_AT + 32, 19, 1)
+  a64_add_imm(31,31,16)
+  return 0
+
+arena_save_code:
+  call_name(arena + NAME_AT + 64, 15, 0)
+  exp_sp: exp_sp + 1
+  return 0
+
+arena_restore_code:
+  call_name(arena + NAME_AT + 96, 18, 0)
+  if exp_sp > 0 
+       exp_sp: exp_sp - 1
+  return 0
+
+keep_if_heap_code:
+  a64_push(0)
+  call_name(arena + NAME_AT + 160, 17, 1)
+  a64_add_imm(31,31,16)
+  return 0
+
+resolve_calls:
+  i: 0
+  as long as i < cf_n
+    raw: peek_i64(cf_id,i * 8)
+    rawpos: peek_i64(cf_pos,i * 8)
+    id: raw
+    pos: rawpos
+    argc: peek_i64(cf_argc,i * 8)
+    cf: peek_i64(cf_from,i * 8)
+    if raw < 0
+      id: sym_find(0 - raw, argc)
+      pos: band(rawpos,4294967295)
+      argc: bshr(rawpos,32)
+    t: val_of(id)
+    if id > 0
+      if kind_of(id) is 1
+        if argc != peek_byte(params,id) 
+             bad: 38
+        a64_patch26(pos,t)
+      if not
+        if peek_byte(id_sov,id) is 1
+          if stub_at is 0
+            stub_at: clen
+            emit4(0xD65F03C0)
+          a64_patch26(pos,stub_at)
+        if not
+          if cf > 0
+            if psn_n < 255
+              poke_i64(psn,psn_n * 8,cf)
+              psn_n: psn_n + 1
+          if cf is 0 
+               bad: 31
+    if id is 0
+      if stub_at is 0
+        stub_at: clen
+        emit4(0xD65F03C0)
+      a64_patch26(pos,stub_at)
+    i: i + 1
+  return 0
+
+#-- I/O --
+load_into path buf max:
+  fd: syscall(56, 0 - 100, path, 0, 0, 0, 0)
+  if fd < 0 
+       return 0 - 1
+  n: 0
+  got: 1
+  as long as got > 0
+    got: syscall(63, fd, buf + n, max - n, 0, 0, 0)
+    if got > 0 
+         n: n + got
+  poke_byte(buf,n,0)
+  return n
+
+load_file path:
+  fd: syscall(56, 0 - 100, path, 0, 0, 0, 0)
+  if fd < 0 
+       return 0 - 1
+  n: 0
+  got: 1
+  # 64 KiB chunks: this kernel faults in the whole requested range per read(),
+  # so one huge read made every compile cost INPUT_LEN of resident memory.
+  as long as got > 0
+    wr: INPUT_LEN - 1 - n
+    if wr > 65536 
+         wr: 65536
+    got: syscall(63, fd, src + n, wr, 0, 0, 0)
+    if got > 0 
+         n: n + got
+  syscall(57, fd, 0, 0, 0, 0, 0)
+  poke_byte(src,n,0)
+  return n
+
+#-- ELF64 AArch64 --
+# N02: same W^X layout as the x86-64 core - R header page, RW data page,
+# R+X code page (page aligned after the data), PT_GNU_STACK (RW, no X).
+# Data at a fixed page means every data address is a compile-time constant.
+elf_header img csz dsz:
+  co: band(DAT_AT + dsz + 4095,0 - 4096)
+  poke_byte(img,0,127)
+  poke_byte(img,1,69)
+  poke_byte(img,2,76)
+  poke_byte(img,3,70)
+  poke_byte(img,4,2)
+  poke_byte(img,5,1)
+  poke_byte(img,6,1)
+  # N02: static PIE (ET_DYN).  Every data reference is ADRP+ADD, calls and
+  # branches are PC-relative, and p_vaddr == p_offset, so the image runs at any
+  # load base with no relocations.  e_entry is the code's link-time VA.
+  poke_byte(img,16,3)
+  poke_byte(img,18,183)
+  poke_byte(img,19,0)
+  poke_byte(img,20,1)
+  i: 0
+  as long as i < 8
+    poke_byte(img,24 + i,band(bshr(co,i * 8),255))
+    poke_byte(img,32 + i,band(bshr(64,i * 8),255))
+    i: i + 1
+  poke_i64(img,40,0)
+  poke_byte(img,52,64)
+  poke_byte(img,54,56)
+  ph: 64
+  n: 3
+  if dsz > 0 
+       n: 4
+  poke_byte(img,56,n)
+  poke_byte(img,58,64)
+  poke_byte(img,60,0)
+  poke_byte(img,62,0)
+  phdr(img,ph,1,4,0,0,DAT_AT)
+  ph: ph + 56
+  if dsz > 0
+    phdr(img,ph,1,6,DAT_AT,DAT_AT,dsz)
+    ph: ph + 56
+  phdr(img,ph,1,5,co,co,csz)
+  ph: ph + 56
+  phdr(img,ph,1685382481,6,0,0,0)
+  return 0
+phdr img ph typ fl off va fsz:
+  poke_i32(img,ph,typ)
+  poke_i32(img,ph + 4,fl)
+  poke_i64(img,ph + 8,off)
+  poke_i64(img,ph + 16,va)
+  poke_i64(img,ph + 24,0)
+  poke_i64(img,ph + 32,fsz)
+  poke_i64(img,ph + 40,fsz)
+  al: 4096
+  if typ is 1685382481 
+       al: 16
+  poke_i64(img,ph + 48,al)
+  return 0
+flush_image out csz dsz:
+  # N27: fresh temp file, then renameat() into place.
+  tp: arena + TEMPBUF
+  ot: copy_str(out, path_len(out), tp)
+  dummy: cat_lit(".sovtmp", 7, tp, ot)
+  fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
+  if fd < 0 
+       return 1
+  hdr: arena + 12582912
+  elf_header(hdr, csz, dsz)
+  co: band(DAT_AT + dsz + 4095,0 - 4096)
+  # N02: patch each ADRP page delta and ADD #lo12 now that co is known.
+  k: 0
+  as long as k < rf_n
+    rpos: peek_i64(arena + RF_POS,k * 8)
+    roff: peek_i64(arena + RF_OFF,k * 8)
+    d: bshr(DAT_AT + roff,12) - bshr(co + rpos,12)
+    w: a64_get32(rpos)
+    a64_put32(rpos,bor(band(w,31),2415919104 + band(d,3) * 536870912 + band(bshr(d,2),524287) * 32))
+    w2: a64_get32(rpos + 4)
+    a64_put32(rpos + 4,band(w2,4290774015) + band(DAT_AT + roff,4095) * 1024)
+    k: k + 1
+  iov: arena + SCRATCH_AT + 2048
+  poke_i64(iov,0,hdr)
+  poke_i64(iov,8,DAT_AT)
+  poke_i64(iov,16,dbuf)
+  poke_i64(iov,24,dsz)
+  poke_i64(iov,32,arena + ZPAD_AT)
+  poke_i64(iov,40,co - DAT_AT - dsz)
+  poke_i64(iov,48,code)
+  poke_i64(iov,56,csz)
+  w: syscall(66, fd, iov, 4, 0, 0, 0)
+  syscall(52, fd, 493, 0, 0, 0, 0)
+  syscall(57, fd, 0, 0, 0, 0, 0)
+  if w < 0
+    syscall(35, 0 - 100, tp, 0, 0, 0, 0)
+    return 1
+  if w != co + csz
+    syscall(35, 0 - 100, tp, 0, 0, 0, 0)
+    return 1
+  if syscall(38, 0 - 100, tp, 0 - 100, out, 0, 0) < 0
+    syscall(35, 0 - 100, tp, 0, 0, 0, 0)
+    return 1
+  return 0
+
+#-- generated prelude blobs (port_arm64.py substitutes the word lists) --
+# AArch64 I/O seams used by the frontend diagnostics and : write() is 64
+# and execve() is 221, so the x86-64 numbers in the core would be wrong here.
+ewrite p n:
+  syscall(64, 2, p, n, 0, 0, 0)
+  return 0
+xexec path argp:
+  syscall(221, path, argp, 0, 0, 0, 0)
+  return 0
+
+resolve_paths:
+  # N26 for AArch64: rtpath/libprefix are numeric pointer cells (a text global
+  # would fold its literal address at compile time); seed the CWD-relative
+  # fallbacks, then adopt exe-relative paths via readlinkat(AT_FDCWD,
+  # "/proc/self/exe") so tools/fast/rt_arm64.sov and library/ resolve from the
+  # binary's own location instead of the caller's working directory.
+  rtpath: "tools/fast/rt_arm64.sov"
+  libprefix: "library/"
+  rp: arena + ROOT_AT
+  n: syscall(78, 0 - 100, lit_exe, rp, ROOT_STRIDE - 8, 0, 0)
+  if n < 0 
+       return 0
+  if n is 0 
+       return 0
+  if n >= ROOT_STRIDE - 8 
+       return 0
+  poke_byte(rp,n,0)
+  d: dir_of(rp, n, rp + ROOT_STRIDE)
+  e: cat_lit(lit_up2, 6, rp + ROOT_STRIDE, d)
+  b: copy_str(rp + ROOT_STRIDE, e, rp + 2 * ROOT_STRIDE)
+  # Keep this facade s own rtpath (rt_arm64.sov), just rooted at the exe.
+  dummy: cat_lit(rtpath, path_len(rtpath), rp + 2 * ROOT_STRIDE, b)
+  b2: copy_str(rp + ROOT_STRIDE, e, rp + 3 * ROOT_STRIDE)
+  dummy2: cat_lit("library/", 8, rp + 3 * ROOT_STRIDE, b2)
+  fd: syscall(56, 0 - 100, rp + 2 * ROOT_STRIDE, 0, 0, 0, 0)
+  if fd < 0 
+       return 0
+  syscall(57, fd, 0, 0, 0, 0, 0)
+  rtpath: rp + 2 * ROOT_STRIDE
+  libprefix: rp + 3 * ROOT_STRIDE
+  return 0
+
+emit_start:
+  #__START_WORDS__
+  return 0
+
+emit_prelude:
+  ps_addr: clen
+  #__PRELUDE_WORDS__
+  pi_addr: ps_addr + 80
+  return 0
+
+# The x86-64 frontend's comparison-branch peephole decodes fixed x86 opcodes;
+# AArch64 has no such sequence, so the statement layer must always fall back to
+# the explicit test-and-branch path.
+cmp_branch:
+  return 0 - 1
+append_rt p n:
+  if band(psc,2) is 0 
+       return n
+  m: load_into(rtpath, fbuf_tab, 65536)
+  if m <= 0 
+       return n
+  i: 0
+  as long as i < m
+    poke_byte(p,n,peek_byte(fbuf_tab,i))
+    n: n + 1
+    i: i + 1
+  poke_byte(p,n,10)
+  n: n + 1
+  return n
+
+bounds_byte_intr:
+  three_args()
+  bounds_guard()
+  return mem_byte()
+
+bounds_guard:
+  if safe_checks() is 0 
+       return 0
+  a64_cmp_imm(1,0)
+  neg: clen
+  emit4(a64_bcond(11))         # b.lt trap
+  a64_cmp_reg(1,2)
+  ok: clen
+  emit4(a64_bcond(11))         # b.lt ok
+  trap_at: clen
+  emit4(3558866944)            # brk #0
+  a64_patch19(neg,trap_at)
+  a64_patch19(ok,clen)
+  return 0
+
+bounds_i64_intr:
+  three_args()
+  bounds_guard()
+  bounds_scale_i64()
+  return mem_i64()
+
+bounds_poke_byte_intr:
+  four_args()
+  bounds_guard()
+  a64_mov_reg(2,3)
+  return st_byte()
+
+bounds_poke_intr:
+  four_args()
+  bounds_guard()
+  bounds_scale_i64()
+  a64_mov_reg(2,3)
+  return st_i64()
+
+bounds_scale_i64:
+  a64_add_reg(1,1,1)
+  a64_add_reg(1,1,1)
+  a64_add_reg(1,1,1)
+  return 0
+
+four_args:
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  a64_push(0)
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  expr_lvl(1)
+  a64_mov_reg(3,0)
+  a64_pop(2)
+  a64_pop(1)
+  a64_pop(0)
+  edepth: edepth - 3
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+# idx x1, len x2.  Both invalid branches converge on brk #0; the valid path
+# jumps over it.  Patching uses the same imm19 machinery as normal branches.
+
+overflow_guard:
+  if safe_checks() is 0 
+       return 0
+  emit4(1409286215)            # b.vc +8
+  emit4(3558866944)            # brk #0
+  return 0

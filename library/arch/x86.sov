@@ -1,0 +1,3065 @@
+# unsafe-module
+use file
+use num
+use string
+use lz2
+use x86os
+use f64
+
+X_MEM: 68719476736
+X_OUT: 1048576
+X_LINUX: 1
+X_MAC: 2
+X_WIN: 3
+X_STUB: 2147418112
+x_trace_syscalls: 0
+
+x_and a b:
+    return band(a, b)
+x_or a b:
+    return bor(a, b)
+x_xor a b:
+    return bxor(a, b)
+x_lo v:
+    return band(v, 4294967295)
+x_hiu v:
+    return band(bshr(v, 32), 4294967295)
+x_and32 a b:
+    return band(band(a, b), 4294967295)
+
+x_ult a b:
+    if a >= 0
+        if b < 0 
+             return 1
+        if a < b 
+             return 1
+        return 0
+    if b >= 0 
+         return 0
+    if a < b 
+         return 1
+    return 0
+
+x_mask v sz:
+    if sz is 1 
+         return band(v, 255)
+    if sz is 2 
+         return band(v, 65535)
+    if sz is 4 
+         return band(v, 4294967295)
+    return v
+
+x_sval v sz:
+    if sz is 1
+        u: band(v, 255)
+        if u >= 128 
+             return u - 256
+        return u
+    if sz is 2
+        u: band(v, 65535)
+        if u >= 32768 
+             return u - 65536
+        return u
+    if sz is 4
+        u: band(v, 4294967295)
+        if u >= 2147483648 
+             return u - 4294967296
+        return u
+    return v
+
+x86_new:
+    # 2 KB: the GPR/flags state below offset 1024 plus the integer-SSE xmm
+    # file at 1024..1280 and the instruction trace ring at 720..912.
+    # Zeroed first: the ring/counter/xmm slots must not read stale heap
+    # bytes as instruction addresses.
+    m: _sov_alloc(2048)
+    _sov_mem_set(m, 0, 2048)
+    # Reserve virtual addresses only. Anonymous MAP_NORESERVE memory is
+    # initially zero and acquires physical pages only when actually used.
+    # Each machine owns its arena; a previous guest's data is never reused.
+    gb: syscall(9, 0, X_MEM, 3, 16418, 0 - 1, 0)
+    if gb < 0 
+         return 0
+    pt: _sov_alloc(X_MEM / 4096)
+    _sov_mem_set(pt, 0, X_MEM / 4096)
+    out: _sov_alloc(X_OUT)
+    err: _sov_alloc(X_OUT)
+    xv: _sov_alloc(512)
+    yv: _sov_alloc(128)
+    poke_i64(m, 176, gb)
+    poke_i64(m, 184, X_MEM)
+    poke_i64(m, 192, out)
+    poke_i64(m, 296, err)
+    poke_i64(m, 488, xv)
+    poke_i64(m, 624, yv)
+    poke_i64(m, 664, pt)
+    poke_i64(m, 320, 5583457307299373056)
+    return m
+
+x86_free m:
+    if m is not 0
+        syscall(11, peek_i64(m, 176), X_MEM)
+    return 0
+
+# Page flags: mapped=8, read=4, write=2, execute=1. Linux/Darwin
+# protection flags use the opposite order for read and execute.
+x_prot prot:
+    return bor(8, bor(band(prot, 2), bor(bshl(band(prot, 1), 2), bshr(band(prot, 4), 2))))
+
+x_range m a len:
+    off: a - peek_i64(m, 216)
+    if off < 0 
+         return 0
+    if len <= 0 
+         return 0
+    if off > X_MEM - len 
+         return 0
+    return 1
+
+x_mapped m a len:
+    if x_range(m, a, len) is 0 
+         return 0
+    p: a
+    end: a + len
+    as long as p < end
+        if band(x86_perm_at(m, p), 8) is 0 
+             return 0
+        p: p + 4096
+    return 1
+
+x_base m:
+    return peek_i64(m, 176)
+x_low m:
+    return peek_i64(m, 216)
+x_rip m:
+    return peek_i64(m, 128)
+x_set_rip m v:
+    poke_i64(m, 128, v)
+x_sp m:
+    return peek_i64(m, 32)
+x_set_sp m v:
+    poke_i64(m, 32, v)
+x_reg m r:
+    return peek_i64(m, r * 8)
+x_setr m r v:
+    poke_i64(m, r * 8, v)
+x_rebase m:
+    poke_i64(m, 704, peek_i64(m, 176) - peek_i64(m, 216))
+x_here m a:
+    return peek_i64(m, 704) + a
+
+x86_state_q m at:
+    return peek_i64(m, at)
+x86_state_w m at v:
+    poke_i64(m, at, v)
+x86_why m:
+    return peek_i64(m, 168)
+x86_code m:
+    return peek_i64(m, 208)
+x86_bad m:
+    return peek_i64(m, 232)
+x86_out m:
+    return as text peek_i64(m, 192)
+x86_err m:
+    return as text peek_i64(m, 296)
+x86_reason m:
+    why: peek_i64(m, 168)
+    if why = 1 
+         return 'the program exited'
+    if why = 2 
+         return 'it used an instruction this cpu does not know'
+    if why = 3 
+         return 'it ran too long and was stopped'
+    if why = 5 
+         return 'it divided by nothing'
+    if why = 6 
+         return 'it reached outside its own memory'
+    if why = 8 
+         return 'it executed memory it may not run'
+    return 'stopped'
+
+x_zf m:
+    return peek_i64(m, 136)
+
+x_sf m:
+    return peek_i64(m, 144)
+
+x_cf m:
+    return peek_i64(m, 152)
+
+x_of m:
+    return peek_i64(m, 160)
+
+x_set_cmdline m s:
+    at: peek_i64(m, 216) + 512
+    n: str_len(s)
+    i: 0
+    as long as i < n
+        x_w8(m, at + i, peek_byte(s, i, 0))
+        i: i + 1
+    x_w8(m, at + n, 0)
+    return 0
+x86_feature_1_used m:
+    return peek_i64(m, 328)
+
+x86_perm_at m a:
+    off: a - peek_i64(m, 216)
+    if off < 0 
+         return 0
+    if off >= peek_i64(m, 184) 
+         return 0
+    return peek_byte(peek_i64(m, 664), off / 4096)
+
+x_perm_set m a len perm:
+    if len <= 0 
+         return 0
+    if perm is not 0 
+         perm: bor(perm, 8)
+    lo: peek_i64(m, 216)
+    pt: peek_i64(m, 664)
+    npages: peek_i64(m, 184) / 4096
+    p0: (a - lo) / 4096
+    p1: (a + len - 1 - lo) / 4096
+    if p0 < 0 
+         p0: 0
+    if p1 >= npages 
+         p1: npages - 1
+    p: p0
+    as long as p <= p1
+        poke_byte(pt, p, perm)
+        p: p + 1
+    return 0
+
+x86_peek_q m a:
+    off: a - peek_i64(m, 216)
+    if off < 0 
+         return 0
+    if off > peek_i64(m, 184) - 8 
+         return 0
+    return peek_i64(peek_i64(m, 176), off)
+
+x_r8 m a:
+    off: a - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    if off >= peek_i64(m, 184)
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    return peek_byte(peek_i64(m, 176), off)
+
+x_r16 m a:
+    off: a - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    if off > peek_i64(m, 184) - 2
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    return peek_raw16(peek_i64(m, 176) + off, 0)
+
+x_r32 m a:
+    off: a - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    if off > peek_i64(m, 184) - 4
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    return peek_raw32(peek_i64(m, 176) + off, 0)
+
+x_r64 m a:
+    off: a - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    if off > peek_i64(m, 184) - 8
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0
+    return peek_i64(peek_i64(m, 176), off)
+
+x_s8 m a:
+    return x_sval(x_r8(m, a), 1)
+x_s32 m a:
+    return x_sval(x_r32(m, a), 4)
+
+x_chk_w m a sz:
+    off: a - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0 - 1
+    if off > peek_i64(m, 184) - sz
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, a)
+        return 0 - 1
+    pv: peek_byte(peek_i64(m, 664), off / 4096)
+    if band(pv, 2) is 0
+        poke_i64(m, 168, 7)
+        poke_i64(m, 232, a)
+        return 0 - 1
+    return off
+
+# ---- integer SSE subset state (gcc string/struct helpers) ----
+# xmm file: 16 registers, lo/hi qwords at m+1024 + r*16 / +8.
+x_xmm_lo m r:
+    return peek_i64(m, 1024 + r * 16)
+x_xmm_hi m r:
+    return peek_i64(m, 1024 + r * 16 + 8)
+x_xmm_set m r lo hi:
+    poke_i64(m, 1024 + r * 16, lo)
+    poke_i64(m, 1024 + r * 16 + 8, hi)
+    return 0
+x_sse_load16 m:
+    d: x_md_reg(m)
+    if peek_i64(m, 368) is 1
+        s: peek_i64(m, 376)
+        dummy: x_xmm_set(m, d, x_xmm_lo(m, s), x_xmm_hi(m, s))
+        return 0
+    a: peek_i64(m, 376)
+    dummy: x_xmm_set(m, d, x_r64(m, a), x_r64(m, a + 8))
+    return 0
+x_sse_store16 m:
+    d: x_md_reg(m)
+    if peek_i64(m, 368) is 1 
+         return 0
+    a: peek_i64(m, 376)
+    x_w64(m, a, x_xmm_lo(m, d))
+    x_w64(m, a + 8, x_xmm_hi(m, d))
+    return 0
+x_sse_byte m b:
+    return band(b, 255)
+
+x_w8 m a v:
+    off: x_chk_w(m, a, 1)
+    if off < 0 
+         return 0
+    poke_byte(peek_i64(m, 176), off, band(v, 255))
+    return 0
+
+x_w16 m a v:
+    off: x_chk_w(m, a, 2)
+    if off < 0 
+         return 0
+    poke_raw16(peek_i64(m, 176) + off, 0, band(v, 65535))
+    return 0
+
+x_w32 m a v:
+    off: x_chk_w(m, a, 4)
+    if off < 0 
+         return 0
+    poke_raw32(peek_i64(m, 176) + off, 0, band(v, 4294967295))
+    return 0
+
+x_w64 m a v:
+    off: x_chk_w(m, a, 8)
+    if off < 0 
+         return 0
+    poke_i64(peek_i64(m, 176), off, v)
+    return 0
+
+# SSE 128-bit source read: register form reads xmm[rm]; memory reads [a].
+x_sse_src_lo m:
+    if peek_i64(m, 368) is 1 
+         return x_xmm_lo(m, peek_i64(m, 376))
+    return x_r64(m, peek_i64(m, 376))
+x_sse_src_hi m:
+    if peek_i64(m, 368) is 1 
+         return x_xmm_hi(m, peek_i64(m, 376))
+    return x_r64(m, peek_i64(m, 376) + 8)
+
+x_rget m r sz:
+    if sz is 1
+        if peek_i64(m, 2008) is 0
+            if r >= 4
+                if r <= 7
+                    return band(bshr(peek_i64(m, (r - 4) * 8), 8), 255)
+    v: peek_i64(m, r * 8)
+    return x_mask(v, sz)
+
+x_rset m r sz v:
+    if sz is 1
+        if peek_i64(m, 2008) is 0
+            if r >= 4
+                if r <= 7
+                    slot: r - 4
+                    old: peek_i64(m, slot * 8)
+                    poke_i64(m, slot * 8, bor(band(old, 0 - 65281), bshl(band(v, 255), 8)))
+                    return 0
+    if sz is 8
+        poke_i64(m, r * 8, v)
+        return 0
+    if sz is 4
+        poke_i64(m, r * 8, band(v, 4294967295))
+        return 0
+    old: peek_i64(m, r * 8)
+    if sz is 2
+        poke_i64(m, r * 8, bor(band(old, 0 - 65536), band(v, 65535)))
+        return 0
+    poke_i64(m, r * 8, bor(band(old, 0 - 256), band(v, 255)))
+    return 0
+
+x_push m v:
+    sp: x_sp(m) - 8
+    x_set_sp(m, sp)
+    x_w64(m, sp, v)
+
+x_pop m:
+    sp: x_sp(m)
+    v: x_r64(m, sp)
+    x_set_sp(m, sp + 8)
+    return v
+
+x_md_reg m:
+    return peek_i64(m, 384)
+
+x_modrm m p rex imm_sz:
+    poke_i64(m, 2008, rex)
+    md: x_r8(m, p)
+    p: p + 1
+    mod: md / 64
+    reg: (md / 8) % 8 + band(bshr(rex, 2), 1) * 8
+    rm_low: md % 8
+    rm: rm_low + band(rex, 1) * 8
+    poke_i64(m, 384, reg)
+    if mod is 3
+        poke_i64(m, 368, 1)
+        poke_i64(m, 376, rm)
+        return p
+    poke_i64(m, 368, 0)
+    addr: 0
+    if rm_low is 4
+        sib: x_r8(m, p)
+        p: p + 1
+        sc: bshl(1, sib / 64)
+        ix: (sib / 8) % 8 + band(bshr(rex, 1), 1) * 8
+        br_low: sib % 8
+        br: br_low + band(rex, 1) * 8
+        if mod is 0
+            if br_low is 5
+                addr: x_s32(m, p)
+                p: p + 4
+            if not 
+                 addr: x_reg(m, br)
+        if not 
+             addr: x_reg(m, br)
+        if ix is not 4 
+             addr: addr + x_reg(m, ix) * sc
+    if not
+        if mod is 0
+            if rm_low is 5
+                d32: x_s32(m, p)
+                p: p + 4
+                poke_i64(m, 376, p + imm_sz + d32)
+                return p
+            addr: x_reg(m, rm)
+        if not 
+             addr: x_reg(m, rm)
+    if mod is 1
+        addr: addr + x_s8(m, p)
+        p: p + 1
+    if mod is 2
+        addr: addr + x_s32(m, p)
+        p: p + 4
+    poke_i64(m, 376, addr)
+    return p
+
+x_rm_get m sz:
+    if peek_i64(m, 368) is 1 
+         return x_rget(m, peek_i64(m, 376), sz)
+    a: peek_i64(m, 376)
+    if sz is 1 
+         return x_r8(m, a)
+    if sz is 2 
+         return x_r16(m, a)
+    if sz is 4 
+         return x_r32(m, a)
+    return x_r64(m, a)
+
+x_rm_set m sz v:
+    if peek_i64(m, 368) is 1 
+         return x_rset(m, peek_i64(m, 376), sz, v)
+    a: peek_i64(m, 376)
+    if sz is 1 
+         return x_w8(m, a, v)
+    if sz is 2 
+         return x_w16(m, a, v)
+    if sz is 4 
+         return x_w32(m, a, v)
+    return x_w64(m, a, v)
+
+x_set_zs m r sz:
+    x_pf: band(r, 255)
+    x_pf: bxor(x_pf, bshr(x_pf, 4))
+    x_pf: bxor(x_pf, bshr(x_pf, 2))
+    x_pf: bxor(x_pf, bshr(x_pf, 1))
+    poke_i64(m, 2000, 1 - band(x_pf, 1))
+    mval: x_mask(r, sz)
+    if mval is 0 
+         poke_i64(m, 136, 1)
+    if not 
+         poke_i64(m, 136, 0)
+    sval: x_sval(r, sz)
+    if sval < 0 
+         poke_i64(m, 144, 1)
+    if not 
+         poke_i64(m, 144, 0)
+
+x_alu m op a b sz:
+    ua: x_mask(a, sz)
+    ub: x_mask(b, sz)
+    sa: x_sval(a, sz)
+    sb: x_sval(b, sz)
+    if op is 0
+        r: ua + ub
+        x_set_zs(m, r, sz)
+        cf: 0
+        if sz is 8 
+             cf: x_ult(r, ua)
+        if not
+            if x_mask(r, 8) >= bshl(1, sz * 8) 
+                 cf: 1
+        poke_i64(m, 152, cf)
+        sr: x_sval(r, sz)
+        ov: 0
+        if (sa < 0) is (sb < 0)
+            if (sr < 0) is not (sa < 0) 
+                 ov: 1
+        poke_i64(m, 160, ov)
+        return x_mask(r, sz)
+    if op is 5
+        r: ua - ub
+        x_set_zs(m, r, sz)
+        cf: x_ult(ua, ub)
+        poke_i64(m, 152, cf)
+        sr: x_sval(r, sz)
+        ov: 0
+        if (sa < 0) is not (sb < 0)
+            if (sr < 0) is not (sa < 0) 
+                 ov: 1
+        poke_i64(m, 160, ov)
+        return x_mask(r, sz)
+    if op is 7
+        x_alu(m, 5, a, b, sz)
+        return ua
+    r: 0
+    if op is 1 
+         r: bor(ua, ub)
+    if op is 4 
+         r: band(ua, ub)
+    if op is 6 
+         r: bxor(ua, ub)
+    x_set_zs(m, r, sz)
+    poke_i64(m, 152, 0)
+    poke_i64(m, 160, 0)
+    return x_mask(r, sz)
+
+x_cond m cc:
+    if cc is 0 
+         return peek_i64(m, 160)
+    if cc is 1 
+         return 1 - peek_i64(m, 160)
+    if cc is 2 
+         return peek_i64(m, 152)
+    if cc is 3 
+         return 1 - peek_i64(m, 152)
+    if cc is 4 
+         return peek_i64(m, 136)
+    if cc is 5 
+         return 1 - peek_i64(m, 136)
+    if cc is 6
+        if peek_i64(m, 152) is 1 
+             return 1
+        return peek_i64(m, 136)
+    if cc is 7
+        if peek_i64(m, 152) is 0
+            if peek_i64(m, 136) is 0 
+                 return 1
+        return 0
+    if cc is 8 
+         return peek_i64(m, 144)
+    if cc is 9 
+         return 1 - peek_i64(m, 144)
+    if cc is 10 
+         return peek_i64(m, 2000)
+    if cc is 11 
+         return 1 - peek_i64(m, 2000)
+    if cc is 12
+        if peek_i64(m, 144) is not peek_i64(m, 160) 
+             return 1
+        return 0
+    if cc is 13
+        if peek_i64(m, 144) is peek_i64(m, 160) 
+             return 1
+        return 0
+    if cc is 14
+        if peek_i64(m, 136) is 1 
+             return 1
+        if peek_i64(m, 144) is not peek_i64(m, 160) 
+             return 1
+        return 0
+    if cc is 15
+        if peek_i64(m, 136) is 0
+            if peek_i64(m, 144) is peek_i64(m, 160) 
+                 return 1
+        return 0
+    return 0
+
+x_say m p n:
+    o: peek_i64(m, 192)
+    used: peek_i64(m, 200)
+    i: 0
+    as long as i < n
+        if used < X_OUT - 2
+            poke_byte(o, used, x_r8(m, p + i))
+            used: used + 1
+        i: i + 1
+    poke_byte(o, used, 0)
+    poke_i64(m, 200, used)
+
+x_give m sz:
+    top: peek_i64(m, 248)
+    if top is 0 
+         top: peek_i64(m, 216) + 16777216
+    nsz: sz
+    if nsz < 4096 
+         nsz: 4096
+    if nsz % 4096 is not 0 
+         nsz: nsz + 4096 - (nsz % 4096)
+    if top + nsz > peek_i64(m, 216) + X_MEM - 1048576 
+         return 0
+    x_perm_set(m, top, nsz, 6)
+    poke_i64(m, 248, top + nsz)
+    return top
+
+x_cstr m a:
+    b: _sov_alloc(512)
+    i: 0
+    go: 1
+    as long as go is 1
+        if i >= 510 
+             go: 0
+        if go is 1
+            c: x_r8(m, a + i)
+            if c is 0 
+                 go: 0
+            if go is 1
+                poke_byte(b, i, c)
+                i: i + 1
+    poke_byte(b, i, 0)
+    return as text b
+
+x_syscall m nx:
+    os: peek_i64(m, 240)
+    if os is X_WIN
+        poke_i64(m, 168, 4)
+        return 0
+    if os >= 4
+        if os <= 14
+            return x_sys_foreign(m, nx)
+    q: x_sys_linux(m, nx)
+    if os is X_MAC
+        r: x_reg(m, 0)
+        if r < 0
+            err: 0 - r
+            if err is 38 
+                 err: 78
+            x_setr(m, 0, err)
+            poke_i64(m, 152, 1)
+        if not
+            poke_i64(m, 152, 0)
+    return q
+
+# Foreign-OS syscall entry: translate the guest's OS number to the Linux
+# number the dispatcher below understands, run it, then convert the result
+# to the guest OS error convention (BSD entry blobs decode the carry flag;
+# POSIX-style OSes keep Linux's negative errno in rax).
+x_sys_foreign m nx:
+    os: peek_i64(m, 240)
+    nr: x_reg(m, 0)
+    if x_trace_syscalls is 1
+        ln0: xos_map(os, nr)
+        if ln0 is 38
+            s2: str_cat('ENOSYS-PROBE os=', num_text(os))
+            s2: str_cat(str_cat(str_cat(s2, ' nr='), num_text(nr)), '\n')
+            syscall(1, 2, s2, str_len(s2), 0, 0, 0)
+        s: str_cat('sys os=', num_text(os))
+        s: str_cat(str_cat(s, ' nr='), num_text(nr))
+        s: str_cat(str_cat(s, ' a0='), num_text(x_reg(m, 7)))
+        s: str_cat(str_cat(s, ' a1='), num_text(x_reg(m, 6)))
+        s: str_cat(str_cat(s, ' a2='), num_text(x_reg(m, 2)))
+        s: str_cat(str_cat(s, ' at='), num_text(peek_i64(m, 128)))
+        s: str_cat(s, "\n")
+        syscall(1, 2, s, str_len(s), 0, 0, 0)
+    if os is X_HAIKU 
+         return x_sys_haiku(m, nx)
+    ln: xos_map(os, nr)
+    if ln is 38
+        x_setr(m, 0, 0 - 38)
+        if xos_cf(os) is 1
+            x_setr(m, 0, 38)
+            poke_i64(m, 152, 1)
+        x_set_rip(m, nx)
+        return 1
+    x_setr(m, 0, ln)
+    q: x_sys_linux(m, nx)
+    r: x_reg(m, 0)
+    if xos_cf(os) is 1
+        if r < 0
+            x_setr(m, 0, 0 - r)
+            poke_i64(m, 152, 1)
+        if not
+            poke_i64(m, 152, 0)
+    if not
+        # negative-errno conventions: the blob's jnc must always see CF=0,
+        # whatever the previous integer op left in the flags.
+        poke_i64(m, 152, 0)
+    return q
+
+x_haiku_errno r:
+    if r >= 0 
+         return r
+    if r is -12 
+         return -2147483648
+    if r is -5 
+         return -2147483647
+    if r is -13 
+         return -2147483646
+    if r is -22 
+         return -2147483643
+    if r is -14 
+         return -2147478783
+    if r is -9 
+         return -2147459072
+    if r is -17 
+         return -2147459070
+    if r is -2 
+         return -2147459069
+    if r is -38 
+         return -2147454967
+    return -2147483647
+
+x_sys_haiku m nx:
+    nr: x_reg(m, 0)
+    if nr is 214
+        # map_file returns an area ID and writes the mapped address through
+        # its second argument. Native parameters 7..9 ride the stack.
+        pointer: x_reg(m, 6)
+        size: x_reg(m, 10)
+        mapped: x_give(m, size)
+        if mapped is 0
+            x_setr(m, 0, -2147483648)
+        if not
+            x_perm_set(m, mapped, size, x_prot(band(x_reg(m, 8), 7)))
+            x_w64(m, pointer, mapped)
+            x_setr(m, 0, 1)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 219
+        pv: x86_perm_at(m, x_reg(m, 6))
+        if band(pv, 8) is 0
+            x_setr(m, 0, -2147478783)
+        if not
+            prot: bor(band(pv, 2), bor(bshr(band(pv, 4), 2), bshl(band(pv, 1), 2)))
+            x_w32(m, x_reg(m, 2), prot)
+            x_w32(m, x_reg(m, 10), 0)
+            x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    ln: xos_map(X_HAIKU, nr)
+    if nr is 149 or nr is 151
+        x_setr(m, 6, x_reg(m, 2))
+        x_setr(m, 2, x_reg(m, 10))
+    if nr is 114
+        ln: 257
+        fl: x_reg(m, 2)
+        result: band(fl, 3)
+        if band(fl, 512) is not 0 
+             result: bor(result, 64)
+        if band(fl, 1024) is not 0 
+             result: bor(result, 512)
+        if band(fl, 256) is not 0 
+             result: bor(result, 128)
+        if band(fl, 2048) is not 0 
+             result: bor(result, 1024)
+        if band(fl, 128) is not 0 
+             result: bor(result, 2048)
+        x_setr(m, 2, result)
+    if nr is 157
+        ln: 90
+        x_setr(m, 7, x_reg(m, 6))
+        x_setr(m, 6, x_r32(m, x_reg(m, 10) + 16))
+    if ln is 38
+        x_setr(m, 0, -2147454967)
+        x_set_rip(m, nx)
+        return 1
+    x_setr(m, 0, ln)
+    q: x_sys_linux(m, nx)
+    x_setr(m, 0, x_haiku_errno(x_reg(m, 0)))
+    poke_i64(m, 152, 0)
+    return q
+
+# Decode the BSD/Darwin open flags before calling the Linux host.
+x_bsd_open_flags fl:
+    result: band(fl, 3)
+    if band(fl, 512) is not 0 
+         result: bor(result, 64)
+    if band(fl, 1024) is not 0 
+         result: bor(result, 512)
+    if band(fl, 2048) is not 0 
+         result: bor(result, 128)
+    if band(fl, 8) is not 0 
+         result: bor(result, 1024)
+    if band(fl, 4) is not 0 
+         result: bor(result, 2048)
+    return result
+
+x_sys_linux m nx:
+    os: peek_i64(m, 240)
+    if os is X_WIN
+        poke_i64(m, 168, 4)
+        return 0
+    nr: x_reg(m, 0)
+    a0: x_reg(m, 7)
+    a1: x_reg(m, 6)
+    a2: x_reg(m, 2)
+    if os is X_MAC
+        if nr < 33554432
+            poke_i64(m, 168, 4)
+            return 0
+        mnr: nr - 33554432
+        if mnr is 4 
+             nr: 1
+        if mnr is 1 
+             nr: 60
+        if mnr is 3 
+             nr: 0
+        if mnr is 5 
+             nr: 2
+        if mnr is 6 
+             nr: 3
+        if mnr is 197 
+             nr: 9
+        if mnr is 74 
+             nr: 10
+        if mnr is 73 
+             nr: 11
+        if mnr is 46 
+             nr: 13
+        if mnr is 78 
+             nr: 27
+        if mnr is 186 
+             nr: 28
+        if mnr is 195 
+             nr: 160
+        if mnr is 500 
+             nr: 318
+        if mnr is 283 
+             nr: 318
+        if mnr is 463
+            nr: 257
+            if a0 is 0 - 2 
+                 a0: 0 - 100
+        if mnr is 470
+            nr: 262
+            if a0 is 0 - 2 
+                 a0: 0 - 100
+        if mnr is 336
+            # proc_info(PROC_INFO_CALL_PIDINFO, pid, PROC_PIDREGIONINFO,
+            # address, buffer, size): the bridge uses the native 96-byte
+            # proc_regioninfo structure to check stack page protection.
+            address: x_reg(m, 10)
+            buffer: x_reg(m, 8)
+            pv: x86_perm_at(m, address)
+            if a0 is not 2 or a2 is not 7 or band(pv, 8) is 0
+                x_setr(m, 0, 0 - 14)
+            if not
+                region: address - address % 4096
+                last: region + 4096
+                as long as region > x_low(m)
+                    if x86_perm_at(m, region - 4096) is not pv 
+                         leave
+                    region: region - 4096
+                as long as last < x_low(m) + X_MEM
+                    if x86_perm_at(m, last) is not pv 
+                         leave
+                    last: last + 4096
+                _sov_mem_set(x_here(m, buffer), 0, 96)
+                prot: bor(band(pv, 2), bor(bshr(band(pv, 4), 2), bshl(band(pv, 1), 2)))
+                x_w32(m, buffer, prot)
+                x_w64(m, buffer + 80, region)
+                x_w64(m, buffer + 88, last - region)
+                x_setr(m, 0, 96)
+            x_set_rip(m, nx)
+            return 1
+        if mnr is 199 
+             nr: 8
+        if mnr is 20 
+             nr: 39
+        if mnr is 59 
+             nr: 59
+        if mnr is 90 
+             nr: 33
+        if mnr is 15 
+             nr: 90
+    if nr is 1
+        if a0 is 1 or a0 is 2
+            x_say(m, a1, a2)
+            x_setr(m, 0, a2)
+            x_set_rip(m, nx)
+            return 1
+        r: syscall(1, a0, x_here(m, a1), a2)
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 0
+        if a0 >= 3
+            r: syscall(0, a0, x_here(m, a1), a2)
+            x_setr(m, 0, r)
+            x_set_rip(m, nx)
+            return 1
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 2
+        pstr: x_cstr(m, a0)
+        fl: a1
+        if os is X_MAC or os is 4 or os is 5 or os is 6 or os is 7
+            fl: x_bsd_open_flags(fl)
+        r: syscall(2, pstr, fl, a2)
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 3
+        if a0 >= 3 
+             syscall(3, a0)
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 60
+        if os is 4
+            ds2: str_cat('exit64 code=', num_text(a0))
+            ds2: str_cat(ds2, '\n')
+            syscall(1, 2, ds2, str_len(ds2), 0, 0, 0)
+        poke_i64(m, 208, a0)
+        poke_i64(m, 168, 1)
+        return 0
+    if nr is 231
+        poke_i64(m, 208, a0)
+        poke_i64(m, 168, 1)
+        return 0
+    if nr is 9
+        mapped: 0
+        flags: x_reg(m, 10)
+        if band(flags, 16) is not 0
+            if x_range(m, a0, a1) is 1
+                if a0 % 4096 is 0
+                    mapped: a0
+                    syscall(28, x_here(m, a0), a1, 4)
+        if not
+            mapped: x_give(m, a1)
+        if mapped is 0
+            x_setr(m, 0, 0 - 12)
+        if not
+            x_perm_set(m, mapped, a1, x_prot(a2))
+            x_setr(m, 0, mapped)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 10
+        if x_mapped(m, a0, a1) is 0
+            x_setr(m, 0, 0 - 12)
+            x_set_rip(m, nx)
+            return 1
+        x_perm_set(m, a0, a1, x_prot(a2))
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 27
+        pv: x86_perm_at(m, a0)
+        if band(pv, 2) is 0
+            x_setr(m, 0, 0 - 12)
+            x_set_rip(m, nx)
+            return 1
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 318
+        x_w64(m, a0, 88172645463325252)
+        if os is X_MAC 
+             x_setr(m, 0, 0)
+        if not 
+             x_setr(m, 0, a1)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 13
+        if a1 is not 0 
+             poke_i64(m, 400, x_r64(m, a1))
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 8
+        r: syscall(8, a0, a1, a2)
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 257
+        # openat's first argument is a dirfd the interpreter does not model;
+        # every generated program passes AT_FDCWD (a0 = -100) or 0. The guest
+        # register order is (dirfd, path, flags, mode): path in rsi, flags in
+        # rdx, mode in rcx.
+        pstr: x_cstr(m, a1)
+        fl: a2
+        if os is X_MAC or os is 4 or os is 5 or os is 6 or os is 7
+            fl: x_bsd_open_flags(fl)
+        r: syscall(2, pstr, fl, x_reg(m, 10))
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 262
+        # newfstatat(dirfd, path, buf, flags): same minimal stat answer.
+        if a2 is not 0
+            x_w64(m, a2, 0)
+            x_w64(m, a2 + 8, 0)
+            x_w32(m, a2 + 24, 4096)
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 5
+        # fstat: report a 4096-byte blksize so stdio sizing code paths run.
+        if a1 is not 0
+            x_w64(m, a1, 0)
+            x_w64(m, a1 + 8, 0)
+            x_w32(m, a1 + 24, 4096)
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 11
+        if x_range(m, a0, a1) is 0 or a0 % 4096 is not 0
+            x_setr(m, 0, 0 - 22)
+        if not
+            x_perm_set(m, a0, a1, 0)
+            syscall(28, x_here(m, a0), a1, 4)
+            x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 12
+        # brk: the arena has no gap; report the current break unchanged.
+        x_setr(m, 0, peek_i64(m, 248))
+        x_set_rip(m, nx)
+        return 1
+    if nr is 35
+        # nanosleep with a zero timeout is what the runtimes use it for.
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 202
+        # futex: single-threaded guest; wake-ups are no-ops, waits return 0.
+        x_setr(m, 0, 0)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 39
+        x_setr(m, 0, 4242)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 186
+        x_setr(m, 0, 4242)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 33
+        r: syscall(33, a0, a1, 0)
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 90
+        r: syscall(90, x_cstr(m, a0), a1, 0)
+        x_setr(m, 0, r)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 57
+        # fork/clone are not modeled; programs detect the failure and their
+        # serial fallback runs (the compiler's own par walk does exactly
+        # that), so report ENOSYS instead of a silent success.
+        x_setr(m, 0, 0 - 38)
+        x_set_rip(m, nx)
+        return 1
+    if nr is 61
+        if a0 is 4242 
+             x_setr(m, 0, 0)
+        if not 
+             x_setr(m, 0, 0 - 10)
+        x_set_rip(m, nx)
+        return 1
+    x_setr(m, 0, 0)
+    x_set_rip(m, nx)
+    return 1
+
+x_win_id nm:
+    if _sov_str_eq(nm, "GetStdHandle") is 1 
+         return 0
+    if _sov_str_eq(nm, "WriteFile") is 1 
+         return 1
+    if _sov_str_eq(nm, "ReadFile") is 1 
+         return 2
+    if _sov_str_eq(nm, "CreateFileA") is 1 
+         return 3
+    if _sov_str_eq(nm, "CloseHandle") is 1 
+         return 4
+    if _sov_str_eq(nm, "VirtualAlloc") is 1 
+         return 5
+    if _sov_str_eq(nm, "ExitProcess") is 1 
+         return 6
+    if _sov_str_eq(nm, "GetCommandLineA") is 1 
+         return 7
+    if _sov_str_eq(nm, "SetFilePointerEx") is 1 
+         return 8
+    if _sov_str_eq(nm, "GetConsoleMode") is 1 
+         return 9
+    if _sov_str_eq(nm, "SetConsoleMode") is 1 
+         return 10
+    if _sov_str_eq(nm, "LoadLibraryA") is 1 
+         return 11
+    if _sov_str_eq(nm, "GetProcAddress") is 1 
+         return 12
+    if _sov_str_eq(nm, "VirtualQuery") is 1 
+         return 13
+    if _sov_str_eq(nm, "CreateThread") is 1 
+         return 14
+    if _sov_str_eq(nm, "WaitForSingleObject") is 1 
+         return 15
+    if _sov_str_eq(nm, "ExitThread") is 1 
+         return 16
+    if _sov_str_eq(nm, "CreateProcessA") is 1 
+         return 17
+    if _sov_str_eq(nm, "GetExitCodeProcess") is 1 
+         return 18
+    if _sov_starts_with(nm, "SystemFunction036") is 1 
+         return 19
+    if _sov_starts_with(nm, "AddVectoredExceptionHandler") is 1 
+         return 20
+    return 21
+
+x_win_api m id:
+    rcx: x_reg(m, 1)
+    rdx: x_reg(m, 2)
+    r8: x_reg(m, 8)
+    r9: x_reg(m, 9)
+    sp: x_sp(m)
+    if id is 0
+        h: 1
+        if band(rcx, 4294967295) is 4294967286 
+             h: 0
+        if band(rcx, 4294967295) is 4294967285 
+             h: 1
+        if band(rcx, 4294967295) is 4294967284 
+             h: 2
+        x_setr(m, 0, h)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 1
+        if rcx <= 2
+            x_say(m, rdx, r8)
+            if r9 is not 0 
+                 x_w32(m, r9, r8)
+            x_setr(m, 0, 1)
+            x_set_rip(m, x_pop(m))
+            return 1
+        nw: syscall(1, rcx, x_here(m, rdx), r8)
+        if r9 is not 0 
+             x_w32(m, r9, nw)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 2
+        nr: 0
+        if rcx >= 3 
+             nr: syscall(0, rcx, x_here(m, rdx), r8)
+        if r9 is not 0 
+             x_w32(m, r9, nr)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 3
+        pstr: x_cstr(m, rcx)
+        disp: x_r32(m, sp + 40)
+        fl: 0
+        if disp is 2 
+             fl: 578
+        fd: syscall(2, pstr, fl, 420)
+        x_setr(m, 0, fd)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 4
+        if rcx >= 3
+            if rcx < 1000 
+                 syscall(3, rcx)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 5
+        x_setr(m, 0, x_give(m, rdx))
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 6
+        poke_i64(m, 208, rcx)
+        poke_i64(m, 168, 1)
+        return 0
+    if id is 7
+        x_setr(m, 0, peek_i64(m, 216) + 512)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 8
+        np: syscall(8, rcx, rdx, r9)
+        if r8 is not 0 
+             x_w64(m, r8, np)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 9
+        if rdx is not 0 
+             x_w32(m, rdx, 7)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 10
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 11
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 12
+        nm: x_cstr(m, rdx)
+        wid: x_win_id(nm)
+        x_setr(m, 0, X_STUB + wid * 8)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 13
+        pv: x86_perm_at(m, rcx)
+        if band(pv, 2) is 0
+            x_w64(m, rdx, 0)
+            x_w32(m, rdx + 32, 0)
+            x_setr(m, 0, 0 - 1)
+            x_set_rip(m, x_pop(m))
+            return 1
+        x_w64(m, rdx, 4096)
+        x_w64(m, rdx + 24, 4096)
+        x_w32(m, rdx + 32, 4096)
+        x_setr(m, 0, 0)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 14
+        ret_rip: x_pop(m)
+        save: _sov_alloc(160)
+        ri: 0
+        as long as ri < 16
+            poke_i64(save, ri * 8, x_reg(m, ri))
+            ri: ri + 1
+        tsp: r9 - 64
+        x_set_sp(m, tsp)
+        x_push(m, X_STUB + 16 * 8)
+        x_setr(m, 1, r9)
+        x_set_rip(m, r8)
+        poke_i64(m, 416, 1)
+        x86_run_for(m, 200000)
+        poke_i64(m, 416, 0)
+        poke_i64(m, 168, 0)
+        ri: 0
+        as long as ri < 16
+            x_setr(m, ri, peek_i64(save, ri * 8))
+            ri: ri + 1
+        x_setr(m, 0, 1)
+        x_set_rip(m, ret_rip)
+        return 1
+    if id is 15
+        x_setr(m, 0, 0)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 16
+        if peek_i64(m, 416) is 1
+            poke_i64(m, 168, 1)
+            return 0
+        poke_i64(m, 208, rcx)
+        poke_i64(m, 168, 1)
+        return 0
+    if id is 19
+        rb: _sov_alloc(8)
+        syscall(318, rb, 8, 0)
+        rv: peek_i64(rb, 0)
+        if rv is 0 
+             rv: 123456789
+        x_w64(m, rcx, rv)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    if id is 20
+        poke_i64(m, 400, rdx)
+        x_setr(m, 0, 1)
+        x_set_rip(m, x_pop(m))
+        return 1
+    x_setr(m, 0, 1)
+    x_set_rip(m, x_pop(m))
+    return 1
+
+x_u32d d at:
+    return peek_raw32(d + at, 0)
+
+x86_load_pe m d fszn:
+    if fszn < 512 
+         return 0
+    pe: peek_byte(d, 60) + peek_byte(d, 61) * 256
+    if pe + 264 > fszn 
+         return 0
+    ch_flags: peek_byte(d, pe + 22)
+    dll_ch: peek_byte(d, pe + 24 + 70)
+    if band(ch_flags, 1) is not 0
+        if band(dll_ch, 64) is not 0 
+             return 0
+    nsec: peek_byte(d, pe + 6) + peek_byte(d, pe + 7) * 256
+    imgsz: x_u32d(d, pe + 24 + 56)
+    i: 0
+    as long as i < nsec
+        so: pe + 24 + 240 + i * 40
+        vsz: x_u32d(d, so + 8)
+        va: x_u32d(d, so + 12)
+        rsz: x_u32d(d, so + 16)
+        rptr: x_u32d(d, so + 20)
+        if rptr + rsz > fszn 
+             return 0
+        if va + vsz > imgsz 
+             return 0
+        if va + rsz > imgsz 
+             return 0
+        i: i + 1
+    lo: peek_i64(d, pe + 24 + 24)
+    slide: 0
+    rel_rva: x_u32d(d, pe + 24 + 152)
+    rel_sz: x_u32d(d, pe + 24 + 156)
+    if band(dll_ch, 64) is not 0
+        if rel_sz > 0
+            # Deterministic emulation: no ASLR slide; the relocation records
+            # apply with slide 0, which is byte-identical to a fixed-base
+            # load. (The interpreter's loader is an execution model, not a
+            # security boundary; nondeterministic bases only hide bugs.)
+            slide: 0
+    poke_i64(m, 216, lo)
+    poke_i64(m, 240, X_WIN)
+    x_rebase(m)
+    gb: peek_i64(m, 176)
+    _sov_mem_copy(gb, d, 512)
+    x_perm_set(m, lo, 4096, 4)
+    poke_byte(gb, 512, 112)
+    poke_byte(gb, 513, 0)
+    i: 0
+    as long as i < nsec
+        so: pe + 24 + 240 + i * 40
+        vsz: x_u32d(d, so + 8)
+        va: x_u32d(d, so + 12)
+        rsz: x_u32d(d, so + 16)
+        rptr: x_u32d(d, so + 20)
+        sch: x_u32d(d, so + 36)
+        _sov_mem_copy(gb + va, d + rptr, rsz)
+        msz: vsz
+        if rsz > msz 
+             msz: rsz
+        perm: 4
+        if band(sch, 536870912) is not 0 
+             perm: bor(perm, 1)
+        if band(sch, 2147483648) is not 0 
+             perm: bor(perm, 2)
+        x_perm_set(m, lo + va, msz, perm)
+        i: i + 1
+    if slide is not 0
+        pos: 0
+        go_rel: 1
+        as long as go_rel is 1
+            if pos + 8 > rel_sz 
+                 go_rel: 0
+            if go_rel is 1
+                pg_rva: x_u32d(gb, rel_rva + pos)
+                bsz: x_u32d(gb, rel_rva + pos + 4)
+                if bsz < 8 
+                     go_rel: 0
+                if go_rel is 1
+                    ej: 0
+                    ecnt: (bsz - 8) / 2
+                    as long as ej < ecnt
+                        ew: peek_raw16(gb + rel_rva + pos + 8 + ej * 2, 0)
+                        if ew / 4096 is 10
+                            roff: pg_rva + (ew % 4096)
+                            poke_i64(gb, roff, peek_i64(gb, roff) + slide)
+                        ej: ej + 1
+                    pos: pos + bsz
+    imp_rva: x_u32d(d, pe + 24 + 120)
+    if imp_rva > 0
+        ilt_rva: x_u32d(gb, imp_rva)
+        iat_rva: x_u32d(gb, imp_rva + 16)
+        k: 0
+        go_imp: 1
+        as long as go_imp is 1
+            if k >= 64 
+                 go_imp: 0
+            if go_imp is 1
+                hn_rva: peek_i64(gb, ilt_rva + k * 8)
+                if hn_rva is 0 
+                     go_imp: 0
+                if go_imp is 1
+                    nm: x_cstr(m, lo + hn_rva + 2)
+                    wid: x_win_id(nm)
+                    poke_i64(gb, iat_rva + k * 8, X_STUB + wid * 8)
+                    k: k + 1
+    x_perm_set(m, lo, 4096, 6)
+    sp: lo + X_MEM - 65536
+    x_perm_set(m, sp - 61440, 65536, 6)
+    poke_i64(gb, X_MEM - 65536, peek_i64(m, 320))
+    x_set_sp(m, sp)
+    poke_i64(m, 248, lo + 16777216)
+    ep: x_u32d(d, pe + 24 + 16)
+    x_set_rip(m, lo + ep)
+    return 1
+
+x86_load_macho m d fszn:
+    if fszn < 32 
+         return 0
+    ncmds: x_u32d(d, 16)
+    szcmds: x_u32d(d, 20)
+    if 32 + szcmds > fszn 
+         return 0
+    if ncmds < 2 
+         return 0
+    if ncmds > 64 
+         return 0
+    has_sig: 0
+    base: 0
+    entry: 0
+    entry_abs: 0
+    o: 32
+    ci: 0
+    as long as ci < ncmds
+        if o + 8 > fszn 
+             return 0
+        cmd: x_u32d(d, o)
+        csz: x_u32d(d, o + 4)
+        if csz < 8 
+             return 0
+        if o + csz > 32 + szcmds 
+             return 0
+        if cmd is 29 
+             has_sig: 1
+        if cmd is 25
+            vm: peek_i64(d, o + 24)
+            vms: peek_i64(d, o + 32)
+            fo: peek_i64(d, o + 40)
+            fsz: peek_i64(d, o + 48)
+            ip: x_u32d(d, o + 60)
+            if fo + fsz > fszn 
+                 return 0
+            if vms < fsz 
+                 return 0
+            if ip is not 0
+                if base is 0
+                    base: vm
+                    poke_i64(m, 216, base)
+                    x_rebase(m)
+                _sov_mem_copy(peek_i64(m, 176) + (vm - base), d + fo, fsz)
+                x_perm_set(m, vm, vms, ip)
+        if cmd is 2147483688 
+             entry: peek_i64(d, o + 8)
+        if cmd is 5
+            # LC_UNIXTHREAD: native thread state. x86_64 flavor 4 keeps rip
+            # at command offset 144 (AMD thread state, 21 slots); that value
+            # is an absolute address, not a file offset.
+            if x_u32d(d, o + 8) is 4
+                entry: peek_i64(d, o + 144)
+                entry_abs: 1
+        o: o + csz
+        ci: ci + 1
+    if o is not 32 + szcmds 
+         return 0
+    if band(peek_byte(d, 26), 32) is not 0
+        if has_sig is 0 
+             return 0
+    if base is 0 
+         return 0
+    poke_i64(m, 240, X_MAC)
+    sp: base + X_MEM - 65536
+    x_perm_set(m, sp - 61440, 65536 + 32768, 6)
+    x_w64(m, sp, 1)
+    x_set_sp(m, sp)
+    poke_i64(m, 248, base + 16777216)
+    if entry_abs is 1
+        x_set_rip(m, entry)
+    if not
+        x_set_rip(m, base + entry)
+    return 1
+
+x86_load m path:
+    d: file_read_all(path)
+    if d is 0 
+         return 0
+    fszn: file_size(path)
+    if fszn < 4 
+         return 0
+    if peek_byte(d, 0) is 77
+        if peek_byte(d, 1) is 90 
+             return x86_load_pe(m, d, fszn)
+    if peek_byte(d, 0) is 207
+        if peek_byte(d, 1) is 250
+            if peek_byte(d, 2) is 237
+                if peek_byte(d, 3) is 254 
+                     return x86_load_macho(m, d, fszn)
+    if peek_byte(d, 0) is not 127 
+         return 0
+    if fszn < 64 
+         return 0
+    phoff: peek_i64(d, 32)
+    phent: peek_raw16(d + 54, 0)
+    phnum: peek_raw16(d + 56, 0)
+    if phoff + phnum * phent > fszn 
+         return 0
+    entry: peek_i64(d, 24)
+    lo: 0
+    i: 0
+    as long as i < phnum
+        o: phoff + i * phent
+        pt: x_u32d(d, o)
+        pf: x_u32d(d, o + 4)
+        poff: peek_i64(d, o + 8)
+        pva: peek_i64(d, o + 16)
+        pfsz: peek_i64(d, o + 32)
+        pmsz: peek_i64(d, o + 40)
+        if pt is 1
+            if poff + pfsz > fszn 
+                 return 0
+            if lo is 0
+                lo: pva
+                poke_i64(m, 216, lo)
+                x_rebase(m)
+            _sov_mem_copy(peek_i64(m, 176) + (pva - lo), d + poff, pfsz)
+            x_perm_set(m, pva, pmsz, band(pf, 7))
+        i: i + 1
+    if lo is 0 
+         return 0
+    os: peek_i64(m, 336)
+    if os is 0
+        os: X_LINUX
+        abi: peek_byte(d, 7)
+        if abi is 9 
+             os: X_FBSD
+        if abi is 2 
+             os: X_NBSD
+        if abi is 12 
+             os: X_OBSD
+        if abi is 6 
+             os: X_ILLUM
+    poke_i64(m, 240, os)
+    sp: lo + X_MEM - 65536
+    x_perm_set(m, sp - 61440, 65536 + 32768, 6)
+    x_w64(m, sp, 1)
+    x_set_sp(m, sp)
+    # BSD entry: rdi holds the ps_strings block ([argc][argv...][NULL]);
+    # POSIX-style entries keep reading argc/argv from [rsp]/rsp+8.
+    x_setr(m, 7, sp)
+    poke_i64(m, 248, lo + 16777216)
+    x_set_rip(m, entry)
+    return 1
+
+# Pin the guest OS for the next x86_load (0 = sniff the ELF OSABI byte).
+x86_os m osid:
+    poke_i64(m, 336, osid)
+    return 0
+
+# Windows startup reads the process command line through GetCommandLineA,
+# which hands out base+512; this writes the guest command line there.
+x86_set_cmdline m s:
+    at: peek_i64(m, 216) + 512
+    n: str_len(s)
+    i: 0
+    as long as i < n
+        x_w8(m, at + i, peek_byte(s, i))
+        i: i + 1
+    x_w8(m, at + n, 0)
+    return 0
+
+# Write a real [argc][argv...][NULL] block plus the argument strings, then
+# point rdi and rsp at it the way the entry code of the pinned OS expects.
+x86_set_args m argc argv:
+    sp: peek_i64(m, 216) + X_MEM - 65536
+    x_perm_set(m, sp - 61440, 65536 + 32768, 6)
+    str_at: sp + 1024
+    i: 0
+    as long as i < argc
+        s: peek_i64(argv, 16 + i * 8)
+        n: str_len(s)
+        j: 0
+        as long as j < n
+            x_w8(m, str_at + j, peek_byte(s, j))
+            j: j + 1
+        x_w8(m, str_at + n, 0)
+        x_w64(m, sp + 8 + i * 8, str_at)
+        str_at: str_at + n + 1
+        i: i + 1
+    x_w64(m, sp + 8 + argc * 8, 0)
+    x_w64(m, sp, argc)
+    if peek_i64(m, 240) is X_HAIKU
+        x_setr(m, 7, argc)
+        x_setr(m, 6, sp + 8)
+    if not
+        x_setr(m, 7, sp)
+    x_set_sp(m, sp)
+    return 0
+
+x_check_fault m:
+    if peek_i64(m, 168) is 0 
+         return 0
+    ch: peek_i64(m, 400)
+    if ch > 0
+        poke_i64(m, 400, 0)
+        poke_i64(m, 168, 0)
+        x_set_rip(m, ch)
+        return 1
+    return 2
+
+x_step m:
+    p: x_rip(m)
+    if peek_i64(m, 240) is X_WIN
+        if p >= X_STUB
+            if p < X_STUB + 256 
+                 return x_win_api(m, (p - X_STUB) / 8)
+    off: p - peek_i64(m, 216)
+    if off < 0
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, p)
+        if x_check_fault(m) is 1 
+             return 1
+        return 0
+    if off >= X_MEM - 16
+        poke_i64(m, 168, 6)
+        poke_i64(m, 312, peek_i64(m, 128))
+        poke_i64(m, 232, p)
+        if x_check_fault(m) is 1 
+             return 1
+        return 0
+    pv: peek_byte(peek_i64(m, 664), off / 4096)
+    if band(pv, 1) is 0
+        poke_i64(m, 168, 8)
+        poke_i64(m, 232, p)
+        return 0
+    rex: 0
+    sz: 4
+    rep: 0
+    more_pre: 1
+    as long as more_pre is 1
+        b0: x_r8(m, p)
+        handled_pre: 0
+        if b0 is 240
+            p: p + 1
+            handled_pre: 1
+        if b0 is 38
+            p: p + 1
+            handled_pre: 1
+        if b0 is 46
+            p: p + 1
+            handled_pre: 1
+        if b0 is 54
+            p: p + 1
+            handled_pre: 1
+        if b0 is 62
+            p: p + 1
+            handled_pre: 1
+        if b0 is 100
+            p: p + 1
+            handled_pre: 1
+        if b0 is 101
+            p: p + 1
+            handled_pre: 1
+        if b0 is 242
+            rep: 2
+            p: p + 1
+            handled_pre: 1
+        if b0 is 243
+            if x_r8(m, p + 1) is 15
+                if x_r8(m, p + 2) is 30
+                    if x_r8(m, p + 3) is 250
+                        x_set_rip(m, p + 4)
+                        return 1
+            if x_r8(m, p + 1) is 144
+                x_set_rip(m, p + 2)
+                return 1
+            rep: 1
+            p: p + 1
+            handled_pre: 1
+        if b0 is 102
+            sz: 2
+            p: p + 1
+            handled_pre: 1
+        if b0 >= 64
+            if b0 <= 79
+                rex: b0
+                if band(rex, 8) is not 0 
+                     sz: 8
+                p: p + 1
+                handled_pre: 1
+        if handled_pre is 0 
+             more_pre: 0
+    poke_i64(m, 338, rep)
+    b: x_r8(m, p)
+    p: p + 1
+    if rep is 1
+        rcx: x_reg(m, 1)
+        rdi: x_reg(m, 7)
+        rsi: x_reg(m, 6)
+        if b is 164
+            if rcx > 0
+                if x_chk_w(m, rdi, rcx) < 0 
+                     return 0
+                _sov_mem_copy(x_here(m, rdi), x_here(m, rsi), rcx)
+                x_setr(m, 7, rdi + rcx)
+                x_setr(m, 6, rsi + rcx)
+                x_setr(m, 1, 0)
+            x_set_rip(m, p)
+            return 1
+        if b is 165
+            # rep movsw/movsd/movsq: sz words per step, rcx steps
+            n5: rcx * sz
+            if rcx > 0
+                if x_chk_w(m, rdi, n5) < 0 
+                     return 0
+                _sov_mem_copy(x_here(m, rdi), x_here(m, rsi), n5)
+                x_setr(m, 7, rdi + n5)
+                x_setr(m, 6, rsi + n5)
+                x_setr(m, 1, 0)
+            x_set_rip(m, p)
+            return 1
+        if b is 170
+            if rcx > 0
+                if x_chk_w(m, rdi, rcx) < 0 
+                     return 0
+                _sov_mem_set(x_here(m, rdi), band(x_reg(m, 0), 255), rcx)
+                x_setr(m, 7, rdi + rcx)
+                x_setr(m, 1, 0)
+            x_set_rip(m, p)
+            return 1
+        if b is 171
+            if rcx > 0
+                if x_chk_w(m, rdi, rcx * sz) < 0 
+                     return 0
+                av: x_reg(m, 0)
+                if av is 0 
+                     _sov_mem_set(x_here(m, rdi), 0, rcx * sz)
+                if not
+                    k: 0
+                    as long as k < rcx
+                        x_w64(m, rdi + k * sz, av)
+                        k: k + 1
+                x_setr(m, 7, rdi + rcx * sz)
+                x_setr(m, 1, 0)
+            x_set_rip(m, p)
+            return 1
+    if b is 144
+        x_set_rip(m, p)
+        return 1
+    if b is 252
+        x_set_rip(m, p)
+        return 1
+    if b >= 80
+        if b <= 87
+            r: (b - 80) + band(rex, 1) * 8
+            x_push(m, x_reg(m, r))
+            x_set_rip(m, p)
+            return 1
+    if b >= 88
+        if b <= 95
+            r: (b - 88) + band(rex, 1) * 8
+            x_setr(m, r, x_pop(m))
+            x_set_rip(m, p)
+            return 1
+    if b is 104
+        x_push(m, x_s32(m, p))
+        x_set_rip(m, p + 4)
+        return 1
+    if b is 106
+        x_push(m, x_s8(m, p))
+        x_set_rip(m, p + 1)
+        return 1
+    if b is 201
+        x_set_sp(m, x_reg(m, 5))
+        x_setr(m, 5, x_pop(m))
+        x_set_rip(m, p)
+        return 1
+    if b is 195
+        v: x_pop(m)
+        if v is peek_i64(m, 320)
+            poke_i64(m, 168, 1)
+            return 0
+        x_set_rip(m, v)
+        return 1
+    if b is 153
+        if x_sval(x_reg(m, 0), sz) < 0 
+             x_rset(m, 2, sz, 0 - 1)
+        if not 
+             x_rset(m, 2, sz, 0)
+        x_set_rip(m, p)
+        return 1
+    if b >= 145
+        if b <= 151
+            r: (b - 144) + band(rex, 1) * 8
+            tv: x_rget(m, 0, sz)
+            x_rset(m, 0, sz, x_rget(m, r, sz))
+            x_rset(m, r, sz, tv)
+            x_set_rip(m, p)
+            return 1
+    if b >= 176
+        if b <= 183
+            r: (b - 176) + band(rex, 1) * 8
+            poke_i64(m, 2008, rex)
+            x_rset(m, r, 1, x_r8(m, p))
+            x_set_rip(m, p + 1)
+            return 1
+    if b >= 184
+        if b <= 191
+            r: (b - 184) + band(rex, 1) * 8
+            if sz is 8
+                x_setr(m, r, x_r64(m, p))
+                x_set_rip(m, p + 8)
+                return 1
+            x_rset(m, r, sz, x_r32(m, p))
+            x_set_rip(m, p + 4)
+            return 1
+    if b is 136
+        q: x_modrm(m, p, rex, 0)
+        x_rm_set(m, 1, x_rget(m, x_md_reg(m), 1))
+        fc: x_check_fault(m)
+        if fc is not 0 
+             return 2 - fc
+        x_set_rip(m, q)
+        return 1
+    if b is 137
+        q: x_modrm(m, p, rex, 0)
+        x_rm_set(m, sz, x_rget(m, x_md_reg(m), sz))
+        fc: x_check_fault(m)
+        if fc is not 0 
+             return 2 - fc
+        x_set_rip(m, q)
+        return 1
+    if b is 138
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, 1)
+        fc: x_check_fault(m)
+        if fc is 1 
+             return 1
+        if fc is 2 
+             return 0
+        x_rset(m, x_md_reg(m), 1, v)
+        x_set_rip(m, q)
+        return 1
+    if b is 139
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        fc: x_check_fault(m)
+        if fc is 1 
+             return 1
+        if fc is 2 
+             return 0
+        x_rset(m, x_md_reg(m), sz, v)
+        x_set_rip(m, q)
+        return 1
+    if b is 141
+        q: x_modrm(m, p, rex, 0)
+        x_rset(m, x_md_reg(m), sz, peek_i64(m, 376))
+        x_set_rip(m, q)
+        return 1
+    if b is 198
+        q: x_modrm(m, p, rex, 1)
+        x_rm_set(m, 1, x_r8(m, q))
+        x_set_rip(m, q + 1)
+        return 1
+    if b is 199
+        q: x_modrm(m, p, rex, 4)
+        x_rm_set(m, sz, x_s32(m, q))
+        x_set_rip(m, q + 4)
+        return 1
+    if b is 134
+        q: x_modrm(m, p, rex, 0)
+        a: x_rm_get(m, 1)
+        rv: x_rget(m, x_md_reg(m), 1)
+        x_rm_set(m, 1, rv)
+        x_rset(m, x_md_reg(m), 1, a)
+        x_set_rip(m, q)
+        return 1
+    if b is 135
+        q: x_modrm(m, p, rex, 0)
+        a: x_rm_get(m, sz)
+        rv: x_rget(m, x_md_reg(m), sz)
+        x_rm_set(m, sz, rv)
+        x_rset(m, x_md_reg(m), sz, a)
+        x_set_rip(m, q)
+        return 1
+    if b is 99
+        q: x_modrm(m, p, rex, 0)
+        x_rset(m, x_md_reg(m), sz, x_sval(x_rm_get(m, 4), 4))
+        x_set_rip(m, q)
+        return 1
+    if b < 64
+        if (b % 8) < 6
+            alu_op: b / 8
+            rem: b % 8
+            if rem < 4
+                wsz: sz
+                if rem % 2 is 0 
+                     wsz: 1
+                q: x_modrm(m, p, rex, 0)
+                if rem < 2
+                    a: x_rm_get(m, wsz)
+                    bb: x_rget(m, x_md_reg(m), wsz)
+                    r: x_alu(m, alu_op, a, bb, wsz)
+                    if alu_op is not 7 
+                         x_rm_set(m, wsz, r)
+                if not
+                    a: x_rget(m, x_md_reg(m), wsz)
+                    bb: x_rm_get(m, wsz)
+                    r: x_alu(m, alu_op, a, bb, wsz)
+                    if alu_op is not 7 
+                         x_rset(m, x_md_reg(m), wsz, r)
+                x_set_rip(m, q)
+                return 1
+            if rem is 4
+                a: x_rget(m, 0, 1)
+                imm: x_r8(m, p)
+                r: x_alu(m, alu_op, a, imm, 1)
+                if alu_op is not 7 
+                     x_rset(m, 0, 1, r)
+                x_set_rip(m, p + 1)
+                return 1
+            a: x_rget(m, 0, sz)
+            imm: x_s32(m, p)
+            r: x_alu(m, alu_op, a, imm, sz)
+            if alu_op is not 7 
+                 x_rset(m, 0, sz, r)
+            x_set_rip(m, p + 4)
+            return 1
+    if b is 128
+        q: x_modrm(m, p, rex, 1)
+        alu_op: x_md_reg(m) % 8
+        r: x_alu(m, alu_op, x_rm_get(m, 1), x_r8(m, q), 1)
+        if alu_op is not 7 
+             x_rm_set(m, 1, r)
+        x_set_rip(m, q + 1)
+        return 1
+    if b is 129
+        q: x_modrm(m, p, rex, 4)
+        alu_op: x_md_reg(m) % 8
+        r: x_alu(m, alu_op, x_rm_get(m, sz), x_s32(m, q), sz)
+        if alu_op is not 7 
+             x_rm_set(m, sz, r)
+        x_set_rip(m, q + 4)
+        return 1
+    if b is 131
+        q: x_modrm(m, p, rex, 1)
+        alu_op: x_md_reg(m) % 8
+        r: x_alu(m, alu_op, x_rm_get(m, sz), x_s8(m, q), sz)
+        if alu_op is not 7 
+             x_rm_set(m, sz, r)
+        x_set_rip(m, q + 1)
+        return 1
+    if b is 132
+        q: x_modrm(m, p, rex, 0)
+        x_alu(m, 4, x_rm_get(m, 1), x_rget(m, x_md_reg(m), 1), 1)
+        x_set_rip(m, q)
+        return 1
+    if b is 133
+        q: x_modrm(m, p, rex, 0)
+        x_alu(m, 4, x_rm_get(m, sz), x_rget(m, x_md_reg(m), sz), sz)
+        x_set_rip(m, q)
+        return 1
+    if b is 168
+        x_alu(m, 4, x_rget(m, 0, 1), x_r8(m, p), 1)
+        x_set_rip(m, p + 1)
+        return 1
+    if b is 169
+        x_alu(m, 4, x_rget(m, 0, sz), x_s32(m, p), sz)
+        x_set_rip(m, p + 4)
+        return 1
+    if b is 105
+        q: x_modrm(m, p, rex, 4)
+        a: x_sval(x_rm_get(m, sz), sz)
+        imm: x_s32(m, q)
+        x_rset(m, x_md_reg(m), sz, a * imm)
+        poke_i64(m, 160, 0)
+        poke_i64(m, 152, 0)
+        x_set_rip(m, q + 4)
+        return 1
+    if b is 107
+        q: x_modrm(m, p, rex, 1)
+        a: x_sval(x_rm_get(m, sz), sz)
+        imm: x_s8(m, q)
+        x_rset(m, x_md_reg(m), sz, a * imm)
+        poke_i64(m, 160, 0)
+        poke_i64(m, 152, 0)
+        x_set_rip(m, q + 1)
+        return 1
+    if b is 192 
+         return x_shift_ins(m, p, rex, 1, 0)
+    if b is 193 
+         return x_shift_ins(m, p, rex, sz, 0)
+    if b is 208 
+         return x_shift_ins(m, p, rex, 1, 1)
+    if b is 209 
+         return x_shift_ins(m, p, rex, sz, 1)
+    if b is 210 
+         return x_shift_ins(m, p, rex, 1, 2)
+    if b is 211 
+         return x_shift_ins(m, p, rex, sz, 2)
+    if b is 246 
+         return x_grp3(m, p, rex, 1)
+    if b is 247 
+         return x_grp3(m, p, rex, sz)
+    if b is 254 
+         return x_grp5(m, p, rex, 1)
+    if b is 255 
+         return x_grp5(m, p, rex, sz)
+    if b >= 112
+        if b <= 127
+            d: x_s8(m, p)
+            if x_cond(m, b - 112) is 1
+                x_set_rip(m, p + 1 + d)
+                return 1
+            x_set_rip(m, p + 1)
+            return 1
+    if b >= 224 and b <= 226
+        # LOOP/LOOPE/LOOPNE decrement RCX without changing arithmetic flags.
+        count: x_reg(m, 1) - 1
+        x_setr(m, 1, count)
+        take: count is not 0
+        if b is 225 
+             take: take and x_cond(m, 4)
+        if b is 224 
+             take: take and x_cond(m, 5)
+        d: x_s8(m, p)
+        if take 
+             x_set_rip(m, p + 1 + d)
+        if not 
+             x_set_rip(m, p + 1)
+        return 1
+    if b is 227
+        d: x_s8(m, p)
+        if x_reg(m, 1) is 0
+            x_set_rip(m, p + 1 + d)
+            return 1
+        x_set_rip(m, p + 1)
+        return 1
+    if b is 232
+        d: x_s32(m, p)
+        x_push(m, p + 4)
+        x_set_rip(m, p + 4 + d)
+        return 1
+    if b is 233
+        d: x_s32(m, p)
+        x_set_rip(m, p + 4 + d)
+        return 1
+    if b is 235
+        d: x_s8(m, p)
+        x_set_rip(m, p + 1 + d)
+        return 1
+    if b is 152
+        # 98 cwde/cdqe: sign-extend eax into rax
+        v32: band(x_reg(m, 0), 4294967295)
+        x_setr(m, 0, x_sval(v32, 4))
+        x_set_rip(m, p)
+        return 1
+    if b is 153
+        # 99 cwq/cqo: rdx:rax <- sign-extend of eax/rax (idiv expects it)
+        if sz is 2
+            v16: band(x_reg(m, 0), 65535)
+            x_setr(m, 2, x_sval(v16, 2))
+        if not
+            v: x_reg(m, 0)
+            if sz is 4
+                x_setr(m, 2, x_sval(band(v, 4294967295), 4))
+            if not
+                if v < 0 
+                     x_setr(m, 2, 0 - 1)
+                if not 
+                     x_setr(m, 2, 0)
+        x_set_rip(m, p)
+        return 1
+    if b is 205
+        # cd imm8: int 0x80 carries the legacy 32-bit ABI (eax = nr,
+        # ebx/ecx/edx = the first three arguments). Route it through the
+        # same dispatcher with the registers remapped.
+        imm: x_r8(m, p)
+        if imm is 128
+            nr80: band(x_reg(m, 0), 4294967295)
+            x_setr(m, 0, nr80)
+            a80: x_reg(m, 3)
+            b80: x_reg(m, 1)
+            c80: x_reg(m, 2)
+            x_setr(m, 7, a80)
+            x_setr(m, 6, b80)
+            x_setr(m, 2, c80)
+            q80: x_syscall(m, p + 1)
+            return q80
+    if b is 15 
+         return x_step_0f(m, p, rex, sz)
+    poke_i64(m, 168, 2)
+    poke_i64(m, 232, p - 1)
+    return 0
+
+x_shift_ins m p rex wsz mode:
+    q: 0
+    cnt: 1
+    nq: 0
+    if mode is 0
+        q: x_modrm(m, p, rex, 1)
+        cnt: band(x_r8(m, q), 63)
+        nq: q + 1
+    if mode is 1
+        q: x_modrm(m, p, rex, 0)
+        cnt: 1
+        nq: q
+    if mode is 2
+        q: x_modrm(m, p, rex, 0)
+        cnt: band(x_reg(m, 1), 63)
+        nq: q
+    if cnt is 0
+        x_set_rip(m, nq)
+        return 1
+    sop: x_md_reg(m) % 8
+    v: x_rm_get(m, wsz)
+    r: v
+    if sop is 4 
+         r: bshl(v, cnt)
+    if sop is 5 
+         r: bshr(x_mask(v, wsz), cnt)
+    if sop is 7 
+         r: bsar(x_sval(v, wsz), cnt)
+    if sop is 0
+        bits: wsz * 8
+        c: cnt % bits
+        uv: x_mask(v, wsz)
+        r: bor(bshl(uv, c), bshr(uv, bits - c))
+    if sop is 1
+        bits: wsz * 8
+        c: cnt % bits
+        uv: x_mask(v, wsz)
+        r: bor(bshr(uv, c), bshl(uv, bits - c))
+    x_rm_set(m, wsz, r)
+    x_set_zs(m, r, wsz)
+    x_set_rip(m, nq)
+    return 1
+
+# full-width product high half: rdx for the one-operand mul/imul forms.
+# 32-bit limbs keep every intermediate inside 64-bit wraparound arithmetic.
+x_mul_hi m a b wsz signed:
+    if wsz is 4
+        return band(bshr(a * b, 32), 4294967295)
+    a_lo: band(a, 4294967295)
+    a_hi: bshr(a, 32)
+    b_lo: band(b, 4294967295)
+    b_hi: bshr(b, 32)
+    p_ll: a_lo * b_lo
+    p_lh: a_lo * b_hi
+    p_hl: a_hi * b_lo
+    p_hh: a_hi * b_hi
+    mid: bshr(p_ll, 32) + band(p_lh, 4294967295) + band(p_hl, 4294967295)
+    hi: p_hh + bshr(p_lh, 32) + bshr(p_hl, 32) + bshr(mid, 32)
+    if signed is 1
+        if a < 0 
+             hi: hi - b
+        if b < 0 
+             hi: hi - a
+    return hi
+
+x_grp3 m p rex wsz:
+    subop: (x_r8(m, p) / 8) % 8
+    if subop < 2
+        if wsz is 1
+            q: x_modrm(m, p, rex, 1)
+            x_alu(m, 4, x_rm_get(m, 1), x_r8(m, q), 1)
+            x_set_rip(m, q + 1)
+            return 1
+        q: x_modrm(m, p, rex, 4)
+        x_alu(m, 4, x_rm_get(m, wsz), x_s32(m, q), wsz)
+        x_set_rip(m, q + 4)
+        return 1
+    q: x_modrm(m, p, rex, 0)
+    v: x_rm_get(m, wsz)
+    if subop is 2
+        x_rm_set(m, wsz, bxor(v, 0 - 1))
+        x_set_rip(m, q)
+        return 1
+    if subop is 3
+        r: x_alu(m, 5, 0, v, wsz)
+        x_rm_set(m, wsz, r)
+        x_set_rip(m, q)
+        return 1
+    if subop is 4
+        a: x_rget(m, 0, wsz)
+        x_rset(m, 0, wsz, a * v)
+        x_rset(m, 2, wsz, x_mul_hi(m, a, v, wsz, 0))
+        poke_i64(m, 160, 0)
+        poke_i64(m, 152, 0)
+        x_set_rip(m, q)
+        return 1
+    if subop is 5
+        a: x_sval(x_rget(m, 0, wsz), wsz)
+        dv: x_sval(v, wsz)
+        x_rset(m, 0, wsz, a * dv)
+        x_rset(m, 2, wsz, x_mul_hi(m, a, dv, wsz, 1))
+        poke_i64(m, 160, 0)
+        poke_i64(m, 152, 0)
+        x_set_rip(m, q)
+        return 1
+    if subop is 6
+        # DIV consumes the unsigned double-width dividend, including AH.
+        dv: x_mask(v, wsz)
+        low: x_rget(m, 0, wsz)
+        high: x_rget(m, 2, wsz)
+        if wsz is 1 
+             high: band(bshr(x_reg(m, 0), 8), 255)
+        if dv is 0 or x_ult(high, dv) is 0
+            poke_i64(m, 168, 5)
+            return 0
+        quo: 0
+        rem: high
+        bit: wsz * 8
+        as long as bit > 0
+            bit: bit - 1
+            carry: band(bshr(rem, wsz * 8 - 1), 1)
+            rem: x_mask(bor(bshl(rem, 1), band(bshr(low, bit), 1)), wsz)
+            if carry is 1 or x_ult(rem, dv) is 0
+                rem: x_mask(rem - dv, wsz)
+                quo: bor(quo, bshl(1, bit))
+        if wsz is 1
+            x_rset(m, 0, 2, bor(quo, bshl(rem, 8)))
+        if not
+            x_rset(m, 0, wsz, quo)
+            x_rset(m, 2, wsz, rem)
+        x_set_rip(m, q)
+        return 1
+    dv: x_sval(v, wsz)
+    if dv is 0
+        poke_i64(m, 168, 5)
+        return 0
+    a: x_sval(x_rget(m, 0, wsz), wsz)
+    quo: a / dv
+    rem: a - quo * dv
+    x_rset(m, 0, wsz, quo)
+    x_rset(m, 2, wsz, rem)
+    x_set_rip(m, q)
+    return 1
+
+x_grp5 m p rex wsz:
+    q: x_modrm(m, p, rex, 0)
+    subop: x_md_reg(m) % 8
+    if subop is 0
+        ocf: peek_i64(m, 152)
+        r: x_alu(m, 0, x_rm_get(m, wsz), 1, wsz)
+        poke_i64(m, 152, ocf)
+        x_rm_set(m, wsz, r)
+        x_set_rip(m, q)
+        return 1
+    if subop is 1
+        ocf: peek_i64(m, 152)
+        r: x_alu(m, 5, x_rm_get(m, wsz), 1, wsz)
+        poke_i64(m, 152, ocf)
+        x_rm_set(m, wsz, r)
+        x_set_rip(m, q)
+        return 1
+    if subop is 2
+        tgt: x_rm_get(m, 8)
+        x_push(m, q)
+        x_set_rip(m, tgt)
+        return 1
+    if subop is 4
+        tgt: x_rm_get(m, 8)
+        x_set_rip(m, tgt)
+        return 1
+    if subop is 6
+        v: x_rm_get(m, 8)
+        x_push(m, v)
+        x_set_rip(m, q)
+        return 1
+    poke_i64(m, 168, 2)
+    return 0
+
+x_step_0f m p rex sz:
+    b2: x_r8(m, p)
+    p: p + 1
+    if b2 is 5 
+         return x_syscall(m, p)
+    rep: peek_i64(m, 338)
+    fp_handled: x_sse_float(m, p, rex, sz, rep, b2)
+    if fp_handled is 1 
+         return 1
+    if b2 is 110
+        if band(rex, 8) is not 0
+            # 66 REX.W 0f 6e movq xmm, r/m64 (fx-lane materialization)
+            q: x_modrm(m, p, rex, 0)
+            v: x_rm_get(m, 8)
+            d: x_md_reg(m)
+            dummy: x_xmm_set(m, d, v, 0)
+            x_set_rip(m, q)
+            return 1
+        if sz is 2
+            # 66 0f 6e movd xmm, r/m32
+            q: x_modrm(m, p, rex, 0)
+            v: x_rm_get(m, 4)
+            d: x_md_reg(m)
+            dummy: x_xmm_set(m, d, v, 0)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 126
+        if band(rex, 8) is not 0
+            # 66 REX.W 0f 7e movq r/m64, xmm
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            x_rm_set(m, 8, x_xmm_lo(m, d))
+            x_set_rip(m, q)
+            return 1
+        if sz is 2
+            # 66 0f 7e movd r/m32, xmm
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            x_rm_set(m, 4, band(x_xmm_lo(m, d), 4294967295))
+            x_set_rip(m, q)
+            return 1
+        if rep is 1
+            # f3 0f 7e movq xmm, r/m64
+            q: x_modrm(m, p, rex, 0)
+            v: x_rm_get(m, 8)
+            d: x_md_reg(m)
+            dummy: x_xmm_set(m, d, v, 0)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 111
+        if rep is 1
+            # f3 0f 6f movdqu xmm, r/m128
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_load16(m)
+            x_set_rip(m, q)
+            return 1
+        if sz is 2
+            # 66 0f 6f movdqa xmm, r/m128
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_load16(m)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 127
+        if rep is 1
+            # f3 0f 7f movdqu m, xmm
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_store16(m)
+            x_set_rip(m, q)
+            return 1
+        if sz is 2
+            # 66 0f 7f movdqa m, xmm
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_store16(m)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 40
+        if rep is 2
+            # f2 0f 28 movapd == aligned 16-byte load
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_load16(m)
+            x_set_rip(m, q)
+            return 1
+        # 0f 28 movaps xmm, r/m128
+        q: x_modrm(m, p, rex, 0)
+        dummy: x_sse_load16(m)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 16
+        if rep is 2
+            # f2 0f 10 movsd xmm, r/m64: 8 bytes; the high qword is preserved
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            if peek_i64(m, 368) is 1
+                x_rm_set(m, 8, 0)
+            if not
+                a: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, x_r64(m, a), x_xmm_hi(m, d))
+            x_set_rip(m, q)
+            return 1
+        if rep is 1
+            # f3 0f 10 movss xmm, r/m32: 4 bytes; the rest is preserved
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            if peek_i64(m, 368) is 1
+                s: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bor(band(x_xmm_lo(m, d), 18446744069414584320), band(x_xmm_lo(m, s), 4294967295)), x_xmm_hi(m, d))
+            if not
+                a: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bor(band(x_xmm_lo(m, d), 18446744069414584320), x_r32(m, a)), x_xmm_hi(m, d))
+            x_set_rip(m, q)
+            return 1
+        # 0f 10 movups xmm, r/m128
+        q: x_modrm(m, p, rex, 0)
+        dummy: x_sse_load16(m)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 41
+        if rep is 2
+            # f2 0f 29 movapd == aligned 16-byte store
+            q: x_modrm(m, p, rex, 0)
+            dummy: x_sse_store16(m)
+            x_set_rip(m, q)
+            return 1
+        # 0f 29 movaps m, xmm
+        q: x_modrm(m, p, rex, 0)
+        dummy: x_sse_store16(m)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 17
+        if rep is 2
+            # f2 0f 11 movsd m64, xmm: 8 bytes only
+            q: x_modrm(m, p, rex, 0)
+            if peek_i64(m, 368) is 0
+                a: peek_i64(m, 376)
+                d: x_md_reg(m)
+                x_w64(m, a, x_xmm_lo(m, d))
+            x_set_rip(m, q)
+            return 1
+        if rep is 1
+            # f3 0f 11 movss m32, xmm: 4 bytes only
+            q: x_modrm(m, p, rex, 0)
+            if peek_i64(m, 368) is 0
+                a: peek_i64(m, 376)
+                d: x_md_reg(m)
+                x_w32(m, a, band(x_xmm_lo(m, d), 4294967295))
+            x_set_rip(m, q)
+            return 1
+        # 0f 11 movups m, xmm
+        q: x_modrm(m, p, rex, 0)
+        dummy: x_sse_store16(m)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 23
+        # 0f 17 movhps m64, xmm: store the HIGH qword only (8 bytes)
+        q: x_modrm(m, p, rex, 0)
+        if peek_i64(m, 368) is 0
+            a: peek_i64(m, 376)
+            d: x_md_reg(m)
+            x_w64(m, a, x_xmm_hi(m, d))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 96
+        if sz is 2
+            # 66 0f 60 punpcklbw xmm, r/m128 (byte interleave of low halves)
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            slo: x_sse_src_lo(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            lo: 0
+            hi: 0
+            k: 0
+            as long as k < 4
+                lo: bor(lo, bshl(x_sse_byte(m, bshr(dlo, k * 8)), k * 16))
+                lo: bor(lo, bshl(x_sse_byte(m, bshr(slo, k * 8)), k * 16 + 8))
+                k: k + 1
+            dummy: x_xmm_set(m, d, lo, dhi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 97
+        if sz is 2
+            # 66 0f 61 punpcklwd
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            slo: x_sse_src_lo(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            lo: bor(band(dlo, 65535), bshl(band(slo, 65535), 16))
+            lo: bor(lo, bshl(band(bshr(dlo, 16), 65535), 32))
+            lo: bor(lo, bshl(band(bshr(slo, 16), 65535), 48))
+            dummy: x_xmm_set(m, d, lo, dhi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 108
+        if sz is 2
+            # 66 0f 6c punpcklqdq xmm, r/m64
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            slo: x_sse_src_lo(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            dummy: x_xmm_set(m, d, dlo, slo)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 112
+        if rep is 2
+            # f2 0f 70 pshuflw xmm, r/m128, imm8 (low 4 words)
+            q: x_modrm(m, p, rex, 0)
+            v: x_sse_src_lo(m)
+            imm: x_r8(m, q)
+            q2: q + 1
+            d: x_md_reg(m)
+            dhi: x_xmm_hi(m, d)
+            w0: band(bshr(v, (band(imm, 3)) * 16), 65535)
+            w1: band(bshr(v, (band(bshr(imm, 2), 3)) * 16), 65535)
+            w2: band(bshr(v, (band(bshr(imm, 4), 3)) * 16), 65535)
+            w3: band(bshr(v, (band(bshr(imm, 6), 3)) * 16), 65535)
+            lo: bor(bor(w0, bshl(w1, 16)), bor(bshl(w2, 32), bshl(w3, 48)))
+            dummy: x_xmm_set(m, d, lo, dhi)
+            x_set_rip(m, q2)
+            return 1
+        if sz is 2
+            # 66 0f 70 pshufd xmm, r/m128, imm8
+            q: x_modrm(m, p, rex, 0)
+            v: x_sse_src_lo(m)
+            v2: x_sse_src_hi(m)
+            imm: x_r8(m, q)
+            q2: q + 1
+            d: x_md_reg(m)
+            lo: bor(band(bshr(v, (band(imm, 3)) * 32), 4294967295), bshl(band(bshr(v, (band(bshr(imm, 2), 3)) * 32), 4294967295), 32))
+            hi: bor(band(bshr(v2, (band(bshr(imm, 4), 3)) * 32), 4294967295), bshl(band(bshr(v2, (band(bshr(imm, 6), 3)) * 32), 4294967295), 32))
+            dummy: x_xmm_set(m, d, lo, hi)
+            x_set_rip(m, q2)
+            return 1
+    if b2 is 98
+        if sz is 2
+            # 66 0f 62 punpckldq xmm, r/m128: [d0 s0 d1 s1]
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            slo: x_sse_src_lo(m)
+            shi: x_sse_src_hi(m)
+            lo: bor(band(dlo, 4294967295), bshl(band(slo, 4294967295), 32))
+            hi: bor(bshr(dlo, 32), bshl(bshr(slo, 32), 32))
+            dummy: x_xmm_set(m, d, lo, hi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 214
+        if sz is 2
+            # 66 0f d6 movq r/m64, xmm (store the low qword)
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            x_rm_set(m, 8, x_xmm_lo(m, d))
+            x_set_rip(m, q)
+            return 1
+    if b2 is 198
+        if sz is 2
+            # 66 0f c6 shufpd xmm, r/m128, imm8
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            slo: x_sse_src_lo(m)
+            shi: x_sse_src_hi(m)
+            imm: x_r8(m, q)
+            q2: q + 1
+            lo: slo
+            hi: shi
+            if band(imm, 1) is 1 
+                 lo: shi
+            if band(bshr(imm, 1), 1) is 1 
+                 hi: shi
+            if not
+                hi: slo
+            dummy: x_xmm_set(m, d, lo, hi)
+            x_set_rip(m, q2)
+            return 1
+    if b2 is 118
+        if sz is 2
+            # 66 0f 76 pcmpeqd
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            slo: x_sse_src_lo(m)
+            shi: x_sse_src_hi(m)
+            lo: 0
+            hi: 0
+            k: 0
+            as long as k < 2
+                if band(bshr(dlo, k * 32), 4294967295) is band(bshr(slo, k * 32), 4294967295) 
+                     lo: bor(lo, bshl(4294967295, k * 32))
+                if band(bshr(dhi, k * 32), 4294967295) is band(bshr(shi, k * 32), 4294967295) 
+                     hi: bor(hi, bshl(4294967295, k * 32))
+                k: k + 1
+            dummy: x_xmm_set(m, d, lo, hi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 109
+        if sz is 2
+            # 66 0f 6d punpckhqdq xmm, r/m128
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dhi: x_xmm_hi(m, d)
+            slo: x_sse_src_lo(m)
+            shi: x_sse_src_hi(m)
+            dummy: x_xmm_set(m, d, dhi, shi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 175
+        # 0f af imul r, r/m
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        r: x_sval(x_rget(m, x_md_reg(m), sz), sz) * x_sval(v, sz)
+        x_rset(m, x_md_reg(m), sz, r)
+        poke_i64(m, 136, 0)
+        poke_i64(m, 144, 0)
+        poke_i64(m, 152, 0)
+        poke_i64(m, 160, 0)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 188
+        # 0f bc bsf/tzcnt r, r/m (f3 = tzcnt: zero yields the width)
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        if v is 0
+            if rep is 1
+                x_rset(m, x_md_reg(m), sz, sz * 8)
+            x_set_rip(m, q)
+            return 1
+        pos: 0
+        w: v
+        as long as band(w, 1) is 0
+            w: bshr(w, 1)
+            pos: pos + 1
+        x_rset(m, x_md_reg(m), sz, pos)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 189
+        # 0f bd bsr/lzcnt r, r/m (f3/f2 = lzcnt: zero yields the width)
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        if v is 0
+            if rep is 1
+                x_rset(m, x_md_reg(m), sz, sz * 8)
+            x_set_rip(m, q)
+            return 1
+        pos: 0
+        w: v
+        as long as w is not 0
+            w: bshr(w, 1)
+            pos: pos + 1
+        if rep is 2
+            x_rset(m, x_md_reg(m), sz, sz * 8 - pos)
+        if not
+            x_rset(m, x_md_reg(m), sz, pos - 1)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 163
+        # 0f a3 bt r/m, reg: CF <- tested bit
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        btb: band(x_rget(m, x_md_reg(m), sz), 63)
+        btv: band(bshr(v, btb), 1)
+        poke_i64(m, 152, btv)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 171
+        # 0f ab bts r/m, reg
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        btb: band(x_rget(m, x_md_reg(m), sz), 63)
+        poke_i64(m, 152, band(bshr(v, btb), 1))
+        x_rm_set(m, sz, bor(v, bshl(1, btb)))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 179
+        # 0f b3 btr r/m, reg
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        btb: band(x_rget(m, x_md_reg(m), sz), 63)
+        poke_i64(m, 152, band(bshr(v, btb), 1))
+        x_rm_set(m, sz, band(v, 0 - 1 - bshl(1, btb)))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 187
+        # 0f bb btc r/m, reg
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        btb: band(x_rget(m, x_md_reg(m), sz), 63)
+        poke_i64(m, 152, band(bshr(v, btb), 1))
+        if band(bshr(v, btb), 1) is 1
+            x_rm_set(m, sz, band(v, 0 - 1 - bshl(1, btb)))
+        if not
+            x_rm_set(m, sz, bor(v, bshl(1, btb)))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 186
+        # 0f ba /4 bt, /5 bts, /6 btr, /7 btc r/m, imm8
+        q: x_modrm(m, p, rex, 1)
+        bsop: x_md_reg(m) % 8
+        if bsop >= 4
+            if bsop <= 7
+                v: x_rm_get(m, sz)
+                imm: band(x_r8(m, q), 63)
+                poke_i64(m, 152, band(bshr(v, imm), 1))
+                if bsop is 5
+                    x_rm_set(m, sz, bor(v, bshl(1, imm)))
+                if bsop is 6
+                    x_rm_set(m, sz, band(v, 0 - 1 - bshl(1, imm)))
+                if bsop is 7
+                    if band(bshr(v, imm), 1) is 1
+                        x_rm_set(m, sz, band(v, 0 - 1 - bshl(1, imm)))
+                    if not
+                        x_rm_set(m, sz, bor(v, bshl(1, imm)))
+                x_set_rip(m, q + 1)
+                return 1
+    if b2 is 31
+        # 0f 1f /0 multi-byte NOP: decode the operand and skip it
+        q: x_modrm(m, p, rex, 0)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 239
+        if sz is 2
+            # 66 0f ef pxor xmm, r/m128
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            if peek_i64(m, 368) is 1
+                s: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bxor(dlo, x_xmm_lo(m, s)), bxor(dhi, x_xmm_hi(m, s)))
+            if not
+                a: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bxor(dlo, x_r64(m, a)), bxor(dhi, x_r64(m, a + 8)))
+            x_set_rip(m, q)
+            return 1
+    if b2 is 235
+        if sz is 2
+            # 66 0f eb por
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            if peek_i64(m, 368) is 1
+                s: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bor(dlo, x_xmm_lo(m, s)), bor(dhi, x_xmm_hi(m, s)))
+            if not
+                a: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, bor(dlo, x_r64(m, a)), bor(dhi, x_r64(m, a + 8)))
+            x_set_rip(m, q)
+            return 1
+    if b2 is 219
+        if sz is 2
+            # 66 0f db pand
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            if peek_i64(m, 368) is 1
+                s: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, band(dlo, x_xmm_lo(m, s)), band(dhi, x_xmm_hi(m, s)))
+            if not
+                a: peek_i64(m, 376)
+                dummy: x_xmm_set(m, d, band(dlo, x_r64(m, a)), band(dhi, x_r64(m, a + 8)))
+            x_set_rip(m, q)
+            return 1
+    if b2 is 116
+        if sz is 2
+            # 66 0f 74 pcmpeqb xmm, r/m128 -> 16 boolean bytes
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            dlo: x_xmm_lo(m, d)
+            dhi: x_xmm_hi(m, d)
+            slo: x_sse_src_lo(m)
+            shi: x_sse_src_hi(m)
+            lo: 0
+            hi: 0
+            k: 0
+            as long as k < 8
+                if x_sse_byte(m, bshr(dlo, k * 8)) is x_sse_byte(m, bshr(slo, k * 8)) 
+                     lo: bor(lo, bshl(255, k * 8))
+                if x_sse_byte(m, bshr(dhi, k * 8)) is x_sse_byte(m, bshr(shi, k * 8)) 
+                     hi: bor(hi, bshl(255, k * 8))
+                k: k + 1
+            dummy: x_xmm_set(m, d, lo, hi)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 215
+        if sz is 2
+            # 66 0f d7 pmovmskb r32, xmm -> byte sign bits
+            q: x_modrm(m, p, rex, 0)
+            d: peek_i64(m, 376)
+            v: 0
+            k: 0
+            as long as k < 8
+                if band(bshr(x_xmm_lo(m, d), k * 8 + 7), 1) is 1 
+                     v: bor(v, bshl(1, k))
+                if band(bshr(x_xmm_hi(m, d), k * 8 + 7), 1) is 1 
+                     v: bor(v, bshl(1, k + 8))
+                k: k + 1
+            x_rset(m, x_md_reg(m), 4, v)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 22
+        # 0f 16: movhps (mem: load into hi) / movlhps (reg: hi = src lo)
+        q: x_modrm(m, p, rex, 0)
+        d: x_md_reg(m)
+        if peek_i64(m, 368) is 1
+            s: peek_i64(m, 376)
+            dummy: x_xmm_set(m, d, x_xmm_lo(m, d), x_xmm_lo(m, s))
+        if not
+            a: peek_i64(m, 376)
+            dummy: x_xmm_set(m, d, x_xmm_lo(m, d), x_r64(m, a))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 18
+        # 0f 12: movlps (mem: load into lo) / movhlps (reg: lo = src hi)
+        q: x_modrm(m, p, rex, 0)
+        d: x_md_reg(m)
+        if peek_i64(m, 368) is 1
+            s: peek_i64(m, 376)
+            dummy: x_xmm_set(m, d, x_xmm_hi(m, s), x_xmm_hi(m, d))
+        if not
+            a: peek_i64(m, 376)
+            dummy: x_xmm_set(m, d, x_r64(m, a), x_xmm_hi(m, d))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 188
+        q: x_modrm(m, p, rex, 0)
+        v: x_rm_get(m, sz)
+        if v is 0
+            poke_i64(m, 136, 1)
+        if not
+            poke_i64(m, 136, 0)
+            bitn: 0
+            as long as band(v, 1) is 0
+                v: bshr(v, 1)
+                bitn: bitn + 1
+            x_rset(m, x_md_reg(m), sz, bitn)
+        x_set_rip(m, q)
+        return 1
+    if b2 >= 128
+        if b2 <= 143
+            d: x_s32(m, p)
+            if x_cond(m, b2 - 128) is 1
+                x_set_rip(m, p + 4 + d)
+                return 1
+            x_set_rip(m, p + 4)
+            return 1
+    if b2 >= 144
+        if b2 <= 159
+            q: x_modrm(m, p, rex, 0)
+            x_rm_set(m, 1, x_cond(m, b2 - 144))
+            x_set_rip(m, q)
+            return 1
+    if b2 >= 64
+        if b2 <= 79
+            q: x_modrm(m, p, rex, 0)
+            v: x_rm_get(m, sz)
+            if x_cond(m, b2 - 64) is 1 
+                 x_rset(m, x_md_reg(m), sz, v)
+            x_set_rip(m, q)
+            return 1
+    if b2 is 175
+        q: x_modrm(m, p, rex, 0)
+        a: x_sval(x_rget(m, x_md_reg(m), sz), sz)
+        bb: x_sval(x_rm_get(m, sz), sz)
+        r: a * bb
+        x_rset(m, x_md_reg(m), sz, r)
+        poke_i64(m, 160, 0)
+        poke_i64(m, 152, 0)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 182
+        q: x_modrm(m, p, rex, 0)
+        x_rset(m, x_md_reg(m), sz, x_rm_get(m, 1))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 183
+        q: x_modrm(m, p, rex, 0)
+        x_rset(m, x_md_reg(m), sz, x_rm_get(m, 2))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 190
+        q: x_modrm(m, p, rex, 0)
+        x_rset(m, x_md_reg(m), sz, x_sval(x_rm_get(m, 1), 1))
+        x_set_rip(m, q)
+        return 1
+    if b2 is 177
+        q: x_modrm(m, p, rex, 0)
+        cur: x_rm_get(m, sz)
+        acc: x_rget(m, 0, sz)
+        if cur is acc
+            poke_i64(m, 136, 1)
+            x_rm_set(m, sz, x_rget(m, x_md_reg(m), sz))
+        if not
+            poke_i64(m, 136, 0)
+            x_rset(m, 0, sz, cur)
+        x_set_rip(m, q)
+        return 1
+    if b2 is 193
+        q: x_modrm(m, p, rex, 0)
+        a: x_rm_get(m, sz)
+        bb: x_rget(m, x_md_reg(m), sz)
+        x_rset(m, x_md_reg(m), sz, a)
+        x_rm_set(m, sz, x_alu(m, 0, a, bb, sz))
+        x_set_rip(m, q)
+        return 1
+    if b2 >= 200
+        if b2 <= 207
+            r: (b2 - 200) + band(rex, 1) * 8
+            v: x_reg(m, r)
+            b0: band(v, 255)
+            b1: band(bshr(v, 8), 255)
+            b2v: band(bshr(v, 16), 255)
+            b3: band(bshr(v, 24), 255)
+            b4: band(bshr(v, 32), 255)
+            b5: band(bshr(v, 40), 255)
+            b6: band(bshr(v, 48), 255)
+            b7: band(bshr(v, 56), 255)
+            sv: bor(bor(bshl(b0, 56), bshl(b1, 48)), bor(bshl(b2v, 40), bshl(b3, 32)))
+            sv: bor(sv, bor(bor(bshl(b4, 24), bshl(b5, 16)), bor(bshl(b6, 8), b7)))
+            x_setr(m, r, sv)
+            x_set_rip(m, p)
+            return 1
+    poke_i64(m, 168, 2)
+    poke_i64(m, 232, p - 2)
+    return 0
+
+x86_run_for m limit:
+    n: 0
+    going: 1
+    as long as going is 1
+        if n >= limit
+            poke_i64(m, 168, 3)
+            going: 0
+        if not
+            tr_at: peek_i64(m, 344)
+            poke_i64(m, 720 + (tr_at % 24) * 8, peek_i64(m, 128))
+            poke_i64(m, 344, tr_at + 1)
+            going: x_step(m)
+            n: n + 1
+    return peek_i64(m, 168)
+
+
+x86_run m:
+    return x86_run_for(m, 20000000)
+
+# Scalar SSE2 uses exact binary64 bit patterns; flags follow COMISD.
+x_fp_quiet v:
+    return bor(v, 2251799813685248)
+x_fp_bin op a b:
+    if f64_is_nan(a) is 1 
+         return x_fp_quiet(a)
+    if f64_is_nan(b) is 1 
+         return x_fp_quiet(b)
+    v: 0
+    if op is 88 
+         v: f64_add(a, b)
+    if op is 92 
+         v: f64_sub(a, b)
+    if op is 89 
+         v: f64_mul(a, b)
+    if op is 94 
+         v: f64_div(a, b)
+    if f64_is_nan(v) is 1 
+         return -2251799813685248
+    return v
+x_fp_to_int v width round:
+    invalid: -9223372036854775808
+    if width is 4 
+         invalid: -2147483648
+    if f64_is_nan(v) is 1 
+         return invalid
+    if f64_is_inf(v) is 1 
+         return invalid
+    exp: band(bshr(v, 52), 2047)
+    if exp > 1085 
+         return invalid
+    n: f64_to_i64(v)
+    if round is 1
+        rest: f64_sub(v, f64_from_i64(n))
+        sign: 1
+        if f64_sign(rest) is 1
+            sign: -1
+            rest: f64_neg(rest)
+        cmp: f64_cmp(rest, 4602678819172646912)
+        if cmp is 1 
+             n: n + sign
+        if cmp is 0
+            if band(n, 1) is 1 
+                 n: n + sign
+    if width is 4
+        if n > 2147483647 
+             return invalid
+        if n < -2147483648 
+             return invalid
+    return n
+x_sse_float m p rex sz rep op:
+    if rep is 2
+        if op is 88 or op is 92 or op is 89 or op is 94 or op is 81
+            q: x_modrm(m, p, rex, 0)
+            d: x_md_reg(m)
+            b: x_sse_src_lo(m)
+            v: 0
+            if op is 81
+                if f64_is_nan(b) is 1
+                    v: x_fp_quiet(b)
+                if not
+                    v: f64_sqrt(b)
+                    if f64_is_nan(v) is 1 
+                         v: -2251799813685248
+            if not
+                v: x_fp_bin(op, x_xmm_lo(m, d), b)
+            x_xmm_set(m, d, v, x_xmm_hi(m, d))
+            x_set_rip(m, q)
+            return 1
+        if op is 42
+            q: x_modrm(m, p, rex, 0)
+            width: 4
+            if band(rex, 8) is not 0 
+                 width: 8
+            n: x_sval(x_rm_get(m, width), width)
+            d: x_md_reg(m)
+            x_xmm_set(m, d, f64_from_i64(n), x_xmm_hi(m, d))
+            x_set_rip(m, q)
+            return 1
+        if op is 44 or op is 45
+            q: x_modrm(m, p, rex, 0)
+            width: 4
+            if band(rex, 8) is not 0 
+                 width: 8
+            rounding: 0
+            if op is 45 
+                 rounding: 1
+            x_rset(m, x_md_reg(m), width, x_fp_to_int(x_sse_src_lo(m), width, rounding))
+            x_set_rip(m, q)
+            return 1
+    if sz is 2
+        if op is 46 or op is 47
+            q: x_modrm(m, p, rex, 0)
+            cmp: f64_cmp(x_xmm_lo(m, x_md_reg(m)), x_sse_src_lo(m))
+            z: 0
+            c: 0
+            pf: 0
+            if cmp is -1 
+                 c: 1
+            if cmp is 0 
+                 z: 1
+            if cmp is 2
+                z: 1
+                c: 1
+                pf: 1
+            poke_i64(m, 136, z)
+            poke_i64(m, 144, 0)
+            poke_i64(m, 152, c)
+            poke_i64(m, 160, 0)
+            poke_i64(m, 2000, pf)
+            x_set_rip(m, q)
+            return 1
+    return 0
