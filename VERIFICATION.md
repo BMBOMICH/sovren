@@ -678,16 +678,31 @@ that workload's whole loop) and `cc -O2` 1.58 ms; `records` 1.75 ms / 1.57 / 1.6
 is byte-identical to its C twin; the raw table ships as
 `tools/fast/evidence/goose16.json` and the three-way timing table alongside it.
 
-Sandbox disclosure: this environment has no `qemu-aarch64`, so the ARM64 twin could not be
-rebuilt or executed here -- `native_core_arm64.sov` carries the identical changes
-mirrored line for line, and the user's PC run of `rebuild.py` + `bootstrap.sh` must confirm
-the ARM64 fixed point.  `fast_verify.py` here: 13/22 pass, with `containers`, `atomics`,
-`cfg`, `lowerir` failing on the missing emulator, `memory` on the missing
-`/usr/bin/time`, `limits` on the sandbox's wall-clock budget, `kernels` on the memset
-target that is Batch C3 work, and `sizes` on the `use f64` ceiling above.  Everything that
-can run without the emulator and without a faster host passes: `selfhost` (x86-64 half),
-`conformance` 58/58, `language` all lanes, `sugar`, `goose` 16/16, `f64`, `flags`, `diag`,
-`ir`, `irexec`, `escape`, `collections`, `deadsyms`, `nocache`, and the front-end half of
-`sizes`.  The 149-program differential's harness (`diffrun`) itself flakes under memory
-pressure here -- three direct runs of the flagged programs were byte-identical, and one
-full run reproduced the commit-1 profile exactly (117/1/31, the 1 = `termkit-demo`).
+Sandbox disclosure, updated after a post-commit recheck: the previous session's note
+that this environment has no `qemu-aarch64` was wrong in one detail -- a user-space
+`qemu-aarch64` (10.0.13) sat untracked at `work/tmp/qemu-aarch64`, just not on `PATH`.
+With it, the ARM64 twin was rebuilt and executed here.  The previously shipped
+`compiler.arm64` was stale (built from an intermediate source state), so the chain was
+run from that seed against the committed core: seed -> gen1 -> gen2, and gen2, gen3 and
+gen4 came out byte-identical (md5 `f2cd572904239d7c6045834f183973ad`, i.e. the
+committed `native_core_arm64.sov` is at its fixed point).  The converged binary is now
+installed as `compilers/linux/arm64/compiler.arm64` and ships with this commit; a
+loop-carried sum program it compiled runs correctly under the emulator, printing the
+expected `55`.  The x86-64 shipped compiler was re-derived the same way and reproduces
+itself byte for byte from the committed core, so both shipped binaries now match the
+committed sources.
+
+`fast_verify.py` rerun with the emulator on `PATH`: `cfg`, `irexec` and `lowerir` now
+pass (5.55 s / 0.52 s / 1.67 s); `containers` and `atomics` remain blocked on the missing
+`aarch64-linux-gnu-objdump` -- the sandbox has no cross-binutils and the system objdump
+carries no aarch64 target -- `memory` on the missing `/usr/bin/time`, `limits` on the
+sandbox's wall-clock budget, `kernels` on the memset target that is Batch C3 work, and
+`sizes` on the `use f64` ceiling above.  Everything else that can run without a faster
+host passes: `selfhost` (x86-64 half), `conformance` 58/58, `language` all lanes,
+`sugar`, `goose` 16/16, `f64`, `flags`, `diag`, `ir`, `escape`, `collections`,
+`deadsyms`, `nocache`, and the front-end half of `sizes`.  The user's PC run of
+`rebuild.py` + `bootstrap.sh` stays the final confirmation, since it rebuilds both cores
+natively instead of under emulation.  The 149-program differential's harness (`diffrun`)
+itself flakes under memory pressure here -- three direct runs of the flagged programs
+were byte-identical, and one full run reproduced the commit-1 profile exactly (117/1/31,
+the 1 = `termkit-demo`).
