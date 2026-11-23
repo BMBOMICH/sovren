@@ -4397,3 +4397,32 @@ names until a lowering change moved the reachability answer.  They now say
 `band`/`bxor`.  The workspace snapshot dropped `.git` when the tree went over
 budget, so history restarts at the re-baseline commit; `qemu-user-static`,
 `time` and `binutils-aarch64-linux-gnu` were reinstalled in the fresh sandbox.
+
+## The lowering histogram, measured rather than guessed (2026-11-14)
+
+`tools/fast/lower_cover.py` instruments the slice's own bail sites, builds that
+core, compiles the real core with it, and prints why each task was declined.  It
+is the map for the rest of IR-2 and it corrects an earlier estimate in this
+session that put "65 `hc_at` + 5 `ir_arg_over`, then 100%".
+
+x86-64, compiling `tools/fast/native_core.sov`: **111 tasks lower, 325 decline**:
+
+| count | guard | what it is |
+|------:|-------|------------|
+| 204 | `hi is not 0` | task emits a hand-written kernel (`hi: 1`) -- a body that is raw instruction bytes, not rows |
+| 65 | `is_sov(...)` (`_sov_` prefix) | the runtime primitives; they are the floor the rest of the compiler stands on |
+| 51 | back edge (`JMP`/`BR` to a label at or below the current one) | loops: every row intermediate is a stack slot, so a loop pays a load and a store per row until P2.4 allocates registers |
+| 5 | `hc_at is not 0` | `print "text"` bodies (`emit_print_text`'s raw write) |
+
+ARM64, same source: **403 decline** -- 293 `hc_at`, 67 `_sov_*`, 42 loops, 1
+`hi`.  The two cores put the same constructs in different buckets, which is
+itself worth knowing before a lockstep claim is made about coverage.
+
+So "100% of reachable tasks" is not a 70-task step.  The three blockers are
+different kinds of work: loops need register allocation (P2.4) before lowering
+them is anything but a pessimisation; the 204 `hi` bodies are bespoke assembly
+that the current row vocabulary cannot express at all, so each one is a decision
+about whether to give the runtime an IR form; and the `_sov_*` primitives are
+deliberately excluded by name.  The 5 `hc_at` tasks are the only ones that are
+simply "not implemented yet" -- they need rows for a data-section lea and a
+write syscall.
