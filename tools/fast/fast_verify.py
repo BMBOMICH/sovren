@@ -65,6 +65,8 @@ CHECKS = [
      [PY, 'tools/fast/escape.py'], 120),
     ('collections', 'dict 100k keys, collections smoke, list_set contract',
      [PY, 'tools/fast/collections_gate.py'], 180),
+    ('deadsyms', 'no unreachable task names a symbol the file does not define',
+     [PY, 'tools/fast/dead_syms.py'], 60),
     ('nocache', 'no persisted-translation-cache constructs',
      [PY, 'tools/no_cache_policy.py'], 60),
 ]

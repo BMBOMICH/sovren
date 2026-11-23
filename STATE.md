@@ -4453,3 +4453,19 @@ still carry tasks that no reachable path calls, and every change to the slice's
 reachability answer can promote one of them into a build error in an unrelated
 task.  A dead-code sweep that keeps only what a root can reach -- and that
 *compiles* everything it keeps -- belongs at the start of P2.4, not after it.
+
+## A gate for the dead-code landmine (2026-11-14)
+
+`tools/fast/dead_syms.py` is now a `fast_verify.py` check (`deadsyms`, 22/22).
+It parses a core, works out which tasks a root can reach, takes every symbol the
+*reachable* tasks name as known -- the file compiles, so those are tasks, globals,
+locals or intrinsics by construction -- and then reports any task no root reaches
+that names something outside that set.  That is exactly the shape of the three
+failures this session produced (`wand`/`wnot`, then `rotr`/`wxor`/`shr`), and the
+check is self-calibrating: it needs no hand-kept list of intrinsics, and it does
+not care which names the language happens to add next.  Its self-test -- putting
+`return wand(x, wnot(y))` into an unreachable task -- is caught by name and line.
+
+Both cores are clean today: x86-64 has 350 tasks with 342 reachable from `main`,
+ARM64 has 358 with 334 reachable, and every unreachable task in both still only
+names symbols the file defines.
