@@ -498,6 +498,10 @@ src_out: 0
 exp_nf: 0
 exp_sp: 0
 exp_out: 0
+# P4.1: byte offset in OUT_AT where expand starts appending rt.sov.  The
+# runtime-reference verdict is taken over the expanded modules alone, so the
+# runtime's own names cannot vote for themselves.
+exp_rt_at: 0
 fbuf_tab: 0
 fpath_tab: 0
 fptr_tab: 0
@@ -561,6 +565,18 @@ entry_next: 0
 root_marked: 0
 saw_use: 0
 entry_fix: 0
+# P4.1/N36: 1 when the whole (expanded) program names a runtime helper, so the
+# image keeps the runtime startup path; 0 when nothing in the stream reaches
+# rt.sov and the image installs the fixed core filter from the prelude instead.
+need_rt: 0
+# P4.2: 1 when reachable code writes a data cell (or takes a global's address),
+# so the image must carry a writable PT_LOAD.  A stream that never writes keeps
+# every byte - the headers, the literals and the code - in one RX load.
+dat_mut: 0
+# P4.1: address of the prelude's core-filter installer (0 when the image uses
+# the runtime's _sov_startup instead) and its call site in the entry stub.
+sec_at: 0
+sec_fix: 0
 bad: 0
 # N28: first byte offset of an unresolved name, 0 when none.
 bad_at: 0
@@ -1678,6 +1694,11 @@ st_lod_nr slot:
 # mov [disp32],rax
 st_abs off:
   dummy: ir_row(IROP_ST_GLOB,TW_I64,0,off,ir_cur,0 - 1,cfg_cur)
+  # P4.2: the image can only stay one read-only+x load while nothing writes a
+  # data cell.  One reachable store (or one escaped global address) is enough
+  # to require the writable PT_LOAD, so the flag is raised here, before the
+  # layout is chosen.
+  dat_mut: 1
   # A heap pointer stored into the data section escapes the task: raise the
   # owning arena mark before the store (no static analysis needed).
   if task_id > 0
@@ -2247,6 +2268,33 @@ sov_scan p n:
   return 0
 has_sov p n:
   return sov_scan(p, n)
+# P4.1: the constructs the compiler lowers into calls it emits itself, plus
+# the raw syscall builtin, all need the runtime startup path even though the
+# source names no _sov_ helper: syscall steps outside the core allow-list,
+# keep/scoped use the scoped arena, secret/wipe the lockdown pair and match the
+# runtime matcher.  Word boundaries come from kw_at, so a user task called
+# my_syscall or a local named keeper does not count.
+has_rt_word p n:
+  i: 0
+  as long as i < n
+    if peek_byte(p,i) is 107
+      if kw_at(p, i, "keep", 4) is 1 
+           return 1
+    if peek_byte(p,i) is 109
+      if kw_at(p, i, "match", 5) is 1 
+           return 1
+    if peek_byte(p,i) is 115
+      if kw_at(p, i, "scoped", 6) is 1 
+           return 1
+      if kw_at(p, i, "secret", 6) is 1 
+           return 1
+      if kw_at(p, i, "syscall", 7) is 1 
+           return 1
+    if peek_byte(p,i) is 119
+      if kw_at(p, i, "wipe", 4) is 1 
+           return 1
+    i: i + 1
+  return 0
 # Root-wide runtime-reference gate (bit 2).  prescan fused this into its line
 # walk; it is one SWAR underscore search over the raw root, which is exactly
 # what prescan computed, so the gate verdict is unchanged.  It reuses the one
@@ -2695,6 +2743,7 @@ expand root bn:
                  poke_i64(stk_p,top * 8,le + 1)
   if bad is 0
     dummy: canonical_modules()
+    exp_rt_at: exp_out
     m: load_into(rtpath, fbuf_tab, 65536)
     if m > 0
       span_cp(fbuf_tab, 0, m)
@@ -5075,6 +5124,7 @@ addr_name wp wl:
   id: sym_find(src + wp, wl)
   if id > 0
     if kind_of(id) is 3
+      dat_mut: 1
       lea_data(val_of(id))
       return 0
   if task_id > 0
@@ -10822,9 +10872,10 @@ dce_scan n:
   mn: dce_putat(dce_slot("main", 4), "main", 4)
   if mn >= 0 
        poke_byte(base, mn * 32 + 16, 1)
-  su: dce_putat(dce_slot(arena + NAME_AT + 256, 12), arena + NAME_AT + 256, 12)
-  if su >= 0
-       poke_byte(base, su * 32 + 16, 1)
+  if need_rt is 1
+    su: dce_putat(dce_slot(arena + NAME_AT + 256, 12), arena + NAME_AT + 256, 12)
+    if su >= 0
+         poke_byte(base, su * 32 + 16, 1)
   # The ten remaining pre-registered runtime names are the ones the compiler
   # itself calls from emitted machine code (arena scopes, keep, arena_alloc,
   # match, the secret lockdown and the wipe).  Those call sites are not source
@@ -10841,9 +10892,13 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 128, 9)
     dummy: dce_seed(arena + NAME_AT + 160, 17)
     dummy: dce_seed(arena + NAME_AT + 192, 16)
-  dummy: dce_seed(arena + NAME_AT + 224, 6)
-  dummy: dce_seed(arena + NAME_AT + 288, 20)
-  dummy: dce_seed(arena + NAME_AT + 320, 10)
+  # The match helper, the secret lockdown and the wipe are also called from
+  # emitted code only, and all three belong to the runtime startup path, so a
+  # stream that reaches no runtime helper keeps none of them.
+  if need_rt is 1
+    dummy: dce_seed(arena + NAME_AT + 224, 6)
+    dummy: dce_seed(arena + NAME_AT + 288, 20)
+    dummy: dce_seed(arena + NAME_AT + 320, 10)
   changed: 1
   guard: 0
   as long as changed is 1
@@ -12880,6 +12935,108 @@ hw_call6 t:
        ep: ep + 1
   call_at(t)
   return 0
+# P4.1: runtime-free entry path.  The image still installs the default seccomp
+# allow-list before main, but it builds the filter itself instead of calling
+# _sov_startup -> _sov_seccomp: one 178-byte table of the core syscall numbers
+# (exactly the list rt.sov allows) plus a loop that writes the two BPF
+# instructions per number into a stack frame.  No allocator, no writable
+# global: 177 bytes of code and 184 bytes of table instead of 8 KB of runtime.
+# The verdict is identical - same arch load, same allow record, same EPERM
+# default.  --allow-net/--allow-fs are not consulted here because they gate
+# runtime calls, and a stream that reaches no runtime helper reaches none of
+# them; a stream that names raw syscall() keeps the runtime startup path.
+emit_coresec:
+  as long as band(dlen, 7) != 0
+    poke_byte(dbuf,dlen,0)
+    dlen: dlen + 1
+  t: dlen
+  poke_i64(dbuf,t + 0,1407387768520704)
+  poke_i64(dbuf,t + 8,3096267694080008)
+  poke_i64(dbuf,t + 16,4222184781053964)
+  poke_i64(dbuf,t + 24,5348101868027920)
+  poke_i64(dbuf,t + 32,6755498226745364)
+  poke_i64(dbuf,t + 40,7881415313719321)
+  poke_i64(dbuf,t + 48,10133249487601696)
+  poke_i64(dbuf,t + 56,16044314193231910)
+  poke_i64(dbuf,t + 64,17451710552997946)
+  poke_i64(dbuf,t + 72,20829461813919807)
+  poke_i64(dbuf,t + 80,26177563681161291)
+  poke_i64(dbuf,t + 88,27866443607507040)
+  poke_i64(dbuf,t + 96,30399757053067366)
+  poke_i64(dbuf,t + 104,36873702992707694)
+  poke_i64(dbuf,t + 112,44473720639979669)
+  poke_i64(dbuf,t + 120,61362412519424186)
+  poke_i64(dbuf,t + 128,65021707477647588)
+  poke_i64(dbuf,t + 136,75999248749494504)
+  poke_i64(dbuf,t + 144,79658625312817423)
+  poke_i64(dbuf,t + 152,81910463782256926)
+  poke_i64(dbuf,t + 160,89228864716603684)
+  poke_i64(dbuf,t + 168,122443049409118526)
+  poke_i64(dbuf,t + 176,436)
+  dlen: dlen + 184
+  sec_at: clen
+  poke_i64(code,clen,5260204389211865416)
+  clen: clen + 8
+  poke_i64(code,clen,35187715596425)
+  clen: clen + 8
+  poke_i64(code,clen,5476377146911441152)
+  clen: clen + 8
+  poke_byte(code,clen,141)
+  clen: clen + 1
+  poke_byte(code,clen,21)
+  clen: clen + 1
+  rf_add(t)
+  poke_byte(code,clen,185)
+  clen: clen + 1
+  poke_byte(code,clen,89)
+  clen: clen + 1
+  poke_i64(code,clen,5260968590865072128)
+  clen: clen + 8
+  poke_i64(code,clen,13927595742517707395)
+  clen: clen + 8
+  poke_i64(code,clen,23959496564962)
+  clen: clen + 8
+  poke_i64(code,clen,484779934070950657)
+  clen: clen + 8
+  poke_i64(code,clen,5440347250351931392)
+  clen: clen + 8
+  poke_i64(code,clen,198584208284210313)
+  clen: clen + 8
+  poke_i64(code,clen,1893671741278719)
+  clen: clen + 8
+  poke_i64(code,clen,9893001027924328448)
+  clen: clen + 8
+  poke_i64(code,clen,405364118187984916)
+  clen: clen + 8
+  poke_i64(code,clen,197915436384256)
+  clen: clen + 8
+  poke_i64(code,clen,14089872109484985344)
+  clen: clen + 8
+  poke_i64(code,clen,13848927098222293317)
+  clen: clen + 8
+  poke_i64(code,clen,490382185998015)
+  clen: clen + 8
+  poke_i64(code,clen,1080863913215000576)
+  clen: clen + 8
+  poke_i64(code,clen,197595433652371205)
+  clen: clen + 8
+  poke_i64(code,clen,11365073942822780928)
+  clen: clen + 8
+  poke_i64(code,clen,14159677889993244672)
+  clen: clen + 8
+  poke_byte(code,clen,176)
+  clen: clen + 1
+  poke_byte(code,clen,5)
+  clen: clen + 1
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  return t
 emit_prelude:
   # P4.2: the decimal printer, its digit loop and print_str are one group.
   # A program that never names print carries none of them, and the digit
@@ -12947,6 +13104,10 @@ emit_prelude:
   poke_byte(code,clen+13,15)     # ud2
   poke_byte(code,clen+14,11)
   clen: clen+15
+  # P4.1: an image that reaches no runtime helper installs the core seccomp
+  # allow-list from this prelude instead of linking _sov_startup for it.
+  if need_rt is 0
+    dummy: emit_coresec()
   return 0
 #-- P0.14: deterministic NT_GNU_BUILD_ID --
 # SHA-256 (FIPS 180-4) over the expanded source, re-mixed with the target tag.
@@ -13223,19 +13384,23 @@ bid_note img:
     i: i + 1
   return 0
 #-- ELF64 --
-elf_header img csz dsz:
-  # N02/P4.2: two PT_LOADs, never RWX, and no dedicated header page.
-  #   [0, DAT_AT)          RW    ehdr + phdrs + the build-id/property notes
-  #   [DAT_AT, +dsz)       RW    data (only when dsz > 0)
-  #   [co, +csz)           R+X   code, co = one page past the data page, or
-  #                              DAT_AT when the image carries no data (its
-  #                              headers and code then share one RX page)
+elf_header img csz dsz ro:
+  # N02/P4.2: never RWX, and no dedicated header page.  Two shapes:
+  #   ro = 1: ONE read-only+x PT_LOAD [0, DAT_AT + dsz + csz) holding the
+  #           headers, the notes, the literals and the code.  A stream that
+  #           never writes a data cell needs no writable page at all, so the
+  #           whole image is one mapping and the file has no page padding.
+  #   ro = 0: [0, DAT_AT + dsz) RW  ehdr + phdrs + notes + data, then
+  #           [co, +csz) R+X code one page past the data page.
   # plus PT_GNU_STACK (RW, non-executable) on every image.
   co: DAT_AT
   n: 4
   if dsz > 0
-    co: band(DAT_AT + dsz + 4095,0 - 4096)
-    n: 5
+    if ro is 1
+      co: DAT_AT + dsz
+    if ro is 0
+      co: band(DAT_AT + dsz + 4095,0 - 4096)
+      n: 5
   poke_byte(img,0,127)
   poke_byte(img,1,69)
   poke_byte(img,2,76)
@@ -13260,9 +13425,12 @@ elf_header img csz dsz:
   poke_byte(img,60,0)
   poke_byte(img,62,0)
   if dsz > 0
-    phdr(img,ph,1,6,0,0,DAT_AT + dsz)
-    ph: ph + 56
-    phdr(img,ph,1,5,co,co,csz)
+    if ro is 1
+      phdr(img,ph,1,5,0,0,DAT_AT + dsz + csz)
+    if ro is 0
+      phdr(img,ph,1,6,0,0,DAT_AT + dsz)
+      ph: ph + 56
+      phdr(img,ph,1,5,co,co,csz)
   if dsz is 0
     phdr(img,ph,1,5,0,0,DAT_AT + csz)
   ph: ph + 56
@@ -13319,10 +13487,20 @@ flush_image out csz dsz:
   dd: dsz
   if rf_n is 0
     dd: 0
-  elf_header(hdr, csz, dd)
+  # P4.2: read-only data rides in the same load as the headers and the code.
+  # Only a reachable data write forces the writable page, so hello and every
+  # other zero-mutable-global image is one RX mapping with no padded page.
+  ro: 0
+  if dd > 0
+    if dat_mut is 0
+      ro: 1
+  elf_header(hdr, csz, dd, ro)
   co: DAT_AT
   if dd > 0
-    co: band(DAT_AT + dd + 4095,0 - 4096)
+    if ro is 1
+      co: DAT_AT + dd
+    if ro is 0
+      co: band(DAT_AT + dd + 4095,0 - 4096)
   # N02: disp = data_va - next_insn_va, both relative to the same load base.
   k: 0
   as long as k < rf_n
@@ -13699,6 +13877,7 @@ main argc argv:
   if slen < 0 
        return cli_err("cannot read input")
   auto_rt: 0
+  need_rt: 0
   if slen > 0
     # J3: no use/include in root -> output is input
     # followed by the rt prelude.  Append rt in place - INPUT_AT
@@ -13711,6 +13890,16 @@ main argc argv:
     nlen: normalise_at(in_buf, slen, 0, 1)
     dummy: sov_mark(in_buf, slen)
     auto_rt: band(psc,2)
+    # P4.1: the runtime tail is parsed either way - the symbol table it defines
+    # must stay complete - but only a stream that *reaches* it keeps the startup
+    # path.  The verdict is taken over the whole normalized stream before the
+    # tail is appended, so rt.sov's own references cannot vote for themselves.
+    if band(psc,1) is 0
+      if has_sov(arena + NORM_AT, nlen) is 1
+           need_rt: 1
+      if need_rt is 0
+        if has_rt_word(arena + NORM_AT, nlen) is 1
+             need_rt: 1
     psc: bor(psc,2)
     if band(psc,1) is 0
       # No directive: the runtime tail continues the same output and line
@@ -13732,6 +13921,19 @@ main argc argv:
       expand(in_buf, slen)
       xl: exp_out
       nlen: normalise_at(arena + OUT_AT, xl, 0, 0)
+      # The verdict covers the expanded modules only - exp_rt_at is where the
+      # runtime tail starts - so a plain "use string" stays runtime-free.
+      if has_sov(arena + OUT_AT, exp_rt_at) is 1
+           need_rt: 1
+      if need_rt is 0
+        if has_rt_word(arena + OUT_AT, exp_rt_at) is 1
+             need_rt: 1
+    # A build-time capability opt-in only has meaning for a runtime that scans
+    # argv and installs the shaped filter, so it keeps the startup path.
+    if cli_allow_net is 1
+         need_rt: 1
+    if cli_allow_fs is 1
+         need_rt: 1
   if sug_n > 0
        return report_sugar()
   # P0.1: the name table is sized from the *expanded* program.  A `use`d
@@ -13755,16 +13957,32 @@ main argc argv:
   # P1.8: argv comes directly from the initial stack.  Runtime-bearing images
   # pass it through _sov_startup before main so argc/argv retention and the
   # default seccomp policy happen before user code.
+  if need_rt is 1
+    poke_i64(code,clen,2626879823648951112)
+    clen: clen+8
+    poke_byte(code,clen,8)
+    clen: clen+1
+    id0: sym_intern(arena + NAME_AT + 256, 12)
+    call_task(id0, 2)
   poke_i64(code,clen,2626879823648951112)
   clen: clen+8
   poke_byte(code,clen,8)
   clen: clen+1
-  id0: sym_intern(arena + NAME_AT + 256, 12)
-  call_task(id0, 2)
-  poke_i64(code,clen,2626879823648951112)
-  clen: clen+8
-  poke_byte(code,clen,8)
-  clen: clen+1
+  # P4.1: the runtime-free entry keeps argc/argv across the prelude's filter
+  # install.  Both registers are reloaded from the initial stack below either
+  # way, so _start never depends on what the installer leaves behind.
+  if need_rt is 0
+    poke_byte(code,clen,87)
+    clen: clen+1
+    poke_byte(code,clen,86)
+    clen: clen+1
+    poke_byte(code,clen,232)
+    clen: clen+1
+    sec_fix: hole()
+    poke_byte(code,clen,94)
+    clen: clen+1
+    poke_byte(code,clen,95)
+    clen: clen+1
   poke_byte(code,clen,232)
   clen: clen+1
   main_fix: hole()
@@ -13782,9 +14000,12 @@ main argc argv:
   if bad != 0 
        return report(bad)
   epos_raw: 0
-  # bit 1 of saw_use: the source requested runtime helpers, so user tasks may
-  # use scoped arenas.  rt.sov itself is linked for mandatory startup in every
-  # image, but that alone must not instrument an otherwise plain task.
+  # bit 1 of saw_use: the source asked for runtime helpers by naming them, so
+  # user tasks may use scoped arenas and carry arena instrumentation.  A plain
+  # `use <module>` program reaches _sov_* helpers through the module, which is
+  # need_rt's job (link the runtime, run the startup path) but is not the same
+  # request: instrumenting every library call cost a 5x allocator regression in
+  # the 1M x 32 B churn case, so this stays exactly as it was.
   saw_use: 0
   if auto_rt is 2
        saw_use: 2
@@ -13820,6 +14041,9 @@ main argc argv:
        poke_i32(code,entry_fix,main_addr - entry_fix - 4)
   if not 
        bad: 1
+  if need_rt is 0
+    if sec_at > 0
+         poke_i32(code,sec_fix,sec_at - sec_fix - 4)
   if psn_n > 0
     mark_reach()
     pk: 0

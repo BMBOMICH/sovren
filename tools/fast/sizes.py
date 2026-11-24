@@ -10,23 +10,27 @@ get worse, and the targets stay on the record until they are met. When a target
 is met the row says `target met` and the ceiling stops mattering.
 
 Targets from the master plan:
-  use string          <= 2 KB          (prelude DCE)
-  use f64            <= 1.5 KB         (prelude DCE)
   hello               <= 4.3 KB        (W^X, PIE, NX preserved)
   hello (zero data)     1 page         (RX-only image)
+  use string          <= 2 KB          (needs a runtime-free library)
+  use f64            <= 1.5 KB         (needs a runtime-free library)
   self-compile        <= 2.5-3.3 ms    (<= sa)
   hello compile       <= 0.6 ms
   front end            90-150 MB/s
 
-What the layout row proves (P4.2): the image is the ELF header, the program
-headers, the notes and the data in *one* writable page, followed by one
-read-only+executable page of code.  There is no dedicated header page, no page
-of alignment between the header and the data, and no W+X page anywhere.
+What the layout row proves (P4.2, Option B): an image whose stream names no
+runtime helper has exactly one PT_LOAD - read+exec, at file offset 0 - so the
+ELF header, the program headers, the notes, the syscall table and the data all
+ride in the code page: no writable mapping exists, one page is touched, and no
+page is W+X.  An image that does reach the runtime keeps the two-load shape:
+one RW page holding header+data at 0, one RX page of code at 0x1000.  The two
+programs the row builds pin both shapes down.
 
-The remaining gap to the size targets is the mandatory startup chain, not
-padding: `main: return 0` compiles to the same ~12 KB because _sov_startup,
-_sov_seccomp and the class allocator are reachability seeds of every image.
-The floor row measures exactly that number so it cannot grow unnoticed.
+The remaining gap to the staged size targets is the runtime itself: `use
+string` and `use f64` pull modules that call _sov_* helpers (alloc, mem_copy,
+str_eq, list_*), and a stream that names the runtime keeps it - by design.
+The hello and floor rows are the runtime-free numbers and cannot grow
+unnoticed; the library rows only guard against a regression.
 """
 import shutil
 import statistics
@@ -106,8 +110,8 @@ def case_sizes(tmp):
     floor = build(tmp, 's_floor', FLOOR_PROG)
     # Ceilings are the measured post-DCE values plus a small margin, so a
     # regression that re-links the runtime fails here instead of shipping.
-    rows = [('hello', hello, 4.3, 13.2), ('use string', string, 2.0, 13.3),
-            ('use f64', f64, 1.5, 18.2), ('floor (main: return 0)', floor, 4.0, 12.4)]
+    rows = [('hello', hello, 4.3, 4.3), ('use string', string, 2.0, 13.5),
+            ('use f64', f64, 1.5, 18.2), ('floor (main: return 0)', floor, 4.0, 4.0)]
     bad = []
     parts = []
     met = 0
@@ -127,38 +131,40 @@ def case_sizes(tmp):
 
 
 def case_layout(tmp):
-    """P4.2: one RW page holding header+data, one RX page holding the code."""
+    """P4.2: runtime-free -> one RX load; runtime -> RW page + RX code page."""
     hello = build(tmp, 'hello', (ROOT / 'tests' / 'hello.sov').read_text())
     b = hello.read_bytes()
     loads = elf_loads(b)
     bad = []
-    if len(loads) != 2:
-        bad.append(f'{len(loads)} PT_LOADs, want 2')
-    rw = [l for l in loads if (l[3] & 3) == 2]
-    rx = [l for l in loads if (l[3] & 3) == 1]
+    if len(loads) != 1:
+        return f'{len(loads)} PT_LOADs in the runtime-free image, want 1'
+    off, va, fsz, flags = loads[0]
+    if (flags & 3) != 1:
+        bad.append(f'runtime-free load flags {flags:#x}, want R+X')
+    if off != 0 or va != 0:
+        bad.append(f'runtime-free load at file {off:#x} va {va:#x}, want 0')
+    if fsz != len(b):
+        bad.append(f'load filesz {fsz} != file size {len(b)}')
+    if fsz <= HDR:
+        bad.append(f'image {fsz} B has no data past the {HDR} B header')
+    # the runtime image keeps header+data in one RW page and code in an RX one
+    rt = build(tmp, 's_string', STRING_PROG)
+    rloads = elf_loads(rt.read_bytes())
+    rw = [l for l in rloads if (l[3] & 3) == 2]
+    rx = [l for l in rloads if (l[3] & 3) == 1]
     if len(rw) != 1 or len(rx) != 1:
-        bad.append('not exactly one RW and one RX load')
-    if any((l[3] & 3) == 3 for l in loads):
+        bad.append('runtime image is not one RW and one RX load')
+    else:
+        if rw[0][0] != 0 or rw[0][2] > 4096:
+            bad.append('runtime header+data is not one page at file 0')
+        if rx[0][0] != 4096 or rx[0][1] != 4096:
+            bad.append('runtime code is not at file 0x1000 va 0x1000')
+    if any((l[3] & 3) == 3 for l in loads + rloads):
         bad.append('a load is both writable and executable')
     if bad:
         return '; '.join(bad)
-    roff, rva, rfsz, _f = rw[0]
-    coff, cva, cfsz, _f2 = rx[0]
-    if roff != 0:
-        bad.append(f'header/data load at {roff:#x}, want 0')
-    if rfsz > 4096:
-        bad.append(f'header+data {rfsz} B does not fit one page')
-    if rfsz < HDR:
-        bad.append(f'header+data {rfsz} B shorter than the {HDR} B header')
-    if coff != 4096 or cva != 4096:
-        bad.append(f'code load at file {coff:#x} va {cva:#x}, want 0x1000')
-    if coff + cfsz != len(b):
-        bad.append('code is not the tail of the file')
-    if bad:
-        return '; '.join(bad)
-    pad = 4096 - rfsz
-    return (f'pass hdr {HDR} B + data {rfsz - HDR} B in page 0, pad {pad} B, '
-            f'code {kb(cfsz):.1f} KB RX, 0 W+X pages')
+    return (f'pass rt-free: one RX load, {HDR} B header + {fsz - HDR} B data in '
+            f'one page, 0 RW mappings; runtime: RW page 0 + RX page 0x1000')
 
 
 def case_speed(tmp):

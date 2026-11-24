@@ -41,6 +41,12 @@ PROGRAMS = [
     'tests/goose/words.sov',
 ]
 
+# Programs the liveness mutants are compiled against.  A runtime-free image
+# (Option B) no longer carries the runtime's own straight-line tasks, so a
+# probe whose every task has more than two CFG blocks never reaches ssa_linear;
+# lcg.sov is a straight-line loop task that does.
+MUTANT_PROBES = ['tests/goose/tree.sov', 'tests/exec/lcg.sov']
+
 # A mutation is (description, old text, new text).  The old text must appear
 # exactly once in the core, and the mutant must still *build* - it is the
 # verifier that has to fail, not the compiler build.
@@ -128,17 +134,27 @@ def main() -> int:
                 print(f'FAIL liveness   mutant "{desc}": {err}')
                 bad += 1
                 continue
-            r = subprocess.run([str(exe), 'tests/goose/tree.sov', '-o', str(tmp / 'm.bin'), '--unsafe'],
-                               cwd=ROOT, capture_output=True)
-            msg = (r.stderr or r.stdout).decode(errors='replace')
-            if r.returncode == 0:
-                print(f'FAIL liveness   mutant "{desc}" compiled cleanly - that check is dead code')
-                bad += 1
-            elif 'verification failed' not in msg:
-                print(f'FAIL liveness   mutant "{desc}" rejected for the wrong reason: {msg.strip()[:90]}')
+            caught, wrong = 0, ''
+            for probe in MUTANT_PROBES:
+                if not (ROOT / probe).is_file():
+                    continue
+                r = subprocess.run([str(exe), probe, '-o', str(tmp / 'm.bin'), '--unsafe'],
+                                   cwd=ROOT, capture_output=True)
+                msg = (r.stderr or r.stdout).decode(errors='replace')
+                if r.returncode != 0:
+                    if 'verification failed' in msg:
+                        caught = 1
+                    else:
+                        wrong = f'{probe}: {msg.strip()[:80]}'
+                    break
+            if caught == 1:
+                live += 1
+            elif wrong != '':
+                print(f'FAIL liveness   mutant "{desc}" rejected for the wrong reason: {wrong}')
                 bad += 1
             else:
-                live += 1
+                print(f'FAIL liveness   mutant "{desc}" compiled every probe cleanly - that check is dead code')
+                bad += 1
         print(f'{"ok  " if bad == 0 else "FAIL"} liveness    {live}/{len(MUTANTS)} perturbed '
               f'verifiers rejected the program (dominators, IR round trip, SSA dominance)')
     finally:

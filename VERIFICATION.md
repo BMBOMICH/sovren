@@ -26,7 +26,7 @@ per-change sweep. See `04_MASTER_PLAN.md` §1 for the rule.
 | `memory` (`tools/fast/memory.py`) | OOM exits 3 with a diagnostic, `mem_free` rejects a misaligned pointer (71) and a double free (73), 1M x 32 B churn inside the regression ceiling | 5/5, 0.3 s |
 | `escape` (`tools/fast/escape.py`) | a heap pointer a task publishes through a store survives the task's arena epilogue, while a store-free task still reclaims; `recursive_param_loss.sov` prints 4 | 3/3, 0.2 s |
 | `collections` (`tools/fast/collections_gate.py`) | 100,000-key dict, the collections smoke program, and the `list_set` return contract | 3/3, 0.3 s |
-| `sizes` (`tools/fast/sizes.py`) | hello / `use string` / `use f64` / `main: return 0` image sizes, the ELF layout (one RW page of header+data, one RX page of code, no W+X), and self-compile throughput, each printed next to its plan stage target; fails on a regression past the ceiling | 3/3, 0.9 s |
+| `sizes` (`tools/fast/sizes.py`) | hello / `use string` / `use f64` / `main: return 0` image sizes, both ELF layouts (runtime-free: one RX-only load, no writable mapping; runtime: one RW page of header+data plus one RX page of code; never W+X), and self-compile throughput, each printed next to its plan stage target; fails on a regression past the ceiling | 3/3, 0.3 s |
 | `ir` (`tools/fast/ir.py`) | checked build (`SSA_CHECK` on, same 16-byte rows as shipped) reproduces the shipped images byte for byte on 10 programs including the self-compile, and four perturbed verifiers are each rejected | 2/2, 0.9 s |
 | `cfg` (`tools/fast/cfg.py`) | every task's block graph and dominator tree cross-checked against an independent CHK implementation and a set-fixpoint reference, on both ISAs | 612/635 CFGs, ~7.1k blocks, 2.5 s |
 | `nocache` (`tools/no_cache_policy.py`) | no persisted translation-result cache or sidecar literal anywhere | 50 constructs unchanged, 4.0 s |
@@ -41,12 +41,100 @@ lane passes, `conformance` is 58/58 and `goose` is 16/16.
 
 | artifact | SHA-256 |
 |---|---|
-| `compilers/linux/compiler` | `3b13c5a58c9ea90cb981684b45fa46b87abf6558ef2173bbb0f247b9c3847f09` |
+| `compilers/linux/compiler` | `bd90f6835913fed16ed1f5a6a06bcfa23ae63d1350f3a4cf67632e267eaf3aee` |
 | `compilers/linux/arm64/compiler.arm64` | `a765f21ae4bce81a38decdc720a46fb770b9971133f6ee6f0328e156d7685601` |
 
 Both were produced from `tools/fast/native_core.sov` / `native_core_arm64.sov`
 and each rebuilds itself byte-identically (three generations checked by
 `bootstrap.sov`).
+
+## Option B: true lightness - the runtime is linked, never carried (`N36`, `P4.1`, `P4.2`)
+
+The runtime used to be *mandatory*: every image appended `tools/fast/rt.sov`, seeded
+`_sov_startup`, `_sov_seccomp` and the class allocator, and therefore every image
+started with that code whether `main` could reach it or not.  That is the 12.4 KB
+floor.  Option B makes reachability the only rule:
+
+* the driver takes the verdict over the *whole normalised stream before the runtime
+  tail is appended*, so the tail's own references cannot vote for themselves
+  (`need_rt`, `exp_rt_at`);
+* a stream that reaches nothing in the runtime keeps the 3,046 B prelude and the
+  ten compiler-emitted runtime seeds out of the image (`dce_scan`) and the entry
+  stub drops the `_sov_startup` call;
+* a stream that still reaches the runtime keeps the startup path unchanged.
+
+What that costs and saves, measured on this checkout:
+
+| image | before | after | plan stage target |
+|---|---|---|---|
+| `tests/hello.sov` (no runtime reference) | 12.7 KB, 1 RW + 1 RX load | **2.0 KB**, one RX-only `PT_LOAD`, 0 RW mappings | <= 4.3 KB, met |
+| `main: return 0` (the old floor) | 12.4 KB | **1.5 KB** | <= 4.3 KB, met |
+| `use string` (module calls `_sov_*`) | 13.0 KB | 13.0 KB | <= 2 KB, not met |
+| `use f64` | 17.6 KB | 17.6 KB | <= 1.5 KB, not met |
+| hello compile | 2.9 ms | **1.9 ms** | <= 0.6 ms |
+| self-compile (min / median of 7) | 37.0 / 39.4 ms | 37.0 / 38.8 ms | <= 2.5-3.3 ms |
+
+The two library rows are the honest boundary: `library/text/string.sov`,
+`library/core/mem.sov` and `library/collections/list.sov` call `_sov_alloc`,
+`_sov_mem_copy`, `_sov_str_eq` and `_sov_list_*`.  A module that calls the runtime
+*is* a runtime program, exactly as a source that names those helpers is; dropping
+the runtime there would mean rewriting the library's memory model.  The staged
+2 KB / 1.5 KB targets stay on the record in `sizes.py` until the library stops
+reaching into the runtime, and the gate enforces a regression ceiling instead
+(13.5 KB / 18.2 KB).
+
+### The runtime-free entry stub installs the same filter
+
+`hello` has no `_sov_startup` call, so the `argv` capture and the shaped filter
+that `_sov_startup` installs are gone with it - except the core filter, which is
+not optional.  A 174 B installer emitted by `emit_coresec` builds the same
+180-instruction `BPF` program (89 `JEQ` rows for the core syscall allow set,
+`RET ALLOW`, `RET ERRNO|EPERM`), calls `prctl(PR_SET_NO_NEW_PRIVS, 1)` and
+`prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)`, then returns to the stub.
+Measured, not asserted:
+
+| probe | result |
+|---|---|
+| runtime-free spin program, `/proc/<pid>/status` | `Seccomp: 2`, `Seccomp_filters: 1` |
+| `strace -e prctl` | `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) = 0`; `prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, {len=180, ...}) = 0` |
+| same binary with the `write` syscall number replaced by 272 (`unshare`, not on the list) | prints nothing, exits 0 |
+| the same binary unmodified | prints `100000000` |
+| `use string` image (runtime path) | `Seccomp: 2`, `Seccomp_filters: 1` |
+
+`--allow-fs`/`--allow-net` remain *build-time* opt-ins for the runtime's shaped
+filter, so naming `syscall`, `_sov_*`, or any `keep`/`match`/`scoped`/`secret`/`wipe`
+construct routes a program to the runtime; a program that uses none of them runs
+under the core filter only.
+
+### What the layout row now pins down
+
+`tools/fast/sizes.py` used to assert "one RW page + one RX page".  A runtime-free
+image has *no* writable mapping: the ELF header, the program headers, the notes,
+the syscall table, the literals and the data share the single RX page.  The row now
+proves both shapes - the runtime-free image is exactly one `PT_LOAD` (`R+E`, file
+offset 0, `filesz` == file size), the `use string` image is exactly one `RW` page at
+0 (<= 4096 B of header+data) plus one `RX` page at 0x1000 - and that neither image
+has a W+X page.
+
+### Two bugs the measurement caught
+
+Both were found by probing the emitted image, not by reading the code:
+
+1. the installer's second `prctl` passed r11 as the `sock_fprog` pointer, but
+   `syscall` clobbers r11 with RFLAGS (`0x246`), so the kernel answered `EFAULT`
+   and *no filter was installed* - the probe read `Seccomp: 0`.  The pointer now
+   lives in rbx across the first call, and r10 (the syscall ABI's 4th argument) is
+   zeroed instead of rcx, which had left `PR_SET_NO_NEW_PRIVS` at `EINVAL`;
+2. `saw_use` was being raised from `need_rt`, so every `use <module>` program also
+   got the arena instrumentation and the seven arena seeds: 1M x 32 B churn went
+   18.3 -> 101.3 ms and the image grew 2.3 KB.  `saw_use` again follows `auto_rt`
+   (the *source* naming the helpers), so instrumentation matches the baseline while
+   linking still follows reachability; churn is back to 18.4 ms.
+
+`tools/fast/ir.py` gained a two-program probe for the same reason: a runtime-free
+image no longer carries the runtime's own straight-line tasks, so `tree.sov` never
+reaches `ssa_linear`; `tests/exec/lcg.sov` does, and the perturbed verifier is
+rejected on it.
 
 ## What the shipped build actually is (measured, `C2.1` scoping)
 
