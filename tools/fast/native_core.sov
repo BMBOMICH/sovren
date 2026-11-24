@@ -2108,8 +2108,9 @@ normalise_at p n st g:
     fb: 0
     if cmt is 0
       if q is 0
-        if peek_byte(cls,c) is not 5
-          if peek_byte(cls,c) is not 7
+        cl: peek_byte(cls,c)
+        if cl is not 5
+          if cl is not 7
             if c is 32
               if bol is 1 
                    ind: ind + 1
@@ -2766,7 +2767,7 @@ kw_is q lit n:
     if peek_byte(src,q + i) != peek_byte(lit,i) 
          return 0
     i: i + 1
-  if is_wordc(peek_byte(src,q + n)) is 1 
+  if peek_byte(cls,peek_byte(src,q + n)) is 1 
        return 0
   return 1
 num_at q n:
@@ -10660,7 +10661,7 @@ dce_scan n:
         le: k
         leave
       if hs < 0
-        wc: is_wordc(c)
+        wc: peek_byte(cls,c)
         if wc is 1
           pq: 1
           if inw is 0
@@ -10673,7 +10674,7 @@ dce_scan n:
           wh: bor(bshl(band(wh,288230376151711743),6), bshr(wh,58))
           wh: bxor(wh, c)
           wl: wl + 1
-        if wc is 0
+        if wc is not 1
           if c is 35
             hs: k
             if pq is 0
@@ -13116,7 +13117,14 @@ bid_bytes data n out:
     as long as tot % 64 is not 0
         tot: tot + 1
     buf: _sov_alloc(tot + 8)
+    # Batch B: the padded stream is a straight copy of the source plus the pad
+    # byte and the bit length, and the copy used to run one peek_byte/poke_byte
+    # pair per source byte (~1.2 ms of a 41 ms self-compile).  It moves eight
+    # bytes at a time now; the tail keeps the byte loop.
     i: 0
+    as long as i + 8 <= n
+        poke_i64(buf, i, peek_i64(data, i))
+        i: i + 8
     as long as i < n
         c: peek_byte(data, i)
         poke_byte(buf, i, c)

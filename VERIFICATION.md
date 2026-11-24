@@ -34,12 +34,14 @@ per-change sweep. See `04_MASTER_PLAN.md` §1 for the rule.
 
 ## Compiler artifacts
 
-`python3 tools/fast/fast_verify.py` on this checkout: **19/19 checks passed in
-45 s**.
+`python3 tools/fast/fast_verify.py` on this checkout: **18/22 checks passed in
+61 s** on the x86-64 host.  The four failures are the ARM64 lanes that need
+`qemu-aarch64` (`selfhost`, `language`, `containers`, `atomics`); every x86-64
+lane passes, `conformance` is 58/58 and `goose` is 16/16.
 
 | artifact | SHA-256 |
 |---|---|
-| `compilers/linux/compiler` | `e998721261835d4e841468e59607f2db87a773c693f70519c9f0e73a6827dfc7` |
+| `compilers/linux/compiler` | `3b13c5a58c9ea90cb981684b45fa46b87abf6558ef2173bbb0f247b9c3847f09` |
 | `compilers/linux/arm64/compiler.arm64` | `a765f21ae4bce81a38decdc720a46fb770b9971133f6ee6f0328e156d7685601` |
 
 Both were produced from `tools/fast/native_core.sov` / `native_core_arm64.sov`
@@ -1373,3 +1375,81 @@ the target.
   same image, so the kernel digest and the in-language digest agree byte for
   byte -- the property `library/crypto/sha256.sov` relies on, checked here by
   the fixed point instead of by a KAT on this CPU.
+
+## Batch B follow-up (x86-64): the padded build-id copy, and class lookups instead of per-byte calls
+
+The Batch B entry below measured the front end as flat, with one non-flat slice
+(the build-id digest).  This commit finishes the part of that slice that was
+still there and records a probe profile of the whole compile, so the next batch
+starts from a cost attribution instead of from a target number.
+
+### The profile
+
+A scratch build of the compiler with `clock_gettime` stamps around each stage
+(the stamps live in the scratch copy only; the shipped source has none) splits
+one 380 KB self-compile of 49.3 ms into:
+
+| stage | ms | inside it |
+| --- | --- | --- |
+| `walk` (parse + emit + close per task) | 38.97 | parse ~21.5: `top_line` 15.0, `body_line` 11.9, `do_call` 4.4, `load_name` 3.6; `close_task` 17.45 |
+| `close_task` passes | 17.45 | `lir_x_alloc` 4.52, `lir_x_dce` 3.56, `lower_ir_x64` 2.00, `fx_relax` 1.94, `dominators` 1.39, `lir_x_cnst` 0.74, `ir_verify` 0.68, `lir_x_licm` 0.54 |
+| `dce_scan` | 3.80 | one pass over every source byte |
+| `normalise` | 1.86 | one pass over every source byte |
+| `flush` | 4.40 | `bid_bytes` ~2.5-2.9 (`pre-write`), `writev` 0.25, `rename` 0.33 |
+
+The absolute numbers carry the probe's own overhead; the shares do not.  An
+empty program (`main: return 0`) costs 2.03 ms, so the fixed startup chain is
+about 2 ms of the 37 ms and the rest is proportional to source bytes.
+
+### The change
+
+* `bid_bytes` builds the padded stream with 8-byte moves instead of one
+  `peek_byte`/`poke_byte` pair per source byte.  The hash input, the padding and
+  the bit length are byte for byte what they were, so the digest and every image
+  are unchanged; the copy was ~1.2 ms of the self-compile.
+* `dce_scan` reads the byte-class table `cls` directly instead of calling
+  `is_wordc(c)` once per source byte.  `normalise` reads it once per byte
+  instead of twice, and `kw_is`'s trailing word-boundary probe does the same.
+  The trap worth recording: `is_wordc` can only return 0 or 1, while the table
+  returns classes 1..7, so the "not a word byte" branch has to be `is not 1` --
+  `is 0` silently treats spaces and comment markers as word bytes, which changes
+  DCE reachability and produces a compiler that crashes on larger inputs.
+  A build with that mistake was caught by the fixed point (`gen1 != gen2`) and by
+  a 100 KB input, and never shipped.
+
+Ablated costs that the profile ruled out: keyword dispatch by length and first
+byte instead of the `kw_is` chains wins ~0.3 ms, and the `do_call` intrinsic
+chain is only 0.40 ms of the 4.4 ms `do_call` share, so neither was worth the
+churn.  The instruction count is the honest metric at this scale:
+
+| build | instructions | page faults | self min | self med | hello min | hello med |
+| --- | --- | --- | --- | --- | --- | --- |
+| `P4.2` (previous) | 363,639,710 | 2,124 | 35.543 ms | 38.214 ms | 2.454 ms | 2.588 ms |
+| this commit | **344,745,067** | 2,121 | **34.965 ms** | **36.634 ms** | **2.360 ms** | **2.532 ms** |
+
+`perf stat -e task-clock`, 15 interleaved runs per cell.  **-18.9M instructions
+(-5.2%)**, -0.58 ms minimum self-compile (-1.6%), -0.09 ms `hello` (-3.8%);
+`sizes.py` moves its row from `self 42 ms (8.9 MB/s), hello 2.9 ms` to
+`self 37 ms (10.2 MB/s), hello 2.9 ms`.  The wall-clock gain is smaller than the
+instruction gain because the removed instructions were the cheap ones (a
+dependent load/store pair per byte, and a call's worth of bookkeeping), not
+stalls.
+
+### The gate, honestly
+
+`sh bootstrap.sh`: `ok x86-64 shipped == gen1 == gen2 == gen3` (376,132 B),
+`ok x86-64 determinism`, `ok launcher.sov builds`; the single failure is the
+parked `FAIL arm64 gen1 build`.  `python3 tools/fast/fast_verify.py`: **18/22**,
+with exactly the four ARM64-under-`qemu-aarch64` lanes (`selfhost`, `language`,
+`containers`, `atomics`) the suite reports on this machine without
+`SOV_X86_ONLY`.  `sizes.py` is 3/3 with unchanged rows (`hello` 12.7 KB, `floor`
+12.4 KB), so **the Option B lightness half of Batch B is not touched here**.
+
+**The 2.5-3.3 ms target is still 12x away, and the profile says it is not a
+patch.**  Neither of the two remaining whole-buffer passes can give more than
+~3 ms together, and the 17.45 ms of per-task IR work is ~120 cycles per recorded
+row across five passes; that is the price of a 16-byte row per operation being
+recorded, re-read, allocated, lowered and relaxed, not of any one loop.  Getting
+to 90-150 MB/s means fewer rows per source construct (statement-level row
+batching, or emitting straight-line task bodies without the row round trip),
+i.e. the `C2c-2` body inlining work, which is scheduled after this batch.
