@@ -162,6 +162,13 @@ LICM_PASS: 1
 LOOP_SP_MAX: 4
 LICM_MOVE: 0
 LOWER_DUMP: 0
+# The caller a call record is attributed to.  The lowering slice zeroes
+# task_id while it emits rows, so a call it introduced recorded from 0 and
+# was missing from the call graph; every call site now names its own task.
+lir_cf_from: 0
+# The task a lowered return belongs to, so lir_x_ret can close its arena
+# (lxo_tid is declared inside the slice, below lir_x_ret).
+lir_ret_tid: 0
 # C2c: the interval tables are a pure function of (task, f, n, ir_vn) and only
 # change when a pass rewrites rows, so the last DCE pass and the allocator
 # share one scan instead of recomputing it: DCE runs before alloc in
@@ -1693,7 +1700,7 @@ addr_task id:
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,255)
-    poke_i64(cf_from,cf_n * 8,task_id)
+    poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,epos)
     cf_n: cf_n + 1
   if not 
@@ -1791,7 +1798,7 @@ call_task id argc:
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
-    poke_i64(cf_from,cf_n * 8,task_id)
+    poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,epos)
     cf_n: cf_n + 1
   if not 
@@ -6539,6 +6546,120 @@ keep_if_heap_code:
   call_task(id, 1)
   dummy: srestore()
   return 0
+#-- exact arena elision ------------------------------------------------------
+# A task's scoped arena is only observable when something inside it can move
+# the bump cursor: a subtree that cannot reach an allocator has nothing to
+# reclaim and nothing to protect.  The fixup records are the call graph - one
+# row per emitted call, caller and callee both symbol ids - so a closure
+# seeded at the allocators decides each task exactly, and the arena_begin /
+# arena_end call pair is dropped only where the whole reachable subtree is
+# allocation-free.  The sites are found in that same table, so no position is
+# recorded at emission time: cf_pos is the rel32 slot the fixup already
+# patched, and cf_pos - 1 is the E8 it resolved.
+ARL_MAY: 334210000
+ARL_XS: 334230000
+ARL_BUF: 334240000
+arl_b: 0
+arl_e: 0
+arl_seed p n:
+  i: sym_intern(p, n)
+  if i > 0
+    if i < 8192
+      poke_byte(arena + ARL_MAY, i, 1)
+  return 0
+# The arena instrumentation itself calls the lazy heap initialiser, so an edge
+# into it would mark every caller of every scope helper and defeat the pass.
+# Those six names are edges out of the graph, not allocations.
+arl_skip t:
+  q: 0
+  as long as q < 6
+    if peek_i64(arena + ARL_XS, q * 8) is t
+         return 1
+    q: q + 1
+  return 0
+arl_closure:
+  b: arena + ARL_BUF
+  i: 0
+  as long as i < 8192
+    poke_byte(arena + ARL_MAY, i, 0)
+    i: i + 1
+  cpyn("_sov_arena_task_begin", b, 32)
+  q: sym_intern(b, 21)
+  arl_b: q
+  poke_i64(arena + ARL_XS, 0, q)
+  cpyn("_sov_arena_task_end", b, 32)
+  q: sym_intern(b, 19)
+  arl_e: q
+  poke_i64(arena + ARL_XS, 8, q)
+  cpyn("_sov_arena_save", b, 32)
+  q: sym_intern(b, 15)
+  poke_i64(arena + ARL_XS, 16, q)
+  cpyn("_sov_arena_restore", b, 32)
+  q: sym_intern(b, 18)
+  poke_i64(arena + ARL_XS, 24, q)
+  cpyn("_sov_keep", b, 32)
+  q: sym_intern(b, 9)
+  poke_i64(arena + ARL_XS, 32, q)
+  cpyn("_sov_keep_if_heap", b, 32)
+  q: sym_intern(b, 17)
+  poke_i64(arena + ARL_XS, 40, q)
+  cpyn("_sov_alloc", b, 32)
+  dummy: arl_seed(b, 10)
+  cpyn("_sov_bump_alloc", b, 32)
+  dummy: arl_seed(b, 15)
+  cpyn("_sov_class_alloc", b, 32)
+  dummy: arl_seed(b, 16)
+  cpyn("_sov_arena_alloc", b, 32)
+  dummy: arl_seed(b, 16)
+  changed: 1
+  guard: 0
+  as long as changed is 1
+    changed: 0
+    guard: guard + 1
+    if guard > 64
+         leave
+    j: 0
+    as long as j < cf_n
+      t: peek_i64(cf_id, j * 8)
+      if t > 0
+        if t < 8192
+          if peek_byte(arena + ARL_MAY, t) is 1
+            if arl_skip(t) is 0
+              f: peek_i64(cf_from, j * 8)
+              if f > 0
+                if f < 8192
+                  if peek_byte(arena + ARL_MAY, f) is 0
+                    poke_byte(arena + ARL_MAY, f, 1)
+                    changed: 1
+      j: j + 1
+  return 0
+arl_nop i:
+  f: peek_i64(cf_from, i * 8)
+  if f < 1
+       return 0
+  if f >= 8192
+       return 0
+  if peek_byte(arena + ARL_MAY, f) is 1
+       return 0
+  p: peek_i64(cf_pos, i * 8) - 1
+  if peek_byte(code,p) is not 232
+       return 0
+  poke_byte(code, p, 144)
+  poke_byte(code, p + 1, 144)
+  poke_byte(code, p + 2, 144)
+  poke_byte(code, p + 3, 144)
+  poke_byte(code, p + 4, 144)
+  return 0
+arl_apply:
+  i: 0
+  as long as i < cf_n
+    t: peek_i64(cf_id, i * 8)
+    if t is arl_b
+      dummy: arl_nop(i)
+    if t is arl_e
+      dummy: arl_nop(i)
+    i: i + 1
+  return 0
 # LIFO replay of the statements registered in [base, exp_seq).
 defer_emit base:
   i: exp_seq - 1
@@ -6990,6 +7111,7 @@ open_task q wl np_pos colon:
        main_addr: clen
   poke_byte(params,id,0)
   task_id: id
+  lir_cf_from: id
   poke_byte(id_t,id,0)
   exp_seq: 0
   exp_sp: 0
@@ -8282,7 +8404,7 @@ lir_x_call id argc:
     poke_i64(cf_pos,cf_n * 8,lir_c_pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
-    poke_i64(cf_from,cf_n * 8,0)
+    poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,0)
     cf_n: cf_n + 1
   if not
@@ -9096,6 +9218,9 @@ lower_ir_x64:
     if lxo_sp > LOOP_SP_MAX
       return 0
   lxo_tid: task_id
+  # the parser's prologue is rewound below, so the arena sites it recorded
+  # point into bytes this slice is about to overwrite
+  poke_byte(id_t,lxo_tid,band(peek_byte(id_t,lxo_tid),251))
   lxo_old: clen
   lxo_rf0: rf_n
   cf_n: cf_start
@@ -9103,6 +9228,8 @@ lower_ir_x64:
   ir_arg_head: 0 - 1
   ir_arg_svp: 0
   task_id: 0
+  lir_cf_from: lxo_tid
+  lir_ret_tid: lxo_tid
   clen: ir_fn_clen
   poke_i32(code,clen,3850979413)
   clen: clen + 4
@@ -9411,6 +9538,8 @@ lower_ir_x64:
   clen: clen + 2
   lir_x_ret(lxo_can)
   task_id: lxo_tid
+  lir_cf_from: lxo_tid
+  lir_ret_tid: 0
   rt_n: rt_start
   ir_lower_n: ir_lower_n + 1
   if LOWER_DUMP is 1
@@ -9490,6 +9619,7 @@ close_task:
       bad_at: task_src
   if lower_ir_x64() is 1
     task_id: 0
+    lir_cf_from: 0
     return 0
   # fallthrough path: run remaining top-level defers, then zero the
   # implicit return value.  Explicit returns already replayed their defers
@@ -9649,6 +9779,7 @@ close_task:
             fx_insr(6,po_bx,1,0)
   dummy: fx_relax(fn_start,clen)
   task_id: 0
+  lir_cf_from: 0
   return 0
 #-- compile-time constants --
 cs:
@@ -10192,6 +10323,8 @@ compile_src n:
   close_task()
   close_all()
   resolve_calls()
+  dummy: arl_closure()
+  dummy: arl_apply()
   return 0
 body_line q lim:
   q: skip_space(q, lim)

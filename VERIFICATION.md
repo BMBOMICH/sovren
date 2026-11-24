@@ -940,3 +940,40 @@ helper with 4-byte stores, 8-byte stores, or a renamed cursor all failed the sam
 call inside that loop with live locals in `rsi`/`rdi`/`r8`/`r9` corrupts one of them, which
 is the same class of defect the callee-saved-bank work chased; it is a blocker for the
 `P2.6` inliner, which will put calls in far more places than this loop.
+
+### Arena elision shipped (exact, call-graph driven)
+
+The two calls the profile put at 28% are now emitted only where they can matter.  Every task
+carries a bit (id_t bit 2) that close_task tests when it emits arena_end; the fixup records
+(cf_from -> cf_id, one row per emitted call) are the call graph, so a closure seeded at the
+four allocators (_sov_alloc, _sov_bump_alloc, _sov_class_alloc, _sov_arena_alloc) marks
+exactly the tasks whose subtrees can move rt_off.  arl_closure runs once, after
+resolve_calls, and arl_apply walks the same records: for a call whose callee is
+_sov_arena_task_begin / _sov_arena_task_end and whose caller is unmarked, the five bytes at
+cf_pos - 1 (the E8 the fixup already resolved) become nops.  Dropping the pair is sound
+because an allocation-free subtree can neither hold a heap pointer across a scope nor move
+the cursor; the six scope helpers (arena_task_begin/end, arena_save/restore, keep,
+keep_if_heap) are excluded from the graph, because they call the lazy heap initialiser
+themselves and would mark every task.
+
+Measured on the same 367,086 B source, 20 runs: 57.1 ms -> 42.1 ms, i.e. -26%.  hello is
+unchanged (5.3 -> 5.4 ms) because it links no runtime helpers at all.  For the compiler's own
+build every one of its 207 instrumented tasks is allocation-free (the core does its own
+arena + offset bumping and never calls a runtime allocator), so the self-compiled binary
+loses the entire instrumentation.
+
+Two bugs had to be fixed before it was safe, and both are worth remembering:
+
+* A position recorded at emission time is not stable.  lower_ir_x64 rewinds clen to
+  ir_fn_clen and re-emits the prologue, so the parser's arena_begin site points into bytes
+  the slice overwrites -- noping it corrupted the slice prologue and the compiler built a
+  binary that faulted on every input.  Using cf_pos - 1 instead (the record the slice already
+  truncates with cf_n: cf_start) removes the whole class.
+* The slice binds parameters out of the ABI registers inside its row loop, so a call in the
+  slice prologue would clobber them.  A lowered task therefore gets no arena at all: its
+  prologue's arena_begin is rewound away, so no arena_end is emitted either, and the
+  enclosing scope's mark stays the owner.
+
+Also fixed here: lir_x_call left cf_from = 0, so a call the lowering introduced had no caller
+and resolve_calls reported bad: 31 without saying where.  Every writer of cf_from now stores
+lir_cf_from, set to the task id at task start and to lxo_tid for the lifetime of a slice.
