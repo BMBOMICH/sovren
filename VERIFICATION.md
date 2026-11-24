@@ -937,13 +937,7 @@ conditions have to hold before it can ship: the allocation seeds (`_sov_alloc`,
 moves, and no call may be missing from the graph -- `lir_x_call` records `cf_from = 0`, so a
 call the lowering introduces outside a parser record would be invisible to the closure.
 
-**A latent codegen bug this batch ran into, unfixed and worth the next session's first
-hour.**  Replacing `fx_relax`'s byte-copy loop with a plain helper task made the compiler
-build and then segfault at startup in generation 2 (the copy itself was correct: the same
-helper with 4-byte stores, 8-byte stores, or a renamed cursor all failed the same way).  A
-call inside that loop with live locals in `rsi`/`rdi`/`r8`/`r9` corrupts one of them, which
-is the same class of defect the callee-saved-bank work chased; it is a blocker for the
-`P2.6` inliner, which will put calls in far more places than this loop.
+**Correction (C2c-5): there is no latent codegen bug here.**  The helper-task experiment above did fail, but not because a call clobbered a live local.  Its reduced fixture set `wx: ist` *after* `fxc_gap(rx, wx, ist)` had already consumed the gap, so the copy loop read a stale range; with the assignment before the call the fixture builds `FIXPOINT_OK` and `tests/hello.sov` prints all seven lines.  The `P2.6` inliner below puts new calls in this loop and the 2.5M-call self-compile stays byte-identical, so the suspected register-class defect is not there and was never a blocker.
 
 ### Arena elision shipped (exact, call-graph driven)
 
@@ -1002,6 +996,52 @@ intervals and re-emits more of the program, so self-compile doubles, and the
 lowering's bigger emission costs 4 KB on an f64 program and 40% on the CRC
 kernel.  Two gates go red, so the constant stays at 4 and this note is the
 record.
+
+## C2c-5 (x86-64): self tail calls in the lowering slice, and `P2.6` as call forwarding
+
+Two changes.  The multi-argument tail-call gate is met; the `P0.8` churn gate is not, and the numbers and the diagnosis are recorded here instead of a claim.
+
+### Multi-argument self tail calls in the slice
+
+The parser has emitted a self tail call as a jump to the post-prologue body label since Wave 4G, but the lowering slice did not: `sumto(n, acc)` pushed one frame per iteration, so `tests/n40.sov` died on a 64 KiB stack at ~3,000,000 iterations.  The row stream always carries the shape -- a call row is followed by the task's own `IROP_RET` row -- so the slice tests for it before emitting: the argument reloads are emitted exactly as before (that is the parser's TCO shape too), then `lir_x_jmp(cfg_n)` replaces the call and the `IROP_RET` that followed is skipped.  `cfg_n` (one past the last block) is set as a label once at slice entry, so it never collides with a row label, and the parameter-binding rows run again on the current frame.  `sumto(3000000, 0)` now returns `4500001500000` with `ulimit -s 64`; the same binary prints `6765` (`fib(20)`) and `7` (`tak(18,12,6)`).
+
+### `P2.6`: a forwarding-wrapper inliner, not a body inliner
+
+A general inliner is the wrong first step in this compiler: a body with branches has to be remapped, its frame folded into the caller's, and every `return` retargeted, and the churn case does not need any of that.  What it needs is the *frame* of a one-line wrapper gone.  `mem_new n:` is `return _sov_alloc(n)` and `mem_free p:` is `return _sov_free(p)`, so the call can be retargeted at the inner callee with the caller's own argument expressions: same expressions, evaluated once, in the same order.
+
+The shape that is safe to retarget is checked textually at definition time, in `st_return`, and only when the task's first statement *is* that return, it declares no locals, and it is not a `hi` task.  `fwd_target` requires the expression to be exactly `name(arg, ...)` whose arguments are the task's parameter names, in order, one each; a body that reorders them (`return sub(b, a)`), drops one (`sumto`) or computes anything is not recorded.  The target is not re-interned: `do_call` sets `fwd_last`/`fwd_ok` only where it emits a real `call_task`, so an intrinsic call or a nested call can never be mistaken for the forwarding target, and the recorded id is already resolved.  At the call site the retarget happens before the argument list is parsed, and the target call keeps the privacy check it already passed in the wrapper's own module.
+
+It costs no code: the wrapper's body is still emitted, and a call site gets shorter by one `call rel32`.  The floor image is byte-for-byte the same size as before (`main: return 0`, 12,648 B), which is the property the earlier wrapper-duplication attempt failed: inlining `return n + 1` style bodies into the prelude grew that image to 12,866 B and was reverted in favour of this.
+
+| measurement | before | after |
+|---|---|---|
+| churn, 9-run minimum minus null loop | 21.1 ms | **18.0 ms** |
+| `memory.py` single run (its own noise is +-1 ms) | 20.1 ms | 19.0 ms |
+| floor image (`main: return 0`) | 12,648 B | 12,648 B |
+| compiler image (TCO-only source -> this patch) | 375,902 B | 376,052 B |
+
+### The gate, honestly: `P0.8` <= 8 ms is not met
+
+18.0 ms is 2.1x the target, and the target is not reachable by removing more call frames: after forwarding, an iteration is two frames (`_sov_alloc`, `_sov_free`) plus the two calls inside them (`_sov_class`, `_sov_wipe`) and ~40 header loads/stores, i.e. ~54 cycles at ~18 ns.  Eight milliseconds is ~24 cycles, which needs the allocator's *body* inlined into the loop: `_sov_alloc` has a depth/bump discriminator, `_sov_free` has four failure paths, and `_sov_wipe` has three loops.  That is a body inliner (frame folding, branch remapping, multi-return), not a bigger version of this patch, and it is the next step rather than a claim made here.  What this batch does buy is the structural property the plan asked for: two of the four task boundaries in the churn path are gone, verified by the 2.5M-call self-compile and the 58-case semantic corpus.
+
+**Not in this commit: the loop unroller.**  Unrolling `x2`/`x4` does not touch the churn cost (the loop body is two calls into the allocator; the increment/branch is under 1 ns per iteration) and it puts a second copy of every body's side effects in the row stream, where the 620-case corpus and the `P0.8`/escape contracts would have to be re-proved for a gain this measurement cannot see.  It stays on the plan list, unbuilt, with this note as the reason.
+
+### Gates (this sandbox, x86-64, no cache)
+
+| gate | result |
+|---|---|
+| `bootstrap.sh` x86-64 | shipped == gen1 == gen2 == gen3 (376,052 B), determinism ok |
+| `bootstrap.sh` arm64 | parked (`FAIL arm64 gen1 build`, under qemu) |
+| `fast_verify.py` (`SOV_X86_ONLY=1`) | 18/22 -- `selfhost`, `language`, `containers`, `atomics` are the arm64/qemu lanes |
+| conformance | 58/58 |
+| `n40.sov` under `ulimit -s 64` | `4500001500000` / `6765` / `7`, exit 0 |
+| `goose.py` | 16/16, ratios below |
+| `sizes.py` | 3/3 (self 41 ms, hello 2.9 ms, floor 12.4 KB) |
+| `kernels.py` | 3/3 (CRC-32 55.9 ms / 16 MiB) |
+| `memory.py` | 5/5 (churn 19.0 ms, plan target 8 ms not met) |
+
+Goose-16, Sovren vs the C twin (ms, same sandbox, min of the harness's runs): sum 8.93 / 0.61 (x14.6), push 5.38 / 1.41 (x3.8), strlist 2.75 / 0.82 (x3.3), records 0.65 / 0.55 (x1.2), tree 8.82 / 0.93 (x9.5), interp 4.01 / 1.69 (x2.4), graph 1.15 / 0.78 (x1.5), words 2.96 / 1.25 (x2.4), particles 1.50 / 1.14 (x1.3), sexp 0.55 / 0.56 (x1.0), lru 4.21 / 1.71 (x2.5), scene 0.93 / 0.68 (x1.4), calc 10.50 / 9.07 (x1.2), bintrees 4.22 / 2.75 (x1.5), respond 34.15 / 19.98 (x1.7), blur 2.90 / 1.44 (x2.0).
+
 
 ## C2b-3 (x86-64): division and modulo by a literal, without `idiv`
 

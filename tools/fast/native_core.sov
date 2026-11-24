@@ -63,6 +63,9 @@ IR_KNOWN_AT: 332500000
 # loop head's row to bound the body, and scanning backwards for it made the
 # span walk quadratic.
 IR_LROW_AT: 333200000
+# P2.6 call forwarding: the resolved target of a wrapper whose whole body is
+# one call that passes its parameters straight through (0 = not a wrapper).
+IFW_T: 334260000
 IR_VMAX: 74000
 LIR_REGN: 9
 lcr_mask: 0
@@ -349,6 +352,13 @@ fx_e: 0
 tco_body: 0
 # pending self tail call: 1 while the return expression is being emitted
 tco_pend: 0
+# P2.6 call forwarding: where the last emitted call landed (fwd_ok is 0 when
+# the expression issued no plain task call), and the definition position of
+# the task being parsed.
+fwd_last: 0
+fwd_ok: 0
+task_def: 0
+task_body_at: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
 vfd_addr: 0
@@ -5866,6 +5876,11 @@ do_call wp wl:
       return 0
   ep: ep + 1                    # step over '(' for a user call
   id: sym_intern(src + wp, wl)
+  # P2.6: a forwarding wrapper is retargeted before its arguments are parsed;
+  # the target call was already checked in the wrapper's own module.
+  ft_id: peek_i32(arena + IFW_T, id * 4)
+  if ft_id > 0
+    id: ft_id
   if peek_byte(n_priv,id) is 1
     if peek_byte(n_mod,id) != cur_mod
       bad_at: wp
@@ -5939,6 +5954,8 @@ do_call wp wl:
     if n > 6
       poke_i32(code,clen,21313)
       clen: clen+2
+    fwd_ok: 1
+    fwd_last: id
     call_task(id, n)
     if n > 6
       poke_i32(code,clen,147096392)
@@ -6365,6 +6382,50 @@ print_one a lim:
          bad: 47
   emit_print_int()
   return ep
+# P2.6: 1 when a..lim is exactly one call whose argument list is this task's
+# parameter names, in order, one each.  Such a body only forwards its
+# arguments, so a call to it can be retargeted to the inner callee: the same
+# argument expressions, evaluated once in the same order, minus one frame.
+fwd_target a lim:
+  np: peek_byte(params, task_id)
+  i: skip_space(a, lim)
+  if i >= lim 
+       return 0
+  w: word_len(i, lim)
+  if w < 1 
+       return 0
+  j: skip_space(i + w, lim)
+  if j >= lim 
+       return 0
+  if peek_byte(src,j) is not 40 
+       return 0
+  j: j + 1
+  p: skip_space(task_def + word_len(task_def, slen), slen)
+  k: 0
+  as long as k < np
+    pw: word_len(p, slen)
+    if pw < 1 
+         return 0
+    j: skip_space(j, lim)
+    if word_len(j, lim) is not pw 
+         return 0
+    if str_eq(src + j, src + p, pw) is not 1 
+         return 0
+    j: skip_space(j + pw, lim)
+    p: skip_space(p + pw, slen)
+    if peek_byte(src,p) is 44 
+         p: skip_space(p + 1, slen)
+    if peek_byte(src,j) is 44 
+         j: skip_space(j + 1, lim)
+    k: k + 1
+  j: skip_space(j, lim)
+  if j >= lim 
+       return 0
+  if peek_byte(src,j) is not 41 
+       return 0
+  if skip_space(j + 1, lim) is not lim 
+       return 0
+  return i
 st_return q lim:
   a: skip_space(q + 6, lim)
   if a < lim
@@ -6374,7 +6435,20 @@ st_return q lim:
     if tco_body is not 0
       if tco_shape(a, lim) is 1 
            tco_pend: 1
+    fwd_ok: 0
     evaluate(a, lim)
+    # P2.6: a body that only forwards its parameters is recorded, so a call to
+    # it can be retargeted at the callee it forwards to.
+    if tco_done is 0
+      if q is task_body_at
+        if hi is 0
+          if loc_n is peek_byte(params,task_id)
+            te: skip_space(ep, lim)
+            if te is lim
+              if fwd_ok is 1
+                ft: fwd_target(a, lim)
+                if ft > 0
+                  poke_i32(arena + IFW_T, task_id * 4, fwd_last)
     tco_pend: 0
     if tco_done is 1 
          return lim
@@ -7579,6 +7653,17 @@ open_task q wl np_pos colon:
   frame_n: 0
   spill_hi: 0 - 1
   task_src: q
+  task_def: q
+  # first token of the body: skip the colon, then blank space *and* newlines
+  # (skip_space stops at LF, and a one-statement body sits on the next line)
+  tb0: colon + 1
+  as long as tb0 < slen
+    tb0: skip_space(tb0, slen)
+    if peek_byte(src,tb0) is not 10
+      if peek_byte(src,tb0) is not 13
+        leave
+    tb0: tb0 + 1
+  task_body_at: tb0
   dummy: cfg_reset()
   rt_start: rt_n
   pr_pos: clen                 # push rbp / mov rbp,rsp (nop'd when frameless)
@@ -9723,6 +9808,11 @@ lower_ir_x64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
+  # Wave 4G for lowered bodies: a self tail call jumps back to this label, so
+  # the parameter binding rows run again on the current frame.  cfg_n is one
+  # past the last block, so it never collides with a row label.
+  lxo_skip: 0
+  dummy: lir_lab_set(cfg_n)
   # the intervals were computed by lir_x_alloc in close_task; re-walking rows
   # here would only repeat it behind the register assignment it must precede
   dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
@@ -9968,14 +10058,31 @@ lower_ir_x64:
         if lxe_j < 6
           dummy: pop_reg(lxe_j)
         lxe_j: lxe_j + 1
-      dummy: lir_x_call(lxe_u0 - 1,lxe_ac)
+      lxe_self: 0
+      if lxe_ac <= 6
+        if lxe_u0 - 1 is lxo_tid
+          if lxe_i + 1 < ir_body_n
+            if band(peek_i64(ir_base + (lxe_i + 1) * 16,0),255) is IROP_RET
+              if band(bshr(peek_i64(ir_base + (lxe_i + 1) * 16,8),8),16777215) is lxe_d
+                lxe_self: 1
+      if lxe_self is 1
+        # the argument reload above is exactly the parser's TCO shape; reuse
+        # the frame instead of calling this task again
+        lxo_skip: 1
+        dummy: lir_x_jmp(cfg_n)
+      if not
+        dummy: lir_x_call(lxe_u0 - 1,lxe_ac)
       if lxe_pad > 0
         poke_byte(code,clen,72)       # add rsp, 16: argument slot and pad
         poke_byte(code,clen + 1,131)
         poke_byte(code,clen + 2,196)
         poke_byte(code,clen + 3,16)
         clen: clen + 4
-      lir_x_put((lxe_d))
+      if lxe_self is 0
+        lir_x_put((lxe_d))
+    if lxo_skip is 1
+      lxe_i: lxe_i + 1
+      lxo_skip: 0
     lxe_i: lxe_i + 1
   dummy: lir_x_rf_keep(ir_fn_clen,lxo_rf0,rf_n)
   dummy: lir_fix_resolve()
