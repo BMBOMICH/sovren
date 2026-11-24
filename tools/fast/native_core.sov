@@ -787,6 +787,29 @@ imul_rax r:
   poke_byte(code,clen + 2,bor(192,band(r,7)))
   clen: clen+3
   return 0
+# `imul d, s` (0F AF /r): the same two-operand multiply, but the result lands
+# in the ModRM.reg field, so an in-place destination needs no move through
+# rax.  imul writes CF/OF from the result, so a checked multiply keeps its
+# `jo` guard after this instruction exactly as after the rax form.
+imul_rr d s:
+  dummy: rr_rex(d, s)
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,175)
+  poke_byte(code,clen + 2,bor(192,bor(bshl(band(d,7),3),band(s,7))))
+  clen: clen+3
+  return 0
+# `imul rax, [rbp-n]`: the spilled right operand read straight from its slot,
+# the multiply shape of rr_slo.  mod=10, reg=rax, rm=101 with a disp32, so no
+# REX.R/B bit is needed.
+imul_slo v:
+  mys_d: 0 - (lir_x_vslot(v) + 1) * 8
+  dummy: rr_rex(0,0)
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,175)
+  poke_byte(code,clen + 2,133)
+  poke_i32(code,clen + 3,mys_d)
+  clen: clen + 7
+  return 0
 # disp32 filled in later
 hole:
   r: clen
@@ -8531,6 +8554,11 @@ lir_x_binm op u0 u1:
     dummy: rr_slo(43,u1)
     dummy: overflow_guard()
     return 1
+  if op is 18
+    lir_x_getr(0,u0)
+    dummy: imul_slo(u1)
+    dummy: overflow_guard()
+    return 1
   if op is 22
     lir_x_getr(0,u0)
     dummy: rr_slo(3,u1)
@@ -8538,6 +8566,10 @@ lir_x_binm op u0 u1:
   if op is 23
     lir_x_getr(0,u0)
     dummy: rr_slo(43,u1)
+    return 1
+  if op is 24
+    lir_x_getr(0,u0)
+    dummy: imul_slo(u1)
     return 1
   return 0
 # P2.5: the operators with a one-instruction register form `op dv, rax` that
@@ -8571,10 +8603,21 @@ lir_x_dalu op dv u0 u1:
     dummy: rr_me(1,0,dv)
     dummy: overflow_guard()
     return 1
+  if op is 18
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: imul_rr(dv,0)
+    dummy: overflow_guard()
+    return 1
   if op is 22
     lir_x_getr(0,u1)
     lir_x_getr(dv,u0)
     dummy: rr_me(1,0,dv)
+    return 1
+  if op is 24
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: imul_rr(dv,0)
     return 1
   return 0
 # IR-2b 4/4 slice 1: a straight-line, call-free task is re-emitted from its
