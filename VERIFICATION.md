@@ -899,3 +899,44 @@ under qemu or a foreign container), `ir.py` 10/10 plus 4/4 liveness mutants, `si
 
 Also fixed: `ir.py`'s "dominator assertion inverted" mutant pointed at the old
 `cfg_dom(db,p)` call site; it now perturbs `cfg_dom_walk(p,b)`, which is the same assertion.
+
+### C2c: the front end and the per-task bookkeeping stop rescanning (self-compile 122 -> 58 ms)
+
+Four changes, each one an accidental quadratic or a call on the per-token path, each
+verified against the byte-identical image before it was kept:
+
+| step | change | self-compile best / median |
+| --- | --- | --- |
+| C2c-1 | line lookup binary-searches `LINE_AT`; `lir_x_take` takes the task's first CALL row as a cursor instead of rescanning the row window; one interval sweep per task | 122 -> 70 ms |
+| C2c-2 | `fx_relax` copies the shrink gap and tail in 8-byte words with an inlined loop (a helper task here miscompiled the compiler -- see below); the `wx is rx` case returns without touching a byte | 142 -> 70 ms |
+| C2c-3 | `fx_relax` remaps only the task's own tail of the two global fixup tables, both of which are append-ordered in code offset | 70 -> 65 ms |
+| C2c-4 | `_sov_arena_task_begin` / `_sov_arena_save` test their lazy initialisers inline instead of calling them (1.6M task calls per self-compile); `lir_x_rf_keep` probes the append-ordered tail instead of re-copying every earlier task's fixups | 65 -> 58 ms |
+
+`sizes.py` reports self 56 ms (6.2 MB/s) and hello 4.0 ms; the plan's fast-lane targets
+are still 2.5-3.3 ms and 0.6 ms, so this batch is progress, not parity.  The remaining
+profile (`perf`, 270M cycles, 99.3% in the compiler's own text) is: `_sov_arena_task_begin`
+15.5%, `_sov_arena_task_end` 12.5%, `bid_sw` 12.0%, `fx_relax` 6.4%, `lir_x_rf_keep` 3.4%,
+`lir_x_ivals` 3.2%, `lir_x_alloc` 2.8%, `_sov_heap` 2.7%, `_sov_arena_marks` 2.5%, `dce_scan`
+2.4%, and then a long tail of <2% front-end leaves (`ir_row`, `normalise_at`, `lower_ir_x64`,
+`kw_is`, `skip_space`, `sym_find`, `word_len`, `is_wordc`).  There is no single front-end
+hotspot left: the next step is the one the profile names, and it is the arena.
+
+**The arena is the next step, and it has to be exact.**  A task may drop its
+`arena_begin`/`arena_end` calls only when it and everything it can reach is allocation-free,
+or the escape contract breaks: a task that allocates and returns the pointer must keep its
+marks, because that is what makes the parent's `keep_if_heap` raise the owning mark instead
+of reclaiming the bytes.  The graph exists in the compiler already (`cf_from` is the caller's
+symbol id on every parser call record, `cf_id` the callee), and `arena_begin_code` reaches it
+through `call_task`, so both the analysis and the patch site are already attributed.  Two
+conditions have to hold before it can ship: the allocation seeds (`_sov_alloc`,
+`_sov_bump_alloc`, `_sov_class_alloc`, `_sov_arena_alloc`) must cover every way `rt_off`
+moves, and no call may be missing from the graph -- `lir_x_call` records `cf_from = 0`, so a
+call the lowering introduces outside a parser record would be invisible to the closure.
+
+**A latent codegen bug this batch ran into, unfixed and worth the next session's first
+hour.**  Replacing `fx_relax`'s byte-copy loop with a plain helper task made the compiler
+build and then segfault at startup in generation 2 (the copy itself was correct: the same
+helper with 4-byte stores, 8-byte stores, or a renamed cursor all failed the same way).  A
+call inside that loop with live locals in `rsi`/`rdi`/`r8`/`r9` corrupts one of them, which
+is the same class of defect the callee-saved-bank work chased; it is a blocker for the
+`P2.6` inliner, which will put calls in far more places than this loop.
