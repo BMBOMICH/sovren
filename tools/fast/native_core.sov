@@ -7761,16 +7761,72 @@ lir_x_ivals f n:
         if lxi_u1 <= lxi_top
           poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
     lxi_j: lxi_j + 1
+  # A back edge means the body re-enters, and a value read at the top of the
+  # loop is read again on every pass, so its textual last use inside the span
+  # is not its last use.  Every value the span [a,b] touches is kept live to
+  # the jump at b: no row of the body can then take its register and leave the
+  # next iteration reading that row value.  A loop-carried value whose def
+  # follows its use in the span gets no register at all (the scan skips a def
+  # whose last use is behind it) and lives in its slot, which is exactly what
+  # the back edge needs.  Operand slots are pinned without the opcode read
+  # classification above: pinning a constant or a label id that happens to
+  # share a value id only lengthens a lifetime, and a longer lifetime can
+  # never leave an operand loaded from the wrong place.
   if lxi_br >= 0
-    lxi_j: f
-    as long as lxi_j < n
-      lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
-      if lxi_d > 0
-        if lxi_d <= lxi_top
-          if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= 0
-            if peek_i64(arena + IR_VDEF_AT,lxi_d * 8) >= lxi_br
-              poke_i64(arena + IR_VLU_AT,lxi_d * 8,n - 1)
-      lxi_j: lxi_j + 1
+    lxi_bl: 0 - 1
+    lxi_bj: f
+    as long as lxi_bj < n
+      lxi_bp: ir_base + lxi_bj * 16
+      lxi_bop: band(peek_i64(lxi_bp,0),255)
+      if lxi_bop is IROP_LABEL
+        lxi_bl: band(bshr(peek_i64(lxi_bp,8),8),16777215)
+      lxi_bt: 0 - 1
+      if lxi_bop is IROP_JMP
+        lxi_bt: band(bshr(peek_i64(lxi_bp,8),8),16777215)
+      if lxi_bop is IROP_BR
+        lxi_bt: band(bshr(peek_i64(lxi_bp,8),8),16777215)
+      # A target past every label already seen is a forward edge: the body is
+      # a straight run, so the textual last use is the real one and only a
+      # target at or behind the last label row costs the span walk.  Without
+      # this test the scan walked back from every `if` in the file, which cost
+      # the compiler far more than the slice saved.
+      lxi_bx: 0
+      if lxi_bt >= 0
+        if lxi_bt <= lxi_bl
+          lxi_bx: 1
+      if lxi_bx is 1
+        lxi_ba: 0 - 1
+        lxi_bk: lxi_bj
+        as long as lxi_bk >= 0
+          if band(peek_i64(ir_base + lxi_bk * 16,0),255) is IROP_LABEL
+            if band(bshr(peek_i64(ir_base + lxi_bk * 16,8),8),16777215) is lxi_bt
+              if lxi_ba < 0
+                lxi_ba: lxi_bk
+          lxi_bk: lxi_bk - 1
+        if lxi_ba >= 0
+          if lxi_ba < lxi_bj
+            lxi_bm: lxi_ba
+            as long as lxi_bm <= lxi_bj
+              lxi_mp: ir_base + lxi_bm * 16
+              lxi_mw0: peek_i64(lxi_mp,0)
+              lxi_mw1: peek_i64(lxi_mp,8)
+              lxi_md: band(bshr(lxi_mw0,48),65535) + band(lxi_mw1,255) * 65536
+              if lxi_md > 0
+                if lxi_md <= lxi_top
+                  if peek_i64(arena + IR_VLU_AT,lxi_md * 8) < lxi_bj
+                    poke_i64(arena + IR_VLU_AT,lxi_md * 8,lxi_bj)
+              lxi_mu0: band(bshr(lxi_mw1,8),16777215)
+              if lxi_mu0 > 0
+                if lxi_mu0 <= lxi_top
+                  if peek_i64(arena + IR_VLU_AT,lxi_mu0 * 8) < lxi_bj
+                    poke_i64(arena + IR_VLU_AT,lxi_mu0 * 8,lxi_bj)
+              lxi_mu1: band(bshr(lxi_mw1,32),16777215)
+              if lxi_mu1 > 0
+                if lxi_mu1 <= lxi_top
+                  if peek_i64(arena + IR_VLU_AT,lxi_mu1 * 8) < lxi_bj
+                    poke_i64(arena + IR_VLU_AT,lxi_mu1 * 8,lxi_bj)
+              lxi_bm: lxi_bm + 1
+      lxi_bj: lxi_bj + 1
   return 0
 # how many values the task defines, how long the longest interval is, and how
 # many values are read by exactly one row -- the numbers the allocator's register
@@ -8554,27 +8610,34 @@ lower_ir_x64:
   # a task with no body rows at all is not a task whose rows describe it
   if ir_body_n <= ir_fn_start
     return 0
-  # A back edge means the task has a loop, and so far every intermediate of a
-  # lowered row is a stack slot: inside a loop that is a load and a store per
-  # row on every iteration, which loses to the parser's own register
-  # allocation.  A loop-free body pays each slot access once, so the slice
-  # keeps to those until it allocates registers (P2.4).
+  # A back edge means the task has a loop: its body runs again, so a spilled
+  # value costs a load and a store on every pass.  The interval scan keeps the
+  # values of a loop live across its back edge, so a tight body is register
+  # resident and is exactly what C2b wants to hoist and strength-reduce; a body
+  # the scan had to spill stays with the parser, whose own allocation still
+  # beats a slot round trip per row per iteration.
   lxo_lab: 0 - 1
+  lxo_loop: 0
+  lxo_sp: 0
   lxo_i: ir_fn_start
   as long as lxo_i < ir_body_n
     lxo_p: ir_base + lxo_i * 16
     lxo_w0: peek_i64(lxo_p,0)
     lxo_w1: peek_i64(lxo_p,8)
     lxo_op: band(lxo_w0,255)
+    lxo_dn: band(bshr(lxo_w0,48),65535) + band(lxo_w1,255) * 65536
+    if lxo_dn > 0
+      if lir_x_vreg(lxo_dn) is 0
+        lxo_sp: lxo_sp + 1
     lxo_ok: 0
     if lxo_op is IROP_LABEL
       lxo_lab: band(bshr(lxo_w1,8),16777215)
     if lxo_op is IROP_JMP
       if band(bshr(lxo_w1,8),16777215) <= lxo_lab
-        return 0
+        lxo_loop: 1
     if lxo_op is IROP_BR
       if band(bshr(lxo_w1,8),16777215) <= lxo_lab
-        return 0
+        lxo_loop: 1
     # A floating-point row's instruction depends on the parse-time type state
     # (ex_k), which the row does not carry yet; those tasks keep the parser's
     # emission until float rows are typed end to end.
@@ -8652,6 +8715,15 @@ lower_ir_x64:
     if lxo_ok is 0
       return 0
     lxo_i: lxo_i + 1
+  # A loop body pays each spilled value on every pass, and measured against the
+  # parser a body with five or more spilled definitions was 15737 bytes of image
+  # and 5% on the CRC kernel worse, so those keep the parser emission until C2b
+  # hoists the invariants and strength-reduces the induction variables.  The
+  # guard is a cost gate, not a correctness one: the intervals already carry a
+  # back edge, so a tight body lower today.
+  if lxo_loop is 1
+    if lxo_sp > 4
+      return 0
   lxo_tid: task_id
   lxo_old: clen
   lxo_rf0: rf_n

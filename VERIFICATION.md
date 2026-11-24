@@ -755,3 +755,45 @@ which is the *source* of `op rm, reg`, not the destination.  Taking it for the d
 emitted `add rax, r9` where `add r9, rax` was meant, leaving the value in rax while its
 home was r9.  The fixed point caught it at once (the resulting `gen2` could not compile
 the core), which is exactly what the two-generation gate is for.
+
+## C2a (x86-64): loop-aware intervals and a 1.68x slice
+
+`lir_x_ivals` treated every jump as a barrier: every value defined at or after the first
+jump was pinned live to the last row of the task.  That is safe for a straight-line body
+and it is safe for a forward `if`, but it is not what a loop needs -- a value read at the
+top of the body is read again on every pass, so its textual last use is not its last use
+-- and it is also what made the slice expensive, because the pin left the linear scan
+with almost no free registers in any task that contained a branch.
+
+The scan now finds back edges and extends the live range of every value the span
+`[label row, jump row]` touches to the jump row.  A row of the body can then no longer
+take a register whose value the next iteration still reads, and a loop-carried value
+whose definition follows its use in the span gets no register at all (the scan skips a
+definition whose last use is behind it) and lives in its slot, which is exactly what a
+back edge wants.  A forward branch keeps the plain last-use range, which is where the
+bytes came from: the slice now lowers 124 tasks at **1.679x** the parser's bytes, down
+from 2.56x at 125 tasks, and the shipped image went **434496 -> 357029 bytes (-17.8%)**
+with the self-compile time at 262-287 ms (253 ms before).
+
+Loop bodies do enter the slice now -- the interval carries the back edge, so a body that
+stays in registers lowers correctly -- but a body with five or more spilled definitions
+keeps the parser emission.  Opening that gate completely cost 15737 bytes of image
+(372766 B) and pushed the 16 MiB CRC-32 kernel from 54.8 ms to 158.3 ms against a
+150 ms budget, so the gate is a cost gate with a measured reason: LICM and induction
+variable strength reduction (C2b) are what make a spilled loop body pay, and the gate
+comes off with them, not before.
+
+One measured trap, worth recording because it nearly hid the win: the first version of
+the scan walked back from every jump to find its label.  `lir_x_ivals` runs from DCE,
+from the allocator and again from `lir_x_ivstats`, so that walk cost the compiler 2.7x
+its own compile time (276 -> 782 ms) while it was saving bytes.  Tracking the last label
+id in the same forward pass makes a forward edge a single comparison, and the time came
+back to 262-287 ms.
+
+Gates (this sandbox, x86-64): `bootstrap.sh` prints `ok x86-64 shipped == gen1 == gen2 == gen3`
+and `ok x86-64 determinism`, and its only failure is the parked `FAIL arm64 gen1 build`.
+`native.py` 58/58, `goose.py --verify-only` 16/16, `ir.py` 10/10 plus 4/4 liveness
+mutants, `cfg.py` 658 CFGs / 8586 blocks, `lower_ir.py` 4 tasks across 3 cases,
+`ir_exec.py` 11 fixtures / 534 rows / 0 gaps, `kernels.py` 3/3 (CRC-32 54.8 ms),
+`sizes.py` 2/2 (self 264 ms, hello 4.5 ms), and the x86 subset of `fast_verify.py`
+18/18 in 26.2 s.
