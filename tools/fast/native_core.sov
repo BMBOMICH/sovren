@@ -3133,6 +3133,380 @@ sdiv_pow2 k:
   poke_byte(code,clen+3,k)
   clen: clen+4
   return 0
+# C2b-2: division and remainder by a known constant, as a multiply-high plus a
+# shift instead of idiv.  A constant divisor can never be zero and never -1, so
+# neither form needs the div/overflow trap guard the general operator emits.
+# The multiplier is m = floor(2^(64+l)/d) with l = floor(log2 d), built here by
+# restoring long division over the 65 + l bits of the numerator.  That quotient
+# is exact or one low, so one branchless correction (cmp/sbb/cmovae) makes it
+# exact for every i64.  A power-of-two divisor takes the shift forms instead.
+dmg_l d:
+  dgl_k: 0
+  dgl_t: d
+  as long as dgl_t > 1
+    dgl_t: bshr(dgl_t,1)
+    dgl_k: dgl_k + 1
+  return dgl_k
+# Only used for l <= 31: the fold sites keep idiv past d = 2^32, so the
+# 64+l-bit long division below is never asked for a quotient the corpus
+# proves it handles.
+dmg_m d:
+  dgm_l: dmg_l(d)
+  dgm_rem: 0
+  dgm_q: 0
+  dgm_i: 64 + dgm_l
+  as long as dgm_i >= 0
+    dgm_c: 0
+    if bshr(dgm_rem,63) is 1
+      dgm_c: 1
+    dgm_rem: bshl(dgm_rem,1)
+    dgm_q: bshl(dgm_q,1)
+    if dgm_i is 64 + dgm_l
+      dgm_rem: dgm_rem + 1
+    if dgm_c is 1
+      dgm_rem: dgm_rem - d
+      dgm_q: dgm_q + 1
+    if not
+      if dgm_rem >= d
+        dgm_rem: dgm_rem - d
+        dgm_q: dgm_q + 1
+    dgm_i: dgm_i - 1
+  return dgm_q
+# 1 when the divisor fits a sign-extended imm32, which has the shorter forms
+dmg_imm d:
+  if d < 2147483648
+    return 1
+  return 0
+# x % 2^k for the dividend in rax: |x| masked, then the sign put back, which is
+# the truncated remainder the language defines (its sign follows the dividend).
+srem_pow2 k:
+  poke_byte(code,clen,72)      # mov rdx,rax
+  poke_byte(code,clen+1,137)
+  poke_byte(code,clen+2,194)
+  clen: clen+3
+  poke_byte(code,clen,72)      # sar rdx,63
+  poke_byte(code,clen+1,193)
+  poke_byte(code,clen+2,250)
+  poke_byte(code,clen+3,63)
+  clen: clen+4
+  poke_byte(code,clen,72)      # xor rax,rdx
+  poke_byte(code,clen+1,49)
+  poke_byte(code,clen+2,208)
+  clen: clen+3
+  poke_byte(code,clen,72)      # sub rax,rdx
+  poke_byte(code,clen+1,41)
+  poke_byte(code,clen+2,208)
+  clen: clen+3
+  poke_byte(code,clen,72)      # shl rax,64-k
+  poke_byte(code,clen+1,193)
+  poke_byte(code,clen+2,224)
+  poke_byte(code,clen+3,64 - k)
+  clen: clen+4
+  poke_byte(code,clen,72)      # shr rax,64-k
+  poke_byte(code,clen+1,193)
+  poke_byte(code,clen+2,232)
+  poke_byte(code,clen+3,64 - k)
+  clen: clen+4
+  poke_byte(code,clen,72)      # xor rax,rdx
+  poke_byte(code,clen+1,49)
+  poke_byte(code,clen+2,208)
+  clen: clen+3
+  poke_byte(code,clen,72)      # sub rax,rdx
+  poke_byte(code,clen+1,41)
+  poke_byte(code,clen+2,208)
+  clen: clen+3
+  return 0
+# The dividend is in rax on entry and the result is in rax on exit.  r8 and r11
+# are not part of the parser's scratch file (rdi/rsi/r9/r10/r15), so nothing live
+# is clobbered; rcx and rdx are the operator registers the generic form uses too.
+dmg_ex d:
+  e1_l: dmg_l(d)
+  e1_m: dmg_m(d) + 1
+  e1_e: e1_m * d
+  if e1_e <= bshl(1,e1_l)
+    return 1
+  return 0
+
+# Emit x/d or x%d for the constant d.  A round-up magic is exact exactly when
+# m*d - 2^(64+l) <= 2^l, so it needs no fixup; a round-down magic is always one
+# low and takes a compare-and-add.  The sign lives in rcx and the magnitude in
+# rax, so negative x truncates toward zero, and only rcx, rdx, r8 and r11 (the
+# operator registers) are touched.
+dmg_emit op d:
+  dmr: dmg_imm(d)
+  dml: dmg_l(d)
+  dmx: dmg_ex(d)
+  dmm: dmg_m(d)
+  if dmx is 1
+    dmm: dmm + 1
+  # rcx = sign(x), rax = |x|
+  # mov rcx,rax
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,137)
+  poke_byte(code,clen+2,193)
+  clen: clen+3
+  # sar rcx,63
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,193)
+  poke_byte(code,clen+2,249)
+  poke_byte(code,clen+3,63)
+  clen: clen+4
+  # xor rax,rcx
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,49)
+  poke_byte(code,clen+2,200)
+  clen: clen+3
+  # sub rax,rcx
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,41)
+  poke_byte(code,clen+2,200)
+  clen: clen+3
+  if op is 20
+    # mov r8,rax
+    poke_byte(code,clen,73)
+    poke_byte(code,clen+1,137)
+    poke_byte(code,clen+2,192)
+    clen: clen+3
+  if op is 19
+    if dmx is 0
+      # mov r8,rax
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,137)
+      poke_byte(code,clen+2,192)
+      clen: clen+3
+  # movabs r11,m
+  poke_byte(code,clen,73)
+  poke_byte(code,clen+1,187)
+  clen: clen+2
+    poke_i64(code,clen,dmm)
+  clen: clen+8
+  # mul r11
+  poke_byte(code,clen,73)
+  poke_byte(code,clen+1,247)
+  poke_byte(code,clen+2,227)
+  clen: clen+3
+  # shr rdx,l
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,193)
+  poke_byte(code,clen+2,234)
+  poke_byte(code,clen+3,band(dml,255))
+  clen: clen+4
+  if dmx is 1
+    if op is 19
+      # rdx already holds the quotient
+      # mov rax,rdx
+      poke_byte(code,clen,72)
+      poke_byte(code,clen+1,137)
+      poke_byte(code,clen+2,208)
+      clen: clen+3
+      # undo the sign folding
+      poke_byte(code,clen,72)
+      poke_byte(code,clen+1,49)
+      poke_byte(code,clen+2,200)
+      clen: clen+3
+      poke_byte(code,clen,72)
+      poke_byte(code,clen+1,41)
+      poke_byte(code,clen+2,200)
+      clen: clen+3
+    if not
+      # r = |x| - q*d
+      if dmr is 1
+        # imul r11,rdx,d
+        poke_byte(code,clen,76)
+        poke_byte(code,clen+1,105)
+        poke_byte(code,clen+2,218)
+        poke_i32(code,clen+3,d)
+        clen: clen+7
+      if not
+        # movabs r11,d
+        poke_byte(code,clen,73)
+        poke_byte(code,clen+1,187)
+        poke_i64(code,clen+2,d)
+        clen: clen+10
+        # imul r11,rdx
+        poke_byte(code,clen,76)
+        poke_byte(code,clen+1,15)
+        poke_byte(code,clen+2,175)
+        poke_byte(code,clen+3,218)
+        clen: clen+4
+      # sub r8,r11
+      poke_byte(code,clen,77)
+      poke_byte(code,clen+1,41)
+      poke_byte(code,clen+2,216)
+      clen: clen+3
+      # xor r8,rcx
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,49)
+      poke_byte(code,clen+2,200)
+      clen: clen+3
+      # sub r8,rcx
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,41)
+      poke_byte(code,clen+2,200)
+      clen: clen+3
+      # mov rax,r8
+      poke_byte(code,clen,76)
+      poke_byte(code,clen+1,137)
+      poke_byte(code,clen+2,192)
+      clen: clen+3
+    return 0
+  # inexact magic: r = |x| - q0*d lies in [0,2d)
+  if op is 19
+    if dmr is 1
+      # imul r11,rdx,d
+      poke_byte(code,clen,76)
+      poke_byte(code,clen+1,105)
+      poke_byte(code,clen+2,218)
+      poke_i32(code,clen+3,d)
+      clen: clen+7
+      # sub r8,r11
+      poke_byte(code,clen,77)
+      poke_byte(code,clen+1,41)
+      poke_byte(code,clen+2,216)
+      clen: clen+3
+    if not
+      # movabs r11,d
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,187)
+      poke_i64(code,clen+2,d)
+      clen: clen+10
+      # mov rax,rdx
+      poke_byte(code,clen,72)
+      poke_byte(code,clen+1,137)
+      poke_byte(code,clen+2,208)
+      clen: clen+3
+      # imul rax,r11
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,15)
+      poke_byte(code,clen+2,175)
+      poke_byte(code,clen+3,195)
+      clen: clen+4
+      # sub r8,rax
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,41)
+      poke_byte(code,clen+2,192)
+      clen: clen+3
+    if dmr is 1
+      # cmp r8,d
+      poke_byte(code,clen,73)
+      poke_byte(code,clen+1,129)
+      poke_byte(code,clen+2,248)
+      poke_i32(code,clen+3,d)
+      clen: clen+7
+    if not
+      # cmp r8,r11
+      poke_byte(code,clen,77)
+      poke_byte(code,clen+1,57)
+      poke_byte(code,clen+2,216)
+      clen: clen+3
+    # sbb rdx,-1
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,131)
+    poke_byte(code,clen+2,218)
+    poke_byte(code,clen+3,255)
+    clen: clen+4
+    # mov rax,rdx
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,137)
+    poke_byte(code,clen+2,208)
+    clen: clen+3
+    # xor rax,rcx
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,49)
+    poke_byte(code,clen+2,200)
+    clen: clen+3
+    # sub rax,rcx
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,41)
+    poke_byte(code,clen+2,200)
+    clen: clen+3
+    return 0
+  # x % d: q0*d first, then one conditional subtract for the remainder
+  if dmr is 1
+    # imul r11,rdx,d
+    poke_byte(code,clen,76)
+    poke_byte(code,clen+1,105)
+    poke_byte(code,clen+2,218)
+    poke_i32(code,clen+3,d)
+    clen: clen+7
+    # sub r8,r11
+    poke_byte(code,clen,77)
+    poke_byte(code,clen+1,41)
+    poke_byte(code,clen+2,216)
+    clen: clen+3
+  if not
+    # movabs r11,d
+    poke_byte(code,clen,73)
+    poke_byte(code,clen+1,187)
+    poke_i64(code,clen+2,d)
+    clen: clen+10
+    # mov rax,rdx
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,137)
+    poke_byte(code,clen+2,208)
+    clen: clen+3
+    # imul rax,r11
+    poke_byte(code,clen,73)
+    poke_byte(code,clen+1,15)
+    poke_byte(code,clen+2,175)
+    poke_byte(code,clen+3,195)
+    clen: clen+4
+    # sub r8,rax
+    poke_byte(code,clen,73)
+    poke_byte(code,clen+1,41)
+    poke_byte(code,clen+2,192)
+    clen: clen+3
+  # mov rax,r8
+  poke_byte(code,clen,76)
+  poke_byte(code,clen+1,137)
+  poke_byte(code,clen+2,192)
+  clen: clen+3
+  if dmr is 1
+    # sub rax,d
+    poke_byte(code,clen,72)
+    poke_byte(code,clen+1,129)
+    poke_byte(code,clen+2,232)
+    poke_i32(code,clen+3,d)
+    clen: clen+7
+    # cmp r8,d
+    poke_byte(code,clen,73)
+    poke_byte(code,clen+1,129)
+    poke_byte(code,clen+2,248)
+    poke_i32(code,clen+3,d)
+    clen: clen+7
+  if not
+    # sub rax,r11
+    poke_byte(code,clen,76)
+    poke_byte(code,clen+1,41)
+    poke_byte(code,clen+2,216)
+    clen: clen+3
+    # cmp r8,r11
+    poke_byte(code,clen,77)
+    poke_byte(code,clen+1,57)
+    poke_byte(code,clen+2,216)
+    clen: clen+3
+  # cmovae r8,rax
+  poke_byte(code,clen,76)
+  poke_byte(code,clen+1,15)
+  poke_byte(code,clen+2,67)
+  poke_byte(code,clen+3,192)
+  clen: clen+4
+  # xor r8,rcx
+  poke_byte(code,clen,73)
+  poke_byte(code,clen+1,49)
+  poke_byte(code,clen+2,200)
+  clen: clen+3
+  # sub r8,rcx
+  poke_byte(code,clen,73)
+  poke_byte(code,clen+1,41)
+  poke_byte(code,clen+2,200)
+  clen: clen+3
+  # mov rax,r8
+  poke_byte(code,clen,76)
+  poke_byte(code,clen+1,137)
+  poke_byte(code,clen+2,192)
+  clen: clen+3
+  return 0
 fold_imm64 op lvl:
   q: skip_space(ep, eend)
   c: peek_byte(src,q)
@@ -3167,9 +3541,34 @@ fold_imm64 op lvl:
       dummy: ir_rec_bin2(op,0,0,irr_l,irr_v)
       ep: q2
       return 1
+    if v > 1
+      # d >= 2^32 keeps the generic idiv path (see C2b-3 in VERIFICATION.md)
+      if v < 4294967296
+        dummy: dmg_emit(19,v)
+        dm8_l: ir_cur
+        dm8_v: ir_const_i(v)
+        dummy: ir_rec_bin2(op,0,0,dm8_l,dm8_v)
+        ep: q2
+        return 1
     return 0
-  if op is 20 
-       return 0
+  if op is 20
+    km2: pow2_k(v)
+    if km2 > 0
+      dummy: srem_pow2(km2)
+      dm9_l: ir_cur
+      dm9_v: ir_const_i(v)
+      dummy: ir_rec_bin2(op,0,0,dm9_l,dm9_v)
+      ep: q2
+      return 1
+    if v > 1
+      if v < 4294967296
+        dummy: dmg_emit(20,v)
+        dma_l: ir_cur
+        dma_v: ir_const_i(v)
+        dummy: ir_rec_bin2(op,0,0,dma_l,dma_v)
+        ep: q2
+        return 1
+    return 0
   poke_i32(code,clen,47432)          # movabs $v,%rcx
   clen: clen+2
   poke_i64(code,clen,v)
@@ -3214,9 +3613,37 @@ fold_imm op lvl:
       dummy: ir_rec_bin2(op,0,0,irr_l,irr_v)
       ep: q2
       return 1
+    if v > 1
+      if v < 4294967296
+        dummy: dmg_emit(19,v)
+        dmb_l: ir_cur
+        dmb_v: ir_const_i(v)
+        dummy: ir_rec_bin2(op,0,0,dmb_l,dmb_v)
+        ep: q2
+        return 1
     return 0
-  if op is 20 
-       return 0
+  if op is 20
+    if v is 1
+      mov_imm(0)
+      ep: q2
+      return 1
+    km3: pow2_k(v)
+    if km3 > 0
+      dummy: srem_pow2(km3)
+      dmc_l: ir_cur
+      dmc_v: ir_const_i(v)
+      dummy: ir_rec_bin2(op,0,0,dmc_l,dmc_v)
+      ep: q2
+      return 1
+    if v > 1
+      if v < 4294967296
+        dummy: dmg_emit(20,v)
+        dmd_l: ir_cur
+        dmd_v: ir_const_i(v)
+        dummy: ir_rec_bin2(op,0,0,dmd_l,dmd_v)
+        ep: q2
+        return 1
+    return 0
   if op is 16
     if v is 0
       ep: q2
