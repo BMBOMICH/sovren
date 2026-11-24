@@ -46,8 +46,8 @@ PROGRAMS = [
 # verifier that has to fail, not the compiler build.
 MUTANTS = [
     ('dominator assertion inverted',
-     '        if cfg_dom(db,p) is 0\n          cfg_fail: cfg_fail + 1',
-     '        if cfg_dom(db,p) is 1\n          cfg_fail: cfg_fail + 1'),
+     '        if cfg_dom_walk(p,b) is 0\n          cfg_fail: cfg_fail + 1',
+     '        if cfg_dom_walk(p,b) is 1\n          cfg_fail: cfg_fail + 1'),
     ('IR row check forced to fail',
      '    if irr_op < 1\n         ir_fail: ir_fail + 1',
      '    if irr_op < 1\n         ir_fail: ir_fail + 1\n    ir_fail: ir_fail + 1'),

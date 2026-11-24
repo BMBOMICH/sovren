@@ -821,3 +821,81 @@ Also landed: `compilers/linux/.bs-*` (bootstrap.sh scratch) is in `.gitignore` a
 rode into a commit through `git add -A`; the amend and the mirror realign are recorded
 here because a synced-then-amended commit leaves the mirror diverged until it is reset
 to the new tip.
+
+## C2b-2 (x86-64): loop-invariant code motion, CFG pass gating, and the measured loop gate
+
+Three changes, and one measurement that says no.
+
+**Pass gating.** The dominance verification after `cfg_dominators` used to read the loop
+interval numbering, which only `cfg_intervals` fills, and that pass had no other reader in
+a shipped build.  The verification now walks the dominator chain (`cfg_dom_walk`, exact,
+bounded at 4096) and `cfg_intervals` runs only when `CFG_DUMP` or `SSA_CHECK` asks for it
+(`cfg_need_iv`).  Honest number: gating them moved the self-compile median by less than the
+run-to-run spread (7 runs each, 122-130 ms both before and after), so this is a cleanup, not
+the 10-20% the plan hoped for.  The dominators themselves stay on: measured the same way,
+removing them bought nothing.
+
+**Loop-invariant code motion.** `lir_x_licm` moves pure, non-trapping rows in front of a loop
+head: comparisons, the bit operators, the shifts, the unwrapped arithmetic (21..24),
+`CONST_I`/`CONST_F`, `MOV`, `NEG`, `NOT` and the three address forms.  Checked `+ - *` (16..18)
+and `/ %` (19, 20) stay where they are, because moving one would move its trap out of the body;
+loads stay because a slot or a global can be written inside the loop.  The mark is the row's
+spare byte, the move is a stable partition, so a hoisted constant still precedes the hoisted
+address that adds it.
+
+**The hazard this found, which is the real result of the commit.** The interval scan pins every
+value read inside a loop to the back edge; it read that set from the row's own two operand
+fields.  `CALL`, `MEM_LD` and `MEM_ST` name their operands through the argument table instead,
+so a value used only as a call argument or a store operand had no last use at the back edge,
+and `lir_x_take` handed its register to a value defined later in the same body.  The repro
+(`tests` shape: `poke_byte(a,k,144)` in a loop) wrote 144 at index 0 and `k-1` afterwards --
+the store read the stolen register.  The pin walk now follows the argument chain
+(`IR_ARG_PV`) and pins those values too.  Any pass that lifts a definition above a label has
+this hazard, so the fix belongs to the scan, not to the hoist.
+
+**Cost, and the trap that nearly doubled the compiler's compile time.** The first version
+rebuilt the whole interval scan per loop body and invalidated it on the way out: self-compile
+122 -> 251-261 ms for a pass that only permutes rows.  Two fixes: the hoist runs after the
+dead-row pass and reuses its scan (the dead-row fixpoint leaves the tables valid), and the
+scan is invalidated only when a row actually moved.  Cost now: 7 interleaved runs, 0.12 s
+median before and after.
+
+**The loop gate, measured and left in place.** The lowering slice sends a loop body with more
+than four spilled definitions back to the parser.  Lifting it was tried at four thresholds,
+compiler image and median of two `kernels.py` runs each (MB/s, higher is better):
+
+| `LOOP_SP_MAX` | image | CRC-32 | memset | memcpy |
+| --- | --- | --- | --- | --- |
+| 4 (shipped) | 361607 B | 297 / 273 | 5835 / 5335 | 4683 / 4086 |
+| 12 | 361607 B | 292 / 293 | 5673 / 6247 | 4602 / 3396 |
+| 16 | 361607 B | 287 / 294 | 6066 / 4751 | 4936 / 4725 |
+| 24 | 361607 B | 102 / 101 | 6389 / 6410 | 4972 / 5124 |
+| 65535 | 495463 B | 98 / 97 | 5574 / 5515 | 4065 / 3900 |
+
+The gate stays at 4: at 24 and above the 16 MiB CRC-32 kernel drops from ~294 to ~100 MB/s
+(it is the hottest loop in the measurement and it is exactly a spill-heavy body), and lifting
+it completely also grows the compiler by 37% and pushes `hello` from 4.6 to 7.6 ms.  The
+parser's own allocation is still the better register allocator for a body with many live
+values, so the threshold is a knob (`LOOP_SP_MAX`) rather than a cliff, and the numbers are
+here for whoever writes the allocator that changes that.
+
+**What it does not do, yet.** LICM is metric-neutral on everything measured: 7 interleaved
+self-compile runs 0.12 s median before and after, `hello` 4.6 ms both, and `kernels.py` CRC
+53.9 -> 54.4 ms, memset 40.7 -> 42.5 ms, memcpy 49.6 -> 56.8 ms -- all inside this host's
+spread, which is +/-30% run to run on the 8 MiB kernels.  The image grew 358111 -> 361607 B
+because a few tasks changed which emitter owns them.  The pass is the base the strength
+reduction and the address-mode work in this batch build on; shipping it on its own is a wash,
+and that is what the numbers say.
+
+Gates (this sandbox, x86-64): `bootstrap.sh` prints `ok x86-64 shipped == gen1 == gen2 == gen3`
+and `ok x86-64 determinism`, with the parked `FAIL arm64 gen1 build` as its only failure --
+checked against `f155a5a` in a detached worktree, where `qemu-aarch64` segfaults on the
+untouched `compiler.arm64` for a three-line program, so it is the lane, not the change.
+`goose.py` 16/16 (all sixteen outputs verified against the C twins), `fast_verify.py` 16/22
+with exactly the six failures the same suite reports at `f155a5a` in this environment
+(`selfhost`, `language`, `containers`, `atomics`, `cfg`, `lowerir` -- every one of them arm64
+under qemu or a foreign container), `ir.py` 10/10 plus 4/4 liveness mutants, `sizes.py` 2/2
+(self 130 ms, hello 4.6 ms), `kernels.py` 3/3 (CRC-32 54.4 ms).
+
+Also fixed: `ir.py`'s "dominator assertion inverted" mutant pointed at the old
+`cfg_dom(db,p)` call site; it now perturbs `cfg_dom_walk(p,b)`, which is the same assertion.

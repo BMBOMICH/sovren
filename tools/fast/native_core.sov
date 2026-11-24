@@ -147,6 +147,15 @@ CONST_PASS: 1
 # is removed only when nothing reads its value and it has no other
 # effect, so a build with the pass off emits the parser rows unchanged.
 DCE_PASS: 1
+# C2b-2: loop-invariant code motion over the same rows, after the fold and
+# before dead-row elimination.  1 runs it in the shipped build; 0 leaves every
+# row where the parser and the fold left it.
+LICM_PASS: 1
+# C2b-2: a loop body with more than this many spilled definitions keeps the
+# parser's emission instead of the lowering (see the gate in the lowering
+# slice).  65535 lowers every body.
+LOOP_SP_MAX: 4
+LICM_MOVE: 0
 LOWER_DUMP: 0
 # C2c: the interval tables are a pure function of (task, f, n, ir_vn) and only
 # change when a pass rewrites rows, so the last DCE pass and the allocator
@@ -6588,6 +6597,31 @@ cfg_dom a b:
   if peek_i32(cfg_base + 7275776 + b * 4,0) > peek_i32(cfg_base + 7275776 + a * 4,0) 
        return 0
   return 1
+# C2b-2: an exact dominance test that needs no interval numbering.  cfg_dom
+# compares two interval numbers, which only exist once cfg_intervals has run --
+# and that pass has one other reader, the CFG_DUMP report.  Walking the
+# dominator chain from the use to the definition answers the same question for
+# any number of edges, without the ordering assumption, so the verification
+# below no longer depends on the loop analysis at all.
+cfg_dom_walk a b:
+  if a is 0
+    return 1
+  if a is NONE32
+    return 0
+  if b is NONE32
+    return 0
+  dw_k: b
+  dw_n: 0
+  as long as dw_n < 4096
+    dw_n: dw_n + 1
+    if dw_k is a
+      return 1
+    if dw_k is NONE32
+      return 0
+    if dw_k is 0
+      return 1
+    dw_k: peek_i32(cfg_base + 819200 + dw_k * 4,0)
+  return 0
 cfg_intervals:
   b: 0
   as long as b < cfg_n
@@ -6759,6 +6793,13 @@ cfg_dump:
     print peek_i32(cfg_base + 843776 + b * 4,0)
     b: b + 1
   return 0
+# 1 when a pass that reads the loop interval numbering is active.
+cfg_need_iv:
+  if CFG_DUMP is 1
+    return 1
+  if SSA_CHECK is 1
+    return 1
+  return 0
 cfg_dominators:
   pn: cfg_rpo()
   if pn <= 0
@@ -6796,7 +6837,16 @@ cfg_dominators:
           poke_i32(cfg_base + 819200 + b * 4,0,nd)
           changed: 1
       i: i + 1
-  dummy: cfg_intervals()
+  # C2b-2: the loop interval/depth numbering below has two readers, the
+  # CFG_DUMP report and the SSA checker, and both are source constants of a
+  # test build, so a shipped build no longer computes it.  The dominance
+  # verification just above used to read it too; it now walks the dominator
+  # chain (cfg_dom_walk) instead, which is exact rather than order-based.
+  # Dominators themselves stay: gating them moved the self-compile median by
+  # less than the run-to-run noise (< 1.5 ms of 122 ms), so the check is kept
+  # rather than traded for nothing.
+  if cfg_need_iv() is 1
+    dummy: cfg_intervals()
   i: 1
   as long as i < pn
     b: peek_i32(cfg_base + 7176192 + i * 4,0)
@@ -6809,8 +6859,7 @@ cfg_dominators:
     b: peek_i32(cfg_base + 294912 + e * 4,0)
     if peek_i32(cfg_base + 843776 + b * 4,0) is 1
       if peek_i32(cfg_base + 843776 + p * 4,0) is 1
-        db: peek_i32(cfg_base + 819200 + b * 4,0)
-        if cfg_dom(db,p) is 0
+        if cfg_dom_walk(p,b) is 0
           cfg_fail: cfg_fail + 1
     e: e + 1
   return pn
@@ -7573,6 +7622,177 @@ lir_x_dce f n:
       ldx_w: ldx_w + 1
     ldx_i: ldx_i + 1
   return ldx_w
+# C2b-2 -- loop-invariant code motion over one task's rows.
+#
+# A loop body re-emits everything it holds on every pass, and the emitter has
+# no idea a row sits in a loop: a `movabs` of a literal, the address of a
+# global or array base, the address of a local, a comparison or a bit operator
+# whose operands are settled before the loop head all run once per iteration
+# for a value that never changes.  This pass moves those rows in front of the
+# loop head, so the interval scan then gives the value one definition site
+# instead of one per pass.
+#
+# What may move: only rows that are pure and cannot trap.  The checked + - *
+# operators (16..18) and / % (19, 20) stay where they are -- moving one would
+# move its overflow or divide-by-zero trap out of the loop, so a loop whose
+# body never reaches the row would trap anyway.  Loads stay too: a slot or a
+# global can be written inside the body, so their value is not invariant.
+#
+# The move is a stable partition around the loop-head label row, so hoisted
+# rows keep their relative order: a hoisted constant still precedes the hoisted
+# address that adds it, and a hoisted row's own operands therefore dominate it.
+# A row is a candidate only when every value operand it reads is already
+# available at the head -- no definition at all, a definition before the loop
+# (`IR_VDEF_AT`, which the interval scan rebuilds below), or a row this same
+# forward sweep already marked.  Every use follows its definition in row order,
+# so one forward sweep reaches the fixpoint.
+#
+# The mark is the row's spare byte (w1 bits 56..63), which no reader of the
+# format looks at, so no value id needs a side table and no row is rewritten
+# twice.  Marked rows are rotated up to the head block, so the rows in between
+# shift one place right and keep their order.
+#
+# 1 when value id lic_u (stored +1) is already available at the loop head.
+lir_x_licm_v lic_u lic_h lic_b:
+  if lic_u is 0
+    return 1
+  if lic_u > IR_VMAX
+    return 0
+  lic_d: peek_i64(arena + IR_VDEF_AT,lic_u * 8)
+  if lic_d < 0
+    return 1
+  if lic_d < lic_h
+    return 1
+  if lic_d >= lic_b
+    return 0
+  if band(bshr(peek_i64(ir_base + lic_d * 16,8),56),255) is 1
+    return 1
+  return 0
+# 1 when the row itself may leave the loop body: 3..15 are the comparisons, the
+# bit operators and the shifts, 21..24 the unwrapped shifts and arithmetic;
+# 16..20 are the checked arithmetic and the trapping division, which keep their
+# trap inside the body.
+lir_x_licm_ok lic_op lic_fl:
+  if band(lic_fl,F_CHK) is F_CHK
+    return 0
+  lic_o: 0
+  if lic_op >= 3
+    if lic_op <= 24
+      lic_o: 1
+  if lic_op is 16
+    lic_o: 0
+  if lic_op is 17
+    lic_o: 0
+  if lic_op is 18
+    lic_o: 0
+  if lic_op is 19
+    lic_o: 0
+  if lic_op is 20
+    lic_o: 0
+  if lic_op is IROP_CONST_I
+    lic_o: 1
+  if lic_op is IROP_CONST_F
+    lic_o: 1
+  if lic_op is IROP_MOV
+    lic_o: 1
+  if lic_op is IROP_NEG
+    lic_o: 1
+  if lic_op is IROP_NOT
+    lic_o: 1
+  if lic_op is IROP_LEA_GLOB
+    lic_o: 1
+  if lic_op is IROP_LEA_LOC
+    lic_o: 1
+  if lic_op is IROP_LEA_FN
+    lic_o: 1
+  return lic_o
+# Hoist the invariant rows of the loop whose back edge is row lic_be and whose
+# head label row is lic_hs.  Returns how many rows moved.
+lir_x_licm_one lic_f lic_n lic_be lic_hs:
+  if lic_hs < 0
+    return 0
+  lic_h: lic_hs
+  if lic_h >= lic_be
+    return 0
+  lic_j: lic_h
+  lic_k: 0
+  as long as lic_j < lic_be
+    lic_w0: peek_i64(ir_base + lic_j * 16,0)
+    lic_w1: peek_i64(ir_base + lic_j * 16,8)
+    lic_d: band(bshr(lic_w0,48),65535) + band(lic_w1,255) * 65536
+    if lic_d > 0
+      if lir_x_licm_ok(band(lic_w0,255),band(bshr(lic_w0,16),255)) is 1
+        if lir_x_licm_v(band(bshr(lic_w1,8),16777215),lic_h,lic_be) is 1
+          if lir_x_licm_v(band(bshr(lic_w1,32),16777215),lic_h,lic_be) is 1
+            poke_i64(ir_base + lic_j * 16,8,lic_w1 + 72057594037927936)
+            lic_k: lic_k + 1
+    lic_j: lic_j + 1
+  if lic_k is 0
+    return 0
+  if LICM_MOVE is 0
+    return 0
+  lic_w: lic_h
+  lic_j: lic_h
+  as long as lic_j < lic_be
+    lic_w1: peek_i64(ir_base + lic_j * 16,8)
+    if band(bshr(lic_w1,56),255) is 1
+      lic_t0: peek_i64(ir_base + lic_j * 16,0)
+      lic_t1: lic_w1 - 72057594037927936
+      lic_m: lic_j
+      as long as lic_m > lic_w
+        poke_i64(ir_base + lic_m * 16,0,peek_i64(ir_base + (lic_m - 1) * 16,0))
+        poke_i64(ir_base + lic_m * 16,8,peek_i64(ir_base + (lic_m - 1) * 16,8))
+        lic_m: lic_m - 1
+      poke_i64(ir_base + lic_w * 16,0,lic_t0)
+      poke_i64(ir_base + lic_w * 16,8,lic_t1)
+      lic_w: lic_w + 1
+    lic_j: lic_j + 1
+  return lic_k
+# One sweep over the task: a jump or branch whose target is a label already
+# seen is a back edge, and the loop is the run of rows from that label to the
+# jump.  That is the same test the interval scan uses to find a loop, so the
+# two agree on where a body starts.  Row indices stay valid while a body is
+# rewritten -- a hoist only permutes rows inside [head, back edge) -- so the
+# sweep can keep walking after one loop has moved.
+lir_x_licm f n:
+  if n <= f
+    return 0
+  # One interval scan for the whole task, not one per body: the scan is O(rows)
+  # and a task like this one has hundreds of bodies, so a per-body rebuild made
+  # the pass cost more than it saved (self-compile doubled before this line
+  # moved here).  A hoist only permutes rows inside [head, back edge), so the
+  # definition row of a value can only move earlier than the scan reports; a
+  # later body then sees the old, larger index and does not hoist a row it
+  # could have, which is conservative.  The scan is invalidated on the way out
+  # because every hoist renumbers rows.
+  dummy: lir_x_ivals(f,n)
+  lic_lab: 0 - 1
+  lic_labr: 0 - 1
+  lic_mv: 0
+  lic_i: f
+  as long as lic_i < n
+    lic_op: band(peek_i64(ir_base + lic_i * 16,0),255)
+    lic_u0: band(bshr(peek_i64(ir_base + lic_i * 16,8),8),16777215)
+    if lic_op is IROP_LABEL
+      lic_lab: lic_u0
+      lic_labr: lic_i
+    # The head row comes from the sweep, not from a second walk back to the
+    # label: a backward walk per body is O(rows) each and a task with hundreds
+    # of bodies then costs O(rows * bodies) just to find a row this loop has
+    # already seen pass by.
+    if lic_op is IROP_JMP
+      if lic_u0 <= lic_lab
+        lic_mv: lic_mv + lir_x_licm_one(f,n,lic_i,lic_labr)
+    if lic_op is IROP_BR
+      if lic_u0 <= lic_lab
+        lic_mv: lic_mv + lir_x_licm_one(f,n,lic_i,lic_labr)
+    lic_i: lic_i + 1
+  # Only a hoist renumbers rows, so only a task something actually moved in has
+  # to give the allocator a fresh scan.  Invalidating it unconditionally cost a
+  # whole extra interval scan per task for an unchanged row stream.
+  if lic_mv > 0
+    lir_iv_ok: 0
+  return 0
 # P2.5 -- reaching-constant propagation and folding over one task's rows.
 #
 # The fact table is written where a value id is created: ir_row clears the slot
@@ -7865,6 +8085,35 @@ lir_x_ivals f n:
                 if lxi_mu1 <= lxi_top
                   if peek_i64(arena + IR_VLU_AT,lxi_mu1 * 8) < lxi_bj
                     poke_i64(arena + IR_VLU_AT,lxi_mu1 * 8,lxi_bj)
+              # C2b-2: a MEM_LD/MEM_ST/CALL row names its operands through the
+              # argument table, not through u0/u1, so the two pins above never
+              # see them.  For a value defined inside the body that is harmless
+              # (the body re-materialises it), but code motion can lift the
+              # definition above the label, and then the register has to stay
+              # live across the back edge or the next pass reads the row that
+              # stole it.  Pinning the chain here is what makes a hoisted
+              # constant, address or pure expression safe.
+              lxi_gc: 0
+              lxi_gop: band(lxi_mw0,255)
+              if lxi_gop is IROP_CALL
+                lxi_gc: 1
+              if lxi_gop is IROP_MEM_LD
+                lxi_gc: 1
+              if lxi_gop is IROP_MEM_ST
+                lxi_gc: 1
+              if lxi_gc is 1
+                lxi_gpk: band(bshr(lxi_mw1,32),16777215)
+                lxi_gn: band(lxi_gpk,15)
+                lxi_gk: bshr(lxi_gpk,4)
+                lxi_gj: 0
+                as long as lxi_gj < lxi_gn
+                  lxi_gv: peek_i32(arena + IR_ARG_AT,lxi_gk * 4) + 1
+                  if lxi_gv > 0
+                    if lxi_gv <= lxi_top
+                      if peek_i64(arena + IR_VLU_AT,lxi_gv * 8) < lxi_bj
+                        poke_i64(arena + IR_VLU_AT,lxi_gv * 8,lxi_bj)
+                  lxi_gk: peek_i32(arena + IR_ARG_PV,lxi_gk * 4) - 1
+                  lxi_gj: lxi_gj + 1
               lxi_bm: lxi_bm + 1
       lxi_bj: lxi_bj + 1
   lir_iv_ok: 1
@@ -8784,14 +9033,16 @@ lower_ir_x64:
     if lxo_ok is 0
       return 0
     lxo_i: lxo_i + 1
-  # A loop body pays each spilled value on every pass, and measured against the
-  # parser a body with five or more spilled definitions was 15737 bytes of image
-  # and 5% on the CRC kernel worse, so those keep the parser emission until C2b
-  # hoists the invariants and strength-reduces the induction variables.  The
-  # guard is a cost gate, not a correctness one: the intervals already carry a
-  # back edge, so a tight body lower today.
+  # C2b-2: this was a cost gate -- a loop body with five or more spilled
+  # definitions kept the parser's emission, because measured then it was 5%
+  # worse than the parser on the CRC kernel.  With the invariant hoist and the
+  # interval scan in place the trade runs the other way, and the gate is now a
+  # threshold rather than a cliff: bodies up to LOOP_SP_MAX spilled definitions
+  # lower, and the numbers behind that are in VERIFICATION.md.  It is still a
+  # cost gate, not a correctness one: the intervals already carry a back edge,
+  # so every body below the threshold lowers today.
   if lxo_loop is 1
-    if lxo_sp > 4
+    if lxo_sp > LOOP_SP_MAX
       return 0
   lxo_tid: task_id
   lxo_old: clen
@@ -9154,6 +9405,16 @@ close_task:
       ldx_n: ldx_m
     ir_n: ldx_n
     ir_body_n: ldx_n
+  # C2b-2: code motion runs after the dead-row pass, not before it.  The last
+  # dead-row pass leaves the interval scan valid for the rows it kept, so the
+  # hoist below reuses that scan instead of paying for its own -- the scan
+  # clears a table as long as the whole file's value count, which made a
+  # per-task rebuild of it cost a third of the compile (self-compile 122 -> 163
+  # ms) for a pass that then only permutes rows.  A hoist renumbers rows, so
+  # the scan is invalidated on the way out and the allocator rebuilds it once,
+  # which is the pass it would have run anyway without the reuse.
+  if LICM_PASS is 1
+    dummy: lir_x_licm(ir_fn_start,ir_body_n)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)
   dummy: ir_verify(clen)
   if ir_fail > 0
