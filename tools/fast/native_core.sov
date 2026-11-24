@@ -209,10 +209,16 @@ SYMS_AT: 8392704
 T_AT: 16777216
 INPUT_AT: 67108864
 HDR_LEN: 320
-# N02: the data section sits at a fixed page offset, *before* the code.  Data
-# addresses are then compile-time constants (no relocations), and the code page
-# can be RX while the data page is only RW - strict W^X at page granularity.
-DAT_AT: 4096
+# N02/P4.2: the data section sits at a fixed offset inside the *first* load.
+# Data addresses are compile-time constants (no relocations), and the code page
+# stays RX while the first page is only RW - strict W^X at page granularity.
+# P4.2: the header used to own a whole 4 KiB page and the data was page-padded
+# behind it, so every image paid 8 KiB of alignment for ~600 bytes of headers
+# and notes.  The headers (ehdr 64 + up to 5 phdrs of 56 + the two notes at
+# 512) now live in the same page as the data, and DAT_AT is the first free byte
+# after the notes.  A zero-data image puts the headers at the head of its one
+# RX page instead (see elf_header).
+DAT_AT: 640
 TAB_MASK: 16383
 # no global initialises from another; ~110 tasks, ~800 fixups
 B_IND: 16777216
@@ -360,6 +366,17 @@ sw_sha_addr: 0
 hw_aes_enc_addr: 0
 hw_aes_dec_addr: 0
 hw_ctr_addr: 0
+# P4.2: one flag per prelude group.  dce_scan sets a flag while it walks the
+# normalised stream when it sees a word that can call into that group, so an
+# image pays for the print/digits path, the AVX2 string kernels, the SHA-NI/
+# AES-NI blobs and the reduction kernels only when the program can reach them.
+# The test is deliberately a superset (first bytes plus length); a false
+# positive costs bytes, and there is no false negative because an intrinsic is
+# spelled out in the source it calls from.
+pre_p: 0
+pre_v: 0
+pre_h: 0
+pre_r: 0
 hw_tab: 0
 hw_n: 0
 # set by the call path when it turned the call into a jump
@@ -10062,8 +10079,14 @@ dce_dead p n:
        return 0
   return 1
 dce_scan n:
-  if NOOPT is 1 
-       return 0
+  if NOOPT is 1
+    # P4.2: the prelude gate is a by-product of the reachability walk, so a
+    # NOOPT build (no walk) keeps every group rather than emitting none.
+    pre_p: 1
+    pre_v: 1
+    pre_h: 1
+    pre_r: 1
+    return 0
   base: arena + DCE_HASH
   eb: arena + DCE_EDGE
   i: 0
@@ -10136,6 +10159,58 @@ dce_scan n:
             if pl is 7
               if str_eq(src + ps, "addr_of", 7) is 1 
                    po: 1
+            # P4.2: which prelude group this word can call into.  The first
+            # byte and the length decide almost everything, so the cost is two
+            # loads per word; only the near misses pay a string compare.
+            pfx: peek_byte(src, ps)
+            pfy: 0
+            if pl > 1
+              pfy: peek_byte(src, ps + 1)
+            if pfx is 112
+              if pl is 5
+                if str_eq(src + ps, "print", 5) is 1
+                     pre_p: 1
+            if pfx is 115
+              if pfy is 105
+                if pl > 8
+                  if str_eq(src + ps, "simd_", 5) is 1
+                       pre_v: 1
+              if pfy is 119
+                if pl is 9
+                  if str_eq(src + ps, "sw_sha256", 9) is 1
+                       pre_h: 1
+            if pfx is 104
+              if pfy is 119
+                if pl is 9
+                  if str_eq(src + ps, "hw_sha256", 9) is 1
+                       pre_h: 1
+                  if str_eq(src + ps, "hw_aesctr", 9) is 1
+                       pre_h: 1
+                if pl is 10
+                  if str_eq(src + ps, "hw_ecb_enc", 10) is 1
+                       pre_h: 1
+                  if str_eq(src + ps, "hw_ecb_dec", 10) is 1
+                       pre_h: 1
+            if pfx is 97
+              if pfy is 114
+                if pl is 9
+                  if str_eq(src + ps, "array_sum", 9) is 1
+                       pre_r: 1
+                if pl is 13
+                  if str_eq(src + ps, "array_sum_i64", 13) is 1
+                       pre_r: 1
+                  if str_eq(src + ps, "array_sum_f64", 13) is 1
+                       pre_r: 1
+            if pfx is 100
+              if pfy is 111
+                if pl is 11
+                  if str_eq(src + ps, "dot_product", 11) is 1
+                       pre_r: 1
+                if pl is 15
+                  if str_eq(src + ps, "dot_product_i64", 15) is 1
+                       pre_r: 1
+                  if str_eq(src + ps, "dot_product_f64", 15) is 1
+                       pre_r: 1
             if op is 1
               op: 0
               an: dce_putat(ph, src + ps, pl)
@@ -11828,16 +11903,23 @@ emit_reduce:
   vdot_i64_addr: vr_base + 266
   return 0
 emit_simd:
-  dummy: emit_hw()
-  dummy: emit_reduce()
+  # P4.2: the SHA-NI/AES-NI blobs are 2.1 KiB of .text and the reduction
+  # kernels 456 B; an image that cannot name one of their intrinsics carries
+  # neither.  emit_hw keeps the --no-simd arm (hw_ok 0, no blobs).
+  if pre_h is 1
+    dummy: emit_hw()
+  if pre_r is 1
+    dummy: emit_reduce()
   if simd_off is 1
-    dummy: emit_blen()
-    dummy: emit_bfind()
-    dummy: emit_bcopy()
+    if pre_v is 1
+      dummy: emit_blen()
+      dummy: emit_bfind()
+      dummy: emit_bcopy()
     return 0
-  dummy: emit_strlen()
-  dummy: emit_find()
-  dummy: emit_copy()
+  if pre_v is 1
+    dummy: emit_strlen()
+    dummy: emit_find()
+    dummy: emit_copy()
   return 0
 emit_blen:
   vsl_addr: clen
@@ -12262,51 +12344,55 @@ hw_call6 t:
   call_at(t)
   return 0
 emit_prelude:
-  pi_addr: clen
-  poke_i64(code,clen,3525336957436119125)
-  clen: clen+8
-  poke_i64(code,clen,61697196605410636)
-  clen: clen+7
-  test_rax()
-  poke_i32(code,clen,35087)
-  clen: clen+2
-  hp1: hole()
-  poke_i64(code,clen,1903775250248)
-  clen: clen+8
-  poke_i32(code,clen,0)
-  clen: clen+1
-  patch_at(hp1)
-  poke_i64(code,clen,702792)
-  clen: clen+8
-  poke_i32(code,clen,0)
-  clen: clen+2
-  dl: clen
-  poke_i64(code,clen,3513512436026626609)
-  clen: clen+8
-  poke_i64(code,clen,19276916981577)
-  clen: clen+6
-  test_rax()
-  jcc_b(133, dl)               # jnz digits
-  poke_i32(code,clen,14386501)
-  clen: clen+3
-  poke_i32(code,clen,33807)
-  clen: clen+2
-  hs: hole()
-  poke_i64(code,clen,12668324970889033)
-  clen: clen+7
-  patch_at(hs)
-  poke_i64(code,clen,5542393233947968966)
-  clen: clen+8
-  poke_i64(code,clen,492368764389929)
-  clen: clen+8
-  poke_i64(code,clen,1080863910580977664 + SYS_WRITE * 16777216)
-  clen: clen+8
-  poke_i32(code,clen,12830981)
-  clen: clen+3
-  nl_off: dlen
-  poke_byte(dbuf,dlen,10)
-  dlen: dlen + 1
-  emit_print_str()
+  # P4.2: the decimal printer, its digit loop and print_str are one group.
+  # A program that never names print carries none of them, and the digit
+  # table/newline literal it would have allocated disappears too.
+  if pre_p is 1
+    pi_addr: clen
+    poke_i64(code,clen,3525336957436119125)
+    clen: clen+8
+    poke_i64(code,clen,61697196605410636)
+    clen: clen+7
+    test_rax()
+    poke_i32(code,clen,35087)
+    clen: clen+2
+    hp1: hole()
+    poke_i64(code,clen,1903775250248)
+    clen: clen+8
+    poke_i32(code,clen,0)
+    clen: clen+1
+    patch_at(hp1)
+    poke_i64(code,clen,702792)
+    clen: clen+8
+    poke_i32(code,clen,0)
+    clen: clen+2
+    dl: clen
+    poke_i64(code,clen,3513512436026626609)
+    clen: clen+8
+    poke_i64(code,clen,19276916981577)
+    clen: clen+6
+    test_rax()
+    jcc_b(133, dl)               # jnz digits
+    poke_i32(code,clen,14386501)
+    clen: clen+3
+    poke_i32(code,clen,33807)
+    clen: clen+2
+    hs: hole()
+    poke_i64(code,clen,12668324970889033)
+    clen: clen+7
+    patch_at(hs)
+    poke_i64(code,clen,5542393233947968966)
+    clen: clen+8
+    poke_i64(code,clen,492368764389929)
+    clen: clen+8
+    poke_i64(code,clen,1080863910580977664 + SYS_WRITE * 16777216)
+    clen: clen+8
+    poke_i32(code,clen,12830981)
+    clen: clen+3
+    nl_off: dlen
+    poke_byte(dbuf,dlen,10)
+    dlen: dlen + 1
+    emit_print_str()
   dummy: emit_simd()
   # P1.4b: shared check.  rdi = stored value, rsi = frame pointer; mismatch
   # executes ud2 immediately.
@@ -12639,12 +12725,18 @@ bid_note img:
   return 0
 #-- ELF64 --
 elf_header img csz dsz:
-  # N02: three (or four) PT_LOADs, never RWX.
-  #   [0, DAT_AT)          R     ELF header page
+  # N02/P4.2: two PT_LOADs, never RWX, and no dedicated header page.
+  #   [0, DAT_AT)          RW    ehdr + phdrs + the build-id/property notes
   #   [DAT_AT, +dsz)       RW    data (only when dsz > 0)
-  #   [co, +csz)           R+X   code, co = align_up(DAT_AT + dsz)
+  #   [co, +csz)           R+X   code, co = one page past the data page, or
+  #                              DAT_AT when the image carries no data (its
+  #                              headers and code then share one RX page)
   # plus PT_GNU_STACK (RW, non-executable) on every image.
-  co: band(DAT_AT + dsz + 4095,0 - 4096)
+  co: DAT_AT
+  n: 4
+  if dsz > 0
+    co: band(DAT_AT + dsz + 4095,0 - 4096)
+    n: 5
   poke_byte(img,0,127)
   poke_byte(img,1,69)
   poke_byte(img,2,76)
@@ -12664,19 +12756,16 @@ elf_header img csz dsz:
   poke_byte(img,52,64)
   poke_byte(img,54,56)
   ph: 64
-  n: 5
-  if dsz > 0 
-       n: 6
   poke_byte(img,56,n)
   poke_byte(img,58,64)
   poke_byte(img,60,0)
   poke_byte(img,62,0)
-  phdr(img,ph,1,4,0,0,DAT_AT)
-  ph: ph + 56
   if dsz > 0
-    phdr(img,ph,1,6,DAT_AT,DAT_AT,dsz)
+    phdr(img,ph,1,6,0,0,DAT_AT + dsz)
     ph: ph + 56
-  phdr(img,ph,1,5,co,co,csz)
+    phdr(img,ph,1,5,co,co,csz)
+  if dsz is 0
+    phdr(img,ph,1,5,0,0,DAT_AT + csz)
   ph: ph + 56
   phdr(img,ph,1685382481,6,0,0,0)
   ph: ph + 56
@@ -12724,8 +12813,17 @@ flush_image out csz dsz:
        if fd < 0 
             return 1
   hdr: arena + 15732736
-  elf_header(hdr, csz, dsz)
-  co: band(DAT_AT + dsz + 4095,0 - 4096)
+  # P4.2: every reachable global or literal read is a PC-relative site in
+  # RF_POS, so a stream that recorded no site needs no data page at all.  The
+  # data is then dropped and the image is one RX load instead of a page of
+  # zero padding plus a page of (unread) cells.
+  dd: dsz
+  if rf_n is 0
+    dd: 0
+  elf_header(hdr, csz, dd)
+  co: DAT_AT
+  if dd > 0
+    co: band(DAT_AT + dd + 4095,0 - 4096)
   # N02: disp = data_va - next_insn_va, both relative to the same load base.
   k: 0
   as long as k < rf_n
@@ -12737,9 +12835,9 @@ flush_image out csz dsz:
   poke_i64(iov,0,hdr)
   poke_i64(iov,8,DAT_AT)
   poke_i64(iov,16,dbuf)
-  poke_i64(iov,24,dsz)
+  poke_i64(iov,24,dd)
   poke_i64(iov,32,arena + ZPAD_AT)
-  poke_i64(iov,40,co - DAT_AT - dsz)
+  poke_i64(iov,40,co - DAT_AT - dd)
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
   w: syscall(20, fd, iov, 4, 0, 0, 0)

@@ -26,7 +26,7 @@ per-change sweep. See `04_MASTER_PLAN.md` §1 for the rule.
 | `memory` (`tools/fast/memory.py`) | OOM exits 3 with a diagnostic, `mem_free` rejects a misaligned pointer (71) and a double free (73), 1M x 32 B churn inside the regression ceiling | 5/5, 0.3 s |
 | `escape` (`tools/fast/escape.py`) | a heap pointer a task publishes through a store survives the task's arena epilogue, while a store-free task still reclaims; `recursive_param_loss.sov` prints 4 | 3/3, 0.2 s |
 | `collections` (`tools/fast/collections_gate.py`) | 100,000-key dict, the collections smoke program, and the `list_set` return contract | 3/3, 0.3 s |
-| `sizes` (`tools/fast/sizes.py`) | hello / `use string` / `use f64` image sizes and self-compile throughput, each printed next to its plan stage target; fails on a regression past the ceiling | 2/2, 0.7 s |
+| `sizes` (`tools/fast/sizes.py`) | hello / `use string` / `use f64` / `main: return 0` image sizes, the ELF layout (one RW page of header+data, one RX page of code, no W+X), and self-compile throughput, each printed next to its plan stage target; fails on a regression past the ceiling | 3/3, 0.9 s |
 | `ir` (`tools/fast/ir.py`) | checked build (`SSA_CHECK` on, same 16-byte rows as shipped) reproduces the shipped images byte for byte on 10 programs including the self-compile, and four perturbed verifiers are each rejected | 2/2, 0.9 s |
 | `cfg` (`tools/fast/cfg.py`) | every task's block graph and dominator tree cross-checked against an independent CHK implementation and a set-fixpoint reference, on both ISAs | 612/635 CFGs, ~7.1k blocks, 2.5 s |
 | `nocache` (`tools/no_cache_policy.py`) | no persisted translation-result cache or sidecar literal anywhere | 50 constructs unchanged, 4.0 s |
@@ -39,7 +39,7 @@ per-change sweep. See `04_MASTER_PLAN.md` §1 for the rule.
 
 | artifact | SHA-256 |
 |---|---|
-| `compilers/linux/compiler` | `6ae78325f17549f9beedc7dac5ea23639f929e8508d6105911dee5c0c04429c4` |
+| `compilers/linux/compiler` | `e998721261835d4e841468e59607f2db87a773c693f70519c9f0e73a6827dfc7` |
 | `compilers/linux/arm64/compiler.arm64` | `a765f21ae4bce81a38decdc720a46fb770b9971133f6ee6f0328e156d7685601` |
 
 Both were produced from `tools/fast/native_core.sov` / `native_core_arm64.sov`
@@ -977,3 +977,136 @@ Two bugs had to be fixed before it was safe, and both are worth remembering:
 Also fixed here: lir_x_call left cf_from = 0, so a call the lowering introduced had no caller
 and resolve_calls reported bad: 31 without saying where.  Every writer of cf_from now stores
 lir_cf_from, set to the task id at task start and to lxo_tid for the lifetime of a slice.
+
+## P4.2/N36/P4.1 (x86-64): no header page, and a prelude only the reachable program pays for
+
+Two independent lightness fixes.  Both are measured on this checkout against
+`dd42415` with the same `rt.sov` and the same programs:
+
+| program | `dd42415` | now | delta |
+|---|---|---|---|
+| `hello` | 19,629 B | 12,969 B | -6,660 (-33.9%) |
+| `use string` | 19,937 B | 13,103 B | -6,834 (-34.3%) |
+| `use f64` | 24,666 B | 18,006 B | -6,660 (-27.0%) |
+| `main: return 0` | 19,433 B | 12,599 B | -6,834 (-35.2%) |
+
+Each number is the image written by the shipped `compilers/linux/compiler` of
+its own tree, so it includes the layout the compiler chooses, not only the code
+it emits.
+
+### P4.2: the 4 KiB header page is gone
+
+`dd42415` wrote three `PT_LOAD`s and six program headers:
+
+```
+LOAD 0x0000 -> 0x0000 0x1000  R      ELF header page (401 B used)
+LOAD 0x1000 -> 0x1000 0x0150  RW     data
+LOAD 0x2000 -> 0x2000 0x2cad  R E    code
+```
+
+The first page held the 64 B ELF header, 344 B of program headers and the two
+notes; the data page behind it spent 3,760 of its 4,096 bytes on alignment.  An
+image therefore paid 7,856 B of overhead for 401 B of headers, and it paid it at
+every code size.
+
+Now (`readelf -l` on `tests/hello.sov`):
+
+```
+LOAD 0x0000 -> 0x0000 0x03d0  RW     ehdr + 5 phdrs + notes + data
+LOAD 0x1000 -> 0x1000 0x22a9  R E    code
+```
+
+One 4 KiB page carries everything that is not code, and the code starts on the
+next page: overhead 3,760 B, a flat -4,096 B per image.  `DAT_AT` moved
+4096 -> 640 (16-aligned, just past the property note at 560+32), which keeps
+every absolute data address a compile-time constant, because *every* data
+reference the compiler emits goes through `lea_data`/`lea_data_si` ->
+`rf_add`, and `flush_image` patches `DAT_AT + roff - co - rpos - 4` from the
+recorded sites: a data address was never a literal in the first place
+(`data_addr` exists but has no call site).  Nothing else in the tree knows the
+old offset -- `rt_base` comes from `mmap`, not from `DAT_AT` -- and the
+notes stay at 512..592 inside the first page.
+
+The zero-data arm is in as well: when the stream recorded no fixup site at all
+(`rf_n == 0`), the data is dropped and the image becomes a single RX load with
+four phdrs, the headers at the head of the same page.  On today's tree that arm
+cannot trigger, because the mandatory `_sov_startup` reads the
+`rt_allow_net`/`rt_allow_fs` cells; it is validated structurally instead, with a
+scratch build that forces `dd: 0`: `hello` then writes as one `LOAD ... R E`
+of 9,513 B, `e_entry 0x280`, 4 phdrs, the build-id and property notes inside the
+same RX page.  That 9.5 KB is the image the startup chain is holding up, and the
+reason the `hello <= 4.3 KB` stage target is still open: the floor program is
+12,599 B, of which 8,873 B is code the floor program never runs.
+
+### N36/P4.1: the prelude is emitted only when a word can call into it
+
+`dce_scan` already walks every word of the normalised stream; it now sets one
+flag per prelude group when a word names an intrinsic:
+
+| flag | words | bytes |
+|---|---|---|
+| `pre_p` | `print` | 174 (print_int 43 + digits/print_str 131) |
+| `pre_h` | `hw_sha256`, `hw_aesctr`, `hw_ecb_enc`, `hw_ecb_dec`, `sw_sha256` | 2,108 |
+| `pre_r` | `array_sum*`, `dot_product*` | 456 |
+| `pre_v` | any `simd_*` | 293 (strlen 85, find 122, copy 86) |
+
+`emit_prelude` wraps the print group in `pre_p`, and `emit_simd` gates the
+SHA-NI/AES-NI blobs on `pre_h`, the reduction kernels on `pre_r` and the
+byte/string kernels on `pre_v`.  The test is a first-byte plus length filter
+followed by one `str_eq` on a near miss, so a false positive costs bytes and
+there is no false negative (an intrinsic is spelled out at its call site).
+`NOOPT` has no walk, so it sets all four flags and keeps the whole prelude.
+
+`hello`'s code goes 11,437 -> 8,873 B (-2,564): it keeps the 519 B
+stub+print+string prelude and no longer carries the crypto or reduction blobs.
+`main: return 0` keeps 345 B.  `pre_v` is 1 for every image that links the
+runtime, because `rt.sov` itself names `simd_strlen` and `simd_find`; gating the
+string kernels for real needs the *reachability* of those two calls rather than
+the presence of the word, which is the same problem the arena elision solved and
+is not part of this commit.
+
+### The `fx_relax` helper-call check: negative, so P2.6 is not blocked
+
+`dd42415`'s notes carried an unfixed landmine -- replacing `fx_relax`'s
+byte-copy loop with a helper task made generation 2 segfault at startup, so a
+call inside that loop was suspected of clobbering a live local in
+`rsi`/`rdi`/`r8`/`r9`.  The check is closed and its answer is no: a variant that
+adds
+
+```
+fx_mv dst src:
+  poke_byte(code,dst,peek_byte(code,src))
+  return 0
+```
+
+and replaces both `poke_byte(code,wx,peek_byte(code,rx))` byte moves in the
+shrink loop with `dummy: fx_mv(wx,rx)` builds to 362,789 B, compiles itself to a
+byte-identical 362,789 B (`gen1 == gen2`), and that self-built compiler then
+compiles `hello`, `use f64`, an 11-local call-spill probe and
+`recursive_param_loss.sov` correctly.  No clobber triggers, and the probe is
+independent evidence for the allocator: an 11-local task keeps every value
+across two calls because locals live in callee-saved registers (`rbx`,
+`r12`, `r13`, ...) with the prologue pushing each one it uses.
+
+The variant is not kept: it is 130 B larger and slower on the tail path (the
+8-byte move stays inline either way), and its only purpose was to retire the
+suspicion.
+
+### Gates (this sandbox, x86-64, no cache)
+
+* `sh bootstrap.sh`: `ok x86-64 shipped == gen1 == gen2 == gen3`
+  (`e9987212...` for both the installed and the rebuilt compiler),
+  `ok x86-64 determinism`, `ok launcher.sov builds`.  The single failure is the
+  parked `FAIL arm64 gen1 build`, reproduced at `dd42415` in a detached
+  worktree: `qemu-aarch64` segfaults on the untouched `compiler.arm64` while
+  it compiles its own core.
+* `python3 tools/fast/fast_verify.py`: **16/22**, with exactly the six failures
+  the suite reports at `dd42415` (`selfhost`, `language`, `containers`,
+  `atomics`, `cfg`, `lowerir` -- every one of them the ARM64 lane under
+  `qemu-aarch64`).
+* `tools/fast/verify_containers.py`: `linux STRUCT-OK hardened ... phnum=5
+  loads=2`, 13/14 (the failure is `linux-arm64` under qemu).  A five-phdr,
+  two-load image is what the container check now sees for the host lane.
+* `goose.py` 16/16 (byte-identical to the C twins), `escape.py` 3/3,
+  `conformance` 58/58, `sizes.py` 3/3 (hello 12.7 KB, floor 12.3 KB,
+  self-compile 44 ms, hello compile 3.5 ms).
