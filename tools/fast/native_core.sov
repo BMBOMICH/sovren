@@ -148,6 +148,15 @@ CONST_PASS: 1
 # effect, so a build with the pass off emits the parser rows unchanged.
 DCE_PASS: 1
 LOWER_DUMP: 0
+# C2c: the interval tables are a pure function of (task, f, n, ir_vn) and only
+# change when a pass rewrites rows, so the last DCE pass and the allocator
+# share one scan instead of recomputing it: DCE runs before alloc in
+# close_task and nothing appends rows in between.
+lir_iv_ok: 0
+lir_iv_t: 0 - 1
+lir_iv_f: 0 - 1
+lir_iv_n: 0 - 1
+lir_iv_v: 0 - 1
 # Test-only: a non-zero value here keeps that task id on the parser's emission,
 # so a lowering defect can be bisected to one task without touching the code.
 LIR_SKIP: 0
@@ -7558,6 +7567,7 @@ lir_x_dce f n:
             ldx_keep: 0
     if ldx_keep is 1
       if ldx_w != ldx_i
+        lir_iv_ok: 0
         poke_i64(ir_base + ldx_w * 16,0,ldx_w0)
         poke_i64(ir_base + ldx_w * 16,8,ldx_w1)
       ldx_w: ldx_w + 1
@@ -7579,6 +7589,7 @@ lir_x_dce f n:
 # CONST_I; every known operand is then below 2^24, so no fold can overflow the
 # compiler's own checked arithmetic and no fold needs the side table.
 lir_x_cnst f n:
+  lir_iv_ok: 0
   lcn_i: f
   as long as lcn_i < n
     lcn_p: ir_base + lcn_i * 16
@@ -7698,6 +7709,12 @@ lir_x_ivals f n:
   # task can use is ir_vn + 1.  Clearing only up to ir_vn leaves the last value
   # of every task holding the previous task's entry, which the lowering then
   # reads as if the scan had given this task a register.
+  if lir_iv_ok is 1
+    if lir_iv_t is task_id
+      if lir_iv_f is f
+        if lir_iv_n is n
+          if lir_iv_v is ir_vn
+            return 0
   lxi_top: ir_vn + 1
   if lxi_top > IR_VMAX
     lxi_top: IR_VMAX
@@ -7850,11 +7867,20 @@ lir_x_ivals f n:
                     poke_i64(arena + IR_VLU_AT,lxi_mu1 * 8,lxi_bj)
               lxi_bm: lxi_bm + 1
       lxi_bj: lxi_bj + 1
+  lir_iv_ok: 1
+  lir_iv_t: task_id
+  lir_iv_f: f
+  lir_iv_n: n
+  lir_iv_v: ir_vn
   return 0
 # how many values the task defines, how long the longest interval is, and how
 # many values are read by exactly one row -- the numbers the allocator's register
 # pressure will be made of
 lir_x_ivstats f n:
+  # The histogram below is quadratic in the row count and only feeds the
+  # IVAL_DUMP report, so with the report off it is not computed at all.
+  if IVAL_DUMP is 0
+    return 0
   lxi_top2: ir_vn + 1
   if lxi_top2 > IR_VMAX
     lxi_top2: IR_VMAX
