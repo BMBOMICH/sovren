@@ -1110,3 +1110,124 @@ suspicion.
 * `goose.py` 16/16 (byte-identical to the C twins), `escape.py` 3/3,
   `conformance` 58/58, `sizes.py` 3/3 (hello 12.7 KB, floor 12.3 KB,
   self-compile 44 ms, hello compile 3.5 ms).
+
+## Batch B (x86-64): the build-id hashing was 21% of a self-compile, and the front end is why the 3 ms gate is not reachable
+
+`04_MASTER_PLAN.md` Batch B asks for the self-compile to drop to 2.5-3.3 ms
+(`hello` 0.6 ms) by making the front end zero-copy: `mmap(MAP_PRIVATE)` over the
+source, a packed L1/L2 symbol table, a 64-byte AVX2 scanner replacing the
+per-byte `peek_byte` loops, and SHA-NI for the build-id digest.  The first
+measurement said that plan was aimed at the wrong cost centre, so this commit
+ships the part of it that is measurable and records where the rest of the time
+actually goes.
+
+### What the compiler's own cost is
+
+`perf stat` over one self-compile (365 KB of source in, a 360 KB image out):
+
+```
+177.5M cycles   444M instructions   IPC 2.50   2,088 page faults   0 I/O wait
+```
+
+Two conclusions follow, and they are the reason the rest of Batch B is a
+front-end rewrite rather than a patch:
+
+* **Not I/O-bound, not fault-bound.**  2,088 faults over 365 KB of input means
+  the input is read once and touched once.  `mmap` plus a zero-copy scanner can
+  therefore save the copy and the bounce buffer, but the copy is already at most
+  a fraction of a millisecond, not the 40 ms wall.
+* **Instruction-bound, and flat.**  `perf record` at 8 kHz over six
+  self-compiles resolves about 1,320 distinct instruction pointers in the
+  compiler's own code, and no single one holds more than 0.5% of the samples.
+  There is no hot loop to widen: the cost is spread over the parser, the IR row
+  recorder and the x86 lowering, i.e. per token and per emitted byte.
+
+The one slice that is *not* flat is the build-id digest.  Ablating `bid_note`
+from an otherwise identical build moves a self-compile from 43.3 ms to 33.9 ms
+(single shot, `perf stat` task-clock): **9.4 ms, 21% of the compile, spent
+hashing the 360 KB image it just produced**.
+
+### The change
+
+`bid_sw` was FIPS 180-4 written as Sovren expressions: every 32-bit rotate is a
+`bshr`/`bshl`/`bor` triple, every add a `band(x, 4294967295)`, every operand a
+stack slot in the emitted code (the interpreter-shaped `push`/`pop` pairs are
+visible in the disassembly).  It measured 94 cycles per byte -- correct, and
+about seven times slower than a scalar C SHA-256.
+
+The prelude already carries two hand-assembled compression kernels, and
+`library/crypto/sha256.sov` already picks between them with exactly this pair of
+calls, so `bid_bytes` now uses the same idiom:
+
+```
+    bid_kinit()
+    if hw_sha_have() is 1
+      dummy: hw_sha256(st, buf, tot / 64, bid_k32)
+    if not
+      dummy: sw_sha256(st, buf, tot / 64, bid_k32)
+```
+
+Both kernels take the 8 x u32 big-endian state, the 64-byte blocks, the block
+count and the dense 64 x u32 constant table, and both return the digest the
+fixed point checks.  This is the plan's "SHA-NI **or** a fast scalar kernel"
+clause: note that **this machine's CPU (i3-10100) reports no `sha_ni` in
+`/proc/cpuinfo`**, so `hw_sha_have()` is 0 here and the portable kernel is what
+the numbers below measure.  The SHA-NI arm is one branch away on hardware that
+has it; it is not exercised on this box and is not claimed to be.
+
+The 2,184-byte scalar body and the 64-bit constant table it alone read
+(`bid_ktab`: 512 B of heap and 64 `poke_i64` per compile) are deleted.  The
+compiler core is 360,565 B (was 362,659 B).
+
+### Measured
+
+`perf stat -e task-clock`, 15 runs per cell, interleaved, minimum and median, on
+the same machine in the same session.  `P4.2` is the compiler this commit
+replaces; `dd42415` is the last commit before the Option B work.
+
+| build | self-compile min | self-compile med | hello min | hello med |
+| --- | --- | --- | --- | --- |
+| `dd42415` | 40.41 ms | 41.23 ms | 2.858 ms | 2.959 ms |
+| `P4.2` (scalar `bid_sw`) | 41.05 ms | 41.47 ms | 2.879 ms | 3.069 ms |
+| this commit (kernels) | **35.12 ms** | **36.09 ms** | **2.410 ms** | **2.485 ms** |
+
+Self-compile **-5.93 ms (-14.5%)** against the compiler it replaces, `hello`
+**-0.47 ms (-16.3%)**.  `sizes.py` measures the same thing with wall clock around
+the whole process, and its row moves from `self 44 ms (8.3 MB/s), hello 3.5 ms`
+to `self 37 ms (9.6 MB/s), hello 2.9 ms`.
+
+### The gate, honestly
+
+The Batch B target is 2.5-3.3 ms for a self-compile, i.e. 90-150 MB/s.  This
+commit reaches 9.6 MB/s through `sizes.py` (35.12 ms of CPU time).  **The target
+is not reachable by making the build-id, the input path or the symbol table
+cheaper**: the digest is now about 1 ms, the whole input path is under a
+millisecond, and the remaining ~34 ms is ~440M instructions spread evenly over
+the parser, the IR row recorder and the lowering.  A 10x win there is a different
+front end (keyword dispatch by id instead of the linear `kw_is` chains, packed
+symbol table, vectorised scanner, streaming emit), not a batch item -- and the
+profile above is the measurement that says so.  `sizes.py` keeps the number as a
+tracked row, so the next batch starts from a measured 9.6 MB/s rather than from
+the target.
+
+### Gates (this sandbox, x86-64, no cache)
+
+* `sh bootstrap.sh`: `ok x86-64 shipped == gen1 == gen2 == gen3` (`55d6d4a0...`,
+  360,565 B), `ok x86-64 determinism`, `ok launcher.sov builds`; the single
+  failure is the parked `FAIL arm64 gen1 build` reproduced at `dd42415`.
+* `python3 tools/fast/fast_verify.py`: **16/22**, with exactly the six
+  ARM64-under-`qemu-aarch64` failures the suite reports at `dd42415`
+  (`selfhost`, `language`, `containers`, `atomics`, `cfg`, `lowerir`);
+  `conformance` 58/58, `goose` 16/16, `escape` 3/3, and `limits`/`f64`/
+  `kernels`/`flags`/`diag`/`ir`/`irexec`/`memory`/`collections`/`deadsyms`/
+  `nocache` all ok.
+* `python3 tools/fast/sizes.py`: 3/3 (hello 12.7 KB / 4.3 KB, layout unchanged at
+  2 loads and 5 phdrs, throughput row 9.6 MB/s).
+* Old-vs-new differential over `tests/**` (143 candidates, the shipped compiler
+  against `dd42415`): **116 identical, 1 differing, 26 skipped**.  The one
+  difference is `tests/termkit-demo.sov`, which prints heap addresses.
+* The build-id itself: two generations from the new source are byte-identical,
+  and the previous compiler (scalar `bid_sw`) and this one (kernels) produce the
+  same image, so the kernel digest and the in-language digest agree byte for
+  byte -- the property `library/crypto/sha256.sov` relies on, checked here by
+  the fixed point instead of by a KAT on this CPU.

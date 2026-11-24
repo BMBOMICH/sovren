@@ -12413,8 +12413,11 @@ emit_prelude:
   return 0
 #-- P0.14: deterministic NT_GNU_BUILD_ID --
 # SHA-256 (FIPS 180-4) over the expanded source, re-mixed with the target tag.
-# The body is library/sha256.sov's software compression renamed bid_* so the
-# compiler core keeps its single-file shape without depending on a module.
+# The compression is the kernel pair library/crypto/sha256.sov already ships:
+# hw_sha256 when CPUID.7.0:EBX[29] says the CPU has SHA-NI, sw_sha256 (the
+# hand-assembled portable kernel) otherwise.  bid_* keeps the compiler core
+# single-file: what it owns is the padded buffer, the initial state, the
+# big-endian 64 x u32 constant table the kernels read, and the final digest.
 # Wave 5 Part A, N49: the digest used to be stored with poke_i64(out, 8*i, h[i]),
 # which writes every 32-bit word little-endian, so the raw 32-byte digest was
 # byte-swapped inside each word.  bid_hex masked it (it read the words back
@@ -12423,13 +12426,12 @@ emit_prelude:
 # big-endian words per FIPS 180-4 / RFC 6234, and bid_hex formats the bytes
 # it actually produced.
 #
-# Throughput: the round constants moved from a 64-arm if-chain into a table and
-# the compression body is the same one the SHA-NI kernel replaces on hardware.
+# Throughput: the round constants moved from a 64-arm if-chain into a table.
 # The six round helpers that used to sit here named `wxor`, `rotr` and `shr`,
-# none of which exist as intrinsics, and nothing called them: bid_sw below
-# computes the same steps inline.  They survived only because reachability DCE
-# dropped them, which turned any change to the slice's own reachability answer
-# into an unresolved-symbol error in an unrelated task.
+# none of which exist as intrinsics, and nothing called them.  They survived
+# only because reachability DCE dropped them, which turned any change to the
+# slice's own reachability answer into an unresolved-symbol error in an
+# unrelated task.
 bid_k i:
     if i is 0 
          return 1116352408
@@ -12561,79 +12563,17 @@ bid_k i:
          return 3329325298
     return 0
 # one shared K table; bid_k stays as the source of truth for the values
-bid_ktab: 0
 # the SHA-NI kernel wants the constants as a dense 64 x u32 array
 bid_k32: 0
 bid_kinit:
-    if bid_ktab is not 0 
+    if bid_k32 is not 0 
          return 0
-    t: _sov_heap_alloc(512)
     u: _sov_heap_alloc(256)
     i: 0
     as long as i < 64
-        poke_i64(t, i * 8, bid_k(i))
         poke_i32(u, i * 4, bid_k(i))
         i: i + 1
-    bid_ktab: t
     bid_k32: u
-    return 0
-# software compression over tot bytes (multiple of 64); state in st as 8 host
-# order u32 words
-bid_sw st buf tot:
-    bid_kinit()
-    w: _sov_alloc(64 * 8)
-    blk: 0
-    as long as blk < tot
-        t: 0
-        as long as t < 16
-            b0: peek_byte(buf, blk + t * 4)
-            b1: peek_byte(buf, blk + t * 4 + 1)
-            b2: peek_byte(buf, blk + t * 4 + 2)
-            b3: peek_byte(buf, blk + t * 4 + 3)
-            poke_i64(w, t * 8, b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
-            t: t + 1
-        t: 16
-        as long as t < 64
-            x2: peek_i64(w, (t - 2) * 8)
-            x15: peek_i64(w, (t - 15) * 8)
-            v1: bxor(bxor(band(bor(bshr(x2, 17), bshl(x2, 15)), 4294967295), band(bor(bshr(x2, 19), bshl(x2, 13)), 4294967295)), bshr(x2, 10))
-            v3: bxor(bxor(band(bor(bshr(x15, 7), bshl(x15, 25)), 4294967295), band(bor(bshr(x15, 18), bshl(x15, 14)), 4294967295)), bshr(x15, 3))
-            poke_i64(w, t * 8, band(v1 + peek_i64(w, (t - 7) * 8) + v3 + peek_i64(w, (t - 16) * 8), 4294967295))
-            t: t + 1
-        a: peek_i32(st, 0)
-        b: peek_i32(st, 4)
-        c: peek_i32(st, 8)
-        d: peek_i32(st, 12)
-        e: peek_i32(st, 16)
-        f: peek_i32(st, 20)
-        g: peek_i32(st, 24)
-        hh: peek_i32(st, 28)
-        t: 0
-        as long as t < 64
-            s1: bxor(bxor(band(bor(bshr(e, 6), bshl(e, 26)), 4294967295), band(bor(bshr(e, 11), bshl(e, 21)), 4294967295)), band(bor(bshr(e, 25), bshl(e, 7)), 4294967295))
-            ch: bxor(band(e, f), band(bxor(e, 4294967295), g))
-            t1: band(hh + s1 + ch + peek_i64(bid_ktab, t * 8) + peek_i64(w, t * 8), 4294967295)
-            s0: bxor(bxor(band(bor(bshr(a, 2), bshl(a, 30)), 4294967295), band(bor(bshr(a, 13), bshl(a, 19)), 4294967295)), band(bor(bshr(a, 22), bshl(a, 10)), 4294967295))
-            maj: bxor(bxor(band(a, b), band(a, c)), band(b, c))
-            t2: band(s0 + maj, 4294967295)
-            hh: g
-            g: f
-            f: e
-            e: band(d + t1, 4294967295)
-            d: c
-            c: b
-            b: a
-            a: band(t1 + t2, 4294967295)
-            t: t + 1
-        poke_i32(st, 0, band(peek_i32(st, 0) + a, 4294967295))
-        poke_i32(st, 4, band(peek_i32(st, 4) + b, 4294967295))
-        poke_i32(st, 8, band(peek_i32(st, 8) + c, 4294967295))
-        poke_i32(st, 12, band(peek_i32(st, 12) + d, 4294967295))
-        poke_i32(st, 16, band(peek_i32(st, 16) + e, 4294967295))
-        poke_i32(st, 20, band(peek_i32(st, 20) + f, 4294967295))
-        poke_i32(st, 24, band(peek_i32(st, 24) + g, 4294967295))
-        poke_i32(st, 28, band(peek_i32(st, 28) + hh, 4294967295))
-        blk: blk + 64
     return 0
 bid_bytes data n out:
     tot: n + 9
@@ -12664,7 +12604,22 @@ bid_bytes data n out:
     poke_i32(st, 20, 2600822924)
     poke_i32(st, 24, 528734635)
     poke_i32(st, 28, 1541459225)
-    bid_sw(st, buf, tot)
+    # Batch B: compress on a kernel instead of the interpreter-shaped scalar
+    # body that used to live here.  `bid_sw` was the same FIPS 180-4 steps
+    # written as Sovren expressions, so every 32-bit rotate cost a bshl/bshr/bor
+    # triple plus band(x, 0xffffffff) and every operand a stack slot: 94 cycles
+    # per byte, 9.4 ms of a 44 ms self-compile.  library/crypto/sha256.sov
+    # already picks between the two hand-assembled kernels with exactly this
+    # pair of calls, so this is the same idiom, not a new one: SHA-NI when
+    # CPUID.7.0:EBX[29] is set, the portable software kernel otherwise.  Both
+    # take the 8 x u32 big-endian state, the 64-byte blocks, the block count
+    # and the dense 64 x u32 round-constant table, and both return the same
+    # digest the fixed point below checks byte for byte.
+    bid_kinit()
+    if hw_sha_have() is 1
+      dummy: hw_sha256(st, buf, tot / 64, bid_k32)
+    if not
+      dummy: sw_sha256(st, buf, tot / 64, bid_k32)
     i: 0
     as long as i < 8
         w: peek_i32(st, i * 4)
