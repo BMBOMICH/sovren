@@ -797,3 +797,27 @@ mutants, `cfg.py` 658 CFGs / 8586 blocks, `lower_ir.py` 4 tasks across 3 cases,
 `ir_exec.py` 11 fixtures / 534 rows / 0 gaps, `kernels.py` 3/3 (CRC-32 54.8 ms),
 `sizes.py` 2/2 (self 264 ms, hello 4.5 ms), and the x86 subset of `fast_verify.py`
 18/18 in 26.2 s.
+
+## C2b-1 (x86-64): `imul` register and memory forms
+
+Multiplication was the last integer operator in the slice still using the rax/rcx shape:
+load the left operand into rax, the right into rcx, `imul rax, rcx`, then move the result
+home.  `lir_x_dalu` now emits `imul dv, rax` (0F AF /r, destination in the ModRM.reg field)
+for a destination that owns a pool register, and `lir_x_binm` emits `imul rax, [rbp-n]`
+(0F AF with mod=10, reg=rax, rm=101) when the right operand is spilled, so both drop the
+move home and the spilled operand keeps a single instruction.
+
+A checked multiply keeps its `jo` guard after the in-place form: `imul` writes CF/OF from
+the result, so the guard reads exactly the flags the rax form set.  Op 24, the explicit
+wrapping multiply, still emits no guard.  Image 357029 -> 357875 B -- one instruction
+fewer per multiply, but the compiler's own register allocation shifted under the new
+destination constraint.
+
+Gates: `shipped == gen1 == gen2 == gen3` at 357875 B, `native.py` 58/58, `goose.py` 16/16,
+`kernels.py` 3/3 (CRC-32 56.0 ms), `sizes.py` 2/2, `ir.py`/`cfg.py`/`lower_ir.py`/
+`ir_exec.py` green, x86 subset of `fast_verify.py` 18/18.
+
+Also landed: `compilers/linux/.bs-*` (bootstrap.sh scratch) is in `.gitignore` after it
+rode into a commit through `git add -A`; the amend and the mirror realign are recorded
+here because a synced-then-amended commit leaves the mirror diverged until it is reset
+to the new tip.
