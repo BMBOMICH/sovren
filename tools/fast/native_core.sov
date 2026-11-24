@@ -58,6 +58,11 @@ IR_ROCC_AT: 331600000
 # value id is allocated, so folding is O(1) at row construction and needs no
 # whole-task scan or persisted cache.
 IR_KNOWN_AT: 332500000
+# The row that carries each block's IROP_LABEL, one 64-bit slot per block id
+# (stored as block + 1), rebuilt by the interval scan.  A back edge needs its
+# loop head's row to bound the body, and scanning backwards for it made the
+# span walk quadratic.
+IR_LROW_AT: 333200000
 IR_VMAX: 74000
 LIR_REGN: 9
 lcr_mask: 0
@@ -1055,10 +1060,25 @@ fx_relax fs fe:
     osz: peek_i64(fx_z,i * 8)
     ns: peek_i64(fx_u,i * 8)
     tg: peek_i64(fx_t,i * 8)
-    as long as rx < ist
-      poke_byte(code,wx,peek_byte(code,rx))
-      rx: rx + 1
-      wx: wx + 1
+    if wx is rx
+      wx: ist
+      rx: ist
+    if not
+      as long as rx < ist
+        fx_d: rx - wx
+        if fx_d >= 8
+          if rx + 8 <= ist
+            poke_i64(code,wx,peek_i64(code,rx))
+            rx: rx + 8
+            wx: wx + 8
+          if not
+            poke_byte(code,wx,peek_byte(code,rx))
+            rx: rx + 1
+            wx: wx + 1
+        if not
+          poke_byte(code,wx,peek_byte(code,rx))
+          rx: rx + 1
+          wx: wx + 1
     nt: tg
     if tg >= fx_fs
       if tg <= fx_ff 
@@ -1102,10 +1122,25 @@ fx_relax fs fe:
         wx: wx + 4
     rx: ist + osz
     i: i + 1
-  as long as rx < fx_ff
-    poke_byte(code,wx,peek_byte(code,rx))
-    rx: rx + 1
-    wx: wx + 1
+  if wx is rx
+    wx: fx_ff
+    rx: fx_ff
+  if not
+    as long as rx < fx_ff
+      fx_d: rx - wx
+      if fx_d >= 8
+        if rx + 8 <= fx_ff
+          poke_i64(code,wx,peek_i64(code,rx))
+          rx: rx + 8
+          wx: wx + 8
+        if not
+          poke_byte(code,wx,peek_byte(code,rx))
+          rx: rx + 1
+          wx: wx + 1
+      if not
+        poke_byte(code,wx,peek_byte(code,rx))
+        rx: rx + 1
+        wx: wx + 1
   clen: wx
   i: 0
   as long as i < cf_n
@@ -7943,12 +7978,15 @@ lir_x_ivals f n:
     poke_i64(arena + IR_VDEF_AT,lxi_i * 8,0 - 1)
     poke_i64(arena + IR_VLU_AT,lxi_i * 8,0 - 1)
     lxi_i: lxi_i + 1
-  # A back edge means the rows are not straight-line, and the textual last use
-  # of a value inside a loop is not its real one: the body re-enters.  Until
-  # step 5 lowers loops, a task with any jump marks everything from the first
-  # jump onwards live to the end of the task, which is conservative and cannot
-  # understate a lifetime.
-  lxi_br: 0 - 1
+  # The label table only ever answers for a block this task owns, so one clear
+  # over its block count is enough and no generation tag is needed.
+  lxi_l: 0
+  as long as lxi_l <= cfg_n
+    poke_i64(arena + IR_LROW_AT,lxi_l * 8,0)
+    lxi_l: lxi_l + 1
+  # One forward pass records each value's definition and textual last use, and
+  # the row of every block label, which the backward loop pass below needs to
+  # place a back edge's body.
   lxi_j: f
   as long as lxi_j < n
     lxi_p: ir_base + lxi_j * 16
@@ -7956,12 +7994,11 @@ lir_x_ivals f n:
     lxi_d: band(bshr(peek_i64(lxi_p,0),48),65535) + band(peek_i64(lxi_p,8),255) * 65536
     lxi_u0: band(bshr(peek_i64(lxi_p,8),8),16777215)
     lxi_u1: band(bshr(peek_i64(lxi_p,8),32),16777215)
-    if lxi_op is IROP_JMP
-      if lxi_br < 0
-        lxi_br: lxi_j
-    if lxi_op is IROP_BR
-      if lxi_br < 0
-        lxi_br: lxi_j
+    if lxi_op is IROP_LABEL
+      lxi_t: lxi_u0 - ir_lab_base
+      if lxi_t >= 1
+        if lxi_t <= cfg_n
+          poke_i64(arena + IR_LROW_AT,lxi_t * 8,lxi_j)
     if lxi_d > 0
       if lxi_d <= lxi_top
         lxi_def: lir_x_defs(lxi_op)
@@ -8023,99 +8060,90 @@ lir_x_ivals f n:
     lxi_j: lxi_j + 1
   # A back edge means the body re-enters, and a value read at the top of the
   # loop is read again on every pass, so its textual last use inside the span
-  # is not its last use.  Every value the span [a,b] touches is kept live to
-  # the jump at b: no row of the body can then take its register and leave the
-  # next iteration reading that row value.  A loop-carried value whose def
+  # is not its last use.  Everything the body touches is therefore pinned to
+  # the loop's end: no row of the body can then take its register and leave
+  # the next iteration reading that row value.  A loop-carried value whose def
   # follows its use in the span gets no register at all (the scan skips a def
   # whose last use is behind it) and lives in its slot, which is exactly what
   # the back edge needs.  Operand slots are pinned without the opcode read
   # classification above: pinning a constant or a label id that happens to
   # share a value id only lengthens a lifetime, and a longer lifetime can
   # never leave an operand loaded from the wrong place.
-  if lxi_br >= 0
-    lxi_bl: 0 - 1
-    lxi_bj: f
-    as long as lxi_bj < n
-      lxi_bp: ir_base + lxi_bj * 16
-      lxi_bop: band(peek_i64(lxi_bp,0),255)
-      if lxi_bop is IROP_LABEL
-        lxi_bl: band(bshr(peek_i64(lxi_bp,8),8),16777215)
-      lxi_bt: 0 - 1
-      if lxi_bop is IROP_JMP
-        lxi_bt: band(bshr(peek_i64(lxi_bp,8),8),16777215)
-      if lxi_bop is IROP_BR
-        lxi_bt: band(bshr(peek_i64(lxi_bp,8),8),16777215)
-      # A target past every label already seen is a forward edge: the body is
-      # a straight run, so the textual last use is the real one and only a
-      # target at or behind the last label row costs the span walk.  Without
-      # this test the scan walked back from every `if` in the file, which cost
-      # the compiler far more than the slice saved.
-      lxi_bx: 0
-      if lxi_bt >= 0
-        if lxi_bt <= lxi_bl
-          lxi_bx: 1
-      if lxi_bx is 1
-        lxi_ba: 0 - 1
-        lxi_bk: lxi_bj
-        as long as lxi_bk >= 0
-          if band(peek_i64(ir_base + lxi_bk * 16,0),255) is IROP_LABEL
-            if band(bshr(peek_i64(ir_base + lxi_bk * 16,8),8),16777215) is lxi_bt
-              if lxi_ba < 0
-                lxi_ba: lxi_bk
-          lxi_bk: lxi_bk - 1
-        if lxi_ba >= 0
-          if lxi_ba < lxi_bj
-            lxi_bm: lxi_ba
-            as long as lxi_bm <= lxi_bj
-              lxi_mp: ir_base + lxi_bm * 16
-              lxi_mw0: peek_i64(lxi_mp,0)
-              lxi_mw1: peek_i64(lxi_mp,8)
-              lxi_md: band(bshr(lxi_mw0,48),65535) + band(lxi_mw1,255) * 65536
-              if lxi_md > 0
-                if lxi_md <= lxi_top
-                  if peek_i64(arena + IR_VLU_AT,lxi_md * 8) < lxi_bj
-                    poke_i64(arena + IR_VLU_AT,lxi_md * 8,lxi_bj)
-              lxi_mu0: band(bshr(lxi_mw1,8),16777215)
-              if lxi_mu0 > 0
-                if lxi_mu0 <= lxi_top
-                  if peek_i64(arena + IR_VLU_AT,lxi_mu0 * 8) < lxi_bj
-                    poke_i64(arena + IR_VLU_AT,lxi_mu0 * 8,lxi_bj)
-              lxi_mu1: band(bshr(lxi_mw1,32),16777215)
-              if lxi_mu1 > 0
-                if lxi_mu1 <= lxi_top
-                  if peek_i64(arena + IR_VLU_AT,lxi_mu1 * 8) < lxi_bj
-                    poke_i64(arena + IR_VLU_AT,lxi_mu1 * 8,lxi_bj)
-              # C2b-2: a MEM_LD/MEM_ST/CALL row names its operands through the
-              # argument table, not through u0/u1, so the two pins above never
-              # see them.  For a value defined inside the body that is harmless
-              # (the body re-materialises it), but code motion can lift the
-              # definition above the label, and then the register has to stay
-              # live across the back edge or the next pass reads the row that
-              # stole it.  Pinning the chain here is what makes a hoisted
-              # constant, address or pure expression safe.
-              lxi_gc: 0
-              lxi_gop: band(lxi_mw0,255)
-              if lxi_gop is IROP_CALL
-                lxi_gc: 1
-              if lxi_gop is IROP_MEM_LD
-                lxi_gc: 1
-              if lxi_gop is IROP_MEM_ST
-                lxi_gc: 1
-              if lxi_gc is 1
-                lxi_gpk: band(bshr(lxi_mw1,32),16777215)
-                lxi_gn: band(lxi_gpk,15)
-                lxi_gk: bshr(lxi_gpk,4)
-                lxi_gj: 0
-                as long as lxi_gj < lxi_gn
-                  lxi_gv: peek_i32(arena + IR_ARG_AT,lxi_gk * 4) + 1
-                  if lxi_gv > 0
-                    if lxi_gv <= lxi_top
-                      if peek_i64(arena + IR_VLU_AT,lxi_gv * 8) < lxi_bj
-                        poke_i64(arena + IR_VLU_AT,lxi_gv * 8,lxi_bj)
-                  lxi_gk: peek_i32(arena + IR_ARG_PV,lxi_gk * 4) - 1
-                  lxi_gj: lxi_gj + 1
-              lxi_bm: lxi_bm + 1
-      lxi_bj: lxi_bj + 1
+  #
+  # Only a TOP-LEVEL loop needs its own pin.  A nested loop ends inside its
+  # parent's span, so the parent's end is the longer pin and subsumes it, and
+  # the spans of top-level loops are disjoint -- so one backward sweep pins
+  # every loop body in time linear in the row count.  Walking each back edge's
+  # span separately (and searching backwards for its label) was quadratic in
+  # the loop body: on the self-compile it was 37 of the 40 ms the dead-row
+  # passes spent, and with it gone the whole scan is a linear pass over the
+  # task's rows.
+  lxj_end: 0 - 1
+  lxj_ba: 0 - 1
+  lxj_i: n - 1
+  as long as lxj_i >= f
+    lxj_p: ir_base + lxj_i * 16
+    lxj_w0: peek_i64(lxj_p,0)
+    lxj_w1: peek_i64(lxj_p,8)
+    lxj_op: band(lxj_w0,255)
+    lxj_t: 0
+    if lxj_op is IROP_JMP
+      lxj_t: band(bshr(lxj_w1,8),16777215)
+    if lxj_op is IROP_BR
+      lxj_t: band(bshr(lxj_w1,8),16777215)
+    if lxj_t > 0
+      lxj_t: lxj_t - ir_lab_base
+      if lxj_t >= 1
+        if lxj_t <= cfg_n
+          lxj_h: peek_i64(arena + IR_LROW_AT,lxj_t * 8)
+          if lxj_h > 0
+            if lxj_h < lxj_i
+              if lxj_i < lxj_ba
+                lxj_end: lxj_i
+                lxj_ba: lxj_h
+              if not
+                if lxj_i > lxj_end
+                  lxj_end: lxj_i
+                  lxj_ba: lxj_h
+    if lxj_end >= 0
+      if lxj_i <= lxj_end
+        if lxj_i >= lxj_ba
+          lxj_d: band(bshr(lxj_w0,48),65535) + band(lxj_w1,255) * 65536
+          if lxj_d > 0
+            if lxj_d <= lxi_top
+              if peek_i64(arena + IR_VLU_AT,lxj_d * 8) < lxj_end
+                poke_i64(arena + IR_VLU_AT,lxj_d * 8,lxj_end)
+          lxj_u0: band(bshr(lxj_w1,8),16777215)
+          if lxj_u0 > 0
+            if lxj_u0 <= lxi_top
+              if peek_i64(arena + IR_VLU_AT,lxj_u0 * 8) < lxj_end
+                poke_i64(arena + IR_VLU_AT,lxj_u0 * 8,lxj_end)
+          lxj_u1: band(bshr(lxj_w1,32),16777215)
+          if lxj_u1 > 0
+            if lxj_u1 <= lxi_top
+              if peek_i64(arena + IR_VLU_AT,lxj_u1 * 8) < lxj_end
+                poke_i64(arena + IR_VLU_AT,lxj_u1 * 8,lxj_end)
+          lxj_c: 0
+          if lxj_op is IROP_CALL
+            lxj_c: 1
+          if lxj_op is IROP_MEM_LD
+            lxj_c: 1
+          if lxj_op is IROP_MEM_ST
+            lxj_c: 1
+          if lxj_c is 1
+            lxj_pk: band(bshr(lxj_w1,32),16777215)
+            lxj_n: band(lxj_pk,15)
+            lxj_k: bshr(lxj_pk,4)
+            lxj_j: 0
+            as long as lxj_j < lxj_n
+              lxj_v: peek_i32(arena + IR_ARG_AT,lxj_k * 4) + 1
+              if lxj_v > 0
+                if lxj_v <= lxi_top
+                  if peek_i64(arena + IR_VLU_AT,lxj_v * 8) < lxj_end
+                    poke_i64(arena + IR_VLU_AT,lxj_v * 8,lxj_end)
+              lxj_k: peek_i32(arena + IR_ARG_PV,lxj_k * 4) - 1
+              lxj_j: lxj_j + 1
+    lxj_i: lxj_i - 1
   lir_iv_ok: 1
   lir_iv_t: task_id
   lir_iv_f: f
@@ -8284,7 +8312,7 @@ lir_x_argscan f n:
     lxs_i: lxs_i + 1
   return 0
 
-lir_x_take i d e n:
+lir_x_take i d e n nc:
   # A call row pops its arguments into the caller-saved half of the pool, so a
   # value that must SURVIVE one may only live in rbx/r12..r15 -- the prologue
   # saves those for exactly the mask this scan sets.  The scan stops one row
@@ -8293,15 +8321,15 @@ lir_x_take i d e n:
   # so the caller-saved half is safe for it.  A call strictly inside the
   # interval forces the bank (and a value used by two calls keeps it, since
   # the first call's pops would erase a caller-saved home between the uses).
+  # `nc` is the first call row at or after i, maintained by the caller's
+  # forward walk: the old scan re-read every row of every interval (2.2M row
+  # probes here, 7% of a self-compile) to answer one comparison.
   lxt_need: 0
-  lxt_s: i
   lxt_e: e
   if lxt_e >= n
     lxt_e: n - 1
-  as long as lxt_s < lxt_e
-    if band(peek_i64(ir_base + lxt_s * 16,0),255) is IROP_CALL
-      lxt_need: 4
-    lxt_s: lxt_s + 1
+  if nc < lxt_e
+    lxt_need: 4
   lxt_r: lxt_need
   lxt_free: 0 - 1
   as long as lxt_r < LIR_REGN
@@ -8340,9 +8368,21 @@ lir_x_alloc f n:
   as long as lxa_r < LIR_REGN
     poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
     lxa_r: lxa_r + 1
+  # first call row at or after f; advanced in step with the row walk below
+  lxa_nc: f
+  as long as lxa_nc < n
+    if band(peek_i64(ir_base + lxa_nc * 16,0),255) is IROP_CALL
+      leave
+    lxa_nc: lxa_nc + 1
   lxa_i: f
   as long as lxa_i < n
     lxa_p: ir_base + lxa_i * 16
+    as long as lxa_nc < lxa_i
+      lxa_nc: lxa_nc + 1
+      as long as lxa_nc < n
+        if band(peek_i64(ir_base + lxa_nc * 16,0),255) is IROP_CALL
+          leave
+        lxa_nc: lxa_nc + 1
     lxa_op: band(peek_i64(lxa_p,0),255)
     lxa_r: 0
     as long as lxa_r < LIR_REGN
@@ -8360,7 +8400,7 @@ lir_x_alloc f n:
         if lxa_def is 1
           lxa_end: peek_i64(arena + IR_VLU_AT,lxa_d * 8)
           if lxa_end > lxa_i
-            lir_x_take(lxa_i,lxa_d,lxa_end,n)
+            lir_x_take(lxa_i,lxa_d,lxa_end,n,lxa_nc)
     lxa_i: lxa_i + 1
   return 0
 
@@ -12671,20 +12711,27 @@ dloc at:
     if diag_col < 1 
          diag_col: 1
     return 0
-  ln: 1
+  # mark_line records the offset of the newline that *ends* output line k+1,
+  # not the start of it, and the normalised stream opens with a newline that
+  # is not counted.  So a byte after LINE_AT[k] belongs to line k+2 and its
+  # column counts from LINE_AT[k]+1.  Treating the entry as a line start made
+  # every diagnostic name the line *before* the offending one.
+  # D2: LINE_AT is sorted, so binary search for the last entry below `at`.
+  # The old loop scanned every line recorded so far and open_task calls this
+  # once per top-level definition, which made a 13k-line compile pay O(n^2)
+  # peeks here (measured at 20% of a self-compile).
+  lo: 0
+  hi: lno
+  as long as lo < hi
+    mid: (lo + hi) / 2
+    if peek_i64(arena + LINE_AT, mid * 8) < at
+      lo: mid + 1
+    if not
+      hi: mid
+  ln: lo + 1
   ls: 0
-  k: 0
-  as long as k < lno
-    o: peek_i64(arena + LINE_AT, k * 8)
-    # mark_line records the offset of the newline that *ends* output line k+1,
-    # not the start of it, and the normalised stream opens with a newline that
-    # is not counted.  So a byte after LINE_AT[k] belongs to line k+2 and its
-    # column counts from LINE_AT[k]+1.  Treating the entry as a line start made
-    # every diagnostic name the line *before* the offending one.
-    if o < at
-      ln: k + 2
-      ls: o + 1
-    k: k + 1
+  if lo > 0
+    ls: peek_i64(arena + LINE_AT, (lo - 1) * 8) + 1
   diag_line: ln
   diag_col: at - ls + 1
   if diag_col < 1 
