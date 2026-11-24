@@ -982,6 +982,27 @@ Also fixed here: lir_x_call left cf_from = 0, so a call the lowering introduced 
 and resolve_calls reported bad: 31 without saying where.  Every writer of cf_from now stores
 lir_cf_from, set to the task id at task start and to lxo_tid for the lifetime of a slice.
 
+### Rejected: lifting `LOOP_SP_MAX` (measured)
+
+`LOOP_SP_MAX` is 4, and a loop body with more spilled definitions keeps the
+parser's emission instead of the lowering slice's.  The plan said raising it
+would cost nothing because the core's own loops spill at least ten times; that
+was true of three kernels and false in general.  Setting it to 65535 lowers
+every body, and the gates say what that buys and costs:
+
+| row | `LOOP_SP_MAX: 4` | `65535` |
+|---|---|---|
+| goose total | 92.57 ms | 89.18 ms (-3.7%) -- tree -13.5%, scene -16%, records -15%, sum -9.6%, lru -9.2% |
+| sizes.py self-compile | 36 ms (10.1 MB/s) | 71 ms (5.2 MB/s) |
+| sizes.py `use f64` image | 17.6 KB | 21.6 KB (ceiling 18.2) |
+| kernels CRC-32 16 MiB | 150 ms (112 MB/s) | 172.8 ms (93 MB/s) |
+
+The goose gain is real, but it is paid for on every compile: the slice rebuilds
+intervals and re-emits more of the program, so self-compile doubles, and the
+lowering's bigger emission costs 4 KB on an f64 program and 40% on the CRC
+kernel.  Two gates go red, so the constant stays at 4 and this note is the
+record.
+
 ## C2b-3 (x86-64): division and modulo by a literal, without `idiv`
 
 Every `x / d` and `x % d` with a literal `d` used to reach `bin_op`, i.e. a
