@@ -363,6 +363,11 @@ fx_over: 0
 fx_fs: 0
 fx_ff: 0
 fn_start: 0
+# index of the first call-site and relocation fixup this task appends; both
+# tables are global and monotone in code offset, so a task's own entries are
+# exactly the tail from here (fx_relax used to walk every entry of every task)
+fx_cf0: 0
+fx_rf0: 0
 frame_n: 0
 frame_patch: 0
 # P1.4b: per-function canary slot/position and the shared check stub.
@@ -1142,14 +1147,14 @@ fx_relax fs fe:
         rx: rx + 1
         wx: wx + 1
   clen: wx
-  i: 0
+  i: fx_cf0
   as long as i < cf_n
     rp: peek_i64(cf_pos,i * 8)
     if rp >= fx_fs
       if rp < fx_ff 
            poke_i64(cf_pos,i * 8,fmap(rp))
     i: i + 1
-  i: 0
+  i: fx_rf0
   as long as i < rf_n
     rp: peek_i64(arena + RF_POS,i * 8)
     if rp >= fx_fs
@@ -6971,6 +6976,8 @@ open_task q wl np_pos colon:
   clen: clen + 4
   set_val(id, clen)
   fn_start: clen
+  fx_cf0: cf_n
+  fx_rf0: rf_n
   tco_body: 0
   fx_n: 0
   fx_over: 0
