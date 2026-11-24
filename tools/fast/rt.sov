@@ -597,13 +597,17 @@ _sov_arena_marks:
     return rt_marks
 
 _sov_arena_task_begin:
-    if _sov_heap() is 0 
-         return 0
+    # the lazy heap and mark-stack initialisers are cold; testing their guard
+    # here keeps two calls out of the per-task-call fast path
+    if rt_base is 0
+        if _sov_heap() is 0 
+             return 0
     if rt_off < 256 
          rt_off: 256
     rt_tdepth: rt_tdepth + 1
-    if _sov_arena_marks() is 0 
-         return 0
+    if rt_marks is 0
+        if _sov_arena_marks() is 0 
+             return 0
     if rt_mtop + 2 > 4096 
          return 0
     poke_i64(rt_marks, rt_mtop * 8, rt_off)
@@ -613,12 +617,14 @@ _sov_arena_task_begin:
     return 0
 
 _sov_arena_save:
-    if _sov_heap() is 0 
-         return 0
+    if rt_base is 0
+        if _sov_heap() is 0 
+             return 0
     if rt_off < 256 
          rt_off: 256
-    if _sov_arena_marks() is 0 
-         return 0
+    if rt_marks is 0
+        if _sov_arena_marks() is 0 
+             return 0
     if rt_mtop >= 4096 
          return 0
     poke_i64(rt_marks, rt_mtop * 8, rt_off)

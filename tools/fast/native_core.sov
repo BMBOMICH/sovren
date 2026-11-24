@@ -8218,14 +8218,18 @@ lir_x_ivstats f n:
   return 0
 
 lir_x_rf_keep lim lo hi:
-  lxrk_k: 0
-  lxrk_j: 0
-  as long as lxrk_j < lo
-    if peek_i64(arena + RF_POS,lxrk_j * 8) < lim
-      poke_i64(arena + RF_POS,lxrk_k * 8,peek_i64(arena + RF_POS,lxrk_j * 8))
-      poke_i64(arena + RF_OFF,lxrk_k * 8,peek_i64(arena + RF_OFF,lxrk_j * 8))
-      lxrk_k: lxrk_k + 1
-    lxrk_j: lxrk_j + 1
+  # rf_pos is append-ordered, so the entries that fail `pos < lim` inside
+  # [0,lo) form a suffix: one backward probe settles the common no-drop case
+  # instead of walking (and re-copying) every fixup of every earlier task.
+  lxrk_c: lo
+  as long as lxrk_c > 0
+    if peek_i64(arena + RF_POS,lxrk_c * 8 - 8) < lim
+         leave
+    lxrk_c: lxrk_c - 1
+  if lxrk_c is lo
+       rf_n: hi
+       return 0
+  lxrk_k: lxrk_c
   lxrk_j: lo
   as long as lxrk_j < hi
     poke_i64(arena + RF_POS,lxrk_k * 8,peek_i64(arena + RF_POS,lxrk_j * 8))
