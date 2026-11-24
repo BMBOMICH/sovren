@@ -54,6 +54,10 @@ IR_VDEF_AT: 330000000
 IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
+# P2.5: one small-constant fact per IR value.  Facts are initialized when a
+# value id is allocated, so folding is O(1) at row construction and needs no
+# whole-task scan or persisted cache.
+IR_KNOWN_AT: 332500000
 IR_VMAX: 74000
 LIR_REGN: 9
 lcr_mask: 0
@@ -136,6 +140,13 @@ F_CHK: 64
 # Both are source constants of a never-shipped test build, never user flags.
 CFG_DUMP: 0
 SSA_CHECK: 0
+# P2.5: the reaching-constant fold over each task body rows.  1 runs it
+# in the shipped build; 0 leaves the rows exactly as the parser wrote them.
+CONST_PASS: 1
+# P2.5: dead-row elimination over the same rows, after the fold.  A row
+# is removed only when nothing reads its value and it has no other
+# effect, so a build with the pass off emits the parser rows unchanged.
+DCE_PASS: 1
 LOWER_DUMP: 0
 # Test-only: a non-zero value here keeps that task id on the parser's emission,
 # so a lowering defect can be bisected to one task without touching the code.
@@ -635,6 +646,8 @@ ir_row op tw fl def u0 u1 blk:
       return 0
     irr_v: ir_vn
     ir_cur: ir_vn
+    if irr_v + 1 <= IR_VMAX
+      poke_i64(arena + IR_KNOWN_AT,(irr_v + 1) * 8,0 - 1)
   irr_p: ir_base + ir_n * 16
   irr_w0: bor(bor(band(op,255),bshl(band(tw,255),8)),bor(bshl(band(fl,255),16),bshl(band(blk,16777215),24)))
   irr_w0: bor(irr_w0,bshl(band(irr_v + 1,65535),48))
@@ -656,11 +669,19 @@ ir_side_add v:
   return irr_o
 # A constant: inline when it fits the operand field, else in the side table.
 ir_const_i v:
+  irci_v: 0 - 1
   if v >= 0
     if v < 16777214
-      return ir_row(IROP_CONST_I,TW_I64,0,0 - 2,v,0 - 1,cfg_cur)
-  irr_s: ir_side_add(v)
-  return ir_row(IROP_CONST_I,TW_I64,F_SIDE,0 - 2,0 - 1,irr_s,cfg_cur)
+      irci_v: ir_row(IROP_CONST_I,TW_I64,0,0 - 2,v,0 - 1,cfg_cur)
+  if irci_v < 0
+    irr_s: ir_side_add(v)
+    irci_v: ir_row(IROP_CONST_I,TW_I64,F_SIDE,0 - 2,0 - 1,irr_s,cfg_cur)
+  if irci_v >= 0
+    if irci_v + 1 <= IR_VMAX
+      if v >= 0
+        if v < 16777214
+          poke_i64(arena + IR_KNOWN_AT,(irci_v + 1) * 8,v)
+  return irci_v
 # An f64 literal keeps its exact bit pattern: the operand field is an integer.
 ir_const_f v:
   irr_s: ir_side_add(v)
@@ -7443,6 +7464,212 @@ lir_x_defs op:
   if op is IROP_PHI
     return 1
   return 0
+# P2.5 -- dead-row elimination over one task's body.
+#
+# The fold and copy passes leave rows whose value nobody reads: an expression
+# whose operands all folded still has the operand rows that produced them.  A
+# row may go only when it defines a value, no row reads that value, and the row
+# itself has no effect other than its result, so the whitelist below is exactly
+# the pure opcodes -- every store, call, syscall, branch and memory access stays
+# whatever the liveness table says.
+#
+# Liveness is the allocator's own interval scan (lir_x_ivals) plus the argument
+# scan, so a value that feeds a call through the argument table is a read even
+# though the CALL row does not name it in u0/u1.  Row indices are not part of
+# any row (a label id is a block id, not a row index), so compaction is safe;
+# the tables are rebuilt by the allocator that runs after this pass.
+lir_x_pure op:
+  # A division or a remainder traps on a zero divisor in hardware, not in the
+  # guard, so it traps even in a --unsafe image: a dead `a / b` is not dead
+  # code and those rows are never removed.  The checked operators keep their
+  # row because removing one would also remove the overflow trap it owns.
+  if op >= 3
+    if op <= 24
+      if op is not 19
+        if op is not 20
+          return 1
+  if op is IROP_CONST_I
+    return 1
+  if op is IROP_CONST_F
+    return 1
+  if op is IROP_MOV
+    return 1
+  if op is IROP_NEG
+    return 1
+  if op is IROP_NOT
+    return 1
+  if op is IROP_CONV
+    return 1
+  if op is IROP_LD_LOC
+    return 1
+  if op is IROP_LD_GLOB
+    return 1
+  if op is IROP_LEA_GLOB
+    return 1
+  if op is IROP_LEA_LOC
+    return 1
+  if op is IROP_LEA_FN
+    return 1
+  return 0
+# One compaction pass over [f,n): returns the new end.  The caller repeats
+# while a pass removes something, because a dead row is often the only reader
+# of the row below it.
+lir_x_dce f n:
+  if n <= f 
+       return n
+  dummy: lir_x_ivals(f,n)
+  dummy: lir_x_argscan(f,n)
+  ldx_w: f
+  ldx_i: f
+  as long as ldx_i < n
+    ldx_p: ir_base + ldx_i * 16
+    ldx_w0: peek_i64(ldx_p,0)
+    ldx_w1: peek_i64(ldx_p,8)
+    ldx_op: band(ldx_w0,255)
+    ldx_d: band(bshr(ldx_w0,48),65535) + band(ldx_w1,255) * 65536
+    ldx_keep: 1
+    if ldx_d > 0
+      if ldx_d <= IR_VMAX
+        if peek_i64(arena + IR_VLU_AT,ldx_d * 8) < 0
+          if lir_x_pure(ldx_op) is 1
+            ldx_keep: 0
+    if ldx_keep is 1
+      if ldx_w != ldx_i
+        poke_i64(ir_base + ldx_w * 16,0,ldx_w0)
+        poke_i64(ir_base + ldx_w * 16,8,ldx_w1)
+      ldx_w: ldx_w + 1
+    ldx_i: ldx_i + 1
+  return ldx_w
+# P2.5 -- reaching-constant propagation and folding over one task's rows.
+#
+# The fact table is written where a value id is created: ir_row clears the slot
+# for a freshly allocated id and ir_const_i fills it, so this pass needs no
+# O(ir_vn) pre-clear and an id this task never defines can never be read as a
+# stale constant from an earlier task.  Rows are scanned in emission order,
+# which is a valid order for value ids: every use is emitted after the
+# definition it reads (a join's uses follow both arms, and a loop body
+# redefines its own ids on every iteration).
+#
+# A row that defines a value with anything else kills the fact, so a second
+# definition of the same id never inherits the first one's constant.  Folding
+# keeps to results the 24-bit operand field can hold as a non-negative
+# CONST_I; every known operand is then below 2^24, so no fold can overflow the
+# compiler's own checked arithmetic and no fold needs the side table.
+lir_x_cnst f n:
+  lcn_i: f
+  as long as lcn_i < n
+    lcn_p: ir_base + lcn_i * 16
+    lcn_w0: peek_i64(lcn_p,0)
+    lcn_w1: peek_i64(lcn_p,8)
+    lcn_op: band(lcn_w0,255)
+    lcn_fl: band(bshr(lcn_w0,16),255)
+    lcn_d: band(bshr(lcn_w0,48),65535) + band(lcn_w1,255) * 65536
+    lcn_kn: 0 - 1
+    if lcn_op is IROP_CONST_I
+      if lcn_fl is 0
+        lcn_kn: band(bshr(lcn_w1,8),16777215) - 1
+    # 3..10 are the comparison operator ids and 11..24 the integer arithmetic
+    # and bit operator ids; both ranges are pure, so both can fold.
+    if lcn_op >= 3
+      if lcn_op <= 24
+        lcn_a: 0 - 1
+        lcn_b: 0 - 1
+        lcn_u0: band(bshr(lcn_w1,8),16777215)
+        lcn_u1: band(bshr(lcn_w1,32),16777215)
+        if lcn_u0 > 0
+          if lcn_u0 <= IR_VMAX
+            lcn_a: peek_i64(arena + IR_KNOWN_AT,lcn_u0 * 8)
+        if lcn_u1 > 0
+          if lcn_u1 <= IR_VMAX
+            lcn_b: peek_i64(arena + IR_KNOWN_AT,lcn_u1 * 8)
+        if lcn_a >= 0
+          if lcn_b >= 0
+            lcn_r: lir_x_cnst2(lcn_op,lcn_a,lcn_b)
+            if lcn_r >= 0
+              if lcn_r < 16777214
+                # op becomes CONST_I, the flag byte goes (F_CHK/F_WRAP too),
+                # and u1 becomes the inline value; the def and its high byte
+                # are kept, so every later row still names the same id.
+                poke_i64(lcn_p,0,lcn_w0 - lcn_op - lcn_fl * 65536 + 31)
+                poke_i64(lcn_p,8,(lcn_r + 1) * 256 + band(lcn_w1,255))
+                lcn_kn: lcn_r
+    if lcn_d > 0
+      if lcn_d <= IR_VMAX
+        poke_i64(arena + IR_KNOWN_AT,lcn_d * 8,lcn_kn)
+    lcn_i: lcn_i + 1
+  return 0
+# The fold for one operator id; -1 leaves the row alone.  Both operands are
+# known non-negative and below 2^24, so plain arithmetic cannot trap here and
+# div/mod are guarded by a positive divisor (a zero divisor must still trap at
+# run time, so it is never folded).
+lir_x_cnst2 op a b:
+  lcr2: 0 - 1
+  if op is 3
+    lcr2: 0
+    if a is not b 
+         lcr2: 1
+  if op is 4
+    lcr2: 0
+    if a is b 
+         lcr2: 1
+  if op is 5
+    lcr2: 0
+    if a is not b 
+         lcr2: 1
+  if op is 6
+    lcr2: 0
+    if a is b 
+         lcr2: 1
+  if op is 7
+    lcr2: 0
+    if a <= b 
+         lcr2: 1
+  if op is 8
+    lcr2: 0
+    if a >= b 
+         lcr2: 1
+  if op is 9
+    lcr2: 0
+    if a < b 
+         lcr2: 1
+  if op is 10
+    lcr2: 0
+    if a > b 
+         lcr2: 1
+  if op is 11 
+       lcr2: bor(a,b)
+  if op is 12 
+       lcr2: bxor(a,b)
+  if op is 13 
+       lcr2: band(a,b)
+  if op is 14
+    if b <= 63 
+         lcr2: bshl(a,b)
+  if op is 15
+    if b <= 63 
+         lcr2: bsar(a,b)
+  if op is 21
+    if b <= 63 
+         lcr2: bshr(a,b)
+  if op is 16 
+       lcr2: a + b
+  if op is 17 
+       lcr2: a - b
+  if op is 18 
+       lcr2: a * b
+  if op is 22 
+       lcr2: wrap_add(a,b)
+  if op is 23 
+       lcr2: wrap_sub(a,b)
+  if op is 24 
+       lcr2: wrap_mul(a,b)
+  if op is 19
+    if b > 0 
+         lcr2: a / b
+  if op is 20
+    if b > 0 
+         lcr2: a % b
+  return lcr2
 lir_x_ivals f n:
   # A value's index in these tables is its id stored +1, so the highest index a
   # task can use is ir_vn + 1.  Clearing only up to ir_vn leaves the last value
@@ -8203,6 +8430,97 @@ lir_x_strr s b tw:
     poke_byte(code,clen,0)
     clen: clen + 1
   return 0
+# P2.5: `op rax, [rbp-n]` reads the right operand straight out of its slot.
+# The slot is the one `lir_x_getr` would have loaded into rcx (mod=10, rm=101,
+# disp32), so the row needs one instruction where the general shape needs a
+# load plus a register op.  The flags a guard tests come from that instruction.
+rr_slo oc v:
+  rs_d: 0 - (lir_x_vslot(v) + 1) * 8
+  poke_byte(code,clen,72)
+  poke_byte(code,clen+1,oc)
+  poke_byte(code,clen+2,133)
+  poke_i32(code,clen+3,rs_d)
+  clen: clen + 7
+  return 0
+# Only the operators whose right operand is a plain r/m field are handled: the
+# shifts want cl and div/mod want rdx:rax, so those keep the rax/rcx shape.
+# A comparison ends in cmp_tail, whose setcc leaves the flag result in rax --
+# which is where a spilled destination is stored from anyway.
+lir_x_binm op u0 u1:
+  if op >= 3
+    if op <= 10
+      lir_x_getr(0,u0)
+      dummy: rr_slo(59,u1)
+      dummy: cmp_tail(op)
+      return 1
+  if op is 11
+    lir_x_getr(0,u0)
+    dummy: rr_slo(11,u1)
+    return 1
+  if op is 12
+    lir_x_getr(0,u0)
+    dummy: rr_slo(51,u1)
+    return 1
+  if op is 13
+    lir_x_getr(0,u0)
+    dummy: rr_slo(35,u1)
+    return 1
+  if op is 16
+    lir_x_getr(0,u0)
+    dummy: rr_slo(3,u1)
+    dummy: overflow_guard()
+    return 1
+  if op is 17
+    lir_x_getr(0,u0)
+    dummy: rr_slo(43,u1)
+    dummy: overflow_guard()
+    return 1
+  if op is 22
+    lir_x_getr(0,u0)
+    dummy: rr_slo(3,u1)
+    return 1
+  if op is 23
+    lir_x_getr(0,u0)
+    dummy: rr_slo(43,u1)
+    return 1
+  return 0
+# P2.5: the operators with a one-instruction register form `op dv, rax` that
+# leaves its result in dv itself.  The right operand is read into rax first
+# because the scan may have given the destination the same register as the
+# right operand (its live range can end at this row); writing dv before that
+# read would destroy the operand.  Everything else returns 0 and keeps the
+# rax/rcx shape: the shifts want cl, div/mod want rdx:rax, and a comparison
+# leaves its flag result in rax rather than in dv.
+# rr_me encodes op rm, reg, so the destination register is its second
+# operand: rr_me(1,0,dv) is dd dv, rax, which leaves the result in dv.
+lir_x_dalu op dv u0 u1:
+  if op is 11
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: rr_me(9,0,dv)
+    return 1
+  if op is 12
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: rr_me(49,0,dv)
+    return 1
+  if op is 13
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: rr_me(33,0,dv)
+    return 1
+  if op is 16
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: rr_me(1,0,dv)
+    dummy: overflow_guard()
+    return 1
+  if op is 22
+    lir_x_getr(0,u1)
+    lir_x_getr(dv,u0)
+    dummy: rr_me(1,0,dv)
+    return 1
+  return 0
 # IR-2b 4/4 slice 1: a straight-line, call-free task is re-emitted from its
 # verified rows.  Parse-time bytes are discarded only after every row has been
 # classified, so declining the slice leaves the legacy emitter untouched.
@@ -8490,14 +8808,34 @@ lower_ir_x64:
           lir_x_put((lxe_d))
     if lxe_op >= 3
       if lxe_op <= 24
-        # left into rax, right into rcx, with no push/move/pop in between:
-        # the right operand loads straight into rcx and nothing the two loads
-        # touch is a value home (rax/rcx are scratch, pool homes are rsi and
-        # up), so the order u0 then u1 cannot clobber an operand in flight
-        lir_x_getr(0,lxe_u0)
-        lir_x_getr(1,lxe_u1)
-        bin_op(lxe_op)
-        lir_x_put((lxe_d))
+        # P2.5: a destination that already lives in a pool register is written
+        # in place by the register form of the operator, which drops the moves
+        # the rax/rcx shape pays on every row.
+        lxe_dr: 0
+        if lir_x_vreg((lxe_d)) > 0
+          lxe_dr: lir_x_dalu(lxe_op,lir_x_vreg((lxe_d)),lxe_u0,lxe_u1)
+          if lxe_dr is 0
+            # left into rax, right into rcx, with no push/move/pop in between:
+            # the right operand loads straight into rcx and nothing the two
+            # loads touch is a value home (rax/rcx are scratch, pool homes are
+            # rsi and up), so the order u0 then u1 cannot clobber an operand
+            # in flight
+            lir_x_getr(0,lxe_u0)
+            lir_x_getr(1,lxe_u1)
+            bin_op(lxe_op)
+            lir_x_put((lxe_d))
+        if not
+          # a spilled destination with a spilled right operand reads that
+          # operand from its slot under the operator, and the result is
+          # stored once into the destination slot
+          lxe_dr: 0
+          if lir_x_vreg((lxe_u1)) is 0
+            lxe_dr: lir_x_binm(lxe_op,lxe_u0,lxe_u1)
+          if lxe_dr is 0
+            lir_x_getr(0,lxe_u0)
+            lir_x_getr(1,lxe_u1)
+            bin_op(lxe_op)
+          lir_x_put((lxe_d))
     if lxe_op is IROP_RET
       lir_x_get((lxe_u0))
       lir_x_ret(lxo_can)
@@ -8664,6 +9002,17 @@ close_task:
   # lowering slice reads the body's own rows, so its output cannot depend on
   # whether the checker ran.
   ir_body_n: ir_n
+  if CONST_PASS is 1
+    dummy: lir_x_cnst(ir_fn_start,ir_body_n)
+  if DCE_PASS is 1
+    ldx_n: ir_body_n
+    as long as 1 = 1
+      ldx_m: lir_x_dce(ir_fn_start,ldx_n)
+      if ldx_m is ldx_n
+           leave
+      ldx_n: ldx_m
+    ir_n: ldx_n
+    ir_body_n: ldx_n
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)
   dummy: ir_verify(clen)
   if ir_fail > 0

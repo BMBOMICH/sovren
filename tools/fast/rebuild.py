@@ -70,11 +70,14 @@ def main():
     arm = ROOT / 'compilers' / 'linux' / 'arm64' / 'compiler.arm64'
     x86_core = ROOT / 'tools' / 'fast' / 'native_core.sov'
     arm_core = ROOT / 'tools' / 'fast' / 'native_core_arm64.sov'
-    if shutil.which('qemu-aarch64') is None:
+    if shutil.which('qemu-aarch64') is None and os.environ.get('SOV_X86_ONLY') != '1':
         raise SystemExit('FAIL: qemu-aarch64 is required to build the ARM64 twin')
     print('rebuilding shipped compilers (x86-64 + ARM64, lockstep)')
     chain('x86-64', x86_core, x86, 62, '')
-    chain('arm64', arm_core, arm, 183, QEMU)
+    if os.environ.get('SOV_X86_ONLY') == '1':
+        print('  note: SOV_X86_ONLY=1 -> ARM64 lane skipped (Fast-Track pause)')
+    else:
+        chain('arm64', arm_core, arm, 183, QEMU)
     print('now run: sh bootstrap.sh')
 
 

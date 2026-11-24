@@ -18,6 +18,7 @@ independent algorithms plus the compiler means a wrong `idom` cannot pass.
 It also verifies that the fast path is real: a task with no branch has at most
 two blocks, so the dominator pass must not be what decides it.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -232,7 +233,12 @@ def main():
     bad = 0
     try:
         compilers = []
-        for tag, arm in (('x86-64', False), ('arm64', True)):
+        lanes = [('x86-64', False)]
+        if os.environ.get('SOV_X86_ONLY') == '1':
+            print('     note: SOV_X86_ONLY=1 -> arm64 lane skipped')
+        else:
+            lanes.append(('arm64', True))
+        for tag, arm in lanes:
             exe = tmp / f'check.{tag}'
             ok, msg = bc.build(exe, arm, {'CFG_DUMP: 0': 'CFG_DUMP: 1'})
             if not ok:

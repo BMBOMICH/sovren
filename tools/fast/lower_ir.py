@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Require the authoritative IR lowering slice on both native ISAs."""
 import importlib.util
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -100,7 +101,12 @@ def main():
     bad = 0
     with tempfile.TemporaryDirectory(prefix='sov-lower-ir-') as tmp_name:
         tmp = Path(tmp_name)
-        for arm64 in (False, True):
+        lanes = [False]
+        if os.environ.get('SOV_X86_ONLY') == '1':
+            print('     note: SOV_X86_ONLY=1 -> arm64 lane skipped')
+        else:
+            lanes.append(True)
+        for arm64 in lanes:
             ok, msg = lane(arm64, tmp)
             print(('ok   ' if ok else 'FAIL ') + msg)
             bad += not ok

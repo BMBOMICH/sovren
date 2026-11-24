@@ -706,3 +706,52 @@ natively instead of under emulation.  The 149-program differential's harness (`d
 itself flakes under memory pressure here -- three direct runs of the flagged programs
 were byte-identical, and one full run reproduced the commit-1 profile exactly (117/1/31,
 the 1 = `termkit-demo`).
+
+---
+
+## P2.5 (x86-64): trap-safe dead rows, register/memory-form ALU lowering
+
+Fast-Track status: the ARM64 twin is parked for this entry (see the last paragraph).
+Everything below was measured and gated on x86-64 only.
+
+**Dead-row elimination.**  `close_task` folds reaching constants (`lir_x_cnst`,
+`lir_x_cnst2`) and then deletes rows whose value is never read (`lir_x_dce`), iterating to
+a fixpoint.  A row counts as pure only when removing it cannot change what the program
+does, so a division or a remainder (op `19`/`20`) is never removed: the hardware raises
+the zero-divisor trap, not the guard, so a dead `a / b` is not dead code.  The parser
+already folds literal-only expressions (`fold_imm`/`fold_imm64`/`fold_mem`), so this pass
+is nearly inert on real programs -- `strlist.sov` shrinks by 25 bytes and the other 15
+Goose-16 programs are byte-identical with the pass on.
+
+**Register and memory forms.**  The lowerer now writes the destination of an ALU row in
+place (`lir_x_dalu`) and reads a spilled right operand straight out of its slot
+(`lir_x_binm` + `rr_slo`) instead of routing every operand through rax/rcx and storing the
+result back.  The right operand is read before the left is written, because the scan may
+have given the destination the same register as the right operand.  The operators with no
+plain r/m right operand (the shifts want `cl`, div/mod want `rdx:rax`, `imul` is
+two-address) keep the old shape.
+
+Measured on the compiler's own source (LOWER_DUMP totals over the accepted slice): 125
+tasks, 88730 bytes from the parser vs 226715 lowered = **2.56x** (2.64x before this
+entry).  The shipped x86-64 image went 438171 -> 434496 bytes (-0.84%).  The slice is
+still larger than the parser's straight-line emission; closing that gap is the coalescing
+pass (`COAL_CAP`) and a spill-cost allocator, not more operand forms.
+
+**Fast lane switch.**  `SOV_X86_ONLY=1` makes `tools/fast/rebuild.py`, `cfg.py` and
+`lower_ir.py` skip their ARM64 lane with a printed note, so the x86-64 loop runs without
+`qemu-aarch64` and without the parked ARM64 seed.
+
+Gates (this sandbox, x86-64): `rebuild.py` reaches a fixed point (`gen1 == gen2 ==
+434496 B`); `bootstrap.sh` prints `ok x86-64 shipped == gen1 == gen2 == gen3`, `ok x86-64
+determinism` and `ok launcher.sov builds`, and its only failure is `FAIL arm64 gen1
+build` -- the ARM64 seed shipped at `0413d87` under the parked twin.  `native.py` 58/58,
+`goose.py --verify-only` 16/16, `ir.py` 10/10 byte-identical plus 4/4 liveness mutants,
+`cfg.py` 658 CFGs / 8540 blocks, `lower_ir.py` 4 tasks across 3 cases, `ir_exec.py` 11
+fixtures / 534 rows / 0 gaps, `sizes.py` 2/2 (self 253 ms, hello 4.8 ms; the 2.5-3.3 ms
+front-end target is Batch B work and does not move with codegen).
+
+A mis-encode caught here and worth recording: `rr_me`'s first argument is the ModRM.reg,
+which is the *source* of `op rm, reg`, not the destination.  Taking it for the destination
+emitted `add rax, r9` where `add r9, rax` was meant, leaving the value in rax while its
+home was r9.  The fixed point caught it at once (the resulting `gen2` could not compile
+the core), which is exactly what the two-generation gate is for.
