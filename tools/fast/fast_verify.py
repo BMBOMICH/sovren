@@ -51,6 +51,8 @@ CHECKS = [
      [PY, 'tools/fast/print_buffer.py'], 15),
     ('chacha', 'ChaCha20 AVX2/portable tails, unaligned/in-place buffers and CPU state',
      [PY, 'tools/fast/chacha.py'], 15),
+    ('sha256', 'SHA-256 scalar/BMI2/SHA-NI digests, guard pages and full length',
+     [PY, 'tools/fast/sha256.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

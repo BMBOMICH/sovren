@@ -225,7 +225,8 @@ def main():
             'openssl':run(['openssl','version']).stdout.decode().strip(),
             'gcc':run(['gcc','--version']).stdout.decode().splitlines()[0],
             'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
-            'repeat':a.repeat,'warm_iterations':a.warm_iterations,'cases':[]}
+            'repeat':a.repeat,'warm_iterations':a.warm_iterations,
+            'source_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['tools/fast/rt.sov','library/crypto/sha256.sov','library/crypto/chacha20.sov','library/crypto/aes.sov']},'cases':[]}
     with tempfile.TemporaryDirectory(prefix='sov-roofline-') as td:
         tmp=Path(td)
         cases=[]
@@ -263,7 +264,8 @@ def main():
                     assert data==ref,(name,lane,'lane output mismatch')
                     times[lane].append(elapsed)
             stats={k:{'min_ns':min(v),'median_ns':round(statistics.median(v))} for k,v in times.items()}
-            row={'name':name,'mode':'warm' if iterations else 'cold','iterations_per_sample':iterations or 1,'sov_source_sha256':hashlib.sha256(sov.encode()).hexdigest(),
+            row={'name':name,'mode':'warm' if iterations else 'cold','iterations_per_sample':iterations or 1,
+                 'sov_image_sha256':hashlib.sha256(sb.read_bytes()).hexdigest(),'c_image_sha256':hashlib.sha256(cb.read_bytes()).hexdigest(),'sov_source_sha256':hashlib.sha256(sov.encode()).hexdigest(),
                  'c_source_sha256':hashlib.sha256(c.encode()).hexdigest(),
                  'result_sha256':hashlib.sha256(ref).hexdigest(),'result_bytes':len(ref),
                  'gcc_flags':['-O3','-march=native','-l:libcrypto.so.3'],

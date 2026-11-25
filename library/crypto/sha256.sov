@@ -229,22 +229,27 @@ sha_sw st buf tot:
         blk: blk + 64
     return 0
 sha256_bytes data n out:
-    tot: n + 9
-    as long as tot % 64 is not 0
-        tot: tot + 1
-    buf: _sov_alloc(tot + 8)
-    mem_copy(buf, data, n)
-    poke_byte(buf, n, 128)
-    i: n + 1
-    as long as i < tot
-        poke_byte(buf, i, 0)
+    # Compress whole blocks directly. Only the final 0..63 input bytes and
+    # padding enter a private 128-byte scratch area; the caller stays read-only.
+    blocks: n / 64
+    rem: n % 64
+    tot: 64
+    if rem >= 56
+        tot: 128
+    buf: _sov_heap_alloc(128)
+    mem_zero(buf, 128)
+    offset: blocks * 64
+    tail: data + offset
+    mem_copy(buf, tail, rem)
+    poke_byte(buf, rem, 128)
+    # SHA-256 encodes the complete 64-bit bit length, most significant first.
+    bits: bshl(n, 3)
+    i: 0
+    as long as i < 8
+        at: tot - 1 - i
+        poke_byte(buf, at, band(bshr(bits, i * 8), 255))
         i: i + 1
-    bits: n * 8
-    poke_byte(buf, tot - 1, bits % 256)
-    poke_byte(buf, tot - 2, (bits / 256) % 256)
-    poke_byte(buf, tot - 3, (bits / 65536) % 256)
-    poke_byte(buf, tot - 4, (bits / 16777216) % 256)
-    st: _sov_alloc(32)
+    st: _sov_heap_alloc(32)
     poke_i32(st, 0, 1779033703)
     poke_i32(st, 4, 3144134277)
     poke_i32(st, 8, 1013904242)
@@ -255,8 +260,12 @@ sha256_bytes data n out:
     poke_i32(st, 28, 1541459225)
     sha_kinit()
     if hw_sha_have() is 1
+        if blocks > 0
+            hw_sha256(st, data, blocks, sha_k32)
         hw_sha256(st, buf, tot / 64, sha_k32)
     if not
+        if blocks > 0
+            sw_sha256(st, data, blocks, sha_k32)
         sw_sha256(st, buf, tot / 64, sha_k32)
     i: 0
     as long as i < 8
@@ -266,6 +275,8 @@ sha256_bytes data n out:
         poke_byte(out, i * 4 + 2, band(w / 256, 255))
         poke_byte(out, i * 4 + 3, band(w, 255))
         i: i + 1
+    _sov_free(st)
+    _sov_free(buf)
     return out
 sha_hexd v:
     if v < 10 
@@ -283,4 +294,5 @@ sha256_hex text:
         poke_byte(out, i * 2 + 1, sha_hexd(v % 16))
         i: i + 1
     poke_byte(out, 64, 0)
+    _sov_free(hs)
     return as text out

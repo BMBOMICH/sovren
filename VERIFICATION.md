@@ -2625,3 +2625,61 @@ Warm SHA-256 <=2x, blocked/vector matmul, blur, transcendentals, the broader
 whole-program work and subsequent roadmap stages remain open. The four
 emulated probes certify only this availability check, not whole-program
 support on every historical CPU. ARM64 and protected legacy paths are untouched.
+
+## C3b-2b-2e (2026-11-26, x86-64): warm SHA-256 inside 2x OpenSSL
+
+The new software compressor unrolls eight rounds and rotates register names
+instead of copying eight state words every round. It computes W+K+old-h
+alongside Sigma1. CPUID selects BMI2 `rorx` or baseline integer rotations;
+there is no AVX dependency in either scalar compressor. The bounded 288-byte
+stack scratch is wiped with explicit stores before returning. The existing
+SHA-NI compressor remains available. GNU as generates the self-contained
+relocation-free blob; `gen_sha256.py --check` verifies the emitted bytes.
+
+The public one-shot API now compresses full input blocks directly. Only the
+last 0..63 bytes plus padding enter 128-byte heap scratch; a separate 32-byte
+state is also acquired and released in each call. Inputs stay read-only and
+the result is stored only after compression, so exact input/output aliases
+remain valid. The hex wrapper now releases its temporary digest. Lazy K-table
+globals remain; this slice does not claim the Step 4 crypto-state audit.
+
+The previous padding wrote only the low four bytes of SHA-256's eight-byte
+length field. All eight bytes are now encoded, most significant first.
+`sha256.py`, registered in fast verification, checks 151 cases per native,
+forced-software and forced-baseline lane against hashlib. Every 0..129-byte
+length, larger block boundaries, read-only input, a PROT_NONE page directly
+after input, zero bytes at the guard-page address, output guards and exact
+aliases are covered. QEMU max reports SHA-NI available and passes the same
+151 cases through that path. Empty/abc hex outputs match, and a lazily mapped
+512 MiB + 1 B zero message matches hashlib, exercising the high length word
+while remaining under the 1 GiB address-space cap. No large output dump is
+created. All 24 preexisting `hi: 1` bodies are unchanged.
+
+Same pinned audit source and 11 serial/interleaved samples:
+
+| eight 1 MiB messages after warm-up | Sovren min / median | OpenSSL min / median | median ratio |
+|---|---:|---:|---:|
+| before (`c4c20a8`) | 37.699 / 38.371 ms | 15.554 / 16.107 ms | 2.382x |
+| current | 25.746 / 26.098 ms | 15.581 / 15.890 ms | **1.642x** |
+
+Current throughput is 321.4 MB/s, exceeding the non-SHA-NI 150 MB/s target
+and meeting the <=2x warm audit target. Current cold 1 MiB median is 3.184 /
+3.052 ms = 1.043x; provider initialization remains included in the cold
+OpenSSL lane. Digest bytes match both OpenSSL and hashlib. Raw samples retain
+the before-run clock/scheduling outlier; the median is not based on silently
+filtered data. Evidence lives in `tools/fast/evidence/c3b2b2-sha-*.json`.
+The audit now also records compiled image hashes and the active crypto/runtime
+source hashes alongside root fixture/compiler/output hashes.
+
+Fresh sequential verification: conformance 58/58; f64 2/2; FMA 2/2; loop
+vectors 20/20; specialization/match 32/32; print buffer 18/18; ChaCha 2/2;
+SHA 3/3 scalar/native lanes plus emulated SHA-NI and the large-length/hex
+fixtures; Goose 16/16; IR 10/10 and 4/4 rejected mutants; flags 4/4; kernels
+3/3; sizes/layout 3/3; memory, escape and collections gates pass.
+`bootstrap.sh` passes shipped == gen1 == gen2 == gen3, deterministic images
+and launcher compilation with SOV_X86_ONLY=1. Compiler artifact:
+`fab77137593209c0131502b1b00c07e7bbd288a2a93ca3f10f67ab7bb7b1fe78`, 584,760 B.
+
+This closes the warm SHA audit gap. Blocked/vector matmul, blur,
+transcendentals, the broader whole-program work, canonical historical rows
+without recovered sources, and Steps 2–8 remain open. ARM64 is untouched.
