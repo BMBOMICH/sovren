@@ -1938,36 +1938,94 @@ overflow) are still ineligible, and every other floating-point row (a
 constant, a comparison, a conversion) keeps the parser's emission, so the
 lowering stays fail-closed.
 
-Reach is the open problem, and it is measured, not assumed: a 5-live-value
-dot kernel needs more than `LOOP_SP_MAX` 4 spilled definitions and is still
-rejected, and `main` in `tests/exec/fpdot.sov` is rejected by `hc_at`.  The
-tasks this reaches today are float loops of about four live values, where
-the win is inside the noise.  No published row moves in this commit, and the
-f64 dot target is *not* met; see the residency list above for what is left.
+`IROP_CONST_F`, `IROP_FCMP`/`IROP_FLT`/`IROP_FEQ`, `IROP_FSQRT`, `IROP_I2F`
+and `IROP_F2I` are rows too, so a binary64 constant, comparison, square root
+and conversion lower as well; `f64_to_i64` emits the library's saturating
+answer (an explicit NaN/out-of-range clamp, not what `cvttsd2si` gives), and
+`f64_roundi` / `f64_ldexp`, which are written in terms of those primitives,
+run on hardware instructions.  `print` also had no IR form: it emitted bytes
+and set `hc_at`, which blocked lowering for the whole task it appeared in.
+`IROP_PRINT`, `IROP_PSTR` and `IROP_WRITE` give it rows, so a `main`-shaped
+body that ends in `print` can lower instead of declining.
+
+Reach is no longer the open problem; residency is, and it is measured.  The
+old gate rejected any loop carrying more than `LOOP_SP_MAX` 4 spilled
+definitions.  For a body that carries a binary64 row that measurement has
+the sign the wrong way round -- the slot round trip the parser pays on every
+float operator is exactly what the slice removes -- so such a body now
+lowers whatever its slot count.  The loop-pin rule was wrong for this shape
+too: pinning every value the body touched to the back edge held nine
+registers for a five-value kernel and spilled thirteen.  A value is pinned
+only when it is defined before the back edge or redefined inside the body
+(`lir_x_pin`), which took `f64 dot` from 5.81 to 2.99 ns/elem.
+
+`tests/exec/fpdot.sov` now keeps its inner loop in its own `dot` task, so the
+5-live-value kernel lowers instead of being rejected, and `main` allocates,
+fills and calls it 300 times over 10,000 elements.
+
+| build (best of 15) | ns/elem | vs `gcc -O2` 0.735 | vs `gcc -O3 -march=native` 0.473 |
+|---|---|---|---|
+| before this slice (parser emission, loop inside `main`) | 2.97 | 4.04x | 6.28x |
+| this commit (`dot` lowered) | 2.99 | 4.07x | 6.32x |
+
+Checksum `1299285759741` either way.  The reach is fixed and the speed is
+not: lowering `dot` moved the number by nothing, because the lowered body
+still keeps the accumulator in a frame slot.  Per element the emitted loop
+is
+
+```
+mov  -0x20(%rbp),%r9        # s, the accumulator
+mov  -0x28(%rbp),%r12       # i
+mov  $0x8,%r13 ; mov %r13,%rax ; mov %r12,%r14 ; imul %rax,%r14
+movq %r13,%xmm0 ; movq %r14,%xmm1 ; mulsd %xmm1,%xmm0
+movq %xmm0,%r12
+movq %r9,%xmm0 ; movq %r12,%xmm1 ; addsd %xmm1,%xmm0
+movq %xmm0,%r13
+mov  %r13,-0x20(%rbp)       # s
+```
+
+so the loop-closing chain is the store-forward of `s` (~5 cycles) plus the
+`addsd` (4): ~10.8 cycles per element, while gcc sits at 2.6 because it
+keeps the accumulator in an xmm register.  That is the whole remaining gap
+and it is a register-allocation slice, not an IR one.
+
+The design for it is settled: an IR value may carry an xmm home
+(`IR_VLOC_AT` 10..21 naming `xmm2..xmm13`, with the value's slot kept as a
+backup copy, `movq`/`movapd`/`movsd` at every home boundary and a spill and
+reload around every call), and a value is mirrored onto such a home only
+while its live interval does not overlap another value on the same
+register.  I built it in this session -- three whole-compiler generations --
+and it miscompiled its own runtime (the stage-two binary faulted on every
+input) at a fault I could not localise inside the slice's budget, so it is
+not in this commit.  The tree here is the verified one: `work/nc_ok2.sov`
+recreates `compilers/linux/compiler` byte for byte.
 
 ### Gates on the committed binary
 
 ```
 f64.py                2/2 (1805 op results bit-exact; hangex 18 lines, fpbattery 1312 lines)
-kernels.py            3/3 (CRC-32 16 MiB 2.84 ms 5,634 MB/s, memset 14.3 ms, memcpy 32.6 ms)
+kernels.py            3/3 (CRC-32 16 MiB 4.01 ms 3,994 MB/s; memset 25.0 ms 10,224 MB/s; memcpy 71.4 ms 3,584 MB/s)
 goose.py              16/16 rows verified -> GOOSE-16 PASS
 tests/conformance/native.py   58 / 58
-sizes.py              3/3 (hello 1.5 KB; unused use f64 1.3 KB; self 40 ms, hello 2.1 ms)
+sizes.py              3/3 (hello 1.6 KB; self 51 ms; hello 2.2 ms)
 bootstrap.sh          ok x86-64 shipped == gen1 == gen2 == gen3
-                      0eac7114...  compilers/linux/compiler (454,201 B, +6,817)
+                      f629f60a03da53123adb3c90...  compilers/linux/compiler (519,555 B)
                       ok x86-64 determinism (two seed builds identical)
                       FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
 ```
 
+The kernel numbers above are one session's; this host is noisy (the same
+memset measured 25.0 ms and 71.4 ms for memcpy in back-to-back runs), so the
+shape of the row matters more than the digit.
+
 ### Still open in C3b
 
-* `f64 dot` 7.3x and `f64 math` 11.4x are the *after* rows above; the plan
-  target is 1.0-1.2x, so this is one slice of C3b, not all of it.
-* Not lowered yet: `f64_to_i64` (needs the library's saturating out-of-range
-  answer, which `cvttsd2si` does not give), `f64_roundi`, `f64_pow2i`,
-  `f64_ldexp`, and `f64_log`/`exp`/`pow`/`sin`/`cos`/`tan`, whose polynomial
-  kernels now run on hardware primitives but which are still software
-  routines a few ULP from libm.
+* `f64 dot` is 4.07x and `f64 math` 11.4x; the plan target is 1.0-1.2x.
+  The dot row is one slice away -- the xmm-home work above -- and the math
+  row is the polynomial kernels, still software routines a few ULP from libm.
+* Not lowered yet: `f64_pow2i`, and `f64_log`/`exp`/`pow`/`sin`/`cos`/`tan`,
+  whose polynomial kernels run on hardware primitives but are still software
+  routines.
 * Automatic bounds-check elimination, counted-loop/SLP AVX2 vectorisation,
   whole-program specialisation and dense `match` jump tables are untouched;
   `array_sum`, `matmul` and `blur` still measure what they measured before

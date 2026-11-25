@@ -109,7 +109,20 @@ IROP_FSUB: 49
 IROP_FMUL: 50
 IROP_FDIV: 51
 IROP_FCMP: 52
-IROP_MAX: 52
+# C3b-2: float operations the hardware performs directly.  Operands and
+# result are IEEE-754 bit patterns held in i64 values, so `tw` stays TW_I64;
+# the op id alone tells a lowering to use movsd.
+IROP_FSQRT: 53
+IROP_F2I: 54
+IROP_I2F: 55
+IROP_FLT: 56
+IROP_FEQ: 57
+# print as data: a literal write (side-table data offset + byte count), and a
+# call to the prelude printer with one value.
+IROP_WRITE: 58
+IROP_PRINT: 59
+IROP_PSTR: 60
+IROP_MAX: 60
 # operand type kinds and ABI widths, packed into the row's `tw` byte as
 # ty | width << 4.  A lowering driver picks mov/movsd/lea from this, not from a
 # re-derivation of the expression it no longer has.
@@ -174,6 +187,9 @@ lir_cf_from: 0
 # The task a lowered return belongs to, so lir_x_ret can close its arena
 # (lxo_tid is declared inside the slice, below lir_x_ret).
 lir_ret_tid: 0
+# and whether it carries the arena markers, plus the end marker's task id
+lir_ret_arb: 0
+lir_ret_endid: 0
 # C2c: the interval tables are a pure function of (task, f, n, ir_vn) and only
 # change when a pass rewrites rows, so the last DCE pass and the allocator
 # share one scan instead of recomputing it: DCE runs before alloc in
@@ -693,6 +709,12 @@ hc_at: 0
 # call flag alone would not see it.  A task that used one keeps the parser's
 # emission until the intrinsic itself is a row.
 hi: 0
+# C3b-2: the arena begin/end markers a parser prologue and epilogue emit are
+# not row-less in the sense above -- the lowering slice re-emits both calls
+# itself -- so they carry their own flag.  hmark is set where hi used to be
+hmark: 0
+# set, and a task is retired from the linear form only when the rows cannot
+# describe something else.
 # cf_n at the start of the current task body: lowering discards the body's
 # bytes, and any call fixup it recorded has to go with them.
 cf_start: 0
@@ -4299,7 +4321,6 @@ cmp_tail op:
 # These helpers make the representation change explicit in the instruction
 # stream without a numeric conversion.
 bitcast_pair:
-  hi: 1
   w3(102,72,15)                # 66 48 0F
   poke_byte(code,clen,110)     # movq xmm0,rax
   clen: clen+1
@@ -5905,12 +5926,12 @@ do_call wp wl:
          return hw_call4(sw_sha_addr)
     if kw_is(wp, "sqrt", 4) is 1
       dummy: one_args()
-      dummy: sqrt_code()
+      dummy: f64_hw_sqrt()
       ex_k: 1
       return 0
     if kw_is(wp, "sqrt_f64", 8) is 1
       dummy: one_args()
-      dummy: sqrt_code()
+      dummy: f64_hw_sqrt()
       ex_k: 1
       return 0
     if kw_is(wp, "syscall", 7) is 1 
@@ -5991,6 +6012,8 @@ do_call wp wl:
          return f64_hw_eq()
     if kw_is(wp, "f64_from_i64", 12) is 1
          return f64_hw_from_i64()
+    if kw_is(wp, "f64_to_i64", 10) is 1
+         return f64_hw_to_i64()
     if kw_is(wp, "f64_to_bits", 11) is 1
       dummy: one_args()
       dummy: bitcast_pair()
@@ -6372,12 +6395,9 @@ enum_of q lim:
   return 0
 
 emit_print_int:
-  call_at(pi_addr)
+  dummy: print_int_row()
   return 0
 emit_print_text a lim:
-  # Raw write is outside the first closed IR-lowering class just like a call.
-  hc: 1
-  hc_at: 1
   q: a + 1
   e: quote_end(a,lim)
   raw_n: e - q
@@ -6398,6 +6418,7 @@ emit_print_text a lim:
   clen: clen+5
   poke_i32(code,clen,1295)
   clen: clen+2
+  dummy: ir_row(IROP_WRITE,TW_I64,0,0 - 1,off,ln,cfg_cur)
   if e < lim 
        return e + 1
   return e
@@ -6463,6 +6484,21 @@ st_print q lim:
     print_one(a, vl)
     k: k + 1
   return lim
+# C3b-2: the two prelude printer calls as rows.  A prelude address is final
+# before any task is emitted, so the call is a plain rel32 and needs no fixup.
+# IROP_PSTR names the text value in u0; IROP_PRINT names the integer value.
+print_str_row:
+  poke_byte(code,clen,232)
+  dummy: fx_site(3,clen + 1,5,ps_addr)
+  clen: clen+5
+  dummy: ir_row(IROP_PSTR,TW_I64,0,0 - 1,ir_cur,0 - 1,cfg_cur)
+  return 0
+print_int_row:
+  poke_byte(code,clen,232)
+  dummy: fx_site(3,clen + 1,5,pi_addr)
+  clen: clen+5
+  dummy: ir_row(IROP_PRINT,TW_I64,0,0 - 1,ir_cur,0 - 1,cfg_cur)
+  return 0
 print_one a lim:
   if peek_byte(src,a) is 40
     a2: skip_space(a + 1, lim)
@@ -6495,11 +6531,11 @@ print_one a lim:
                cnt: 1
         if not 
              cnt: 1
-    call_at(ps_addr)
+    dummy: print_str_row()
     k: 1
     as long as k < cnt
       evaluate(a, vlim)
-      call_at(ps_addr)
+      dummy: print_str_row()
       k: k + 1
     return ep
   evaluate(a, lim)
@@ -6569,13 +6605,14 @@ st_return q lim:
     if tco_done is 0
       if q is task_body_at
         if hi is 0
-          if loc_n is peek_byte(params,task_id)
-            te: skip_space(ep, lim)
-            if te is lim
-              if fwd_ok is 1
-                ft: fwd_target(a, lim)
-                if ft > 0
-                  poke_i32(arena + IFW_T, task_id * 4, fwd_last)
+          if hmark is 0
+            if loc_n is peek_byte(params,task_id)
+              te: skip_space(ep, lim)
+              if te is lim
+                if fwd_ok is 1
+                  ft: fwd_target(a, lim)
+                  if ft > 0
+                    poke_i32(arena + IFW_T, task_id * 4, fwd_last)
     tco_pend: 0
     if tco_done is 1 
          return lim
@@ -7360,18 +7397,23 @@ init_names:
 # Calls into the scoped-arena runtime.  Names are interned before rt.sov is
 # parsed; the later definitions reuse the same symbol ids.
 arena_begin_code:
-  hi: 1
+  # C3b-2: the arena markers are lowering-supported now.  The slice re-emits
+  # the begin call itself -- it has to run after the rows bind the parameters
+  # -- and the end call from lir_x_ret, so a task that carries them keeps the
+  # linear form.  hmark, not hi, marks that: hi still retires a task whose
+  # bytes the rows cannot describe at all.
+  hmark: 1
   id: sym_intern(arena + NAME_AT, 21)
   call_task(id, 0)
   return 0
 arena_end_code:
-  hi: 1
+  hmark: 1
   w3(72,137,199)
   id: sym_intern(arena + NAME_AT + 32, 19)
   call_task(id, 1)
   return 0
 arena_end_keep_code:
-  hi: 1
+  hmark: 1
   w3(72,137,199)
   id: sym_intern(arena + NAME_AT + 32, 19)
   call_task(id, 1)
@@ -7981,6 +8023,7 @@ open_task q wl np_pos colon:
   hc: 0
   hc_at: 0
   hi: 0
+  hmark: 0
   lp_seen: 0
   loc_hi: 0
   frame_n: 0
@@ -8540,6 +8583,16 @@ lir_lab_clear n:
 # is always correct and costs only the load the slot form already emitted.  Step
 # 4 gives those values a callee-saved home instead.
 
+# C3b-2: a printer row calls the prelude, so it clobbers the caller-saved
+# half exactly as a CALL row does and the interval scan must treat it as one.
+lir_x_iscall op:
+  if op is IROP_CALL
+       return 1
+  if op is IROP_PRINT
+       return 1
+  if op is IROP_PSTR
+       return 1
+  return 0
 # P2.4 step 1 -- live intervals, per task, before anything is emitted.
 #
 # Every row defines at most one value and names at most two, so a value's life is
@@ -8579,6 +8632,21 @@ lir_x_defs op:
   if op is IROP_FMUL
     return 1
   if op is IROP_FDIV
+    return 1
+  # C3b-2: every binary64 row defines its result.
+  if op is IROP_CONST_F
+    return 1
+  if op is IROP_FSQRT
+    return 1
+  if op is IROP_F2I
+    return 1
+  if op is IROP_I2F
+    return 1
+  if op is IROP_FCMP
+    return 1
+  if op is IROP_FLT
+    return 1
+  if op is IROP_FEQ
     return 1
   return 0
 # P2.5 -- dead-row elimination over one task's body.
@@ -8626,6 +8694,19 @@ lir_x_pure op:
   if op is IROP_LEA_LOC
     return 1
   if op is IROP_LEA_FN
+    return 1
+  # C3b-2: each of these only computes a value from its operands.
+  if op is IROP_FSQRT
+    return 1
+  if op is IROP_F2I
+    return 1
+  if op is IROP_I2F
+    return 1
+  if op is IROP_FCMP
+    return 1
+  if op is IROP_FLT
+    return 1
+  if op is IROP_FEQ
     return 1
   return 0
 # One compaction pass over [f,n): returns the new end.  The caller repeats
@@ -8960,6 +9041,29 @@ lir_x_cnst2 op a b:
     if b > 0 
          lcr2: a % b
   return lcr2
+# A loop body's use takes the loop-end pin only when the value can still be
+# read after the back edge: a value defined before the loop is written once
+# and must survive the whole body, and a use that sits textually before the
+# value's own definition is read again by the next pass at a row the sweep has
+# already walked.  A value whose definition is inside the body at or before
+# the use row is dead when the body ends -- the next pass runs that definition
+# again before it reads it -- so pinning it to the loop end only held its
+# register for the rest of the body and starved every later row of the loop.
+# Stale def entries read as "no definition", which pins, so the default is
+# the safe side.
+lir_x_pin v i ba e top:
+  if v > 0
+    if v <= top
+      lxp_need: 0
+      lxp_d: peek_i64(arena + IR_VDEF_AT,v * 8)
+      if lxp_d < ba
+        lxp_need: 1
+      if lxp_d >= i
+        lxp_need: 1
+      if lxp_need is 1
+        if peek_i64(arena + IR_VLU_AT,v * 8) < e
+          poke_i64(arena + IR_VLU_AT,v * 8,e)
+  return 0
 lir_x_ivals f n:
   # A value's index in these tables is its id stored +1, so the highest index a
   # task can use is ir_vn + 1.  Clearing only up to ir_vn leaves the last value
@@ -9061,15 +9165,16 @@ lir_x_ivals f n:
     lxi_j: lxi_j + 1
   # A back edge means the body re-enters, and a value read at the top of the
   # loop is read again on every pass, so its textual last use inside the span
-  # is not its last use.  Everything the body touches is therefore pinned to
-  # the loop's end: no row of the body can then take its register and leave
-  # the next iteration reading that row value.  A loop-carried value whose def
-  # follows its use in the span gets no register at all (the scan skips a def
-  # whose last use is behind it) and lives in its slot, which is exactly what
-  # the back edge needs.  Operand slots are pinned without the opcode read
-  # classification above: pinning a constant or a label id that happens to
-  # share a value id only lengthens a lifetime, and a longer lifetime can
-  # never leave an operand loaded from the wrong place.
+  # is not its last use.  Every such value is pinned to the loop's end, so no
+  # row of the body can take its register and leave the next iteration
+  # reading that row value; lir_x_pin decides which uses need that pin, and a
+  # value defined and read inside one pass does not.  A loop-carried value
+  # whose def follows its use in the span is pinned by that use, so it still
+  # outlives the back edge even though the scan reaches its def later.
+  # Operand slots are pinned without the opcode read classification above:
+  # pinning a constant or a label id that happens to share a value id only
+  # lengthens a lifetime, and a longer lifetime can never leave an operand
+  # loaded from the wrong place.
   #
   # Only a TOP-LEVEL loop needs its own pin.  A nested loop ends inside its
   # parent's span, so the parent's end is the longer pin and subsumes it, and
@@ -9109,21 +9214,13 @@ lir_x_ivals f n:
     if lxj_end >= 0
       if lxj_i <= lxj_end
         if lxj_i >= lxj_ba
-          lxj_d: band(bshr(lxj_w0,48),65535) + band(lxj_w1,255) * 65536
-          if lxj_d > 0
-            if lxj_d <= lxi_top
-              if peek_i64(arena + IR_VLU_AT,lxj_d * 8) < lxj_end
-                poke_i64(arena + IR_VLU_AT,lxj_d * 8,lxj_end)
+          # A definition inside the body takes no pin of its own: every pin
+          # it would need comes from the uses below, and a definition with no
+          # such use is dead when the back edge is reached.
           lxj_u0: band(bshr(lxj_w1,8),16777215)
-          if lxj_u0 > 0
-            if lxj_u0 <= lxi_top
-              if peek_i64(arena + IR_VLU_AT,lxj_u0 * 8) < lxj_end
-                poke_i64(arena + IR_VLU_AT,lxj_u0 * 8,lxj_end)
+          dummy: lir_x_pin(lxj_u0,lxj_i,lxj_ba,lxj_end,lxi_top)
           lxj_u1: band(bshr(lxj_w1,32),16777215)
-          if lxj_u1 > 0
-            if lxj_u1 <= lxi_top
-              if peek_i64(arena + IR_VLU_AT,lxj_u1 * 8) < lxj_end
-                poke_i64(arena + IR_VLU_AT,lxj_u1 * 8,lxj_end)
+          dummy: lir_x_pin(lxj_u1,lxj_i,lxj_ba,lxj_end,lxi_top)
           lxj_c: 0
           if lxj_op is IROP_CALL
             lxj_c: 1
@@ -9138,10 +9235,7 @@ lir_x_ivals f n:
             lxj_j: 0
             as long as lxj_j < lxj_n
               lxj_v: peek_i32(arena + IR_ARG_AT,lxj_k * 4) + 1
-              if lxj_v > 0
-                if lxj_v <= lxi_top
-                  if peek_i64(arena + IR_VLU_AT,lxj_v * 8) < lxj_end
-                    poke_i64(arena + IR_VLU_AT,lxj_v * 8,lxj_end)
+              dummy: lir_x_pin(lxj_v,lxj_i,lxj_ba,lxj_end,lxi_top)
               lxj_k: peek_i32(arena + IR_ARG_PV,lxj_k * 4) - 1
               lxj_j: lxj_j + 1
     lxj_i: lxj_i - 1
@@ -9376,7 +9470,7 @@ lir_x_alloc f n:
   # first call row at or after f; advanced in step with the row walk below
   lxa_nc: f
   as long as lxa_nc < n
-    if band(peek_i64(ir_base + lxa_nc * 16,0),255) is IROP_CALL
+    if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
       leave
     lxa_nc: lxa_nc + 1
   lxa_i: f
@@ -9385,7 +9479,7 @@ lir_x_alloc f n:
     as long as lxa_nc < lxa_i
       lxa_nc: lxa_nc + 1
       as long as lxa_nc < n
-        if band(peek_i64(ir_base + lxa_nc * 16,0),255) is IROP_CALL
+        if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
           leave
         lxa_nc: lxa_nc + 1
     lxa_op: band(peek_i64(lxa_p,0),255)
@@ -9607,6 +9701,20 @@ lxs_mask_pop:
 
 lir_x_ret cs:
   dummy: lxs_mask_pop()
+  # C3b-2: the arena end the parser emits in its epilogue, re-emitted here for
+  # a task that carries the marker.  rax holds the return value, so two pushes
+  # keep it and keep rsp sixteen-byte aligned across the call.
+  if lir_ret_arb is 2
+    poke_byte(code,clen,80)
+    poke_byte(code,clen + 1,80)
+    poke_byte(code,clen + 2,72)
+    poke_byte(code,clen + 3,137)
+    poke_byte(code,clen + 4,199)
+    clen: clen + 5
+    dummy: lir_x_call(lir_ret_endid,1)
+    poke_byte(code,clen,88)
+    poke_byte(code,clen + 1,88)
+    clen: clen + 2
   if cs >= 0
     poke_byte(code,clen,80)
     poke_byte(code,clen + 1,80)
@@ -9956,7 +10064,7 @@ lir_x_dalu op dv u0 u1:
 #   movsd xmm,[rbp+d]  F2 0F 10 /r           movsd [rbp+d],xmm  F2 0F 11 /r
 #   addsd/subsd/mulsd/divsd %xmm1,%xmm0      F2 0F 58/5C/59/5E C1
 lir_x_fldx k v:
-  lfx_r: lir_x_vreg(v)
+  lfx_r: lir_x_vreg(v + 1)
   if lfx_r > 0
     lfx_b: 72
     if k >= 8
@@ -9977,17 +10085,17 @@ lir_x_fldx k v:
     poke_byte(code,clen + 2,15)
     poke_byte(code,clen + 3,16)
     poke_byte(code,clen + 4,lfx_m)
-    poke_i32(code,clen + 5,0 - (lir_x_vslot(v) + 1) * 8)
+    poke_i32(code,clen + 5,0 - (lir_x_vslot(v + 1) + 1) * 8)
     clen: clen + 9
     return 0
   poke_byte(code,clen + 1,15)
   poke_byte(code,clen + 2,16)
   poke_byte(code,clen + 3,lfx_m)
-  poke_i32(code,clen + 4,0 - (lir_x_vslot(v) + 1) * 8)
+  poke_i32(code,clen + 4,0 - (lir_x_vslot(v + 1) + 1) * 8)
   clen: clen + 8
   return 0
 lir_x_fstx k v:
-  lfs_r: lir_x_vreg(v)
+  lfs_r: lir_x_vreg(v + 1)
   if lfs_r > 0
     lfs_b: 72
     if k >= 8
@@ -10008,13 +10116,13 @@ lir_x_fstx k v:
     poke_byte(code,clen + 2,15)
     poke_byte(code,clen + 3,17)
     poke_byte(code,clen + 4,lfs_m)
-    poke_i32(code,clen + 5,0 - (lir_x_vslot(v) + 1) * 8)
+    poke_i32(code,clen + 5,0 - (lir_x_vslot(v + 1) + 1) * 8)
     clen: clen + 9
     return 0
   poke_byte(code,clen + 1,15)
   poke_byte(code,clen + 2,17)
   poke_byte(code,clen + 3,lfs_m)
-  poke_i32(code,clen + 4,0 - (lir_x_vslot(v) + 1) * 8)
+  poke_i32(code,clen + 4,0 - (lir_x_vslot(v + 1) + 1) * 8)
   clen: clen + 8
   return 0
 lir_x_fbin op d u0 u1:
@@ -10034,6 +10142,44 @@ lir_x_fbin op d u0 u1:
   clen: clen + 4
   dummy: lir_x_fstx(0,d - 1)
   return 0
+# C3b-2: the float rows that name their operands in u0/u1 instead of relying
+# on the row's value class.  FADD..FDIV are class-typed and handled above.
+lir_x_fcls op:
+  if op is IROP_FSQRT
+       return 1
+  if op is IROP_F2I
+       return 1
+  if op is IROP_I2F
+       return 1
+  if op is IROP_FCMP
+       return 1
+  if op is IROP_FLT
+       return 1
+  if op is IROP_FEQ
+       return 1
+  return 0
+# 1 when a float row names every id its lowering reads.  FSQRT, F2I and I2F
+# read one operand; the three comparisons read two; each defines a result.
+lir_x_fid op d u0 u1:
+  if d is 0
+       return 0
+  if op is IROP_FSQRT
+    if u0 > 0
+         return 1
+    return 0
+  if op is IROP_F2I
+    if u0 > 0
+         return 1
+    return 0
+  if op is IROP_I2F
+    if u0 > 0
+         return 1
+    return 0
+  if u0 is 0
+       return 0
+  if u1 is 0
+       return 0
+  return 1
 lower_ir_x64:
   if LIR_SKIP > 0
     if task_id is LIR_SKIP
@@ -10073,6 +10219,7 @@ lower_ir_x64:
   lxo_lab: 0 - 1
   lxo_loop: 0
   lxo_sp: 0
+  lxo_f64: 0
   lxo_i: ir_fn_start
   as long as lxo_i < ir_body_n
     lxo_p: ir_base + lxo_i * 16
@@ -10084,6 +10231,8 @@ lower_ir_x64:
       if lir_x_vreg(lxo_dn) is 0
         lxo_sp: lxo_sp + 1
     lxo_ok: 0
+    if band(bshr(lxo_w0,8),255) is TW_F64
+      lxo_f64: 1
     if lxo_op is IROP_LABEL
       lxo_lab: band(bshr(lxo_w1,8),16777215)
     if lxo_op is IROP_JMP
@@ -10092,22 +10241,30 @@ lower_ir_x64:
     if lxo_op is IROP_BR
       if band(bshr(lxo_w1,8),16777215) <= lxo_lab
         lxo_loop: 1
-    # C3b-2: the four binary64 arithmetic rows are typed end to end -- tw is
-    # the value class, u0/u1 name both operands -- so they lower.  Every other
-    # floating-point row (a constant, a comparison, a conversion) still depends
-    # on parse-time state the row does not carry, and those tasks keep the
-    # parser's emission.  A row whose operand or result is missing (the
-    # left-operand stack overflowed) is not emittable either.
+    # C3b-2: a binary64 row is typed end to end -- tw is the value class and
+    # u0/u1 name its operands -- so any of them lowers once every id it needs
+    # is present.  A row whose operand or result is missing (the left-operand
+    # stack overflowed) keeps the parser's emission.  A generic comparison is
+    # the one exception: its row only carries IROP_FCMP, because the operator
+    # id it started from is not recorded, so a float-typed compare cannot be
+    # rebuilt and keeps the parser's bytes.
     if band(bshr(lxo_w0,8),255) is TW_F64
-      if lxo_op < IROP_FADD
-        return 0
-      if lxo_op > IROP_FDIV
-        return 0
+      if lxo_op is IROP_CONST_F
+        lxo_ok: 1
+      if not
+        if lxo_op < IROP_FADD
+          return 0
+        if lxo_op > IROP_FDIV
+          return 0
       if lxo_dn is 0
         return 0
-      if band(bshr(lxo_w1,8),16777215) is 0
-        return 0
-      if band(bshr(lxo_w1,32),16777215) is 0
+      if lxo_op is not IROP_CONST_F
+        if band(bshr(lxo_w1,8),16777215) is 0
+          return 0
+        if band(bshr(lxo_w1,32),16777215) is 0
+          return 0
+    if lir_x_fcls(lxo_op) is 1
+      if lir_x_fid(lxo_op,lxo_dn,band(bshr(lxo_w1,8),16777215),band(bshr(lxo_w1,32),16777215)) is 0
         return 0
     # a length operand means a bounds check, which the out-of-line trap pool
     # will own; until then a checked access keeps the parser's emission
@@ -10178,6 +10335,38 @@ lower_ir_x64:
     if lxo_op >= 3
       if lxo_op <= 24
         lxo_ok: 1
+    if lxo_op is IROP_CONST_F
+      lxo_ok: 1
+    if lxo_op is IROP_FADD
+      lxo_ok: 1
+    if lxo_op is IROP_FSUB
+      lxo_ok: 1
+    if lxo_op is IROP_FMUL
+      lxo_ok: 1
+    if lxo_op is IROP_FDIV
+      lxo_ok: 1
+    if lxo_op is IROP_FCMP
+      lxo_ok: 1
+    if lxo_op is IROP_FSQRT
+      lxo_ok: 1
+    if lxo_op is IROP_F2I
+      lxo_ok: 1
+    if lxo_op is IROP_I2F
+      lxo_ok: 1
+    if lxo_op is IROP_FLT
+      lxo_ok: 1
+    if lxo_op is IROP_FEQ
+      lxo_ok: 1
+    if lxo_op is IROP_WRITE
+      lxo_ok: 1
+    if lxo_op is IROP_PRINT
+      if band(bshr(lxo_w1,8),16777215) is 0
+        return 0
+      lxo_ok: 1
+    if lxo_op is IROP_PSTR
+      if band(bshr(lxo_w1,8),16777215) is 0
+        return 0
+      lxo_ok: 1
     if lxo_ok is 0
       return 0
     lxo_i: lxo_i + 1
@@ -10189,12 +10378,24 @@ lower_ir_x64:
   # lower, and the numbers behind that are in VERIFICATION.md.  It is still a
   # cost gate, not a correctness one: the intervals already carry a back edge,
   # so every body below the threshold lowers today.
+  # C3b-2: the threshold exists because lowering a body that spills more
+  # than four definitions cost more than the parser's emission on the CRC
+  # kernel.  That measurement is an integer one: a binary64 row keeps its
+  # operands in xmm, so the slot round trip the parser pays on every float
+  # operator is what the slice removes, and a float body that spills is
+  # still the cheaper form.  A loop that carries a binary64 row therefore
+  # lowers whatever its slot count; an integer-only loop keeps the gate.
   if lxo_loop is 1
     if lxo_sp > LOOP_SP_MAX
-      return 0
+      if lxo_f64 is 0
+        return 0
   lxo_tid: task_id
-  # the parser's prologue is rewound below, so the arena sites it recorded
-  # point into bytes this slice is about to overwrite
+  # C3b-2: bit 2 of the task's flag byte records that the parser emitted the
+  # arena begin and end markers, and the poke below clears it because the
+  # bytes those markers wrote are about to be overwritten.  Read it first:
+  # the slice re-emits both markers itself, and the global-store keep-alive
+  # site reads the same bit.
+  lxo_arb: band(peek_byte(id_t,lxo_tid),2)
   poke_byte(id_t,lxo_tid,band(peek_byte(id_t,lxo_tid),251))
   lxo_old: clen
   lxo_rf0: rf_n
@@ -10205,6 +10406,7 @@ lower_ir_x64:
   task_id: 0
   lir_cf_from: lxo_tid
   lir_ret_tid: lxo_tid
+  lir_ret_arb: lxo_arb
   clen: ir_fn_clen
   poke_i32(code,clen,3850979413)
   clen: clen + 4
@@ -10257,6 +10459,18 @@ lower_ir_x64:
   # past the last block, so it never collides with a row label.
   lxo_skip: 0
   dummy: lir_lab_set(cfg_n)
+  # C3b-2: the arena begin must run after the parameter rows have drained the
+  # ABI registers -- it is a call, so it clobbers every one of them -- and
+  # before the first statement of the body, so it is emitted at the first row
+  # that is neither ENTER nor PARAM.  A self tail call jumps back to cfg_n,
+  # which sits above the row walk, so lxo_beg keeps it to once per entry.
+  lxo_beg: 0
+  lxo_begid: 0
+  lxo_endid: 0
+  if lxo_arb is 2
+    lxo_begid: sym_intern(arena + NAME_AT, 21)
+    lxo_endid: sym_intern(arena + NAME_AT + 32, 19)
+  lir_ret_endid: lxo_endid
   # the intervals were computed by lir_x_alloc in close_task; re-walking rows
   # here would only repeat it behind the register assignment it must precede
   dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
@@ -10270,6 +10484,12 @@ lower_ir_x64:
     lxe_d: band(bshr(lxe_w0,48),65535) + band(lxe_w1,255) * 65536
     lxe_u0: band(bshr(lxe_w1,8),16777215)
     lxe_u1: band(bshr(lxe_w1,32),16777215)
+    if lxo_arb is 2
+      if lxo_beg is 0
+        if lxe_op is not IROP_PARAM
+          if lxe_op is not IROP_ENTER
+            lxo_beg: 1
+            dummy: lir_x_call(lxo_begid,0)
     if lxe_op is IROP_PARAM
       lir_x_arg(lxe_u0 - 1)
       lir_x_store_slot(lxe_d - 1)
@@ -10359,6 +10579,69 @@ lower_ir_x64:
     if lxe_op >= IROP_FADD
       if lxe_op <= IROP_FDIV
         dummy: lir_x_fbin(lxe_op,lxe_d,lxe_u0,lxe_u1)
+    if lxe_op is IROP_CONST_F
+      # the literal's bit pattern is always in the side table
+      lxe_v: peek_i64(ir_side_base,(lxe_u1 - 1) * 8)
+      if lir_x_vreg((lxe_d)) > 0
+        lir_x_immr(lir_x_vreg((lxe_d)),lxe_v)
+      if not
+        mov_imm(lxe_v)
+        lir_x_put((lxe_d))
+    if lxe_op is IROP_FSQRT
+      dummy: lir_x_fldx(0,lxe_u0 - 1)
+      poke_i32(code,clen,3226537970)   # sqrtsd %xmm0,%xmm0
+      clen: clen + 4
+      dummy: lir_x_fstx(0,lxe_d - 1)
+    if lxe_op is IROP_I2F
+      lir_x_get((lxe_u0))
+      poke_i32(code,clen,705644786)    # cvtsi2sd %rax,%xmm0
+      clen: clen + 4
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      dummy: lir_x_fstx(0,lxe_d - 1)
+    if lxe_op is IROP_F2I
+      dummy: lir_x_fldx(0,lxe_u0 - 1)
+      dummy: f64_to_i64_bytes()
+      lir_x_put((lxe_d))
+    if lxe_op is IROP_FCMP
+      dummy: lir_x_fldx(0,lxe_u0 - 1)
+      dummy: lir_x_fldx(1,lxe_u1 - 1)
+      dummy: f64_cmp_bytes()
+      lir_x_put((lxe_d))
+    if lxe_op is IROP_FLT
+      dummy: lir_x_fldx(0,lxe_u0 - 1)
+      dummy: lir_x_fldx(1,lxe_u1 - 1)
+      dummy: f64_lt_bytes()
+      lir_x_put((lxe_d))
+    if lxe_op is IROP_FEQ
+      dummy: lir_x_fldx(0,lxe_u0 - 1)
+      dummy: lir_x_fldx(1,lxe_u1 - 1)
+      dummy: f64_eq_bytes()
+      lir_x_put((lxe_d))
+    if lxe_op is IROP_WRITE
+      # the literal write as a row: rdi = 1, rsi = data + off, rdx = length,
+      # eax = write, then the syscall itself
+      poke_byte(code,clen,191)
+      poke_i32(code,clen + 1,1)
+      clen: clen + 5
+      dummy: lea_data_si(lxe_u0 - 1)
+      poke_byte(code,clen,186)
+      poke_i32(code,clen + 1,lxe_u1)
+      clen: clen + 5
+      poke_i64(code,clen,184 + SYS_WRITE * 256)
+      clen: clen + 5
+      poke_i32(code,clen,1295)
+      clen: clen + 2
+    if lxe_op is IROP_PRINT
+      lir_x_get((lxe_u0))
+      poke_byte(code,clen,232)
+      poke_i32(code,clen + 1,pi_addr - clen - 5)
+      clen: clen + 5
+    if lxe_op is IROP_PSTR
+      lir_x_get((lxe_u0))
+      poke_byte(code,clen,232)
+      poke_i32(code,clen + 1,ps_addr - clen - 5)
+      clen: clen + 5
     if lxe_op >= 3
       if lxe_op <= 24
         # P2.5: a destination that already lives in a pool register is written
@@ -10466,7 +10749,7 @@ lower_ir_x64:
       # zeroes while it emits rows.  The slice knows the task, so it raises the
       # same mark here, around the value the parser would have pushed.
       if lxo_tid > 0
-        if band(peek_byte(id_t,lxo_tid),2) is 2
+        if lxo_arb is 2
           poke_byte(code,clen,80)
           clen: clen + 1
           dummy: keep_if_heap_code()
@@ -10540,6 +10823,8 @@ lower_ir_x64:
   task_id: lxo_tid
   lir_cf_from: lxo_tid
   lir_ret_tid: 0
+  lir_ret_arb: 0
+  lir_ret_endid: 0
   rt_n: rt_start
   ir_lower_n: ir_lower_n + 1
   if LOWER_DUMP is 1
@@ -16054,7 +16339,6 @@ main argc argv:
 # and the left operand's are on the machine stack, so the tail pops one into
 # xmm0 and moves the other into xmm1.  Both prologues below share it.
 f64_p2b:
-  hi: 1
   poke_i32(code,clen,1846495334)   # movq %rax,%xmm1
   clen: clen+4
   poke_byte(code,clen,200)
@@ -16070,11 +16354,22 @@ f64_p2b:
   if peek_byte(src,ep) is 41 
        ep: ep + 1
   return 0
+# C3b-2: hw_pa's push without the `hi` marker.  `hi` means "this task emitted
+# bytes that no IR row describes".  Every f64 byte is now described by a row,
+# so the lowering may rebuild it; hw_pa itself is unchanged because the hw_*
+# SIMD helpers still own their bytes.
+f64_push:
+  poke_byte(code,clen,80)       # push rax
+  clen: clen+1
+  edepth: edepth + 1
+  eskip()
+  if peek_byte(src,ep) is 44 
+       ep: ep + 1
+  return 0
 f64_p2:
-  hi: 1
   ep: ep + 1
   expr_lvl(1)
-  dummy: hw_pa()
+  dummy: f64_push()
   expr_lvl(1)
   dummy: f64_p2b()
   return 0
@@ -16083,16 +16378,14 @@ f64_p2:
 # operator row can name both operands.  The parser still emits the instruction
 # itself: a task the linear IR cannot lower keeps this emission.
 f64_p2r:
-  hi: 1
   ep: ep + 1
   expr_lvl(1)
   dummy: ir_left_save()
-  dummy: hw_pa()
+  dummy: f64_push()
   expr_lvl(1)
   dummy: f64_p2b()
   return 0
 f64_p1:
-  hi: 1
   ep: ep + 1
   expr_lvl(1)
   poke_i32(code,clen,1846495334)   # movq %rax,%xmm0
@@ -16104,14 +16397,12 @@ f64_p1:
        ep: ep + 1
   return 0
 f64_back:
-  hi: 1
   poke_i32(code,clen,2114930790)   # movq %xmm0,%rax
   clen: clen+4
   poke_byte(code,clen,192)
   clen: clen+1
   return 0
 f64_sd a b c:
-  hi: 1
   dummy: f64_p2()
   w3(a,b,c)                        # f2 0f xx c1  op %xmm1,%xmm0
   poke_byte(code,clen,193)
@@ -16123,7 +16414,6 @@ f64_sd a b c:
 # stack could not hold is recorded as "none", which makes the row ineligible
 # for lowering instead of naming the wrong value.
 f64_sd_r a b c op:
-  hi: 1
   f64_l: 0 - 1
   dummy: f64_p2r()
   w3(a,b,c)                        # f2 0f xx c1  op %xmm1,%xmm0
@@ -16134,24 +16424,73 @@ f64_sd_r a b c op:
   dummy: ir_row(op,TW_F64,0,0 - 2,f64_l,ir_cur,cfg_cur)
   return 0
 f64_hw_sqrt:
-  hi: 1
   dummy: f64_p1()
   poke_i32(code,clen,3226537970)   # sqrtsd %xmm0,%xmm0
   clen: clen+4
   dummy: f64_back()
+  dummy: ir_row(IROP_FSQRT,TW_I64,0,0 - 2,ir_cur,0 - 1,cfg_cur)
   return 0
 f64_hw_from_i64:
-  hi: 1
   dummy: f64_p1()
   poke_i32(code,clen,705644786)   # cvtsi2sd %rax,%xmm0
   clen: clen+4
   poke_byte(code,clen,192)
   clen: clen+1
   dummy: f64_back()
+  dummy: ir_row(IROP_I2F,TW_I64,0,0 - 2,ir_cur,0 - 1,cfg_cur)
+  return 0
+# C3b-2: f64 -> i64 under the library's saturation contract: NaN is 0, a value
+# at or above 2^63 is INT64_MAX, and a value at or below -2^63 is INT64_MIN.
+# cvttsd2si maps every out-of-range case *and* NaN to INT64_MIN, so the only
+# corrections are unordered -> 0 and x >= 2^63 -> INT64_MAX.
+# Input: xmm0.  Output: rax.  Clobbers r11 and xmm1.
+f64_to_i64_bytes:
+  poke_i32(code,clen,739199218)    # cvttsd2si %xmm0,%rax
+  clen: clen+4
+  poke_byte(code,clen,192)
+  clen: clen+1
+  poke_i32(code,clen,3224244070)   # ucomisd %xmm0,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,122)         # jp .nan
+  poke_byte(code,clen+1,33)
+  clen: clen+2
+  poke_byte(code,clen,73)          # mov $0x43e0000000000000,%r11
+  poke_byte(code,clen+1,187)
+  poke_i64(code,clen+2,4890909195324358656)
+  clen: clen+10
+  poke_i32(code,clen,1846495590)   # movq %r11,%xmm1
+  clen: clen+4
+  poke_byte(code,clen,203)
+  clen: clen+1
+  poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,114)         # jb .done
+  poke_byte(code,clen+1,14)
+  clen: clen+2
+  poke_byte(code,clen,72)          # mov $0x7fffffffffffffff,%rax
+  poke_byte(code,clen+1,184)
+  poke_i64(code,clen+2,9223372036854775807)
+  clen: clen+10
+  poke_byte(code,clen,235)         # jmp .done
+  poke_byte(code,clen+1,2)
+  clen: clen+2
+  poke_byte(code,clen,49)          # .nan: xor %eax,%eax
+  poke_byte(code,clen+1,192)
+  clen: clen+2
+  return 0
+f64_hw_to_i64:
+  dummy: f64_p1()
+  dummy: f64_to_i64_bytes()
+  dummy: ir_row(IROP_F2I,TW_I64,0,0 - 2,ir_cur,0 - 1,cfg_cur)
   return 0
 f64_hw_cmp:
-  hi: 1
-  dummy: f64_p2()
+  dummy: f64_p2r()
+  dummy: f64_cmp_bytes()
+  f64_l: ir_left_take()
+  dummy: ir_row(IROP_FCMP,TW_I64,0,0 - 2,f64_l,ir_cur,cfg_cur)
+  return 0
+# ucomisd + setcc/and/sub/cmove: rax = -1, 0, 1, or 2 when unordered.
+f64_cmp_bytes:
   poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
   clen: clen+4
   poke_byte(code,clen,15)   # seta %al
@@ -16214,8 +16553,12 @@ f64_hw_cmp:
   clen: clen+1
   return 0
 f64_hw_lt:
-  hi: 1
-  dummy: f64_p2()
+  dummy: f64_p2r()
+  dummy: f64_lt_bytes()
+  f64_l: ir_left_take()
+  dummy: ir_row(IROP_FLT,TW_I64,0,0 - 2,f64_l,ir_cur,cfg_cur)
+  return 0
+f64_lt_bytes:
   poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
   clen: clen+4
   poke_byte(code,clen,15)   # setb %al: less or unordered
@@ -16242,8 +16585,12 @@ f64_hw_lt:
   clen: clen+1
   return 0
 f64_hw_eq:
-  hi: 1
-  dummy: f64_p2()
+  dummy: f64_p2r()
+  dummy: f64_eq_bytes()
+  f64_l: ir_left_take()
+  dummy: ir_row(IROP_FEQ,TW_I64,0,0 - 2,f64_l,ir_cur,cfg_cur)
+  return 0
+f64_eq_bytes:
   poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
   clen: clen+4
   poke_byte(code,clen,15)   # sete %al
