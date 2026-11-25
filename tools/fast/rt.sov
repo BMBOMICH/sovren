@@ -461,7 +461,7 @@ _sov_new_slab k:
     rt_last: base + 32
     return base + 32
 
-_sov_alloc n:
+_sov_alloc_slow n:
     # scoped/task allocations are bump-reclaimed; main allocations use the
     # power-of-two free lists.  P0.8: the heap is already mapped after the first
     # allocation, so the check is on rt_base directly instead of a call.
@@ -474,11 +474,47 @@ _sov_alloc n:
     if rt_base is 0 
          if _sov_heap() is 0 
               return _sov_oom(n)
-    k: _sov_class(n)
+    # P2.6/P0.8: fold the small class body into the allocation path.  This is
+    # the hot half of mem_new -> _sov_alloc -> _sov_class; keeping the large
+    # doubling loop here removes a frame without changing any class boundary.
+    k: 0
+    if n > 16
+         k: 1
+    if n > 32
+         k: 2
+    if n > 64
+         k: 3
+    if n > 128
+         k: 4
+    if n > 256
+        sz: 512
+        k: 5
+        as long as sz < n
+            sz: sz * 2
+            k: k + 1
     h: peek_i64(rt_base, bshl(k, 3))
     if h is 0 
          h: _sov_new_slab(k)
     poke_i64(rt_base, bshl(k, 3), peek_i64(h, -16))
+    poke_i64(h, -8, RT_MAGIC)
+    rt_last: h
+    return h
+
+# P2.6/P0.8: the dominant allocation body is a leaf-sized fast path.  All
+# scope, initialisation and refill cases tail into the complete body above.
+_sov_alloc n:
+    if n is not 32
+         return _sov_alloc_slow(n)
+    if rt_sdepth > 0
+         return _sov_alloc_slow(n)
+    if rt_tdepth > 1
+         return _sov_alloc_slow(n)
+    if rt_base is 0
+         return _sov_alloc_slow(n)
+    h: peek_i64(rt_base, 8)
+    if h is 0
+         return _sov_alloc_slow(n)
+    poke_i64(rt_base, 8, peek_i64(h, -16))
     poke_i64(h, -8, RT_MAGIC)
     rt_last: h
     return h
@@ -499,7 +535,24 @@ _sov_class_alloc n:
         poke_i64(b, 24, RT_MAGIC)
         rt_last: b + 32
         return b + 32
-    k: _sov_class(n)
+    # P2.6/P0.8: fold the small class body into the allocation path.  This is
+    # the hot half of mem_new -> _sov_alloc -> _sov_class; keeping the large
+    # doubling loop here removes a frame without changing any class boundary.
+    k: 0
+    if n > 16
+         k: 1
+    if n > 32
+         k: 2
+    if n > 64
+         k: 3
+    if n > 128
+         k: 4
+    if n > 256
+        sz: 512
+        k: 5
+        as long as sz < n
+            sz: sz * 2
+            k: k + 1
     h: peek_i64(rt_base, bshl(k, 3))
     if h is 0 
          h: _sov_new_slab(k)
@@ -533,7 +586,7 @@ _sov_bump_alloc n:
 _sov_heap_alloc n:
     return _sov_class_alloc(n)
 
-_sov_free p:
+_sov_free_slow p:
     if p is 0 
          return 0
     if rt_base is 0 
@@ -557,9 +610,25 @@ _sov_free p:
          return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
     if k >= 0
         # size-class block: cap must be exactly 16 << k (16..8 MiB)
-        if bshl(16, k) != peek_i64(p, -32) 
+        cap: peek_i64(p, -32)
+        if bshl(16, k) != cap
              return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
-        dummy: _sov_wipe(p, peek_i64(p, -32))
+        # P2.6/P0.8: inline the wipe body into the validated free path.  The
+        # 32-byte churn block is one pass and every exit-71/73/header check
+        # remains above it; larger classes retain the same bounded tails.
+        wi: 0
+        as long as wi + 32 <= cap
+            poke_i64(p, wi, 0)
+            poke_i64(p, wi + 8, 0)
+            poke_i64(p, wi + 16, 0)
+            poke_i64(p, wi + 24, 0)
+            wi: wi + 32
+        as long as wi + 8 <= cap
+            poke_i64(p, wi, 0)
+            wi: wi + 8
+        as long as wi < cap
+            poke_byte(p, wi, 0)
+            wi: wi + 1
         poke_i64(p, -8, RT_MAGIC_DEAD)
         poke_i64(p, -16, peek_i64(rt_base, bshl(k, 3)))
         poke_i64(rt_base, bshl(k, 3), p)
@@ -581,6 +650,36 @@ _sov_free p:
     if k is 0 - 2 
          dummy: syscall(11, p - 32, cap + 32, 0, 0, 0, 0)
     if p is rt_last 
+         rt_last: 0
+    return 0
+
+# P2.6/P0.8: fold the validated 32-byte release body into a compact fast path.
+# Every rejected header delegates before a write, so the slow body still owns
+# the exact exit 71/72/73/74 diagnostics and the large/bump release rules.
+_sov_free p:
+    if p is 0
+         return 0
+    if rt_base is 0
+         return 0
+    if band(p, 15) != 0
+         return _sov_free_slow(p)
+    mg: peek_i64(p, -8)
+    if mg != RT_MAGIC
+         return _sov_free_slow(p)
+    k: peek_i64(p, -24)
+    if k is not 1
+         return _sov_free_slow(p)
+    if peek_i64(p, -32) is not 32
+         return _sov_free_slow(p)
+    poke_i64(p, 0, 0)
+    poke_i64(p, 8, 0)
+    poke_i64(p, 16, 0)
+    poke_i64(p, 24, 0)
+    poke_i64(p, -8, RT_MAGIC_DEAD)
+    nxt: peek_i64(rt_base, 8)
+    poke_i64(p, -16, nxt)
+    poke_i64(rt_base, 8, p)
+    if p is rt_last
          rt_last: 0
     return 0
 

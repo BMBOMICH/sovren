@@ -84,7 +84,7 @@ def build_mutant(bc, tmp, tag, old, new):
     p = tmp / f'mut_{tag}.sov'
     p.write_text(src)
     out = tmp / f'mut_{tag}'
-    r = subprocess.run([str(bc.SEED), str(p), '-o', str(out), '--unsafe'],
+    r = subprocess.run([str(bc.SEED), str(p), '-o', str(out), '--unsafe', '--allow-fs'],
                        cwd=ROOT, capture_output=True)
     if r.returncode != 0 or not out.is_file():
         return None, (r.stderr or r.stdout).decode(errors='replace')[:120]

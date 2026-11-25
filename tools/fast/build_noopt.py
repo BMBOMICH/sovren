@@ -47,8 +47,8 @@ def main():
         # Build inside compilers/linux so runtime/library resolution matches the
         # shipped compiler's own root, exactly as the seed expects.
         out = Path(a.output) if a.output else (ROOT / 'compilers' / 'linux' / '.compiler.noopt')
-        r = subprocess.run([str(SEED), str(noopt_src), '-o', str(out), '--unsafe'],
-                           cwd=ROOT, capture_output=True)
+        r = subprocess.run([str(SEED), str(noopt_src), '-o', str(out), '--unsafe',
+                            '--allow-fs'], cwd=ROOT, capture_output=True)
         if r.returncode != 0 or not out.is_file():
             print(r.stderr.decode(errors='replace')[:400], file=sys.stderr)
             print('FAIL: compiler.noopt did not build', file=sys.stderr)
@@ -82,7 +82,7 @@ def main():
                 ts.append(_t.perf_counter() - t0)
             return statistics.median(ts) * 1000.0
 
-        swing = ['tools/fast/native_core.sov', '--unsafe', '-o']
+        swing = ['tools/fast/native_core.sov', '--unsafe', '--allow-fs', '-o']
         t_opt = med([str(SEED)] + swing + [str(tmp / 'self.opt')])
         t_noopt = med([str(out)] + swing + [str(tmp / 'self.noopt')])
         print(f'  T_opt   self-compile {t_opt:8.1f} ms')

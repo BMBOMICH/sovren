@@ -134,7 +134,8 @@ def c_fixed_point(tmp: Path) -> tuple[str, str]:
         prev = shipped
         for i in range(3):
             out = tmp / f"{label}-gen{i + 1}.elf"
-            rc, _, err = run([*runner, prev, src, "-o", out, "--unsafe"], timeout=600)
+            rc, _, err = run([*runner, prev, src, "-o", out, "--unsafe", "--allow-fs"],
+                             timeout=600)
             if rc != 0 or not out.is_file():
                 return FAIL, f"{label} gen{i + 1} compile rc={rc} {err.strip()[:80]}"
             gens.append(sha(out))
@@ -934,10 +935,10 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     # The spawn+launch floor is measured with the same harness, so the
     # self-compile row can be read against the plan's C-launcher numbers.
     floor = measure([cc, "tests/hello.sov", "-o", tmp / "f.elf"])
-    times = measure([cc, src, "-o", tmp / "t.elf"])
+    times = measure([cc, src, "-o", tmp / "t.elf", "--allow-fs"])
     med = times[len(times) // 2]
     delta = times[0] - floor[0]
-    work = insn([cc, src, "-o", tmp / "ti.elf"])
+    work = insn([cc, src, "-o", tmp / "ti.elf", "--allow-fs"])
     lock = json.loads(LOCK.read_text()) if LOCK.is_file() else {}
     base = lock.get("compile_body_ms_min")
     wall_lock = lock.get("self_compile_ms_min")
@@ -1007,7 +1008,7 @@ def c_noopt(tmp: Path) -> tuple[str, str]:
     noopt_src.write_text(text.replace("NOOPT: 0", "NOOPT: 1", 1))
     cc = ROOT / "compilers/linux/compiler"
     ncc = tmp / "compiler.noopt"
-    rc, _, err = run([cc, "--unsafe", noopt_src, "-o", ncc], timeout=600)
+    rc, _, err = run([cc, "--unsafe", "--allow-fs", noopt_src, "-o", ncc], timeout=600)
     if rc != 0 or not ncc.is_file():
         return FAIL, f"compiler.noopt build rc={rc} {err.strip()[:70]}"
     ncc.chmod(ncc.stat().st_mode | 0o100)

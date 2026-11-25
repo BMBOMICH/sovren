@@ -10555,6 +10555,10 @@ top_line q lim:
     return 0
   # global constant cell
   close_task()
+  if band(psc,8) is 8
+    if dce_dead(src + q, wl) is 1
+      psc: bor(psc,16)
+      return 0
   # P0.10: a top-level name may be defined once.  sym_intern is also used to
   # pre-register runtime names before parsing, so a name counts as *defined*
   # only once its definition line is recorded below; a second definition is
@@ -10665,15 +10669,105 @@ dce_dead p n:
   if peek_byte(arena + DCE_HASH, s * 32 + 16) is 1 
        return 0
   return 1
+# Fold runtime and prelude facts only from task bodies the graph marked live.
+# This second linear pass is deliberately after the flood: imported source may
+# contain any of these words without affecting an image that cannot call it.
+dce_live_words dlp dln:
+  if has_rt_word(dlp, dln) is 1
+       need_rt: 1
+  dli: 0
+  as long as dli < dln
+    dlc: peek_byte(dlp, dli)
+    if dlc is 112
+      if kw_at(dlp, dli, "print", 5) is 1
+           pre_p: 1
+    if dlc is 115
+      if dli + 5 <= dln
+        if str_eq(dlp + dli, "simd_", 5) is 1
+             pre_v: 1
+      if kw_at(dlp, dli, "sw_sha256", 9) is 1
+           pre_h: 1
+    if dlc is 104
+      if kw_at(dlp, dli, "hw_sha256", 9) is 1
+           pre_h: 1
+      if kw_at(dlp, dli, "hw_aesctr", 9) is 1
+           pre_h: 1
+      if kw_at(dlp, dli, "hw_ecb_enc", 10) is 1
+           pre_h: 1
+      if kw_at(dlp, dli, "hw_ecb_dec", 10) is 1
+           pre_h: 1
+    if dlc is 97
+      if kw_at(dlp, dli, "array_sum", 9) is 1
+           pre_r: 1
+      if kw_at(dlp, dli, "array_sum_i64", 13) is 1
+           pre_r: 1
+      if kw_at(dlp, dli, "array_sum_f64", 13) is 1
+           pre_r: 1
+    if dlc is 100
+      if kw_at(dlp, dli, "dot_product", 11) is 1
+           pre_r: 1
+      if kw_at(dlp, dli, "dot_product_i64", 15) is 1
+           pre_r: 1
+      if kw_at(dlp, dli, "dot_product_f64", 15) is 1
+           pre_r: 1
+    dli: dli + 1
+  return 0
+dce_live_scan dsn:
+  pre_p: 0
+  pre_v: 0
+  pre_h: 0
+  pre_r: 0
+  dsb: arena + DCE_HASH
+  dsp: 0
+  dsl: 0
+  as long as dsp < dsn
+    dse: line_end(dsp, dsn)
+    dsf: peek_byte(src, dsp)
+    if dsf is 32
+      if dsl is 1
+           dummy: dce_live_words(src + dsp, dse - dsp)
+    if dsf is 9
+      if dsl is 1
+           dummy: dce_live_words(src + dsp, dse - dsp)
+    if dsf is not 32
+      if dsf is not 9
+        if dsf is not 35
+          dsq: skip_space(dsp, dse)
+          dsw: word_len(dsq, dse)
+          dsc: 0 - 1
+          dsj: dsq + dsw
+          as long as dsj < dse
+            if peek_byte(src, dsj) is 58
+                 dsc: dsj
+            if peek_byte(src, dsj) is 35
+                 dsj: dse
+            dsj: dsj + 1
+          dsl: 0
+          if dsc > 0
+            if dce_spaces(src, dsc + 1, dse) is 1
+              dss: dce_findat(dce_slot(src + dsq, dsw), src + dsq, dsw)
+              if dss >= 0
+                if peek_byte(dsb, dss * 32 + 16) is 1
+                     dsl: 1
+    dsp: dse + 1
+  return 0
 dce_scan n:
+  # Keep a conservative verdict until the graph has been fully validated.  N08
+  # deliberately abandons DCE when any _sov_* reference is undefined; NOOPT and
+  # table-overflow exits do the same.  Those paths compile every task, so every
+  # prelude group and every runtime word must remain available.
+  dce_forced_rt: need_rt
+  pre_p: 1
+  pre_v: 1
+  pre_h: 1
+  pre_r: 1
+  if has_sov(src, n) is 1
+       need_rt: 1
+  if need_rt is 0
+    if has_rt_word(src, n) is 1
+         need_rt: 1
   if NOOPT is 1
-    # P4.2: the prelude gate is a by-product of the reachability walk, so a
-    # NOOPT build (no walk) keeps every group rather than emitting none.
-    pre_p: 1
-    pre_v: 1
-    pre_h: 1
-    pre_r: 1
-    return 0
+       return 0
   base: arena + DCE_HASH
   eb: arena + DCE_EDGE
   i: 0
@@ -10684,6 +10778,7 @@ dce_scan n:
   cur: 0
   ent: 0
   roots: 0
+  root_first: 0 - 1
   en: 0
   p: 0
   as long as p < n
@@ -10705,11 +10800,16 @@ dce_scan n:
     fe: 0 - 1
     pq: 0
     fl: peek_byte(src, p)
+    eol: 0
     as long as k < n
       c: peek_byte(src, k)
       if c is 10
+        # Feed a synthetic space through the word terminator before leaving.
+        # Otherwise a global named as the final token (`return G`, `print G`)
+        # never becomes an edge and its live definition is dropped.
         le: k
-        leave
+        eol: 1
+        c: 32
       if hs < 0
         wc: peek_byte(cls,c)
         if wc is 1
@@ -10746,64 +10846,23 @@ dce_scan n:
             if pl is 7
               if str_eq(src + ps, "addr_of", 7) is 1 
                    po: 1
-            # P4.2: which prelude group this word can call into.  The first
-            # byte and the length decide almost everything, so the cost is two
-            # loads per word; only the near misses pay a string compare.
-            pfx: peek_byte(src, ps)
-            pfy: 0
-            if pl > 1
-              pfy: peek_byte(src, ps + 1)
-            if pfx is 112
-              if pl is 5
-                if str_eq(src + ps, "print", 5) is 1
-                     pre_p: 1
-            if pfx is 115
-              if pfy is 105
-                if pl > 8
-                  if str_eq(src + ps, "simd_", 5) is 1
-                       pre_v: 1
-              if pfy is 119
-                if pl is 9
-                  if str_eq(src + ps, "sw_sha256", 9) is 1
-                       pre_h: 1
-            if pfx is 104
-              if pfy is 119
-                if pl is 9
-                  if str_eq(src + ps, "hw_sha256", 9) is 1
-                       pre_h: 1
-                  if str_eq(src + ps, "hw_aesctr", 9) is 1
-                       pre_h: 1
-                if pl is 10
-                  if str_eq(src + ps, "hw_ecb_enc", 10) is 1
-                       pre_h: 1
-                  if str_eq(src + ps, "hw_ecb_dec", 10) is 1
-                       pre_h: 1
-            if pfx is 97
-              if pfy is 114
-                if pl is 9
-                  if str_eq(src + ps, "array_sum", 9) is 1
-                       pre_r: 1
-                if pl is 13
-                  if str_eq(src + ps, "array_sum_i64", 13) is 1
-                       pre_r: 1
-                  if str_eq(src + ps, "array_sum_f64", 13) is 1
-                       pre_r: 1
-            if pfx is 100
-              if pfy is 111
-                if pl is 11
-                  if str_eq(src + ps, "dot_product", 11) is 1
-                       pre_r: 1
-                if pl is 15
-                  if str_eq(src + ps, "dot_product_i64", 15) is 1
-                       pre_r: 1
-                  if str_eq(src + ps, "dot_product_f64", 15) is 1
-                       pre_r: 1
+            if fl is 32
+              gn: dce_findat(ph, src + ps, pl)
+              if gn >= 0
+                if peek_byte(base, gn * 32 + 27) is 1
+                  if en < 8192
+                    poke_i64(eb, en * 16, cur)
+                    poke_i64(eb, en * 16 + 8, gn)
+                    en: en + 1
             if op is 1
               op: 0
               an: dce_putat(ph, src + ps, pl)
               if an < 0 
                    return 0
-              poke_byte(base, an * 32 + 16, 1)
+              if en < 8192
+                poke_i64(eb, en * 16, cur)
+                poke_i64(eb, en * 16 + 8, an)
+                en: en + 1
             if pl > 4
               if str_eq(src + ps, "_sov_", 5) is 1
                 sn: dce_putat(ph, src + ps, pl)
@@ -10828,9 +10887,12 @@ dce_scan n:
                 if not
                   if po is 1 
                        op: 1
-          if c is 58 
+          if c is 58
                colon: k
-      k: k + 1
+      if eol is 1
+        k: n
+      if not
+        k: k + 1
     if inw is 1
       inw: 0
       if fq >= 0
@@ -10844,19 +10906,38 @@ dce_scan n:
         if fe >= 0
           if fl is not 32
             if fl is not 9
+              hw: dce_slot(src + fq, fe - fq)
+              cu: dce_putat(hw, src + fq, fe - fq)
+              if cu < 0
+                   return 0
+              cur: cu
+              poke_byte(base, cur * 32 + 25, 1)
               if dce_spaces(src, colon + 1, lim2) is 1
-                hw: dce_slot(src + fq, fe - fq)
-                cu: dce_putat(hw, src + fq, fe - fq)
-                if cu < 0 
-                     return 0
-                cur: cu
-                poke_byte(base, cur * 32 + 25, 1)
                 if roots is 0
                   roots: 1
-                  poke_byte(base, cur * 32 + 16, 1)
+                  root_first: cur
                 if ent is 1
                   poke_byte(base, cur * 32 + 16, 1)
                   ent: 0
+              if not
+                # A global cell is a graph node too.  Initializers can depend
+                # on earlier globals, so record those edges before task bodies
+                # vote on the cells they actually read or write.
+                poke_byte(base, cur * 32 + 27, 1)
+                gia: colon + 1
+                as long as gia < lim2
+                  if is_wordc(peek_byte(src, gia)) is 1
+                    gin: word_len(gia, lim2)
+                    gis: dce_findat(dce_slot(src + gia, gin), src + gia, gin)
+                    if gis >= 0
+                      if peek_byte(base, gis * 32 + 27) is 1
+                        if en < 8192
+                          poke_i64(eb, en * 16, cur)
+                          poke_i64(eb, en * 16 + 8, gis)
+                          en: en + 1
+                    gia: gia + gin
+                  if not
+                    gia: gia + 1
     p: le + 1
   if roots is 0 
        return 0
@@ -10869,13 +10950,19 @@ dce_scan n:
         if peek_byte(base, i * 32 + 25) is 0 
              return 0
     i: i + 1
-  mn: dce_putat(dce_slot("main", 4), "main", 4)
+  # The graph is complete and N08 accepted it.  Discard the conservative
+  # fallback and derive the final image groups from live tasks below.
+  need_rt: dce_forced_rt
+  pre_p: 0
+  pre_v: 0
+  pre_h: 0
+  pre_r: 0
+  mn: dce_findat(dce_slot("main", 4), "main", 4)
   if mn >= 0 
        poke_byte(base, mn * 32 + 16, 1)
-  if need_rt is 1
-    su: dce_putat(dce_slot(arena + NAME_AT + 256, 12), arena + NAME_AT + 256, 12)
-    if su >= 0
-         poke_byte(base, su * 32 + 16, 1)
+  if mn < 0
+    if root_first >= 0
+         poke_byte(base, root_first * 32 + 16, 1)
   # The ten remaining pre-registered runtime names are the ones the compiler
   # itself calls from emitted machine code (arena scopes, keep, arena_alloc,
   # match, the secret lockdown and the wipe).  Those call sites are not source
@@ -10892,13 +10979,9 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 128, 9)
     dummy: dce_seed(arena + NAME_AT + 160, 17)
     dummy: dce_seed(arena + NAME_AT + 192, 16)
-  # The match helper, the secret lockdown and the wipe are also called from
-  # emitted code only, and all three belong to the runtime startup path, so a
-  # stream that reaches no runtime helper keeps none of them.
-  if need_rt is 1
-    dummy: dce_seed(arena + NAME_AT + 224, 6)
-    dummy: dce_seed(arena + NAME_AT + 288, 20)
-    dummy: dce_seed(arena + NAME_AT + 320, 10)
+  # First flood only the source roots and the emitted arena calls.  The
+  # runtime verdict is derived from this live slice, never from dead module
+  # text.  Direct _sov_ calls and reachable runtime words prove use.
   changed: 1
   guard: 0
   as long as changed is 1
@@ -10916,6 +10999,39 @@ dce_scan n:
             poke_byte(base, t * 32 + 16, 1)
             changed: 1
       j: j + 1
+  dummy: dce_live_scan(n)
+  i: 0
+  as long as i < 16384
+    if peek_i64(base, i * 32 + 8) != 0
+      if peek_byte(base, i * 32 + 16) is 1
+        if peek_byte(base, i * 32 + 24) is 1
+             need_rt: 1
+    i: i + 1
+  # The startup, match, lockdown and wipe calls are emitted by the compiler,
+  # so they become roots only after the live user graph proves it needs them.
+  if need_rt is 1
+    dummy: dce_seed(arena + NAME_AT + 224, 6)
+    dummy: dce_seed(arena + NAME_AT + 256, 12)
+    dummy: dce_seed(arena + NAME_AT + 288, 20)
+    dummy: dce_seed(arena + NAME_AT + 320, 10)
+    changed: 1
+    guard: 0
+    as long as changed is 1
+      changed: 0
+      guard: guard + 1
+      if guard > 64
+           return 0
+      j: 0
+      as long as j < en
+        f: peek_i64(eb, j * 16)
+        if peek_byte(base, f * 32 + 16) is 1
+          t: peek_i64(eb, j * 16 + 8)
+          if t >= 0
+            if peek_byte(base, t * 32 + 16) is 0
+              poke_byte(base, t * 32 + 16, 1)
+              changed: 1
+        j: j + 1
+  dummy: dce_live_scan(n)
   psc: bor(psc, 8)
   return 0
 
@@ -10962,6 +11078,517 @@ mark_reach:
               changed: 1
       j: j - 1
   return 0
+# P2.6: compact post-parse runtime bodies. Calls resolve only after every task
+# is known, so replacing a symbol value here retargets existing sites while the
+# original full body remains the cold semantic fallback.
+hot_jcc op:
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,op)
+  clen: clen + 2
+  hp: clen
+  poke_i32(code,clen,0)
+  clen: clen + 4
+  return hp
+hot_patch hp:
+  poke_i32(code,hp,clen - hp - 4)
+  return 0
+hot_ld_rax off:
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,5)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_ld_rcx off:
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,13)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_ld_rdx off:
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,21)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_st_rax off:
+  dat_mut: 1
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,5)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_ld_r8 off:
+  poke_byte(code,clen,76)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,5)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_st_rcx off:
+  dat_mut: 1
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,13)
+  clen: clen + 3
+  rf_add(off)
+  return 0
+hot_jmp_task id owner argc:
+  pos: clen + 1
+  poke_byte(code,clen,233)
+  clen: clen + 5
+  if cf_n < 8192
+    poke_i64(cf_pos,cf_n * 8,pos)
+    poke_i64(cf_id,cf_n * 8,id)
+    poke_i64(cf_argc,cf_n * 8,argc)
+    poke_i64(cf_from,cf_n * 8,owner)
+    poke_i64(cf_src,cf_n * 8,0)
+    cf_n: cf_n + 1
+  if not
+       bad: 31
+  return 0
+hot_data p n:
+  id: sym_find(p,n)
+  if id < 1
+       return 0 - 1
+  if kind_of(id) is not 3
+       return 0 - 1
+  return val_of(id)
+hot_endbr:
+  poke_byte(code,clen,243)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,30)
+  poke_byte(code,clen + 3,250)
+  clen: clen + 4
+  return 0
+emit_rt_hot:
+  if need_rt is 0
+       return 0
+  ha: sym_find("_sov_alloc",10)
+  has: sym_find("_sov_alloc_slow",15)
+  hf: sym_find("_sov_free",9)
+  hfs: sym_find("_sov_free_slow",14)
+  if ha < 1
+       return 0
+  if has < 1
+       return 0
+  if hf < 1
+       return 0
+  if hfs < 1
+       return 0
+  if kind_of(ha) is not 1
+       return 0
+  if kind_of(has) is not 1
+       return 0
+  if kind_of(hf) is not 1
+       return 0
+  if kind_of(hfs) is not 1
+       return 0
+  o_base: hot_data("rt_base",7)
+  o_last: hot_data("rt_last",7)
+  o_sd: hot_data("rt_sdepth",9)
+  o_td: hot_data("rt_tdepth",9)
+  o_magic: hot_data("RT_MAGIC",8)
+  o_dead: hot_data("RT_MAGIC_DEAD",13)
+  if o_base < 0
+       return 0
+  if o_last < 0
+       return 0
+  if o_sd < 0
+       return 0
+  if o_td < 0
+       return 0
+  if o_magic < 0
+       return 0
+  if o_dead < 0
+       return 0
+  # _sov_alloc(32): no frame. Five guards branch to one cold tail jump.
+  hot_endbr()
+  set_val(ha,clen)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,131)
+  poke_byte(code,clen + 2,255)
+  poke_byte(code,clen + 3,32)
+  clen: clen + 4
+  ha0: hot_jcc(133)
+  hot_ld_rax(o_sd)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,133)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  ha1: hot_jcc(143)
+  hot_ld_rax(o_td)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,131)
+  poke_byte(code,clen + 2,248)
+  poke_byte(code,clen + 3,1)
+  clen: clen + 4
+  ha2: hot_jcc(143)
+  hot_ld_rdx(o_base)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,133)
+  poke_byte(code,clen + 2,210)
+  clen: clen + 3
+  ha3: hot_jcc(132)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,66)
+  poke_byte(code,clen + 3,8)
+  clen: clen + 4
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,133)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  ha4: hot_jcc(132)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,72)
+  poke_byte(code,clen + 3,240)
+  clen: clen + 4
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,74)
+  poke_byte(code,clen + 3,8)
+  clen: clen + 4
+  hot_ld_rcx(o_magic)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,72)
+  poke_byte(code,clen + 3,248)
+  clen: clen + 4
+  hot_st_rax(o_last)
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  hot_patch(ha0)
+  hot_patch(ha1)
+  hot_patch(ha2)
+  hot_patch(ha3)
+  hot_patch(ha4)
+  hot_jmp_task(has,ha,1)
+  # _sov_free: validated 32-byte body. Failures tail to the full checker.
+  hot_endbr()
+  set_val(hf,clen)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,133)
+  poke_byte(code,clen + 2,255)
+  clen: clen + 3
+  hfz0: hot_jcc(132)
+  hot_ld_rax(o_base)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,133)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  hfz1: hot_jcc(132)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,247)
+  poke_byte(code,clen + 2,199)
+  poke_i32(code,clen + 3,15)
+  clen: clen + 7
+  hfc0: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,79)
+  poke_byte(code,clen + 3,248)
+  clen: clen + 4
+  hot_ld_rdx(o_magic)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,57)
+  poke_byte(code,clen + 2,209)
+  clen: clen + 3
+  hfc1: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,131)
+  poke_byte(code,clen + 2,127)
+  poke_byte(code,clen + 3,232)
+  poke_byte(code,clen + 4,1)
+  clen: clen + 5
+  hfc2: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,131)
+  poke_byte(code,clen + 2,127)
+  poke_byte(code,clen + 3,224)
+  poke_byte(code,clen + 4,32)
+  clen: clen + 5
+  hfc3: hot_jcc(133)
+  poke_byte(code,clen,102)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,239)
+  poke_byte(code,clen + 3,192)
+  clen: clen + 4
+  poke_byte(code,clen,243)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,127)
+  poke_byte(code,clen + 3,7)
+  clen: clen + 4
+  poke_byte(code,clen,243)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,127)
+  poke_byte(code,clen + 3,71)
+  poke_byte(code,clen + 4,16)
+  clen: clen + 5
+  hot_ld_rdx(o_dead)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,87)
+  poke_byte(code,clen + 3,248)
+  clen: clen + 4
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,72)
+  poke_byte(code,clen + 3,8)
+  clen: clen + 4
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,79)
+  poke_byte(code,clen + 3,240)
+  clen: clen + 4
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,120)
+  poke_byte(code,clen + 3,8)
+  clen: clen + 4
+  hot_ld_rcx(o_last)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,57)
+  poke_byte(code,clen + 2,249)
+  clen: clen + 3
+  hfdone: hot_jcc(133)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,201)
+  clen: clen + 2
+  hot_st_rcx(o_last)
+  hot_patch(hfdone)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  poke_byte(code,clen + 2,195)
+  clen: clen + 3
+  hot_patch(hfc0)
+  hot_patch(hfc1)
+  hot_patch(hfc2)
+  hot_patch(hfc3)
+  hot_jmp_task(hfs,hf,1)
+  # Null and pre-heap frees are no-ops, as in the source body.
+  hot_patch(hfz0)
+  hot_patch(hfz1)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  poke_byte(code,clen + 2,195)
+  clen: clen + 3
+  return 0
+emit_comp_hot:
+  # These four leaf scanners dominate the compiler front end.  Emit their
+  # bodies after globals are laid out so calls can share compact register-only
+  # implementations; the guard prevents user programs with matching names
+  # from being rewritten.
+  ec_core: sym_find("core_init",9)
+  ec_comp: sym_find("compile_src",11)
+  if ec_core < 1
+       return 0
+  if ec_comp < 1
+       return 0
+  if kind_of(ec_core) is not 1
+       return 0
+  if kind_of(ec_comp) is not 1
+       return 0
+  ec_iw: sym_find("is_wordc",8)
+  ec_ss: sym_find("skip_space",10)
+  ec_wl: sym_find("word_len",8)
+  ec_kw: sym_find("kw_is",5)
+  if ec_iw < 1
+       return 0
+  if ec_ss < 1
+       return 0
+  if ec_wl < 1
+       return 0
+  if ec_kw < 1
+       return 0
+  ec_src: hot_data("src",3)
+  ec_cls: hot_data("cls",3)
+  if ec_src < 0
+       return 0
+  if ec_cls < 0
+       return 0
+  # is_wordc(c)
+  hot_endbr()
+  set_val(ec_iw,clen)
+  hot_ld_rax(ec_cls)
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,182)
+  poke_byte(code,clen + 2,4)
+  poke_byte(code,clen + 3,56)
+  clen: clen + 4
+  poke_byte(code,clen,131)
+  poke_byte(code,clen + 1,248)
+  poke_byte(code,clen + 2,1)
+  clen: clen + 3
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,148)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,182)
+  poke_byte(code,clen + 2,192)
+  poke_byte(code,clen + 3,195)
+  clen: clen + 4
+  # skip_space(q,n): byte loop is shorter than the emitted SWAR frame for the
+  # overwhelmingly common zero-to-four-space spans.
+  hot_endbr()
+  set_val(ec_ss,clen)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,137)
+  poke_byte(code,clen + 2,248)
+  clen: clen + 3
+  hot_ld_rdx(ec_src)
+  hot_ld_rcx(ec_cls)
+  ess_loop: clen
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,57)
+  poke_byte(code,clen + 2,240)
+  clen: clen + 3
+  ess_done0: hot_jcc(141)
+  poke_byte(code,clen,68)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,182)
+  poke_byte(code,clen + 3,4)
+  poke_byte(code,clen + 4,2)
+  clen: clen + 5
+  poke_byte(code,clen,66)
+  poke_byte(code,clen + 1,128)
+  poke_byte(code,clen + 2,60)
+  poke_byte(code,clen + 3,1)
+  poke_byte(code,clen + 4,3)
+  clen: clen + 5
+  ess_done1: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,255)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  poke_byte(code,clen,233)
+  poke_i32(code,clen + 1,ess_loop - clen - 5)
+  clen: clen + 5
+  hot_patch(ess_done0)
+  hot_patch(ess_done1)
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  # word_len(q,n)
+  hot_endbr()
+  set_val(ec_wl,clen)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  clen: clen + 2
+  hot_ld_rdx(ec_src)
+  hot_ld_rcx(ec_cls)
+  ewl_loop: clen
+  poke_byte(code,clen,76)
+  poke_byte(code,clen + 1,141)
+  poke_byte(code,clen + 2,4)
+  poke_byte(code,clen + 3,7)
+  clen: clen + 4
+  poke_byte(code,clen,73)
+  poke_byte(code,clen + 1,57)
+  poke_byte(code,clen + 2,240)
+  clen: clen + 3
+  ewl_done0: hot_jcc(141)
+  poke_byte(code,clen,70)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,182)
+  poke_byte(code,clen + 3,12)
+  poke_byte(code,clen + 4,2)
+  clen: clen + 5
+  poke_byte(code,clen,66)
+  poke_byte(code,clen + 1,128)
+  poke_byte(code,clen + 2,60)
+  poke_byte(code,clen + 3,9)
+  poke_byte(code,clen + 4,1)
+  clen: clen + 5
+  ewl_done1: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,255)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  poke_byte(code,clen,233)
+  poke_i32(code,clen + 1,ewl_loop - clen - 5)
+  clen: clen + 5
+  hot_patch(ewl_done0)
+  hot_patch(ewl_done1)
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  # kw_is(q,lit,n)
+  hot_endbr()
+  set_val(ec_kw,clen)
+  hot_ld_rcx(ec_src)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,1)
+  poke_byte(code,clen + 2,249)
+  clen: clen + 3
+  hot_ld_r8(ec_cls)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  clen: clen + 2
+  ekw_loop: clen
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,57)
+  poke_byte(code,clen + 2,208)
+  clen: clen + 3
+  ekw_bound: hot_jcc(141)
+  poke_byte(code,clen,68)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,182)
+  poke_byte(code,clen + 3,12)
+  poke_byte(code,clen + 4,1)
+  clen: clen + 5
+  poke_byte(code,clen,68)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,182)
+  poke_byte(code,clen + 3,20)
+  poke_byte(code,clen + 4,6)
+  clen: clen + 5
+  poke_byte(code,clen,69)
+  poke_byte(code,clen + 1,56)
+  poke_byte(code,clen + 2,209)
+  clen: clen + 3
+  ekw_false: hot_jcc(133)
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,255)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  poke_byte(code,clen,233)
+  poke_i32(code,clen + 1,ekw_loop - clen - 5)
+  clen: clen + 5
+  hot_patch(ekw_bound)
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,182)
+  poke_byte(code,clen + 2,4)
+  poke_byte(code,clen + 3,17)
+  clen: clen + 4
+  poke_byte(code,clen,65)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,182)
+  poke_byte(code,clen + 3,4)
+  poke_byte(code,clen + 4,0)
+  clen: clen + 5
+  poke_byte(code,clen,131)
+  poke_byte(code,clen + 1,248)
+  poke_byte(code,clen + 2,1)
+  clen: clen + 3
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,149)
+  poke_byte(code,clen + 2,192)
+  clen: clen + 3
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,182)
+  poke_byte(code,clen + 2,192)
+  poke_byte(code,clen + 3,195)
+  clen: clen + 4
+  hot_patch(ekw_false)
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  poke_byte(code,clen + 2,195)
+  clen: clen + 3
+  return 0
 compile_src n:
   p: 0
   ln: 0
@@ -10989,6 +11616,8 @@ compile_src n:
     ln: ln + 1
   close_task()
   close_all()
+  dummy: emit_rt_hot()
+  dummy: emit_comp_hot()
   resolve_calls()
   dummy: arl_closure()
   dummy: arl_apply()
@@ -13890,16 +14519,8 @@ main argc argv:
     nlen: normalise_at(in_buf, slen, 0, 1)
     dummy: sov_mark(in_buf, slen)
     auto_rt: band(psc,2)
-    # P4.1: the runtime tail is parsed either way - the symbol table it defines
-    # must stay complete - but only a stream that *reaches* it keeps the startup
-    # path.  The verdict is taken over the whole normalized stream before the
-    # tail is appended, so rt.sov's own references cannot vote for themselves.
-    if band(psc,1) is 0
-      if has_sov(arena + NORM_AT, nlen) is 1
-           need_rt: 1
-      if need_rt is 0
-        if has_rt_word(arena + NORM_AT, nlen) is 1
-             need_rt: 1
+    # rt.sov is parsed either way so its definitions remain available.  The
+    # startup verdict is deferred until dce_scan has the main-rooted graph.
     psc: bor(psc,2)
     if band(psc,1) is 0
       # No directive: the runtime tail continues the same output and line
@@ -13921,13 +14542,8 @@ main argc argv:
       expand(in_buf, slen)
       xl: exp_out
       nlen: normalise_at(arena + OUT_AT, xl, 0, 0)
-      # The verdict covers the expanded modules only - exp_rt_at is where the
-      # runtime tail starts - so a plain "use string" stays runtime-free.
-      if has_sov(arena + OUT_AT, exp_rt_at) is 1
-           need_rt: 1
-      if need_rt is 0
-        if has_rt_word(arena + OUT_AT, exp_rt_at) is 1
-             need_rt: 1
+      # The expanded stream includes every module plus the runtime tail; DCE
+      # decides which task bodies can actually affect the image.
     # A build-time capability opt-in only has meaning for a runtime that scans
     # argv and installs the shaped filter, so it keeps the startup path.
     if cli_allow_net is 1
@@ -13954,9 +14570,33 @@ main argc argv:
   lmsk: lb - 1
   if has_sov(arena + NORM_AT, nlen) is 1
     psc: bor(psc,2)
-  # P1.8: argv comes directly from the initial stack.  Runtime-bearing images
-  # pass it through _sov_startup before main so argc/argv retention and the
-  # default seccomp policy happen before user code.
+  src: arena + NORM_AT
+  slen: nlen
+  if band(psc,128) is 128
+       bad: 41
+  if band(psc,64) is 64
+       bad: 40
+  if bad != 0
+       return report(bad)
+  epos_raw: 0
+  # bit 1 of saw_use: the source asked for runtime helpers by naming them, so
+  # user tasks may use scoped arenas and carry arena instrumentation.  A plain
+  # `use <module>` program reaches _sov_* helpers through the module, which is
+  # need_rt's job (link the runtime, run the startup path) but is not the same
+  # request: instrumenting every library call cost a 5x allocator regression in
+  # the 1M x 32 B churn case, so this stays exactly as it was.
+  saw_use: 0
+  if auto_rt is 2
+       saw_use: 2
+  # P4.1: the reachability graph covers the *whole* stream, runtime tail
+  # included.  It used to be built over slen - the root file's length - so the
+  # appended rt.sov was never analysed and every runtime task was emitted no
+  # matter what main reached:  carried 68 tasks and ~19 KB of
+  # code.  nlen is the normalised length of root plus tail (and of the expanded
+  # modules on the  path), so unreachable helpers now cost nothing.
+  dummy: dce_scan(nlen)
+  # P1.8: argv comes directly from the initial stack.  The startup choice is
+  # emitted only now that main-rooted DCE has produced the runtime verdict.
   if need_rt is 1
     poke_i64(code,clen,2626879823648951112)
     clen: clen+8
@@ -13991,31 +14631,6 @@ main argc argv:
   clen: clen+8
   poke_i32(code,clen,5)
   clen: clen+1
-  src: arena + NORM_AT
-  slen: nlen
-  if band(psc,128) is 128 
-       bad: 41
-  if band(psc,64) is 64 
-       bad: 40
-  if bad != 0 
-       return report(bad)
-  epos_raw: 0
-  # bit 1 of saw_use: the source asked for runtime helpers by naming them, so
-  # user tasks may use scoped arenas and carry arena instrumentation.  A plain
-  # `use <module>` program reaches _sov_* helpers through the module, which is
-  # need_rt's job (link the runtime, run the startup path) but is not the same
-  # request: instrumenting every library call cost a 5x allocator regression in
-  # the 1M x 32 B churn case, so this stays exactly as it was.
-  saw_use: 0
-  if auto_rt is 2
-       saw_use: 2
-  # P4.1: the reachability graph covers the *whole* stream, runtime tail
-  # included.  It used to be built over slen - the root file's length - so the
-  # appended rt.sov was never analysed and every runtime task was emitted no
-  # matter what main reached:  carried 68 tasks and ~19 KB of
-  # code.  nlen is the normalised length of root plus tail (and of the expanded
-  # modules on the  path), so unreachable helpers now cost nothing.
-  dummy: dce_scan(nlen)
   emit_prelude()
   compile_src(nlen)
   # P1.6: bake the compile-time capability opt-ins into the runtime's data

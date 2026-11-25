@@ -36,7 +36,7 @@ def e_machine(path):
 
 
 def build(prefix, compiler, core, out, label):
-    cmd = prefix + f'{compiler} {core} -o {out} --unsafe'
+    cmd = prefix + f'{compiler} {core} -o {out} --unsafe --allow-fs'
     r = subprocess.run(cmd, shell=True, cwd=ROOT, capture_output=True)
     if r.returncode != 0 or not Path(out).is_file():
         sys.stderr.write((r.stdout + r.stderr).decode(errors='replace')[-2000:])

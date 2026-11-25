@@ -26,11 +26,9 @@ page is W+X.  An image that does reach the runtime keeps the two-load shape:
 one RW page holding header+data at 0, one RX page of code at 0x1000.  The two
 programs the row builds pin both shapes down.
 
-The remaining gap to the staged size targets is the runtime itself: `use
-string` and `use f64` pull modules that call _sov_* helpers (alloc, mem_copy,
-str_eq, list_*), and a stream that names the runtime keeps it - by design.
-The hello and floor rows are the runtime-free numbers and cannot grow
-unnoticed; the library rows only guard against a regression.
+The module rows intentionally do not call anything from their imports.  They
+pin true `use` DCE: dead module tasks and their runtime edges must disappear.
+A separate live string program pins the two-load runtime layout below.
 """
 import shutil
 import statistics
@@ -51,12 +49,16 @@ HDR = 640
 
 STRING_PROG = """use string
 main:
-    s: str_cut('hello world', 0, 5)
-    print s
+    return 0
 """
 F64_PROG = """use f64
 main:
-    print f64_div(1.0, 4.0)
+    return 0
+"""
+RUNTIME_PROG = """use string
+main:
+    s: str_cut('hello world', 0, 5)
+    print s
 """
 FLOOR_PROG = """main:
     return 0
@@ -108,10 +110,9 @@ def case_sizes(tmp):
     string = build(tmp, 's_string', STRING_PROG)
     f64 = build(tmp, 's_f64', F64_PROG)
     floor = build(tmp, 's_floor', FLOOR_PROG)
-    # Ceilings are the measured post-DCE values plus a small margin, so a
-    # regression that re-links the runtime fails here instead of shipping.
-    rows = [('hello', hello, 4.3, 4.3), ('use string', string, 2.0, 13.5),
-            ('use f64', f64, 1.5, 18.2), ('floor (main: return 0)', floor, 4.0, 4.0)]
+    rows = [('hello', hello, 4.3, 4.3), ('unused use string', string, 2.0, 2.0),
+            ('unused use f64', f64, 1.5, 1.5),
+            ('floor (main: return 0)', floor, 4.0, 4.0)]
     bad = []
     parts = []
     met = 0
@@ -148,7 +149,7 @@ def case_layout(tmp):
     if fsz <= HDR:
         bad.append(f'image {fsz} B has no data past the {HDR} B header')
     # the runtime image keeps header+data in one RW page and code in an RX one
-    rt = build(tmp, 's_string', STRING_PROG)
+    rt = build(tmp, 's_runtime', RUNTIME_PROG)
     rloads = elf_loads(rt.read_bytes())
     rw = [l for l in rloads if (l[3] & 3) == 2]
     rx = [l for l in rloads if (l[3] & 3) == 1]
@@ -174,9 +175,10 @@ def case_speed(tmp):
     cc = str(CC)
     # warm the page cache so the number is the compiler, not the disk
     subprocess.run([cc, str(hello_src), '-o', str(out), '--unsafe'], capture_output=True)
-    subprocess.run([cc, str(CORE), '-o', str(out), '--unsafe'], capture_output=True)
+    subprocess.run([cc, str(CORE), '-o', str(out), '--unsafe', '--allow-fs'],
+                   capture_output=True)
     hello = timed([cc, str(hello_src), '-o', str(out), '--unsafe'])
-    self_t = timed([cc, str(CORE), '-o', str(out), '--unsafe'])
+    self_t = timed([cc, str(CORE), '-o', str(out), '--unsafe', '--allow-fs'])
     nbytes = CORE.stat().st_size
     mbps = nbytes / 1048576.0 / self_t
     bad = []

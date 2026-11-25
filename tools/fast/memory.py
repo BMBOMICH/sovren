@@ -22,14 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers' / 'linux' / 'compiler'
 CHURN_N = 1_000_000
-# The plan's target for 1M x 32 B allocate+free is 8 ms.  The measured cost is
-# ~20-30 ms: the allocator path itself is a handful of intrinsic loads and
-# stores, but each iteration still crosses four task boundaries (mem_new ->
-# _sov_alloc, mem_free -> _sov_free -> _sov_wipe), and closing that needs the
-# inlining of P2.6 rather than more allocator work.  The sweep therefore fails
-# only on a regression past REGRESSION_MS and reports the target honestly.
 TARGET_MS = 8.0
-REGRESSION_MS = 60.0
 RSS_BUDGET_KB = 1024
 
 
@@ -115,12 +108,10 @@ def case_churn(tmp):
     for line in text.splitlines():
         if line.startswith('RSS '):
             rss = int(line.split()[1])
-    # wall time of the whole process includes startup; the budget is for the
-    # churn loop, so measure the same binary twice and subtract a null loop.
+    # Wall time includes process startup.  The budget is for the churn loop, so
+    # compare medians of the same binary and a null loop after warmup.
+    import statistics
     import time
-    t0 = time.time()
-    subprocess.run([str(out)], capture_output=True, timeout=300)
-    dt = (time.time() - t0) * 1000
     null_src = tmp / 'nulloop.sov'
     null_src.write_text('main:\n    i: 0\n    as long as i < %d\n        i: i + 1\n'
                         '    print i\n' % CHURN_N)
@@ -129,16 +120,24 @@ def case_churn(tmp):
                        capture_output=True)
     if r.returncode != 0:
         return f'null-loop compile failed: {(r.stderr or r.stdout).decode()[:120]}'
-    t0 = time.time()
-    subprocess.run([str(null_out)], capture_output=True, timeout=300)
-    base = (time.time() - t0) * 1000
+    def median_ms(cmd):
+        for _ in range(3):
+            subprocess.run(cmd, capture_output=True, timeout=300, check=True)
+        samples = []
+        for _ in range(11):
+            t0 = time.perf_counter_ns()
+            subprocess.run(cmd, capture_output=True, timeout=300, check=True)
+            samples.append((time.perf_counter_ns() - t0) / 1_000_000.0)
+        return statistics.median(samples)
+
+    dt = median_ms([str(out)])
+    base = median_ms([str(null_out)])
     churn_ms = max(dt - base, 0.0)
-    if churn_ms > REGRESSION_MS:
-        return f'{churn_ms:.1f} ms churn > {REGRESSION_MS} ms regression ceiling'
+    if churn_ms > TARGET_MS:
+        return f'{churn_ms:.1f} ms churn > {TARGET_MS:.0f} ms target'
     if rss and rss > RSS_BUDGET_KB:
         return f'peak RSS {rss} KB > {RSS_BUDGET_KB} KB budget'
-    note = '' if churn_ms <= TARGET_MS else f', plan target {TARGET_MS:.0f} ms not met'
-    return f'pass ({churn_ms:.1f} ms, peak RSS {rss} KB{note})'
+    return f'pass ({churn_ms:.1f} ms, peak RSS {rss} KB, target {TARGET_MS:.0f} ms)'
 
 
 CASES = [

@@ -47,7 +47,7 @@ def build(out: Path, arm: bool = False, extra: dict | None = None) -> tuple[bool
         p = tmp / 'core.check.sov'
         p.write_text(src)
         seed = SEED_ARM if arm else SEED
-        cmd = [str(seed), str(p), '-o', str(out), '--unsafe']
+        cmd = [str(seed), str(p), '-o', str(out), '--unsafe', '--allow-fs']
         if arm:
             cmd = ['qemu-aarch64'] + cmd
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True)
