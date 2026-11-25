@@ -1697,3 +1697,135 @@ CTR, AVX2 ChaCha20/SHA-256, the `f64`/AVX2 lowering and counted-loop
 vectoriser (C3b), and the front-end speed work (Batch B-3) are still open.
 `kernels.py` remains 3/3 because CRC/memset/memcpy were the rows it gates; the
 rows for the open items are not yet in the harness.
+
+## Commit 1 (C3a-2): buffered `print`, length-tracked `buf`, PCLMULQDQ CRC-32, AVX2 ChaCha20
+
+The four runtime paths C3a left on the interpreter-shaped implementation now run
+on hand-emitted machine code: `print` of 200,000 integers 11,898 us -> 2,775 us
+(gcc 8,982 us on the same loop), a 240 KB `buf` build 2,814 us -> 572 us
+(420 MB/s), CRC-32 of 16 MiB 59.7 ms -> 2.85 ms (5,620 MB/s), ChaCha20 of 1 MiB
+202.3 ms -> 0.96 ms.  `hello` stays 1,534 B and an image that names none of the
+builtins carries none of the bytes: every block below is emitted only when DCE
+keeps a live body that names it.
+
+### `print`: one `write(1)` per call -> a buffered pump
+
+* The old path emitted `mov edi,1 / mov eax,1 / syscall` per `print`, so a
+  200,000-line loop paid 200,000 system calls (~40 ns each here).  A buffered
+  image now keeps one 12,288-byte anonymous map, appends the decimal text to it
+  and issues `write` only when the fill level would cross 8 KiB, or once on the
+  way out (`push rax / call pw_flush / pop rax` in the exit stub, so the process
+  status survives the flush).
+* `buf_on` is 1 only when the program prints, has a runtime (`need_rt is 1`), and
+  never names `write_out`: mixing a buffered `print` with a direct fd write would
+  reorder them.  `pre_w` makes the last condition a DCE fact, and the buffered
+  image sets `dat_mut: 1` so the state cell stays in memory.
+* Both `print` sites keep **identical byte counts** in their 12-byte write slots
+  (integer and string alike) so a buffered and an unbuffered image have identical
+  layout after the print code; the buffered arm is `call pw_append` plus nops, the
+  unbuffered arm the original `mov edi,1 / mov eax,1 / syscall`.
+* Decimal digits come from a reciprocal multiply instead of `div`:
+  `q = (n * 0xCCCCCCCCCCCCCCCD) >> 67` via `mulq`/`shrq $3`, `rem = n - 10q`.
+  The old `k_pi` used `div` (~25 cycles per digit); this is ~9 and it is the
+  difference between 4.7 ms and 2.8 ms on the 200k row.
+* The 259-byte pump (`k_pw_append` + the local `pw_flush_local` entry at +204)
+  is position independent: its four rip-relative state references are emitted as
+  placeholder displacements and recorded with `rf_at`, and the flush `call`
+  targets a **local** label, because a `.globl` target leaves an R_X86_64_PLT32
+  relocation that `objcopy` turns into a zero displacement.
+
+### `buf`: a length-tracked append instead of a byte loop
+
+* `buf_add_n p s m` is the primitive: it reads the capacity and length once,
+  grows by `cap*2` or `n+m+16` (whichever is larger), copies the old payload with
+  `mem_copy`, then moves the new bytes 8 at a time (`poke_i64` for the first chunk
+  and a `mem_copy` for the rest) and stores the new length once.  `buf_add_str`
+  is `_sov_strlen` + `buf_add_n`; `buf_add` stays the single-byte form.
+* The 240 KB row builds 30,000 eight-byte appends: 2,814 us before (85 MB/s, one
+  byte at a time with a length peek per byte), 572 us from a 4 KiB start (seven
+  doublings) and 497 us pre-sized, i.e. 420-483 MB/s against the 285 MB/s plan
+  target and the 284 MB/s gcc row.
+
+### CRC-32: 16-byte PCLMULQDQ folding
+
+* `k_crc32(state, p, n)` folds 16-byte blocks (`vpclmulqdq $0x00/$0x11` against
+  the reflected-polynomial constants, `vpxor` with the next block), then finishes
+  the 16-byte accumulator and the tail with the same bit-serial core the table
+  path uses, so the result is the zlib IEEE CRC-32 for every length and
+  alignment.  No table, no data reference, no relocation: 214 bytes.
+* `crc32.sov` calls it through `hw_have()` only for `n >= 64`; the table stays the
+  fallback and the only path under `--no-simd`.  Values match zlib for
+  n = 0, 15, 16, 63, 64, 65, 200, 300 and for `crc32_text('abc')`.
+
+### ChaCha20: two blocks per iteration in 256-bit lanes
+
+* `k_chacha20(st, in, out, n)` keeps rows 0-2 of the state in `ymm8-10` and the
+  counter row in `ymm11`, one 64-byte block per 128-bit lane, so a quarter round
+  advances two blocks at once: `vpaddd`/`vpxor` are lane-wise and
+  `vpshufd $0x39/$0x4e/$0x93` is the diagonalisation.  The ten double rounds stay
+  a **loop** (496 bytes total) rather than an unrolled 2.3 KB body, and every
+  rotation is shift/shift/or, so the blob needs no constant pool and stays
+  position independent.
+* The counter is a 32-bit add in each lane (RFC 8439 word 12) and advances by 2
+  per iteration; the caller keeps the tail.  `cc_crypt` builds the 16-word state
+  with `cc_state`, runs the kernel over `n / 128 * 128` bytes, and hands the
+  remaining 0-127 bytes to the portable core at `counter + nb/64`.
+* Dispatch is `hw_avx2_have()` = CPUID.7.0:EBX[5], so a host without AVX2 keeps
+  the portable core instead of taking #UD.  This host has AVX2, and 1 MiB
+  (8,192 blocks) runs in 0.96-1.35 ms = ~1.1 GB/s, 211x the 202.3 ms the portable
+  core needed, against the 7.60 ms C row.
+* Verified bit-identical to RFC 8439: the keystream for key `00..1f`, nonce 0,
+  counter 1 starts `18 b8 42 31 ad e6 a6 d1 13 61 5c 61 af 43 4e 27`, and the
+  §2.3.2 block vector is `10f1e7e4d13b5915500fdd1fa32071c4...`; the hardware path
+  and `cc_core` agree byte for byte for every length 0..4096.
+
+### Two bugs the first integration hit (kept here because both are silent)
+
+* **The compiler's own PC-relative data table has a ceiling.**  `RF_MAX` is
+  16,384 sites and every `poke_i32(code,clen,X)` in the compiler's source costs
+  about three of them (`code`, `clen` twice).  Emitting the kernel as 585 pokes
+  pushed a freshly built compiler past the ceiling, `rf_at` silently dropped the
+  overflow, and the new binary died on a `mov %rax,0(%rip)` whose displacement
+  was never patched.  Keeping the round body in a loop shrank the block to 124
+  pokes and the failure disappeared; a blob that needs thousands of pokes needs a
+  smaller kernel, not a bigger table.
+* **`dlc` in `dce_live_words` is the word's first character, not its length.**
+  Two new guards keyed on `107`/`108` therefore never fired, `pre_h` stayed 0,
+  the ChaCha block was not emitted, and `hw_chacha20` was a direct `call 0`.  The
+  guards belong inside the existing `if dlc is 104` ('h') group.
+
+### Measured
+
+| case | before | now | note |
+| --- | --- | --- | --- |
+| `print` 200k ints (`cprint`) | 11,898 us | **2,775 us** (median 2,854) | gcc 8,982 us -> 0.31x |
+| `buf` 240 KB from 4 KiB / pre-sized | 2,814 us (85 MB/s) | **572 us** / 497 us (420 / 483 MB/s) | target >= 285 MB/s, gcc 284 MB/s |
+| CRC-32 16 MiB | 59.7 ms | **2.85-3.33 ms** (5,620 MB/s) | target 6 ms, zlib 4.46 ms |
+| AES-128-ECB 100k blocks | 8,580 ms (plan row) | **0.835-1.33 ms** | target 1-5 ms, openssl C row 12.9 ms |
+| SHA-256 1 MiB | 1,378 ms (plan row) | **4.7-6.4 ms** | target 2-8 ms; no SHA-NI on this host, so the software kernel is what ran |
+| ChaCha20 1 MiB | 202.3 ms | **0.96-1.35 ms** | target ~7.6 ms, C row 7.60 ms |
+
+AES and SHA-256 were already wired in C3a (`hw_ecb_enc`/`hw_ecb_dec`/`hw_aesctr`,
+`hw_sha256` behind `hw_sha_have()`); this commit re-verified them after the
+rebuild rather than changing them.  The AES row is bit-identical to
+`openssl enc -aes-128-ecb -K 000102...0f -nopad` (`c6a13b37878f5b82...`) and
+`sha256_hex('abc')` is `ba7816bf...15ad`.
+
+### Gates on the committed binary
+
+```
+kernels.py            3/3 (CRC-32 16 MiB 2.85 ms 5,620 MB/s, memset 14.6 ms, memcpy 34.1 ms)
+goose.py              16/16 rows verified -> GOOSE-16 PASS
+tests/conformance/native.py   58 / 58
+sizes.py              3/3 (hello 1.5 KB; self 41 ms, hello 3.9 ms, front-end targets not met)
+bootstrap.sh          ok x86-64 shipped == gen1 == gen2 == gen3 (447,414 B)
+                      e230565f...1eb3ff87  compilers/linux/compiler
+                      ok x86-64 determinism (two seed builds identical)
+                      FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
+```
+
+`buf` correctness is `tb.sov`: mixed `buf_add`/`buf_add_str`/empty appends and a
+text round trip on 24- and 80-byte buffers.  Every timing above is best-of-five
+in a fresh process; this VM's spread on the same binary is 15-30% (the `buf` row
+ranges 497-655 us), so the tables report the best and the median where they
+differ by more than a few percent.

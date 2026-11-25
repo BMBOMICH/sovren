@@ -6,7 +6,7 @@ the number is the kernel, not process startup.  Each case is built once and run
 three times; the median is reported.
 
 Targets from the master plan:
-  P0.6  CRC-32 of 16 MiB            <= 150 ms
+  P0.6  CRC-32 of 16 MiB            <= 6 ms (PCLMULQDQ)
   P0.7  8 MiB x 32 memset / memcpy  <= 30 ms
 
 A target that is not met is reported as such, not hidden: the sweep fails only
@@ -70,9 +70,9 @@ def case_crc(tmp):
         ref = zlib.crc32(chunk, ref)
     if got != ref:
         return f'wrong CRC {got} != {ref}'
-    ok = ms <= 150.0
-    return f'{"pass" if ok else "SLOW"} {ms:.1f} ms for {CRC_N // 1048576} MiB ' \
-           f'(target 150 ms, {CRC_N / 1048576 / (ms / 1000):.0f} MB/s)'
+    ok = ms <= 6.0
+    return f'{"pass" if ok else "SLOW"} {ms:.2f} ms for {CRC_N // 1048576} MiB ' \
+           f'(target 6 ms, {CRC_N / 1048576 / (ms / 1000):.0f} MB/s)'
 
 
 def case_mem(tmp, which):

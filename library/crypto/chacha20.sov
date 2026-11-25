@@ -61,7 +61,7 @@ chacha_block key counter nonce out:
         poke_byte(out, i * 4 + 2, wand(shr(v, 16), 255))
         poke_byte(out, i * 4 + 3, wand(shr(v, 24), 255))
         i: i + 1
-cc_crypt key nonce counter pt n ct:
+cc_core key nonce counter pt n ct:
     ks: _sov_heap_alloc(64)
     j: 0
     as long as j < n
@@ -69,3 +69,37 @@ cc_crypt key nonce counter pt n ct:
              chacha_block(key, counter + j / 64, nonce, ks)
         poke_byte(ct, j, wxor(peek_byte(pt, j), peek_byte(ks, j % 64)))
         j: j + 1
+    return ct
+cc_state key nonce counter st:
+    poke_i32(st, 0, 1634760805)
+    poke_i32(st, 4, 857760878)
+    poke_i32(st, 8, 2036477234)
+    poke_i32(st, 12, 1797285236)
+    poke_i32(st, 16, cc_le32(key, 0))
+    poke_i32(st, 20, cc_le32(key, 4))
+    poke_i32(st, 24, cc_le32(key, 8))
+    poke_i32(st, 28, cc_le32(key, 12))
+    poke_i32(st, 32, cc_le32(key, 16))
+    poke_i32(st, 36, cc_le32(key, 20))
+    poke_i32(st, 40, cc_le32(key, 24))
+    poke_i32(st, 44, cc_le32(key, 28))
+    poke_i32(st, 48, counter)
+    poke_i32(st, 52, cc_le32(nonce, 0))
+    poke_i32(st, 56, cc_le32(nonce, 4))
+    poke_i32(st, 60, cc_le32(nonce, 8))
+    return st
+cc_crypt key nonce counter pt n ct:
+    if hw_avx2_have() is 1 
+         if n >= 128
+            st: _sov_heap_alloc(64)
+            cc_state(key, nonce, counter, st)
+            nb: n / 128 * 128
+            hw_chacha20(st, pt, ct, nb, 0)
+            if n > nb
+                rt: pt + nb
+                ro: ct + nb
+                rc: counter + nb / 64
+                rn: n - nb
+                cc_core(key, nonce, rc, rt, rn, ro)
+            return ct
+    return cc_core(key, nonce, counter, pt, n, ct)

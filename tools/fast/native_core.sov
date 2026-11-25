@@ -379,7 +379,9 @@ hw_sha_addr: 0
 sw_sha_addr: 0
 hw_aes_enc_addr: 0
 hw_aes_dec_addr: 0
+hw_cha_addr: 0
 hw_ctr_addr: 0
+hw_crc_addr: 0
 # P4.2: one flag per prelude group.  dce_scan sets a flag while it walks the
 # normalised stream when it sees a word that can call into that group, so an
 # image pays for the print/digits path, the AVX2 string kernels, the SHA-NI/
@@ -391,6 +393,19 @@ pre_p: 0
 pre_v: 0
 pre_h: 0
 pre_r: 0
+# C3a-2: 1 when print output is buffered.  The append/flush pair is laid out
+# when the program prints, reaches the runtime (so the image already carries
+# a writable page) and never names write_out, whose direct write would
+# overtake a buffer that is still filling.  Runtime-free images keep the
+# direct write, so hello stays one RX load with no mutable cell.
+buf_on: 0
+pre_w: 0
+# print buffer entry points (append and flush), the state cell's data offset
+# and the exit stub's flush call site, patched once the prelude is placed.
+pw_addr: 0
+pf_addr: 0
+pbuf_off: 0
+pbuf_fix: 0
 hw_tab: 0
 hw_n: 0
 # set by the call path when it turned the call into a jump
@@ -1615,6 +1630,15 @@ rf_add off:
     rf_n: rf_n + 1
   poke_i32(code,clen,0)
   clen: clen + 4
+  return 0
+# N02: record a site whose four bytes were already emitted.  The buffered
+# print blob is pasted as one decimal-dword block with placeholder
+# displacements, so its data references are registered after the fact.
+rf_at pos off:
+  if rf_n < RF_MAX
+    poke_i64(arena + RF_POS,rf_n * 8,pos)
+    poke_i64(arena + RF_OFF,rf_n * 8,off)
+    rf_n: rf_n + 1
   return 0
 # N02: rax = address of data[off] / rsi = address of data[off], PC-relative
 lea_data off:
@@ -5933,6 +5957,8 @@ do_call wp wl:
          return hw_emit_cap()
     if kw_is(wp, "hw_sha_have", 11) is 1 
          return hw_emit_sha_cap()
+    if kw_is(wp, "hw_crc32", 8) is 1 
+         return simd3(hw_crc_addr)
     if kw_is(wp, "hw_sha256", 9) is 1 
          return hw_call4(hw_sha_addr)
     if kw_is(wp, "hw_ecb_enc", 10) is 1 
@@ -5941,6 +5967,10 @@ do_call wp wl:
          return hw_call5(hw_aes_dec_addr)
     if kw_is(wp, "hw_aesctr", 9) is 1 
          return hw_call5(hw_ctr_addr)
+    if kw_is(wp, "hw_chacha20", 11) is 1 
+         return hw_call5(hw_cha_addr)
+    if kw_is(wp, "hw_avx2_have", 12) is 1 
+         return hw_emit_avx2_cap()
   if c0 is 102
     if kw_is(wp, "f64_to_bits", 11) is 1
       dummy: one_args()
@@ -6602,6 +6632,12 @@ tco_shape a lim:
        return 0
   return 1
 st_stop q lim:
+  # C3a-2: flush the buffered print group before halting, so a programme
+  # that ends in halt keeps the output it produced.
+  if buf_on is 1
+    poke_byte(code,clen,232)
+    poke_i32(code,clen + 1,pf_addr - clen - 5)
+    clen: clen+5
   # mov eax,SYS_EXIT ; xor edi,edi ; syscall (a normal halt exits 0)
   poke_byte(code,clen,184)
   poke_i32(code,clen + 1,SYS_EXIT)
@@ -10924,6 +10960,8 @@ dce_live_words dlp dln:
       if kw_at(dlp, dli, "mem_copy", 8) is 1
            pre_v: 1
     if dlc is 104
+      if kw_at(dlp, dli, "hw_crc32", 8) is 1
+           pre_h: 1
       if kw_at(dlp, dli, "hw_sha256", 9) is 1
            pre_h: 1
       if kw_at(dlp, dli, "hw_aesctr", 9) is 1
@@ -10931,6 +10969,10 @@ dce_live_words dlp dln:
       if kw_at(dlp, dli, "hw_ecb_enc", 10) is 1
            pre_h: 1
       if kw_at(dlp, dli, "hw_ecb_dec", 10) is 1
+           pre_h: 1
+      if kw_at(dlp, dli, "hw_chacha20", 11) is 1
+           pre_h: 1
+      if kw_at(dlp, dli, "hw_avx2_have", 12) is 1
            pre_h: 1
     if dlc is 97
       if kw_at(dlp, dli, "array_sum", 9) is 1
@@ -10946,6 +10988,9 @@ dce_live_words dlp dln:
            pre_r: 1
       if kw_at(dlp, dli, "dot_product_f64", 15) is 1
            pre_r: 1
+    if dlc is 119
+      if kw_at(dlp, dli, "write_out", 9) is 1
+           pre_w: 1
     dli: dli + 1
   return 0
 dce_live_scan dsn:
@@ -10953,6 +10998,8 @@ dce_live_scan dsn:
   pre_v: 0
   pre_h: 0
   pre_r: 0
+  pre_w: 0
+  buf_on: 0
   dsb: arena + DCE_HASH
   dsp: 0
   dsl: 0
@@ -10986,6 +11033,11 @@ dce_live_scan dsn:
                 if peek_byte(dsb, dss * 32 + 16) is 1
                      dsl: 1
     dsp: dse + 1
+  # C3a-2: choose the print path only after the whole graph has been walked.
+  if pre_p is 1
+    if need_rt is 1
+      if pre_w is 0
+           buf_on: 1
   return 0
 dce_scan n:
   # Keep a conservative verdict until the graph has been fully validated.  N08
@@ -12022,27 +12074,61 @@ emit_print_str:
   jmp_b(sl)                    # jmp scan
   patch_at(sdh)
   # write(1, rsi, rdx): the scan left the buffer in rsi and its length in rdx.
-  poke_byte(code,clen,191)
-  poke_i32(code,clen + 1,1)
-  clen: clen+5
-  poke_byte(code,clen,184)
-  poke_i32(code,clen + 1,SYS_WRITE)
-  clen: clen+5
-  poke_i32(code,clen,1295)
-  clen: clen+2
+  # C3a-2: a buffered image hands the same pair to the pump instead, which
+  # keeps the twelve-byte slot (call plus nops) so both paths are the same
+  # size and every later offset is identical.
+  if buf_on is 1
+    poke_byte(code,clen,232)                 # call pw_append
+    poke_i32(code,clen + 1,pw_addr - clen - 5)
+    clen: clen+5
+    poke_byte(code,clen,144)
+    poke_byte(code,clen+1,144)
+    poke_byte(code,clen+2,144)
+    poke_byte(code,clen+3,144)
+    poke_byte(code,clen+4,144)
+    poke_byte(code,clen+5,144)
+    poke_byte(code,clen+6,144)
+    clen: clen+7
+  if buf_on is 0
+    poke_byte(code,clen,191)
+    poke_i32(code,clen + 1,1)
+    clen: clen+5
+    poke_byte(code,clen,184)
+    poke_i32(code,clen + 1,SYS_WRITE)
+    clen: clen+5
+    poke_i32(code,clen,1295)
+    clen: clen+2
   # write(1, "\n", 1): mov edi,1 ; lea rsi,[rip+nl] ; mov edx,1 ; mov eax,1 ; syscall
-  poke_byte(code,clen,191)
-  poke_i32(code,clen + 1,1)
-  clen: clen+5
+  # C3a-2: a buffered image keeps the newline pair (rsi, rdx) and skips the
+  # dead `mov edi,1`; the twelve-byte write slot becomes call plus nops.
+  if buf_on is 1
+    poke_byte(code,clen,144)
+    poke_byte(code,clen+1,144)
+    poke_byte(code,clen+2,144)
+    poke_byte(code,clen+3,144)
+    poke_byte(code,clen+4,144)
+    clen: clen+5
+  if buf_on is 0
+    poke_byte(code,clen,191)
+    poke_i32(code,clen + 1,1)
+    clen: clen+5
   lea_data_si(nl_off)
   poke_byte(code,clen,186)
   poke_i32(code,clen + 1,1)
   clen: clen+5
-  poke_byte(code,clen,184)
-  poke_i32(code,clen + 1,SYS_WRITE)
-  clen: clen+5
-  poke_i32(code,clen,1295)
-  clen: clen+2
+  if buf_on is 1
+    poke_byte(code,clen,232)                 # call pw_append
+    poke_i32(code,clen + 1,pw_addr - clen - 5)
+    clen: clen+5
+    poke_byte(code,clen,144)
+    poke_byte(code,clen+1,144)
+    clen: clen+2
+  if buf_on is 0
+    poke_byte(code,clen,184)
+    poke_i32(code,clen + 1,SYS_WRITE)
+    clen: clen+5
+    poke_i32(code,clen,1295)
+    clen: clen+2
   # Epilogue: print_str entered with `push rbp; mov rbp,rsp`, so it must
   # leave the frame and return instead of falling into the next routine.
   poke_byte(code,clen,201)
@@ -13133,6 +13219,371 @@ emit_hw:
   clen: clen+4
   poke_i32(code,clen,50015)
   clen: clen+4
+  # C3a-2: reflected IEEE CRC-32.  k_crc32(state, p, n) folds 16-byte
+  # blocks with PCLMULQDQ and finishes the 16-byte accumulator plus the
+  # tail bit-serially, so the blob needs no table, no data reference and
+  # no relocation.  crc32.sov calls it through hw_have() only for n >= 64;
+  # the table stays the fallback (and the only path with --no-simd).
+  hw_crc_addr: clen
+  poke_i32(code,clen,1240631625)
+  clen: clen+4
+  poke_i32(code,clen,2202588041)
+  clen: clen+4
+  poke_i32(code,clen,2182025466)
+  clen: clen+4
+  poke_i32(code,clen,143)
+  clen: clen+4
+  poke_i32(code,clen,47176)
+  clen: clen+4
+  poke_i32(code,clen,994443264)
+  clen: clen+4
+  poke_i32(code,clen,1214670183)
+  clen: clen+4
+  poke_i32(code,clen,1221619215)
+  clen: clen+4
+  poke_i32(code,clen,184)
+  clen: clen+4
+  poke_i32(code,clen,2773249792)
+  clen: clen+4
+  poke_i32(code,clen,256403099)
+  clen: clen+4
+  poke_i32(code,clen,258398318)
+  clen: clen+4
+  poke_i32(code,clen,258397036)
+  clen: clen+4
+  poke_i32(code,clen,267636590)
+  clen: clen+4
+  poke_i32(code,clen,258344559)
+  clen: clen+4
+  poke_i32(code,clen,2303312367)
+  clen: clen+4
+  poke_i32(code,clen,3766700496)
+  clen: clen+4
+  poke_i32(code,clen,1217220080)
+  clen: clen+4
+  poke_i32(code,clen,1096176)
+  clen: clen+4
+  poke_i32(code,clen,961282048)
+  clen: clen+4
+  poke_i32(code,clen,3290134473)
+  clen: clen+4
+  poke_i32(code,clen,3796138467)
+  clen: clen+4
+  poke_i32(code,clen,2044969984)
+  clen: clen+4
+  poke_i32(code,clen,3306285636)
+  clen: clen+4
+  poke_i32(code,clen,3320180697)
+  clen: clen+4
+  poke_i32(code,clen,235204569)
+  clen: clen+4
+  poke_i32(code,clen,281117512)
+  clen: clen+4
+  poke_i32(code,clen,2202591467)
+  clen: clen+4
+  poke_i32(code,clen,267589868)
+  clen: clen+4
+  poke_i32(code,clen,824444031)
+  clen: clen+4
+  poke_i32(code,clen,3867756799)
+  clen: clen+4
+  poke_i32(code,clen,4282)
+  clen: clen+4
+  poke_i32(code,clen,2418688)
+  clen: clen+4
+  poke_i32(code,clen,2370502656)
+  clen: clen+4
+  poke_i32(code,clen,2303459892)
+  clen: clen+4
+  poke_i32(code,clen,3257486554)
+  clen: clen+4
+  poke_i32(code,clen,5608)
+  clen: clen+4
+  poke_i32(code,clen,3296937984)
+  clen: clen+4
+  poke_i32(code,clen,2012792088)
+  clen: clen+4
+  poke_i32(code,clen,3905157257)
+  clen: clen+4
+  poke_i32(code,clen,6)
+  clen: clen+4
+  poke_i32(code,clen,2306341061)
+  clen: clen+4
+  poke_i32(code,clen,2236138488)
+  clen: clen+4
+  poke_i32(code,clen,254178514)
+  clen: clen+4
+  poke_i32(code,clen,3341878966)
+  clen: clen+4
+  poke_i32(code,clen,2233)
+  clen: clen+4
+  poke_i32(code,clen,3522726144)
+  clen: clen+4
+  poke_i32(code,clen,31491055)
+  clen: clen+4
+  poke_i32(code,clen,539351287)
+  clen: clen+4
+  poke_i32(code,clen,837662851)
+  clen: clen+4
+  poke_i32(code,clen,1976172487)
+  clen: clen+4
+  poke_i32(code,clen,3338619116)
+  clen: clen+4
+  poke_i32(code,clen,1976237896)
+  clen: clen+4
+  poke_byte(code,clen,218)
+  clen: clen+1
+  poke_byte(code,clen,195)
+  clen: clen+1
+  hw_cha_addr: clen
+  poke_i32(code,clen,2163835208)
+  clen: clen+4
+  poke_i32(code,clen,251658240)
+  clen: clen+4
+  poke_i32(code,clen,122754)
+  clen: clen+4
+  poke_i32(code,clen,1870316800)
+  clen: clen+4
+  poke_i32(code,clen,1870316807)
+  clen: clen+4
+  poke_i32(code,clen,2059735119)
+  clen: clen+4
+  poke_i32(code,clen,3307231087)
+  clen: clen+4
+  poke_i32(code,clen,811560826)
+  clen: clen+4
+  poke_i32(code,clen,943539140)
+  clen: clen+4
+  poke_i32(code,clen,1136918976)
+  clen: clen+4
+  poke_i32(code,clen,29964341)
+  clen: clen+4
+  poke_i32(code,clen,942490564)
+  clen: clen+4
+  poke_i32(code,clen,1136918994)
+  clen: clen+4
+  poke_i32(code,clen,31143973)
+  clen: clen+4
+  poke_i32(code,clen,440)
+  clen: clen+4
+  poke_i32(code,clen,4024026368)
+  clen: clen+4
+  poke_i32(code,clen,1861862884)
+  clen: clen+4
+  poke_i32(code,clen,1575208168)
+  clen: clen+4
+  poke_i32(code,clen,3305235768)
+  clen: clen+4
+  poke_i32(code,clen,3101490725)
+  clen: clen+4
+  poke_i32(code,clen,2)
+  clen: clen+4
+  poke_i32(code,clen,4033804741)
+  clen: clen+4
+  poke_i32(code,clen,944628676)
+  clen: clen+4
+  poke_i32(code,clen,4257546742)
+  clen: clen+4
+  poke_i32(code,clen,2110127727)
+  clen: clen+4
+  poke_i32(code,clen,2110111871)
+  clen: clen+4
+  poke_i32(code,clen,2110114175)
+  clen: clen+4
+  poke_i32(code,clen,2110116479)
+  clen: clen+4
+  poke_i32(code,clen,179886975)
+  clen: clen+4
+  poke_i32(code,clen,251658240)
+  clen: clen+4
+  poke_i32(code,clen,17439)
+  clen: clen+4
+  poke_i32(code,clen,3254713797)
+  clen: clen+4
+  poke_i32(code,clen,3639600581)
+  clen: clen+4
+  poke_i32(code,clen,4084391365)
+  clen: clen+4
+  poke_i32(code,clen,1926612240)
+  clen: clen+4
+  poke_i32(code,clen,3720679635)
+  clen: clen+4
+  poke_i32(code,clen,3989167595)
+  clen: clen+4
+  poke_i32(code,clen,4123382782)
+  clen: clen+4
+  poke_i32(code,clen,3720727279)
+  clen: clen+4
+  poke_i32(code,clen,3305959794)
+  clen: clen+4
+  poke_i32(code,clen,349270741)
+  clen: clen+4
+  poke_i32(code,clen,3454787013)
+  clen: clen+4
+  poke_i32(code,clen,3254713797)
+  clen: clen+4
+  poke_i32(code,clen,3639600581)
+  clen: clen+4
+  poke_i32(code,clen,4084391365)
+  clen: clen+4
+  poke_i32(code,clen,1926612232)
+  clen: clen+4
+  poke_i32(code,clen,3720681683)
+  clen: clen+4
+  poke_i32(code,clen,3989167595)
+  clen: clen+4
+  poke_i32(code,clen,4123382782)
+  clen: clen+4
+  poke_i32(code,clen,3720727279)
+  clen: clen+4
+  poke_i32(code,clen,3305632114)
+  clen: clen+4
+  poke_i32(code,clen,433156821)
+  clen: clen+4
+  poke_i32(code,clen,3454787013)
+  clen: clen+4
+  poke_i32(code,clen,3379625413)
+  clen: clen+4
+  poke_i32(code,clen,1895679289)
+  clen: clen+4
+  poke_i32(code,clen,4257566418)
+  clen: clen+4
+  poke_i32(code,clen,3314801520)
+  clen: clen+4
+  poke_i32(code,clen,3317825277)
+  clen: clen+4
+  poke_i32(code,clen,3319328741)
+  clen: clen+4
+  poke_i32(code,clen,284390109)
+  clen: clen+4
+  poke_i32(code,clen,3547518405)
+  clen: clen+4
+  poke_i32(code,clen,3957179664)
+  clen: clen+4
+  poke_i32(code,clen,4276995549)
+  clen: clen+4
+  poke_i32(code,clen,4025861587)
+  clen: clen+4
+  poke_i32(code,clen,1927136714)
+  clen: clen+4
+  poke_i32(code,clen,3586460913)
+  clen: clen+4
+  poke_i32(code,clen,3306475890)
+  clen: clen+4
+  poke_i32(code,clen,3318606813)
+  clen: clen+4
+  poke_i32(code,clen,3317825277)
+  clen: clen+4
+  poke_i32(code,clen,3319328741)
+  clen: clen+4
+  poke_i32(code,clen,150172381)
+  clen: clen+4
+  poke_i32(code,clen,3547518405)
+  clen: clen+4
+  poke_i32(code,clen,3957179672)
+  clen: clen+4
+  poke_i32(code,clen,4276995549)
+  clen: clen+4
+  poke_i32(code,clen,4025861587)
+  clen: clen+4
+  poke_i32(code,clen,1927136714)
+  clen: clen+4
+  poke_i32(code,clen,3586459633)
+  clen: clen+4
+  poke_i32(code,clen,3306803570)
+  clen: clen+4
+  poke_i32(code,clen,3318606813)
+  clen: clen+4
+  poke_i32(code,clen,2479452413)
+  clen: clen+4
+  poke_i32(code,clen,3530620357)
+  clen: clen+4
+  poke_i32(code,clen,1895679310)
+  clen: clen+4
+  poke_i32(code,clen,3900914139)
+  clen: clen+4
+  poke_i32(code,clen,696585985)
+  clen: clen+4
+  poke_i32(code,clen,3305111551)
+  clen: clen+4
+  poke_i32(code,clen,3237903809)
+  clen: clen+4
+  poke_i32(code,clen,4269130180)
+  clen: clen+4
+  poke_i32(code,clen,1841415369)
+  clen: clen+4
+  poke_i32(code,clen,3250901758)
+  clen: clen+4
+  poke_i32(code,clen,3319529061)
+  clen: clen+4
+  poke_i32(code,clen,3307663353)
+  clen: clen+4
+  poke_i32(code,clen,3307372538)
+  clen: clen+4
+  poke_i32(code,clen,275181553)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,4025074960)
+  clen: clen+4
+  poke_i32(code,clen,4207222886)
+  clen: clen+4
+  poke_i32(code,clen,3307233919)
+  clen: clen+4
+  poke_i32(code,clen,812052449)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,2112078896)
+  clen: clen+4
+  poke_i32(code,clen,3305227321)
+  clen: clen+4
+  poke_i32(code,clen,1080487897)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,2112078912)
+  clen: clen+4
+  poke_i32(code,clen,3305229369)
+  clen: clen+4
+  poke_i32(code,clen,1348923353)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,2112078928)
+  clen: clen+4
+  poke_i32(code,clen,3305231417)
+  clen: clen+4
+  poke_i32(code,clen,1617358809)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,2112078944)
+  clen: clen+4
+  poke_i32(code,clen,3305233465)
+  clen: clen+4
+  poke_i32(code,clen,1885794265)
+  clen: clen+4
+  poke_i32(code,clen,1652554437)
+  clen: clen+4
+  poke_i32(code,clen,4263888240)
+  clen: clen+4
+  poke_i32(code,clen,3330361567)
+  clen: clen+4
+  poke_i32(code,clen,128)
+  clen: clen+4
+  poke_i32(code,clen,2160230728)
+  clen: clen+4
+  poke_i32(code,clen,1207959552)
+  clen: clen+4
+  poke_i32(code,clen,8448385)
+  clen: clen+4
+  poke_i32(code,clen,2265907200)
+  clen: clen+4
+  poke_i32(code,clen,4294966902)
+  clen: clen+4
+  poke_i32(code,clen,3279419589)
+  clen: clen+4
   return 0
 emit_reduce:
   vr_base: clen
@@ -13984,6 +14435,43 @@ hw_emit_sha_cap:
   if peek_byte(src,ep) is 41 
        ep: ep + 1
   return 0
+hw_emit_avx2_cap:
+  hi: 1
+  # AVX2 is CPUID.7.0:EBX[5].  The chacha kernel is always in the image, so a
+  # host without AVX2 falls back to the portable core instead of #UD.
+  if simd_off is 1
+    poke_byte(code,clen,49)
+    poke_byte(code,clen+1,192)
+    clen: clen+2
+  if not
+    poke_byte(code,clen,83)
+    poke_byte(code,clen+1,81)
+    poke_byte(code,clen+2,82)
+    clen: clen+3
+    poke_i32(code,clen,184)
+    clen: clen+1
+    poke_i32(code,clen,7)
+    clen: clen+4
+    poke_byte(code,clen,49)
+    poke_byte(code,clen+1,201)
+    clen: clen+2
+    poke_byte(code,clen,15)
+    poke_byte(code,clen+1,162)
+    clen: clen+2
+    poke_byte(code,clen,137)
+    poke_byte(code,clen+1,216)
+    clen: clen+2
+    w3(193,232,5)
+    w3(131,224,1)
+    poke_byte(code,clen,90)
+    poke_byte(code,clen+1,89)
+    poke_byte(code,clen+2,91)
+    clen: clen+3
+  ep: ep + 1
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
 hw_pa:
   hi: 1
   poke_byte(code,clen,80)       # push rax
@@ -14167,51 +14655,246 @@ emit_coresec:
   clen: clen + 1
   return t
 emit_prelude:
+  # C3a-2: buffered print group.  One blob carries both entry points: the
+  # append pump at pw_addr and the flush at pw_addr + 204.  Its four
+  # placeholder displacements name the buffer-pointer cell, and the fill
+  # level is the qword at cell+8192 inside the same anonymous map.
+  if buf_on is 1
+    pw_addr: clen
+    poke_i32(code,clen,265454920)
+    clen: clen+4
+    poke_i32(code,clen,41348)
+    clen: clen+4
+    poke_i32(code,clen,4202776576)
+    clen: clen+4
+    poke_i32(code,clen,8192)
+    clen: clen+4
+    poke_i32(code,clen,9799439)
+    clen: clen+4
+    poke_i32(code,clen,1381367808)
+    clen: clen+4
+    poke_i32(code,clen,34442060)
+    clen: clen+4
+    poke_i32(code,clen,1300168704)
+    clen: clen+4
+    poke_i32(code,clen,913688965)
+    clen: clen+4
+    poke_i32(code,clen,4281422422)
+    clen: clen+4
+    poke_i32(code,clen,3145918)
+    clen: clen+4
+    poke_i32(code,clen,244224)
+    clen: clen+4
+    poke_i32(code,clen,3124822016)
+    clen: clen+4
+    poke_i32(code,clen,34)
+    clen: clen+4
+    poke_i32(code,clen,4290824009)
+    clen: clen+4
+    poke_i32(code,clen,1174405119)
+    clen: clen+4
+    poke_i32(code,clen,163105073)
+    clen: clen+4
+    poke_i32(code,clen,251658240)
+    clen: clen+4
+    poke_i32(code,clen,1214142981)
+    clen: clen+4
+    poke_i32(code,clen,1836630149)
+    clen: clen+4
+    poke_i32(code,clen,50694472)
+    clen: clen+4
+    poke_i32(code,clen,1233059840)
+    clen: clen+4
+    poke_i32(code,clen,2337128841)
+    clen: clen+4
+    poke_i32(code,clen,2097281)
+    clen: clen+4
+    poke_i32(code,clen,536918272)
+    clen: clen+4
+    poke_i32(code,clen,692846592)
+    clen: clen+4
+    poke_i32(code,clen,3510192321)
+    clen: clen+4
+    poke_i32(code,clen,1508380531)
+    clen: clen+4
+    poke_i32(code,clen,1157627904)
+    clen: clen+4
+    poke_i32(code,clen,2337062961)
+    clen: clen+4
+    poke_i32(code,clen,525)
+    clen: clen+4
+    poke_i32(code,clen,1281251967)
+    clen: clen+4
+    poke_i32(code,clen,21811081)
+    clen: clen+4
+    poke_i32(code,clen,3247000775)
+    clen: clen+4
+    poke_i32(code,clen,1238434120)
+    clen: clen+4
+    poke_i32(code,clen,536906121)
+    clen: clen+4
+    poke_i32(code,clen,2303197184)
+    clen: clen+4
+    poke_i32(code,clen,3380955345)
+    clen: clen+4
+    poke_i32(code,clen,3054440564)
+    clen: clen+4
+    poke_i32(code,clen,1208453126)
+    clen: clen+4
+    poke_i32(code,clen,4282959615)
+    clen: clen+4
+    poke_i32(code,clen,3388950727)
+    clen: clen+4
+    poke_i32(code,clen,3905155189)
+    clen: clen+4
+    poke_i32(code,clen,28)
+    clen: clen+4
+    poke_i32(code,clen,447)
+    clen: clen+4
+    poke_i32(code,clen,112640)
+    clen: clen+4
+    poke_i32(code,clen,84869120)
+    clen: clen+4
+    poke_i32(code,clen,3210631875)
+    clen: clen+4
+    poke_i32(code,clen,1)
+    clen: clen+4
+    poke_i32(code,clen,440)
+    clen: clen+4
+    poke_i32(code,clen,3271888640)
+    clen: clen+4
+    poke_i32(code,clen,2337034838)
+    clen: clen+4
+    poke_i32(code,clen,269)
+    clen: clen+4
+    poke_i32(code,clen,3380956543)
+    clen: clen+4
+    poke_i32(code,clen,2336826996)
+    clen: clen+4
+    poke_i32(code,clen,2097297)
+    clen: clen+4
+    poke_i32(code,clen,3531950080)
+    clen: clen+4
+    poke_i32(code,clen,2303466100)
+    clen: clen+4
+    poke_i32(code,clen,114638)
+    clen: clen+4
+    poke_i32(code,clen,28835840)
+    clen: clen+4
+    poke_i32(code,clen,251658240)
+    clen: clen+4
+    poke_i32(code,clen,2177321221)
+    clen: clen+4
+    poke_i32(code,clen,8192)
+    clen: clen+4
+    poke_i32(code,clen,0)
+    clen: clen+4
+    poke_byte(code,clen,90)
+    clen: clen+1
+    poke_byte(code,clen,94)
+    clen: clen+1
+    poke_byte(code,clen,195)
+    clen: clen+1
+    dummy: rf_at(pw_addr + 27,pbuf_off)
+    dummy: rf_at(pw_addr + 83,pbuf_off)
+    dummy: rf_at(pw_addr + 121,pbuf_off)
+    dummy: rf_at(pw_addr + 209,pbuf_off)
+    pf_addr: pw_addr + 204
+  if pre_p is 1
   # P4.2: the decimal printer, its digit loop and print_str are one group.
   # A program that never names print carries none of them, and the digit
   # table/newline literal it would have allocated disappears too.
-  if pre_p is 1
     pi_addr: clen
-    poke_i64(code,clen,3525336957436119125)
-    clen: clen+8
-    poke_i64(code,clen,61697196605410636)
-    clen: clen+7
-    test_rax()
-    poke_i32(code,clen,35087)
-    clen: clen+2
-    hp1: hole()
-    poke_i64(code,clen,1903775250248)
-    clen: clen+8
+    poke_i32(code,clen,3850979413)
+    clen: clen+4
+    poke_i32(code,clen,820806472)
+    clen: clen+4
+    poke_i32(code,clen,4283272524)
+    clen: clen+4
+    poke_i32(code,clen,3628451656)
+    clen: clen+4
     poke_i32(code,clen,0)
+    clen: clen+4
+    poke_i32(code,clen,2042660168)
+    clen: clen+4
+    poke_i32(code,clen,3640084491)
+    clen: clen+4
+    poke_i32(code,clen,3628451656)
+    clen: clen+4
+    poke_i32(code,clen,1)
+    clen: clen+4
+    poke_i32(code,clen,3436034376)
+    clen: clen+4
+    poke_i32(code,clen,3435973836)
+    clen: clen+4
+    poke_i32(code,clen,65785036)
+    clen: clen+4
+    poke_i32(code,clen,1238403400)
+    clen: clen+4
+    poke_i32(code,clen,4148741001)
+    clen: clen+4
+    poke_i32(code,clen,3938535649)
+    clen: clen+4
+    poke_i32(code,clen,76367875)
+    clen: clen+4
+    poke_i32(code,clen,3221309586)
+    clen: clen+4
+    poke_i32(code,clen,1103309129)
+    clen: clen+4
+    poke_i32(code,clen,1227932544)
+    clen: clen+4
+    poke_i32(code,clen,2286275071)
+    clen: clen+4
+    poke_i32(code,clen,3531950105)
+    clen: clen+4
+    poke_i32(code,clen,2202589813)
+    clen: clen+4
+    poke_i32(code,clen,1946212477)
+    clen: clen+4
+    poke_i32(code,clen,3388950791)
+    clen: clen+4
+    poke_i32(code,clen,755091009)
+    clen: clen+4
+    poke_i32(code,clen,184501702)
+    clen: clen+4
+    poke_i32(code,clen,1290438984)
+    clen: clen+4
+    poke_i32(code,clen,2303511081)
+    clen: clen+4
+    poke_i32(code,clen,114638)
+    clen: clen+4
+    poke_byte(code,clen,0)
     clen: clen+1
-    patch_at(hp1)
-    poke_i64(code,clen,702792)
-    clen: clen+8
-    poke_i32(code,clen,0)
+    poke_byte(code,clen,0)
+    clen: clen+1
+    # C3a-2: the printer body ends on the fd load.  Both write paths take
+    # the same 12 bytes, so every offset after this point is path
+    # independent: the digits go to the buffer pump (which owns the
+    # syscall and the flush) or straight to fd 1.
+    if buf_on is 1
+      poke_byte(code,clen,232)                 # call pw_append
+      poke_i32(code,clen+1,pw_addr - clen - 5)
+      clen: clen+5
+      poke_byte(code,clen,144)
+      poke_byte(code,clen+1,144)
+      poke_byte(code,clen+2,144)
+      poke_byte(code,clen+3,144)
+      poke_byte(code,clen+4,144)
+      poke_byte(code,clen+5,144)
+      poke_byte(code,clen+6,144)
+      clen: clen+7
+    if buf_on is 0
+      poke_i64(code,clen,1423867557970360)     # mov eax,1 ; syscall
+      clen: clen+7
+      poke_byte(code,clen,144)
+      poke_byte(code,clen+1,144)
+      poke_byte(code,clen+2,144)
+      poke_byte(code,clen+3,144)
+      poke_byte(code,clen+4,144)
+      clen: clen+5
+    poke_byte(code,clen,201)                   # leave
+    poke_byte(code,clen+1,195)                 # ret
     clen: clen+2
-    dl: clen
-    poke_i64(code,clen,3513512436026626609)
-    clen: clen+8
-    poke_i64(code,clen,19276916981577)
-    clen: clen+6
-    test_rax()
-    jcc_b(133, dl)               # jnz digits
-    poke_i32(code,clen,14386501)
-    clen: clen+3
-    poke_i32(code,clen,33807)
-    clen: clen+2
-    hs: hole()
-    poke_i64(code,clen,12668324970889033)
-    clen: clen+7
-    patch_at(hs)
-    poke_i64(code,clen,5542393233947968966)
-    clen: clen+8
-    poke_i64(code,clen,492368764389929)
-    clen: clen+8
-    poke_i64(code,clen,1080863910580977664 + SYS_WRITE * 16777216)
-    clen: clen+8
-    poke_i32(code,clen,12830981)
-    clen: clen+3
     nl_off: dlen
     poke_byte(dbuf,dlen,10)
     dlen: dlen + 1
@@ -15095,6 +15778,13 @@ main argc argv:
   # code.  nlen is the normalised length of root plus tail (and of the expanded
   # modules on the  path), so unreachable helpers now cost nothing.
   dummy: dce_scan(nlen)
+  # C3a-2: the buffered print group keeps its buffer pointer in one 8-byte
+  # cell; the fill level rides at cell+8192 inside the anonymous map, so the
+  # image pays eight data bytes rather than eight KiB.  The write forces the
+  # writable page the runtime image already has.
+  if buf_on is 1
+    pbuf_off: dcell()
+    dat_mut: 1
   # P1.8: argv comes directly from the initial stack.  The startup choice is
   # emitted only now that main-rooted DCE has produced the runtime verdict.
   if need_rt is 1
@@ -15127,11 +15817,25 @@ main argc argv:
   clen: clen+1
   main_fix: hole()
   entry_fix: main_fix
+  if buf_on is 1
+    # C3a-2: drain the print buffer before the exit syscall.  The sequence
+    # that follows exits with main's value (`mov edi,eax`), so rax is kept
+    # across the call.  The flush routine is laid down by emit_prelude
+    # below, so the call is a hole until then.
+    poke_byte(code,clen,80)                  # push rax
+    clen: clen+1
+    poke_byte(code,clen,232)                 # call pw_flush
+    clen: clen+1
+    pbuf_fix: hole()
+    poke_byte(code,clen,88)                  # pop rax
+    clen: clen+1
   poke_i64(code,clen,1080863911587661705)
   clen: clen+8
   poke_i32(code,clen,5)
   clen: clen+1
   emit_prelude()
+  if buf_on is 1
+       poke_i32(code,pbuf_fix,pf_addr - pbuf_fix - 4)
   compile_src(nlen)
   # P1.6: bake the compile-time capability opt-ins into the runtime's data
   # cells before the image is written; _sov_startup reads them when it builds

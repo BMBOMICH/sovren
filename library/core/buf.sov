@@ -1,4 +1,8 @@
 use mem
+# C3a-2: length-tracked appends.  buf_add_n is the primitive: the caller knows
+# how many bytes it is handing over, so no terminator scan is needed.  An
+# eight-byte piece is copied with one unaligned qword move -- legal because a
+# length of eight or more means those eight bytes belong to the source.
 buf_new n:
     if n < 16 
          n: 16
@@ -23,8 +27,7 @@ buf_add p b:
     poke_byte(p, 16 + n, b)
     poke_i64(p, 8, n + 1)
     return p
-buf_add_str p s:
-    m: _sov_strlen(s)
+buf_add_n p s m:
     if m is 0
         return p
     cap: peek_i64(p, 0)
@@ -38,9 +41,22 @@ buf_add_str p s:
         poke_i64(q, 8, n)
         mem_copy(q + 16, p + 16, n)
         p: q
-    mem_copy(p + 16 + n, s, m)
+    d: p + 16
+    d: d + n
+    if m > 7
+        poke_i64(d, 0, peek_i64(s, 0))
+        if m > 8
+            d2: d + 8
+            s2: s + 8
+            m2: m - 8
+            mem_copy(d2, s2, m2)
+    if m < 8
+        mem_copy(d, s, m)
     poke_i64(p, 8, n + m)
     return p
+buf_add_str p s:
+    m: _sov_strlen(s)
+    return buf_add_n(p, s, m)
 buf_text p:
     n: buf_len(p)
     s: mem_new(n + 1)
