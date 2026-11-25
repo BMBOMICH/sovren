@@ -41,6 +41,8 @@ CHECKS = [
      [PY, 'tools/fast/limits.py'], 120),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
      [PY, 'tools/fast/f64.py'], 180),
+    ('loopvectors', 'counted-loop/SLP semantics, tails, aliases and CPU fallback',
+     [PY, 'tools/fast/loop_vectors.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

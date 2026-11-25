@@ -2239,3 +2239,113 @@ remove are still there -- roughly twenty of the loop's twenty-seven
 instructions are integer bookkeeping.  Promoting the counter into one of the
 callee-saved pool registers for the whole task is the next slice (`C3b-2b`),
 and the number above is the baseline it has to beat.
+
+
+## C3b-2b-1 (2026-11-26, x86-64): counted-loop homes, SIB, BCE and AVX2
+
+This continues `7ace25c` in `/root/sovren_fast`, on the i3-10100 / WSL2
+x86-64 host. Every compile and test was sequential, with `SOV_X86_ONLY=1`,
+`ulimit -v 1048576` and `timeout -k 2s 15s`; each check used a private
+temporary directory which was removed on exit. No master gate, disk translation
+cache or perf recording was used. The ARM64 core/artifacts, old-cport and
+assembler are unchanged.
+
+### Implemented scope and safety proof
+
+* `lir_x_sr` folds multiplication by 2/4/8 into a memory row's SIB scale.
+  Checked multiplication retains its overflow guard (duplicates for the same
+  unchanged counter may share one guard). Memory loads read directly into XMM
+  when every consumer is a float operation; a last-use multiply can reuse its
+  input XMM home.
+* `lir_x_iprom` runs **after ordinary value allocation**. It coalesces one hot
+  unit-step induction slot into a callee-saved register only if no unrelated
+  assigned interval overlaps the local's lifetime. It rejects address-taken and
+  secret locals; it never reserves a blanket bank of five registers.
+* `lir_x_bce` proves zero initialization, the header `i < n`, an invariant `n`
+  and exactly one unit update before removing a matching bounds operation's
+  guard. Alternate entries, bypass back edges and local-address aliases reject
+  the proof. Unproved accesses keep the parser's original guard. The existing
+  bespoke `hi: 1` assembly functions remain byte-for-byte unchanged in source.
+* The counted-loop recognizer accepts contiguous i64 reductions/copies,
+  wrapping i32 add/multiply maps, and binary64 maps and reductions. AVX2 paths
+  check CPUID leaf availability, AVX/XSAVE/OSXSAVE, XCR0 XMM+YMM state and AVX2.
+  Scalar loops own tails and CPU rejection; output/input range checks protect
+  maps and copies from partial aliases.
+* The SLP recognizer packs four independent binary64 or eight i32 statements.
+  Bases, operation and consecutive byte offsets must agree, group definitions
+  must have no live-out, and all memory reads must belong to the proved group.
+  CPU or alias rejection executes the original scalar statements.
+* FP reductions add lanes in original order and keep multiplication separate.
+  No implicit FMA contraction or reassociation is used: the existing exact
+  IEEE contract also applies to signed zero, subnormals, NaN payloads and
+  cancellation. General FMA legality/profitability remains open.
+
+The implementation exposed two IR issues: bounds rows used to be recorded
+before parsing their operands, and `ST_LOC` slot numbers could erase unrelated
+constant-value facts. Bounds now has an IR-aware parser path; constant facts
+are written only for actual value definitions. The larger self-build also
+exposed relocation saturation: `RF_MAX=16384` silently stopped registering
+sites and left zero displacements. The already reserved 256 KiB per table
+holds 32768 entries; the full capacity is used, with an explicit compile error
+if it fills. No arena region was moved.
+
+`tools/fast/kernels_loop.S` is the readable source for the inline instruction
+blobs; `python3 tools/fast/gen_loop_vectors.py --check` verifies all 21 byte
+emitters against GNU as. Normal compiler builds do not invoke the assembler.
+`bootstrap.sh` now honors `SOV_X86_ONLY=1` directly and neither builds nor cleans
+anything in the parked ARM64 lane.
+
+### Measurements on the shipped fixed point
+
+`loop_bench.py` recompiles both languages, validates each output, pins to one
+allowed CPU and interleaves fresh processes. The C dot is `noinline,noipa` so
+gcc cannot hoist repeated calls; no FMA/fast-math flag is used. Measurements
+include startup, input construction, computation and output in both languages.
+The array row is a new reproducible source in that harness with the plan's
+1,000,000 x 100 dimensions; it is not represented as the original unpinned
+historical source.
+
+| workload | Sovren minimum / median | gcc minimum / median | minimum ratio |
+|---|---:|---:|---:|
+| existing `tests/exec/fpdot.sov`, 10,000 x 300, gcc -O2 | 4126 / 4165 us | 3536 / 4053 us | **1.167x**, requested 1.1-1.3x met |
+| contiguous wrapping `array_sum`, 1,000,000 x 100, gcc -O3 -march=native | 47230 / 48462 us | 39589 / 41302 us | **1.193x**, <=1.2x met for this pinned source |
+| unchanged Goose `blur`, three 256 x 256 passes | 2.829 ms | 1.330 ms | **2.127x**, <=1.2x **not met** |
+
+`fpdot` prints **1299285759741** in every run. The prior recorded result was
+7060 us / 3138 us (2.25x); current ratios come from paired measurements on this
+session's host, not from dividing a current Sovren time by that older gcc time.
+Both source and twin hashes, compiler hash, exact gcc flags and timing scope
+are in `tools/fast/evidence/c3b2b1-*.json`.
+
+```
+loop_vectors.py               20/20 (tails, overflow, byte/i64 BCE, maps,
+                                   partial aliases, SLP, exact FP, forced CPU fallback)
+gen_loop_vectors.py --check   21/21 emitters identical to instruction sources
+f64.py                        2/2, 1805 op results bit-exact
+tests/conformance/native.py  58/58
+goose.py                     16/16, output byte-equal to independent C twins
+ir.py                        10/10 byte-identical with SSA_CHECK;
+                              4/4 verifier mutants rejected
+escape.py                     3/3
+flags.py                      4/4
+kernels.py                    3/3 (CRC 2.93 ms, memset 15.3 ms, memcpy 33.5 ms)
+sizes.py                      3/3 (hello 1.6 KB; self 67 ms; hello 2.3 ms)
+SOV_X86_ONLY=1 sh bootstrap.sh
+                              shipped == gen1 == gen2 == gen3
+                              two seed builds identical; launcher builds
+compiler SHA-256              2d5add5faa454493d3b8cab3b4a0b050e30713fd78c18d1991d10ddcc1682553
+compiler bytes                557,685
+```
+
+### Remaining targets are explicit
+
+This establishes the guarded contiguous-loop and SLP infrastructure, and meets
+the requested `fpdot` gate. It does **not** close all P2.7 loop-nest work:
+Goose blur's conditional stencil plus signed division remains scalar, and no
+new canonical 256-cubed matmul ratio is claimed. General loop interchange,
+strided/gather reductions and legality-proved FMA are not implemented here.
+The B-3 targets also remain open: the larger compiler currently self-builds in
+67 ms, versus the earlier 53 ms baseline, and hello is 2.3 ms versus 0.6 ms.
+The sizes gate's 3/3 is its regression/layout gate, **not** proof of those
+front-end targets. Whole-program specialization and the full crypto/I/O audit
+are separate following work, not claimed by this commit.
