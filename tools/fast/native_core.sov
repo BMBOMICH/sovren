@@ -5972,6 +5972,25 @@ do_call wp wl:
     if kw_is(wp, "hw_avx2_have", 12) is 1 
          return hw_emit_avx2_cap()
   if c0 is 102
+    # C3b: binary64 arithmetic goes to SSE2 instead of the software library.
+    if kw_is(wp, "f64_add", 7) is 1
+         return f64_sd(242,15,88)
+    if kw_is(wp, "f64_sub", 7) is 1
+         return f64_sd(242,15,92)
+    if kw_is(wp, "f64_mul", 7) is 1
+         return f64_sd(242,15,89)
+    if kw_is(wp, "f64_div", 7) is 1
+         return f64_sd(242,15,94)
+    if kw_is(wp, "f64_sqrt", 8) is 1
+         return f64_hw_sqrt()
+    if kw_is(wp, "f64_cmp", 7) is 1
+         return f64_hw_cmp()
+    if kw_is(wp, "f64_lt", 6) is 1
+         return f64_hw_lt()
+    if kw_is(wp, "f64_eq", 6) is 1
+         return f64_hw_eq()
+    if kw_is(wp, "f64_from_i64", 12) is 1
+         return f64_hw_from_i64()
     if kw_is(wp, "f64_to_bits", 11) is 1
       dummy: one_args()
       dummy: bitcast_pair()
@@ -15908,3 +15927,197 @@ main argc argv:
     xexec(out_path, av)
     return cli_err("cannot execute the compiled program")
   return 0
+
+# ---- C3b: binary64 arithmetic on the hardware FPU ---------------------------
+# A double is an exact 64-bit pattern inside an i64 (library/core/f64.sov), so
+# a lowered op is: pattern -> xmm, IEEE op, xmm -> pattern.  SSE2 is baseline
+# on x86-64, so there is no capability check and no prelude: a program that
+# never names an f64 op carries none of these bytes, and the software bodies in
+# the library become unreachable.  Rounding, subnormals, inf and NaN follow the
+# hardware, which is the same IEEE-754 round-to-nearest-even contract the
+# library implements; NaN payloads are not part of that contract.
+f64_p2:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  dummy: hw_pa()
+  expr_lvl(1)
+  poke_i32(code,clen,1846495334)   # movq %rax,%xmm1
+  clen: clen+4
+  poke_byte(code,clen,200)
+  clen: clen+1
+  poke_byte(code,clen,88)   # pop rax
+  clen: clen+1
+  edepth: edepth - 1
+  poke_i32(code,clen,1846495334)   # movq %rax,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,192)
+  clen: clen+1
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+f64_p1:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  poke_i32(code,clen,1846495334)   # movq %rax,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,192)
+  clen: clen+1
+  eskip()
+  if peek_byte(src,ep) is 41 
+       ep: ep + 1
+  return 0
+f64_back:
+  hi: 1
+  poke_i32(code,clen,2114930790)   # movq %xmm0,%rax
+  clen: clen+4
+  poke_byte(code,clen,192)
+  clen: clen+1
+  return 0
+f64_sd a b c:
+  hi: 1
+  dummy: f64_p2()
+  w3(a,b,c)                        # f2 0f xx c1  op %xmm1,%xmm0
+  poke_byte(code,clen,193)
+  clen: clen+1
+  dummy: f64_back()
+  return 0
+f64_hw_sqrt:
+  hi: 1
+  dummy: f64_p1()
+  poke_i32(code,clen,3226537970)   # sqrtsd %xmm0,%xmm0
+  clen: clen+4
+  dummy: f64_back()
+  return 0
+f64_hw_from_i64:
+  hi: 1
+  dummy: f64_p1()
+  poke_i32(code,clen,705644786)   # cvtsi2sd %rax,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,192)
+  clen: clen+1
+  dummy: f64_back()
+  return 0
+f64_hw_cmp:
+  hi: 1
+  dummy: f64_p2()
+  poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,15)   # seta %al
+  clen: clen+1
+  poke_byte(code,clen,151)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  poke_byte(code,clen,15)   # setb %dl
+  clen: clen+1
+  poke_byte(code,clen,146)
+  clen: clen+1
+  poke_byte(code,clen,194)
+  clen: clen+1
+  poke_byte(code,clen,15)   # setnp %cl
+  clen: clen+1
+  poke_byte(code,clen,155)
+  clen: clen+1
+  poke_byte(code,clen,193)
+  clen: clen+1
+  poke_byte(code,clen,32)   # and %cl,%dl
+  clen: clen+1
+  poke_byte(code,clen,202)
+  clen: clen+1
+  poke_byte(code,clen,15)   # movzbl %al,%eax
+  clen: clen+1
+  poke_byte(code,clen,182)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  poke_byte(code,clen,15)   # movzbl %dl,%edx
+  clen: clen+1
+  poke_byte(code,clen,182)
+  clen: clen+1
+  poke_byte(code,clen,210)
+  clen: clen+1
+  poke_byte(code,clen,41)   # sub %edx,%eax
+  clen: clen+1
+  poke_byte(code,clen,208)
+  clen: clen+1
+  poke_i32(code,clen,698)   # mov $2,%edx
+  clen: clen+4
+  poke_byte(code,clen,0)
+  clen: clen+1
+  poke_byte(code,clen,132)   # test %cl,%cl
+  clen: clen+1
+  poke_byte(code,clen,201)
+  clen: clen+1
+  poke_byte(code,clen,15)   # cmove: unordered -> 2
+  clen: clen+1
+  poke_byte(code,clen,68)
+  clen: clen+1
+  poke_byte(code,clen,194)
+  clen: clen+1
+  poke_byte(code,clen,72)   # movslq %eax,%rax
+  clen: clen+1
+  poke_byte(code,clen,99)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  return 0
+f64_hw_lt:
+  hi: 1
+  dummy: f64_p2()
+  poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,15)   # setb %al: less or unordered
+  clen: clen+1
+  poke_byte(code,clen,146)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  poke_byte(code,clen,15)   # setnp %cl: ordered
+  clen: clen+1
+  poke_byte(code,clen,155)
+  clen: clen+1
+  poke_byte(code,clen,193)
+  clen: clen+1
+  poke_byte(code,clen,32)   # and %cl,%al
+  clen: clen+1
+  poke_byte(code,clen,200)
+  clen: clen+1
+  poke_byte(code,clen,15)   # movzbl %al,%eax
+  clen: clen+1
+  poke_byte(code,clen,182)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  return 0
+f64_hw_eq:
+  hi: 1
+  dummy: f64_p2()
+  poke_i32(code,clen,3241021286)   # ucomisd %xmm1,%xmm0
+  clen: clen+4
+  poke_byte(code,clen,15)   # sete %al
+  clen: clen+1
+  poke_byte(code,clen,148)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  poke_byte(code,clen,15)   # setnp %cl
+  clen: clen+1
+  poke_byte(code,clen,155)
+  clen: clen+1
+  poke_byte(code,clen,193)
+  clen: clen+1
+  poke_byte(code,clen,32)   # and %cl,%al
+  clen: clen+1
+  poke_byte(code,clen,200)
+  clen: clen+1
+  poke_byte(code,clen,15)   # movzbl %al,%eax
+  clen: clen+1
+  poke_byte(code,clen,182)
+  clen: clen+1
+  poke_byte(code,clen,192)
+  clen: clen+1
+  return 0
+

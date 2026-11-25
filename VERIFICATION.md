@@ -1829,3 +1829,95 @@ text round trip on 24- and 80-byte buffers.  Every timing above is best-of-five
 in a fresh process; this VM's spread on the same binary is 15-30% (the `buf` row
 ranges 497-655 us), so the tables report the best and the median where they
 differ by more than a few percent.
+
+## Commit 2 (C3b-1): binary64 arithmetic on the hardware FPU
+
+`library/core/f64.sov` keeps doubles as exact 64-bit patterns in `i64` and
+implements every operation in integer arithmetic: 1,014 lines that are
+correctly rounded but cost a call plus dozens to hundreds of instructions per
+op.  That representation is also why the emulation could be removed without
+touching the language: a lowered op is just *pattern -> xmm, IEEE op, xmm ->
+pattern*, so `f64_add(a, b)` still takes two bit patterns and returns one.
+
+Nine names are now builtins that emit SSE2 inline and never call the library:
+
+| builtin | bytes emitted | note |
+| --- | --- | --- |
+| `f64_add` / `f64_sub` / `f64_mul` / `f64_div` | `66 48 0f 6e c8` `58` `66 48 0f 6e c0` `f2 0f 58/5c/59/5e c1` `66 48 0f 7e c0` | x -> xmm0, y -> xmm1, `addsd`/`subsd`/`mulsd`/`divsd`, result -> rax |
+| `f64_sqrt` | `66 48 0f 6e c0` `f2 0f 51 c0` `66 48 0f 7e c0` | `sqrtsd`, correctly rounded by the hardware |
+| `f64_from_i64` | `66 48 0f 6e c0` `f2 48 0f 2a c0` `66 48 0f 7e c0` | `cvtsi2sd`, rounds to nearest-even like the library |
+| `f64_cmp` | `ucomisd` + `seta`/`setb`/`setnp`/`and`/`movzx`/`sub`/`mov $2`/`test`/`cmove`/`movslq` | -1 / 0 / 1, and 2 when either operand is NaN |
+| `f64_lt` / `f64_eq` | `ucomisd` + `setb`/`sete` + `setnp` + `and` + `movzx` | 0 or 1; PF is tested so a NaN operand answers 0 |
+
+SSE2 is baseline on x86-64, so there is no `cpuid` gate and no prelude: a
+program that never names an f64 op carries none of these bytes (`unused use
+f64` stays 1.3 KB), and a program that does name them no longer carries the
+software bodies either, because the only references to them were the calls
+that are now gone.
+
+Lowering cannot change a finite result: the hardware rounds to nearest-even,
+which is exactly the contract `tools/fast/f64.py` asserts (`1805 op results
+bit-exact` against Python's binary64).  What does move is NaN *payloads* --
+hardware propagates and quiets the input NaN, the library canonicalised --
+and the default NaN for `0/0`, which is now the IEEE `0xfff8000000000000`
+instead of the library's `0x7ff0000000000001` (a signalling pattern).  Both
+remain NaN, and payload is explicitly outside the contract in `f64.py`.
+`tests/exec/fpbattery.sov` therefore changes 165 of its 1,312 lines, all of
+them NaN rows; `mand.sov` and `fpwide.sov` are byte-identical, and the dot
+benchmark below prints the same accumulator (`1299285759741`) as before.
+
+### Measured
+
+Both rows are the same source compiled twice: once with the pre-C3b-1
+compiler (built from `HEAD` with the new compiler, so only the lowering
+differs) and once with the shipped one.  gcc is `gcc -O3` on a C twin of the
+same loop (`-lm` for the math row).  Best of five, 1.4-2.8 GHz host.  The
+canonical plan rows are `f64 dot` 4,148 ms vs 2.28 ms and `f64 math` 9,094 ms
+vs 0.659 ms; this host is slower than the plan's reference machine on both
+sides, so the *ratio* is the number to read.
+
+| row | before | after | gcc | ratio |
+| --- | --- | --- | --- | --- |
+| `f64 dot` 10,000 x 300 (`tests/exec/fpdot.sov` loop) | 1,313 ms | **10.43 ms** (median 10.51) | 1.430 ms | 918x -> **7.3x** |
+| `f64 math` 1k x sqrt+sin+exp | 23.80 ms | **0.276 ms** (median 0.282) | 0.0242 ms | 983x -> **11.4x** |
+
+126x and 86x on the same binary, with identical checksums before and after
+(`1299285759741`; the math row prints `2` either way, so 1,000 chained
+transcendentals still land on the same integer).
+
+`f64 dot` is no longer compute-bound but *round-trip* bound: the accumulator
+is a local, so every iteration moves it GPR -> xmm -> GPR (the library
+calling convention for an `i64`-held double) and the serial `addsd` chain
+sees the move latency on top of its own 4 cycles, ~12.5 cycles per element
+against gcc's ~1.7 (gcc unrolls the reduction into independent partial sums).
+Closing that needs a value kept in an XMM register across loop iterations,
+i.e. the vectorisation/register-allocation half of C3b, which is not in this
+commit; see the gap list at the end of this section.
+
+### Gates on the committed binary
+
+```
+f64.py                2/2 (1805 op results bit-exact; hangex 18 lines, fpbattery 1312 lines)
+kernels.py            3/3 (CRC-32 16 MiB 2.84 ms 5,634 MB/s, memset 14.3 ms, memcpy 32.6 ms)
+goose.py              16/16 rows verified -> GOOSE-16 PASS
+tests/conformance/native.py   58 / 58
+sizes.py              3/3 (hello 1.5 KB; unused use f64 1.3 KB; self 40 ms, hello 2.1 ms)
+bootstrap.sh          ok x86-64 shipped == gen1 == gen2 == gen3
+                      0eac7114...  compilers/linux/compiler (454,201 B, +6,817)
+                      ok x86-64 determinism (two seed builds identical)
+                      FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
+```
+
+### Still open in C3b
+
+* `f64 dot` 7.3x and `f64 math` 11.4x are the *after* rows above; the plan
+  target is 1.0-1.2x, so this is one slice of C3b, not all of it.
+* Not lowered yet: `f64_to_i64` (needs the library's saturating out-of-range
+  answer, which `cvttsd2si` does not give), `f64_roundi`, `f64_pow2i`,
+  `f64_ldexp`, and `f64_log`/`exp`/`pow`/`sin`/`cos`/`tan`, whose polynomial
+  kernels now run on hardware primitives but which are still software
+  routines a few ULP from libm.
+* Automatic bounds-check elimination, counted-loop/SLP AVX2 vectorisation,
+  whole-program specialisation and dense `match` jump tables are untouched;
+  `array_sum`, `matmul` and `blur` still measure what they measured before
+  this commit.
