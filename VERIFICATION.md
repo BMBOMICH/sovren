@@ -2129,3 +2129,113 @@ for.  The dot figure becomes informative again once the integer side stops
 round-tripping its frame slots (C3b-2); until then this host can only resolve
 differences in that loop's total uop count, not the float half of it.
 
+
+## Commit 1 (`C3b-2a`, x86-64): the compare folds into the branch, GVN over pure rows, immediate right operands
+
+A lowered task re-emits one instruction per IR row, so three things the parser's
+own emitter had always folded were being paid again in every qualifying body.
+
+**The compare and its branch were two instructions and a byte.**  A comparison
+row materialised a 0/1 value (`cmp` + `setcc` + `movzbl` + a move into its home)
+and the branch behind it tested that value (`mov rax` + `test` + `jz`).  Eleven
+instructions around a loop head become six:
+
+```
+  mov -0x28(%rbp),%r8      ; i            mov -0x28(%rbp),%r8
+  mov -0x18(%rbp),%r9      ; n            mov -0x18(%rbp),%r9
+  mov %r8,%rax                            mov %r8,%rax
+  mov %r9,%rcx                            mov %r9,%rcx
+  cmp %rcx,%rax                           cmp %rcx,%rax
+  setl %al                                jge  exit
+  movzbl %al,%eax
+  mov %rax,%r12
+  mov %r12,%rax
+  test %rax,%rax
+  je   exit
+```
+
+`lir_x_cc` already named the condition each comparison opcode sets, so the
+branch needs only `0F 80+cc rel32` (`lir_x_jcc_cc`) through the same relative
+fixup list `lir_x_jcc` uses.  The fold fires when the comparison's value has
+exactly one reader (`IR_VLU_AT[d]` is the branch's row), that reader is a
+`IROP_BR` naming `d`, and the branch's own `F_IFNZ` bit decides whether the
+condition inverts, because a branch without it jumps on a false condition.
+
+The compare is **held back**, not emitted where it stands: `lir_x_cmpfold` only
+decides and records, and `lir_x_cmpem` emits both instructions at the branch's
+own row.  The IR puts an `IROP_LABEL` row between a comparison and its branch,
+and folding across it would leave the label sitting between `cmp` and `jcc`,
+so anything that jumped to that label would reach the jump without running the
+compare and branch on stale flags.  Emitting the compare after the label costs
+nothing and makes that entry point correct for free -- a jump to the label now
+runs the compare it needs.  It also removes the need to analyse whether a label
+is a branch target at all.
+
+**Two defects found while landing it.**  `lir_x_jcc` is a function that ends in
+its fixup and relies on the `return` after it; the new helper was inserted
+between the two, so every `jz` fell through into `lir_x_jcc_cc` and emitted a
+second jump with whatever `lab`/`cc` were left over.  And `lxo_skip` is honoured
+at the *end* of a row, so setting it at the branch row skips the row after the
+branch, not the branch -- the fold lost the first row of every loop body it
+folded.  The branch's label is also `w1` bits 8..31 (`w0` bits 8..31 hold
+`tw | fl<<8 | blk<<16`); reading it from `w0` produced a jump target of
+131,509 instead of 3, which is a segfault rather than a wrong answer.
+
+**GVN over pure rows** (`lir_x_cse`, `CSE_PASS`).  A 4096-entry open-addressed
+table keys on `(op, tw, fl, u0, u1)` -- never the destination, because a value
+is only equal to another value with the same operator and operands.  Each entry
+carries a monotone generation, bumped by every branch, call, memory row and
+store, so a stale entry reads as empty and the table never has to be cleared
+between tasks.  A repeat row becomes `IROP_MOV d, d-of-the-hit`, which the
+allocator then either keeps in a register or elides.  Only rows that cannot
+observe or change memory are numbered: 3..24 without 19/20 (`div`/`mod` trap
+and raise), plus `LD_LOC`.
+
+**Immediate right operands.**  `x op literal` arrives as two rows (`CONST_I`
+into a register, then the operator reading it), so every `i * 8`, `i + 1` and
+`i < 100` paid a move.  `lir_x_immprep` counts each value's reads and subtracts
+the ones `lir_x_dimm_ok` will fold, and `lir_x_dimm` emits `83 /d ib` or
+`81 /d id` for add/or/and/sub/xor/cmp and `6B /r ib` or `69 /r id` for `imul`.
+Both sides ask the same predicate, so a literal is never dropped for a use that
+did not actually fold.  The literal's own row is then skipped when no reader
+remains, which is what turns `mov $8,%rcx; imul %rcx,%r14` into
+`imul $0x8,%r14,%r14` and `mov $1,%rax; add %rax,%r9` into `add $0x1,%r14`.
+
+### Gates on the committed binary
+
+```
+f64.py                        2/2 (1805 op results bit-exact; hangex 18 lines, fpbattery 1312 lines)
+tests/conformance/native.py   58 / 58
+goose.py                      16/16 rows verified -> GOOSE-16 PASS (blur 2.088x gcc)
+kernels.py                    3/3 (memcpy 8 MiB x32 68.3 ms, 3,748 MB/s)
+sizes.py                      3/3 (hello 1.6 KB / 4.3 KB; hello 2.6 ms)
+bootstrap.sh                  ok x86-64 shipped == gen1 == gen2 == gen3
+                              8497f32cf048e06896bef465fd48b594bddaa5e4215583fb590a066818c06433  compilers/linux/compiler (499,428 B)
+                              ok x86-64 determinism (two seed builds identical)
+                              ok launcher.sov builds
+                              FAIL arm64 gen1 build  <- parked lane; the pre-slice binary fails it too
+fpdot.sov                     sum 1299285759741  best of 11: 7,060 us  vs  gcc -O2 3,138 us (2.25x)
+                              before this commit:  9,367 us  vs  3,138 us (2.93x)
+self-compile                  best of 5: 53 ms (was 54 ms)
+```
+
+The shipped binary has to be the second generation, not the first: the old
+compiler does not fold or CSE, so it builds the new source into a different
+`gen1` than the new compiler builds it into (`gen1 != gen2`, 550,481 B against
+499,428 B).  `gen2 == gen3` is the fixed point, and installing it as the
+shipped binary is what makes `shipped == gen1 == gen2 == gen3` hold.  The
+arm64 lane fails `gen1 build` before this slice as well; it is the parked lane
+and not a regression here.
+
+### What the dot number is not
+
+This is 2.25x gcc, not the 1.1-1.3x the slice was aimed at, and the reason is
+visible in the same disassembly: the integer side still round-trips its frame
+slots.  The loop counter is read three times and written once per iteration
+(`i` at the head, `i` again for each of the two indices, and `i = i + 1` at the
+bottom), so the fold removed the comparison's byte but the counter's slot
+traffic and the two `imul $8` that a strength-reduced induction variable would
+remove are still there -- roughly twenty of the loop's twenty-seven
+instructions are integer bookkeeping.  Promoting the counter into one of the
+callee-saved pool registers for the whole task is the next slice (`C3b-2b`),
+and the number above is the baseline it has to beat.

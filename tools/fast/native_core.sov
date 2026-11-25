@@ -82,6 +82,20 @@ IR_KNOWN_AT: 332500000
 # loop head's row to bound the body, and scanning backwards for it made the
 # span walk quadratic.
 IR_LROW_AT: 333200000
+# C3b-2a: how many times the row stream reads each value.  The sweep that fills
+# it is deliberately fail-closed: it counts both operand fields of every row and
+# every node of every argument chain without asking whether a field is really a
+# read (a definition, a label id or a slot number is counted too).  An
+# over-count only keeps a constant materialised that could have folded into the
+# instruction, so one unconditional pass is enough -- no second copy of the
+# interval scan's read classification, and no way for the count to come out
+# short and drop a literal something still reads.
+IR_VUSE_AT: 333800000
+# C3b-2a: value numbering inside a basic block.  4096 open-addressed entries of
+# {generation tag, row index}; the tag is drawn from one counter that only ever
+# grows, so an entry left by an earlier task or block reads as empty and the
+# table never has to be cleared.  Scratch: it is rebuilt as the walk goes.
+IR_CSE_AT: 334100000
 # P2.6 call forwarding: the resolved target of a wrapper whose whole body is
 # one call that passes its parameters straight through (0 = not a wrapper).
 IFW_T: 334260000
@@ -198,6 +212,10 @@ LICM_PASS: 1
 # 173 ms, so the gate stays at 4 (C2b-4 in VERIFICATION.md).
 LOOP_SP_MAX: 4
 LICM_MOVE: 0
+# C3b-2a: value numbering over the same rows.  It runs after the fold and
+# before dead-row elimination, so a copy it introduces is dropped again when
+# nothing reads it.  1 runs it in the shipped build.
+CSE_PASS: 1
 LOWER_DUMP: 0
 # The caller a call record is attributed to.  The lowering slice zeroes
 # task_id while it emits rows, so a call it introduced recorded from 0 and
@@ -9379,6 +9397,17 @@ lir_x_jcc lab nz:
   clen: clen + 6
   dummy: lir_fix_add(lir_c_hp,lab)
   return 0
+# jcc rel32 on an arbitrary condition code.  cc is 0..15, the same low nibble
+# the setcc family already names, so a comparison whose only reader is the
+# branch below it leaves its flags for this instruction instead of
+# materialising a 0/1 byte and testing that byte again.
+lir_x_jcc_cc lab cc:
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,128 + band(cc,15))
+  lir_dc_hp: clen + 2
+  clen: clen + 6
+  dummy: lir_fix_add(lir_dc_hp,lab)
+  return 0
 # call by symbol id, resolved after the whole file is seen: the parser's fixup
 # record, minus the row that call_task also writes.
 lir_x_call id argc:
@@ -9754,6 +9783,327 @@ lir_x_lprom f n:
             poke_i32(arena + IR_XHOM_AT,lxq_d * 4,lxq_h - 16)
             poke_i32(arena + IR_VLOC_AT,lxq_d * 4,0 - 1)
     lxq_i: lxq_i + 1
+  return 0
+#-- C3b-2a: immediate right operands over the IR rows -------------------------
+# The parser's own emitter folds "x op literal" into the instruction (see
+# fold_imm above), but a lowered task re-emits from rows, so the same literal
+# arrived as a separate "mov $k,%reg" row and every consumer read the register.
+# The row stream already carries the fact: ir_const_i records the value in
+# IR_KNOWN_AT when the id is created and lir_x_cnst keeps it current, so an
+# operator row can name the literal as an immediate and the literal's own row
+# can be dropped when nothing still reads the register it would write.
+#
+# A literal is folded only when it fits the sign-extended imm32 the encodings
+# take.  Every value IR_KNOWN_AT can hold comes from an inline CONST_I row or
+# from a fold, and both are below 16777214, so that range is always met; the
+# check stays because the table's meaning, not its current contents, is what
+# makes the encoding legal.
+lir_x_imv v:
+  if v < 1
+    return 0 - 1
+  if v > IR_VMAX
+    return 0 - 1
+  return peek_i64(arena + IR_KNOWN_AT,v * 8)
+# "op r64, imm" -- 83 /d ib when the value fits the sign-extended byte, else
+# 81 /d id.  digit is the ModRM.reg field: 0 add, 1 or, 4 and, 5 sub, 6 xor,
+# 7 cmp.
+lir_x_aimm r digit v:
+  lai_b: 72
+  if r >= 8
+    lai_b: 73
+  if v >= 0
+    if v < 128
+      poke_byte(code,clen,lai_b)
+      poke_byte(code,clen + 1,131)
+      poke_byte(code,clen + 2,192 + band(digit,7) * 8 + band(r,7))
+      poke_byte(code,clen + 3,v)
+      clen: clen + 4
+      return 0
+  poke_byte(code,clen,lai_b)
+  poke_byte(code,clen + 1,129)
+  poke_byte(code,clen + 2,192 + band(digit,7) * 8 + band(r,7))
+  poke_i32(code,clen + 3,v)
+  clen: clen + 7
+  return 0
+# "imul r64, r/m64, imm" -- 6B /r ib, else 69 /r id.  The source sits in the
+# r/m field and the result in ModRM.reg, so an in-place destination needs no
+# move and the two-operand form's rax round trip is not paid at all.
+lir_x_imul_imm d s v:
+  lii_b: 72
+  if d >= 8
+    lii_b: lii_b + 4
+  if s >= 8
+    lii_b: lii_b + 1
+  lii_m: 192 + band(d,7) * 8 + band(s,7)
+  if v >= 0
+    if v < 128
+      poke_byte(code,clen,lii_b)
+      poke_byte(code,clen + 1,107)
+      poke_byte(code,clen + 2,lii_m)
+      poke_byte(code,clen + 3,v)
+      clen: clen + 4
+      return 0
+  poke_byte(code,clen,lii_b)
+  poke_byte(code,clen + 1,105)
+  poke_byte(code,clen + 2,lii_m)
+  poke_i32(code,clen + 3,v)
+  clen: clen + 7
+  return 0
+# The condition code each comparison operator names, as the low nibble of its
+# setcc opcode (cmp_tail above is the same table one instruction later), or -1.
+lir_x_cc op:
+  if op is 4
+    return 4
+  if op is 3
+    return 5
+  if op is 5
+    return 5
+  if op is 6
+    return 4
+  if op is 7
+    return 14
+  if op is 8
+    return 13
+  if op is 9
+    return 12
+  if op is 10
+    return 15
+  return 0 - 1
+# 1 when the operator has an immediate form for its right operand.  The
+# pre-pass and the emitter both ask this one question, so a literal is never
+# dropped for a use that did not actually fold.
+lir_x_dimm_ok op:
+  if op >= 3
+    if op <= 10
+      return 1
+  if op is 11
+    return 1
+  if op is 12
+    return 1
+  if op is 13
+    return 1
+  if op is 16
+    return 1
+  if op is 17
+    return 1
+  if op is 18
+    return 1
+  if op is 22
+    return 1
+  if op is 23
+    return 1
+  if op is 24
+    return 1
+  return 0
+# One value id's read count, then one argument chain's.  A chain is walked from
+# its tail node inwards, exactly as the argument scan and the call row do.
+lir_x_ucnt1 v:
+  if v > 0
+    if v <= IR_VMAX
+      poke_i32(arena + IR_VUSE_AT,v * 4,peek_i32(arena + IR_VUSE_AT,v * 4) + 1)
+  return 0
+lir_x_ucnt2 w1:
+  luf_pk: band(bshr(w1,32),16777215) - 1
+  luf_n: band(luf_pk,15)
+  luf_k: bshr(luf_pk,4)
+  luf_j: 0
+  as long as luf_j < luf_n
+    dummy: lir_x_ucnt1(peek_i32(arena + IR_ARG_AT,luf_k * 4) + 1)
+    luf_k: peek_i32(arena + IR_ARG_PV,luf_k * 4) - 1
+    luf_j: luf_j + 1
+  return 0
+# One sweep over the task's rows.  This is not the interval scan: it needs no
+# liveness, only counts, and it must not be cached the way the scan is, because
+# the fold below consumes the counts it produces.
+lir_x_ucnt f n:
+  lue_t: ir_vn + 1
+  if lue_t > IR_VMAX
+    lue_t: IR_VMAX
+  lue_i: 0
+  as long as lue_i <= lue_t
+    poke_i32(arena + IR_VUSE_AT,lue_i * 4,0)
+    lue_i: lue_i + 1
+  lue_i: f
+  as long as lue_i < n
+    lue_w0: peek_i64(ir_base + lue_i * 16,0)
+    lue_w1: peek_i64(ir_base + lue_i * 16,8)
+    lue_op: band(lue_w0,255)
+    dummy: lir_x_ucnt1(band(bshr(lue_w1,8),16777215))
+    dummy: lir_x_ucnt1(band(bshr(lue_w1,32),16777215))
+    if lue_op is IROP_CALL
+      dummy: lir_x_ucnt2(lue_w1)
+    if lue_op is IROP_MEM_LD
+      dummy: lir_x_ucnt2(lue_w1)
+    if lue_op is IROP_MEM_ST
+      dummy: lir_x_ucnt2(lue_w1)
+    lue_i: lue_i + 1
+  return 0
+# Take every use that will fold out of the counts before the first row is
+# emitted, because a constant's own row comes first and its emission has to
+# know whether anything will still read the register it writes.
+lir_x_immprep f n:
+  dummy: lir_x_ucnt(f,n)
+  lip_i: f
+  as long as lip_i < n
+    lip_w0: peek_i64(ir_base + lip_i * 16,0)
+    lip_w1: peek_i64(ir_base + lip_i * 16,8)
+    lip_op: band(lip_w0,255)
+    if lip_op >= 3
+      if lip_op <= 24
+        if lir_x_dimm_ok(lip_op) is 1
+          lip_u1: band(bshr(lip_w1,32),16777215)
+          if lip_u1 > 0
+            if lir_x_imv(lip_u1) >= 0
+              lip_c: peek_i32(arena + IR_VUSE_AT,lip_u1 * 4)
+              if lip_c > 0
+                poke_i32(arena + IR_VUSE_AT,lip_u1 * 4,lip_c - 1)
+    lip_i: lip_i + 1
+  return 0
+#-- C3b-2a: value numbering over one task's rows ------------------------------
+# A loop body re-emits what the source wrote once: the two peek_i64 calls of a
+# dot product each compute "i * 8", so the index product is built twice per
+# iteration.  A pure row that repeats a row already computed in the same basic
+# block becomes a copy of the first row's value, so the allocator gives it one
+# register and the second computation disappears.
+#
+# The scope is a basic block, and a block ends at anything that can change what
+# a later row would compute: a label or a branch, a call or a print (they
+# clobber the caller-saved half and can reach memory through a pointer), a
+# store, or a row that takes a local's address.  Rows that only compute a value
+# keep the table alive.  Only IROP_LD_LOC is numbered among the loads: a global
+# cell can be written by a call the numbered rows have not seen.
+#
+# Entries are {generation tag, row index} in open addressing, and the tag comes
+# from one counter that only ever grows, so an entry from an earlier task or an
+# earlier block reads as empty and the table is never cleared.
+lir_cse_gen: 0
+lir_x_cse_bar op:
+  if op is IROP_LABEL
+    return 1
+  if op is IROP_JMP
+    return 1
+  if op is IROP_BR
+    return 1
+  if op is IROP_RET
+    return 1
+  if op is IROP_CALL
+    return 1
+  if op is IROP_PRINT
+    return 1
+  if op is IROP_PSTR
+    return 1
+  if op is IROP_INTR
+    return 1
+  if op is IROP_SYSCALL
+    return 1
+  if op is IROP_ST_LOC
+    return 1
+  if op is IROP_ST_GLOB
+    return 1
+  if op is IROP_MEM_ST
+    return 1
+  if op is IROP_LEA_LOC
+    return 1
+  if op is IROP_PARAM
+    return 1
+  if op is IROP_ENTER
+    return 1
+  return 0
+# 1 when the row may be numbered: the operators that cannot trap, plus a local
+# load.  A division or a remainder traps on a zero divisor, so a second one is a
+# second trap that has to happen and those rows are never numbered.
+lir_x_cse_pure op:
+  if op >= 3
+    if op <= 24
+      if op is not 19
+        if op is not 20
+          return 1
+  if op is IROP_LD_LOC
+    return 1
+  return 0
+lir_x_cse_h op tw fl u0 u1:
+  lch_v: band(op,255) + band(tw,255) * 7 + band(fl,255) * 13
+  lch_v: lch_v + band(u0,16777215) * 3 + band(u1,16777215) * 5
+  return band(lch_v,4095)
+lir_x_cse_same row op tw fl u0 u1:
+  if row < 0
+    return 0
+  if row >= ir_n
+    return 0
+  lcs_w0: peek_i64(ir_base + row * 16,0)
+  lcs_w1: peek_i64(ir_base + row * 16,8)
+  if band(lcs_w0,255) is not op
+    return 0
+  if band(bshr(lcs_w0,8),255) is not tw
+    return 0
+  if band(bshr(lcs_w0,16),255) is not fl
+    return 0
+  if band(bshr(lcs_w1,8),16777215) is not u0
+    return 0
+  if band(bshr(lcs_w1,32),16777215) is not u1
+    return 0
+  return 1
+lir_x_cse f n:
+  if n <= f
+    return 0
+  lir_iv_ok: 0
+  lcv_mv: 0
+  lcv_i: f
+  as long as lcv_i < n
+    lcv_p: ir_base + lcv_i * 16
+    lcv_w0: peek_i64(lcv_p,0)
+    lcv_w1: peek_i64(lcv_p,8)
+    lcv_op: band(lcv_w0,255)
+    lcv_d: band(bshr(lcv_w0,48),65535) + band(lcv_w1,255) * 65536
+    lcv_u0: band(bshr(lcv_w1,8),16777215)
+    lcv_u1: band(bshr(lcv_w1,32),16777215)
+    lcv_tw: band(bshr(lcv_w0,8),255)
+    lcv_fl: band(bshr(lcv_w0,16),255)
+    lcv_go: 0
+    if lir_x_cse_bar(lcv_op) is 1
+      lir_cse_gen: lir_cse_gen + 1
+    if not
+      if lir_x_cse_pure(lcv_op) is 1
+        if lcv_d > 0
+          if lcv_d <= IR_VMAX
+            if lcv_u0 > 0
+              lcv_go: 1
+    if lcv_go is 1
+      lcv_h: lir_x_cse_h(lcv_op,lcv_tw,lcv_fl,lcv_u0,lcv_u1)
+      lcv_j: 0
+      lcv_hit: 0 - 1
+      lcv_put: 0 - 1
+      as long as lcv_j < 4
+        lcv_s: band(lcv_h + lcv_j,4095)
+        lcv_e: peek_i64(arena + IR_CSE_AT,lcv_s * 8)
+        if band(bshr(lcv_e,32),4294967295) is lir_cse_gen
+          if lir_x_cse_same(band(lcv_e,4294967295),lcv_op,lcv_tw,lcv_fl,lcv_u0,lcv_u1) is 1
+            lcv_hit: band(lcv_e,4294967295)
+            leave
+        if not
+          if lcv_put < 0
+            lcv_put: lcv_s
+        lcv_j: lcv_j + 1
+      if lcv_hit >= 0
+        # The repeat becomes a copy of the first row's value, so every later
+        # reader names that register and this row costs one move instead of a
+        # second computation.  The table holds a row index (that is what the
+        # sampler has to re-read), while the operand field needs the value id
+        # that row defines, so the id is fetched from the row it was found at.
+        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * 16,0),48),65535)
+        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * 16,8),255) * 65536
+        lcv_n0: bor(36,bshl(band(lcv_tw,255),8))
+        lcv_n0: bor(lcv_n0,bshl(band(bshr(lcv_w0,24),16777215),24))
+        lcv_n0: bor(lcv_n0,bshl(band(lcv_d,65535),48))
+        poke_i64(lcv_p,0,lcv_n0)
+        poke_i64(lcv_p,8,bor(band(bshr(lcv_d,16),255),bshl(band(lcv_hd,16777215),8)))
+        lcv_mv: lcv_mv + 1
+      if not
+        if lcv_put >= 0
+          poke_i64(arena + IR_CSE_AT,lcv_put * 8,bor(bshl(lir_cse_gen,32),band(lcv_i,4294967295)))
+    lcv_i: lcv_i + 1
+  if lcv_mv > 0
+    lir_iv_ok: 0
   return 0
 lir_x_alloc f n:
   lcr_mask: 0
@@ -10377,6 +10727,139 @@ lir_x_dalu op dv u0 u1:
     dummy: imul_rr(dv,0)
     return 1
   return 0
+
+# C3b-2a: the same operators with the right operand as an immediate.  1 when the
+# row emitted here.  The checked add/sub/mul keep their overflow guard after the
+# immediate form exactly as after the register form -- the imm forms set CF/OF
+# the same way -- so a safe build traps on the same values it always did.
+lir_x_dimm op d u0 v:
+  if lir_x_dimm_ok(op) is 0
+    return 0
+  if op >= 3
+    if op <= 10
+      dummy: lir_x_getr(0,u0)
+      dummy: lir_x_aimm(0,7,v)
+      dummy: cmp_tail(op)
+      lir_x_put(d)
+      return 1
+  lxi_dg: 0 - 1
+  lxi_gu: 0
+  if op is 11
+    lxi_dg: 1
+  if op is 12
+    lxi_dg: 6
+  if op is 13
+    lxi_dg: 4
+  if op is 16
+    lxi_dg: 0
+    lxi_gu: 1
+  if op is 17
+    lxi_dg: 5
+    lxi_gu: 1
+  if op is 22
+    lxi_dg: 0
+  if op is 23
+    lxi_dg: 5
+  if lxi_dg >= 0
+    if lir_x_vreg((d)) > 0
+      dummy: lir_x_getr(lir_x_vreg((d)),u0)
+      dummy: lir_x_aimm(lir_x_vreg((d)),lxi_dg,v)
+      if lxi_gu is 1
+        dummy: overflow_guard()
+      return 1
+    dummy: lir_x_getr(0,u0)
+    dummy: lir_x_aimm(0,lxi_dg,v)
+    if lxi_gu is 1
+      dummy: overflow_guard()
+    lir_x_put(d)
+    return 1
+  if op is 18
+    if lir_x_vreg((d)) > 0
+      dummy: lir_x_getr(lir_x_vreg((d)),u0)
+      dummy: lir_x_imul_imm(lir_x_vreg((d)),lir_x_vreg((d)),v)
+      dummy: overflow_guard()
+      return 1
+    dummy: lir_x_getr(0,u0)
+    dummy: lir_x_imul_imm(0,0,v)
+    dummy: overflow_guard()
+    lir_x_put(d)
+    return 1
+  if lir_x_vreg((d)) > 0
+    dummy: lir_x_getr(lir_x_vreg((d)),u0)
+    dummy: lir_x_imul_imm(lir_x_vreg((d)),lir_x_vreg((d)),v)
+    return 1
+  dummy: lir_x_getr(0,u0)
+  dummy: lir_x_imul_imm(0,0,v)
+  lir_x_put(d)
+  return 1
+# C3b-2a: a comparison whose only reader is the branch on the very next row
+# leaves its flags in place instead of materialising a 0/1 byte and testing that
+# byte: cmp + jcc replaces cmp + setcc + movzbl + mov + test + jcc, six
+# instructions per trip through a loop head for the two the condition needs.
+#
+# 1 when the compare was emitted here, with lir_f_lab the branch's target label
+# and lir_f_cc its condition; the caller then emits the jcc and skips the branch
+# row.  The value must have no other reader, which IR_VLU_AT answers exactly
+# (the interval scan is the allocator's own last-use table, rebuilt before this
+# walk).
+lir_f_lab: 0
+lir_f_cc: 0
+lir_f_pend: 0 - 1
+lir_f_u0: 0
+lir_f_u1: 0
+lir_x_cmpfold i op d u0 u1:
+  if lir_f_pend >= 0
+    return 0
+  lcx_j: i + 1
+  as long as lcx_j < ir_body_n
+    if band(peek_i64(ir_base + lcx_j * 16,0),255) is IROP_LABEL
+      lcx_j: lcx_j + 1
+    if not
+      leave
+  if lcx_j >= ir_body_n
+    return 0
+  lcx_n: peek_i64(ir_base + lcx_j * 16,0)
+  if band(lcx_n,255) is not IROP_BR
+    return 0
+  lcx_w1: peek_i64(ir_base + lcx_j * 16,8)
+  if band(bshr(lcx_w1,32),16777215) is not d
+    return 0
+  if peek_i64(arena + IR_VLU_AT,d * 8) is not lcx_j
+    return 0
+  lcx_cc: lir_x_cc(op)
+  if lcx_cc < 0
+    return 0
+  # The branch jumps when the condition is false, so the flag test inverts.
+  # F_IFNZ is read exactly the way the branch's own emission reads it: with it
+  # the branch jumps on a true condition, without it on a false one.
+  if band(bshr(lcx_n,16),255) is not F_IFNZ
+    if band(lcx_cc,1) is 1
+      lcx_cc: lcx_cc - 1
+    if not
+      lcx_cc: lcx_cc + 1
+  lir_f_pend: lcx_j
+  lir_f_u0: u0
+  lir_f_u1: u1
+  lir_f_cc: lcx_cc
+  # the branch's first operand, the label it jumps to, is w1 bits 8..31
+  lir_f_lab: band(bshr(lcx_w1,8),16777215) - 1 - ir_lab_base
+  return 1
+# Emit the compare the fold held back, then the branch it feeds.  Both happen
+# at the branch's own row, so nothing can come between the compare and the
+# jump: the label rows the fold stepped over emit no bytes, and the address
+# they get is this compare's, which is what a jump to one of them has to run.
+lir_x_cmpem:
+  lce_im: 0 - 1
+  if lir_f_u1 > 0
+    lce_im: lir_x_imv(lir_f_u1)
+  dummy: lir_x_getr(0,lir_f_u0)
+  if lce_im >= 0
+    dummy: lir_x_aimm(0,7,lce_im)
+  if not
+    dummy: lir_x_getr(1,lir_f_u1)
+    dummy: cmp_ax()
+  dummy: lir_x_jcc_cc(lir_f_lab,lir_f_cc)
+  return 0
 # IR-2b 4/4 slice 1: a straight-line, call-free task is re-emitted from its
 # verified rows.  Parse-time bytes are discarded only after every row has been
 # classified, so declining the slice leaves the legacy emitter untouched.
@@ -10728,6 +11211,9 @@ lower_ir_x64:
   # a task with no body rows at all is not a task whose rows describe it
   if ir_body_n <= ir_fn_start
     return 0
+  # C3b-2a: count reads and take out the ones the operator rows will fold into
+  # their own immediate fields, before a single byte is emitted.
+  dummy: lir_x_immprep(ir_fn_start,ir_body_n)
   # A back edge means the task has a loop: its body runs again, so a spilled
   # value costs a load and a store on every pass.  The interval scan keeps the
   # values of a loop live across its back edge, so a tight body is register
@@ -10977,6 +11463,8 @@ lower_ir_x64:
   # the parameter binding rows run again on the current frame.  cfg_n is one
   # past the last block, so it never collides with a row label.
   lxo_skip: 0
+  # C3b-2a: the row of the branch that will consume a held-back compare
+  lir_f_pend: 0 - 1
   dummy: lir_lab_set(cfg_n)
   # C3b-2: the arena begin must run after the parameter rows have drained the
   # ABI registers -- it is a call, so it clobbers every one of them -- and
@@ -11020,11 +11508,23 @@ lower_ir_x64:
       lxe_v: lxe_u0 - 1
       if band(lxe_fl,F_SIDE) is F_SIDE
         lxe_v: peek_i64(ir_side_base,(lxe_u1 - 1) * 8)
-      if lir_x_vreg((lxe_d)) > 0
-        lir_x_immr(lir_x_vreg((lxe_d)),lxe_v)
-      if not
-        mov_imm(lxe_v)
-        lir_x_put((lxe_d))
+      # C3b-2a: every use of this literal folded into an operator's own
+      # immediate field, so nothing reads the register or slot this row would
+      # write and the row costs nothing.  Only an inline literal can be in that
+      # position; a side-table one is never folded, so its count cannot be 0
+      # unless nothing read it.
+      lxe_need: 1
+      if band(lxe_fl,F_SIDE) is 0
+        if lxe_d > 0
+          if lxe_d <= IR_VMAX
+            if peek_i32(arena + IR_VUSE_AT,lxe_d * 4) < 1
+              lxe_need: 0
+      if lxe_need is 1
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_immr(lir_x_vreg((lxe_d)),lxe_v)
+        if not
+          mov_imm(lxe_v)
+          lir_x_put((lxe_d))
     if lxe_op is IROP_LD_LOC
       lxe_h: lir_x_lhom(lxe_u0 - 1)
       if lxe_h >= 16
@@ -11187,34 +11687,51 @@ lower_ir_x64:
       clen: clen + 5
     if lxe_op >= 3
       if lxe_op <= 24
-        # P2.5: a destination that already lives in a pool register is written
-        # in place by the register form of the operator, which drops the moves
-        # the rax/rcx shape pays on every row.
-        lxe_dr: 0
-        if lir_x_vreg((lxe_d)) > 0
-          lxe_dr: lir_x_dalu(lxe_op,lir_x_vreg((lxe_d)),lxe_u0,lxe_u1)
-          if lxe_dr is 0
-            # left into rax, right into rcx, with no push/move/pop in between:
-            # the right operand loads straight into rcx and nothing the two
-            # loads touch is a value home (rax/rcx are scratch, pool homes are
-            # rsi and up), so the order u0 then u1 cannot clobber an operand
-            # in flight
-            lir_x_getr(0,lxe_u0)
-            lir_x_getr(1,lxe_u1)
-            bin_op(lxe_op)
-            lir_x_put((lxe_d))
-        if not
-          # a spilled destination with a spilled right operand reads that
-          # operand from its slot under the operator, and the result is
-          # stored once into the destination slot
+        # C3b-2a: a comparison that only feeds the branch below it keeps its
+        # flags and the branch becomes one jcc, so neither the 0/1 byte nor the
+        # register it lived in is produced at all.
+        lxe_fold: 0
+        if lxe_op <= 10
+          lxe_fold: lir_x_cmpfold(lxe_i,lxe_op,lxe_d,lxe_u0,lxe_u1)
+        if lxe_fold is 0
+          # P2.5: a destination that already lives in a pool register is
+          # written in place by the register form of the operator, which drops
+          # the moves the rax/rcx shape pays on every row.
           lxe_dr: 0
-          if lir_x_vreg((lxe_u1)) is 0
-            lxe_dr: lir_x_binm(lxe_op,lxe_u0,lxe_u1)
+          # C3b-2a: a right operand that is a literal the row stream itself
+          # wrote needs no register at all: the operator takes it as an
+          # immediate, and the literal's own row was dropped when this was its
+          # last use (lir_x_immprep counted the fold before the walk started).
+          lxe_im: 0 - 1
+          if lxe_u1 > 0
+            lxe_im: lir_x_imv(lxe_u1)
+          if lxe_im >= 0
+            lxe_dr: lir_x_dimm(lxe_op,lxe_d,lxe_u0,lxe_im)
           if lxe_dr is 0
-            lir_x_getr(0,lxe_u0)
-            lir_x_getr(1,lxe_u1)
-            bin_op(lxe_op)
-          lir_x_put((lxe_d))
+            if lir_x_vreg((lxe_d)) > 0
+              lxe_dr: lir_x_dalu(lxe_op,lir_x_vreg((lxe_d)),lxe_u0,lxe_u1)
+              if lxe_dr is 0
+                # left into rax, right into rcx, with no push/move/pop in
+                # between: the right operand loads straight into rcx and
+                # nothing the two loads touch is a value home (rax/rcx are
+                # scratch, pool homes are rsi and up), so the order u0 then u1
+                # cannot clobber an operand in flight
+                lir_x_getr(0,lxe_u0)
+                lir_x_getr(1,lxe_u1)
+                bin_op(lxe_op)
+                lir_x_put((lxe_d))
+            if not
+              # a spilled destination with a spilled right operand reads that
+              # operand from its slot under the operator, and the result is
+              # stored once into the destination slot
+              lxe_dr: 0
+              if lir_x_vreg((lxe_u1)) is 0
+                lxe_dr: lir_x_binm(lxe_op,lxe_u0,lxe_u1)
+              if lxe_dr is 0
+                lir_x_getr(0,lxe_u0)
+                lir_x_getr(1,lxe_u1)
+                bin_op(lxe_op)
+              lir_x_put((lxe_d))
     if lxe_op is IROP_RET
       lir_x_get((lxe_u0))
       lir_x_ret(lxo_can)
@@ -11223,12 +11740,20 @@ lower_ir_x64:
     if lxe_op is IROP_JMP
       dummy: lir_x_jmp(lxe_u0 - 1 - ir_lab_base)
     if lxe_op is IROP_BR
-      lir_x_get((lxe_u1))
-      dummy: test_rax()
-      if band(lxe_fl,F_IFNZ) is F_IFNZ
-        dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,1)
-      if not
-        dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,0)
+      # C3b-2a: the compare this branch reads was held back, so the flags are
+      # still in the condition codes and the branch is the jump itself.
+      lxe_pen: 0
+      if lir_f_pend is lxe_i
+        lxe_pen: 1
+        lir_f_pend: 0 - 1
+        dummy: lir_x_cmpem()
+      if lxe_pen is 0
+        lir_x_get((lxe_u1))
+        dummy: test_rax()
+        if band(lxe_fl,F_IFNZ) is F_IFNZ
+          dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,1)
+        if not
+          dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,0)
     if lxe_op is IROP_MEM_LD
       # the chain holds [base, index]: index first, then the base loads last so
       # it can use rax while the index waits in rcx.  u1 packs the tail node in
@@ -11404,6 +11929,8 @@ close_task:
   ir_body_n: ir_n
   if CONST_PASS is 1
     dummy: lir_x_cnst(ir_fn_start,ir_body_n)
+  if CSE_PASS is 1
+    dummy: lir_x_cse(ir_fn_start,ir_body_n)
   if DCE_PASS is 1
     ldx_n: ir_body_n
     as long as 1 = 1
