@@ -54,6 +54,25 @@ IR_VDEF_AT: 330000000
 IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
+# C3b-1b: value homes in xmm.  A binary64 local whose every access in the
+# task is a load or a store stays in xmm2..xmm13 for the whole body, so a
+# loop-carried accumulator costs one addsd per iteration instead of a store
+# and a reload through the frame.  Two tables, both sized like the interval
+# tables above (one entry per value id, the ids being stored +1):
+#   IR_XHOM_AT  4 B per value: 0 = no xmm home, else the xmm number, 2..13.
+#   IR_XUSE_AT  1 B per value: bit0 = every read is a float read or a store
+#               into a promoted binary64 slot, bit1 = some other read, bit2
+#               = more than one read.  A value may take a home only when
+#               bit1 is clear: every other path reads a value through the
+#               integer pool or its frame slot, so a home it did not earn
+#               would make that path read a stale word.
+# The slot side is one 4096-entry table per task, cleared in a single pass
+# over the task's own slot count: a local beyond slot 4095 keeps its frame
+# slot, which is the same answer as "no home".
+IR_XHOM_AT: 331700000
+IR_XUSE_AT: 332000000
+IR_LHOM_AT: 332100000
+IR_LHOT_AT: 332120000
 # P2.5: one small-constant fact per IR value.  Facts are initialized when a
 # value id is allocated, so folding is O(1) at row construction and needs no
 # whole-task scan or persisted cache.
@@ -9437,11 +9456,304 @@ lir_x_take i d e n nc:
         lxt_free: lxt_r
     lxt_r: lxt_r + 1
   if lxt_free >= 0
-    poke_i32(arena + IR_VLOC_AT,d * 4,lxt_free + 1)
+    if peek_i32(arena + IR_VLOC_AT,d * 4) is 0
+      poke_i32(arena + IR_VLOC_AT,d * 4,lxt_free + 1)
     poke_i64(arena + IR_ROCC_AT,lxt_free * 8,d)
     if lxt_free >= 4
       lxt_bit: lxt_free - 4
       lcr_mask: bor(lcr_mask,bshl(1,lxt_bit))
+  return 0
+#-- C3b-1b: register homes for a float-bearing task --
+# The slice below decides which of a float task locals can live in a
+# register for the whole body, then reserves those registers before the
+# interval allocator runs.  It is gated on the task carrying a binary64
+# row, so an integer-only task -- the compiler core included -- never
+# reaches it and compiles exactly as it did before.  A binary64 local
+# takes an xmm home from xmm2..xmm13; an integer local takes one of the
+# four callee-saved pool registers the prologue already saves.  No xmm
+# index ever enters IR_ROCC or lcr_mask: the two allocators share no
+# bookkeeping, so nothing here can move an integer value.
+#
+# A slot is promoted only when every row that names it is a load of it, a
+# store to it, or the parameter bind that creates it.  A slot whose P1.7
+# secret bit is set is never promoted: its frame word is wiped at exit, so
+# a register home would leave the value behind after the wipe.
+lir_xmask: 0
+# set for a float task whose values may hold xmm homes; every other task
+# leaves it clear, and then no reader consults the value tables at all.
+lir_xon: 0
+lir_x_lhom s:
+  if s >= 0
+    if s < 4096
+      return peek_i32(arena + IR_LHOM_AT,s * 4)
+  return 0
+lir_x_xhom v:
+  if lir_xon is 0
+    return 0
+  if v >= 1
+    if v <= IR_VMAX
+      return peek_i32(arena + IR_XHOM_AT,v * 4)
+  return 0
+# Hand out the lowest xmm no promoted slot and no earlier value holds.  An
+# index is never reused, so two live values can never share a register.
+lir_x_xfree:
+  lxz_k: 2
+  as long as lxz_k < 14
+    if band(bshr(lir_xmask,lxz_k),1) is 0
+      lir_xmask: bor(lir_xmask,bshl(1,lxz_k))
+      return lxz_k
+    lxz_k: lxz_k + 1
+  return 0
+# One more read of a value: 1 when the read is a float read or a store
+# into a promoted binary64 slot, 2 for any other read.  A second record
+# sets bit 2, which the caller reads as "read more than once".
+lir_x_luse v k:
+  if v >= 1
+    if v <= IR_VMAX
+      lxu_o: peek_byte(arena + IR_XUSE_AT,v)
+      if lxu_o is 0
+        poke_byte(arena + IR_XUSE_AT,v,k)
+        return 0
+      poke_byte(arena + IR_XUSE_AT,v,bor(lxu_o,bor(k,4)))
+  return 0
+lir_x_lprom f n:
+  lir_xon: 0
+  lir_xmask: 0
+  lxq_tn: loc_n
+  if lxq_tn > 4096
+    lxq_tn: 4096
+  lxq_i: 0
+  as long as lxq_i < lxq_tn
+    poke_i32(arena + IR_LHOM_AT,lxq_i * 4,0)
+    poke_byte(arena + IR_LHOT_AT,lxq_i,0)
+    lxq_i: lxq_i + 1
+  # Does this body carry a binary64 value at all?  A task without one -- the
+  # compiler core among them -- leaves here, so its code is the code it was
+  # before this slice existed.
+  lxq_f64: 0
+  lxq_cat: 0
+  lxq_ff: 0 - 1
+  lxq_esc: 0
+  lxq_i: f
+  as long as lxq_i < n
+    lxq_p: ir_base + lxq_i * 16
+    lxq_op: band(peek_i64(lxq_p,0),255)
+    lxq_tw: band(bshr(peek_i64(lxq_p,0),8),255)
+    if lxq_tw is TW_F64
+      lxq_f64: 1
+      if lxq_ff < 0
+        lxq_ff: lxq_i
+    if lxq_op >= IROP_FADD
+      if lxq_op <= IROP_FEQ
+        lxq_f64: 1
+        if lxq_ff < 0
+          lxq_ff: lxq_i
+    if lxq_op is IROP_CALL
+      lxq_cat: lxq_i + 1
+    if lxq_op is IROP_PRINT
+      lxq_cat: lxq_i + 1
+    if lxq_op is IROP_PSTR
+      lxq_cat: lxq_i + 1
+    if lxq_op is IROP_ST_GLOB
+      lxq_cat: lxq_i + 1
+    if lxq_op is IROP_LEA_LOC
+      lxq_esc: 1
+    lxq_i: lxq_i + 1
+  if lxq_f64 is 0
+    return 0
+  # A local whose address is taken can be written behind the register's back.
+  if lxq_esc is 1
+    return 0
+  # A call, a print or a store into the data section runs code that clobbers
+  # every xmm, so a body that runs one after its first binary64 value keeps
+  # every binary64 value in the frame.  The prologue a task opens with -- the
+  # automatic arena's begin call above all -- runs before any home can hold a
+  # value, so a call strictly below that first float row costs nothing and a
+  # loop of pure arithmetic keeps its accumulator resident.
+  lxq_xok: 1
+  if lxq_cat > lxq_ff
+    lxq_xok: 0
+  if task_id <= 0
+    lxq_xok: 0
+  # A task's automatic arena is not a reason to give up the registers: its
+  # begin call is the prologue call above and its end call is emitted by the
+  # return row, after the returned value is in rax, so neither one runs while
+  # a home holds a value the body still needs.
+  lir_xon: 1
+  lxq_vn: ir_vn + 1
+  if lxq_vn > IR_VMAX
+    lxq_vn: IR_VMAX
+  lxq_i: 0
+  as long as lxq_i <= lxq_vn
+    poke_i32(arena + IR_XHOM_AT,lxq_i * 4,0)
+    poke_byte(arena + IR_XUSE_AT,lxq_i,0)
+    lxq_i: lxq_i + 1
+  # Classify every read.  A row that does not read a value puts something
+  # else in u0/u1 -- a slot, an argument index, a byte offset, a constant --
+  # so the default is an ordinary read and only the rows listed here are
+  # excused from it.  A read kind of 1 means the reader takes a binary64
+  # operand out of a register.
+  lxq_i: f
+  as long as lxq_i < n
+    lxq_p: ir_base + lxq_i * 16
+    lxq_op: band(peek_i64(lxq_p,0),255)
+    lxq_u0: band(bshr(peek_i64(lxq_p,8),8),16777215)
+    lxq_u1: band(bshr(peek_i64(lxq_p,8),32),16777215)
+    lxq_k0: 2
+    lxq_k1: 2
+    lxq_aw: 0
+    if lxq_op is IROP_PARAM
+      lxq_k0: 0
+    if lxq_op is IROP_CONST_I
+      lxq_k0: 0
+    if lxq_op is IROP_CONST_F
+      lxq_k0: 0
+      lxq_k1: 0
+    if lxq_op is IROP_LD_LOC
+      lxq_k0: 0
+    if lxq_op is IROP_LD_GLOB
+      lxq_k0: 0
+    if lxq_op is IROP_LEA_GLOB
+      lxq_k0: 0
+    if lxq_op is IROP_LABEL
+      lxq_k0: 0
+    if lxq_op is IROP_JMP
+      lxq_k0: 0
+    if lxq_op is IROP_ENTER
+      lxq_k0: 0
+    if lxq_op is IROP_WRITE
+      lxq_k0: 0
+    if lxq_op is IROP_BR
+      lxq_k0: 0
+    if lxq_op is IROP_ST_LOC
+      lxq_k0: 0
+      lxq_k1: 0
+    if lxq_op is IROP_RET
+      lxq_k0: 1
+    if lxq_op >= IROP_FADD
+      if lxq_op <= IROP_FDIV
+        lxq_k0: 1
+        lxq_k1: 1
+    if lxq_op is IROP_FSQRT
+      lxq_k0: 1
+    if lxq_op is IROP_F2I
+      lxq_k0: 1
+    if lxq_op is IROP_I2F
+      lxq_k0: 1
+    if lxq_op is IROP_FLT
+      lxq_k0: 1
+      lxq_k1: 1
+    if lxq_op is IROP_FEQ
+      lxq_k0: 1
+      lxq_k1: 1
+    if lxq_op is IROP_MEM_LD
+      lxq_k0: 0
+      lxq_k1: 0
+      lxq_aw: 1
+    if lxq_op is IROP_MEM_ST
+      lxq_k0: 0
+      lxq_k1: 0
+      lxq_aw: 1
+    if lxq_op is IROP_CALL
+      lxq_k0: 0
+      lxq_k1: 0
+      lxq_aw: 1
+    if lxq_aw is 1
+      if lxq_u1 >= 1
+        lxq_j: bshr(lxq_u1 - 1,4)
+        lxq_cn: band(lxq_u1 - 1,15)
+        lxq_z: 0
+        as long as lxq_z < lxq_cn
+          dummy: lir_x_luse(peek_i32(arena + IR_ARG_AT,lxq_j * 4) + 1,2)
+          lxq_j: peek_i32(arena + IR_ARG_PV,lxq_j * 4) - 1
+          lxq_z: lxq_z + 1
+    if lxq_k0 is not 0
+      dummy: lir_x_luse(lxq_u0,lxq_k0)
+    if lxq_k1 is not 0
+      dummy: lir_x_luse(lxq_u1,lxq_k1)
+    lxq_i: lxq_i + 1
+  # A slot can only join a register when every read of it can read one, so
+  # one load that some other row consumes its own way vetoes the slot.
+  lxq_i: f
+  as long as lxq_i < n
+    lxq_p: ir_base + lxq_i * 16
+    if band(peek_i64(lxq_p,0),255) is IROP_LD_LOC
+      lxq_xu: peek_byte(arena + IR_XUSE_AT,band(bshr(peek_i64(lxq_p,0),48),65535) + band(peek_i64(lxq_p,8),255) * 65536)
+      if lxq_xu > 1
+        lxq_s: band(bshr(peek_i64(lxq_p,8),8),16777215) - 1
+        if lxq_s >= 0
+          if lxq_s < lxq_tn
+            poke_byte(arena + IR_LHOT_AT,lxq_s,1)
+    lxq_i: lxq_i + 1
+  if lxq_xok is 0
+    return 0
+  # Give a binary64 slot a home when a row writes it straight from a register
+  # -- the accumulator of a loop -- and give a float row that feeds another one
+  # a home of its own, so a chain costs one instruction per row.  An index is
+  # never reused, so two live values can never share a register.
+  lxq_i: f
+  as long as lxq_i < n
+    lxq_p: ir_base + lxq_i * 16
+    lxq_op: band(peek_i64(lxq_p,0),255)
+    lxq_d: band(bshr(peek_i64(lxq_p,0),48),65535) + band(peek_i64(lxq_p,8),255) * 65536
+    if lxq_op >= IROP_FADD
+      if lxq_op <= IROP_FDIV
+        if lxq_d >= 1
+          if lxq_d <= IR_VMAX
+            lxq_xg: 0
+            lxq_xu: peek_byte(arena + IR_XUSE_AT,lxq_d)
+            if lxq_xu is 0
+              lxq_xg: 1
+            if lxq_xu is 1
+              lxq_xg: 1
+            if lxq_xg is 1
+              if lxq_i + 1 < n
+                lxq_np: ir_base + lxq_i * 16 + 16
+                lxq_nop: band(peek_i64(lxq_np,0),255)
+                lxq_nd: band(bshr(peek_i64(lxq_np,0),48),65535) + band(peek_i64(lxq_np,8),255) * 65536
+                lxq_nu0: band(bshr(peek_i64(lxq_np,8),8),16777215)
+                lxq_nu1: band(bshr(peek_i64(lxq_np,8),32),16777215)
+                lxq_k: 0
+                if lxq_nop is IROP_ST_LOC
+                  if lxq_nu0 is lxq_d
+                    lxq_s: lxq_nd - 1
+                    if lxq_s >= 0
+                      if lxq_s < lxq_tn
+                        if band(peek_byte(loc_t,lxq_s),8) is 0
+                          if peek_byte(arena + IR_LHOT_AT,lxq_s) is 0
+                            lxq_h: lir_x_lhom(lxq_s)
+                            if lxq_h >= 16
+                              lxq_k: lxq_h - 16
+                            if not
+                              lxq_k: lir_x_xfree()
+                              if lxq_k > 0
+                                poke_i32(arena + IR_LHOM_AT,lxq_s * 4,16 + lxq_k)
+                if lxq_nop >= IROP_FADD
+                  if lxq_nop <= IROP_FDIV
+                    lxq_chain: 0
+                    if lxq_nu0 is lxq_d
+                      lxq_chain: 1
+                    if lxq_nu1 is lxq_d
+                      lxq_chain: 1
+                    if lxq_chain is 1
+                      lxq_k: lir_x_xfree()
+                if lxq_k > 0
+                  poke_i32(arena + IR_XHOM_AT,lxq_d * 4,lxq_k)
+                  poke_i32(arena + IR_VLOC_AT,lxq_d * 4,0 - 1)
+    lxq_i: lxq_i + 1
+  # Every load from a slot that joined a register reads that register.
+  lxq_i: f
+  as long as lxq_i < n
+    lxq_p: ir_base + lxq_i * 16
+    if band(peek_i64(lxq_p,0),255) is IROP_LD_LOC
+      lxq_h: lir_x_lhom(band(bshr(peek_i64(lxq_p,8),8),16777215) - 1)
+      if lxq_h >= 16
+        lxq_d: band(bshr(peek_i64(lxq_p,0),48),65535) + band(peek_i64(lxq_p,8),255) * 65536
+        if lxq_d >= 1
+          if lxq_d <= IR_VMAX
+            poke_i32(arena + IR_XHOM_AT,lxq_d * 4,lxq_h - 16)
+            poke_i32(arena + IR_VLOC_AT,lxq_d * 4,0 - 1)
+    lxq_i: lxq_i + 1
   return 0
 lir_x_alloc f n:
   lcr_mask: 0
@@ -9467,6 +9779,7 @@ lir_x_alloc f n:
   as long as lxa_r < LIR_REGN
     poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
     lxa_r: lxa_r + 1
+  dummy: lir_x_lprom(f,n)
   # first call row at or after f; advanced in step with the row walk below
   lxa_nc: f
   as long as lxa_nc < n
@@ -9540,6 +9853,8 @@ lir_x_st_w tw:
 # value's slot when the scan gave it nothing.
 lir_x_put v:
   lpv_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lpv_l < 0
+    lpv_l: 0
   if lpv_l is 0
     lpv_s: lir_x_vslot(v) + 1
     poke_byte(code,clen,72)
@@ -9569,7 +9884,12 @@ lir_x_put v:
   clen: clen + 3
   return 0
 lir_x_get v:
+  lgv_h: lir_x_xhom(v)
+  if lgv_h > 0
+    return lir_x_x2r(0,lgv_h)
   lgv_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lgv_l < 0
+    lgv_l: 0
   if lgv_l is 0
     lgv_s: lir_x_vslot(v) + 1
     poke_byte(code,clen,72)
@@ -9742,27 +10062,31 @@ lir_x_ret cs:
 # numbers (rax=0, rcx=1, rdx=2, rbx=3, rsi=6, rdi=7, r8..r15=8..15) so the
 # REX bits come straight out of the register number.  rax/rcx/rdx/r10/r11 stay
 # strictly scratch and never appear as a value home.
-lir_x_vreg v:
-  lvr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
-  if lvr_l is 1
+lir_x_lreg h:
+  if h is 1
     return 6
-  if lvr_l is 2
+  if h is 2
     return 7
-  if lvr_l is 3
+  if h is 3
     return 8
-  if lvr_l is 4
+  if h is 4
     return 9
-  if lvr_l is 5
+  if h is 5
     return 3
-  if lvr_l is 6
+  if h is 6
     return 12
-  if lvr_l is 7
+  if h is 7
     return 13
-  if lvr_l is 8
+  if h is 8
     return 14
-  if lvr_l is 9
+  if h is 9
     return 15
   return 0
+# An xmm home is an xmm number; every other home is a pool index, so the
+# number each one names lives in one place and both allocators read the same
+# table.
+lir_x_vreg v:
+  return lir_x_lreg(peek_i32(arena + IR_VLOC_AT,v * 4))
 lir_x_movrr d s:
   lmr_b: 72
   if s >= 8
@@ -9776,7 +10100,12 @@ lir_x_movrr d s:
   clen: clen + 3
   return 0
 lir_x_getr r v:
+  lgr_h: lir_x_xhom(v)
+  if lgr_h > 0
+    return lir_x_x2r(r,lgr_h)
   lgr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
+  if lgr_l < 0
+    lgr_l: 0
   if lgr_l is 0
     lgr_s: lir_x_vslot(v) + 1
     lgr_m: 128 + band(r,7) * 8
@@ -10063,7 +10392,126 @@ lir_x_dalu op dv u0 u1:
 #   movq xmm,r64       66 REX.W 0F 6E /r     movq r64,xmm       66 REX.W 0F 7E /r
 #   movsd xmm,[rbp+d]  F2 0F 10 /r           movsd [rbp+d],xmm  F2 0F 11 /r
 #   addsd/subsd/mulsd/divsd %xmm1,%xmm0      F2 0F 58/5C/59/5E C1
+# C3b-1b: xmm moves.  An xmm number is 0..15 and the 66 prefix comes first, so
+# REX.R is the destination and REX.B the source; the general-register forms
+# put the xmm in the reg field and the integer register in rm.
+lir_x_xmov d s:
+  if d is not s
+    lxm_b: 0
+    if d >= 8
+      lxm_b: 4
+    if s >= 8
+      lxm_b: lxm_b + 1
+    poke_byte(code,clen,102)
+    if lxm_b is 0
+      poke_byte(code,clen + 1,15)
+      poke_byte(code,clen + 2,40)
+      poke_byte(code,clen + 3,192 + band(d,7) * 8 + band(s,7))
+      clen: clen + 4
+      return 0
+    poke_byte(code,clen + 1,64 + lxm_b)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,40)
+    poke_byte(code,clen + 4,192 + band(d,7) * 8 + band(s,7))
+    clen: clen + 5
+  return 0
+lir_x_x2r r k:
+  lxr_b: 72
+  if k >= 8
+    lxr_b: lxr_b + 4
+  if r >= 8
+    lxr_b: lxr_b + 1
+  poke_byte(code,clen,102)
+  poke_byte(code,clen + 1,lxr_b)
+  poke_byte(code,clen + 2,15)
+  poke_byte(code,clen + 3,126)
+  poke_byte(code,clen + 4,192 + band(k,7) * 8 + band(r,7))
+  clen: clen + 5
+  return 0
+lir_x_r2x k r:
+  lxw_b: 72
+  if k >= 8
+    lxw_b: lxw_b + 4
+  if r >= 8
+    lxw_b: lxw_b + 1
+  poke_byte(code,clen,102)
+  poke_byte(code,clen + 1,lxw_b)
+  poke_byte(code,clen + 2,15)
+  poke_byte(code,clen + 3,110)
+  poke_byte(code,clen + 4,192 + band(k,7) * 8 + band(r,7))
+  clen: clen + 5
+  return 0
+lir_x_xlds k s:
+  lxd_m: 128 + band(k,7) * 8 + 5
+  poke_byte(code,clen,242)
+  if k >= 8
+    poke_byte(code,clen + 1,68)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,16)
+    poke_byte(code,clen + 4,lxd_m)
+    poke_i32(code,clen + 5,0 - (s + 1) * 8)
+    clen: clen + 9
+    return 0
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,16)
+  poke_byte(code,clen + 3,lxd_m)
+  poke_i32(code,clen + 4,0 - (s + 1) * 8)
+  clen: clen + 8
+  return 0
+lir_x_xld k v:
+  dummy: lir_x_xlds(k,lir_x_vslot(v))
+  return 0
+lir_x_xsts k s:
+  lxd_m: 128 + band(k,7) * 8 + 5
+  poke_byte(code,clen,242)
+  if k >= 8
+    poke_byte(code,clen + 1,68)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,17)
+    poke_byte(code,clen + 4,lxd_m)
+    poke_i32(code,clen + 5,0 - (s + 1) * 8)
+    clen: clen + 9
+    return 0
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,17)
+  poke_byte(code,clen + 3,lxd_m)
+  poke_i32(code,clen + 4,0 - (s + 1) * 8)
+  clen: clen + 8
+  return 0
+lir_x_xst k v:
+  dummy: lir_x_xsts(k,lir_x_vslot(v))
+  return 0
+# Put a value wherever xmm k is wanted: from its own home, from the pool
+# register the interval scan gave it, or from its frame slot.
+lir_x_xsync k v:
+  lxv_h: lir_x_xhom(v)
+  if lxv_h > 0
+    dummy: lir_x_xmov(k,lxv_h)
+    return 0
+  lxv_r: lir_x_vreg(v)
+  if lxv_r > 0
+    dummy: lir_x_r2x(k,lxv_r)
+    return 0
+  dummy: lir_x_xld(k,v)
+  return 0
+lir_x_gsync r v:
+  lxg_h: lir_x_xhom(v)
+  if lxg_h > 0
+    dummy: lir_x_x2r(r,lxg_h)
+    return 0
+  lxg_r: lir_x_vreg(v)
+  if lxg_r > 0
+    if lxg_r is not r
+      dummy: lir_x_movrr(r,lxg_r)
+    return 0
+  dummy: lir_x_ldfm(r,lir_x_vslot(v))
+  return 0
 lir_x_fldx k v:
+  lfx_h: lir_x_xhom(v + 1)
+  if lfx_h > 0
+    if lfx_h is not k
+      dummy: lir_x_xmov(k,lfx_h)
+    return 0
   lfx_r: lir_x_vreg(v + 1)
   if lfx_r > 0
     lfx_b: 72
@@ -10095,6 +10543,11 @@ lir_x_fldx k v:
   clen: clen + 8
   return 0
 lir_x_fstx k v:
+  lfs_h: lir_x_xhom(v + 1)
+  if lfs_h > 0
+    if lfs_h is not k
+      dummy: lir_x_xmov(lfs_h,k)
+    return 0
   lfs_r: lir_x_vreg(v + 1)
   if lfs_r > 0
     lfs_b: 72
@@ -10125,9 +10578,32 @@ lir_x_fstx k v:
   poke_i32(code,clen + 4,0 - (lir_x_vslot(v + 1) + 1) * 8)
   clen: clen + 8
   return 0
+lir_x_farith o k s:
+  # op k, s  -- the sse2 two-operand form, so the destination can be the
+  # register the value already lives in.
+  lfa_r: 0
+  if k >= 8
+    lfa_r: 4
+  if s >= 8
+    lfa_r: lfa_r + 1
+  poke_byte(code,clen,242)
+  if lfa_r is 0
+    poke_byte(code,clen + 1,15)
+    poke_byte(code,clen + 2,o)
+    poke_byte(code,clen + 3,192 + band(k,7) * 8 + band(s,7))
+    clen: clen + 4
+    return 0
+  poke_byte(code,clen + 1,64 + lfa_r)
+  poke_byte(code,clen + 2,15)
+  poke_byte(code,clen + 3,o)
+  poke_byte(code,clen + 4,192 + band(k,7) * 8 + band(s,7))
+  clen: clen + 5
+  return 0
 lir_x_fbin op d u0 u1:
-  dummy: lir_x_fldx(0,u0 - 1)
-  dummy: lir_x_fldx(1,u1 - 1)
+  # The row writes its result into the register the value already lives in
+  # and reads an operand from the register it lives in, so a chain of rows
+  # costs one instruction per row instead of a store, a load and two moves.
+  lfb_k: lir_x_xhom(d)
   lfb_o: 88
   if op is IROP_FSUB
     lfb_o: 92
@@ -10135,6 +10611,48 @@ lir_x_fbin op d u0 u1:
     lfb_o: 89
   if op is IROP_FDIV
     lfb_o: 94
+  if lfb_k > 0
+    lfb_a: lir_x_xhom(u0)
+    lfb_b: lir_x_xhom(u1)
+    # sse2 writes its destination, so the register that takes the result has
+    # to start out as one of the operands.  Take the operand that already
+    # lives in it; otherwise move or load one into it and keep the other in a
+    # scratch register, which leaves one instruction for the row.
+    lfb_s: 0 - 1
+    if lfb_a is lfb_k
+      if lfb_b > 0
+        lfb_s: lfb_b
+      if not
+        dummy: lir_x_fldx(1,u1 - 1)
+        lfb_s: 1
+    if lfb_s < 0
+      if lfb_b is lfb_k
+        if lfb_a > 0
+          lfb_s: lfb_a
+        if not
+          dummy: lir_x_fldx(1,u0 - 1)
+          lfb_s: 1
+    if lfb_s < 0
+      if lfb_a > 0
+        dummy: lir_x_xmov(lfb_k,lfb_a)
+        if lfb_b > 0
+          lfb_s: lfb_b
+        if not
+          dummy: lir_x_fldx(1,u1 - 1)
+          lfb_s: 1
+      if not
+        if lfb_b > 0
+          dummy: lir_x_xmov(lfb_k,lfb_b)
+          dummy: lir_x_fldx(1,u0 - 1)
+          lfb_s: 1
+        if not
+          dummy: lir_x_fldx(lfb_k,u0 - 1)
+          dummy: lir_x_fldx(1,u1 - 1)
+          lfb_s: 1
+    dummy: lir_x_farith(lfb_o,lfb_k,lfb_s)
+    return 0
+  dummy: lir_x_fldx(0,u0 - 1)
+  dummy: lir_x_fldx(1,u1 - 1)
   poke_byte(code,clen,242)
   poke_byte(code,clen + 1,15)
   poke_byte(code,clen + 2,lfb_o)
@@ -10229,7 +10747,8 @@ lower_ir_x64:
     lxo_dn: band(bshr(lxo_w0,48),65535) + band(lxo_w1,255) * 65536
     if lxo_dn > 0
       if lir_x_vreg(lxo_dn) is 0
-        lxo_sp: lxo_sp + 1
+        if lir_x_xhom(lxo_dn) is 0
+          lxo_sp: lxo_sp + 1
     lxo_ok: 0
     if band(bshr(lxo_w0,8),255) is TW_F64
       lxo_f64: 1
@@ -10492,7 +11011,11 @@ lower_ir_x64:
             dummy: lir_x_call(lxo_begid,0)
     if lxe_op is IROP_PARAM
       lir_x_arg(lxe_u0 - 1)
-      lir_x_store_slot(lxe_d - 1)
+      lxe_h: lir_x_lhom(lxe_d - 1)
+      if lxe_h >= 16
+        dummy: lir_x_r2x(lxe_h - 16,0)
+      if not
+        lir_x_store_slot(lxe_d - 1)
     if lxe_op is IROP_CONST_I
       lxe_v: lxe_u0 - 1
       if band(lxe_fl,F_SIDE) is F_SIDE
@@ -10503,19 +11026,39 @@ lower_ir_x64:
         mov_imm(lxe_v)
         lir_x_put((lxe_d))
     if lxe_op is IROP_LD_LOC
-      if lir_x_vreg((lxe_d)) > 0
-        lir_x_ldfm(lir_x_vreg((lxe_d)),lxe_u0 - 1)
-      if not
-        lir_x_load_slot(lxe_u0 - 1)
-        lir_x_put((lxe_d))
+      lxe_h: lir_x_lhom(lxe_u0 - 1)
+      if lxe_h >= 16
+        lxe_x: lir_x_xhom(lxe_d)
+        if lxe_x is not lxe_h - 16
+          if lxe_x > 0
+            dummy: lir_x_xmov(lxe_x,lxe_h - 16)
+          if not
+            if lir_x_vreg((lxe_d)) > 0
+              dummy: lir_x_x2r(lir_x_vreg((lxe_d)),lxe_h - 16)
+            if not
+              dummy: lir_x_xst(lxe_h - 16,lxe_d)
+      if lxe_h is 0
+        if lir_x_vreg((lxe_d)) > 0
+          lir_x_ldfm(lir_x_vreg((lxe_d)),lxe_u0 - 1)
+        if not
+          lir_x_load_slot(lxe_u0 - 1)
+          lir_x_put((lxe_d))
     if lxe_op is IROP_ST_LOC
-      # storing a value into the slot it already calls home is nothing at all
-      if lir_x_vreg((lxe_u0)) > 0
-        lir_x_stom(lir_x_vreg((lxe_u0)),lxe_d - 1)
-      if not
-        if lir_x_vslot(lxe_u0) is not lxe_d - 1
-          lir_x_get((lxe_u0))
-          lir_x_store_slot(lxe_d - 1)
+      lxe_h: lir_x_lhom(lxe_d - 1)
+      if lxe_h >= 16
+        dummy: lir_x_xsync(lxe_h - 16,lxe_u0)
+      if lxe_h is 0
+        lxe_x: lir_x_xhom(lxe_u0)
+        if lxe_x > 0
+          dummy: lir_x_xsts(lxe_x,lxe_d - 1)
+        if not
+          # storing a value into the slot it already calls home is nothing at all
+          if lir_x_vreg((lxe_u0)) > 0
+            lir_x_stom(lir_x_vreg((lxe_u0)),lxe_d - 1)
+          if not
+            if lir_x_vslot(lxe_u0) is not lxe_d - 1
+              lir_x_get((lxe_u0))
+              lir_x_store_slot(lxe_d - 1)
     if lxe_op is IROP_MOV
       # a copy between two known homes collapses to one instruction, and a
       # copy onto the source's own home collapses to none

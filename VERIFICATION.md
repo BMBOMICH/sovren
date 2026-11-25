@@ -2030,3 +2030,89 @@ shape of the row matters more than the digit.
   whole-program specialisation and dense `match` jump tables are untouched;
   `array_sum`, `matmul` and `blur` still measure what they measured before
   this commit.
+
+### C3b-1b -- the xmm home pass (this commit)
+
+The slice is in `tools/fast/native_core.sov` and it is the whole of the
+register-resident float path:
+
+* `lir_x_lprom` runs once per task from `lir_x_alloc`, clears the home tables
+  for every task, and only then decides whether the task is a float task
+  (`tw is TW_F64` or a row in `FADD..FEQ`); a task with no float row is left
+  byte for byte as it was.
+* Inside a float task it taints a local whose loaded value is read more than
+  once, homes the float chain (`FADD`/`FSUB`/`FMUL`/`FDIV` with one use) on
+  `xmm2..xmm13`, and follows the chain across a result that feeds the *first*
+  or the *second* operand of the next float row, which is the shape
+  `peek_i64(a, i*8) * peek_i64(b, i*8)` has once lowering has split it.
+* Emission is home aware at every boundary: `PARAM` (via `movq xmm,r`),
+  `LD_LOC` (`movsd`/`movq`), `ST_LOC` (`movsd`/`movq` back), and the binary
+  float row itself (`lir_x_fbin`, which now always gives the destination a
+  live operand because SSE2 needs the destination to start as one).
+
+`tests/exec/fpdot.sov`'s inner loop is now
+
+```
+movq xmm2,r13
+movq xmm1,r14
+mulsd xmm2,xmm1
+addsd xmm3,xmm2
+```
+
+with the accumulator live in `xmm3` across iterations and returned by
+`movq rax,xmm3` -- no per-iteration GPR round trip and no store-forwarding
+through a frame slot.
+
+Measured on this host (best of five, `tests/exec/fpdot.sov`, 3,000,000
+element pairs):
+
+| build | best | ns/element | vs gcc -O2 (2.86 ms) |
+|---|---|---|---|
+| before this slice | 10.02 ms | 3.34 | 3.50x |
+| this commit | 9.10 ms | 3.03 | 3.18x |
+| gcc -O2 | 2.86 ms | 0.95 | 1.00x |
+
+The plan target was 1.1-1.3x and it is *not* met; the float half is done and
+the residual is integer-side code generation, not this slice. The loop body is
+44 uops per element: a duplicated `i * 8` (two `imul` chains with their
+overflow traps), a comparison that is materialised into a register as `0`/`1`
+and then tested again instead of folding into `cmp`+`jcc`, `i + 1` through three
+`mov`s, and every integer local (`a`, `b`, `n`, `i`) round-tripping its
+frame slot on each access. Those are the `P2.8`/`P2.9` slices of C3b-2.
+
+A slot-home pass for the integer locals, isolated in its own five callee-saved
+pool registers, was built and measured in this session: bit-exact, but
+13.5-14.6 ms, i.e. *slower*, because reserving four or five pool registers for
+slots starves the value allocator and every value in the loop then spills
+through a frame slot. It is not in this commit; the honest order is the
+comparison fold plus value-numbering the duplicated index arithmetic, and a
+slot home can be re-tried after that.
+
+### Isolation proof
+
+The slice cannot touch integer or compiler code generation, and this is
+checked, not asserted: compiling the *previous* revision of
+`native_core.sov` with the new compiler reproduces the shipped binary byte
+for byte --
+
+```
+$ git show HEAD^:tools/fast/native_core.sov > /tmp/nc_head.sov
+$ compilers/linux/compiler /tmp/nc_head.sov -o /tmp/gen_head
+f629f60a03da53123adb3c90e0f4f98265ca73e01b0c9536dd574168242f8ddc  gen_head
+f629f60a03da53123adb3c90e0f4f98265ca73e01b0c9536dd574168242f8ddc  compilers/linux/compiler (519,555 B)
+```
+
+### Gates on the committed binary
+
+```
+f64.py                        2/2 (1805 op results bit-exact; hangex 18 lines, fpbattery 1312 lines)
+tests/conformance/native.py   58 / 58
+goose.py                      16/16 rows verified -> GOOSE-16 PASS
+kernels.py                    3/3 (CRC-32 16 MiB 2.83 ms 5,654 MB/s; memset 14.6 ms 17,546 MB/s; memcpy 32.4 ms 7,908 MB/s)
+sizes.py                      3/3 (hello 1.6 KB / 4.3 KB; self 53 ms; hello 2.1 ms)
+bootstrap.sh                  ok x86-64 shipped == gen1 == gen2 == gen3
+                              a63d3e4cd728ece455d52b0abe4dbe22250ccd67c47d051ff85e810dd375a8b7  compilers/linux/compiler (535,022 B)
+                              ok x86-64 determinism (two seed builds identical)
+                              ok launcher.sov builds
+                              FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
+```
