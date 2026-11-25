@@ -2683,3 +2683,42 @@ and launcher compilation with SOV_X86_ONLY=1. Compiler artifact:
 This closes the warm SHA audit gap. Blocked/vector matmul, blur,
 transcendentals, the broader whole-program work, canonical historical rows
 without recovered sources, and Steps 2–8 remain open. ARM64 is untouched.
+
+## C3b-2b-2f (2026-11-26, x86-64): IR constant division and remainder
+
+The IR immediate-operand path now includes signed `/` and `%` for known
+nonnegative imm24 divisors. Positive powers of two use signed bias/shift or
+magnitude/mask. Other positive constants use unsigned multiply-high, an
+exactness-tested multiplier and a branchless correction, then restore the
+dividend sign. Only rax/rcx/rdx/r10/r11 are written; the parser's r8-clobbering
+magic emitter cannot be reused under IR allocation. Divisor zero still emits
+the ordinary trap, including a dead result. Negative and larger constants
+retain the general lowering and its INT64_MIN/-1 trap. Arithmetic is not
+hoisted across a zero-trip loop.
+
+New serial `ir_div.py` is registered as `irdiv` in fast verification. Its
+11 cases cover 32 divisors and 817 dynamic memory dividends: 52,286 exact
+quotient/remainder results per checked/wrapping lane against independent Python
+integer arithmetic. Boundaries include INT64_MIN/MAX, exact multiples, both
+sides of multiples, deterministic random inputs, powers of two, exact/inexact
+magic and the known-value-table cutoff. A private diagnostic compiler proves
+the immediate path runs and produces identical image bytes. A minimal image
+contains multiply-high and no `idiv rcx`; a pressure fixture preserves eight
+independently loaded values across division/remainder. Zero-divisor live/dead
+results, signed overflow and zero-trip ordering are exercised. Evidence is
+`tools/fast/evidence/c3b2b2-div-{gate,goose}.json`.
+
+Fresh serial verification: conformance 58/58, f64 2/2 (1,805 exact operations),
+FMA native/software, loop vectors 20/20, specialization/match 32/32, print
+buffer 18/18, ChaCha both lanes, SHA all lanes/high-length/QEMU SHA-NI,
+Goose 16/16, IR equivalence 10/10 and rejected mutants 4/4, flags 4/4,
+kernels 3/3, sizes/layout 3/3, memory 5/5, escape 3/3 and collections 3/3.
+`bootstrap.sh` proves shipped == gen1 == gen2 == gen3, determinism and launcher
+build. All 24 protected preexisting hi:1 bodies are unchanged. Current artifact:
+`8102949b6cf99493e55d3cb304a80fb677892bf24644ea50609778ce3d03f110`, 586,186 B.
+
+This is a code-generation slice, with no claim that blur or Step 1 is closed.
+The integer-loop spill-cost gate is unchanged. The size harness's permissive
+speed ceiling passes, but its measured self-build 71 ms and hello 2.2 ms still
+miss Step 2 targets. The memcpy sample 46.1 ms still misses the 30 ms plan
+target although the existing kernel gate passes. ARM64 is untouched.

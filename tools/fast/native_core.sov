@@ -10675,6 +10675,10 @@ lir_x_dimm_ok op:
     return 1
   if op is 24
     return 1
+  if op is 19
+    return 1
+  if op is 20
+    return 1
   return 0
 # One value id's read count, then one argument chain's.  A chain is walked from
 # its tail node inwards, exactly as the argument scan and the call row do.
@@ -12234,6 +12238,60 @@ lir_x_dalu op dv u0 u1:
     return 1
   return 0
 
+# Constant div/mod in the IR allocator's scratch bank only. The parser's
+# magic emitter uses r8, which is an allocated value home here; r10 is reserved
+# scratch instead. rax/rcx/rdx/r10/r11 are the only registers this form writes.
+lir_x_dmagic op value:
+  ldm_l: dmg_l(value)
+  ldm_ex: dmg_ex(value)
+  ldm_m: dmg_m(value)
+  if ldm_ex is 1
+    ldm_m: ldm_m + 1
+  dummy: lir_x_movrr(1,0)
+  dummy: w3(72,193,249)
+  poke_byte(code,clen,63)
+  clen: clen + 1
+  dummy: rr_me(49,1,0)
+  dummy: rr_me(41,1,0)
+  if op is 20
+    dummy: lir_x_movrr(10,0)
+  if ldm_ex is 0
+    if op is 19
+      dummy: lir_x_movrr(10,0)
+  dummy: lir_x_immr(11,ldm_m)
+  dummy: w3(73,247,227)
+  dummy: w3(72,193,234)
+  poke_byte(code,clen,ldm_l)
+  clen: clen + 1
+  if ldm_ex is 1
+    if op is 19
+      dummy: lir_x_movrr(0,2)
+      dummy: rr_me(49,1,0)
+      dummy: rr_me(41,1,0)
+      return 0
+  # The known-value table currently admits only nonnegative imm24 values;
+  # value therefore fits a sign-extended imm32 in the multiply and compare.
+  dummy: lir_x_imul_imm(11,2,value)
+  dummy: rr_me(41,11,10)
+  if op is 19
+    dummy: lir_x_aimm(10,7,value)
+    dummy: w3(72,131,218)
+    poke_byte(code,clen,255)
+    clen: clen + 1
+    dummy: lir_x_movrr(0,2)
+  if not
+    dummy: lir_x_movrr(0,10)
+    if ldm_ex is 0
+      dummy: lir_x_aimm(0,5,value)
+      dummy: lir_x_aimm(10,7,value)
+      # cmovae r10,rax
+      poke_i32(code,clen,3494055756)
+      clen: clen + 4
+      dummy: lir_x_movrr(0,10)
+  dummy: rr_me(49,1,0)
+  dummy: rr_me(41,1,0)
+  return 0
+
 # C3b-2a: the same operators with the right operand as an immediate.  1 when the
 # row emitted here.  The checked add/sub/mul keep their overflow guard after the
 # immediate form exactly as after the register form -- the imm forms set CF/OF
@@ -12241,6 +12299,27 @@ lir_x_dalu op dv u0 u1:
 lir_x_dimm op d u0 v:
   if lir_x_dimm_ok(op) is 0
     return 0
+  if op is 19 or op is 20
+    dummy: lir_x_getr(0,u0)
+    if v is 0
+      # Preserve the ordinary divide-by-zero trap, including a dead result.
+      dummy: lir_x_immr(1,0)
+      dummy: bin_op(op)
+    if not
+      if v is 1
+        if op is 20
+          dummy: mov_imm(0)
+      if not
+        lxi_pk: pow2_k(v)
+        if lxi_pk > 0
+          if op is 19
+            dummy: sdiv_pow2(lxi_pk)
+          if not
+            dummy: srem_pow2(lxi_pk)
+        if not
+          dummy: lir_x_dmagic(op,v)
+    dummy: lir_x_put(d)
+    return 1
   if op >= 3
     if op <= 10
       dummy: lir_x_getr(0,u0)
