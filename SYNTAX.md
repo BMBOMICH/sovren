@@ -34,6 +34,8 @@ use.sov:1:4:  error: removed syntax 'use:': write one 'use <module>' line per mo
 | `task_name param param:` | task definition (up to 7 parameters) |
 | `if <expr>` | conditional block; `if not` is the else-branch of the nearest `if` |
 | `as long as <expr>` | loop block, retested at the top |
+| `enum Name:` | enum declaration with one variant per indented line |
+| `match <expr>:` | native dispatch with indented named arms and optional `_:` |
 | `as long as 1` | loop forever (`leave` exits) |
 | `scoped` | block whose arena cursor is restored on exit |
 | `use <module>` | import `library/<module>.sov` (column 0 only) |
@@ -72,6 +74,43 @@ cast         v as text, v as ptr        (reinterpret; the value is unchanged)
 unary        - x, not x
 binary       + - * / % & | ^ << >> = is != <= >= < > and or
 ```
+
+## Native match
+
+An enum declaration and every match arm have their bodies on following lines:
+
+```sov
+enum Color:
+    Red
+    Green
+    Blue
+
+main:
+    color: Green
+    match color:
+        Red:
+            print 1
+        Green:
+            print 2
+        Blue:
+            print 3
+```
+
+The discriminant is evaluated once. An arm is a named enum variant or a named
+signed 32-bit integer constant followed by `:`. `_:` is the optional catch-all;
+it may appear anywhere, and specific arms take precedence. Arms never fall
+through. `leave` inside an arm still exits the surrounding loop. Arm-local
+defers run when the arm exits.
+
+An enum match without `_:` must cover every variant exactly once. Duplicate
+arms and variants belonging to another enum are errors. An integer match
+requires `_:`. A corrupted enum value outside its declared variants traps
+when there is no catch-all. Inline arm bodies are rejected.
+
+The current x86-64 implementation accepts up to 64 arms and 16 nested matches.
+Numeric spans of at most 256 values use a bounds-checked O(1) relative jump
+table; wider spans use a compare chain. This grammar is parsed directly and
+does not rewrite source text. ARM64 implementation is pending the sync stage.
 
 ## Casts
 

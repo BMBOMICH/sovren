@@ -43,6 +43,8 @@ CHECKS = [
      [PY, 'tools/fast/f64.py'], 180),
     ('loopvectors', 'counted-loop/SLP semantics, tails, aliases and CPU fallback',
      [PY, 'tools/fast/loop_vectors.py'], 15),
+    ('specialize', 'pure-call constants/inlining and native dense match tables',
+     [PY, 'tools/fast/specialize_match.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

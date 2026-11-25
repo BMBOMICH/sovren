@@ -8,7 +8,7 @@ BASE: 4194304
 # into DATA_AT (N34).  Code, raw input and the normalised stream each own a
 # separate window above the old arena end, so they can never overlap.  Only
 # touched pages cost RAM.
-ARENA_LEN: 335544320
+ARENA_LEN: 404750336
 CODE_AT: 134217728
 CODE_CAP: 67108864
 # P2.1-P2.3 substrate: per-function CFG and SSA scratch, then the linear IR and
@@ -99,6 +99,23 @@ IR_CSE_AT: 334100000
 # P2.6 call forwarding: the resolved target of a wrapper whose whole body is
 # one call that passes its parameters straight through (0 = not a wrapper).
 IFW_T: 334260000
+# C3b-2b-2: bounded pure-task summaries and transient splice storage.  These
+# anonymous arena windows hold no source/result cache and start above every
+# existing region.  Only accepted small tasks and expanded callers touch them.
+IPS_TAB: 335544320
+IPS_ROWS: 335675392
+IPS_MAX: 65536
+IPS_TMP: 336723968
+IPS_MAP: 400723968
+IPS_LOC: 400724992
+IPS_ARGS: 400725248
+IPS_FACT: 400725504
+# Sixteen nested matches, 64 arms each, at most 256 table entries per match.
+MX_STATE: 401000000
+MX_ARMS: 401004096
+MX_HOLES: 401040000
+MX_JUMPS: 401080000
+mx_depth: 0
 IR_VMAX: 74000
 LIR_REGN: 9
 lcr_mask: 0
@@ -3075,6 +3092,74 @@ push_block k indv start:
       poke_i32(cfg_base + 7242496 + cki * 4,0,j)
   b_top: b_top + 1
   return 0
+
+# A table entry and the RIP-relative table pointer use the existing kind-5
+# relocation.  Its value is target - (field + 4), so the dispatch computes
+# field+4 first, then adds the signed entry.  Branch relaxation consequently
+# relocates both the pointer and every entry using the same proven machinery.
+mx_patch record target:
+  mxp_pos: peek_i64(fx_s,record * 8)
+  poke_i64(fx_t,record * 8,target)
+  poke_i32(code,mxp_pos,target - mxp_pos - 4)
+  return 0
+mx_finish bi:
+  mxf_d: peek_i64(b_start,bi * 8)
+  mxf_st: arena + MX_STATE + mxf_d * 128
+  mxf_as: arena + MX_ARMS + mxf_d * 2048
+  mxf_hs: arena + MX_HOLES + mxf_d * 2048
+  mxf_join: peek_i64(mxf_st,48)
+  mxf_end: jmp_f()
+  dummy: ir_row(IROP_JMP,TY_NONE,0,0 - 1,ir_lab_base + mxf_join,0 - 1,cfg_cur)
+  cfg_edge(cfg_cur,mxf_join)
+  mxf_catch: peek_i64(mxf_st,40)
+  mxf_default: clen
+  if mxf_catch >= 0
+    mxf_default: peek_i64(mxf_as,mxf_catch * 32 + 24)
+  if mxf_catch < 0
+    # Invalid enum bit patterns fail closed. Every indirect target has IBT.
+    poke_i32(code,clen,4196274163)
+    clen: clen + 4
+    poke_byte(code,clen,15)
+    poke_byte(code,clen + 1,11)
+    clen: clen + 2
+    cfg_cur: peek_i64(mxf_st,96)
+    dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + cfg_cur,0 - 1,cfg_cur)
+    dummy: ir_row(IROP_INTR,TW_I64,0,0 - 2,0 - 1,0 - 1,cfg_cur)
+  dummy: mx_patch(peek_i64(mxf_st,64),mxf_default)
+  mxf_i: 0
+  if peek_i64(mxf_st,112) is 0
+    as long as mxf_i < peek_i64(mxf_st,16)
+      if mxf_i is not mxf_catch
+        mxf_target: peek_i64(mxf_as,mxf_i * 32 + 24)
+        dummy: mx_patch(peek_i64(mxf_hs,mxf_i * 8),mxf_target)
+      mxf_i: mxf_i + 1
+  mxf_i: 0
+  if peek_i64(mxf_st,112) is 0
+    mxf_i: peek_i64(mxf_st,32)
+  as long as mxf_i < peek_i64(mxf_st,32)
+    mxf_value: peek_i64(mxf_st,24) + mxf_i
+    mxf_target: mxf_default
+    mxf_j: 0
+    as long as mxf_j < peek_i64(mxf_st,16)
+      if mxf_j is not mxf_catch
+        if peek_i64(mxf_as,mxf_j * 32 + 8) is mxf_value
+          mxf_target: peek_i64(mxf_as,mxf_j * 32 + 24)
+      mxf_j: mxf_j + 1
+    dummy: mx_patch(peek_i64(mxf_hs,mxf_i * 8),mxf_target)
+    mxf_i: mxf_i + 1
+  patch_at(mxf_end)
+  cfg_cur: mxf_join
+  dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + mxf_join,0 - 1,mxf_join)
+  # Arm exits have a private list. A `leave` inside an arm still belongs
+  # to the surrounding loop and must not be redirected to the match join.
+  mxf_i: 0
+  as long as mxf_i < peek_i64(mxf_st,104)
+    mxf_jp: arena + MX_JUMPS + mxf_d * 512
+    patch_at(peek_i64(mxf_jp,mxf_i * 8))
+    mxf_i: mxf_i + 1
+  mx_depth: mxf_d
+  return 0
+
 close_block:
   if b_top <= 0 
        return 0
@@ -3086,6 +3171,8 @@ close_block:
   dbase: peek_i64(arena + B_DFR,bi * 8)
   defer_emit(dbase)
   exp_seq: dbase
+  if k is 6
+    return mx_finish(bi)
   if k is 5
     if unsafe_n > 0 
          unsafe_n: unsafe_n - 1
@@ -6857,111 +6944,284 @@ st_unsafe q lim:
   push_block(5, ind, 0)
   unsafe_n: unsafe_n + 1
   return lim
-# N31: one-line exhaustive match.  Arms are `Variant -> stmt` separated by
-# `;`; `_` is the catch-all.  The enum owner comes from the matched variable's
-# declaration (loc_t/id_t high nibble), so a missing variant is a compile error.
+
+# Native canonical match: the header and each arm occupy their own line.
+# Pre-read only arm headers; bodies are compiled once by the normal walker.
+# Dense numeric spans use signed relative entries. The IR graph describes an
+# equivalent compare dispatch, keeping the existing CFG verifier authoritative
+# while the parser owns the native table until SWITCH is a first-class row.
 st_match q lim:
-  a: skip_space(q + 5, lim)
-  colon: 0 - 1
-  i: a
-  as long as i < lim
-    if peek_byte(src,i) is 58
-      colon: i
-      i: lim
-    if peek_byte(src,i) is 59 
-         i: lim
-    i: i + 1
-  if colon < 0
+  if mx_depth >= 16
     bad: 1
     return lim
-  evaluate(a,colon)
-  me: band(bshr(ex_k,4),15)
-  s: loc_new(arena + NAME_AT + 224,6)
-  st_lod(s)
-  mend_n: 0
-  mcatch: 0
-  i: 0
-  as long as i < 64
-    poke_byte(arena + SEEN_AT,i,0)
-    i: i + 1
-  p: skip_space(colon + 1,lim)
-  as long as p < lim
-    if peek_byte(src,p) is 59 
-         p: skip_space(p + 1,lim)
-    if p < lim
-      wl: word_len(p,lim)
-      if wl is 0
-        bad: 1
-        p: lim
-      if not
-        ar: skip_space(p + wl,lim)
-        if peek_byte(src,ar) is 58
-            ar: skip_space(ar + 1,lim)
-            bend: ar
-            as long as bend < lim
-              if peek_byte(src,bend) is 59 
-                   leave
-              bend: bend + 1
-            if wl is 1
-              if peek_byte(src,p) is 95
-                mcatch: 1
-                stmt_at(ar,bend)
-                h: jmp_f()
-                if mend_n < 64
-                  poke_i64(arena + MEND_AT,mend_n * 8,h)
-                  mend_n: mend_n + 1
-                p: bend
-            if not
-                id: sym_find(src + p,wl)
-                if id <= 0
+  if b_top >= 64
+    bad: 1
+    return lim
+  mxo_end: lim
+  as long as mxo_end > q
+    if is_sp(peek_byte(src,mxo_end - 1)) is 1
+      mxo_end: mxo_end - 1
+    if not
+      leave
+  if peek_byte(src,mxo_end - 1) is not 58
+    bad: 1
+    return lim
+  mxo_d: mx_depth
+  mxo_st: arena + MX_STATE + mxo_d * 128
+  mxo_as: arena + MX_ARMS + mxo_d * 2048
+  mxo_hs: arena + MX_HOLES + mxo_d * 2048
+  mxo_ai: 0 - 1
+  mxo_count: 0
+  mxo_catch: 0 - 1
+  mxo_lo: 2147483647
+  mxo_hi: 0 - 2147483647
+  mxo_p: lim + 1
+  mxo_body: 0
+  as long as mxo_p < slen
+    mxo_e: line_end(mxo_p,slen)
+    mxo_q: skip_space(mxo_p,mxo_e)
+    if mxo_q < mxo_e
+      if peek_byte(src,mxo_q) is not 35
+        mxo_ind: mxo_q - mxo_p
+        if mxo_ind <= ind
+          leave
+        if mxo_ai < 0
+          mxo_ai: mxo_ind
+        if mxo_ind < mxo_ai
+          bad: 1
+          return lim
+        if mxo_ind is mxo_ai
+          if mxo_count > 0
+            if mxo_body is 0
+              bad: 1
+              return lim
+          mxo_body: 0
+          if mxo_count >= 64
+            bad: 1
+            return lim
+          mxo_w: word_len(mxo_q,mxo_e)
+          mxo_r: skip_space(mxo_q + mxo_w,mxo_e)
+          if mxo_w < 1
+            bad: 1
+            return lim
+          if peek_byte(src,mxo_r) is not 58
+            bad: 1
+            return lim
+          if skip_space(mxo_r + 1,mxo_e) is not mxo_e
+            bad: 1
+            return lim
+          mxo_value: 0 - 1
+          if mxo_w is 1
+            if peek_byte(src,mxo_q) is 95
+              if mxo_catch >= 0
+                bad: 1
+                return lim
+              mxo_catch: mxo_count
+          if mxo_catch is not mxo_count
+            mxo_id: sym_find(src + mxo_q,mxo_w)
+            if mxo_id < 1
+              bad: 1
+              return lim
+            if kind_of(mxo_id) is not 3
+              bad: 1
+              return lim
+            mxo_value: peek_i64(dbuf,val_of(mxo_id))
+            if mxo_value < 0 - 2147483648
+              bad: 1
+              return lim
+            if mxo_value > 2147483647
+              bad: 1
+              return lim
+            mxo_j: 0
+            as long as mxo_j < mxo_count
+              if mxo_j is not mxo_catch
+                if peek_i64(mxo_as,mxo_j * 32 + 8) is mxo_value
                   bad: 1
-                if not
-                  ve: band(bshr(peek_byte(id_t,id),4),15)
-                  if me > 0
-                    if ve != me 
-                         bad: 1
-                  if bad is 0
-                    ld_lod(s)
-                    poke_byte(code,clen,72)
-                    clen: clen+1
-                    poke_byte(code,clen,61)
-                    clen: clen+1
-                    vv: peek_i64(dbuf,val_of(id))
-                    poke_i32(code,clen,band(vv,4294967295))
-                    clen: clen+4
-                    nh: jnz_f()
-                    stmt_at(ar,bend)
-                    h2: jmp_f()
-                    if mend_n < 64
-                      poke_i64(arena + MEND_AT,mend_n * 8,h2)
-                      mend_n: mend_n + 1
-                    poke_i32(code,nh,clen - nh - 4)
-                    dummy: fx_set(nh,clen)
-                    if ve > 0
-                      if band(vv,255) < 64
-                        poke_byte(arena + SEEN_AT,band(vv,255),1)
-                p: bend
-  if bad is 0
-    if mcatch is 0
-      if me is 0 
-           bad: 1
-      if me is not 0
-        e: me - 1
-        cnt: peek_i64(arena + ENUM_AT + e * 8,0)
-        k: 0
-        as long as k < cnt
-          if peek_byte(arena + SEEN_AT,k) is 0 
-               bad: 1
-          k: k + 1
-  i: 0
-  as long as i < mend_n
-    h3: peek_i64(arena + MEND_AT,i * 8)
-    poke_i32(code,h3,clen - h3 - 4)
-    dummy: fx_set(h3,clen)
-    i: i + 1
-  if bad != 0 
-       return lim
+                  return lim
+              mxo_j: mxo_j + 1
+            if mxo_value < mxo_lo
+              mxo_lo: mxo_value
+            if mxo_value > mxo_hi
+              mxo_hi: mxo_value
+          poke_i64(mxo_as,mxo_count * 32,mxo_q)
+          poke_i64(mxo_as,mxo_count * 32 + 8,mxo_value)
+          poke_i64(mxo_as,mxo_count * 32 + 16,cfg_new())
+          poke_i64(mxo_as,mxo_count * 32 + 24,0 - 1)
+          mxo_count: mxo_count + 1
+        if not
+          mxo_body: 1
+    mxo_p: mxo_e + 1
+  if mxo_count is 0
+    bad: 1
+    return lim
+  if mxo_body is 0
+    bad: 1
+    return lim
+  mxo_a: skip_space(q + 5,mxo_end - 1)
+  mxo_owner: enum_of(mxo_a,mxo_end - 1)
+  mxo_j: 0
+  as long as mxo_j < mxo_count
+    if mxo_j is not mxo_catch
+      mxo_q: peek_i64(mxo_as,mxo_j * 32)
+      mxo_id: sym_find(src + mxo_q,word_len(mxo_q,slen))
+      if mxo_owner > 0
+        if band(bshr(peek_byte(id_t,mxo_id),4),15) is not mxo_owner
+          bad: 1
+          return lim
+    mxo_j: mxo_j + 1
+  if mxo_catch < 0
+    if mxo_owner < 1
+      bad: 1
+      return lim
+    if mxo_count is not peek_i64(arena + ENUM_AT,(mxo_owner - 1) * 8)
+      bad: 1
+      return lim
+  if mxo_count is 1
+    if mxo_catch is 0
+      mxo_lo: 0
+      mxo_hi: 0
+  mxo_span: mxo_hi - mxo_lo + 1
+  mxo_dense: 1
+  mxo_fixn: mxo_span
+  if mxo_span > 256
+    mxo_dense: 0
+    mxo_fixn: mxo_count
+  if fx_n + mxo_fixn + 2 > FX_MAX
+    bad: 64
+    return lim
+  evaluate(mxo_a,mxo_end - 1)
+  mxo_value: ir_cur
+  if skip_space(ep,mxo_end - 1) is not mxo_end - 1
+    bad: 1
+    return lim
+  hi: 1
+  mxo_join: cfg_new()
+  mxo_default: 0 - 1
+  if mxo_catch >= 0
+    mxo_default: peek_i64(mxo_as,mxo_catch * 32 + 16)
+  if not
+    mxo_default: cfg_new()
+  # Equivalent scalar IR dispatch. It is not emitted as machine compares.
+  mxo_j: 0
+  as long as mxo_j < mxo_count
+    if mxo_j is not mxo_catch
+      mxo_v: ir_const_i(peek_i64(mxo_as,mxo_j * 32 + 8))
+      mxo_cmp: ir_row(6,TW_BOOL,0,0 - 2,mxo_value,mxo_v,cfg_cur)
+      mxo_arm: peek_i64(mxo_as,mxo_j * 32 + 16)
+      dummy: ir_row(IROP_BR,TY_NONE,F_IFNZ,0 - 1,ir_lab_base + mxo_arm,mxo_cmp,cfg_cur)
+      cfg_edge(cfg_cur,mxo_arm)
+      mxo_next: cfg_new()
+      cfg_edge(cfg_cur,mxo_next)
+      cfg_cur: mxo_next
+      dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + mxo_next,0 - 1,mxo_next)
+    mxo_j: mxo_j + 1
+  dummy: ir_row(IROP_JMP,TY_NONE,0,0 - 1,ir_lab_base + mxo_default,0 - 1,cfg_cur)
+  cfg_edge(cfg_cur,mxo_default)
+  mxo_guard: 0
+  if mxo_dense is 0
+    # Sparse spans retain a bounded compare chain rather than allocate a
+    # large table. This also accepts signed named integer constants.
+    mxo_j: 0
+    as long as mxo_j < mxo_count
+      if mxo_j is not mxo_catch
+        poke_byte(code,clen,72)
+        poke_byte(code,clen + 1,61)
+        poke_i32(code,clen + 2,peek_i64(mxo_as,mxo_j * 32 + 8))
+        clen: clen + 6
+        poke_byte(code,clen,15)
+        poke_byte(code,clen + 1,132)
+        clen: clen + 2
+        poke_i64(mxo_hs,mxo_j * 8,fx_n)
+        dummy: bhole()
+      mxo_j: mxo_j + 1
+    mxo_guard: fx_n
+    dummy: jmp_f()
+  if mxo_dense is 1
+    # sub rax,low; cmp rax,span-1; ja default (unsigned catches negatives too).
+    if mxo_lo is not 0
+      poke_byte(code,clen,72)
+      poke_byte(code,clen + 1,45)
+      poke_i32(code,clen + 2,mxo_lo)
+      clen: clen + 6
+    poke_byte(code,clen,72)
+    poke_byte(code,clen + 1,61)
+    poke_i32(code,clen + 2,mxo_span - 1)
+    clen: clen + 6
+    poke_byte(code,clen,15)
+    poke_byte(code,clen + 1,135)
+    clen: clen + 2
+    mxo_guard: fx_n
+    dummy: bhole()
+    w3(72,141,21)
+    mxo_lea: bhole()
+    poke_i32(code,clen,2186579272)
+    poke_byte(code,clen + 4,4)
+    clen: clen + 5
+    poke_i32(code,clen,4232733512)
+    clen: clen + 4
+    w3(72,1,202)
+    poke_byte(code,clen,255)
+    poke_byte(code,clen + 1,226)
+    clen: clen + 2
+    patch_at(mxo_lea)
+    mxo_j: 0
+    as long as mxo_j < mxo_span
+      poke_i64(mxo_hs,mxo_j * 8,fx_n)
+      dummy: bhole()
+      mxo_j: mxo_j + 1
+  poke_i64(mxo_st,0,ind)
+  poke_i64(mxo_st,8,mxo_ai)
+  poke_i64(mxo_st,16,mxo_count)
+  poke_i64(mxo_st,24,mxo_lo)
+  poke_i64(mxo_st,32,mxo_span)
+  poke_i64(mxo_st,40,mxo_catch)
+  poke_i64(mxo_st,48,mxo_join)
+  poke_i64(mxo_st,64,mxo_guard)
+  poke_i64(mxo_st,72,0)
+  poke_i64(mxo_st,104,0)
+  poke_i64(mxo_st,112,mxo_dense)
+  poke_i64(mxo_st,96,mxo_default)
+  mx_depth: mx_depth + 1
+  push_block(6,ind,mxo_d)
   return lim
+mx_arm q:
+  if b_top < 1
+    return 0
+  mxa_bi: b_top - 1
+  if peek_i64(b_kind,mxa_bi * 8) is not 6
+    return 0
+  mxa_d: peek_i64(b_start,mxa_bi * 8)
+  mxa_st: arena + MX_STATE + mxa_d * 128
+  if ind is not peek_i64(mxa_st,8)
+    if peek_i64(mxa_st,72) is 0
+      bad: 1
+    return 0
+  mxa_as: arena + MX_ARMS + mxa_d * 2048
+  mxa_i: 0
+  as long as mxa_i < peek_i64(mxa_st,16)
+    if peek_i64(mxa_as,mxa_i * 32) is q
+      if peek_i64(mxa_st,72) is 1
+        mxa_df: peek_i64(arena + B_DFR,mxa_bi * 8)
+        defer_emit(mxa_df)
+        exp_seq: mxa_df
+        mxa_j: jmp_f()
+        mxa_n: peek_i64(mxa_st,104)
+        mxa_jp: arena + MX_JUMPS + mxa_d * 512
+        poke_i64(mxa_jp,mxa_n * 8,mxa_j)
+        poke_i64(mxa_st,104,mxa_n + 1)
+        mxa_join: peek_i64(mxa_st,48)
+        dummy: ir_row(IROP_JMP,TY_NONE,0,0 - 1,ir_lab_base + mxa_join,0 - 1,cfg_cur)
+        cfg_edge(cfg_cur,mxa_join)
+      poke_i64(mxa_st,72,1)
+      poke_i64(mxa_as,mxa_i * 32 + 24,clen)
+      poke_i32(code,clen,4196274163)
+      clen: clen + 4
+      cfg_cur: peek_i64(mxa_as,mxa_i * 32 + 16)
+      dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + cfg_cur,0 - 1,cfg_cur)
+      return 1
+    mxa_i: mxa_i + 1
+  bad: 1
+  return 1
 
 st_decl q lim wl:
   r: skip_space(q + wl, lim)
@@ -8117,6 +8377,7 @@ open_task q wl np_pos colon:
   spill_hi: 0 - 1
   task_src: q
   task_def: q
+  mx_depth: 0
   # first token of the body: skip the colon, then blank space *and* newlines
   # (skip_space stops at LF, and a one-statement body sits on the next line)
   tb0: colon + 1
@@ -9013,8 +9274,23 @@ lir_x_licm f n:
 # keeps to results the 24-bit operand field can hold as a non-negative
 # CONST_I; every known operand is then below 2^24, so no fold can overflow the
 # compiler's own checked arithmetic and no fold needs the side table.
+lir_cnst_gen: 0
+lcn_known v:
+  if v > 0
+    if v <= ir_vn + 1
+      if v <= IR_VMAX
+        return peek_i64(arena + IR_KNOWN_AT,v * 8)
+  return 0 - 1
 lir_x_cnst f n:
   lir_iv_ok: 0
+  lir_cnst_gen: lir_cnst_gen + 1
+  lcn_slots: 1
+  lcn_i: f
+  as long as lcn_i < n
+    if band(peek_i64(ir_base + lcn_i * 16,0),255) is IROP_LEA_LOC
+      lcn_slots: 0
+      leave
+    lcn_i: lcn_i + 1
   lcn_i: f
   as long as lcn_i < n
     lcn_p: ir_base + lcn_i * 16
@@ -9024,6 +9300,39 @@ lir_x_cnst f n:
     lcn_fl: band(bshr(lcn_w0,16),255)
     lcn_d: band(bshr(lcn_w0,48),65535) + band(lcn_w1,255) * 65536
     lcn_kn: 0 - 1
+    lcn_u0: band(bshr(lcn_w1,8),16777215)
+    if lcn_op is IROP_LABEL
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_BR
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_JMP
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_CALL
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_SYSCALL
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_INTR
+      lir_cnst_gen: lir_cnst_gen + 1
+    if lcn_op is IROP_MOV
+      lcn_kn: lcn_known(lcn_u0)
+    if lcn_slots is 1
+      if lcn_op is IROP_ST_LOC
+        if lcn_d > 0
+          if lcn_d <= 4096
+            poke_i64(arena + IPS_FACT,lcn_d * 16,lir_cnst_gen)
+            poke_i64(arena + IPS_FACT,lcn_d * 16 + 8,lcn_known(lcn_u0))
+      if lcn_op is IROP_LD_LOC
+        if lcn_u0 > 0
+          if lcn_u0 <= 4096
+            if peek_i64(arena + IPS_FACT,lcn_u0 * 16) is lir_cnst_gen
+              lcn_kn: peek_i64(arena + IPS_FACT,lcn_u0 * 16 + 8)
+    if lcn_kn >= 0
+      if lcn_op is IROP_MOV
+        poke_i64(lcn_p,0,lcn_w0 - lcn_op + IROP_CONST_I)
+        poke_i64(lcn_p,8,(lcn_kn + 1) * 256 + band(lcn_w1,255))
+      if lcn_op is IROP_LD_LOC
+        poke_i64(lcn_p,0,lcn_w0 - lcn_op + IROP_CONST_I)
+        poke_i64(lcn_p,8,(lcn_kn + 1) * 256 + band(lcn_w1,255))
     if lcn_op is IROP_CONST_I
       if lcn_fl is 0
         lcn_kn: band(bshr(lcn_w1,8),16777215) - 1
@@ -9130,6 +9439,376 @@ lir_x_cnst2 op a b:
     if b > 0 
          lcr2: a % b
   return lcr2
+
+#-- C3b-2b-2: pure-task IR summaries, specialization and body inlining --------
+# A summary contains at most 64 rows / 64 values / 16 locals.  No memory,
+# globals, addresses, calls, intrinsics, floating operations or resource
+# effects are admitted.  Parameters are raw local slots, never value ids.
+# Forward-only control flow may be evaluated for known arguments. A branch
+# may be cloned away only when its condition is known after substituting the
+# call arguments; unknown or backward edges retain the original call.
+ips_used: 0
+ips_result: 0
+ips_inline: 0
+ips_const: 0
+IPS_DUMP: 0
+ips_changed: 0
+ips_value v:
+  if v > 0
+    if v <= ir_vn + 1
+      if v <= IR_VMAX
+        return peek_i64(arena + IR_KNOWN_AT,v * 8)
+  return 0 - 1
+ips_put base pos w0 w1:
+  poke_i64(base,pos * 16,w0)
+  poke_i64(base,pos * 16 + 8,w1)
+  return pos + 1
+ips_save f n:
+  if task_id <= 0
+    return 0
+  if task_id >= 8192
+    return 0
+  poke_i64(arena + IPS_TAB,task_id * 16,0)
+  if hi is not 0
+    return 0
+  if hc_at is not 0
+    return 0
+  if hmark is not 0
+    return 0
+  if exp_seq is not 0
+    return 0
+  if loc_n > 16
+    return 0
+  if ir_vn + 1 > 64
+    return 0
+  if n - f > 64
+    return 0
+  if ips_used + n - f > IPS_MAX
+    return 0
+  ipss_i: f
+  ipss_ret: 0
+  ipss_linear: 1
+  as long as ipss_i < n
+    ipss_p: ir_base + ipss_i * 16
+    ipss_w0: peek_i64(ipss_p,0)
+    ipss_w1: peek_i64(ipss_p,8)
+    ipss_op: band(ipss_w0,255)
+    ipss_ok: 0
+    if ipss_op >= 3
+      if ipss_op <= 24
+        ipss_ok: 1
+    if ipss_op is IROP_ENTER
+      ipss_ok: 1
+    if ipss_op is IROP_PARAM
+      ipss_ok: 1
+    if ipss_op is IROP_LABEL
+      ipss_ok: 1
+    if ipss_op is IROP_CONST_I
+      ipss_ok: 1
+    if ipss_op is IROP_MOV
+      ipss_ok: 1
+    if ipss_op is IROP_LD_LOC
+      ipss_ok: 1
+    if ipss_op is IROP_ST_LOC
+      ipss_ok: 1
+    if ipss_op is IROP_RET
+      ipss_ok: 1
+      ipss_ret: ipss_ret + 1
+    if ipss_op is IROP_BR
+      ipss_ok: 1
+      ipss_linear: 0
+    if ipss_op is IROP_JMP
+      ipss_ok: 1
+      ipss_linear: 0
+    if ipss_ok is 0
+      return 0
+    ipss_i: ipss_i + 1
+  if ipss_ret < 1
+    return 0
+  if ipss_ret > 1
+    ipss_linear: 0
+  # A statement after the first return is dead in the callee; do not clone
+  # it.  The interpreter follows its own control flow and also stops there.
+  ipss_i: f
+  ipss_at: ips_used
+  as long as ipss_i < n
+    ipss_p: ir_base + ipss_i * 16
+    ipss_w0: peek_i64(ipss_p,0)
+    ipss_w1: peek_i64(ipss_p,8)
+    # Store label ids relative to the callee's base, independent of later
+    # row splicing.  PARAM and ST_LOC keep their raw slot destinations.
+    ipss_op: band(ipss_w0,255)
+    if ipss_op is IROP_LABEL
+      ipss_w1: ipss_w1 - ir_lab_base * 256
+    if ipss_op is IROP_BR
+      ipss_w1: ipss_w1 - ir_lab_base * 256
+    if ipss_op is IROP_JMP
+      ipss_w1: ipss_w1 - ir_lab_base * 256
+    ips_used: ips_put(arena + IPS_ROWS,ips_used,ipss_w0,ipss_w1)
+    ipss_i: ipss_i + 1
+  poke_i64(arena + IPS_TAB,task_id * 16,ipss_at + 1)
+  ipss_desc: n - f + peek_byte(params,task_id) * 256
+  ipss_desc: ipss_desc + ipss_linear * 4096
+  poke_i64(arena + IPS_TAB,task_id * 16 + 8,ipss_desc)
+  return 1
+# Resolve a relative block label within a small summary.  A backward branch
+# declines specialization, keeping loops and all possible nontermination.
+ips_target at count label current:
+  ipst_j: 0
+  as long as ipst_j < count
+    ipst_p: arena + IPS_ROWS + (at + ipst_j) * 16
+    if band(peek_i64(ipst_p,0),255) is IROP_LABEL
+      if band(bshr(peek_i64(ipst_p,8),8),16777215) is label
+        if ipst_j > current
+          return ipst_j
+        return 0 - 1
+    ipst_j: ipst_j + 1
+  return 0 - 1
+# With mode=1 map every value to an already evaluated integer. With mode=0
+# map it to a caller value id, propagate argument facts and append pure rows.  Arguments were evaluated
+# exactly once by the caller, including their side effects, before this pass.
+ips_eval at count mode block out:
+  ipse_i: 0
+  as long as ipse_i <= 64
+    poke_i64(arena + IPS_MAP,ipse_i * 8,0 - 1)
+    ipse_i: ipse_i + 1
+  ipse_i: 0
+  as long as ipse_i < 16
+    poke_i64(arena + IPS_LOC,ipse_i * 8,0 - 1)
+    ipse_i: ipse_i + 1
+  ipse_i: 0
+  ipse_steps: 0
+  as long as ipse_i < count
+    ipse_steps: ipse_steps + 1
+    if ipse_steps > 64
+      return 0 - 1
+    ipse_p: arena + IPS_ROWS + (at + ipse_i) * 16
+    ipse_w0: peek_i64(ipse_p,0)
+    ipse_w1: peek_i64(ipse_p,8)
+    ipse_op: band(ipse_w0,255)
+    ipse_d: band(bshr(ipse_w0,48),65535) + band(ipse_w1,255) * 65536
+    ipse_a: band(bshr(ipse_w1,8),16777215)
+    ipse_b: band(bshr(ipse_w1,32),16777215)
+    ipse_v: 0 - 1
+    if ipse_op is IROP_PARAM
+      if ipse_d < 1
+        return 0 - 1
+      if ipse_d > 16
+        return 0 - 1
+      if ipse_a < 1
+        return 0 - 1
+      if ipse_a > 7
+        return 0 - 1
+      poke_i64(arena + IPS_LOC,(ipse_d - 1) * 8,peek_i64(arena + IPS_ARGS,(ipse_a - 1) * 8))
+    if ipse_op is IROP_ST_LOC
+      if ipse_a < 1
+        return 0 - 1
+      poke_i64(arena + IPS_LOC,(ipse_d - 1) * 8,peek_i64(arena + IPS_MAP,ipse_a * 8))
+    if ipse_op is IROP_LD_LOC
+      ipse_v: peek_i64(arena + IPS_LOC,(ipse_a - 1) * 8)
+      if ipse_v < 0
+        return 0 - 1
+      poke_i64(arena + IPS_MAP,ipse_d * 8,ipse_v)
+    if ipse_op is IROP_MOV
+      ipse_v: peek_i64(arena + IPS_MAP,ipse_a * 8)
+      if ipse_v < 0
+        return 0 - 1
+      poke_i64(arena + IPS_MAP,ipse_d * 8,ipse_v)
+    if ipse_op is IROP_CONST_I
+      ipse_v: ipse_a - 1
+      if band(bshr(ipse_w0,16),F_SIDE) is F_SIDE
+        ipse_v: peek_i64(ir_side_base,(ipse_b - 1) * 8)
+      if mode is 1
+        if ipse_v < 0
+          return 0 - 1
+        if ipse_v >= 16777214
+          return 0 - 1
+      if mode is 0
+        ir_vn: ir_vn + 1
+        ipse_v: ir_vn + 1
+        ipse_c0: band(ipse_w0,16777215) + block * 16777216
+        ipse_c0: bor(ipse_c0,bshl(band(ipse_v,65535),48))
+        ipse_c1: ipse_w1 - band(ipse_w1,255) + bshr(ipse_v,16)
+        out: ips_put(arena + IPS_TMP,out,ipse_c0,ipse_c1)
+        ipse_known: ipse_a - 1
+        if band(bshr(ipse_w0,16),F_SIDE) is F_SIDE
+          ipse_known: 0 - 1
+        poke_i64(arena + IR_KNOWN_AT,ipse_v * 8,ipse_known)
+      poke_i64(arena + IPS_MAP,ipse_d * 8,ipse_v)
+    if ipse_op >= 3
+      if ipse_op <= 24
+        ipse_x: peek_i64(arena + IPS_MAP,ipse_a * 8)
+        ipse_y: peek_i64(arena + IPS_MAP,ipse_b * 8)
+        if ipse_x < 0
+          return 0 - 1
+        if ipse_y < 0
+          return 0 - 1
+        if mode is 1
+          ipse_v: lir_x_cnst2(ipse_op,ipse_x,ipse_y)
+          if ipse_v < 0
+            return 0 - 1
+          if ipse_v >= 16777214
+            return 0 - 1
+        if mode is 0
+          ir_vn: ir_vn + 1
+          ipse_v: ir_vn + 1
+          ipse_c0: band(ipse_w0,16777215) + block * 16777216
+          ipse_c0: bor(ipse_c0,bshl(band(ipse_v,65535),48))
+          ipse_c1: bshr(ipse_v,16) + ipse_x * 256
+          ipse_c1: bor(ipse_c1,bshl(ipse_y,32))
+          out: ips_put(arena + IPS_TMP,out,ipse_c0,ipse_c1)
+          ipse_known: 0 - 1
+          ipse_kx: ips_value(ipse_x)
+          ipse_ky: ips_value(ipse_y)
+          if ipse_kx >= 0
+            if ipse_ky >= 0
+              ipse_known: lir_x_cnst2(ipse_op,ipse_kx,ipse_ky)
+              if ipse_known >= 16777214
+                ipse_known: 0 - 1
+          poke_i64(arena + IR_KNOWN_AT,ipse_v * 8,ipse_known)
+        poke_i64(arena + IPS_MAP,ipse_d * 8,ipse_v)
+    if ipse_op is IROP_RET
+      ips_result: peek_i64(arena + IPS_MAP,ipse_a * 8)
+      if ips_result < 0
+        return 0 - 1
+      return out
+    if ipse_op is IROP_BR
+      ipse_v: peek_i64(arena + IPS_MAP,ipse_b * 8)
+      if mode is 0
+        ipse_v: ips_value(ipse_v)
+      if ipse_v < 0
+        return 0 - 1
+      ipse_take: 0
+      if band(bshr(ipse_w0,16),F_IFZ) is F_IFZ
+        if ipse_v is 0
+          ipse_take: 1
+      if band(bshr(ipse_w0,16),F_IFNZ) is F_IFNZ
+        if ipse_v is not 0
+          ipse_take: 1
+      if ipse_take is 1
+        ipse_t: ips_target(at,count,ipse_a,ipse_i)
+        if ipse_t < 0
+          return 0 - 1
+        ipse_i: ipse_t
+    if ipse_op is IROP_JMP
+      ipse_t: ips_target(at,count,ipse_a,ipse_i)
+      if ipse_t < 0
+        return 0 - 1
+      ipse_i: ipse_t
+    ipse_i: ipse_i + 1
+  # Falling off a pure task returns zero, just like either machine emitter.
+  if mode is 1
+    ips_result: 0
+    return out
+  return 0 - 1
+ips_run f n:
+  ips_changed: 0
+  if n + 256 > IR_MAX
+    return n
+  # Most tasks have no eligible call: do not touch the splice window for
+  # them and do not rerun constant propagation for an unchanged stream.
+  ipsr_probe: f
+  ipsr_have: 0
+  as long as ipsr_probe < n
+    ipsr_q: ir_base + ipsr_probe * 16
+    if band(peek_i64(ipsr_q,0),255) is IROP_CALL
+      ipsr_id: band(bshr(peek_i64(ipsr_q,8),8),16777215) - 1
+      if ipsr_id > 0
+        if ipsr_id < 8192
+          if peek_i64(arena + IPS_TAB,ipsr_id * 16) > 0
+            ipsr_have: 1
+            leave
+    ipsr_probe: ipsr_probe + 1
+  if ipsr_have is 0
+    return n
+  if hi is not 0
+    return n
+  if hc_at is not 0
+    return n
+  ipsr_i: f
+  ipsr_out: 0
+  ipsr_changed: 0
+  ipsr_budget: 256
+  as long as ipsr_i < n
+    ipsr_p: ir_base + ipsr_i * 16
+    ipsr_w0: peek_i64(ipsr_p,0)
+    ipsr_w1: peek_i64(ipsr_p,8)
+    if band(ipsr_w0,255) is IROP_CALL
+      ipsr_id: band(bshr(ipsr_w1,8),16777215) - 1
+      ipsr_at: 0
+      if ipsr_id > 0
+        if ipsr_id < 8192
+          ipsr_at: peek_i64(arena + IPS_TAB,ipsr_id * 16)
+      if ipsr_at > 0
+        ipsr_at: ipsr_at - 1
+        ipsr_desc: peek_i64(arena + IPS_TAB,ipsr_id * 16 + 8)
+        ipsr_count: band(ipsr_desc,255)
+        ipsr_arity: band(bshr(ipsr_desc,8),15)
+        ipsr_pk: band(bshr(ipsr_w1,32),16777215) - 1
+        if band(ipsr_pk,15) is ipsr_arity
+          ipsr_arg: ipsr_arity
+          ipsr_k: bshr(ipsr_pk,4)
+          ipsr_known: 1
+          as long as ipsr_arg > 0
+            ipsr_arg: ipsr_arg - 1
+            ipsr_v: peek_i32(arena + IR_ARG_AT,ipsr_k * 4) + 1
+            ipsr_val: ips_value(ipsr_v)
+            if ipsr_val < 0
+              ipsr_known: 0
+            poke_i64(arena + IPS_ARGS,ipsr_arg * 8,ipsr_val)
+            ipsr_k: peek_i32(arena + IR_ARG_PV,ipsr_k * 4) - 1
+          ipsr_blk: band(bshr(ipsr_w0,24),16777215)
+          ipsr_mode: 0 - 1
+          ipsr_end: 0 - 1
+          if ipsr_known is 1
+            ipsr_end: ips_eval(ipsr_at,ipsr_count,1,ipsr_blk,ipsr_out)
+            if ipsr_end >= 0
+              ipsr_mode: 1
+          if ipsr_mode < 0
+            if ipsr_count <= 64
+              if ipsr_budget >= ipsr_count
+                if ir_vn + ipsr_count + 1 <= IR_VMAX
+                  ipsr_arg: ipsr_arity
+                  ipsr_k: bshr(ipsr_pk,4)
+                  as long as ipsr_arg > 0
+                    ipsr_arg: ipsr_arg - 1
+                    ipsr_v: peek_i32(arena + IR_ARG_AT,ipsr_k * 4) + 1
+                    poke_i64(arena + IPS_ARGS,ipsr_arg * 8,ipsr_v)
+                    ipsr_k: peek_i32(arena + IR_ARG_PV,ipsr_k * 4) - 1
+                  ipsr_vstart: ir_vn
+                  ipsr_end: ips_eval(ipsr_at,ipsr_count,0,ipsr_blk,ipsr_out)
+                  if ipsr_end >= 0
+                    ipsr_mode: 0
+                    ipsr_budget: ipsr_budget - ipsr_count
+                  if not
+                    ir_vn: ipsr_vstart
+          if ipsr_mode >= 0
+            ipsr_out: ipsr_end
+            ipsr_fl: band(bshr(ipsr_w0,16),255)
+            ipsr_w0: ipsr_w0 - 41 - ipsr_fl * 65536
+            ipsr_w1: band(ipsr_w1,255) + ips_result * 256
+            if ipsr_mode is 1
+              ipsr_w0: ipsr_w0 + IROP_CONST_I
+              ipsr_w1: ipsr_w1 + 256
+              ips_const: ips_const + 1
+            if not
+              ipsr_w0: ipsr_w0 + IROP_MOV
+              ips_inline: ips_inline + 1
+            ipsr_changed: 1
+    ipsr_out: ips_put(arena + IPS_TMP,ipsr_out,ipsr_w0,ipsr_w1)
+    ipsr_i: ipsr_i + 1
+  if ipsr_changed is 0
+    return n
+  ipsr_i: 0
+  as long as ipsr_i < ipsr_out
+    ipsr_p: arena + IPS_TMP + ipsr_i * 16
+    poke_i64(ir_base + (f + ipsr_i) * 16,0,peek_i64(ipsr_p,0))
+    poke_i64(ir_base + (f + ipsr_i) * 16,8,peek_i64(ipsr_p,8))
+    ipsr_i: ipsr_i + 1
+  lir_iv_ok: 0
+  ips_changed: 1
+  return f + ipsr_out
+
 # A loop body's use takes the loop-end pin only when the value can still be
 # read after the back edge: a value defined before the loop is written once
 # and must survive the whole body, and a use that sits textually before the
@@ -14681,6 +15360,12 @@ close_task:
   ir_body_n: ir_n
   if CONST_PASS is 1
     dummy: lir_x_cnst(ir_fn_start,ir_body_n)
+  ir_n: ips_run(ir_fn_start,ir_body_n)
+  ir_body_n: ir_n
+  if ips_changed is 1
+    if CONST_PASS is 1
+      dummy: lir_x_cnst(ir_fn_start,ir_body_n)
+  dummy: ips_save(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
     dummy: lir_x_cse(ir_fn_start,ir_body_n)
   if SR_PASS is 1
@@ -14729,6 +15414,10 @@ close_task:
       bad: 60
       bad_at: task_src
   if lower_ir_x64() is 1
+    if IPS_DUMP is 1
+      print 909
+      print ips_inline
+      print ips_const
     task_id: 0
     lir_cf_from: 0
     return 0
@@ -16181,6 +16870,8 @@ body_line q lim:
   if peek_byte(src,q) is 35 
        return close_to(ind)
   close_deeper(ind)
+  if mx_arm(q) is 1
+    return 0
   if else_head(q, lim) is 1 
        return 0
   close_to(ind)

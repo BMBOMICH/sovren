@@ -2349,3 +2349,125 @@ The B-3 targets also remain open: the larger compiler currently self-builds in
 The sizes gate's 3/3 is its regression/layout gate, **not** proof of those
 front-end targets. Whole-program specialization and the full crypto/I/O audit
 are separate following work, not claimed by this commit.
+
+## C3b-2b-2a (2026-11-26, x86-64): bounded pure-call specialization and native match
+
+This is a verified slice of Step 1, not completion of `C3b-2b-2` or the master
+plan. The compiler remains in its single default mode. All compiles and tests
+were serial with `SOV_X86_ONLY=1`, a 1 GiB virtual-memory cap, bounded child
+timeouts and per-check temporary cleanup. The ARM64 paths, old-cport and
+assembler are unchanged; the 24 preexisting bespoke `hi: 1` emitter bodies
+are source-identical to `7d21704`.
+
+### Implemented optimizer scope
+
+The compiler records in-memory summaries for already compiled small pure
+helpers: at most 64 rows, 64 value IDs and 16 locals per helper, with a 65,536
+row total summary budget and 8,192 symbol slots. Memory, globals, addresses,
+calls, FP, intrinsics and resource-bearing tasks reject summary creation.
+Straight-line bodies inline with fresh caller IDs. Constant arguments can
+evaluate a full call or select known forward branches while cloning the
+remaining pure operations. Unknown/backward branches keep the original call.
+There is a 256-row expansion budget per caller. Failed attempts restore the
+value allocator, and all paths preserve checked arithmetic and division traps.
+Arguments are evaluated once in source order before substitution. PARAM
+destinations remain raw local slots. Block-local constant facts are disabled
+for address-taken locals and invalidated at control/effect boundaries.
+
+Imported helpers participate in the same bottom-up summaries. General forward
+call specialization, recursive SCC optimization, arbitrary body inlining,
+new escape/stack/scalar replacement and static branch hints are still open.
+The summary/splice regions are transient anonymous memory, not disk caches.
+The virtual arena reservation grows to 404,750,336 B; only used pages are
+touched. Compile-time optimization overhead remains part of the B-3 target.
+
+The parser now implements the canonical multiline `match` documented in
+`SYNTAX.md`. Dense signed spans <=256 use a native relative jump table with
+an unsigned range guard and `endbr64` at each arm. Sparse spans use a bounded
+compare chain. Kind-5 fixups relocate table entries and its base through branch
+relaxation. An equivalent scalar CFG/IR dispatch is verified; the parser owns
+machine table emission. Limits are 64 arms and 16 nested matches. Duplicate,
+non-exhaustive and wrong-enum arms are rejected. Catch-all precedence, outer
+loop `leave`, arm-local defers and corrupt-enum traps have permanent coverage.
+
+`specialize_match.py` builds a private diagnostic compiler, proves that the
+optimizations fire and checks byte-identical user images with diagnostics on
+and off. Its 29 cases are registered in `fast_verify.py`. `specialize_bench.py`
+compiles the same checked two-million-call workload with baseline and candidate,
+validates stdout `2000013000000`, and interleaves nine fresh pinned processes:
+
+| compiler | minimum | median | image bytes |
+|---|---:|---:|---:|
+| `7d21704` | 11.859 ms | 11.965 ms | 1,684 |
+| candidate | 3.301 ms | 3.853 ms | 1,720 |
+
+Candidate/baseline median is 0.322x (3.11x faster). This measures this pinned
+pure-call source, not a claim about all calls or a substitute for another row.
+
+### Fresh crypto and I/O audit
+
+`roofline_audit.py` emits independent Sovren and gcc -O3 -march=native /
+OpenSSL 3.0.13 programs, recompiles both lanes each invocation, interleaves
+seven fresh pinned processes and compares their complete output bytes. SHA-256
+is also checked against Python hashlib. No output/result cache is consumed.
+The host has the OpenSSL shared library without development headers, so the
+C twin declares only public opaque ABI signatures documented by OpenSSL.
+
+Cold crypto includes public API allocation/key/context/provider setup. Warm
+crypto performs one untimed complete message, then eight timed messages; AES
+key schedules and OpenSSL contexts are reused. Each message is reset to the
+same input/key/nonce. Sovren public API allocations/copies remain timed. Input
+construction and output serialization are excluded from both crypto lanes.
+
+| workload | Sovren median | C/OpenSSL median | median ratio | Sovren MB/s |
+|---|---:|---:|---:|---:|
+| print, 200,000 integers, runtime-backed | 4.477 ms | 13.209 ms | 0.339x | — |
+| buf, 30,000 x 8 B, initial 4 KiB | 0.304 ms | 0.210 ms | 1.450x | 788.4 |
+| AES-128 ECB, 100,000 blocks, cold | 0.892 ms | 2.026 ms | 0.441x | 1,792.9 |
+| AES-128 ECB, 8 x 100,000 blocks, warm | 2.854 ms | 1.960 ms | 1.456x | 4,485.4 |
+| ChaCha20, 1 MiB, cold | 0.938 ms | 1.945 ms | 0.483x | 1,117.4 |
+| ChaCha20, 8 x 1 MiB, warm | 5.716 ms | 2.408 ms | **2.374x** | 1,467.5 |
+| SHA-256, 1 MiB, cold | 4.692 ms | 3.028 ms | 1.550x | 223.5 |
+| SHA-256, 8 x 1 MiB, warm | 38.004 ms | 16.050 ms | **2.368x** | 220.7 |
+
+Cold AES/ChaCha ratios reflect first-call setup and do not establish a faster
+steady-state kernel. Warm ChaCha/SHA miss the <=2x goal. These are new pinned
+audit workloads, not substitutions for missing canonical historical sources.
+The print source currently allocates eight bytes to activate existing buffered
+printing: this proves the runtime-backed path's <=10 ms result, not that a
+runtime-free print loop meets it. Buffer throughput exceeds 285 MB/s here.
+
+### Gates and current artifact
+
+```
+specialize_match.py            29/29
+tests/conformance/native.py    58/58
+f64.py                         2/2, 1805 exact operations
+loop_vectors.py                20/20
+goose.py                       16/16 (blur 2.82 / 1.31 ms = 2.159x)
+kernels.py                     3/3 (CRC 2.87 ms; memset 14.8; memcpy 32.7)
+sizes.py                       3/3 (hello 1.6 KB; unused import 1.3 KB;
+                                    self 70 ms; hello 2.2 ms)
+ir.py                          10/10 identical, 4/4 mutants rejected
+escape.py                      3/3
+flags.py                       4/4
+cfg.py                         778 CFGs / 11,735 blocks, both references agree
+ir_exec.py                     11 fixtures / 534 rows / zero gaps
+bootstrap.sh                   shipped == gen1 == gen2 == gen3;
+                                deterministic images and launcher build
+compiler SHA-256               78274a921d488d6e1abe8ed30cc87b11b9ecec57c7ea2fd015ce6c8fee376d63
+compiler bytes                 573,513
+```
+
+Fresh paired `fpdot` minima/medians are 4103/4244 us vs gcc -O2 3482/3684 us
+(1.178x minimum, 1.152x median), checksum `1299285759741`. `array_sum` is
+50,714/51,850 us vs gcc -O3 -march=native 42,715/44,857 us (1.187x minimum,
+1.156x median). Source/compiler/output hashes and timing scope live in
+`tools/fast/evidence/c3b2b2-*.json`.
+
+Remaining Step 1 work includes explicit FMA semantics, general blocked/AVX2
+matmul, blur <=1.2x, f64 math <=1.2x, the broader optimizer items above and the
+warm crypto gaps. Raising the integer spill threshold wholesale was tested
+privately: blur regressed to 7.38 ms / 1.47 ms = 5.007x, so the shipped threshold
+remains four. The front-end targets (self <=sa; hello <=0.6 ms), ARM64 sync and
+Steps 4–8 are not claimed by this slice.
