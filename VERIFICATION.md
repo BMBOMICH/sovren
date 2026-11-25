@@ -2471,3 +2471,60 @@ warm crypto gaps. Raising the integer spill threshold wholesale was tested
 privately: blur regressed to 7.38 ms / 1.47 ms = 5.007x, so the shipped threshold
 remains four. The front-end targets (self <=sa; hello <=0.6 ms), ARM64 sync and
 Steps 4–8 are not claimed by this slice.
+
+## C3b-2b-2b (2026-11-26, x86-64): automatic print-loop buffering and output order
+
+The print audit now uses the plain 200,000-integer loop with no imports,
+allocation or runtime activation trick. Live counted-loop headers contribute
+a static heat bit to the existing DCE facts. An image that prints and has a
+live loop selects the existing private 8 KiB buffer automatically; no compiler
+option is involved. Straight-line runtime-free programs still emit direct
+writes and retain the single RX mapping and current hello/unused-import sizes.
+A buffered loop pays for a mutable pointer cell and separate RW/RX mappings.
+
+Literal print statements previously bypassed the buffer used by integer and
+computed-text prints: mixed output could appear out of order. Both parser and
+IR literal emission now use the same append/flush pump. The IR allocator treats
+literal WRITE rows as calls because their argument setup/pump clobbers the
+caller-saved pool. This also closes the old unbuffered literal-write clobber
+gap. The 24 bespoke `hi: 1` bodies from `7d21704` remain source-identical.
+
+Reachable `write_out` or a raw stdout/unknown write disables print buffering
+conservatively, preserving mixed direct-output order. Literal non-write
+syscall numbers and diagnostic writes to literal fd 2 do not disable it.
+Dynamic syscall numbers/fds and number expressions keep direct output.
+The existing pump's instruction bytes are unchanged and were compared with
+their `kernels_c3.S` instruction source during diagnosis.
+
+`print_buffer.py`, registered in `fast_verify.py`, passes 18/18 cases: runtime-
+free/unused-task layout, 200,000 integers, printing helpers, mixed literals,
+large literal/computed strings, exact output order before/after raw writes,
+dynamic syscall numbers/fds, stderr, `write_out`, zero iterations, stop flush,
+signed limits, and values live across literal output. Each output is checked
+in full; separate stdout/stderr streams are captured. No timing threshold is
+hidden inside that semantic/layout gate.
+
+`roofline_audit.py --only print --repeat 11` recompiles fresh Sovren/C sources,
+pins and interleaves processes, and checks all 1,288,890 output bytes:
+
+| same plain source | Sovren minimum / median | gcc minimum / median | median ratio |
+|---|---:|---:|---:|
+| `cf8a8fe`, 7 repetitions | 110.913 / 121.264 ms | 13.031 / 14.225 ms | 8.525x |
+| current, 11 repetitions | 3.826 / **4.025 ms** | 12.430 / 13.108 ms | **0.307x** |
+
+The current plain loop meets <=10 ms. These fresh-process measurements include
+startup, integer formatting, pipe output and parent capture in both lanes.
+They are pinned audit sources, not a remeasurement of an unavailable original
+historical print binary. The harness now accepts an explicit compiler path
+solely for paired benchmark drivers; the public compiler interface is unchanged.
+
+Sequential verification on compiler SHA-256
+`af72ada84090209dc93efc54052e090915388233ecb7778e3c648f2d48f36391`
+(574,969 B): conformance 58/58; f64 2/2 (1805 exact ops); loop vectors 20/20;
+specialize/match 29/29; print buffer 18/18; Goose 16/16; IR 10/10 identical
+and 4/4 mutants rejected; kernels 3/3 (CRC 2.94 ms, memset 16.1 ms, memcpy
+35.6 ms); sizes/layout 3/3 (hello 1.6 KB, unused import 1.3 KB, self 71 ms,
+hello 2.3 ms). `bootstrap.sh` passes shipped == gen1 == gen2 == gen3,
+two-build determinism and launcher compilation with `SOV_X86_ONLY=1`.
+The memcpy, blur, f64 math, warm crypto and broader Step 1 targets recorded
+above remain open; this commit closes the plain-loop print target.

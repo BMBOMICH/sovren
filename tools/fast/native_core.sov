@@ -471,10 +471,10 @@ pre_v: 0
 pre_h: 0
 pre_r: 0
 # C3a-2: 1 when print output is buffered.  The append/flush pair is laid out
-# when the program prints, reaches the runtime (so the image already carries
-# a writable page) and never names write_out, whose direct write would
-# overtake a buffer that is still filling.  Runtime-free images keep the
-# direct write, so hello stays one RX load with no mutable cell.
+# when the program prints and either reaches the runtime or has a live
+# counted loop. A direct output operation disables buffering to preserve
+# source order. Straight-line runtime-free images keep one RX load and pay
+# no writable cell. pre_w bit0 = direct output, bit1 = live counted loop.
 buf_on: 0
 pre_w: 0
 # print buffer entry points (append and flush), the state cell's data offset
@@ -6571,6 +6571,22 @@ enum_of q lim:
 emit_print_int:
   dummy: print_int_row()
   return 0
+# Literal and computed prints share the same output pump. The seven-byte
+# direct-write slot stays seven bytes in buffered images (call + two nops).
+emit_print_bytes:
+  if buf_on is 1
+    poke_byte(code,clen,232)
+    poke_i32(code,clen + 1,pw_addr - clen - 5)
+    clen: clen + 5
+    poke_byte(code,clen,144)
+    poke_byte(code,clen + 1,144)
+    clen: clen + 2
+  if not
+    poke_i64(code,clen,184 + SYS_WRITE * 256)
+    clen: clen + 5
+    poke_i32(code,clen,1295)
+    clen: clen + 2
+  return 0
 emit_print_text a lim:
   q: a + 1
   e: quote_end(a,lim)
@@ -6588,10 +6604,7 @@ emit_print_text a lim:
   poke_byte(code,clen,186)
   poke_i32(code,clen + 1,ln + 1)
   clen: clen+5
-  poke_i64(code,clen,184 + SYS_WRITE * 256)
-  clen: clen+5
-  poke_i32(code,clen,1295)
-  clen: clen+2
+  dummy: emit_print_bytes()
   dummy: ir_row(IROP_WRITE,TW_I64,0,0 - 1,off,ln,cfg_cur)
   if e < lim 
        return e + 1
@@ -8940,6 +8953,10 @@ lir_x_iscall op:
        return 1
   if op is IROP_PSTR
        return 1
+  # A literal write sets rsi/rdi even without buffering; the pump also
+  # clobbers r8/r9. Live values must use the callee-saved bank across it.
+  if op is IROP_WRITE
+       return 1
   return 0
 # P2.4 step 1 -- live intervals, per task, before anything is emitted.
 #
@@ -10313,6 +10330,8 @@ lir_x_lprom f n:
     if lxq_op is IROP_PRINT
       lxq_cat: lxq_i + 1
     if lxq_op is IROP_PSTR
+      lxq_cat: lxq_i + 1
+    if lxq_op is IROP_WRITE
       lxq_cat: lxq_i + 1
     if lxq_op is IROP_ST_GLOB
       lxq_cat: lxq_i + 1
@@ -15076,10 +15095,7 @@ lower_ir_x64:
       poke_byte(code,clen,186)
       poke_i32(code,clen + 1,lxe_u1)
       clen: clen + 5
-      poke_i64(code,clen,184 + SYS_WRITE * 256)
-      clen: clen + 5
-      poke_i32(code,clen,1295)
-      clen: clen + 2
+      dummy: emit_print_bytes()
     if lxe_op is IROP_PRINT
       lir_x_get((lxe_u0))
       poke_byte(code,clen,232)
@@ -15871,6 +15887,15 @@ dce_dead p n:
 dce_live_words dlp dln:
   if has_rt_word(dlp, dln) is 1
        need_rt: 1
+  # Static loop heat, derived only from a live task's statement header.
+  dlq: 0
+  as long as dlq < dln
+    if peek_byte(dlp,dlq) is not 32
+      leave
+    dlq: dlq + 1
+  if dlq + 10 <= dln
+    if str_eq(dlp + dlq,"as long as",10) is 1
+      pre_w: bor(pre_w,2)
   dli: 0
   as long as dli < dln
     dlc: peek_byte(dlp, dli)
@@ -15878,6 +15903,60 @@ dce_live_words dlp dln:
       if kw_at(dlp, dli, "print", 5) is 1
            pre_p: 1
     if dlc is 115
+      # Raw write(2), including a dynamic syscall number, can overtake print.
+      # Numeric non-write syscalls (allocation, clocks, exit) are harmless.
+      if kw_at(dlp,dli,"syscall",7) is 1
+        dlq: dli + 7
+        as long as dlq < dln
+          if peek_byte(dlp,dlq) is not 32
+            leave
+          dlq: dlq + 1
+        if peek_byte(dlp,dlq) is 40
+          dlq: dlq + 1
+          as long as dlq < dln
+            if peek_byte(dlp,dlq) is not 32
+              leave
+            dlq: dlq + 1
+          dlnum: 0
+          dldigits: 0
+          as long as dlq < dln
+            dld: peek_byte(dlp,dlq)
+            if dld < 48
+              leave
+            if dld > 57
+              leave
+            dldigits: dldigits + 1
+            if dldigits <= 8
+              dlnum: dlnum * 10 + dld - 48
+            dlq: dlq + 1
+          as long as dlq < dln
+            if peek_byte(dlp,dlq) is not 32
+              leave
+            dlq: dlq + 1
+          if dldigits is 0
+            pre_w: bor(pre_w,1)
+          if dldigits > 8
+            pre_w: bor(pre_w,1)
+          if peek_byte(dlp,dlq) is not 44
+            pre_w: bor(pre_w,1)
+          if dlnum is 1
+            # Runtime diagnostics write fd 2; they cannot reorder stdout.
+            dlq: dlq + 1
+            as long as dlq < dln
+              if peek_byte(dlp,dlq) is not 32
+                leave
+              dlq: dlq + 1
+            dlstderr: 0
+            if peek_byte(dlp,dlq) is 50
+              dlq: dlq + 1
+              as long as dlq < dln
+                if peek_byte(dlp,dlq) is not 32
+                  leave
+                dlq: dlq + 1
+              if peek_byte(dlp,dlq) is 44
+                dlstderr: 1
+            if dlstderr is 0
+              pre_w: bor(pre_w,1)
       if dli + 5 <= dln
         if str_eq(dlp + dli, "simd_", 5) is 1
              pre_v: 1
@@ -15923,7 +16002,7 @@ dce_live_words dlp dln:
            pre_r: 1
     if dlc is 119
       if kw_at(dlp, dli, "write_out", 9) is 1
-           pre_w: 1
+           pre_w: bor(pre_w,1)
     dli: dli + 1
   return 0
 dce_live_scan dsn:
@@ -15968,9 +16047,11 @@ dce_live_scan dsn:
     dsp: dse + 1
   # C3a-2: choose the print path only after the whole graph has been walked.
   if pre_p is 1
-    if need_rt is 1
-      if pre_w is 0
-           buf_on: 1
+    if band(pre_w,1) is 0
+      if need_rt is 1
+        buf_on: 1
+      if band(pre_w,2) is 2
+        buf_on: 1
   return 0
 dce_scan n:
   # Keep a conservative verdict until the graph has been fully validated.  N08

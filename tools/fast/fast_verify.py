@@ -45,6 +45,8 @@ CHECKS = [
      [PY, 'tools/fast/loop_vectors.py'], 15),
     ('specialize', 'pure-call constants/inlining and native dense match tables',
      [PY, 'tools/fast/specialize_match.py'], 15),
+    ('printbuffer', 'automatic loop buffering, literal prints and direct-output order',
+     [PY, 'tools/fast/print_buffer.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

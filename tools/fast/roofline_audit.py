@@ -66,9 +66,7 @@ C_TAIL='''  uint64_t elapsed=now()-t0;
 
 def sources(name,warm=0):
     if name=='print':
-        sov='''use mem
-main:
-    p: mem_new(8)
+        sov='''main:
     i: 0
     as long as i < 200000
         print i
@@ -211,6 +209,7 @@ def run(cmd):
 
 def main():
     ap=argparse.ArgumentParser()
+    ap.add_argument('--compiler',default='compilers/linux/compiler')
     ap.add_argument('--only',choices=['print','buf','aes128ecb','chacha20','sha256'])
     ap.add_argument('--repeat',type=int,default=7)
     ap.add_argument('--warm-iterations',type=int,default=8)
@@ -221,7 +220,7 @@ def main():
         ap.error('repeat must be positive; warm iterations must be in 1..64')
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-    compiler=ROOT/'compilers/linux/compiler'
+    compiler=ROOT/a.compiler
     result={'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
             'openssl':run(['openssl','version']).stdout.decode().strip(),
             'gcc':run(['gcc','--version']).stdout.decode().splitlines()[0],
