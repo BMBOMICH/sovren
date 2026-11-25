@@ -5974,13 +5974,13 @@ do_call wp wl:
   if c0 is 102
     # C3b: binary64 arithmetic goes to SSE2 instead of the software library.
     if kw_is(wp, "f64_add", 7) is 1
-         return f64_sd(242,15,88)
+         return f64_sd_r(242,15,88,IROP_FADD)
     if kw_is(wp, "f64_sub", 7) is 1
-         return f64_sd(242,15,92)
+         return f64_sd_r(242,15,92,IROP_FSUB)
     if kw_is(wp, "f64_mul", 7) is 1
-         return f64_sd(242,15,89)
+         return f64_sd_r(242,15,89,IROP_FMUL)
     if kw_is(wp, "f64_div", 7) is 1
-         return f64_sd(242,15,94)
+         return f64_sd_r(242,15,94,IROP_FDIV)
     if kw_is(wp, "f64_sqrt", 8) is 1
          return f64_hw_sqrt()
     if kw_is(wp, "f64_cmp", 7) is 1
@@ -8572,6 +8572,14 @@ lir_x_defs op:
     return 1
   if op is IROP_PHI
     return 1
+  if op is IROP_FADD
+    return 1
+  if op is IROP_FSUB
+    return 1
+  if op is IROP_FMUL
+    return 1
+  if op is IROP_FDIV
+    return 1
   return 0
 # P2.5 -- dead-row elimination over one task's body.
 #
@@ -9935,6 +9943,97 @@ lir_x_dalu op dv u0 u1:
 # IR-2b 4/4 slice 1: a straight-line, call-free task is re-emitted from its
 # verified rows.  Parse-time bytes are discarded only after every row has been
 # classified, so declining the slice leaves the legacy emitter untouched.
+# C3b-2: binary64 rows in a lowered body.
+#
+# An f64 value is its eight-byte bit pattern, so it lives wherever the integer
+# allocator already put it: a pool register home, or its frame slot.  A row
+# brings each operand into an xmm scratch register (xmm0/xmm1 are scratch
+# inside a row and never hold a value), applies the SSE2 scalar operator, and
+# writes the result back to the destination's home.  Nothing here touches rax,
+# so a row costs no round trip through it.
+#
+#   movq xmm,r64       66 REX.W 0F 6E /r     movq r64,xmm       66 REX.W 0F 7E /r
+#   movsd xmm,[rbp+d]  F2 0F 10 /r           movsd [rbp+d],xmm  F2 0F 11 /r
+#   addsd/subsd/mulsd/divsd %xmm1,%xmm0      F2 0F 58/5C/59/5E C1
+lir_x_fldx k v:
+  lfx_r: lir_x_vreg(v)
+  if lfx_r > 0
+    lfx_b: 72
+    if k >= 8
+      lfx_b: lfx_b + 4
+    if lfx_r >= 8
+      lfx_b: lfx_b + 1
+    poke_byte(code,clen,102)
+    poke_byte(code,clen + 1,lfx_b)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,110)
+    poke_byte(code,clen + 4,192 + band(k,7) * 8 + band(lfx_r,7))
+    clen: clen + 5
+    return 0
+  lfx_m: 128 + band(k,7) * 8 + 5
+  poke_byte(code,clen,242)
+  if k >= 8
+    poke_byte(code,clen + 1,68)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,16)
+    poke_byte(code,clen + 4,lfx_m)
+    poke_i32(code,clen + 5,0 - (lir_x_vslot(v) + 1) * 8)
+    clen: clen + 9
+    return 0
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,16)
+  poke_byte(code,clen + 3,lfx_m)
+  poke_i32(code,clen + 4,0 - (lir_x_vslot(v) + 1) * 8)
+  clen: clen + 8
+  return 0
+lir_x_fstx k v:
+  lfs_r: lir_x_vreg(v)
+  if lfs_r > 0
+    lfs_b: 72
+    if k >= 8
+      lfs_b: lfs_b + 4
+    if lfs_r >= 8
+      lfs_b: lfs_b + 1
+    poke_byte(code,clen,102)
+    poke_byte(code,clen + 1,lfs_b)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,126)
+    poke_byte(code,clen + 4,192 + band(k,7) * 8 + band(lfs_r,7))
+    clen: clen + 5
+    return 0
+  lfs_m: 128 + band(k,7) * 8 + 5
+  poke_byte(code,clen,242)
+  if k >= 8
+    poke_byte(code,clen + 1,68)
+    poke_byte(code,clen + 2,15)
+    poke_byte(code,clen + 3,17)
+    poke_byte(code,clen + 4,lfs_m)
+    poke_i32(code,clen + 5,0 - (lir_x_vslot(v) + 1) * 8)
+    clen: clen + 9
+    return 0
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,17)
+  poke_byte(code,clen + 3,lfs_m)
+  poke_i32(code,clen + 4,0 - (lir_x_vslot(v) + 1) * 8)
+  clen: clen + 8
+  return 0
+lir_x_fbin op d u0 u1:
+  dummy: lir_x_fldx(0,u0 - 1)
+  dummy: lir_x_fldx(1,u1 - 1)
+  lfb_o: 88
+  if op is IROP_FSUB
+    lfb_o: 92
+  if op is IROP_FMUL
+    lfb_o: 89
+  if op is IROP_FDIV
+    lfb_o: 94
+  poke_byte(code,clen,242)
+  poke_byte(code,clen + 1,15)
+  poke_byte(code,clen + 2,lfb_o)
+  poke_byte(code,clen + 3,193)
+  clen: clen + 4
+  dummy: lir_x_fstx(0,d - 1)
+  return 0
 lower_ir_x64:
   if LIR_SKIP > 0
     if task_id is LIR_SKIP
@@ -9993,11 +10092,23 @@ lower_ir_x64:
     if lxo_op is IROP_BR
       if band(bshr(lxo_w1,8),16777215) <= lxo_lab
         lxo_loop: 1
-    # A floating-point row's instruction depends on the parse-time type state
-    # (ex_k), which the row does not carry yet; those tasks keep the parser's
-    # emission until float rows are typed end to end.
+    # C3b-2: the four binary64 arithmetic rows are typed end to end -- tw is
+    # the value class, u0/u1 name both operands -- so they lower.  Every other
+    # floating-point row (a constant, a comparison, a conversion) still depends
+    # on parse-time state the row does not carry, and those tasks keep the
+    # parser's emission.  A row whose operand or result is missing (the
+    # left-operand stack overflowed) is not emittable either.
     if band(bshr(lxo_w0,8),255) is TW_F64
-      return 0
+      if lxo_op < IROP_FADD
+        return 0
+      if lxo_op > IROP_FDIV
+        return 0
+      if lxo_dn is 0
+        return 0
+      if band(bshr(lxo_w1,8),16777215) is 0
+        return 0
+      if band(bshr(lxo_w1,32),16777215) is 0
+        return 0
     # a length operand means a bounds check, which the out-of-line trap pool
     # will own; until then a checked access keeps the parser's emission
     lxo_fl: band(bshr(lxo_w0,16),255)
@@ -10245,6 +10356,9 @@ lower_ir_x64:
           poke_i32(code,clen,13694792)
           clen: clen + 3
           lir_x_put((lxe_d))
+    if lxe_op >= IROP_FADD
+      if lxe_op <= IROP_FDIV
+        dummy: lir_x_fbin(lxe_op,lxe_d,lxe_u0,lxe_u1)
     if lxe_op >= 3
       if lxe_op <= 24
         # P2.5: a destination that already lives in a pool register is written
@@ -15936,12 +16050,11 @@ main argc argv:
 # the library become unreachable.  Rounding, subnormals, inf and NaN follow the
 # hardware, which is the same IEEE-754 round-to-nearest-even contract the
 # library implements; NaN payloads are not part of that contract.
-f64_p2:
+# The two-operand prologue's emission tail: the right operand's bits are in rax
+# and the left operand's are on the machine stack, so the tail pops one into
+# xmm0 and moves the other into xmm1.  Both prologues below share it.
+f64_p2b:
   hi: 1
-  ep: ep + 1
-  expr_lvl(1)
-  dummy: hw_pa()
-  expr_lvl(1)
   poke_i32(code,clen,1846495334)   # movq %rax,%xmm1
   clen: clen+4
   poke_byte(code,clen,200)
@@ -15956,6 +16069,27 @@ f64_p2:
   eskip()
   if peek_byte(src,ep) is 41 
        ep: ep + 1
+  return 0
+f64_p2:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  dummy: hw_pa()
+  expr_lvl(1)
+  dummy: f64_p2b()
+  return 0
+# C3b-2: the same operands and the same bytes, but the left operand's value id
+# waits on the IR left-operand stack while the right one is parsed, so the
+# operator row can name both operands.  The parser still emits the instruction
+# itself: a task the linear IR cannot lower keeps this emission.
+f64_p2r:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  dummy: ir_left_save()
+  dummy: hw_pa()
+  expr_lvl(1)
+  dummy: f64_p2b()
   return 0
 f64_p1:
   hi: 1
@@ -15983,6 +16117,21 @@ f64_sd a b c:
   poke_byte(code,clen,193)
   clen: clen+1
   dummy: f64_back()
+  return 0
+# C3b-2: the same operator, plus the IR row that names its operands and its
+# result.  The operand ids come from the left-operand stack; an operand the
+# stack could not hold is recorded as "none", which makes the row ineligible
+# for lowering instead of naming the wrong value.
+f64_sd_r a b c op:
+  hi: 1
+  f64_l: 0 - 1
+  dummy: f64_p2r()
+  w3(a,b,c)                        # f2 0f xx c1  op %xmm1,%xmm0
+  poke_byte(code,clen,193)
+  clen: clen+1
+  dummy: f64_back()
+  f64_l: ir_left_take()
+  dummy: ir_row(op,TW_F64,0,0 - 2,f64_l,ir_cur,cfg_cur)
   return 0
 f64_hw_sqrt:
   hi: 1

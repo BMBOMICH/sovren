@@ -1878,8 +1878,16 @@ sides, so the *ratio* is the number to read.
 
 | row | before | after | gcc | ratio |
 | --- | --- | --- | --- | --- |
-| `f64 dot` 10,000 x 300 (`tests/exec/fpdot.sov` loop) | 1,313 ms | **10.43 ms** (median 10.51) | 1.430 ms | 918x -> **7.3x** |
+| `f64 dot` 10,000 x 300 (`tests/exec/fpdot.sov` loop) | 1,313 ms | **10.43 ms** (median 10.51) | 1.430 ms | 918x -> **7.3x** (**3.6x** per element) |
 | `f64 math` 1k x sqrt+sin+exp | 23.80 ms | **0.276 ms** (median 0.282) | 0.0242 ms | 983x -> **11.4x** |
+
+The two dot figures do not cover the same number of elements: `fpdot.sov`
+runs 300 x 10,000 = 3.0M multiply-adds, while the C twin (`dot.c`, the same
+loop shape over the same 10,000-element buffers) runs 150 x 10,000 = 1.5M --
+`cmp $0x96` in its disassembly.  The aggregate row therefore compares twice
+the work on the Sovren side; per element it is 3.48 ns against 0.95 ns, i.e.
+3.6x, and that is the number to read against the 1.0-1.2x target.  The
+`f64 math` twin does the same 1,000 chained calls on both sides.
 
 126x and 86x on the same binary, with identical checksums before and after
 (`1299285759741`; the math row prints `2` either way, so 1,000 chained
@@ -1887,12 +1895,55 @@ transcendentals still land on the same integer).
 
 `f64 dot` is no longer compute-bound but *round-trip* bound: the accumulator
 is a local, so every iteration moves it GPR -> xmm -> GPR (the library
-calling convention for an `i64`-held double) and the serial `addsd` chain
-sees the move latency on top of its own 4 cycles, ~12.5 cycles per element
-against gcc's ~1.7 (gcc unrolls the reduction into independent partial sums).
-Closing that needs a value kept in an XMM register across loop iterations,
-i.e. the vectorisation/register-allocation half of C3b, which is not in this
-commit; see the gap list at the end of this section.
+calling convention for an `i64`-held double) plus a stack slot reload, and
+the serial `addsd` chain pays that latency on top of its own 4 cycles.  That
+is ~12.5-13.5 cycles per element at 3.6-4.0 GHz.
+
+gcc does *not* reassociate the sum and does not beat the hardware latency:
+its `-O3` inner loop is `movsd; mulsd; unpcklpd; addpd %xmm0,%xmm1`, still a
+strict serial chain, and it measures 0.95 ns per element = ~3.8 cycles, i.e.
+exactly one `addpd` latency per element.  `-fno-tree-vectorize` costs it
+another 4 cycles (mulsd feeding addsd, 2.98-3.06 ms for the same 1.5M
+elements), which is the one thing the vectorizer buys here: folding the
+multiply into a packed register instead of a serial second chain.  A
+dependent `addsd` chain measured on this host is 3.60 TSC cycles per element,
+and `assoc2.c` prints the same sum at `-O0`, `-O2` and `-O3`, so the
+reduction order is fixed on both sides.
+
+The whole gap is therefore register residency, not reassociation: a Sovren
+accumulator kept in an XMM register across the loop would sit at 4-5 cycles
+per element, i.e. 1.1-1.3x gcc.  Closing it needs (a) the f64 slots that
+carry a loop accumulator to become values with XMM homes instead of frame
+slots, (b) `print` to have an IR form, because `tests/exec/fpdot.sov` keeps
+its loop in `main` and `print` sets `hc_at`, which blocks lowering for the
+whole task, and (c) a spill budget above `LOOP_SP_MAX` 4 for dot-shaped
+bodies.  (a) is the real work and is not in this commit.
+
+### C3b-2 (this commit): f64 operator rows and their lowering
+
+The four binary64 operators now record IR rows.  `f64_sd_r` is the recording
+twin of `f64_sd`: same instructions, and the left operand's value id waits on
+the IR left-operand stack while the right one is parsed, so the row names
+both operands and the result.  Before this, `s: f64_add(s, x)` left `ir_cur`
+pointing at the row that produced `x`, i.e. the value flow into the store was
+wrong for every float operator.
+
+`lower_ir_x64` then emits those rows directly: each operand is brought into
+an xmm scratch register from wherever the allocator put it (a pool register
+home, or `movsd` from its slot), the SSE2 scalar operator runs, and the
+result is written back to the destination's home.  The row costs no `push`,
+no `pop` and no round trip through `rax`, which is what the parser's emission
+does.  Rows whose operand or result is missing (a left-operand stack
+overflow) are still ineligible, and every other floating-point row (a
+constant, a comparison, a conversion) keeps the parser's emission, so the
+lowering stays fail-closed.
+
+Reach is the open problem, and it is measured, not assumed: a 5-live-value
+dot kernel needs more than `LOOP_SP_MAX` 4 spilled definitions and is still
+rejected, and `main` in `tests/exec/fpdot.sov` is rejected by `hc_at`.  The
+tasks this reaches today are float loops of about four live values, where
+the win is inside the noise.  No published row moves in this commit, and the
+f64 dot target is *not* met; see the residency list above for what is left.
 
 ### Gates on the committed binary
 
