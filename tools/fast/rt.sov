@@ -1,3 +1,4 @@
+rt_simd_ready: 0
 # native runtime for the _sov_* ABI: bump allocator, memory, string and list
 # helpers.  Appended to a program only when it mentions a _sov_ name.
 rt_base: 0
@@ -850,6 +851,12 @@ _sov_bzero p n:
 _sov_mem_set p v n:
     if n <= 0
         return 0
+    # C3a: 32-byte AVX2 stores with a page-safe resume loop; the scalar wide
+    # path below still serves short blocks and --no-simd builds.
+    if n >= 32
+        if rt_simd_ready is 1
+            simd_set(p, v, n)
+            return 0
     w: wrap_mul(band(v, 255), 72340172838076673)
     i: 0
     as long as i < n
@@ -884,6 +891,17 @@ _sov_mem_copy d s n:
         return 0
     if d is s
         return d
+    # C3a: the AVX2 kernel is forward-only, so it takes every non-overlapping
+    # pair (including d > s, which used to grind through the backward byte
+    # loop); overlap keeps the byte-exact paths below.
+    if n >= 32
+        if rt_simd_ready is 1
+            if d < s
+                simd_copy(d, s, n)
+                return d
+            if d >= s + n
+                simd_copy(d, s, n)
+                return d
     if d > s
         i: n
         as long as i > 0
@@ -932,6 +950,11 @@ _sov_strlen s:
 _sov_str_eq a b:
     if a is b 
          return 1
+    # C3a: 32 bytes per step, page-safe on both operands.
+    if a >= 4096
+        if b >= 4096
+            if rt_simd_ready is 1
+                return simd_eq(a, b)
     i: 0
     w: 1
     as long as w is 1
@@ -1239,3 +1262,6 @@ _sov_secret_last_byte:
     if rt_secret_last is 0
         return 0 - 1
     return peek_byte(rt_secret_last, 0)
+
+_sov_c3_probe:
+    return simd_ready()

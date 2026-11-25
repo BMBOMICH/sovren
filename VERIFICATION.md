@@ -1622,3 +1622,78 @@ loop_closed_form: 11/11 shapes
 | `sizes.py` | 3/3 (`hello` 1.5 KB, unused `use string` 1.1 KB, unused `use f64` 1.1 KB, floor 1.1 KB; self 47 ms / 8.6 MB/s, `hello` 2.2 ms) |
 | `memory.py` | 5/5 (1M x 32 B churn 3.1 ms, peak RSS 264 KB) |
 | `build_noopt.py` | the `NOOPT: 1` build disables this pass (`scv_try` returns at once), so the optimiser-off differential stays a pure codegen comparison |
+
+## Commit 1 (C3a): 32-byte AVX2 memory and string kernels
+
+Date: 2026-11-25.  Host: WSL2 / i3-10100 (AVX2, no SHA-NI), 3.9 GB RAM.
+Baseline: `2b05d6a`.  Every timing below is one sequential run of the committed
+harness with `ulimit -v`, no parallel compiles; medians/minima as the harness
+defines them.
+
+### What changed
+
+* `tools/fast/kernels_c3.S` (new, committed) holds the four kernels, and
+  `tools/fast/gen_kernels_c3.py` regenerates the `poke_i32` blocks from it:
+  `k_mset`, `k_mcopy`, `k_str_eq`, `k_find`.
+* Every kernel is a 32-byte `vmovdqu` loop that computes the bytes left in the
+  current 4 KiB page once per page (`4096 - (p & 4095)`) and only then enters a
+  tight store loop, so a vector access can never touch the page after the one it
+  starts in; the last < 32 bytes of a page resume the byte loop and the vector
+  path continues on the next page.  `k_mset`/`k_mcopy` take a non-temporal
+  path (`vmovntdq` + `sfence`, 32-byte-aligned head, tail through the normal
+  loop) for blocks of 8 MiB and up, where it beats cached stores on this host.
+* `emit_find`/`emit_copy` now emit the new `k_find`/`k_mcopy`;
+  `emit_vset`/`emit_veq` are new and are laid down with the other AVX2
+  kernels when the image names a memory builtin.  `simd_set`/`simd_eq` are
+  new intrinsics (`simd3`/`simd2` argument marshalling).
+* `_sov_mem_set` (n >= 32) and `_sov_mem_copy` (n >= 32, non-overlapping in
+  either direction) call the kernels; overlap keeps the byte-exact paths.
+  `_sov_str_eq` calls `k_str_eq` for two real strings.  `k_str_eq` and
+  `k_find` can never read outside a page the string already owns, so a
+  NUL-terminated string that ends at a page edge is safe by construction.
+* Availability is explicit: the compiler bakes the runtime cell
+  `rt_simd_ready` to 1 only when the image actually carries the kernels
+  (`vset_addr > 0`), and the runtime tests that cell before every fast path.
+  An image without them (`--no-simd`, or a program whose DCE kept the kernels
+  out) runs the scalar loops instead of calling address 0.  DCE now also marks
+  `pre_v` when a live body names `mem_set`, `mem_copy`, `str_eq` or
+  `str_find`, so those programs get the kernels without naming `simd_*`.
+
+### Measured
+
+| case | `2b05d6a` | now | note |
+| --- | --- | --- | --- |
+| `mem_set` 8 MiB x 32 | 42.48 ms | **16.2 ms** (15,794 MB/s) | 2.6x, faster than `cc -O2`'s libc call (18-26 ms) |
+| `mem_copy` 8 MiB x 32 | 51.28 ms | **41.3 ms** (6,195 MB/s) | 1.24x; plan target 30 ms not met |
+| `streq`/`strlen`/`find` | - | - | kernels replaced, gate rows unchanged |
+| CRC-32 16 MiB | 59.7 ms | 59.7 ms | untouched (target 150 ms) |
+
+`mem_copy` is a read+write stream: at 6.2 GB/s of copy (12.4 GB/s of traffic)
+it is at this VM's practical DRAM limit.  glibc `memcpy` measures 6.8 GB/s on
+the same 8 MiB pair in the same session, so the 30 ms row is a host-bandwidth
+limit rather than a kernel-shape limit; it stays visible in the gate output
+(`plan target 30 ms not met`) instead of being papered over.
+
+### Gates on the committed binary
+
+```
+kernels.py            3/3 kernel cases within budget
+goose.py              16/16 rows verified -> GOOSE-16 PASS
+tests/conformance/native.py   58/58
+sizes.py              3/3 (hello 1.5 KB, unused use string 1.1 KB, unused use f64 1.1 KB)
+memory.py             5/5 (1M x 32 B churn 3.2 ms, peak RSS 264 KB)
+bootstrap.sh          ok x86-64 shipped == gen1 == gen2 == gen3, 418,481 B
+                      ok x86-64 determinism (two seed builds identical)
+                      FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
+```
+
+`hello` stays 1,534 B, so the capability cell and the DCE hook cost nothing in
+an image that does not name a memory builtin.
+
+### Not in this commit (C3a remainder, then C3b/C3)
+
+Buffered `print`, the inline length-tagged `buf`, PCLMULQDQ CRC-32, AES-NI
+CTR, AVX2 ChaCha20/SHA-256, the `f64`/AVX2 lowering and counted-loop
+vectoriser (C3b), and the front-end speed work (Batch B-3) are still open.
+`kernels.py` remains 3/3 because CRC/memset/memcpy were the rows it gates; the
+rows for the open items are not yet in the harness.

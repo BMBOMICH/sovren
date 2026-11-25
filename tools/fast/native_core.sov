@@ -363,6 +363,8 @@ task_body_at: 0
 vsl_addr: 0
 vfd_addr: 0
 vcp_addr: 0
+vset_addr: 0
+veq_addr: 0
 # Batch 2J: AVX2 reduction kernels
 vsum_i64_addr: 0
 vsum_f64_addr: 0
@@ -5902,6 +5904,10 @@ do_call wp wl:
          return simd3(vcp_addr)
     if kw_is(wp, "simd_find", 9) is 1 
          return simd3(vfd_addr)
+    if kw_is(wp, "simd_set", 8) is 1 
+         return simd3(vset_addr)
+    if kw_is(wp, "simd_eq", 7) is 1 
+         return simd2(veq_addr)
   if c0 is 104
     # P1.3b: monotonic cycle counter.  rdtsc returns EDX:EAX; the upper halves
     # are zeroed by the architecture, so (rdx << 32) | rax is the 64-bit count.
@@ -10908,6 +10914,15 @@ dce_live_words dlp dln:
              pre_v: 1
       if kw_at(dlp, dli, "sw_sha256", 9) is 1
            pre_h: 1
+      if kw_at(dlp, dli, "str_eq", 6) is 1
+           pre_v: 1
+      if kw_at(dlp, dli, "str_find", 8) is 1
+           pre_v: 1
+    if dlc is 109
+      if kw_at(dlp, dli, "mem_set", 7) is 1
+           pre_v: 1
+      if kw_at(dlp, dli, "mem_copy", 8) is 1
+           pre_v: 1
     if dlc is 104
       if kw_at(dlp, dli, "hw_sha256", 9) is 1
            pre_h: 1
@@ -13372,6 +13387,8 @@ emit_simd:
     dummy: emit_strlen()
     dummy: emit_find()
     dummy: emit_copy()
+    dummy: emit_vset()
+    dummy: emit_veq()
   return 0
 emit_blen:
   vsl_addr: clen
@@ -13477,65 +13494,365 @@ emit_strlen:
   poke_byte(code,clen,195)
   clen: clen+1
   return 0
-emit_find:
-  vfd_addr: clen
-  poke_i32(code,clen,1725073729)
+emit_vset:
+  vset_addr: clen
+  poke_i32(code,clen,1224247624)
   clen: clen+4
-  poke_i32(code,clen,1171418639)
+  poke_i32(code,clen,2383401605)
   clen: clen+4
-  poke_i32(code,clen,2202583089)
+  poke_i32(code,clen,143)
   clen: clen+4
-  poke_i32(code,clen,1131553022)
+  poke_i32(code,clen,3329101670)
   clen: clen+4
-  poke_i32(code,clen,1106872641)
+  poke_i32(code,clen,2021515972)
   clen: clen+4
-  poke_i32(code,clen,268427649)
+  poke_i32(code,clen,4202776768)
   clen: clen+4
-  poke_i32(code,clen,2168520704)
+  poke_i32(code,clen,8388608)
   clen: clen+4
-  poke_i32(code,clen,1040633)
+  poke_i32(code,clen,2236106611)
   clen: clen+4
-  poke_i32(code,clen,3291510528)
+  poke_i32(code,clen,2306372818)
   clen: clen+4
-  poke_i32(code,clen,3262676450)
+  poke_i32(code,clen,4292968953)
   clen: clen+4
-  poke_i32(code,clen,258997957)
+  poke_i32(code,clen,1090519055)
   clen: clen+4
-  poke_i32(code,clen,3363108293)
+  poke_i32(code,clen,1048760)
   clen: clen+4
-  poke_i32(code,clen,3520593349)
+  poke_i32(code,clen,3358148864)
   clen: clen+4
-  poke_i32(code,clen,242602629)
+  poke_i32(code,clen,1993357641)
+  clen: clen+4
+  poke_i32(code,clen,3498658051)
+  clen: clen+4
+  poke_i32(code,clen,3772810057)
+  clen: clen+4
+  poke_i32(code,clen,692851572)
+  clen: clen+4
+  poke_i32(code,clen,2147403202)
+  clen: clen+4
+  poke_i32(code,clen,3347269639)
+  clen: clen+4
+  poke_i32(code,clen,3900918048)
+  clen: clen+4
+  poke_i32(code,clen,3958535456)
+  clen: clen+4
+  poke_i32(code,clen,3531950281)
+  clen: clen+4
+  poke_i32(code,clen,2285912436)
+  clen: clen+4
+  poke_i32(code,clen,3355396151)
+  clen: clen+4
+  poke_i32(code,clen,3955949384)
+  clen: clen+4
+  poke_i32(code,clen,4160326073)
+  clen: clen+4
+  poke_i32(code,clen,534873049)
+  clen: clen+4
+  poke_i32(code,clen,2285899380)
+  clen: clen+4
+  poke_i32(code,clen,3355396151)
+  clen: clen+4
+  poke_i32(code,clen,1221263176)
+  clen: clen+4
+  poke_i32(code,clen,4067805695)
+  clen: clen+4
+  poke_i32(code,clen,1238403401)
+  clen: clen+4
+  poke_i32(code,clen,1960894595)
+  clen: clen+4
+  poke_i32(code,clen,3257486544)
+  clen: clen+4
+  poke_i32(code,clen,132644293)
   clen: clen+4
   poke_i32(code,clen,549946184)
   clen: clen+4
-  poke_i32(code,clen,549487433)
+  poke_i32(code,clen,552108873)
   clen: clen+4
-  poke_i32(code,clen,552502088)
+  poke_i32(code,clen,2920280693)
   clen: clen+4
-  poke_i32(code,clen,3155150059)
+  poke_i32(code,clen,3313757176)
   clen: clen+4
-  poke_i32(code,clen,3230223570)
+  poke_byte(code,clen,248)
+  clen: clen+1
+  poke_byte(code,clen,119)
+  clen: clen+1
+  poke_byte(code,clen,195)
+  clen: clen+1
+  return 0
+
+emit_copy:
+  vcp_addr: clen
+  poke_i32(code,clen,1224247624)
   clen: clen+4
-  poke_i32(code,clen,3318743368)
+  poke_i32(code,clen,2383401605)
   clen: clen+4
-  poke_i32(code,clen,1220769784)
+  poke_i32(code,clen,194)
   clen: clen+4
-  poke_i32(code,clen,276100741)
+  poke_i32(code,clen,16417096)
   clen: clen+4
-  poke_i32(code,clen,1947678788)
+  poke_i32(code,clen,1912635392)
   clen: clen+4
-  poke_i32(code,clen,3355396118)
+  poke_i32(code,clen,4186523725)
   clen: clen+4
-  poke_i32(code,clen,1220607817)
+  poke_i32(code,clen,2213622088)
   clen: clen+4
-  poke_i32(code,clen,4034252543)
+  poke_i32(code,clen,1114972129)
   clen: clen+4
+  poke_i32(code,clen,3656907145)
+  clen: clen+4
+  poke_i32(code,clen,1948246403)
+  clen: clen+4
+  poke_i32(code,clen,109724692)
+  clen: clen+4
+  poke_i32(code,clen,1208453188)
+  clen: clen+4
+  poke_i32(code,clen,4282959871)
+  clen: clen+4
+  poke_i32(code,clen,3405727942)
+  clen: clen+4
+  poke_i32(code,clen,1976172360)
+  clen: clen+4
+  poke_i32(code,clen,3498658284)
+  clen: clen+4
+  poke_i32(code,clen,3772810057)
+  clen: clen+4
+  poke_i32(code,clen,692876404)
+  clen: clen+4
+  poke_i32(code,clen,1878967746)
+  clen: clen+4
+  poke_i32(code,clen,3892167942)
+  clen: clen+4
+  poke_i32(code,clen,3347269639)
+  clen: clen+4
+  poke_i32(code,clen,3330492448)
+  clen: clen+4
+  poke_i32(code,clen,3900918048)
+  clen: clen+4
+  poke_i32(code,clen,267023648)
+  clen: clen+4
+  poke_i32(code,clen,2236151982)
+  clen: clen+4
+  poke_i32(code,clen,2305258706)
+  clen: clen+4
+  poke_i32(code,clen,4292968953)
+  clen: clen+4
+  poke_i32(code,clen,1090519055)
+  clen: clen+4
+  poke_i32(code,clen,1048760)
+  clen: clen+4
+  poke_i32(code,clen,3358148864)
+  clen: clen+4
+  poke_i32(code,clen,3783389577)
+  clen: clen+4
+  poke_i32(code,clen,4095)
+  clen: clen+4
+  poke_i32(code,clen,268482881)
+  clen: clen+4
+  poke_i32(code,clen,692649984)
+  clen: clen+4
+  poke_i32(code,clen,3359198665)
+  clen: clen+4
+  poke_i32(code,clen,2303525750)
+  clen: clen+4
+  poke_i32(code,clen,3493415368)
+  clen: clen+4
+  poke_i32(code,clen,2303263606)
+  clen: clen+4
+  poke_i32(code,clen,3766700496)
+  clen: clen+4
+  poke_i32(code,clen,1276867808)
+  clen: clen+4
+  poke_i32(code,clen,4274373161)
+  clen: clen+4
+  poke_i32(code,clen,4274325103)
+  clen: clen+4
+  poke_i32(code,clen,2202535807)
+  clen: clen+4
+  poke_i32(code,clen,2202542279)
+  clen: clen+4
+  poke_i32(code,clen,2202607814)
+  clen: clen+4
+  poke_i32(code,clen,3933544680)
+  clen: clen+4
+  poke_i32(code,clen,2236131563)
+  clen: clen+4
+  poke_i32(code,clen,2316268754)
+  clen: clen+4
+  poke_i32(code,clen,1208977422)
+  clen: clen+4
+  poke_i32(code,clen,4282959871)
+  clen: clen+4
+  poke_i32(code,clen,3405727942)
+  clen: clen+4
+  poke_i32(code,clen,4173698283)
+  clen: clen+4
+  poke_byte(code,clen,119)
+  clen: clen+1
+  poke_byte(code,clen,195)
+  clen: clen+1
+  return 0
+
+emit_veq:
+  veq_addr: clen
+  poke_i32(code,clen,267860296)
+  clen: clen+4
+  poke_i32(code,clen,34948)
+  clen: clen+4
+  poke_i32(code,clen,4024812800)
+  clen: clen+4
+  poke_i32(code,clen,2180614619)
+  clen: clen+4
+  poke_i32(code,clen,1048545)
+  clen: clen+4
+  poke_i32(code,clen,3774447872)
+  clen: clen+4
+  poke_i32(code,clen,1996488719)
+  clen: clen+4
+  poke_i32(code,clen,2180090188)
+  clen: clen+4
+  poke_i32(code,clen,1048545)
+  clen: clen+4
+  poke_i32(code,clen,3774447872)
+  clen: clen+4
+  poke_i32(code,clen,1996488719)
+  clen: clen+4
+  poke_i32(code,clen,1878967612)
+  clen: clen+4
+  poke_i32(code,clen,1878967559)
+  clen: clen+4
+  poke_i32(code,clen,1962263822)
+  clen: clen+4
+  poke_i32(code,clen,1962788304)
+  clen: clen+4
+  poke_i32(code,clen,3623732675)
+  clen: clen+4
+  poke_i32(code,clen,3318872010)
+  clen: clen+4
+  poke_i32(code,clen,2245056509)
+  clen: clen+4
+  poke_i32(code,clen,2232448210)
+  clen: clen+4
+  poke_i32(code,clen,256013513)
+  clen: clen+4
+  poke_i32(code,clen,3155153596)
+  clen: clen+4
+  poke_i32(code,clen,1993423305)
+  clen: clen+4
+  poke_i32(code,clen,2234968882)
+  clen: clen+4
+  poke_i32(code,clen,1210873289)
+  clen: clen+4
+  poke_i32(code,clen,1210107779)
+  clen: clen+4
+  poke_i32(code,clen,3944793731)
+  clen: clen+4
+  poke_i32(code,clen,263589796)
+  clen: clen+4
+  poke_i32(code,clen,957789711)
+  clen: clen+4
+  poke_i32(code,clen,2232972753)
+  clen: clen+4
+  poke_i32(code,clen,1209693385)
+  clen: clen+4
+  poke_i32(code,clen,4282959871)
+  clen: clen+4
+  poke_i32(code,clen,2180614598)
+  clen: clen+4
+  poke_i32(code,clen,1048545)
+  clen: clen+4
+  poke_i32(code,clen,1976141056)
+  clen: clen+4
+  poke_i32(code,clen,3313691616)
+  clen: clen+4
+  poke_i32(code,clen,3224467448)
+  clen: clen+4
+  poke_i32(code,clen,2012792259)
+  clen: clen+4
+  poke_i32(code,clen,440)
+  clen: clen+4
+  poke_byte(code,clen,0)
+  clen: clen+1
+  poke_byte(code,clen,195)
+  clen: clen+1
+  return 0
+
+emit_find:
+  vfd_addr: clen
   poke_i32(code,clen,4290824008)
   clen: clen+4
-  poke_i32(code,clen,3321888767)
+  poke_i32(code,clen,1224736767)
   clen: clen+4
-  poke_i32(code,clen,1287878648)
+  poke_i32(code,clen,2383410821)
+  clen: clen+4
+  poke_i32(code,clen,134)
+  clen: clen+4
+  poke_i32(code,clen,3261992806)
+  clen: clen+4
+  poke_i32(code,clen,2021515972)
+  clen: clen+4
+  poke_i32(code,clen,3224454592)
+  clen: clen+4
+  poke_i32(code,clen,553550664)
+  clen: clen+4
+  poke_i32(code,clen,4186529138)
+  clen: clen+4
+  poke_i32(code,clen,268427649)
+  clen: clen+4
+  poke_i32(code,clen,4185980928)
+  clen: clen+4
+  poke_i32(code,clen,4064)
+  clen: clen+4
+  poke_i32(code,clen,4274334071)
+  clen: clen+4
+  poke_i32(code,clen,4123332463)
+  clen: clen+4
+  poke_i32(code,clen,4257597556)
+  clen: clen+4
+  poke_i32(code,clen,3380988375)
+  clen: clen+4
+  poke_i32(code,clen,2202537589)
+  clen: clen+4
+  poke_i32(code,clen,2202607815)
+  clen: clen+4
+  poke_i32(code,clen,2202542272)
+  clen: clen+4
+  poke_i32(code,clen,3437961454)
+  clen: clen+4
+  poke_i32(code,clen,1288289295)
+  clen: clen+4
+  poke_i32(code,clen,21545097)
+  clen: clen+4
+  poke_i32(code,clen,1211886536)
+  clen: clen+4
+  poke_i32(code,clen,913634949)
+  clen: clen+4
+  poke_i32(code,clen,3783391625)
+  clen: clen+4
+  poke_i32(code,clen,4095)
+  clen: clen+4
+  poke_i32(code,clen,266402177)
+  clen: clen+4
+  poke_i32(code,clen,2893414400)
+  clen: clen+4
+  poke_i32(code,clen,527701816)
+  clen: clen+4
+  poke_i32(code,clen,1237843784)
+  clen: clen+4
+  poke_i32(code,clen,4282958079)
+  clen: clen+4
+  poke_i32(code,clen,1222437838)
+  clen: clen+4
+  poke_i32(code,clen,309655173)
+  clen: clen+4
+  poke_i32(code,clen,192157496)
+  clen: clen+4
+  poke_i32(code,clen,1237843784)
+  clen: clen+4
+  poke_i32(code,clen,4282958079)
+  clen: clen+4
+  poke_i32(code,clen,1290595278)
   clen: clen+4
   poke_i32(code,clen,4173709449)
   clen: clen+4
@@ -13544,55 +13861,7 @@ emit_find:
   poke_byte(code,clen,195)
   clen: clen+1
   return 0
-emit_copy:
-  vcp_addr: clen
-  poke_i32(code,clen,553288520)
-  clen: clen+4
-  poke_i32(code,clen,4169741938)
-  clen: clen+4
-  poke_i32(code,clen,1048357)
-  clen: clen+4
-  poke_i32(code,clen,266353920)
-  clen: clen+4
-  poke_i32(code,clen,678887424)
-  clen: clen+4
-  poke_i32(code,clen,4280676489)
-  clen: clen+4
-  poke_i32(code,clen,1023410191)
-  clen: clen+4
-  poke_i32(code,clen,4064)
-  clen: clen+4
-  poke_i32(code,clen,4274330231)
-  clen: clen+4
-  poke_i32(code,clen,4274325103)
-  clen: clen+4
-  poke_i32(code,clen,2202535807)
-  clen: clen+4
-  poke_i32(code,clen,2202542279)
-  clen: clen+4
-  poke_i32(code,clen,2202542278)
-  clen: clen+4
-  poke_i32(code,clen,2202542314)
-  clen: clen+4
-  poke_i32(code,clen,3396542714)
-  clen: clen+4
-  poke_i32(code,clen,1959953736)
-  clen: clen+4
-  poke_i32(code,clen,2282129935)
-  clen: clen+4
-  poke_i32(code,clen,3355396103)
-  clen: clen+4
-  poke_i32(code,clen,1221001032)
-  clen: clen+4
-  poke_i32(code,clen,4051028735)
-  clen: clen+4
-  poke_i32(code,clen,4173709361)
-  clen: clen+4
-  poke_byte(code,clen,119)
-  clen: clen+1
-  poke_byte(code,clen,195)
-  clen: clen+1
-  return 0
+
 
 # three AVX2 arguments: rdi = arg1, rsi = arg2, rdx = arg3
 simd2 t:
@@ -14877,6 +15146,14 @@ main argc argv:
     if cid2 > 0
       if kind_of(cid2) is 3 
            poke_i64(dbuf,val_of(cid2),1)
+  # C3a: tell the runtime whether this image carries the AVX2 memory kernels.
+  # The fast paths load this cell, so an image without them keeps the scalar
+  # loops instead of calling a zero address.
+  if vset_addr > 0
+    cid3: sym_find("rt_simd_ready", 13)
+    if cid3 > 0
+      if kind_of(cid3) is 3 
+           poke_i64(dbuf,val_of(cid3),1)
   # resolve the entry point now tasks are known
   if main_addr is 0
     if root_entry is not 0 
