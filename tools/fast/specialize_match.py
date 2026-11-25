@@ -117,6 +117,32 @@ main:
             module.flush()
             imported=f'use {Path(module.name).stem}\nmain:\n    print module_secret(1)\n'
             case('cross-module-private-rejected',imported,'',reject=True)
+        with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'library',prefix='ips_',suffix='.sov') as module:
+            module.write('public_target x:\n    return x + 1\nprivate module_secret x:\n    return public_target(x)\n')
+            module.flush()
+            imported=f'use {Path(module.name).stem}\nmain:\n    print module_secret(1)\n'
+            case('private-forward-wrapper-rejected',imported,'',reject=True)
+        private_runtime="""private Bias: 7
+private allocate n:
+    p: _sov_heap_alloc(n)
+    poke_i64(p, 0, Bias)
+    result: peek_i64(p, 0)
+    _sov_free(p)
+    return result
+private dead_private:
+    print 999
+    return 0
+public_entry n:
+    return allocate(n)
+main:
+    print public_entry(32)
+"""
+        case('private-runtime-reachability',private_runtime,'7\n')
+        with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'library',prefix='ips_',suffix='.sov') as module:
+            module.write(private_runtime[:private_runtime.index('main:')])
+            module.flush()
+            imported=f'use {Path(module.name).stem}\nmain:\n    print public_entry(32)\n'
+            case('module-private-runtime-reachability',imported,'7\n')
         basic='''enum Color:
     Red
     Green

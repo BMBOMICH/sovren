@@ -63,3 +63,25 @@ desugaring pass and no shorthand spelling.
   `sugar-in-string-ok` proves string literals are untouched.
 * The zero-sugar rule is permanent: new syntax must be explicit at the point
   of use; no future form may expand into a different program text.
+
+## Explicit fused binary64 multiply-add (2026-11-26, Linux x86-64)
+
+`use f64` exports `f64_fma(a, b, c)`. Arguments/results are raw binary64 bit
+patterns, as for `f64_add`; it rounds the exact product-plus-sum once, using
+round-to-nearest-even. Ordinary multiply followed by add retains two rounding
+steps. No expression is implicitly contracted into FMA. NaN payload/sign and
+floating-point exception flags are outside this library result contract.
+
+The x86-64 library checks CPUID XSAVE/OSXSAVE/AVX/FMA and XCR0 XMM/YMM state
+before selecting `vfmadd213sd`. Other CPUs use exact integer-limb arithmetic,
+including gradual underflow, overflow rescue, cancellation and signed zeros.
+The fallback acquires size-class scratch and releases it before returning.
+The internal `hw_fma` primitive requires a successful `hw_fma_have` check;
+portable callers use the library task. ARM64 port/qualification is pending
+the scheduled ISA sync; this entry does not certify it.
+
+`tools/fast/fma.py` checks 2,402 triples per hardware/forced-software lane
+against libm, with 2,241 finite reference results also checked against exact
+Python rational arithmetic. It checks explicit versus separate rounding,
+argument order and nested repeated calls. The forced lane is a private test
+compiler built from a source constant; it adds no public compiler option.

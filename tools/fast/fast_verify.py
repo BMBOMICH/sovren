@@ -41,6 +41,8 @@ CHECKS = [
      [PY, 'tools/fast/limits.py'], 120),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
      [PY, 'tools/fast/f64.py'], 180),
+    ('fma', 'explicit fused binary64, exact fallback and independent rational oracle',
+     [PY, 'tools/fast/fma.py'], 15),
     ('loopvectors', 'counted-loop/SLP semantics, tails, aliases and CPU fallback',
      [PY, 'tools/fast/loop_vectors.py'], 15),
     ('specialize', 'pure-call constants/inlining and native dense match tables',

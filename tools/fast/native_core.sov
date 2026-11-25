@@ -470,6 +470,11 @@ pre_p: 0
 pre_v: 0
 pre_h: 0
 pre_r: 0
+# Explicit fused arithmetic owns a separate, DCE-controlled prelude group.
+pre_f: 0
+fma_addr: 0
+fma_cap_addr: 0
+FMA_FORCE_SOFT: 0
 # C3a-2: 1 when print output is buffered.  The append/flush pair is laid out
 # when the program prints and either reaches the runtime or has a live
 # counted loop. A direct output operation disables buffering to preserve
@@ -6166,6 +6171,10 @@ do_call wp wl:
          return hw_call5(hw_cha_addr)
     if kw_is(wp, "hw_avx2_have", 12) is 1 
          return hw_emit_avx2_cap()
+    if kw_is(wp, "hw_fma_have", 11) is 1
+         return hw_emit_fma_cap()
+    if kw_is(wp, "hw_fma", 6) is 1
+         return simd3(fma_addr)
   if c0 is 102
     # C3b: binary64 arithmetic goes to SSE2 instead of the software library.
     if kw_is(wp, "f64_add", 7) is 1
@@ -6200,11 +6209,9 @@ do_call wp wl:
       return 0
   ep: ep + 1                    # step over '(' for a user call
   id: sym_intern(src + wp, wl)
-  # P2.6: a forwarding wrapper is retargeted before its arguments are parsed;
-  # the target call was already checked in the wrapper's own module.
+  # Check the named wrapper in the caller's module before forwarding.
+  # The target call was already checked in the wrapper's own module.
   ft_id: peek_i32(arena + IFW_T, id * 4)
-  if ft_id > 0
-    id: ft_id
   if peek_byte(n_priv,id) is 1
     if peek_byte(n_mod,id) != cur_mod
       bad_at: wp
@@ -6222,6 +6229,8 @@ do_call wp wl:
           leave
       ep: xp
       return 0
+  if ft_id > 0
+    id: ft_id
   # P2.4a: a call preserves nothing, so the live left-operands in the scratch
   # file go on the stack for its duration.  The push count is even, so the
   # alignment rule below still reads the same edepth parity.
@@ -15986,6 +15995,10 @@ dce_live_words dlp dln:
            pre_h: 1
       if kw_at(dlp, dli, "hw_avx2_have", 12) is 1
            pre_h: 1
+      if kw_at(dlp,dli,"hw_fma_have",11) is 1
+           pre_f: 1
+      if kw_at(dlp,dli,"hw_fma",6) is 1
+           pre_f: 1
     if dlc is 97
       if kw_at(dlp, dli, "array_sum", 9) is 1
            pre_r: 1
@@ -16010,6 +16023,7 @@ dce_live_scan dsn:
   pre_v: 0
   pre_h: 0
   pre_r: 0
+  pre_f: 0
   pre_w: 0
   buf_on: 0
   dsb: arena + DCE_HASH
@@ -16028,6 +16042,8 @@ dce_live_scan dsn:
       if dsf is not 9
         if dsf is not 35
           dsq: skip_space(dsp, dse)
+          if kw_at(src,dsq,"private",7) is 1
+            dsq: skip_space(dsq + 7,dse)
           dsw: word_len(dsq, dse)
           dsc: 0 - 1
           dsj: dsq + dsw
@@ -16063,6 +16079,7 @@ dce_scan n:
   pre_v: 1
   pre_h: 1
   pre_r: 1
+  pre_f: 1
   if has_sov(src, n) is 1
        need_rt: 1
   if need_rt is 0
@@ -16102,6 +16119,11 @@ dce_scan n:
     fe: 0 - 1
     pq: 0
     fl: peek_byte(src, p)
+    # A visibility qualifier is not the declaration name. Keep private
+    # tasks/globals in the same graph as their source references.
+    if fl is 112
+      if kw_at(src,p,"private",7) is 1
+        k: skip_space(p + 7,line_end(p,n))
     eol: 0
     as long as k < n
       c: peek_byte(src, k)
@@ -19673,6 +19695,52 @@ emit_coresec:
   poke_byte(code,clen,195)
   clen: clen + 1
   return t
+# Explicit FMA: the capability path executes no AVX instruction until
+# CPUID and XGETBV have proved CPU and OS support. The source test constant
+# exercises the exact scalar fallback without adding a public compiler mode.
+hw_emit_fma_cap:
+  hi: 1
+  ep: ep + 1
+  eskip()
+  if peek_byte(src,ep) is 41
+    ep: ep + 1
+  if FMA_FORCE_SOFT is 1
+    mov_imm(0)
+  if not
+    call_at(fma_cap_addr)
+  return 0
+# BEGIN generated FMA instructions
+emit_fma_kernel:
+  fma_addr: clen
+  poke_i64(code,clen,7930637075942871027)
+  clen: clen + 8
+  poke_i64(code,clen,5217084190453425863)
+  clen: clen + 8
+  poke_i64(code,clen,14027008470689148431)
+  clen: clen + 8
+  poke_i64(code,clen,215231516067942)
+  clen: clen + 6
+  return 0
+emit_fma_cap_kernel:
+  fma_cap_addr: clen
+  poke_i64(code,clen,1134961342845685747)
+  clen: clen + 8
+  poke_i64(code,clen,123893459877135266)
+  clen: clen + 8
+  poke_i64(code,clen,63474402796240896)
+  clen: clen + 8
+  poke_i64(code,clen,4504671240323088)
+  clen: clen + 8
+  poke_i64(code,clen,14988278391651923228)
+  clen: clen + 8
+  poke_i64(code,clen,10668753706683916419)
+  clen: clen + 8
+  poke_i64(code,clen,13849065127983583168)
+  clen: clen + 8
+  poke_i64(code,clen,50011)
+  clen: clen + 2
+  return 0
+# END generated FMA instructions
 emit_prelude:
   # C3a-2: buffered print group.  One blob carries both entry points: the
   # append pump at pw_addr and the flush at pw_addr + 204.  Its four
@@ -19918,6 +19986,9 @@ emit_prelude:
     poke_byte(dbuf,dlen,10)
     dlen: dlen + 1
     emit_print_str()
+  if pre_f is 1
+    dummy: emit_fma_kernel()
+    dummy: emit_fma_cap_kernel()
   dummy: emit_simd()
   # P1.4b: shared check.  rdi = stored value, rsi = frame pointer; mismatch
   # executes ud2 immediately.

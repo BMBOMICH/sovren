@@ -2528,3 +2528,48 @@ hello 2.3 ms). `bootstrap.sh` passes shipped == gen1 == gen2 == gen3,
 two-build determinism and launcher compilation with `SOV_X86_ONLY=1`.
 The memcpy, blur, f64 math, warm crypto and broader Step 1 targets recorded
 above remain open; this commit closes the plain-loop print target.
+
+## C3b-2b-2c (2026-11-26, x86-64): explicit FMA and private-task reachability
+
+`use f64` now exports `f64_fma(a,b,c)`, with one nearest-even rounding of the
+exact product plus addend. Ordinary `f64_add(f64_mul(a,b),c)` still rounds
+twice. The hardware path uses `vfmadd213sd` after checking CPUID
+XSAVE/OSXSAVE/AVX/FMA and XCR0 XMM/YMM state. The portable path represents the
+exact finite result with 132 unsigned 32-bit limbs per operand on the 2^-2148
+grid, then rounds once. Its 2,112 B scratch is size-class allocated and freed
+per call; there is no process-wide mutable scratch or persisted result cache.
+Special values, signed zeros, cancellation, gradual underflow and overflow
+rescue are covered. NaN payloads and exception flags are not claimed.
+
+The first gate exposed an existing DCE defect: private declarations were
+entered under the word `private`, so their calls could lose reachable runtime
+helpers. Both graph construction and the live-fact walk now skip the visibility
+qualifier. A second regression exposed forwarding-wrapper privacy checks
+using the retargeted callee. Visibility is now checked on the name the caller
+actually used before retargeting: public wrappers may call module-private
+helpers, and a private wrapper cannot become public by forwarding.
+
+`fma.py` is registered in fast verification. Native and forced portable lanes
+each match libm for 2,402 triples; 2,241 finite libm results also match exact
+Python Fraction arithmetic. Coverage includes an explicit one-rounding
+counterexample, overflow rescue, finite corner matrices, signed zeros,
+infinities/NaNs, deterministic random triples, cancellation, left-to-right
+argument effects and 4,096 nested repeated calls in each lane. The forced
+compiler changes only a private source constant; there is no new public mode.
+`gen_fma.py --check` verifies the generated emitters against the instruction
+source. All 24 bespoke `hi: 1` bodies from `7d21704` remain source-identical.
+
+Fresh sequential gates on SHA-256 `b660ad9cb8a5cba71e2506ab20280106fc9d42393076bce7767971309d828479`
+(576,778 B): conformance 58/58; f64 2/2 (1,805 exact operations);
+FMA 2/2 lanes; loop vectors 20/20; specialization/match 32/32; print buffer
+18/18; Goose 16/16; IR 10/10 identical and 4/4 rejected mutants; escape 3/3;
+flags 4/4; dead-symbol and no-cache gates pass. Kernels 3/3: CRC 3.02 ms,
+memset 14.2 ms, memcpy 32.8 ms (30 ms target open). Sizes/layout 3/3: hello
+1.6 KB, unused import 1.3 KB, self 71 ms and hello 2.6 ms (speed targets open).
+`bootstrap.sh` passes shipped == gen1 == gen2 == gen3, deterministic images
+and launcher compilation with SOV_X86_ONLY=1.
+
+Goose blur remains 3.02 / 1.45 ms = 2.088x in this run. Explicit scalar FMA
+does not close blocked/vector matmul, blur, f64 transcendentals, warm crypto,
+broader whole-program optimizations or the subsequent roadmap stages. ARM64
+sources and binaries are untouched pending Step 3.
