@@ -464,6 +464,25 @@ hc: 0
 # prologue that changes size moves every one of them, so a loop-bearing task
 # keeps the old framed prologue (byte-identical to the previous fixed point).
 lp_seen: 0
+# C3/P2.7: arithmetic-series (SCEV) loop collapse.  st_loop records the shape
+# of a counted accumulation loop, the body's first line emits the closed form
+# instead of the two statements, and the head stays so the back edge re-tests
+# once and leaves.  Offsets are `src` positions; b1/b2 are the two body lines.
+SCV_AT: 6291456
+scv_buf: 0
+scv_pend: 0
+scv_ivp: 0
+scv_ivn: 0
+scv_acc: 0
+scv_accn: 0
+scv_rest: 0
+scv_restn: 0
+scv_opc: 0
+scv_b1: 0
+scv_b2: 0
+scv_w: 0
+scv_l1: 0
+scv_l2: 0
 loc_hi: 0
 pp_bx: 0
 pp_12: 0
@@ -1258,6 +1277,8 @@ core_init:
   ir_n: 0
   dbuf: arena + DBUF_AT
   scratch: arena + SCRATCH_AT
+  # C3/P2.7: private window for the collapsed-loop formula text.
+  scv_buf: arena + SCV_AT
   cls: arena + CLASS_AT
   syms: arena + SYMS_AT
   src: arena + INPUT_AT
@@ -6883,6 +6904,143 @@ st_if q lim:
   poke_i64(b_jz,(b_top - 1) * 8,jz)
   poke_i64(arena + B_IRR,(b_top - 1) * 8,ir_br_pend(F_IFZ))
   return lim
+# C3/P2.7 -- arithmetic-series (SCEV) collapse, recognition half.
+#
+# A counted accumulation loop
+#
+#     as long as iv <= rest
+#         acc: acc + iv
+#         iv: iv + 1
+#
+# is the sum of an arithmetic series, so the whole loop costs one formula:
+#
+#     acc: acc + ((iv + rest) * (rest - iv + 1)) / 2 ; iv: rest + 1
+#
+# ((iv + rest) * count) is always even for step 1, so the halving is exact.
+# The head row and its exit branch are already emitted here, so the closed
+# form runs only when the loop would have entered; the back edge then re-tests
+# the induction variable once, which now fails, and the loop leaves.  rest and
+# acc must be distinct names and iv must not be rest, or the loop variable
+# would move under the formula.
+scv_same p1 n1 p2 n2:
+  if n1 != n2 
+       return 0
+  i: 0
+  as long as i < n1
+    if peek_byte(src,p1 + i) != peek_byte(src,p2 + i) 
+         return 0
+    i: i + 1
+  return 1
+scv_try a cend:
+  if NOOPT is 1 
+       return 0
+  p: skip_space(a, cend)
+  ivn: word_len(p, cend)
+  if ivn <= 0 
+       return 0
+  ivp: p
+  p: skip_space(p + ivn, cend)
+  opc: 0
+  if p < cend
+    if peek_byte(src,p) is 60
+      opc: 1
+      p: p + 1
+      if p < cend
+        if peek_byte(src,p) is 61
+          opc: 2
+          p: p + 1
+  if opc is 0 
+       return 0
+  p: skip_space(p, cend)
+  rp: p
+  rn: word_len(p, cend)
+  if rn <= 0 
+       return 0
+  p: skip_space(p + rn, cend)
+  if p != cend 
+       return 0
+  if scv_same(ivp, ivn, rp, rn) is 1 
+       return 0
+  if peek_byte(src,cend) is not 10 
+       return 0
+  l1s: cend + 1
+  if l1s >= slen 
+       return 0
+  l1e: line_end(l1s, slen)
+  if l1e >= slen 
+       return 0
+  l2s: l1e + 1
+  l2e: line_end(l2s, slen)
+  # acc: acc + iv
+  b1: skip_space(l1s, l1e)
+  an: word_len(b1, l1e)
+  if an <= 0 
+       return 0
+  if scv_same(b1, an, ivp, ivn) is 1 
+       return 0
+  # acc must not be the bound either, or the bound moves under the formula
+  if scv_same(b1, an, rp, rn) is 1 
+       return 0
+  q: skip_space(b1 + an, l1e)
+  if q >= l1e 
+       return 0
+  if peek_byte(src,q) is not 58 
+       return 0
+  q: skip_space(q + 1, l1e)
+  cn: word_len(q, l1e)
+  if scv_same(b1, an, q, cn) is 0 
+       return 0
+  q: skip_space(q + cn, l1e)
+  if q >= l1e 
+       return 0
+  if peek_byte(src,q) is not 43 
+       return 0
+  q: skip_space(q + 1, l1e)
+  en: word_len(q, l1e)
+  if scv_same(ivp, ivn, q, en) is 0 
+       return 0
+  q: skip_space(q + en, l1e)
+  if q != l1e 
+       return 0
+  # iv: iv + 1
+  b2: skip_space(l2s, l2e)
+  dn: word_len(b2, l2e)
+  if scv_same(ivp, ivn, b2, dn) is 0 
+       return 0
+  q: skip_space(b2 + dn, l2e)
+  if q >= l2e 
+       return 0
+  if peek_byte(src,q) is not 58 
+       return 0
+  q: skip_space(q + 1, l2e)
+  gn: word_len(q, l2e)
+  if scv_same(ivp, ivn, q, gn) is 0 
+       return 0
+  q: skip_space(q + gn, l2e)
+  if q >= l2e 
+       return 0
+  if peek_byte(src,q) is not 43 
+       return 0
+  q: skip_space(q + 1, l2e)
+  sn: num_len(q, l2e)
+  if sn is not 1 
+       return 0
+  if peek_byte(src,q) is not 49 
+       return 0
+  q: skip_space(q + sn, l2e)
+  if q != l2e 
+       return 0
+  scv_ivp: ivp
+  scv_ivn: ivn
+  scv_acc: b1
+  scv_accn: an
+  scv_rest: rp
+  scv_restn: rn
+  scv_opc: opc
+  scv_b1: b1
+  scv_b2: b2
+  scv_pend: 1
+  return 1
 st_loop q lim:
   lp_seen: 1
   a: skip_space(q + 10, lim)
@@ -6895,6 +7053,7 @@ st_loop q lim:
   dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + lh,0 - 1,lh)
   evaluate(a, lim)
   ep: skip_space(ep, lim)
+  cend: ep
   jz: cmp_branch()
   if jz is 0 - 1
     test_rax()
@@ -6902,6 +7061,9 @@ st_loop q lim:
   push_block(2, ind, start)
   poke_i64(b_jz,(b_top - 1) * 8,jz)
   poke_i64(arena + B_IRR,(b_top - 1) * 8,ir_br_pend(F_IFZ))
+  # C3/P2.7: an arithmetic-series loop names its closed form here; the body's
+  # first line emits it in place of the two statements.
+  dummy: scv_try(a, cend)
   return lim
 st_forever q lim:
   lp_seen: 1
@@ -6987,6 +7149,65 @@ stmt_at q lim:
   # bare expression statement: evaluate and drop
   evaluate(q, lim)
   return ep
+# C3/P2.7 -- arithmetic-series collapse, emission half.  The formula is
+# written into a private window and parsed by the same statement path as user
+# code, so the collapsed loop still produces ordinary rows, CFG edges and
+# lowering; nothing downstream needs to know the loop was rewritten.  The two
+# original body lines are skipped by offset, so indentation and block nesting
+# stay exactly as the source wrote them.
+scv_put p n:
+  i: 0
+  as long as i < n
+    poke_byte(scv_buf, scv_w, peek_byte(src,p + i))
+    scv_w: scv_w + 1
+    i: i + 1
+  return 0
+scv_lit lit n:
+  i: 0
+  as long as i < n
+    poke_byte(scv_buf, scv_w, peek_byte(lit,i))
+    scv_w: scv_w + 1
+    i: i + 1
+  return 0
+scv_nl:
+  poke_byte(scv_buf, scv_w, 10)
+  scv_w: scv_w + 1
+  return 0
+scv_emit:
+  scv_w: 0
+  dummy: scv_put(scv_acc, scv_accn)
+  dummy: scv_lit(": ", 2)
+  dummy: scv_put(scv_acc, scv_accn)
+  dummy: scv_lit(" + ((", 5)
+  dummy: scv_put(scv_ivp, scv_ivn)
+  dummy: scv_lit(" + ", 3)
+  dummy: scv_put(scv_rest, scv_restn)
+  if scv_opc is 1
+       dummy: scv_lit(" - 1) * (", 9)
+  if not
+       dummy: scv_lit(") * (", 5)
+  dummy: scv_put(scv_rest, scv_restn)
+  dummy: scv_lit(" - ", 3)
+  dummy: scv_put(scv_ivp, scv_ivn)
+  if scv_opc is 2
+       dummy: scv_lit(" + 1)) / 2", 10)
+  if not
+       dummy: scv_lit(")) / 2", 6)
+  scv_l1: scv_w
+  dummy: scv_nl()
+  dummy: scv_put(scv_ivp, scv_ivn)
+  dummy: scv_lit(": ", 2)
+  dummy: scv_put(scv_rest, scv_restn)
+  if scv_opc is 2
+       dummy: scv_lit(" + 1", 4)
+  scv_l2: scv_w
+  dummy: scv_nl()
+  scv_sv: src
+  src: scv_buf
+  dummy: stmt_at(0, scv_l1)
+  dummy: stmt_at(scv_l1 + 1, scv_l2)
+  src: scv_sv
+  return 0
 #-- tasks --
 nops off n:
   k: 0
@@ -11650,6 +11871,16 @@ body_line q lim:
        return 0
   close_to(ind)
   if else_head(q, lim) is 1 
+       return 0
+  # C3/P2.7: a recorded arithmetic-series loop emits its closed form instead of
+  # its first body line, and skips the induction line that follows it.
+  if scv_pend is 1
+    if q is scv_b1
+      scv_pend: 0
+      dummy: scv_emit()
+      return 0
+    scv_pend: 0
+  if q is scv_b2 
        return 0
   stmts_run(q, lim)
   return 0

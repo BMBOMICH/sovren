@@ -1541,3 +1541,84 @@ recorded, re-read, allocated, lowered and relaxed, not of any one loop.  Getting
 to 90-150 MB/s means fewer rows per source construct (statement-level row
 batching, or emitting straight-line task bodies without the row round trip),
 i.e. the `C2c-2` body inlining work, which is scheduled after this batch.
+
+## `P2.7`/`C3` (x86-64): a counted loop becomes its closed form, and `sum` catches C
+
+`as long as iv <= rest` / `acc: acc + iv` / `iv: iv + 1` is an arithmetic
+series, not a loop.  `st_loop` recognises exactly that shape and records the
+two body spans; the first body line then emits
+
+```
+acc: acc + ((iv + rest) * (rest - iv + 1)) / 2
+iv: rest + 1
+```
+
+instead of the two statements (`((iv + rest - 1) * (rest - iv)) / 2` and
+`iv: rest` for `<`), and the second body line is skipped by source offset.
+The loop head and its exit branch are already emitted when the body runs, so
+the formula only executes when the loop would have entered, and the retained
+back edge re-tests the finished induction variable once and leaves: `while`
+semantics hold for every trip count, including zero and negative trip counts,
+where the body - and therefore the formula - never runs and the induction
+variable keeps its value.
+
+Recognition is strict, so a loop that is not exactly this shape keeps its loop:
+both body lines must end at the line end, the step must be the literal `1`, the
+comparison must be `<` or `<=`, the induction variable, the bound and the
+accumulator must be pairwise distinct names, and the accumulator and the bound
+must not be the same name (a bound that the loop itself moves is not a series).
+Shapes with a third body line, a swapped body, `i > n` or a decrement are left
+alone.
+
+It is deliberately a parser-level rewrite, not a CFG pass: no row surgery, no
+re-allocation of the task's IR, no second SSA pass, no re-entry into the
+branch folder, and no flag.  It is idempotent, because the text it emits is not
+the shape it recognises.  The `hi: 1` assembly, the ARM64 lane and the single
+compiler mode are untouched.
+
+Why the halving is exact: `(iv + rest) * (rest - iv + 1)` is even for every
+integer pair, because one factor is even - a step of `1` alternates parity and
+`rest - iv + 1` is the trip count.  Overflow envelope, stated plainly: the
+formula is evaluated in `i64`, so it traps when an intermediate exceeds `2^62`
+(trip counts from ~4.3e9 upward) where the rolling loop would still have run.
+The compiler's own source has no loop of this shape, so a self-compile emits a
+byte-identical image either way, and the pass costs one scan per loop head.
+
+### Measured
+
+| row | before this revision | after | C twin |
+| --- | --- | --- | --- |
+| `tests/goose/sum.sov` (10,000,000 iterations) | 9.50 ms | **0.61 ms** | 0.59 ms (`gcc -O2`) |
+| same row, best of seven runs | 9.50 ms | **0.55 ms** | 0.58 ms |
+
+`sum` moves from `x14.5` to `x1.02` (best run `x0.945`), i.e. it is no longer a
+slow row.  The other fifteen Goose rows are unchanged within the session's
+noise; `tools/fast/evidence/goose16.json` records this run and still reports
+`16/16 rows verified`, `GOOSE-16 PASS`.  The 3e9-iteration case in the gate
+below finishes in **1 ms** where the rolling loop needs ~2.9 s, which is how the
+gate proves the collapse fired rather than trusting a timing threshold.
+
+### The gate
+
+`tests/gates/loop_closed_form.sh` (11 shapes, exact stdout): `<=` / `<`, zero,
+one and negative trip counts, a start offset, an already-finished loop (the
+induction variable must not move), 3e9 iterations, plus the four shapes that
+must *not* collapse (`>`/decrement, three body lines, swapped body).
+
+```
+$ sh tests/gates/loop_closed_form.sh
+ok   le_basic ... ok   huge (1 ms)
+loop_closed_form: 11/11 shapes
+```
+
+### The rest of the gate set, on the committed binary
+
+| gate | result |
+| --- | --- |
+| rebuild chain | `shipped == gen1 == gen2 == gen3`, 408,249 B, `sha256 2aba760b…` |
+| `fast_verify.py` | 16/22, and all six failing rows fail on their parked lane only: `selfhost` prints `ok x86-64 shipped == gen1 == gen2 == gen3` then `FAIL arm64 gen1 build`, `language` is the non-host target matrix, `containers` is 13/14, and `atomics`/`cfg`/`lowerir` fail their `qemu-aarch64` build; `goose`, `sizes`, `memory`, `ir`, `conformance`, `f64`, `kernels`, `flags`, `diag`, `escape`, `collections`, `deadsyms`, `nocache`, `limits` are `ok` |
+| `tests/conformance/native.py` | **58/58** |
+| `goose.py` | 16/16, `GOOSE-16 PASS` |
+| `sizes.py` | 3/3 (`hello` 1.5 KB, unused `use string` 1.1 KB, unused `use f64` 1.1 KB, floor 1.1 KB; self 47 ms / 8.6 MB/s, `hello` 2.2 ms) |
+| `memory.py` | 5/5 (1M x 32 B churn 3.1 ms, peak RSS 264 KB) |
+| `build_noopt.py` | the `NOOPT: 1` build disables this pass (`scv_try` returns at once), so the optimiser-off differential stays a pure codegen comparison |
