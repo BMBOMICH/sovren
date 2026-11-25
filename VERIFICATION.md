@@ -2722,3 +2722,63 @@ The integer-loop spill-cost gate is unchanged. The size harness's permissive
 speed ceiling passes, but its measured self-build 71 ms and hello 2.2 ms still
 miss Step 2 targets. The memcpy sample 46.1 ms still misses the 30 ms plan
 target although the existing kernel gate passes. ARM64 is untouched.
+
+## C3b-2b-2g (2026-11-26, x86-64): exact loop liveness and spare IV homes
+
+The backward interval scan previously pinned both raw operand fields: literal
+values, label IDs, local-slot IDs and chain tails falsely kept unrelated SSA
+values live. Its argument-chain decoder also omitted the stored +1 adjustment.
+The forward and backward scans now share exact operand classification, and
+PARAM destinations are treated as raw slots. Nested-loop intervals use a
+bounded reverse nesting stack and binary search: a value defined inside an
+outer body but before an inner head survives the inner back edge. Crossing
+spans conservatively merge. The 32 KiB stack occupies unused label-table
+scratch, with no new mutable globals or persisted state.
+
+The unchanged LOOP_SP_MAX=4 cost gate now counts spilled live definitions,
+excluding stores, raw slots and dead results. Trapping arithmetic/calls still
+execute when their result is dead, but do not spill an unread result. In blur,
+the old scan/counter reported 109 spills; exact intervals leave no live-value
+spill in the hot main task, so its existing IR emitter becomes eligible.
+Induction promotion now considers multiple counters after ordinary allocation.
+Every home must remain free of unrelated intervals, and persistent IV homes
+are distinct; no ordinary value loses a register. At most five counters receive
+callee-saved homes. The 4096-entry local-home table has an explicit bound.
+
+New `intervals.py`, registered as `intervals`, compares final definition and
+last-use tables with an independent, deliberately simple per-loop reference.
+19 fixtures cover branches, memory/call argument chains, raw seven-parameter
+bindings, float constants, Goose blur/graph and nesting through depth eight.
+Private instrumentation preserves emitted bytes. Depth three promotes three
+counters; depth eight uses five free homes. Three separately built mutants
+(metadata pinning, unadjusted chains, raw PARAM definitions) are all rejected
+by the reference. Evidence: `c3b2b2-intervals-gate.json` and `c3b2b2-iv-mutants.json`.
+
+Fresh pinned, serial measurements retain unchanged sources and exact outputs:
+
+| workload | Sovren min / median | gcc min / median | median ratio |
+|---|---:|---:|---:|
+| fpdot, 11 samples, gcc -O2 | 4.081 / 4.458 ms | 3.484 / 4.528 ms | 0.985x |
+| array_sum, 11 samples, gcc -O3 -march=native | 46.714 / 48.068 ms | 44.664 / 46.998 ms | 1.023x |
+| blur, 21 samples, gcc -O2 | 3.469 / 3.624 ms | 1.304 / 2.476 ms | 1.464x |
+
+The fpdot min ratio is 1.172x; its median includes scheduling variation rather
+than claiming a stable speedup over gcc. Blur's 6703b40 baseline was interleaved
+as a third lane: 4.100 / 4.249 ms. The median improves 14.7%, but blur still
+misses <=1.2x; its min ratio is 2.660x. The benchmark now saves raw samples,
+compiler/image/source hashes and the actual checked/unsafe flags. Evidence
+is in `tools/fast/evidence/c3b2b2-iv-{fpdot,sum,blur,goose}.json`.
+
+Fresh sequential gates pass: conformance 58/58; f64 2/2; FMA native/software;
+loop vectors 20/20; specialization/match 32/32; print 18/18; ChaCha two lanes;
+SHA native/software/baseline, QEMU SHA-NI, high-length/hex; IR 10/10 and 4/4
+rejected verifier mutants; IR executor 11 fixtures/534 rows; divmod 11/11;
+Goose 16/16; flags 4/4; kernels 3/3; sizes/layout 3/3; memory 5/5;
+escape 3/3 and collections 3/3. Shipped == gen1 == gen2 == gen3, deterministic
+images and launcher compilation pass. All 24 protected hi:1 bodies are unchanged.
+Compiler: `fb1617803a2e82ab28163774bf35e5a61171b8f4b396fec52ba75262ffa21c76`, 625,603 B.
+
+Self-build measured 74 ms and hello 2.3 ms, so Step 2 remains open; passing the
+existing size harness is not target closure. memcpy measured 32.2 ms versus
+the 30 ms plan target. Broader Step 1 work and Steps 2-8 remain open. ARM64,
+the assembler and old-cport are untouched.

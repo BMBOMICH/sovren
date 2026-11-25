@@ -9836,28 +9836,55 @@ ips_run f n:
   ips_changed: 1
   return f + ipsr_out
 
-# A loop body's use takes the loop-end pin only when the value can still be
-# read after the back edge: a value defined before the loop is written once
-# and must survive the whole body, and a use that sits textually before the
-# value's own definition is read again by the next pass at a row the sweep has
-# already walked.  A value whose definition is inside the body at or before
-# the use row is dead when the body ends -- the next pass runs that definition
-# again before it reads it -- so pinning it to the loop end only held its
-# register for the rest of the body and starved every later row of the loop.
-# Stale def entries read as "no definition", which pins, so the default is
-# the safe side.
-lir_x_pin v i ba e top:
+# Operand fields have opcode-specific meanings. Keep forward last-use and
+# loop-carried liveness on the same classification: literals, labels, slots,
+# symbols and argument-chain tails are not value reads. Unknown rows retain
+# both operands conservatively. Argument-chain values are scanned separately.
+lir_x_reads op:
+  if op is IROP_ENTER or op is IROP_PARAM
+    return 0
+  if op is IROP_CONST_I or op is IROP_CONST_F
+    return 0
+  if op is IROP_LD_LOC or op is IROP_LABEL or op is IROP_JMP
+    return 0
+  if op is IROP_LD_GLOB or op is IROP_LEA_GLOB
+    return 0
+  if op is IROP_LEA_LOC or op is IROP_LEA_FN
+    return 0
+  if op is IROP_CALL or op is IROP_MEM_LD or op is IROP_MEM_ST
+    return 0
+  if op is IROP_BR
+    return 2
+  if op is IROP_ST_LOC or op is IROP_ST_GLOB
+    return 1
+  if op is IROP_MOV or op is IROP_NEG or op is IROP_NOT
+    return 1
+  if op is IROP_RET or op is IROP_PRINT or op is IROP_PSTR
+    return 1
+  return 3
+# Stack entries are nested loop {head row, back-edge row}, outermost first.
+# A definition before a loop must survive that loop's back edge. Definitions
+# inside an outer loop but before an inner loop need the inner pin too: an
+# outer-only scan misses that case. Binary search finds the outermost active
+# loop whose head follows the definition. A forward use pins every active
+# loop. The stack occupies 32 KiB of the unused label-table scratch window.
+lir_x_pin v i stack depth top:
   if v > 0
     if v <= top
-      lxp_need: 0
       lxp_d: peek_i64(arena + IR_VDEF_AT,v * 8)
-      if lxp_d < ba
-        lxp_need: 1
-      if lxp_d >= i
-        lxp_need: 1
-      if lxp_need is 1
-        if peek_i64(arena + IR_VLU_AT,v * 8) < e
-          poke_i64(arena + IR_VLU_AT,v * 8,e)
+      lxp_lo: 0
+      lxp_hi: depth
+      if lxp_d < i
+        as long as lxp_lo < lxp_hi
+          lxp_mid: (lxp_lo + lxp_hi) / 2
+          if peek_i64(stack,lxp_mid * 16) <= lxp_d
+            lxp_lo: lxp_mid + 1
+          if not
+            lxp_hi: lxp_mid
+      if lxp_lo < depth
+        lxp_end: peek_i64(stack,lxp_lo * 16 + 8)
+        if peek_i64(arena + IR_VLU_AT,v * 8) < lxp_end
+          poke_i64(arena + IR_VLU_AT,v * 8,lxp_end)
   return 0
 lir_x_ivals f n:
   # A value's index in these tables is its id stored +1, so the highest index a
@@ -9902,53 +9929,14 @@ lir_x_ivals f n:
     if lxi_d > 0
       if lxi_d <= lxi_top
         lxi_def: lir_x_defs(lxi_op)
+        # PARAM defines a raw local slot, never a value id.
+        if lxi_op is IROP_PARAM
+          lxi_def: 0
         if lxi_def is 1
           poke_i64(arena + IR_VDEF_AT,lxi_d * 8,lxi_j)
-    # Exact operand reads.  A row that does not name values through u0/u1 --
-    # constants, labels, global ids, symbols, chain pointers -- used to count
-    # both slots as reads whatever the opcode, and every small immediate or
-    # label id then overstated some low value id's lifetime, which pinned
-    # registers the task could have reused.  The default stays fail-closed:
-    # both slots read, cleared only for the opcodes whose lowering provably
-    # keeps their values elsewhere, and the argument-table reads are counted
-    # by the arg scan against the consuming row.
-    lxi_r0: 1
-    lxi_r1: 1
-    if lxi_op is IROP_ENTER
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_PARAM
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_CONST_I
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_LD_LOC
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_LABEL
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_JMP
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_BR
-      lxi_r0: 0
-    if lxi_op is IROP_LD_GLOB
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_LEA_GLOB
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_CALL
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_MEM_LD
-      lxi_r0: 0
-      lxi_r1: 0
-    if lxi_op is IROP_MEM_ST
-      lxi_r0: 0
-      lxi_r1: 0
+    lxi_rm: lir_x_reads(lxi_op)
+    lxi_r0: band(lxi_rm,1)
+    lxi_r1: band(bshr(lxi_rm,1),1)
     if lxi_r0 is 1
       if lxi_u0 > 0
         if lxi_u0 <= lxi_top
@@ -9958,39 +9946,24 @@ lir_x_ivals f n:
         if lxi_u1 <= lxi_top
           poke_i64(arena + IR_VLU_AT,lxi_u1 * 8,lxi_j)
     lxi_j: lxi_j + 1
-  # A back edge means the body re-enters, and a value read at the top of the
-  # loop is read again on every pass, so its textual last use inside the span
-  # is not its last use.  Every such value is pinned to the loop's end, so no
-  # row of the body can take its register and leave the next iteration
-  # reading that row value; lir_x_pin decides which uses need that pin, and a
-  # value defined and read inside one pass does not.  A loop-carried value
-  # whose def follows its use in the span is pinned by that use, so it still
-  # outlives the back edge even though the scan reaches its def later.
-  # Operand slots are pinned without the opcode read classification above:
-  # pinning a constant or a label id that happens to share a value id only
-  # lengthens a lifetime, and a longer lifetime can never leave an operand
-  # loaded from the wrong place.
-  #
-  # Only a TOP-LEVEL loop needs its own pin.  A nested loop ends inside its
-  # parent's span, so the parent's end is the longer pin and subsumes it, and
-  # the spans of top-level loops are disjoint -- so one backward sweep pins
-  # every loop body in time linear in the row count.  Walking each back edge's
-  # span separately (and searching backwards for its label) was quadratic in
-  # the loop body: on the self-compile it was 37 of the 40 ms the dead-row
-  # passes spent, and with it gone the whole scan is a linear pass over the
-  # task's rows.
-  lxj_end: 0 - 1
-  lxj_ba: 0 - 1
+  # Reverse row order discovers the enclosing back edge before its nested
+  # edges. Pop at loop heads; repeated edges to one head retain the furthest
+  # end. Structured nesting needs O(rows + edges) stack maintenance and
+  # O(log depth) work per value use, without rescanning each loop body.
+  lxj_stack: arena + IR_LROW_AT + 32768
+  lxj_depth: 0
   lxj_i: n - 1
   as long as lxj_i >= f
+    as long as lxj_depth > 0
+      if lxj_i >= peek_i64(lxj_stack,(lxj_depth - 1) * 16)
+        leave
+      lxj_depth: lxj_depth - 1
     lxj_p: ir_base + lxj_i * 16
     lxj_w0: peek_i64(lxj_p,0)
     lxj_w1: peek_i64(lxj_p,8)
     lxj_op: band(lxj_w0,255)
     lxj_t: 0
-    if lxj_op is IROP_JMP
-      lxj_t: band(bshr(lxj_w1,8),16777215)
-    if lxj_op is IROP_BR
+    if lxj_op is IROP_JMP or lxj_op is IROP_BR
       lxj_t: band(bshr(lxj_w1,8),16777215)
     if lxj_t > 0
       lxj_t: lxj_t - ir_lab_base
@@ -9999,40 +9972,48 @@ lir_x_ivals f n:
           lxj_h: peek_i64(arena + IR_LROW_AT,lxj_t * 8)
           if lxj_h > 0
             if lxj_h < lxj_i
-              if lxj_i < lxj_ba
-                lxj_end: lxj_i
-                lxj_ba: lxj_h
-              if not
-                if lxj_i > lxj_end
-                  lxj_end: lxj_i
-                  lxj_ba: lxj_h
-    if lxj_end >= 0
-      if lxj_i <= lxj_end
-        if lxj_i >= lxj_ba
-          # A definition inside the body takes no pin of its own: every pin
-          # it would need comes from the uses below, and a definition with no
-          # such use is dead when the back edge is reached.
-          lxj_u0: band(bshr(lxj_w1,8),16777215)
-          dummy: lir_x_pin(lxj_u0,lxj_i,lxj_ba,lxj_end,lxi_top)
-          lxj_u1: band(bshr(lxj_w1,32),16777215)
-          dummy: lir_x_pin(lxj_u1,lxj_i,lxj_ba,lxj_end,lxi_top)
-          lxj_c: 0
-          if lxj_op is IROP_CALL
-            lxj_c: 1
-          if lxj_op is IROP_MEM_LD
-            lxj_c: 1
-          if lxj_op is IROP_MEM_ST
-            lxj_c: 1
-          if lxj_c is 1
-            lxj_pk: band(bshr(lxj_w1,32),16777215)
-            lxj_n: band(lxj_pk,15)
-            lxj_k: bshr(lxj_pk,4)
-            lxj_j: 0
-            as long as lxj_j < lxj_n
-              lxj_v: peek_i32(arena + IR_ARG_AT,lxj_k * 4) + 1
-              dummy: lir_x_pin(lxj_v,lxj_i,lxj_ba,lxj_end,lxi_top)
-              lxj_k: peek_i32(arena + IR_ARG_PV,lxj_k * 4) - 1
-              lxj_j: lxj_j + 1
+              lxj_add: 1
+              if lxj_depth > 0
+                lxj_oldh: peek_i64(lxj_stack,(lxj_depth - 1) * 16)
+                if lxj_h <= lxj_oldh
+                  lxj_add: 0
+                  # Equal heads are an earlier continue edge. A crossing
+                  # span is conservatively merged with its enclosing span.
+                  if lxj_h < lxj_oldh
+                    lxj_olde: peek_i64(lxj_stack,8)
+                    lxj_oldh: peek_i64(lxj_stack,0)
+                    if lxj_h < lxj_oldh
+                      lxj_oldh: lxj_h
+                    poke_i64(lxj_stack,0,lxj_oldh)
+                    poke_i64(lxj_stack,8,lxj_olde)
+                    lxj_depth: 1
+              if lxj_add is 1
+                if lxj_depth < CFG_MAX
+                  poke_i64(lxj_stack,lxj_depth * 16,lxj_h)
+                  poke_i64(lxj_stack,lxj_depth * 16 + 8,lxj_i)
+                  lxj_depth: lxj_depth + 1
+    if lxj_depth > 0
+      lxj_rm: lir_x_reads(lxj_op)
+      if band(lxj_rm,1) is 1
+        lxj_u0: band(bshr(lxj_w1,8),16777215)
+        dummy: lir_x_pin(lxj_u0,lxj_i,lxj_stack,lxj_depth,lxi_top)
+      if band(lxj_rm,2) is 2
+        lxj_u1: band(bshr(lxj_w1,32),16777215)
+        dummy: lir_x_pin(lxj_u1,lxj_i,lxj_stack,lxj_depth,lxi_top)
+      lxj_c: 0
+      if lxj_op is IROP_CALL or lxj_op is IROP_MEM_LD or lxj_op is IROP_MEM_ST
+        lxj_c: 1
+      if lxj_c is 1
+        # Packed chains, like every other chain reader, are stored +1.
+        lxj_pk: band(bshr(lxj_w1,32),16777215) - 1
+        lxj_n: band(lxj_pk,15)
+        lxj_k: bshr(lxj_pk,4)
+        lxj_j: 0
+        as long as lxj_j < lxj_n
+          lxj_v: peek_i32(arena + IR_ARG_AT,lxj_k * 4) + 1
+          dummy: lir_x_pin(lxj_v,lxj_i,lxj_stack,lxj_depth,lxi_top)
+          lxj_k: peek_i32(arena + IR_ARG_PV,lxj_k * 4) - 1
+          lxj_j: lxj_j + 1
     lxj_i: lxj_i - 1
   lir_iv_ok: 1
   lir_iv_t: task_id
@@ -11375,7 +11356,7 @@ lir_x_bce f n:
               lbe_changed: lir_x_bc_loop(f,n,lbe_h,lbe_i) + lbe_changed
     lbe_i: lbe_i + 1
   return lbe_changed
-#-- C3b-2b-1: one register home for a counted-loop induction slot -----------
+#-- C3b-2b: register homes for counted-loop induction slots ---------------
 # A candidate is the local written by `i = i + 1` inside a back-edge span.
 # Allocation has already run: the pass reuses a callee-saved pool register only
 # when every unrelated interval assigned to it is disjoint from the local's
@@ -11463,6 +11444,8 @@ lir_x_iprom f n:
     if band(peek_i64(ir_base + lip_alias * 16,0),255) is IROP_LEA_LOC
       return 0
     lip_alias: lip_alias + 1
+  lip_count: 0
+  lip_used: 0
   lip_crow: 0 - 1
   lip_slot: 0 - 1
   lip_up: 0
@@ -11474,10 +11457,14 @@ lir_x_iprom f n:
     lip_w1: peek_i64(lip_p,8)
     lip_op: band(lip_w0,255)
     if lir_x_ipup(lip_i) is 1
-      lip_crow: lip_i
-      lip_slot: lir_ip_slot
-      lip_up: lir_ip_src
-      lip_load: lir_ip_load
+      lip_crow: 0 - 1
+      if lir_ip_slot >= 0
+        if lir_ip_slot < 4096
+          if lir_x_lhom(lir_ip_slot) is 0
+            lip_crow: lip_i
+            lip_slot: lir_ip_slot
+            lip_up: lir_ip_src
+            lip_load: lir_ip_load
     lip_t: 0
     if lip_op is IROP_JMP
       lip_t: band(bshr(lip_w1,8),16777215)
@@ -11557,8 +11544,9 @@ lir_x_iprom f n:
                             if lip_init is 1
                               lip_h: 5
                               as long as lip_h <= 9
-                                if lir_x_ipbusy(lip_h,lip_beg,lip_end,lip_slot,lip_up) is 0
-                                  leave
+                                if band(bshr(lip_used,lip_h),1) is 0
+                                  if lir_x_ipbusy(lip_h,lip_beg,lip_end,lip_slot,lip_up) is 0
+                                    leave
                                 lip_h: lip_h + 1
                               if lip_h <= 9
                                 lir_ip_home: lip_h
@@ -11574,9 +11562,15 @@ lir_x_iprom f n:
                                   if lir_x_ipval(lip_v,lip_slot,lip_up) is 1
                                     poke_i32(arena + IR_VLOC_AT,lip_v * 4,lip_h)
                                   lip_v: lip_v + 1
-                                return 1
+                                # A second IV may use another free home,
+                                # never the persistent home of an earlier IV.
+                                lip_used: bor(lip_used,bshl(1,lip_h))
+                                lip_count: lip_count + 1
+                                lip_crow: 0 - 1
+                                if lip_count is 5
+                                  return lip_count
     lip_i: lip_i + 1
-  return 0
+  return lip_count
 lir_x_alloc f n:
   lcr_mask: 0
   lcr_pad: 0
@@ -11636,7 +11630,7 @@ lir_x_alloc f n:
           if lxa_end > lxa_i
             lir_x_take(lxa_i,lxa_d,lxa_end,n,lxa_nc)
     lxa_i: lxa_i + 1
-  # Coalesce one hot induction slot only after ordinary values have homes.
+  # Coalesce hot induction slots only after ordinary values have homes.
   # ipbusy proves the physical register has no overlapping unrelated value.
   dummy: lir_x_iprom(f,n)
   return 0
@@ -11677,6 +11671,12 @@ lir_x_st_w tw:
 # A row writes its result to the register the scan gave that value, or to the
 # value's slot when the scan gave it nothing.
 lir_x_put v:
+  # Trapping arithmetic and side-effecting calls still execute when dead,
+  # but a result with no reader does not need a spill store.
+  if v > 0
+    if v <= IR_VMAX
+      if peek_i64(arena + IR_VLU_AT,v * 8) < 0
+        return 0
   lpv_l: peek_i32(arena + IR_VLOC_AT,v * 4)
   if lpv_l < 0
     lpv_l: 0
@@ -14704,10 +14704,15 @@ lower_ir_x64:
     lxo_w1: peek_i64(lxo_p,8)
     lxo_op: band(lxo_w0,255)
     lxo_dn: band(bshr(lxo_w0,48),65535) + band(lxo_w1,255) * 65536
+    # Count spilled live value definitions, not raw local slots, store
+    # metadata or dead results. Immediate-only constants emit no home either.
     if lxo_dn > 0
-      if lir_x_vreg(lxo_dn) is 0
-        if lir_x_xhom(lxo_dn) is 0
-          lxo_sp: lxo_sp + 1
+      if lxo_op is not IROP_PARAM
+        if lir_x_defs(lxo_op) is 1
+          if peek_i64(arena + IR_VLU_AT,lxo_dn * 8) >= lxo_i
+            if lir_x_vreg(lxo_dn) is 0
+              if lir_x_xhom(lxo_dn) is 0
+                lxo_sp: lxo_sp + 1
     lxo_ok: 0
     if band(bshr(lxo_w0,8),255) is TW_F64
       lxo_f64: 1

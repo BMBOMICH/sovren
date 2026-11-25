@@ -73,6 +73,8 @@ CHECKS = [
      [PY, 'tools/fast/lower_ir.py'], 180),
     ('irdiv', 'signed constant div/mod, traps and IR scratch-register preservation',
      [PY, 'tools/fast/ir_div.py'], 15),
+    ('intervals', 'exact value reads, nested-loop intervals and free IV homes',
+     [PY, 'tools/fast/intervals.py'], 15),
     ('memory', 'OOM exit 3, validated free, allocator churn + peak RSS',
      [PY, 'tools/fast/memory.py'], 180),
     ('escape', 'arena escape: published pointer survives, store-free task reclaims',

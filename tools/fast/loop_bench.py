@@ -3,7 +3,10 @@
 
 fpdot uses the existing 10,000 x 300 source and an independent gcc -O2 twin.
 array_sum uses a pinned 1,000,000 x 100 workload and gcc -O3 -march=native.
+blur uses the unchanged Goose-16 256x256 three-pass source, default checked
+Sovren compilation and its gcc -O2 twin. --baseline adds a third compiler lane.
 Reported times include process startup and input construction in both languages.
+Raw serial samples and image hashes are retained.
 """
 import argparse
 import hashlib
@@ -83,13 +86,15 @@ int main(void) {
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument('--only',choices=['fpdot','array_sum'],default='fpdot')
+    ap.add_argument('--only',choices=['fpdot','array_sum','blur'],default='fpdot')
     ap.add_argument('--repeat',type=int,default=11)
     ap.add_argument('--output')
+    ap.add_argument('--compiler',default='compilers/linux/compiler')
+    ap.add_argument('--baseline')
     a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-    cc=ROOT/'compilers/linux/compiler'
+    cc=ROOT/a.compiler
     with tempfile.TemporaryDirectory(prefix='sov-loop-bench-') as td:
         tmp=Path(td)
         src=ROOT/'tests/exec/fpdot.sov'
@@ -101,17 +106,34 @@ def main():
             cflags=['-O3','-march=native']
             twin=SUM_C
             expected=b'49950000000\n'
+        sov_flags=['--unsafe']
+        if a.only=='blur':
+            src=ROOT/'tests/goose/blur.sov'
+            twin=(ROOT/'tools/fast/twins/goose/blur.c').read_text()
+            cflags=['-O2']
+            sov_flags=[]
+            expected=None
         csrc=tmp/'twin.c'; csrc.write_text(twin)
         sov=tmp/'sov'; gcc=tmp/'gcc'
-        for cmd in ([cc,src,'-o',sov,'--unsafe'],['gcc',*cflags,csrc,'-o',gcc]):
+        for cmd in ([cc,src,'-o',sov,*sov_flags],['gcc',*cflags,csrc,'-o',gcc]):
             p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
             assert p.returncode==0,(cmd,p.stderr)
-        times={'sov':[],'gcc':[]}
+        images={'sov':sov,'gcc':gcc}
+        if a.baseline:
+            before=tmp/'baseline'
+            p=subprocess.run(list(map(str,[ROOT/a.baseline,src,'-o',before,*sov_flags])),cwd=ROOT,capture_output=True,timeout=4)
+            assert p.returncode==0,('baseline compile',p.stderr)
+            images['baseline']=before
+        if expected is None:
+            p=subprocess.run([str(gcc)],capture_output=True,timeout=4)
+            assert p.returncode==0,('reference',p.returncode,p.stderr)
+            expected=p.stdout
+        times={k:[] for k in images}
         for sample in range(a.repeat):
-            order=('sov','gcc') if sample%2==0 else ('gcc','sov')
+            order=list(images) if sample%2==0 else list(images)[::-1]
             for lane in order:
                 start=time.perf_counter_ns()
-                p=subprocess.run([str(sov if lane=='sov' else gcc)],capture_output=True,timeout=4)
+                p=subprocess.run([str(images[lane])],capture_output=True,timeout=4)
                 elapsed=(time.perf_counter_ns()-start)/1000
                 assert p.returncode==0 and p.stdout==expected,(lane,p.returncode,p.stdout)
                 times[lane].append(elapsed)
@@ -119,6 +141,9 @@ def main():
         result={'workload':a.only,'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),
                 'source_sha256':hashlib.sha256(src.read_bytes()).hexdigest(),
                 'twin_sha256':hashlib.sha256(twin.encode()).hexdigest(),
+                'sov_flags':sov_flags,'samples_us':times,
+                'image_sha256':{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in images.items()},
+                'baseline_compiler_sha256':hashlib.sha256((ROOT/a.baseline).read_bytes()).hexdigest() if a.baseline else None,
                 'gcc_flags':cflags,'repeat':a.repeat,'verified_stdout':expected.decode().strip(),
                 'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
                 'scope':'process startup, input construction, kernel, output',
