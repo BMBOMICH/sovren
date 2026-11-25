@@ -2116,3 +2116,16 @@ bootstrap.sh                  ok x86-64 shipped == gen1 == gen2 == gen3
                               ok launcher.sov builds
                               FAIL arm64 gen1 build  <- parked lane (SOV_X86_ONLY=1)
 ```
+
+### A note on the dot measurement
+
+The host is noisy: the same shipped binary measured 9.10 ms on one set of five
+runs and 9.9-10.6 ms on another, while the pre-slice binary measured 10.02 ms
+and 10.4-10.7 ms on the runs it was given.  The wall-clock delta of this slice
+is therefore at or below the noise floor of this machine, and the part that is
+*not* noise is the disassembly: the float chain is four instructions and the
+accumulator lives in `xmm3` across iterations, which is what the slice was
+for.  The dot figure becomes informative again once the integer side stops
+round-tripping its frame slots (C3b-2); until then this host can only resolve
+differences in that loop's total uop count, not the float half of it.
+
