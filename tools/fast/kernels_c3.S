@@ -491,15 +491,22 @@ k_pi:
     movl $1, %edi
     .size k_pi,.-k_pi
 
-# C3a-2: ChaCha20, two 64-byte blocks per iteration in 256-bit lanes.
-# rdi = 16-word initial state (counter already in word 12), rsi = in,
-# rdx = out, rcx = byte count (multiple of 128; the caller keeps the tail).
-# Every rotation is shift/shift/or, so the blob needs no data constants and
-# stays position independent.
+# C3b-2b: four independent ChaCha20 blocks per bulk iteration. Two
+# 128-bit blocks share each YMM register; two register groups interleave
+# dependent additions/rotations. Byte-shuffle rotations save two instructions
+# each for the 8- and 16-bit cases. All masks remain inside this copied blob.
+# rdi = initial state, rsi = input, rdx = output, rcx = multiple of 128 bytes.
+# The library owns shorter tails. Exact in-place operation is supported.
     .macro C_ROTL reg, l, r
-    vpslld $\l, \reg, %ymm4
-    vpsrld $\r, \reg, %ymm5
-    vpor %ymm5, %ymm4, \reg
+    .if \l == 16
+    vpshufb %ymm13, \reg, \reg
+    .elseif \l == 8
+    vpshufb %ymm14, \reg, \reg
+    .else
+    vpslld $\l, \reg, %ymm15
+    vpsrld $\r, \reg, \reg
+    vpor %ymm15, \reg, \reg
+    .endif
     .endm
     .macro C_QR a, b, c, d
     vpaddd \b, \a, \a
@@ -515,85 +522,184 @@ k_pi:
     vpxor \c, \b, \b
     C_ROTL \b, 7, 25
     .endm
-    .macro C_DIAG
-    vpshufd $0x39, %ymm1, %ymm1
-    vpshufd $0x4e, %ymm2, %ymm2
-    vpshufd $0x93, %ymm3, %ymm3
+    .macro C_QR2
+    vpaddd %ymm1, %ymm0, %ymm0
+    vpaddd %ymm5, %ymm4, %ymm4
+    vpxor %ymm0, %ymm3, %ymm3
+    vpxor %ymm4, %ymm7, %ymm7
+    C_ROTL %ymm3, 16, 16
+    C_ROTL %ymm7, 16, 16
+    vpaddd %ymm3, %ymm2, %ymm2
+    vpaddd %ymm7, %ymm6, %ymm6
+    vpxor %ymm2, %ymm1, %ymm1
+    vpxor %ymm6, %ymm5, %ymm5
+    C_ROTL %ymm1, 12, 20
+    C_ROTL %ymm5, 12, 20
+    vpaddd %ymm1, %ymm0, %ymm0
+    vpaddd %ymm5, %ymm4, %ymm4
+    vpxor %ymm0, %ymm3, %ymm3
+    vpxor %ymm4, %ymm7, %ymm7
+    C_ROTL %ymm3, 8, 24
+    C_ROTL %ymm7, 8, 24
+    vpaddd %ymm3, %ymm2, %ymm2
+    vpaddd %ymm7, %ymm6, %ymm6
+    vpxor %ymm2, %ymm1, %ymm1
+    vpxor %ymm6, %ymm5, %ymm5
+    C_ROTL %ymm1, 7, 25
+    C_ROTL %ymm5, 7, 25
     .endm
-    .macro C_UNDIAG
-    vpshufd $0x93, %ymm1, %ymm1
-    vpshufd $0x4e, %ymm2, %ymm2
-    vpshufd $0x39, %ymm3, %ymm3
+    .macro C_DIAG b, c, d
+    vpshufd $0x39, \b, \b
+    vpshufd $0x4e, \c, \c
+    vpshufd $0x93, \d, \d
+    .endm
+    .macro C_UNDIAG b, c, d
+    vpshufd $0x93, \b, \b
+    vpshufd $0x4e, \c, \c
+    vpshufd $0x39, \d, \d
+    .endm
+    .macro C_STORE a, b, c, d, off
+    vpxor \off(%rsi), %xmm\a, %xmm15
+    vmovdqu %xmm15, \off(%rdx)
+    vpxor (\off+16)(%rsi), %xmm\b, %xmm15
+    vmovdqu %xmm15, (\off+16)(%rdx)
+    vpxor (\off+32)(%rsi), %xmm\c, %xmm15
+    vmovdqu %xmm15, (\off+32)(%rdx)
+    vpxor (\off+48)(%rsi), %xmm\d, %xmm15
+    vmovdqu %xmm15, (\off+48)(%rdx)
+    vextracti128 $1, %ymm\a, %xmm15
+    vpxor (\off+64)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+64)(%rdx)
+    vextracti128 $1, %ymm\b, %xmm15
+    vpxor (\off+80)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+80)(%rdx)
+    vextracti128 $1, %ymm\c, %xmm15
+    vpxor (\off+96)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+96)(%rdx)
+    vextracti128 $1, %ymm\d, %xmm15
+    vpxor (\off+112)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+112)(%rdx)
     .endm
     .globl k_chacha20
     .type k_chacha20,@function
 k_chacha20:
+    endbr64
     cmpq $128, %rcx
-    jb 2f
-    vmovdqu (%rdi), %xmm8
-    vmovdqu 16(%rdi), %xmm9
-    vmovdqu 32(%rdi), %xmm10
-    vmovdqu 48(%rdi), %xmm11
-    vinserti128 $1, %xmm8, %ymm8, %ymm8
-    vinserti128 $1, %xmm9, %ymm9, %ymm9
-    vinserti128 $1, %xmm10, %ymm10, %ymm10
-    vinserti128 $1, %xmm11, %ymm11, %ymm11
-    movl $1, %eax
-    vpxor %xmm4, %xmm4, %xmm4
-    vmovd %eax, %xmm5
-    vinserti128 $1, %xmm5, %ymm4, %ymm4
-    vpaddd %ymm4, %ymm11, %ymm11
-    movl $2, %eax
-    vmovd %eax, %xmm6
-    vinserti128 $1, %xmm6, %ymm6, %ymm6
-    vmovdqa %ymm6, %ymm7
-1:
+    jb .Lcha_done
+    vbroadcasti128 (%rdi), %ymm8
+    vbroadcasti128 16(%rdi), %ymm9
+    vbroadcasti128 32(%rdi), %ymm10
+    vbroadcasti128 48(%rdi), %ymm11
+    vpaddd .Lcha_inc1(%rip), %ymm11, %ymm11
+    vbroadcasti128 .Lcha_rot16(%rip), %ymm13
+    vbroadcasti128 .Lcha_rot8(%rip), %ymm14
+.Lcha_bulk:
+    cmpq $256, %rcx
+    jb .Lcha_tail
+    vmovdqa %ymm8, %ymm0
+    vmovdqa %ymm9, %ymm1
+    vmovdqa %ymm10, %ymm2
+    vmovdqa %ymm11, %ymm3
+    vmovdqa %ymm8, %ymm4
+    vmovdqa %ymm9, %ymm5
+    vmovdqa %ymm10, %ymm6
+    vpaddd .Lcha_inc2(%rip), %ymm11, %ymm12
+    vmovdqa %ymm12, %ymm7
+    movl $10, %eax
+    .p2align 4
+.Lcha_round4:
+    C_QR2
+    C_DIAG %ymm1, %ymm2, %ymm3
+    C_DIAG %ymm5, %ymm6, %ymm7
+    C_QR2
+    C_UNDIAG %ymm1, %ymm2, %ymm3
+    C_UNDIAG %ymm5, %ymm6, %ymm7
+    subl $1, %eax
+    jne .Lcha_round4
+    vpaddd %ymm8, %ymm0, %ymm0
+    vpaddd %ymm9, %ymm1, %ymm1
+    vpaddd %ymm10, %ymm2, %ymm2
+    vpaddd %ymm11, %ymm3, %ymm3
+    vpaddd %ymm8, %ymm4, %ymm4
+    vpaddd %ymm9, %ymm5, %ymm5
+    vpaddd %ymm10, %ymm6, %ymm6
+    vpaddd %ymm12, %ymm7, %ymm7
+    C_STORE 0, 1, 2, 3, 0
+    C_STORE 4, 5, 6, 7, 128
+    vpaddd .Lcha_inc4(%rip), %ymm11, %ymm11
+    addq $256, %rsi
+    addq $256, %rdx
+    subq $256, %rcx
+    jmp .Lcha_bulk
+.Lcha_tail:
+    cmpq $128, %rcx
+    jb .Lcha_done
     vmovdqa %ymm8, %ymm0
     vmovdqa %ymm9, %ymm1
     vmovdqa %ymm10, %ymm2
     vmovdqa %ymm11, %ymm3
     movl $10, %eax
-    .p2align 4
-9:
+.Lcha_round2:
     C_QR %ymm0, %ymm1, %ymm2, %ymm3
-    C_DIAG
+    C_DIAG %ymm1, %ymm2, %ymm3
     C_QR %ymm0, %ymm1, %ymm2, %ymm3
-    C_UNDIAG
+    C_UNDIAG %ymm1, %ymm2, %ymm3
     subl $1, %eax
-    jne 9b
+    jne .Lcha_round2
     vpaddd %ymm8, %ymm0, %ymm0
     vpaddd %ymm9, %ymm1, %ymm1
     vpaddd %ymm10, %ymm2, %ymm2
     vpaddd %ymm11, %ymm3, %ymm3
-    vpxor (%rsi), %xmm0, %xmm4
-    vmovdqu %xmm4, (%rdx)
-    vpxor 16(%rsi), %xmm1, %xmm4
-    vmovdqu %xmm4, 16(%rdx)
-    vpxor 32(%rsi), %xmm2, %xmm4
-    vmovdqu %xmm4, 32(%rdx)
-    vpxor 48(%rsi), %xmm3, %xmm4
-    vmovdqu %xmm4, 48(%rdx)
-    vextracti128 $1, %ymm0, %xmm4
-    vpxor 64(%rsi), %xmm4, %xmm4
-    vmovdqu %xmm4, 64(%rdx)
-    vextracti128 $1, %ymm1, %xmm4
-    vpxor 80(%rsi), %xmm4, %xmm4
-    vmovdqu %xmm4, 80(%rdx)
-    vextracti128 $1, %ymm2, %xmm4
-    vpxor 96(%rsi), %xmm4, %xmm4
-    vmovdqu %xmm4, 96(%rdx)
-    vextracti128 $1, %ymm3, %xmm4
-    vpxor 112(%rsi), %xmm4, %xmm4
-    vmovdqu %xmm4, 112(%rdx)
-    vpaddd %ymm7, %ymm11, %ymm11
-    addq $128, %rsi
-    addq $128, %rdx
-    subq $128, %rcx
-    ja 1b
-2:
+    C_STORE 0, 1, 2, 3, 0
+.Lcha_done:
     vzeroupper
     ret
+    .balign 16
+.Lcha_rot16:
+    .byte 2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13
+.Lcha_rot8:
+    .byte 3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14
+.Lcha_inc1:
+    .long 0,0,0,0,1,0,0,0
+.Lcha_inc2:
+    .long 2,0,0,0,2,0,0,0
+.Lcha_inc4:
+    .long 4,0,0,0,4,0,0,0
     .size k_chacha20,.-k_chacha20
+
+# Shared AVX2 availability with OS-managed XMM/YMM state validation.
+    .globl k_avx2cap
+    .type k_avx2cap,@function
+k_avx2cap:
+    endbr64
+    pushq %rbx
+    xorl %eax, %eax
+    cpuid
+    cmpl $7, %eax
+    jb .Lavx_no
+    movl $1, %eax
+    cpuid
+    andl $0x1c000000, %ecx
+    cmpl $0x1c000000, %ecx
+    jne .Lavx_no
+    xorl %ecx, %ecx
+    xgetbv
+    andl $6, %eax
+    cmpl $6, %eax
+    jne .Lavx_no
+    movl $7, %eax
+    xorl %ecx, %ecx
+    cpuid
+    testl $32, %ebx
+    setne %al
+    movzbl %al, %eax
+    popq %rbx
+    ret
+.Lavx_no:
+    xorl %eax, %eax
+    popq %rbx
+    ret
+    .size k_avx2cap,.-k_avx2cap
 
     .section .note.GNU-stack,"",@progbits
 

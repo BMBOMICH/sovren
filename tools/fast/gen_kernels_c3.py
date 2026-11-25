@@ -8,8 +8,10 @@ per kernel, ready to paste in place of the previous blocks.
 
     python3 tools/fast/gen_kernels_c3.py > /tmp/blocks.sov
 
-Requires binutils (as, objcopy, nm).  Nothing here runs during a build.
+--check verifies the embedded ChaCha20/CPU-state blobs without writing.
+Requires binutils (as, objcopy, nm). Nothing here runs during a build.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ MAP = {
     "k_pw_append": ("emit_pwbuf", "pw_addr"),
     "k_pi": ("emit_pi", "pi_addr"),
     "k_chacha20": ("emit_cha", "hw_cha_addr"),
+    "k_avx2cap": ("emit_avx2_cap_kernel", "hw_avx_cap_addr"),
 }
 # The print blob carries a second entry point at k_pw_flush; the emitter needs
 # its distance from k_pw_append and the positions of the placeholder
@@ -58,7 +61,10 @@ def main():
     missing = set(MAP) - set(syms)
     if missing:
         sys.exit(f"missing kernels: {sorted(missing)}")
+    if sys.argv[1:] not in ([], ['--check']):
+        sys.exit('usage: gen_kernels_c3.py [--check]')
     lines = []
+    checked = {}
     for sym, (off, size) in sorted(syms.items(), key=lambda kv: kv[1][0]):
         if sym in FOLDED:
             continue
@@ -69,11 +75,14 @@ def main():
             other = ENTRY[sym][0]
             size = all_syms[other][0] + all_syms[other][1] - off
         chunk = text[off:off + size]
+        if sym in ('k_chacha20', 'k_avx2cap'):
+            checked[field] = chunk
         i = 0
-        while i + 4 <= len(chunk):
-            d = chunk[i] | (chunk[i + 1] << 8) | (chunk[i + 2] << 16) | (chunk[i + 3] << 24)
-            lines += [f"  poke_i32(code,clen,{d})", "  clen: clen+4"]
-            i += 4
+        unit = 8 if sym in ('k_chacha20', 'k_avx2cap') else 4
+        while i + unit <= len(chunk):
+            d = int.from_bytes(chunk[i:i+unit], 'little')
+            lines += [f"  poke_i{unit*8}(code,clen,{d})", f"  clen: clen+{unit}"]
+            i += unit
         while i < len(chunk):
             lines += [f"  poke_byte(code,clen,{chunk[i]})", "  clen: clen+1"]
             i += 1
@@ -91,7 +100,19 @@ def main():
                     lines += [f"  # disp {at} -> rf_at(pw_addr + {at}, pbuf_off)"]
                     at = chunk.find(pat, at + 1)
         lines += ["  return 0", ""]
-    sys.stdout.write("\n".join(lines))
+    if sys.argv[1:] == ['--check']:
+        core = (ROOT/'tools/fast/native_core.sov').read_text()
+        fields = list(checked)
+        for j, field in enumerate(fields):
+            start = core.index('  '+field+': clen\n')
+            end = core.index('  '+fields[j+1]+': clen\n',start) if j+1<len(fields) else core.index('\nemit_reduce:',start)
+            actual = bytearray()
+            for size,value in re.findall(r'poke_(i64|i32|byte)\(code,clen,(\d+)\)',core[start:end]):
+                actual.extend(int(value).to_bytes({'i64':8,'i32':4,'byte':1}[size],'little'))
+            assert actual == checked[field], field+' emitter is stale'
+        print('2/2 ChaCha20 and CPU-state instruction emitters verified')
+    else:
+        sys.stdout.write("\n".join(lines))
 
 
 if __name__ == "__main__":

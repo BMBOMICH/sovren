@@ -49,6 +49,8 @@ CHECKS = [
      [PY, 'tools/fast/specialize_match.py'], 15),
     ('printbuffer', 'automatic loop buffering, literal prints and direct-output order',
      [PY, 'tools/fast/print_buffer.py'], 15),
+    ('chacha', 'ChaCha20 AVX2/portable tails, unaligned/in-place buffers and CPU state',
+     [PY, 'tools/fast/chacha.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

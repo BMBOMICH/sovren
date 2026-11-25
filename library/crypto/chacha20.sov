@@ -61,6 +61,9 @@ chacha_block key counter nonce out:
         poke_byte(out, i * 4 + 2, wand(shr(v, 16), 255))
         poke_byte(out, i * 4 + 3, wand(shr(v, 24), 255))
         i: i + 1
+    _sov_free(init)
+    _sov_free(st)
+    return 0
 cc_core key nonce counter pt n ct:
     ks: _sov_heap_alloc(64)
     j: 0
@@ -69,6 +72,7 @@ cc_core key nonce counter pt n ct:
              chacha_block(key, counter + j / 64, nonce, ks)
         poke_byte(ct, j, wxor(peek_byte(pt, j), peek_byte(ks, j % 64)))
         j: j + 1
+    _sov_free(ks)
     return ct
 cc_state key nonce counter st:
     poke_i32(st, 0, 1634760805)
@@ -95,6 +99,7 @@ cc_crypt key nonce counter pt n ct:
             cc_state(key, nonce, counter, st)
             nb: n / 128 * 128
             hw_chacha20(st, pt, ct, nb, 0)
+            _sov_free(st)
             if n > nb
                 rt: pt + nb
                 ro: ct + nb

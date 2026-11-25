@@ -2573,3 +2573,55 @@ Goose blur remains 3.02 / 1.45 ms = 2.088x in this run. Explicit scalar FMA
 does not close blocked/vector matmul, blur, f64 transcendentals, warm crypto,
 broader whole-program optimizations or the subsequent roadmap stages. ARM64
 sources and binaries are untouched pending Step 3.
+
+## C3b-2b-2d (2026-11-26, x86-64): warm ChaCha20 inside 2x OpenSSL
+
+The AVX2 bulk kernel now runs four blocks in two independent register groups.
+Rotations by 8/16 bits use byte shuffles; rotations by 7/12 bits use one
+temporary each. The 128-byte tail stays in registers, and shorter tails use
+the portable core. Inline masks and counter increments stay inside the copied
+position-independent blob. `gen_kernels_c3.py --check` verifies the two updated
+blobs; 64-bit emission halves their source/compiler cost. All 24 original
+bespoke `hi: 1` bodies remain unchanged.
+
+The public library's AVX2 probe now calls a shared CPUID/XGETBV kernel which
+requires XSAVE, OSXSAVE, AVX, XCR0 XMM/YMM state and AVX2. The old bespoke
+probe body is preserved in source. ChaCha scratch from the block, portable
+stream and hardware wrapper is now explicitly freed after its last use.
+
+The permanent `chacha.py` gate (registered in fast verification) compares
+59 cases per native/forced-portable lane with an independent Python oracle
+anchored to RFC 8439 section 2.3.2. All 27,287 output/guard bytes match in
+each lane. Cases cover zero/short lengths, 64/128/256-byte boundaries, longer
+tails, offsets 0..15, exact in-place buffers and modulo-32-bit counter
+arithmetic. This counter stress test does not endorse nonce/counter reuse in
+a protocol. Emulated capability results: Nehalem 0, SandyBridge 0, Haswell 1,
+Haswell with XSAVE disabled 0. The fallback test compiler changes only a
+private source value; no public compiler mode is introduced.
+
+Same fresh audit source, pinned/interleaved sequential processes, 11 samples:
+
+| eight 1 MiB operations after warm-up | Sovren min / median | OpenSSL min / median | median ratio |
+|---|---:|---:|---:|
+| before (`d8f60f5`) | 5.734 / 5.788 ms | 2.340 / 2.437 ms | 2.375x |
+| current | 3.163 / 3.281 ms | 2.331 / 2.402 ms | **1.366x** |
+
+Current throughput is 2,557 MB/s; the <=2x warm target is met for this pinned
+audit source. Public Sovren operation/scratch costs are included. OpenSSL
+contexts are reused and messages reset in each timed iteration. The complete
+1 MiB output matches OpenSSL byte-for-byte. Cold 0.655 / 2.025 ms = 0.324x
+includes OpenSSL provider setup and is not evidence of a faster steady-state
+kernel. Source/compiler/output hashes and raw samples are in
+`tools/fast/evidence/c3b2b2-cha-*.json`.
+
+Fresh sequential verification: conformance 58/58; f64 2/2; FMA 2/2; loop
+vectors 20/20; specialization/match 32/32; print buffer 18/18; ChaCha 2/2
+lanes; Goose 16/16; IR 10/10 and 4/4 rejected mutants; flags 4/4; kernels
+3/3; sizes/layout 3/3. `bootstrap.sh` passes shipped == gen1 == gen2 == gen3,
+determinism and launcher compilation with SOV_X86_ONLY=1. Current artifact:
+`b63ce968bfc1df9bdd598ee5cbe25eff4c59b4a8764bc06e95a4b43e0c318ca2`, 581,303 B.
+
+Warm SHA-256 <=2x, blocked/vector matmul, blur, transcendentals, the broader
+whole-program work and subsequent roadmap stages remain open. The four
+emulated probes certify only this availability check, not whole-program
+support on every historical CPU. ARM64 and protected legacy paths are untouched.
