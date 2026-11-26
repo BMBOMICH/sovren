@@ -126,4 +126,62 @@
 
 text_find k_text_find, 1
 text_find k_text_find_scalar, 0
+
+/* 64-byte tier for compiler source scanning. The caller checks AVX2/OS
+ * state once per compiler process. RSI is the number of readable bytes. */
+.text
+.globl k_byte_find
+.type k_byte_find,@function
+k_byte_find:
+    xor r8d, r8d
+    test rsi, rsi
+    jle .Lbyte_miss
+    cmp rsi, 32
+    jb .Lbyte_tail
+    vmovd xmm0, edx
+    vpbroadcastb ymm0, xmm0
+.Lbyte64:
+    cmp rsi, 64
+    jb .Lbyte32
+    vpcmpeqb ymm1, ymm0, ymmword ptr [rdi+r8]
+    vpcmpeqb ymm2, ymm0, ymmword ptr [rdi+r8+32]
+    vpmovmskb eax, ymm1
+    vpmovmskb r9d, ymm2
+    shl r9, 32
+    or rax, r9
+    jnz .Lbyte_vector_hit
+    add r8, 64
+    sub rsi, 64
+    jmp .Lbyte64
+.Lbyte32:
+    cmp rsi, 32
+    jb .Lbyte_vector_tail
+    vpcmpeqb ymm1, ymm0, ymmword ptr [rdi+r8]
+    vpmovmskb eax, ymm1
+    test eax, eax
+    jnz .Lbyte_vector_hit
+    add r8, 32
+    sub rsi, 32
+.Lbyte_vector_tail:
+    vzeroupper
+.Lbyte_tail:
+    test rsi, rsi
+    jz .Lbyte_miss
+    cmp byte ptr [rdi+r8], dl
+    je .Lbyte_hit
+    inc r8
+    dec rsi
+    jmp .Lbyte_tail
+.Lbyte_vector_hit:
+    bsf rax, rax
+    add rax, r8
+    vzeroupper
+    ret
+.Lbyte_hit:
+    mov rax, r8
+    ret
+.Lbyte_miss:
+    mov rax, -1
+    ret
+.size k_byte_find, .-k_byte_find
 .section .note.GNU-stack,"",@progbits

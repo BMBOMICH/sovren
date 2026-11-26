@@ -408,6 +408,7 @@ scratch: 0
 cls: 0
 syms: 0
 src: 0
+source_avx: 0
 slen: 0
 in_path: 0
 out_path: 0
@@ -1439,6 +1440,7 @@ core_init:
        return 1
   # THP=always: first-touch of a 2 MB region = 2 MB zero fault;
   syscall(28, arena, ARENA_LEN, 15, 0, 0, 0)
+  source_avx: hw_avx2_have()
   code: arena + CODE_AT
   ir_base: arena + IR_AT
   ir_side_base: arena + IR_SIDE_AT
@@ -1590,57 +1592,49 @@ is_sov p n:
   if peek_byte(p,4) != 95 
        return 0
   return 1
-sym_intern p n:
-  slot: id_hash(p, n)
+# One 16-byte bucket per name: pointer, length u32, stable id u32.
+# The 4096-entry value bank (VALS..ID_T) is the current id ceiling.
+sym_probe p n add:
+  if n <= 0
+    return 0
+  slot: id_hash(p,n)
   probe: 0
   as long as probe <= TAB_MASK
-    base: band(slot + probe, TAB_MASK) * 32
-    cur: peek_i64(syms,base + 16)
+    base: band(slot + probe,TAB_MASK) * 16
+    cur: peek_i32(syms,base + 8)
     if cur is 0
-      poke_i64(syms,base,slot)
-      poke_i64(syms,base + 8,p)
-      poke_i64(syms,base + 16,n)
+      if add is 0
+        return 0
+      if nsym >= 4095
+        bad: 65
+        bad_at: epos
+        return 0
       nsym: nsym + 1
-      poke_i64(syms,base + 24,nsym)
+      poke_i64(syms,base,p)
+      poke_i32(syms,base + 8,n)
+      poke_i32(syms,base + 12,nsym)
       poke_byte(id_sov,nsym,is_sov(p,n))
       return nsym
     if cur is n
-      if n < 9
-        mk: bshr(18446744073709551615,64 - n * 8)
-        if band(peek_i64(peek_i64(syms,base + 8),0),mk) is band(peek_i64(p,0),mk) 
-             return peek_i64(syms,base + 24)
-      if str_eq(peek_i64(syms,base + 8),p,n) is 1 
-           return peek_i64(syms,base + 24)
+      if str_eq(peek_i64(syms,base),p,n) is 1
+        return peek_i32(syms,base + 12)
     probe: probe + 1
   return 0
+sym_intern p n:
+  return sym_probe(p,n,1)
 sym_find p n:
-  slot: id_hash(p, n)
-  probe: 0
-  as long as probe <= TAB_MASK
-    base: band(slot + probe, TAB_MASK) * 32
-    cur: peek_i64(syms,base + 16)
-    if cur is 0 
-         return 0
-    if cur is n
-      if n < 9
-        mk: bshr(18446744073709551615,64 - n * 8)
-        if band(peek_i64(peek_i64(syms,base + 8),0),mk) is band(peek_i64(p,0),mk) 
-             return peek_i64(syms,base + 24)
-      if str_eq(peek_i64(syms,base + 8),p,n) is 1 
-           return peek_i64(syms,base + 24)
-    probe: probe + 1
-  return 0
+  return sym_probe(p,n,0)
 kind_of id:
   return peek_byte(n_kinds,id)
 # N08: copy the interned name of `id` to dst, returning the byte count.  Only
 # the diagnostic path uses this, so the linear scan over the (bounded) symbol
 # table is paid once per failed compile, never on a successful build.
 sym_text id dst:
-  i: 1
+  i: 0
   as long as i <= TAB_MASK
-    base: (i - 1) * 32
-    if peek_i64(syms,base + 24) is id
-      return copy_str(peek_i64(syms,base + 8),peek_i64(syms,base + 16),dst)
+    base: i * 16
+    if peek_i32(syms,base + 12) is id
+      return copy_str(peek_i64(syms,base),peek_i32(syms,base + 8),dst)
     i: i + 1
   return 0
 set_kind id k:
@@ -2277,10 +2271,21 @@ line_hdr p st n:
 # followed by one byte of indentation per line. The parser only uses the
 # source view and offsets; no normalized copy is needed.
 source_lf p lo n:
-  hit: simd_find(p + lo,n - lo,10)
-  if hit < 0
-    return n
-  return lo + hit
+  if source_avx is 1
+    hit: simd_find(p + lo,n - lo,10)
+    if hit < 0
+      return n
+    return lo + hit
+  as long as lo + 8 <= n
+    w: bxor(peek_i64(p,lo),723401728380766730)
+    if band(band(wrap_sub(w,72340172838076673),bnot(w)),9259542123273814144) is not 0
+      leave
+    lo: lo + 8
+  as long as lo < n
+    if peek_byte(p,lo) is 10
+      return lo
+    lo: lo + 1
+  return n
 source_maybe_sugar p q z:
   as long as q + 8 <= z
     word: peek_i64(p,q)
@@ -2916,31 +2921,7 @@ skip_space q n:
     i: i + 1
   return i
 line_end q n:
-  i: q
-  as long as i + 32 <= n
-    w: bxor(peek_i64(src,i),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 8),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 16),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 24),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    i: i + 32
-  as long as i + 8 <= n
-    w: bxor(peek_i64(src,i),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0 
-         leave
-    i: i + 8
-  as long as i < n
-    if peek_byte(src,i) is 10 
-         return i
-    i: i + 1
-  return n
+  return source_lf(src,q,n)
 indent_of q:
   i: 0
   as long as peek_i64(src,q + i) is 2314885530818453536
@@ -19165,6 +19146,8 @@ compile_src n:
     if not
       if band(psc,16) is 0 
            body_line(p, le)
+    if bad is 65
+      return 0
     p: le + 1
     ln: ln + 1
   close_task()
@@ -21260,6 +21243,55 @@ emit_reduce:
   vdot_i64_addr: vr_base + 266
   return 0
 # BEGIN generated text find kernels
+emit_find:
+  vfd_addr: clen
+  poke_i64(code,clen,9114993748156100933)
+  clen: clen + 8
+  poke_i64(code,clen,17997886534035866440)
+  clen: clen + 8
+  poke_i64(code,clen,5242322448330048110)
+  clen: clen + 8
+  poke_i64(code,clen,9052732403986005635)
+  clen: clen + 8
+  poke_i64(code,clen,6085627130216385652)
+  clen: clen + 8
+  poke_i64(code,clen,9062862958572675079)
+  clen: clen + 8
+  poke_i64(code,clen,669946598553930455)
+  clen: clen + 8
+  poke_i64(code,clen,5206372839342241224)
+  clen: clen + 8
+  poke_i64(code,clen,18339582178310024835)
+  clen: clen + 8
+  poke_i64(code,clen,897480359486583328)
+  clen: clen + 8
+  poke_i64(code,clen,8484928765564929287)
+  clen: clen + 8
+  poke_i64(code,clen,17186659908481927454)
+  clen: clen + 8
+  poke_i64(code,clen,8428070298967393568)
+  clen: clen + 8
+  poke_i64(code,clen,5265679963079066141)
+  clen: clen + 8
+  poke_i64(code,clen,5255115614489985279)
+  clen: clen + 8
+  poke_i64(code,clen,17925945003633327119)
+  clen: clen + 8
+  poke_i64(code,clen,14359942643575473015)
+  clen: clen + 8
+  poke_byte(code,clen,192)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  return 0
 emit_text_find:
   vmm_addr: clen
   poke_i64(code,clen,2775360628566048817)
@@ -21891,91 +21923,6 @@ emit_veq:
   poke_byte(code,clen,195)
   clen: clen+1
   return 0
-
-emit_find:
-  vfd_addr: clen
-  poke_i32(code,clen,4290824008)
-  clen: clen+4
-  poke_i32(code,clen,1224736767)
-  clen: clen+4
-  poke_i32(code,clen,2383410821)
-  clen: clen+4
-  poke_i32(code,clen,134)
-  clen: clen+4
-  poke_i32(code,clen,3261992806)
-  clen: clen+4
-  poke_i32(code,clen,2021515972)
-  clen: clen+4
-  poke_i32(code,clen,3224454592)
-  clen: clen+4
-  poke_i32(code,clen,553550664)
-  clen: clen+4
-  poke_i32(code,clen,4186529138)
-  clen: clen+4
-  poke_i32(code,clen,268427649)
-  clen: clen+4
-  poke_i32(code,clen,4185980928)
-  clen: clen+4
-  poke_i32(code,clen,4064)
-  clen: clen+4
-  poke_i32(code,clen,4274334071)
-  clen: clen+4
-  poke_i32(code,clen,4123332463)
-  clen: clen+4
-  poke_i32(code,clen,4257597556)
-  clen: clen+4
-  poke_i32(code,clen,3380988375)
-  clen: clen+4
-  poke_i32(code,clen,2202537589)
-  clen: clen+4
-  poke_i32(code,clen,2202607815)
-  clen: clen+4
-  poke_i32(code,clen,2202542272)
-  clen: clen+4
-  poke_i32(code,clen,3437961454)
-  clen: clen+4
-  poke_i32(code,clen,1288289295)
-  clen: clen+4
-  poke_i32(code,clen,21545097)
-  clen: clen+4
-  poke_i32(code,clen,1211886536)
-  clen: clen+4
-  poke_i32(code,clen,913634949)
-  clen: clen+4
-  poke_i32(code,clen,3783391625)
-  clen: clen+4
-  poke_i32(code,clen,4095)
-  clen: clen+4
-  poke_i32(code,clen,266402177)
-  clen: clen+4
-  poke_i32(code,clen,2893414400)
-  clen: clen+4
-  poke_i32(code,clen,527701816)
-  clen: clen+4
-  poke_i32(code,clen,1237843784)
-  clen: clen+4
-  poke_i32(code,clen,4282958079)
-  clen: clen+4
-  poke_i32(code,clen,1222437838)
-  clen: clen+4
-  poke_i32(code,clen,309655173)
-  clen: clen+4
-  poke_i32(code,clen,192157496)
-  clen: clen+4
-  poke_i32(code,clen,1237843784)
-  clen: clen+4
-  poke_i32(code,clen,4282958079)
-  clen: clen+4
-  poke_i32(code,clen,1290595278)
-  clen: clen+4
-  poke_i32(code,clen,4173709449)
-  clen: clen+4
-  poke_byte(code,clen,119)
-  clen: clen+1
-  poke_byte(code,clen,195)
-  clen: clen+1
-  return 0
-
 
 # three AVX2 arguments: rdi = arg1, rsi = arg2, rdx = arg3
 simd2 t:
@@ -23948,6 +23895,12 @@ report code:
     ewrite(b, o)
     syscall(60, 2, 0, 0, 0, 0, 0)
     return 2
+  if code is 65
+    o: cat_lit("too many global symbols (limit 4095)", 36, b, o)
+    poke_byte(b,o,10)
+    o: o + 1
+    ewrite(b, o)
+    return 2
   if code is 64
     o: cat_lit("too many jumps/calls in one function (limit 4096)", 49, b, o)
     poke_byte(b,o,10)
@@ -24292,6 +24245,8 @@ main argc argv:
   if buf_on is 1
        poke_i32(code,pbuf_fix,pf_addr - pbuf_fix - 4)
   compile_src(nlen)
+  if bad is 65
+    return report(65)
   # P1.6: bake the compile-time capability opt-ins into the runtime's data
   # cells before the image is written; _sov_startup reads them when it builds
   # the seccomp filter, and the default (no flag) stays 0.

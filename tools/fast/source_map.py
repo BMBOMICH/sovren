@@ -43,6 +43,14 @@ def main():
             src.write_bytes(text)
             p = run(CC, src, "-o", img)
             assert p.returncode == 2 and needle in p.stderr and where in p.stderr, p.stderr
+        src.write_text("".join(f"name_{i}: {i}\n" for i in range(4100))
+                       + "main:\n    total: 0\n"
+                       + "".join(f"    total: total + name_{i}\n" for i in range(4100))
+                       + "    print total\n")
+        img.unlink(missing_ok=True)
+        p = run(CC, src, "-o", img)
+        assert p.returncode == 2 and b"global symbols (limit 4095)" in p.stderr, p.stderr
+        assert not img.exists()
         if shutil.which("strace"):
             src.write_bytes(b"main:\n    print 3\n")
             p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)

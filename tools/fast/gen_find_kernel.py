@@ -30,7 +30,10 @@ def main():
             i = int(off, 16)
             data = blob[i:i + int(size, 16)]
             task = name.replace("k_text_", "emit_text_", 1)
-            rows = [task + ":", "  vmm_addr: clen"]
+            addr = "vmm_addr"
+            if name == "k_byte_find":
+                task, addr = "emit_find", "vfd_addr"
+            rows = [task + ":", f"  {addr}: clen"]
             for start in range(0, len(data), 8):
                 chunk = data[start:start + 8]
                 if len(chunk) == 8:
