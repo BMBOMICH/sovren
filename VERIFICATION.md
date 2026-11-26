@@ -2850,3 +2850,45 @@ source/compiler/image hashes are retained. The size harness measured self
 81 ms and hello 2.2 ms, both far above Step 2 targets. memcpy measured 35.4 ms
 against the 30 ms plan target. Broader Step 1 work and Steps 2-8 remain open.
 Compiler: `fc2d46fc93f9dc015a6fb15e4c319ec9d50c7df9e528eee3bba22e5caaab890d`, 617,900 B. ARM64, old-cport and the assembler are untouched.
+
+## C3b-2b-2i (2026-11-26, x86-64): signed reciprocal constant division
+
+IR division and remainder by positive, non-power-of-two imm24 constants now
+use signed multiply-high, an optional dividend add, arithmetic shift and
+sign correction. This replaces the unsigned-magnitude conversion and
+correction sequence. Reciprocal construction represents 2^63 through
+INT64_MAX quotient/remainder arithmetic; only the reciprocal accumulator
+wraps. Power-of-two lowering, negative/large divisors and trap paths retain
+their existing implementations. The emitter writes only its reserved
+rax/rcx/rdx/r10/r11 scratch bank and preserves allocated value homes.
+
+Expanded ir_div.py passes 11/11 fixtures and 93,746 independent Python
+reference results per checked/wrapping lane. Dynamic dividends include
+INT64_MIN/MAX, signed divisor multiples and random full-width inputs.
+Private diagnostic lowering emits identical images, machine checks require
+signed multiply-high without IDIV, and live-register/trap/zero-trip cases pass.
+Fresh serial regression: 26/26 selected checks pass, including self-host
+shipped == gen1 == gen2 == gen3 and determinism; conformance 58/58; f64 2/2;
+FMA software/native; loop vectors 20/20; specialization/match 32/32; print
+18/18; ChaCha and SHA fallback/emulation gates; Goose 16/16; IR, CFG and
+independent executor; ranges 21/21, intervals 19/19; kernels and sizes 3/3;
+memory, escape, collections, flags, sugar, dead-symbol and no-cache checks.
+All 24 protected preexisting hi:1 bodies remain byte-identical. This slice
+does not fix the previously recorded unresolved-call diagnostic position.
+
+Fresh pinned, serial, interleaved measurements include startup and construction:
+
+| workload | Sovren median | gcc median | previous compiler median | Sovren/gcc |
+|---|---:|---:|---:|---:|
+| blur, 41 samples, gcc -O2 | 3.317 ms | 2.483 ms | 3.422 ms | 1.336x |
+| fpdot, 15 samples, gcc -O2 | 4.604 ms | 4.984 ms | 4.590 ms | 0.924x |
+| array_sum, 15 samples, gcc -O3 -march=native | 49.459 ms | 49.303 ms | 50.165 ms | 1.003x |
+
+The baseline lane is committed 22335b7. Blur improves modestly but still
+misses <=1.2x; fpdot minima are 4.401 vs 3.688 ms (1.193x). Raw samples
+include scheduling outliers and are retained with source/image/compiler
+hashes in c3b2b2-signed-{regression,goose,blur,fpdot,array_sum}.json.
+The size harness reports self-build 85 ms and hello 2.5 ms; these do not
+meet Step 2. memcpy is 61.5 ms against the 30 ms plan target despite its
+legacy smoke gate passing. Broader Step 1 and Steps 2-8 remain open.
+Compiler: `3d6981693c12d4dc2b999cf87f8fc184636a54de2d0ea58345feeb8d0aed879f`, 617,287 B. ARM64, old-cport and assembler are untouched.

@@ -12393,54 +12393,66 @@ lir_x_dalu op dv u0 u1:
 # magic emitter uses r8, which is an allocated value home here; r10 is reserved
 # scratch instead. rax/rcx/rdx/r10/r11 are the only registers this form writes.
 lir_x_dmagic op value:
-  ldm_l: dmg_l(value)
-  ldm_ex: dmg_ex(value)
-  ldm_m: dmg_m(value)
-  if ldm_ex is 1
-    ldm_m: ldm_m + 1
+  # Signed reciprocal construction for a positive imm24 divisor. The
+  # magnitude 2^63 is represented by MAX plus one in quotient/remainder
+  # space, so no signed division of an unrepresentable positive is needed.
+  # q2 alone may wrap; remainder and proof comparisons stay nonnegative.
+  ldm_q2: 9223372036854775807 / value
+  ldm_r2: 9223372036854775807 % value + 1
+  if ldm_r2 is value
+    ldm_q2: ldm_q2 + 1
+    ldm_r2: 0
+  ldm_anc: 9223372036854775807 - ldm_r2
+  ldm_q1: 1
+  ldm_r1: 9223372036854775807 - ldm_anc + 1
+  ldm_p: 63
+  as long as ldm_p < 96
+    ldm_p: ldm_p + 1
+    ldm_q1: ldm_q1 * 2
+    ldm_r1: ldm_r1 * 2
+    if ldm_r1 >= ldm_anc
+      ldm_q1: ldm_q1 + 1
+      ldm_r1: ldm_r1 - ldm_anc
+    ldm_q2: wrap_add(ldm_q2,ldm_q2)
+    ldm_r2: ldm_r2 * 2
+    if ldm_r2 >= value
+      ldm_q2: wrap_add(ldm_q2,1)
+      ldm_r2: ldm_r2 - value
+    ldm_delta: value - ldm_r2
+    if ldm_q1 > ldm_delta
+      leave
+    if ldm_q1 is ldm_delta
+      if ldm_r1 is not 0
+        leave
+  if ldm_p >= 96
+    dummy: lir_x_immr(1,value)
+    dummy: bin_op(op)
+    return 0
+  ldm_m: wrap_add(ldm_q2,1)
+  ldm_shift: ldm_p - 64
+  # q = (mulhi_signed(x,m) + (m<0 ? x : 0)) >> shift;
+  # q -= x >> 63, giving truncation toward zero even for INT64_MIN.
   dummy: lir_x_movrr(1,0)
   dummy: w3(72,193,249)
   poke_byte(code,clen,63)
   clen: clen + 1
-  dummy: rr_me(49,1,0)
-  dummy: rr_me(41,1,0)
-  if op is 20
+  if ldm_m < 0 or op is 20
     dummy: lir_x_movrr(10,0)
-  if ldm_ex is 0
-    if op is 19
-      dummy: lir_x_movrr(10,0)
   dummy: lir_x_immr(11,ldm_m)
-  dummy: w3(73,247,227)
-  dummy: w3(72,193,234)
-  poke_byte(code,clen,ldm_l)
-  clen: clen + 1
-  if ldm_ex is 1
-    if op is 19
-      dummy: lir_x_movrr(0,2)
-      dummy: rr_me(49,1,0)
-      dummy: rr_me(41,1,0)
-      return 0
-  # The known-value table currently admits only nonnegative imm24 values;
-  # value therefore fits a sign-extended imm32 in the multiply and compare.
-  dummy: lir_x_imul_imm(11,2,value)
-  dummy: rr_me(41,11,10)
-  if op is 19
-    dummy: lir_x_aimm(10,7,value)
-    dummy: w3(72,131,218)
-    poke_byte(code,clen,255)
+  dummy: w3(73,247,235)
+  if ldm_m < 0
+    dummy: rr_me(1,10,2)
+  if ldm_shift > 0
+    dummy: w3(72,193,250)
+    poke_byte(code,clen,ldm_shift)
     clen: clen + 1
+  dummy: rr_me(41,1,2)
+  if op is 19
     dummy: lir_x_movrr(0,2)
   if not
+    dummy: lir_x_imul_imm(11,2,value)
     dummy: lir_x_movrr(0,10)
-    if ldm_ex is 0
-      dummy: lir_x_aimm(0,5,value)
-      dummy: lir_x_aimm(10,7,value)
-      # cmovae r10,rax
-      poke_i32(code,clen,3494055756)
-      clen: clen + 4
-      dummy: lir_x_movrr(0,10)
-  dummy: rr_me(49,1,0)
-  dummy: rr_me(41,1,0)
+    dummy: rr_me(41,11,0)
   return 0
 
 # C3b-2a: the same operators with the right operand as an immediate.  1 when the

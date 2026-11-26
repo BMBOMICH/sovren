@@ -42,7 +42,8 @@ def main():
     compiler = ROOT / a.compiler
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    divisors = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 14, 16, 31, 63, 127,
+    divisors = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17,
+                19, 21, 23, 27, 31, 33, 37, 41, 63, 65, 67, 97, 127,
                 251, 256, 1000, 4095, 4096, 65535, 65536, 8388608,
                 16777213, 16777214, 16777215, 2147483647, 4294967295,
                 -1, -3, -8, -251]
@@ -76,7 +77,7 @@ def main():
             assert p.returncode == 0, (name, 'compile', p.returncode, p.stdout, p.stderr)
             if machine:
                 data = out.read_bytes()
-                assert bytes.fromhex('49 f7 e3') in data, (name, 'missing unsigned multiply-high')
+                assert bytes.fromhex('49 f7 eb') in data, (name, 'missing signed multiply-high')
                 assert bytes.fromhex('48 f7 f9') not in data, (name, 'constant division retained idiv rcx')
             if markers:
                 other = tmp / (name + '.diag')
