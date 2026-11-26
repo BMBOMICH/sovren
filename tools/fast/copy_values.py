@@ -64,7 +64,12 @@ def main():
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-copies-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td);core=(ROOT/'tools/fast/native_core.sov').read_text()
-        call='  dummy: lir_x_copies(ir_fn_start,ir_body_n)\n';assert core.count(call)==1
+        call='dummy: lir_x_copies(ir_fn_start,ir_body_n)'
+        calls=[line for line in core.splitlines(keepends=True) if line.strip()==call]
+        assert len(calls)==2, calls
+        off=core
+        for line in calls:
+            off=off.replace('\n'+line,'\n')
         diag=core
         edits=[('lir_x_copies f n:\n','lir_x_copies f n:\n  print 953\n  print task_id\n  print ir_vn + 1\n'),
                ('    poke_i64(lcp_p,8,lcp_w1)\n','    print 954\n    print lcp_i\n    print lcp_w0\n    print peek_i64(lcp_p,8)\n    print lcp_w1\n    poke_i64(lcp_p,8,lcp_w1)\n'),
@@ -73,7 +78,7 @@ def main():
             assert diag.count(old)==1,old
             diag=diag.replace(old,new)
         compilers={'normal':cc}
-        for label,source in [('trace',diag),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',core.replace(call,''))]:
+        for label,source in [('trace',diag),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',off)]:
             src=t/(label+'.sov');src.write_text(source);out=t/label
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs'])
             assert p.returncode==0,(label,'compiler build',p.returncode,p.stderr)

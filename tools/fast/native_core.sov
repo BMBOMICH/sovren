@@ -9136,11 +9136,6 @@ lir_x_defs op:
 # the pure opcodes -- every store, call, syscall, branch and memory access stays
 # whatever the liveness table says.
 #
-# Liveness is the allocator's own interval scan (lir_x_ivals) plus the argument
-# scan, so a value that feeds a call through the argument table is a read even
-# though the CALL row does not name it in u0/u1.  Row indices are not part of
-# any row (a label id is a block id, not a row index), so compaction is safe;
-# the tables are rebuilt by the allocator that runs after this pass.
 lir_x_pure op:
   # A division or a remainder traps on a zero divisor in hardware, not in the
   # guard, so it traps even in a --unsafe image: a dead `a / b` is not dead
@@ -9188,33 +9183,71 @@ lir_x_pure op:
   if op is IROP_FEQ
     return 1
   return 0
-# One compaction pass over [f,n): returns the new end.  The caller repeats
-# while a pass removes something, because a dead row is often the only reader
-# of the row below it.
+# Reverse mark from effectful rows and live results, then compact once.
+# A value operand follows its definition in row order. Back edges carry
+# mutable slots (their loads keep those stores alive); SSA phi rows are
+# outside this body slice. CALL and memory operations own argument chains.
+# The byte marks borrow the post-allocation use-count window before it is
+# built. A zero opcode exists only between marking and compaction.
 lir_x_dce f n:
-  if n <= f 
-       return n
-  dummy: lir_x_ivals(f,n)
-  dummy: lir_x_argscan(f,n)
-  ldx_w: f
-  ldx_i: f
-  as long as ldx_i < n
+  if n <= f
+    return n
+  ldx_top: ir_vn + 1
+  if ldx_top > IR_VMAX
+    ldx_top: IR_VMAX
+  ldx_used: arena + IR_VUSE_AT
+  ldx_k: 0
+  as long as ldx_k <= ldx_top
+    poke_i64(ldx_used,ldx_k,0)
+    ldx_k: ldx_k + 8
+  ldx_i: n - 1
+  ldx_first: n
+  as long as ldx_i >= f
     ldx_p: ir_base + ldx_i * 16
     ldx_w0: peek_i64(ldx_p,0)
     ldx_w1: peek_i64(ldx_p,8)
     ldx_op: band(ldx_w0,255)
     ldx_d: band(bshr(ldx_w0,48),65535) + band(ldx_w1,255) * 65536
     ldx_keep: 1
-    if ldx_d > 0
-      if ldx_d <= IR_VMAX
-        if peek_i64(arena + IR_VLU_AT,ldx_d * 8) < 0
-          if lir_x_pure(ldx_op) is 1
-            ldx_keep: 0
-    if ldx_keep is 1
-      if ldx_w != ldx_i
-        lir_iv_ok: 0
-        poke_i64(ir_base + ldx_w * 16,0,ldx_w0)
-        poke_i64(ir_base + ldx_w * 16,8,ldx_w1)
+    if ldx_d > 0 and ldx_d <= ldx_top
+      if peek_byte(ldx_used,ldx_d) is 0
+        if lir_x_pure(ldx_op) is 1
+          ldx_keep: 0
+    if ldx_keep is 0
+      poke_byte(ldx_p,0,0)
+      ldx_first: ldx_i
+    if not
+      ldx_a: band(bshr(ldx_w1,8),16777215)
+      ldx_b: band(bshr(ldx_w1,32),16777215)
+      ldx_rm: lir_x_reads(ldx_op)
+      if band(ldx_rm,1) is 1
+        if ldx_a > 0 and ldx_a <= ldx_top
+          poke_byte(ldx_used,ldx_a,1)
+      if band(ldx_rm,2) is 2
+        if ldx_b > 0 and ldx_b <= ldx_top
+          poke_byte(ldx_used,ldx_b,1)
+      if ldx_op is IROP_CALL or ldx_op is IROP_MEM_LD or ldx_op is IROP_MEM_ST
+        ldx_pk: ldx_b - 1
+        ldx_j: band(ldx_pk,15)
+        ldx_k: bshr(ldx_pk,4)
+        as long as ldx_j > 0
+          ldx_v: peek_i32(arena + IR_ARG_AT,ldx_k * 4) + 1
+          if ldx_v > 0 and ldx_v <= ldx_top
+            poke_byte(ldx_used,ldx_v,1)
+          ldx_k: peek_i32(arena + IR_ARG_PV,ldx_k * 4) - 1
+          ldx_j: ldx_j - 1
+    ldx_i: ldx_i - 1
+  if ldx_first is n
+    return n
+  lir_iv_ok: 0
+  ldx_w: ldx_first
+  ldx_i: ldx_first + 1
+  as long as ldx_i < n
+    ldx_p: ir_base + ldx_i * 16
+    ldx_w0: peek_i64(ldx_p,0)
+    if band(ldx_w0,255) is not 0
+      poke_i64(ir_base + ldx_w * 16,0,ldx_w0)
+      poke_i64(ir_base + ldx_w * 16,8,peek_i64(ldx_p,8))
       ldx_w: ldx_w + 1
     ldx_i: ldx_i + 1
   return ldx_w
@@ -17659,14 +17692,8 @@ close_task:
   ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
   ir_n: ir_body_n
   if DCE_PASS is 1
-    ldx_n: ir_body_n
-    as long as 1 = 1
-      ldx_m: lir_x_dce(ir_fn_start,ldx_n)
-      if ldx_m is ldx_n
-           leave
-      ldx_n: ldx_m
-    ir_n: ldx_n
-    ir_body_n: ldx_n
+    ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
+    ir_n: ir_body_n
   if UNROLL_PASS is 1
     lun_end: lir_x_unroll(ir_fn_start,ir_body_n)
     if lun_end is not ir_body_n
@@ -17677,22 +17704,10 @@ close_task:
       ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
       ir_n: ir_body_n
       if DCE_PASS is 1
-        ldx_n: ir_body_n
-        as long as 1 = 1
-          ldx_m: lir_x_dce(ir_fn_start,ldx_n)
-          if ldx_m is ldx_n
-            leave
-          ldx_n: ldx_m
-        ir_n: ldx_n
-        ir_body_n: ldx_n
-  # C2b-2: code motion runs after the dead-row pass, not before it.  The last
-  # dead-row pass leaves the interval scan valid for the rows it kept, so the
-  # hoist below reuses that scan instead of paying for its own -- the scan
-  # clears a table as long as the whole file's value count, which made a
-  # per-task rebuild of it cost a third of the compile (self-compile 122 -> 163
-  # ms) for a pass that then only permutes rows.  A hoist renumbers rows, so
-  # the scan is invalidated on the way out and the allocator rebuilds it once,
-  # which is the pass it would have run anyway without the reuse.
+        ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
+        ir_n: ir_body_n
+  # Liveness is built once on the compacted body for LICM and allocation.
+  # LICM invalidates that scan only when it moves rows.
   if LICM_PASS is 1
     dummy: lir_x_licm(ir_fn_start,ir_body_n)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)

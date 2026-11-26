@@ -4439,3 +4439,22 @@ glibc memmem in all five fresh pinned process runs. Median wall time was
 29.981 ms Sovren vs 207.664 ms GCC/glibc (0.144x), down from 1166.381 ms with
 the previous compiler. This includes length scans and process overhead.
 Reproduce with tools/fast/c3_audit.py --only findscan --repeat 5.
+
+
+## 2026-11-26 — one reverse IR liveness mark
+
+DCE starts at effectful rows and live results, marks their explicit operands
+and call/memory argument chains in reverse row order, and compacts once.
+This removes arbitrarily long dead value chains without rerunning register
+allocation's interval analysis. Checked arithmetic, memory effects, calls,
+and the late cleanup after loop unrolling still run in their original order.
+
+Fresh x86 bootstrap, 58/58 conformance, 16/16 Goose, 10 IR/SSA image
+comparisons, four IR mutants, eight value-region cases, 18 copy-propagation
+checks, and seven limits cases passed. The copy gate now disables both pass
+sites when building its reference lane.
+
+Nine serial pinned process builds of the same 713 KiB core gave 105.119 ms
+vs 108.790 ms with the previous compiler. Hello was 1.882 ms and 1,548 B;
+the local sa self-build was 4.013 ms. The translation and tiny-hello targets
+remain open. Use tools/fast/frontend_bench.py for the paired measurement.
