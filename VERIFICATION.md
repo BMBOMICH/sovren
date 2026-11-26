@@ -4424,3 +4424,18 @@ fixtures for those cases, fib(35), and the 20k sort are unavailable. LCG, FNV,
 and find miss their current absolute roofline gates. Reproduce with
 tools/fast/c3_audit.py; commands, hashes, samples, and work rates are in
 tools/fast/evidence/c3-integer-audit.json.
+
+
+## 2026-11-26 — bounded AVX2 substring search
+
+The x86 runtime filters 32 candidate starts at once using the first and last
+needle bytes. A set bit proposes a candidate; scalar verification checks
+every interior byte and returns the first match. The vector path tests AVX2
+and OS register state. Scalar candidates handle the tail and CPUs without
+AVX2. Both vector loads stay inside the supplied haystack length.
+
+The unchanged 3,000 x 160 KiB find fixture returned byte-identical stdout to
+glibc memmem in all five fresh pinned process runs. Median wall time was
+29.981 ms Sovren vs 207.664 ms GCC/glibc (0.144x), down from 1166.381 ms with
+the previous compiler. This includes length scans and process overhead.
+Reproduce with tools/fast/c3_audit.py --only findscan --repeat 5.

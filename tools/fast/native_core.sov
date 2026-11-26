@@ -449,6 +449,7 @@ task_body_at: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
 vfd_addr: 0
+vmm_addr: 0
 vcp_addr: 0
 vset_addr: 0
 veq_addr: 0
@@ -6213,6 +6214,8 @@ do_call wp wl:
          return simd3(vcp_addr)
     if kw_is(wp, "simd_find", 9) is 1 
          return simd3(vfd_addr)
+    if kw_is(wp, "simd_memmem", 11) is 1
+         return hw_call4(vmm_addr)
     if kw_is(wp, "simd_set", 8) is 1 
          return simd3(vset_addr)
     if kw_is(wp, "simd_eq", 7) is 1 
@@ -18230,18 +18233,20 @@ dce_live_words dlp dln:
               pre_w: bor(pre_w,1)
       if dli + 5 <= dln
         if str_eq(dlp + dli, "simd_", 5) is 1
-             pre_v: 1
+             pre_v: bor(pre_v,1)
+      if kw_at(dlp,dli,"simd_memmem",11) is 1
+           pre_v: bor(pre_v,2)
       if kw_at(dlp, dli, "sw_sha256", 9) is 1
            pre_h: 1
       if kw_at(dlp, dli, "str_eq", 6) is 1
-           pre_v: 1
+           pre_v: bor(pre_v,1)
       if kw_at(dlp, dli, "str_find", 8) is 1
-           pre_v: 1
+           pre_v: bor(pre_v,1)
     if dlc is 109
       if kw_at(dlp, dli, "mem_set", 7) is 1
-           pre_v: 1
+           pre_v: bor(pre_v,1)
       if kw_at(dlp, dli, "mem_copy", 8) is 1
-           pre_v: 1
+           pre_v: bor(pre_v,1)
     if dlc is 104
       if kw_at(dlp, dli, "hw_crc32", 8) is 1
            pre_h: 1
@@ -18344,7 +18349,7 @@ dce_scan n:
   # prelude group and every runtime word must remain available.
   dce_forced_rt: need_rt
   pre_p: 1
-  pre_v: 1
+  pre_v: bor(pre_v,1)
   pre_h: 1
   pre_r: 1
   pre_f: 1
@@ -21301,6 +21306,130 @@ emit_reduce:
   vdot_f64_addr: vr_base + 144
   vdot_i64_addr: vr_base + 266
   return 0
+# BEGIN generated text find kernels
+emit_text_find:
+  vmm_addr: clen
+  poke_i64(code,clen,2775360628566048817)
+  clen: clen + 8
+  poke_i64(code,clen,9371936094997708801)
+  clen: clen + 8
+  poke_i64(code,clen,5246176005147590934)
+  clen: clen + 8
+  poke_i64(code,clen,9892718747864319743)
+  clen: clen + 8
+  poke_i64(code,clen,9371745627077628920)
+  clen: clen + 8
+  poke_i64(code,clen,13848940836986814657)
+  clen: clen + 8
+  poke_i64(code,clen,12718744824556265999)
+  clen: clen + 8
+  poke_i64(code,clen,7381975040)
+  clen: clen + 8
+  poke_i64(code,clen,1729382260693639695)
+  clen: clen + 8
+  poke_i64(code,clen,9587908519974205825)
+  clen: clen + 8
+  poke_i64(code,clen,76500930979168407)
+  clen: clen + 8
+  poke_i64(code,clen,1082826002068964304)
+  clen: clen + 8
+  poke_i64(code,clen,2172634976519813)
+  clen: clen + 8
+  poke_i64(code,clen,14120933345327120384)
+  clen: clen + 8
+  poke_i64(code,clen,6438587758356201504)
+  clen: clen + 8
+  poke_i64(code,clen,14177453645993522703)
+  clen: clen + 8
+  poke_i64(code,clen,339475601284431330)
+  clen: clen + 8
+  poke_i64(code,clen,9071028964611966218)
+  clen: clen + 8
+  poke_i64(code,clen,11656467526782929272)
+  clen: clen + 8
+  poke_i64(code,clen,15266056792520291445)
+  clen: clen + 8
+  poke_i64(code,clen,8417937188445453765)
+  clen: clen + 8
+  poke_i64(code,clen,10178530821989680431)
+  clen: clen + 8
+  poke_i64(code,clen,18086818676627078978)
+  clen: clen + 8
+  poke_i64(code,clen,14427646444141806008)
+  clen: clen + 8
+  poke_i64(code,clen,2033446709082328691)
+  clen: clen + 8
+  poke_i64(code,clen,17144008609187329283)
+  clen: clen + 8
+  poke_i64(code,clen,5542761850614577349)
+  clen: clen + 8
+  poke_i64(code,clen,2372978399481660232)
+  clen: clen + 8
+  poke_i64(code,clen,17925923502292894536)
+  clen: clen + 8
+  poke_i64(code,clen,17763683853832219511)
+  clen: clen + 8
+  poke_i64(code,clen,2410841112668944244)
+  clen: clen + 8
+  poke_i64(code,clen,1082051666762828354)
+  clen: clen + 8
+  poke_i64(code,clen,5476377146911364981)
+  clen: clen + 8
+  poke_i64(code,clen,4035819595468359737)
+  clen: clen + 8
+  poke_i64(code,clen,16987858479235794716)
+  clen: clen + 8
+  poke_i64(code,clen,16991799132173584622)
+  clen: clen + 8
+  poke_i64(code,clen,6611329663543888076)
+  clen: clen + 8
+  poke_i64(code,clen,18446743802175052739)
+  clen: clen + 8
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  return 0
+emit_text_find_scalar:
+  vmm_addr: clen
+  poke_i64(code,clen,5212763502578024497)
+  clen: clen + 8
+  poke_i64(code,clen,5246176006413405753)
+  clen: clen + 8
+  poke_i64(code,clen,9892718747864319743)
+  clen: clen + 8
+  poke_i64(code,clen,9959557703100027896)
+  clen: clen + 8
+  poke_i64(code,clen,327146634402543618)
+  clen: clen + 8
+  poke_i64(code,clen,13265199934798840330)
+  clen: clen + 8
+  poke_i64(code,clen,8342981308284141569)
+  clen: clen + 8
+  poke_i64(code,clen,8432739854153714197)
+  clen: clen + 8
+  poke_i64(code,clen,18395215374317471749)
+  clen: clen + 8
+  poke_i64(code,clen,9892381894681512135)
+  clen: clen + 8
+  poke_i64(code,clen,5213975792444853496)
+  clen: clen + 8
+  poke_byte(code,clen,199)
+  clen: clen + 1
+  poke_byte(code,clen,192)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,255)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  return 0
+# END generated text find kernels
 emit_simd:
   # P4.2: the SHA-NI/AES-NI blobs are 2.1 KiB of .text and the reduction
   # kernels 456 B; an image that cannot name one of their intrinsics carries
@@ -21310,12 +21439,16 @@ emit_simd:
   if pre_r is 1
     dummy: emit_reduce()
   if simd_off is 1
-    if pre_v is 1
+    if band(pre_v,2) is 2
+      dummy: emit_text_find_scalar()
+    if band(pre_v,1) is 1
       dummy: emit_blen()
       dummy: emit_bfind()
       dummy: emit_bcopy()
     return 0
-  if pre_v is 1
+  if band(pre_v,2) is 2
+    dummy: emit_text_find()
+  if band(pre_v,1) is 1
     dummy: emit_strlen()
     dummy: emit_find()
     dummy: emit_copy()
