@@ -12249,6 +12249,27 @@ lxs_mask_pop:
     lmp_b: lmp_b - 1
   return 0
 
+# C3b-2b-2aa: inline the existing stored == (rbp xor 0x5a17c0de) check.
+# Only r11 and flags are scratch; rax and all argument/home registers survive.
+# Entropy policy is unchanged. A mismatch still executes ud2 immediately.
+emit_canary_check slot:
+  ecc_off: 0 - (slot + 1) * 8
+  poke_byte(code,clen,65)
+  poke_byte(code,clen + 1,187)
+  poke_i32(code,clen + 2,1511506142)
+  poke_byte(code,clen + 6,73)
+  poke_byte(code,clen + 7,49)
+  poke_byte(code,clen + 8,235)
+  poke_byte(code,clen + 9,76)
+  poke_byte(code,clen + 10,57)
+  poke_byte(code,clen + 11,157)
+  poke_i32(code,clen + 12,ecc_off)
+  poke_byte(code,clen + 16,116)
+  poke_byte(code,clen + 17,2)
+  poke_byte(code,clen + 18,15)
+  poke_byte(code,clen + 19,11)
+  clen: clen + 20
+  return 0
 lir_x_ret cs:
   dummy: lxs_mask_pop()
   # C3b-2: the arena end the parser emits in its epilogue, re-emitted here for
@@ -12266,23 +12287,7 @@ lir_x_ret cs:
     poke_byte(code,clen + 1,88)
     clen: clen + 2
   if cs >= 0
-    poke_byte(code,clen,80)
-    poke_byte(code,clen + 1,80)
-    clen: clen + 2
-    lxr_o: 0 - (cs + 1) * 8
-    poke_byte(code,clen,72)
-    poke_byte(code,clen + 1,139)
-    poke_byte(code,clen + 2,189)
-    poke_i32(code,clen + 3,lxr_o)
-    clen: clen + 7
-    poke_byte(code,clen,72)
-    poke_byte(code,clen + 1,137)
-    poke_byte(code,clen + 2,238)
-    clen: clen + 3
-    call_at(canary_addr)
-    poke_byte(code,clen,89)
-    poke_byte(code,clen + 1,88)
-    clen: clen + 2
+    dummy: emit_canary_check(cs)
   poke_byte(code,clen,201)
   poke_byte(code,clen + 1,195)
   clen: clen + 2
@@ -16672,22 +16677,7 @@ close_task:
     can_slot: frame_n
     frame_n: frame_n + 1
     poke_i32(code,can_pos+14,4294967296 - (can_slot + 1) * 8)
-    poke_byte(code,clen,80)      # push rax (save return value)
-    poke_byte(code,clen+1,80)    # pad to keep rsp 16-byte aligned
-    clen: clen+2
-    poke_byte(code,clen,72)      # mov rdi,[rbp-disp32]
-    poke_byte(code,clen+1,139)
-    poke_byte(code,clen+2,189)
-    poke_i32(code,clen+3,4294967296 - (can_slot + 1) * 8)
-    clen: clen+7
-    poke_byte(code,clen,72)      # mov rsi,rbp
-    poke_byte(code,clen+1,137)
-    poke_byte(code,clen+2,238)
-    clen: clen+3
-    call_at(canary_addr)
-    poke_byte(code,clen,89)      # pop rcx
-    poke_byte(code,clen+1,88)    # pop rax
-    clen: clen+2
+    dummy: emit_canary_check(can_slot)
   if not
     dummy: fx_insr(6,can_pos,18,0)
   po_15: clen

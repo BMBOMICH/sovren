@@ -41,6 +41,8 @@ CHECKS = [
      [PY, 'tools/fast/limits.py'], 120),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
      [PY, 'tools/fast/f64.py'], 180),
+    ('canary', 'inline return checks, every cookie bit, frame offsets and both emitters',
+     [PY, 'tools/fast/inline_canary.py'], 15),
     ('booljoins', 'short-circuit truth tables, branch joins, effects and checked traps',
      [PY, 'tools/fast/boolean_joins.py'], 15),
     ('matrixi64', 'checked matrix pointer induction, aliases, traps, guards and IR mutants',

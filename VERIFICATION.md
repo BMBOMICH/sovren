@@ -3800,3 +3800,49 @@ targets. Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-fglobals-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
 Compiler: `53c96462dab382871c752b5a1dd704c8c10b0579a6f5bb32509a555075276e1c`, 594,484 B.
+
+## C3b-2b-2aa (2026-11-26, x86-64): inline existing return canary checks
+
+Both ordinary and IR-lowered epilogues now emit the existing comparison
+stored_cookie == (rbp xor 0x5a17c0de) directly. The twenty-byte sequence
+uses only r11 and flags; it preserves rax, argument/home registers and the
+stack pointer. A mismatch executes ud2 immediately, exactly as the existing
+shared checker did. This removes the save/pad/move/call/pop sequence from
+every protected return. Canary slot selection, frame layout, prologue cookie
+generation and the protected hi:1 bodies are unchanged. This is a return-path
+optimization; CSPRNG seeding and the other P1.4 security work remain open.
+
+Registered inline_canary.py compares the actual extracted emitter's output
+against independent encodings at 4,101 slot offsets, including disp8/disp32
+boundaries and large frame offsets. It executes those actual bytes in 594
+serial child-process probes: nine frame offsets, each with a valid cookie,
+all 64 single-bit corruptions and an all-bits corruption. Valid cases retain
+the raw 64-bit rax result; every corruption raises SIGILL. Fault probes disable
+process dumping. Normal/SSA/forced-parser compiler lanes execute a protected
+fixture correctly, contain the inline sequence and preserve normal/SSA image
+identity. Six compiled emitter mutants are rejected (cookie, frame register,
+compare width, slot displacement, branch polarity and missing trap).
+
+Fresh 101-pair canonical math medians improve 115.6 -> 111.1 us versus
+d2d2247; median paired ratio 0.962x. Fresh 31-sample gcc audit: matrix
+22.286/21.361 ms (1.043x); math 109.1/32.8 us (3.326x). All 524,288 matrix
+bytes and 8,000 quantized math snapshot bytes match the pinned independent
+references. No libm bit identity is claimed. fpdot is 4.221/3.610 ms (1.169x
+gcc -O2), checksum 1299285759741. Blur is 1.568/1.222 ms (1.282x, 101 samples).
+Paired self/hello compile medians are 85.430/87.290 ms and 2.032/2.049 ms;
+median paired ratios 0.975x/1.012x. Math/blur and translation targets remain
+open; timing changes in other workloads are not assigned to this optimization.
+
+Fresh sequential regression passes 42/42 selected checks on the first sweep:
+conformance 58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3 and all registered
+IR/CFG/SSA/allocation/mutation checks. The kernel gate still reports memcpy
+36.2 ms versus its 30 ms target. Bootstrap and a separate fresh three-generation
+audit verify shipped == gen1 == gen2 == gen3, determinism and launcher build.
+The initial compiler produced by the old emitter differs, as expected when
+changing compiler epilogues; the promoted stable compiler passes the fresh
+fixed-point gate. All 24 hi:1 bodies match 7d21704. ARM64, old-cport and
+assembler remain untouched. Compiler grows 594,484 -> 595,976 B (+1,492 B).
+Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-canary-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
