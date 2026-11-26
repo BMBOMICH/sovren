@@ -4247,3 +4247,32 @@ common conformance/Goose/limits child runs now use external 15-second bounds.
 Evidence: `value-regions.json`, `value-region-closeout.json`,
 `spill-goose16.json`, `intrinsic-effects.json`. ARM64 and later roadmap
 requirements remain open.
+
+## 2026-11-26 — bounded native FMA sin/exp and exact-VM memory roofline
+
+The default x86 library now selects relocation-free FMA3 kernels only after
+CPUID plus AVX OS-state validation. Exp uses a 32-entry table and fused split
+reduction on |x| <= 700; sin preserves the three-piece reduction, exact dispatch
+boundaries, signed zero and observable f64_rq on |x| <= 3pi/4. Portable bodies
+remain available. The new generator checks all 1,176 embedded math bytes.
+
+Fresh sequential checks: x86 shipped == gen1 == gen2 == gen3, deterministic
+builds and launcher; 58/58 conformance; 16/16 Goose C differentials; 8 MPFR
+lanes x 74,497 runtime inputs (including native FMA), all 32 native exp table
+entries checked against dual-precision MPFR, and 26 retained scalar mutants.
+Five trig-dispatch lanes verify 28,514 observable quadrant states; scalar
+wrappers remain bit-exact, native rounded results meet the numerical contract.
+Full-range trig above |x|=1e8 remains unresolved.
+
+The pinned math1000 row reports 33.1 us Sovren / 35.8 us GCC = 0.925x, below
+the current <=1.15x target; all 8,000 snapshot bytes match. This is the new
+Nov 26 pinned source, not a recovered Nov 17 external fixture. Exact-VM memory
+checks exclude allocation, pre-touch and output, verify all 8 MiB bytes, and
+alternate fresh serial pinned processes: set 25.947 / 30.241 ms = 0.858x;
+copy 42.457 / 50.369 ms = 0.843x, both below <=1.05x glibc. Memory results
+verify the existing AVX2 kernels; no new memory kernel is claimed here.
+
+Evidence: fma-closeout.json, fma-transcendentals.json, fma-trig-dispatch.json,
+fma-goose16.json, math-fma-sin-exp.json and memory-roofline.json under
+tools/fast/evidence/. ARM64, remaining C3 targets and roadmap Steps 1–8
+are not claimed complete.

@@ -59,7 +59,9 @@ def main():
     args = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    library = (ROOT / 'library/core/f64.sov').read_text()
+    native_library = (ROOT / 'library/core/f64.sov').read_text()
+    assert native_library.count('private f64_math_cap: 0 - 1') == 1
+    library = native_library.replace('private f64_math_cap: 0 - 1','private f64_math_cap: 0',1)
     core = (ROOT / 'tools/fast/native_core.sov').read_text()
     frozen = FROZEN.read_text()
     boundaries = reduction_proof(library)
@@ -102,7 +104,7 @@ def main():
                 expected = 0 if magnitude <= 4605249457297304854 else (-1 if raw >> 63 else 1)
                 assert observed == expected & ((1 << 64)-1), ('retained quadrant', op, hex(raw), observed)
                 small_writes += 1
-        current, metadata = build('current', 'use f64\n')
+        current, metadata = build('current', library)
         assert current == baseline, 'dispatch result/quadrant state changed'
         current_image = metadata['image_sha256']
         lanes.append(metadata)
@@ -116,11 +118,27 @@ def main():
             cc = tmp / (name + '-compiler')
             process = run([compiler, src, '-o', cc, '--unsafe', '--allow-fs'])
             assert process.returncode == 0, (name, 'compiler', process.returncode, process.stderr[-500:])
-            output, metadata = build(name, 'use f64\n', cc)
+            output, metadata = build(name, library, cc)
             assert output == baseline, (name, 'dispatch result/state changed')
             if name == 'ssa':
                 assert metadata['image_sha256'] == current_image, 'SSA changed image'
             lanes.append(metadata)
+        hardware, metadata = build('native-fma', native_library)
+        # FMA changes permitted rounding, while quadrant writes and exceptional
+        # values remain exact. Independent MPFR accuracy is gated separately.
+        import math
+        for index, (op, raw) in enumerate(cases):
+            before, q_before = struct.unpack_from('<QQ', baseline, index*16)
+            after, q_after = struct.unpack_from('<QQ', hardware, index*16)
+            assert q_after == q_before, ('native quadrant state',op,hex(raw),q_before,q_after)
+            magnitude = raw & ((1 << 63)-1)
+            if op == 0 and 0 < magnitude <= 4612488097114038737:
+                a = struct.unpack('<d',struct.pack('<Q',before))[0]
+                b = struct.unpack('<d',struct.pack('<Q',after))[0]
+                assert math.isfinite(b) and abs(a-b) <= 2**-50, ('native dispatch value',hex(raw),a,b)
+            else:
+                assert after == before, ('native changed fallback',op,hex(raw))
+        lanes.append(metadata)
         wrapper = function(library, 'f64_sin')
         for name, before, after in [
             ('zero-state', 'if magnitude is 0\n            return x', 'if magnitude is 0\n            f64_rq: 0\n            return x'),
@@ -137,7 +155,7 @@ def main():
             mutants.append(dict(name=name, rejected=True))
             print('rejected', name, flush=True)
     result = dict(compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
-                  library_sha256=hashlib.sha256(library.encode()).hexdigest(),
+                  library_sha256=hashlib.sha256(native_library.encode()).hexdigest(),portable_lane_capability=0,
                   retained_sha256=hashlib.sha256(frozen.encode()).hexdigest(),
                   input_sha256=hashlib.sha256(data).hexdigest(),
                   output_sha256=hashlib.sha256(baseline).hexdigest(),
@@ -146,7 +164,7 @@ def main():
                   boundaries=boundaries, lanes=lanes, mutants=mutants, passed=True)
     if args.output:
         (ROOT / args.output).write_text(json.dumps(result, indent=2) + '\n')
-    print('4/4 trig dispatch lanes;', len(cases), 'exact results/states;', len(mutants), 'mutants rejected')
+    print('5/5 trig dispatch lanes;', len(cases), 'portable exact results/native quadrant states;', len(mutants), 'mutants rejected')
 
 
 if __name__ == '__main__':

@@ -75,6 +75,8 @@ CHECKS = [
      [PY, 'tools/fast/print_buffer.py'], 15),
     ('kernelgen', 'assembled ChaCha20 and CPU-state bytes match embedded emitters',
      [PY, 'tools/fast/gen_kernels_c3.py', '--check'], 15),
+    ('mathkernelgen', 'relocation-free FMA math bytes match their assembly source',
+     [PY, 'tools/fast/gen_math_kernels.py'], 15),
     ('chacha', 'ChaCha20 AVX2/portable tails, unaligned/in-place buffers and CPU state',
      [PY, 'tools/fast/chacha.py'], 15),
     ('sha256', 'SHA-256 scalar/BMI2/SHA-NI digests, guard pages and full length',

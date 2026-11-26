@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Exact-VM 8-MiB x32 memory kernels versus glibc; clocks exclude output."""
+import argparse,hashlib,json,os,resource,statistics,struct,subprocess,tempfile
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2]
+N=8*1024*1024
+REPEAT=32
+SOV='''use mem
+now ts:
+    dummy: syscall(228,1,ts,0,0,0,0)
+    return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)
+main:
+    p: mem_new(8388608)
+    q: mem_new(8388608)
+    ts: _sov_alloc(16)
+    stamp: _sov_alloc(8)
+    _sov_mem_set(p,52,8388608)
+    _sov_mem_set(q,0,8388608)
+    start: now(ts)
+    i: 0
+    as long as i < 32
+        OPERATION
+        i: i + 1
+    elapsed: now(ts) - start
+    poke_i64(stamp,0,elapsed)
+    dummy: syscall(1,1,stamp,8,0,0,0)
+    sent: 0
+    as long as sent < 8388608
+        got: syscall(1,1,OUTPUT + sent,8388608 - sent,0,0,0)
+        if got <= 0
+            return 1
+        sent: sent + got
+    return 0
+'''
+C='''#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}
+int main(void){unsigned char *p=malloc(8388608),*q=malloc(8388608);if(!p||!q)return 1;
+memset(p,52,8388608);memset(q,0,8388608);uint64_t start=now();for(int i=0;i<32;i++){OPERATION;}
+uint64_t elapsed=now()-start;write(1,&elapsed,8);size_t sent=0;while(sent<8388608){ssize_t got=write(1,OUTPUT+sent,8388608-sent);if(got<=0)return 1;sent+=got;}free(p);free(q);return 0;}
+'''
+def run(cmd):
+    return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--repeat',type=int,default=7);ap.add_argument('--output');a=ap.parse_args()
+    resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    os.sched_setaffinity(0,{min(os.sched_getaffinity(0))});cc=ROOT/a.compiler;rows=[]
+    with tempfile.TemporaryDirectory(prefix='sov-membw-') as td:
+        t=Path(td)
+        for name,sop,cop,output,byte in [('set','_sov_mem_set(p,i,8388608)','memset(p,i,8388608)','p',31),('copy','mem_copy(q,p,8388608)','memcpy(q,p,8388608)','q',52)]:
+            src=t/f'{name}.sov';src.write_text(SOV.replace('OPERATION',sop).replace('OUTPUT',output))
+            twin=t/f'{name}.c';twin.write_text(C.replace('OPERATION',cop).replace('OUTPUT',output))
+            images={'sov':t/f'{name}-sov','glibc':t/f'{name}-glibc'}
+            commands=[[cc,src,'-o',images['sov']],['gcc','-O3','-march=native','-fno-builtin-memset','-fno-builtin-memcpy',twin,'-o',images['glibc']]]
+            for cmd in commands:
+                p=run(cmd);assert p.returncode==0,(cmd,p.stderr[-500:])
+            samples={k:[] for k in images};expected=bytes([byte])*N
+            for i in range(a.repeat):
+                for lane in (list(images) if i%2==0 else list(images)[::-1]):
+                    p=run([images[lane]]);assert p.returncode==0,(name,lane,p.returncode,p.stderr[:200])
+                    assert p.stdout[8:]==expected,(name,lane,'byte mismatch')
+                    ns=struct.unpack('<Q',p.stdout[:8])[0];assert ns>0;samples[lane].append(ns)
+            med={k:statistics.median(v) for k,v in samples.items()};ratio=med['sov']/med['glibc']
+            row=dict(name=name,bytes_per_operation=N,operations=REPEAT,samples_ns=samples,median_ms={k:v/1e6 for k,v in med.items()},ratio=ratio,target_ratio=1.05,target_met=ratio<=1.05,byte_equal=True,stdout_sha256=hashlib.sha256(expected).hexdigest(),source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),twin_sha256=hashlib.sha256(twin.read_bytes()).hexdigest())
+            rows.append(row);print(name,row['median_ms'],'ratio',round(ratio,3),'target',row['target_met'],flush=True)
+    report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),scope='in-process clock, allocation/pre-touch/output excluded; serial alternating fresh processes pinned to one CPU',gcc_flags=commands[1][1:5],rows=rows,correct=True,targets_met=all(x['target_met'] for x in rows))
+    if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')
+if __name__=='__main__':main()

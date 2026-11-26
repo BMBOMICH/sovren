@@ -931,6 +931,41 @@ private f64_exp_table j:
             return 4611493012720993600
         _:
             return 4607182418800017408
+private f64_math_cap: 0 - 1
+# Portable semantic body for backends without the native FMA kernel. The
+# bounded entry has the same numerical contract as f64_exp's normal fast path.
+hw_exp_fma x:
+    hf_scaled: f64_mul(x,4631694138158056190)
+    hf_rounded: f64_add(hf_scaled,4843621399236968448)
+    hf_k: hf_rounded - 4843621399236968448
+    hf_kf: f64_sub(hf_rounded,4843621399236968448)
+    hf_r: f64_sub(x,f64_mul(hf_kf,4581900536174870528))
+    hf_r: f64_sub(hf_r,f64_mul(hf_kf,4438924082284149878))
+    hf_r2: f64_mul(hf_r,hf_r)
+    hf_r4: f64_mul(hf_r2,hf_r2)
+    hf_p0: f64_add(4607182418800017408,hf_r)
+    hf_p1: f64_add(4602678819172646912,f64_mul(hf_r,4595172819793696085))
+    hf_p2: f64_add(4586165620538955093,f64_mul(hf_r,4575957461383581969))
+    hf_p3: f64_add(hf_p2,f64_mul(hf_r2,4564047942368979991))
+    hf_lower: f64_add(hf_p0,f64_mul(hf_r2,hf_p1))
+    hf_polynomial: f64_add(hf_lower,f64_mul(hf_r4,hf_p3))
+    hf_tab: f64_exp_table(band(hf_k,31))
+    hf_mantissa: f64_mul(hf_tab,hf_polynomial)
+    return hf_mantissa + bshl(bsar(hf_k,5),52)
+# Bounded entry for backends without the native FMA implementation.
+# The caller guarantees |x| <= the first-quadrant dispatch boundary.
+hw_sin_fma x state:
+    if band(x,9223372036854775807) is 0
+        return x
+    hs_r: f64_red(x)
+    hs_q: f64_rq
+    poke_i64(state,0,hs_q)
+    if hs_q is 0
+        return f64_poly_sin(hs_r)
+    hs_y: f64_poly_cos(hs_r)
+    if hs_q < 0
+        return f64_neg(hs_y)
+    return hs_y
 f64_exp x:
     # In [-700,700], reduce by ln(2)/32 and use a degree-6 Taylor kernel.
     # Shift has unit spacing on both sides: adding it selects nearest-even k,
@@ -938,6 +973,12 @@ f64_exp x:
     # The table stores nearest binary64(2^(j/32)); explicit ops round separately.
     # Result exponents stay normal, so the final integer offset scales exactly.
     if band(x,9223372036854775807) <= 4649368480934526976
+        cap: f64_math_cap
+        if cap < 0
+            cap: hw_fma_have()
+            f64_math_cap: cap
+        if cap is 1
+            return hw_exp_fma(x)
         scaled: f64_mul(x,4631694138158056190)
         rounded: f64_add(scaled,4843621399236968448)
         k: rounded - 4843621399236968448
@@ -1170,6 +1211,12 @@ f64_sin x:
     if magnitude <= 4612488097114038737
         if magnitude is 0
             return x
+        cap: f64_math_cap
+        if cap < 0
+            cap: hw_fma_have()
+            f64_math_cap: cap
+        if cap is 1
+            return hw_sin_fma(x,addr_of f64_rq)
         if magnitude <= 4605249457297304854
             f64_rq: 0
             return f64_poly_sin(x)

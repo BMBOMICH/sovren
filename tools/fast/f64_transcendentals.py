@@ -542,7 +542,11 @@ def check(cases, output, ref, baseline=None, retained=False):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--library', default='library/core/f64.sov'); ap.add_argument('--output'); args = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3)); resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    library = (ROOT/args.library).read_text(); retained = RETAINED.read_text()
+    native_library = (ROOT/args.library).read_text(); retained = RETAINED.read_text()
+    # Historical source mutants exercise the portable arithmetic they change.
+    # Hardware kernels have their own fresh MPFR lane below.
+    assert native_library.count('private f64_math_cap: 0 - 1') == 1
+    library = native_library.replace('private f64_math_cap: 0 - 1','private f64_math_cap: 0',1)
     proofs = polynomial_proof(library)
     reduction_boundaries = reduction_proof(library)
     fast_exp = fast_exp_proof(library)
@@ -559,10 +563,17 @@ def main():
             baseline, meta = build_run(tmp,'retained-series',old,io,data)
             meta.update(check(cases,baseline,ref,retained=True)); lanes.append(meta)
             print('ok retained series',len(cases),'runtime-loaded cases',flush=True)
-            prefix = 'use f64\n' if args.library == 'library/core/f64.sov' else library
+            prefix = library
             output, meta = build_run(tmp,'estrin',prefix,io,data)
             meta.update(check(cases,output,ref,baseline=baseline)); lanes.append(meta)
             print('ok Estrin',len(cases),'MPFR/dispatch checks',flush=True)
+            hardware, meta = build_run(tmp,'native-fma',native_library,io,data)
+            meta.update(check(cases,hardware,ref,baseline=baseline)); lanes.append(meta)
+            assembly = (ROOT/'tools/fast/math_kernels.S').read_text()
+            native_table = [int(word) for line in assembly.split('.Lexp2:\n',1)[1].split('.size k_exp_fma',1)[0].splitlines()
+                            if line.startswith('.quad ') for word in line[6:].split(',')]
+            assert native_table == ref.exp2_table(), 'native exp2 table differs from MPFR'
+            print('ok native FMA',len(cases),'MPFR/dispatch checks; all 32 native table entries',flush=True)
             core = (ROOT/'tools/fast/native_core.sov').read_text()
             assert core.count('SSA_CHECK: 0') == 1
             ssa_source = tmp/'ssa-compiler.sov'; ssa_source.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1))
@@ -671,7 +682,7 @@ def main():
                 else: raise AssertionError(('small coefficient omission survived',name))
                 mutants.append(dict(name=name+'-small-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
         result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
-                      library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
+                      library_sha256=hashlib.sha256(native_library.encode()).hexdigest(),portable_lane_capability=0,retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
                       scaling_reference_sha256=hashlib.sha256(scale_source.encode()).hexdigest(),
                       reduction_reference_sha256=hashlib.sha256(reduction_source.encode()).hexdigest(),reduction_boundaries=reduction_boundaries,
                       exp_reference_sha256=hashlib.sha256(exp_reference_source.encode()).hexdigest(),fast_exp_proof=fast_exp,
@@ -684,7 +695,7 @@ def main():
                                            full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('7/7 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print('8/8 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 

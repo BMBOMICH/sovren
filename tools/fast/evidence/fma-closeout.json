@@ -1,0 +1,284 @@
+{
+  "date": "2026-11-26",
+  "compiler_sha256": "47488f5ec077a2e8077c4b128d615ed53d35b2403c16c920ed086aababbf6897",
+  "compiler_bytes": 583471,
+  "core_sha256": "d710e23f0f2b5f2e55802db1da0744887138134aea2946caf544547630bf15bd",
+  "checks": {
+    "x86_bootstrap": "shipped == gen1 == gen2 == gen3; deterministic; launcher builds",
+    "conformance": "58/58",
+    "goose": "16/16 byte-exact against C twins",
+    "transcendentals": "8 lanes x 74497 cases; 26 existing mutants; native exp table equals dual-precision MPFR",
+    "trig_dispatch": "5 lanes x 28514 inputs; exact observable quadrant state; native rounded results numerically checked; 6 portable mutants",
+    "fma": "2402 exact cases in native/forced-soft lanes; 4096 nested/argument-order calls",
+    "math_generator": "1176 relocation-free bytes; exact embedded-byte match"
+  },
+  "math": {
+    "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+    "compiler_sha256": "47488f5ec077a2e8077c4b128d615ed53d35b2403c16c920ed086aababbf6897",
+    "manifest_sha256": "5b68c0fc3a36aefefe91b074d14b36762af6e026e5e2c67dcd5c1cd85a22c070",
+    "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "host": [
+      "Linux",
+      "DESKTOP-6L2NOTT",
+      "6.18.54.1-microsoft-standard-WSL2",
+      "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+      "x86_64"
+    ],
+    "pinned_cpu": 0,
+    "processes": "fresh, serial, alternating order",
+    "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+    "rows": [
+      {
+        "name": "math1000",
+        "source": "tools/fast/canonical_math.sov",
+        "twin": "tools/fast/canonical_math.c",
+        "source_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+        "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+        "input": {
+          "steps": 1000,
+          "initial": "1.0",
+          "recurrence": "x=exp(sin(sqrt(x)))",
+          "scalar_type": "binary64"
+        },
+        "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+        "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+        "result_bytes": 8000,
+        "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+        "gcc_flags": [
+          "-O3",
+          "-march=native",
+          "-flto"
+        ],
+        "link_flags": [
+          "-lm"
+        ],
+        "sov_flags": [],
+        "expect_rc": 0,
+        "commands": {
+          "sov": [
+            "/root/sovren_fast/compilers/linux/compiler",
+            "/root/sovren_fast/tools/fast/canonical_math.sov",
+            "-o",
+            "/tmp/sov-canonical-7q4u5ktz/sov"
+          ],
+          "gcc": [
+            "gcc",
+            "-O3",
+            "-march=native",
+            "-flto",
+            "/root/sovren_fast/tools/fast/canonical_math.c",
+            "-o",
+            "/tmp/sov-canonical-7q4u5ktz/gcc",
+            "-lm"
+          ]
+        },
+        "repeat": 21,
+        "image_sha256": {
+          "sov": "3910b542d0fbbd6397b3343e07b23483618def8bbd1645068fcddee9c372b282",
+          "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+        },
+        "kernel_samples_ns": {
+          "sov": [
+            37700,
+            34200,
+            39500,
+            33100,
+            32800,
+            36500,
+            32800,
+            32900,
+            39000,
+            35500,
+            34600,
+            33700,
+            32500,
+            33800,
+            33100,
+            32800,
+            33000,
+            32800,
+            32600,
+            32900,
+            33500
+          ],
+          "gcc": [
+            36900,
+            35000,
+            38000,
+            40700,
+            34900,
+            35000,
+            34000,
+            33800,
+            38000,
+            40400,
+            38500,
+            38000,
+            36000,
+            34200,
+            35800,
+            33500,
+            33800,
+            33100,
+            36000,
+            33600,
+            37900
+          ]
+        },
+        "wall_samples_ns": {
+          "sov": [
+            900600,
+            900200,
+            696900,
+            721600,
+            608300,
+            615400,
+            627000,
+            682900,
+            861900,
+            1106400,
+            828400,
+            698200,
+            621000,
+            661700,
+            671400,
+            613001,
+            597400,
+            611100,
+            607500,
+            664000,
+            642400
+          ],
+          "gcc": [
+            945701,
+            668700,
+            887900,
+            924900,
+            600200,
+            610900,
+            578600,
+            563900,
+            830101,
+            1943500,
+            866300,
+            829900,
+            622500,
+            587700,
+            654600,
+            563500,
+            583300,
+            568200,
+            577100,
+            552400,
+            839000
+          ]
+        },
+        "kernel_median_us": {
+          "sov": 33.1,
+          "gcc": 35.8
+        },
+        "wall_median_us": {
+          "sov": 664.0,
+          "gcc": 622.5
+        },
+        "kernel_ratio": 0.925,
+        "wall_ratio": 1.067,
+        "byte_equal": true,
+        "independent_reference": true
+      }
+    ],
+    "passed": true
+  },
+  "memory": {
+    "compiler_sha256": "47488f5ec077a2e8077c4b128d615ed53d35b2403c16c920ed086aababbf6897",
+    "scope": "in-process clock, allocation/pre-touch/output excluded; serial alternating fresh processes pinned to one CPU",
+    "gcc_flags": [
+      "-O3",
+      "-march=native",
+      "-fno-builtin-memset",
+      "-fno-builtin-memcpy"
+    ],
+    "rows": [
+      {
+        "name": "set",
+        "bytes_per_operation": 8388608,
+        "operations": 32,
+        "samples_ns": {
+          "sov": [
+            20719502,
+            23677202,
+            29689186,
+            22444719,
+            29910944,
+            25946919,
+            27030036
+          ],
+          "glibc": [
+            21821602,
+            35013403,
+            30241144,
+            26784336,
+            24141219,
+            34574803,
+            31629436
+          ]
+        },
+        "median_ms": {
+          "sov": 25.946919,
+          "glibc": 30.241144
+        },
+        "ratio": 0.8580005769623001,
+        "target_ratio": 1.05,
+        "target_met": true,
+        "byte_equal": true,
+        "stdout_sha256": "5a00c94855db435ee712cf4f8235cbc8ccaae9de6e0a7bdd59690f43c6d1ca26",
+        "source_sha256": "64e17b6af7e169f0dbd02d60ea36e36c609c5e908c7b70fce6cd30c926517e53",
+        "twin_sha256": "72d5d542e0335ca3b86f2061d621a5893f9803032b592719268ceb74c58dda59"
+      },
+      {
+        "name": "copy",
+        "bytes_per_operation": 8388608,
+        "operations": 32,
+        "samples_ns": {
+          "sov": [
+            43329546,
+            42437420,
+            44090262,
+            44053320,
+            41159195,
+            42073853,
+            42457137
+          ],
+          "glibc": [
+            58905063,
+            54011538,
+            45489820,
+            53596296,
+            46079479,
+            49056263,
+            50368612
+          ]
+        },
+        "median_ms": {
+          "sov": 42.457137,
+          "glibc": 50.368612
+        },
+        "ratio": 0.842928469023526,
+        "target_ratio": 1.05,
+        "target_met": true,
+        "byte_equal": true,
+        "stdout_sha256": "38507661b214c9285cd0665f2237992ebe664ebaa887fea5cd339c5f77528d67",
+        "source_sha256": "daf29ba21a0ad2d240b510d9689890194fdc8f2298b207103404d67ef4d2742f",
+        "twin_sha256": "32028af92b0eee80619fdefb975bfd2ee4e2b46e4446d6896141a3720d52a94d"
+      }
+    ],
+    "correct": true,
+    "targets_met": true
+  },
+  "limits": {
+    "arm64": "parked; not verified",
+    "trig_abs_x_gt_1e8": "unresolved full-range reduction",
+    "remaining_c3": "blur, blocked matmul, general body inliner/unroller and further whole-program work unfinished",
+    "roadmap": "Steps 1-8 not complete"
+  }
+}
