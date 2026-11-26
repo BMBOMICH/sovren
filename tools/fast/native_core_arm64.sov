@@ -4715,39 +4715,47 @@ do_call wp wl:
     #-- from one source file instead of two divergent copies.
     if kw_is(wp, "arch_arm64", 10) is 1
       a64_num_x(0, 1)              # movz x0, #1
+      ir_cur: ir_const_i(1)
       ep: ep + 1
       eskip()
       if peek_byte(src,ep) is 41
            ep: ep + 1
       return 0
-    #-- hardware atomics: ARM64 LDARX/STLXR exclusive monitor --
+    # Inline acquire/release atomics do not yet have semantic IR rows.
+    # Keep parser bytes and save the x9 scratch register across exclusives.
     if kw_is(wp, "atomic_add", 10) is 1
+      hi: 1
       two_args()
+      a64_push(9)
       lp: clen
-      emit4(3361733641)
-      emit4(2332098857)
-      emit4(3356163081)
+      emit4(3361733641)           # ldaxr x9, [x0]
+      emit4(2332098857)           # add x9, x9, x1
+      emit4(3356163081)           # stlxr w10, x9, [x0]
       cb: clen
       emit4(889192448 + 10)
       a64_patch_cbz(cb, lp)
-      emit4(3405840672)
+      emit4(3405840672)           # sub x0, x9, x1
+      a64_pop(9)
       return 0
     if kw_is(wp, "atomic_load", 11) is 1
+      hi: 1
       ep: ep + 1
       expr_lvl(1)
-      emit4(3370122249)
-      a64_mov_reg(0,9)
+      emit4(3370122240)           # ldar x0, [x0]
       eskip()
-      if peek_byte(src,ep) is 41 
+      if peek_byte(src,ep) is 41
            ep: ep + 1
       return 0
     if kw_is(wp, "atomic_store", 12) is 1
+      hi: 1
       two_args()
       emit4(3365927937)
       a64_mov_reg(0,1)
       return 0
     if kw_is(wp, "atomic_swap", 11) is 1
+      hi: 1
       two_args()
+      a64_push(9)
       lp: clen
       emit4(3361733641)
       emit4(3356163073)
@@ -4755,25 +4763,33 @@ do_call wp wl:
       emit4(889192448 + 10)
       a64_patch_cbz(cb, lp)
       a64_mov_reg(0,9)
+      a64_pop(9)
       return 0
     if kw_is(wp, "atomic_cas", 10) is 1
+      hi: 1
       three_args()
+      a64_push(9)
       lp: clen
       emit4(3361733641)
       emit4(3942711615)
       bn: clen
-      emit4(1409286241)
+      emit4(a64_bcond(1))         # b.ne failure
       emit4(3356163074)
       cb: clen
       emit4(889192448 + 10)
       a64_patch_cbz(cb, lp)
-      a64_patch_cbz(bn, clen)
+      done: jmp_f()
+      a64_patch19(bn, clen)
+      emit4(3573759839)           # clrex
+      patch_at(done)
       a64_mov_reg(0,9)
+      a64_pop(9)
       return 0
     if kw_is(wp, "atomic_fence", 12) is 1
+      hi: 1
       ep: ep + 1
       eskip()
-      if peek_byte(src,ep) is 41 
+      if peek_byte(src,ep) is 41
            ep: ep + 1
       emit4(3573758911)
       return 0
@@ -6194,7 +6210,7 @@ lir_a_take i d e n:
     lat_e: n - 1
   as long as lat_s < lat_e
     lat_o: band(peek_i64(ir_base + lat_s * 16,0),255)
-    if lat_o is IROP_CALL
+    if lat_o is IROP_CALL or lat_o is IROP_CALL_AT
       lat_need: 6
     lat_s: lat_s + 1
   lat_r: lat_need
@@ -6411,8 +6427,9 @@ lir_a_foldmark f n:
     lfm_op: band(lfm_w0,255)
     if lfm_op >= 3
       if lfm_op <= 10
-        lfm_d: band(bshr(lfm_w0,48),65535) + band(peek_i64(ir_base + lfm_j * 16,8),255) * 65536
-        if lfm_d > 0
+        lfm_cmp: peek_i64(ir_base + lfm_j * 16,8)
+        lfm_d: band(bshr(lfm_w0,48),65535) + band(lfm_cmp,255) * 65536
+        if lfm_d > 0 and lfm_d <= IR_VMAX
           lfm_k: lfm_j + 1
           lfm_going: 1
           as long as lfm_going is 1
@@ -6438,15 +6455,17 @@ lir_a_foldmark f n:
                   # preload ST depends on this row emitting
                   if peek_i32(arena + IR_VLOC_AT,lfm_d * 4) is 0
                     if peek_i64(arena + IR_VLU_AT,lfm_d * 8) is lfm_k
-                      poke_i64(arena + IR_VDEF_AT,lfm_d * 8,lfm_k)
-                      lfm_u0: band(bshr(peek_i64(ir_base + lfm_j * 16,8),8),16777215)
-                      if lfm_u0 > 0
-                        if peek_i64(arena + IR_VLU_AT,lfm_u0 * 8) < lfm_k
-                          poke_i64(arena + IR_VLU_AT,lfm_u0 * 8,lfm_k)
-                      lfm_u1: band(bshr(lfm_w0,32),16777215)
-                      if lfm_u1 > 0
-                        if peek_i64(arena + IR_VLU_AT,lfm_u1 * 8) < lfm_k
-                          poke_i64(arena + IR_VLU_AT,lfm_u1 * 8,lfm_k)
+                      # Both operand IDs are in the comparison's second
+                      # word. Its first word holds block and definition bits.
+                      lfm_u0: band(bshr(lfm_cmp,8),16777215)
+                      lfm_u1: band(bshr(lfm_cmp,32),16777215)
+                      if lfm_u0 > 0 and lfm_u0 <= IR_VMAX
+                        if lfm_u1 > 0 and lfm_u1 <= IR_VMAX
+                          poke_i64(arena + IR_VDEF_AT,lfm_d * 8,lfm_k)
+                          if peek_i64(arena + IR_VLU_AT,lfm_u0 * 8) < lfm_k
+                            poke_i64(arena + IR_VLU_AT,lfm_u0 * 8,lfm_k)
+                          if peek_i64(arena + IR_VLU_AT,lfm_u1 * 8) < lfm_k
+                            poke_i64(arena + IR_VLU_AT,lfm_u1 * 8,lfm_k)
     lfm_j: lfm_j + 1
   return 0
 # Step 5: walk the jump rows once and let every back edge extend the intervals

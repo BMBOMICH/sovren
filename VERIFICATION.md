@@ -4496,3 +4496,29 @@ cases, mapped/pipe checks, limits, x86 bootstrap, 58/58 conformance and
 of 105.300 ms vs 109.344 ms; hello was 2.500 ms vs 2.785 ms at 1,548 bytes.
 The same-host sa reference was 3.498 ms. The plan's throughput, minimum
 image and keyword dispatch work remain open.
+
+
+## 2026-11-26 — restore the ARM64 seed and exclusive atomics
+
+The parked seed failed with SIGSEGV compiling even hello under QEMU. The
+preceding 66879f2 image built the repair. Comparison folding now reads the
+right operand ID from the comparison's operand word and bounds both IDs
+before indexing liveness. Fixed-address calls also count as clobbers in the
+ARM64 allocator. This keeps the comparison fold enabled.
+
+ARM64 preserves x9 across exclusive atomic sequences, clears the exclusive
+monitor on the mismatched CAS path, and retains the parser's atomic bytes
+until semantic IR rows are available. The architecture predicate records its
+constant value in IR. The legacy ARM64 compiler remains unchanged.
+
+Fresh dual bootstrap: shipped == gen1 == gen2 == gen3 on each ISA, x86
+determinism and launcher build. Native x86 58/58, QEMU ARM64 58/58 across
+six bounded shards, Goose 16/16, dual atomic semantics/instructions 4/4,
+both CFG lanes against two references, ARM64 IR executor 11/11, and the
+two lowering lanes passed. Container and host-executable language gates
+also returned success. ARM64 execution was emulated on this host.
+
+ARM64 compiler SHA-256:
+5c4fe3de08c17652a8d8d5213b0fc7d47811a66f95319c3d84e9b4e2b963d1e7.
+This restores the verification lane; native execution and the full
+optimization port remain separate requirements.

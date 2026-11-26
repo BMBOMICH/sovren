@@ -10,6 +10,7 @@ p.add_argument('--native',default=str(R/'compilers/linux/compiler'))
 p.add_argument('--output',type=Path,default=Path('/tmp/native-conformance.json'))
 p.add_argument('--runner', default='', help='Command prefix for executing target images')
 p.add_argument('--compiler-runner', default='', help='Command prefix for executing the compiler')
+p.add_argument('--shard', metavar='PART/TOTAL', help='Run one numbered slice of the corpus')
 a=p.parse_args()
 cases=[]
 def add(name,source,stdout,rc=0,args=(),flags=(),trap=False,stderr_has=None):cases.append(dict(name=name,source=source,stdout=stdout,rc=rc,args=list(args),flags=list(flags),trap=trap,stderr_has=stderr_has))
@@ -92,6 +93,13 @@ def run(cmd):
         return dict(rc=q.returncode,stdout=q.stdout.decode(errors='replace'),stderr=q.stderr.decode(errors='replace'))
     except (OSError,subprocess.TimeoutExpired) as e:
         return dict(rc=125,stdout='',stderr=str(e),unavailable=True)
+if a.shard:
+ try:
+  index,total=map(int,a.shard.split('/'))
+  if not 1 <= index <= total <= len(cases): raise ValueError()
+ except ValueError:
+  p.error('--shard must be PART/TOTAL with 1 <= PART <= TOTAL <= number of cases')
+ cases=cases[len(cases)*(index-1)//total:len(cases)*index//total]
 rows=[]
 snapshot=source_snapshot()
 with tempfile.TemporaryDirectory(prefix='sovren-native-conformance-') as td:
@@ -110,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix='sovren-native-conformance-') as td:
             agrees=(result['rc'],result['stdout'],result['stderr'])==(c['rc'],c['stdout'],'')
         rows.append(dict(name=c['name'],build=build,result=result,expected_trap=c['trap'],oracle_agrees=agrees))
 binary=Path(a.native)
-report=dict(schema=4,execution_runner=a.runner,compiler_runner=a.compiler_runner,declared_scope='preserved native positive corpus; not full-language certification',implementation_sources_sha256=snapshot,compiler_sha256={'native':hashlib.sha256(binary.read_bytes()).hexdigest() if binary.is_file() else None},native_oracle_comparisons=rows,results=rows,skipped=[],pass_all=bool(rows) and all(x['oracle_agrees'] for x in rows))
+report=dict(schema=4,shard=a.shard,execution_runner=a.runner,compiler_runner=a.compiler_runner,declared_scope='preserved native positive corpus; not full-language certification',implementation_sources_sha256=snapshot,compiler_sha256={'native':hashlib.sha256(binary.read_bytes()).hexdigest() if binary.is_file() else None},native_oracle_comparisons=rows,results=rows,skipped=[],pass_all=bool(rows) and all(x['oracle_agrees'] for x in rows))
 a.output.parent.mkdir(parents=True,exist_ok=True)
 a.output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 print('Native conformance',sum(x['oracle_agrees'] for x in rows),'/',len(rows))

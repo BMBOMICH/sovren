@@ -247,11 +247,11 @@ def main():
             compilers.append((tag, exe, arm))
 
         progs = [p for p in PROGRAMS if (ROOT / p).is_file()]
-        progs.append('tools/fast/native_core.sov')
         for tag, exe, arm in compilers:
             tasks = blocks = 0
             worst = None
-            for prog in progs:
+            core = 'tools/fast/native_core_arm64.sov' if arm else 'tools/fast/native_core.sov'
+            for prog in [*progs, core]:
                 out = tmp / 'prog.bin'
                 cmd = [str(exe), prog, '-o', str(out), '--unsafe']
                 if arm:
