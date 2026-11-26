@@ -64,14 +64,30 @@ def main():
             assert p.returncode == 2 and b"ARM64 value limit (74000)" in p.stderr, p.stderr
             assert not img.exists()
             print("ARM64: oversized value region rejected before allocation")
+        dep = t / "dep.sov"
+        data = b"#" + b"x" * 3_300_000 + b"\nanswer:\n    return 42\n"
+        dep.write_bytes(data)
+        src.write_text("include dep.sov\nmain:\n    print answer()\n")
+        p = run(*cc, src, "-o", img)
+        assert p.returncode == 0, p.stderr
+        p = run(*runner, img)
+        assert (p.returncode, p.stdout) == (0, b"42\n")
+        assert dep.read_bytes() == data
         if not args.arm64 and shutil.which("strace"):
-            src.write_bytes(b"main:\n    print 3\n")
             p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
             assert p.returncode == 0, p.stderr
-            lines = [s for s in log.read_text().splitlines() if str(src) in s]
-            assert any(s.startswith("mmap(") and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
-            assert not any(s.startswith("read(") for s in lines), lines
-            print("strace: root file privately mapped; no read into a source buffer")
+            trace = log.read_text().splitlines()
+            for path in (src, dep):
+                lines = [s for s in trace if str(path) in s]
+                assert any(s.startswith("mmap(") and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
+                assert not any(s.startswith("read(") for s in lines), lines
+            print("strace: root and imported file were privately mapped without read copies")
+        src.write_text("include /proc/self/fd/0\nmain:\n    print answer()\n")
+        p = run(*cc, src, "-o", img, data=b"answer:\n    return 42\n")
+        assert p.returncode == 0, p.stderr
+        p = run(*runner, img)
+        assert (p.returncode, p.stdout) == (0, b"42\n")
+        print("3.3 MB mapped module and streamed module both ran")
     print(f"{checked} page/EOF mapped-vs-pipe pairs and both exact sugar diagnostics passed")
 
 

@@ -4577,3 +4577,19 @@ Dual bootstrap, x86 58/58, Goose 16/16, SHA-256 and binary64 gates passed.
 
 This is packed byte arithmetic, not a fixsliced round layout or a dudect /
 Wycheproof closeout. The remaining crypto, TLS and PKIX audit stays open.
+
+
+## 2026-11-27 — private views for regular imports
+
+Regular imports now occupy one module slot and retain a read-only file
+view with an anonymous EOF guard. Pipes are read once through the bounded
+stream window. The small forwarding probe maps only regular files and
+leaves streams untouched. Expanded bytes are written into a dedicated
+anonymous arena, disjoint from symbol and diagnostic metadata.
+
+A 3.3 MB imported file and a piped import both compiled and ran on x86
+and under ARM64 QEMU. strace showed no read copy of the mapped root or
+dependency. The 41-include case, seven limits cases, bounded dual
+bootstrap, 58/58 x86 conformance and 16/16 Goose passed. The loader still
+has a 48-slot graph and a contiguous expanded view. This is an import
+loader change, not the 5,000-file or 200 MB scale target.

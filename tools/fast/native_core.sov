@@ -2069,6 +2069,50 @@ load_into path buf max:
   syscall(3, fd, 0, 0, 0, 0, 0)
   poke_byte(buf,n,0)
   return n
+# A mapped source occupies one module slot. Reserve an anonymous guard
+# after the file so the lexer can inspect an EOF sentinel on aligned files.
+# Streams and mapping failures use the existing bounded read window.
+load_module path slot:
+  if slot >= 48
+    return 0 - 3
+  fd: syscall(2,path,0,0,0,0,0)
+  if fd < 0
+    return 0 - 1
+  sb: arena + DIAG_AT
+  if syscall(5,fd,sb,0,0,0,0) is 0
+    if band(peek_i32(sb,24),61440) is 32768
+      size: peek_i64(sb,48)
+      if size >= NORM_CAP
+        syscall(3,fd,0,0,0,0,0)
+        return 0 - 2
+      if size > 0
+        reserve: size + 65536
+        p: syscall(9,0,reserve,1,34,0 - 1,0)
+        if p > 0
+          view: syscall(9,p,size,1,18,fd,0)
+          if view is p
+            syscall(3,fd,0,0,0,0,0)
+            poke_i64(fptr_tab,slot * 8,p)
+            return size
+          syscall(11,p,reserve,0,0,0,0)
+  dst: fbuf_tab + slot * 65536
+  maxn: (48 - slot) * 65536
+  n: 0
+  as long as n < maxn
+    got: syscall(0,fd,dst + n,maxn - n,0,0,0)
+    if got is 0
+      leave
+    if got is not 0 - 4
+      if got < 0
+        syscall(3,fd,0,0,0,0,0)
+        return 0 - 1
+      n: n + got
+  syscall(3,fd,0,0,0,0,0)
+  if n >= maxn
+    return 0 - 2
+  poke_byte(dst,n,0)
+  poke_i64(fptr_tab,slot * 8,dst)
+  return n
 kw_at b q lit n:
   i: 0
   as long as i < n
@@ -2461,20 +2505,23 @@ sov_mark p n:
     i: i + 1
   return 0
 span_cp b a z:
+  if exp_out + z - a > NORM_CAP
+    bad: 46
+    return 0
   i: a
   as long as i + 32 <= z
-    dummy: poke_i64(arena + OUT_AT,exp_out,peek_i64(b,i))
-    dummy2: poke_i64(arena + OUT_AT,exp_out + 8,peek_i64(b,i + 8))
-    dummy3: poke_i64(arena + OUT_AT,exp_out + 16,peek_i64(b,i + 16))
-    dummy4: poke_i64(arena + OUT_AT,exp_out + 24,peek_i64(b,i + 24))
+    dummy: poke_i64(src_out,exp_out,peek_i64(b,i))
+    dummy2: poke_i64(src_out,exp_out + 8,peek_i64(b,i + 8))
+    dummy3: poke_i64(src_out,exp_out + 16,peek_i64(b,i + 16))
+    dummy4: poke_i64(src_out,exp_out + 24,peek_i64(b,i + 24))
     exp_out: exp_out + 32
     i: i + 32
   as long as i + 8 <= z
-    dummy: poke_i64(arena + OUT_AT,exp_out,peek_i64(b,i))
+    dummy: poke_i64(src_out,exp_out,peek_i64(b,i))
     exp_out: exp_out + 8
     i: i + 8
   as long as i < z
-    poke_byte(arena + OUT_AT,exp_out,peek_byte(b,i))
+    poke_byte(src_out,exp_out,peek_byte(b,i))
     exp_out: exp_out + 1
     i: i + 1
   return 0
@@ -2485,15 +2532,15 @@ emit_mod fi:
   # constant declared in the includer (CAP_PROC in os/sys.sov, used by
   # os/sys_linux.sov) resolved to nothing and the call died with code 47.
   fi2: peek_byte(frame_mod,fi)
-  poke_byte(arena + OUT_AT,exp_out,35)
-  poke_byte(arena + OUT_AT,exp_out + 1,64)
+  poke_byte(src_out,exp_out,35)
+  poke_byte(src_out,exp_out + 1,64)
   exp_out: exp_out + 2
   if fi2 >= 10
-    poke_byte(arena + OUT_AT,exp_out,48 + fi2 / 10)
+    poke_byte(src_out,exp_out,48 + fi2 / 10)
     exp_out: exp_out + 1
-  poke_byte(arena + OUT_AT,exp_out,48 + fi2 % 10)
+  poke_byte(src_out,exp_out,48 + fi2 % 10)
   exp_out: exp_out + 1
-  poke_byte(arena + OUT_AT,exp_out,10)
+  poke_byte(src_out,exp_out,10)
   exp_out: exp_out + 1
   return 0
 mod_base p dst st:
@@ -2568,7 +2615,7 @@ stage_marker rank o:
   o: stage_byte(10,o)
   return o
 stage_module oldn fi rank o:
-  p: arena + OUT_AT
+  p: src_out
   i: 0
   cur: 0 - 1
   as long as i < oldn
@@ -2627,86 +2674,115 @@ canonical_modules:
     rank: rank + 1
   i: 0
   as long as i + 8 <= o
-    poke_i64(arena + OUT_AT,i,peek_i64(arena + NORM_AT,i))
+    poke_i64(src_out,i,peek_i64(arena + NORM_AT,i))
     i: i + 8
   as long as i < o
-    poke_byte(arena + OUT_AT,i,peek_byte(arena + NORM_AT,i))
+    poke_byte(src_out,i,peek_byte(arena + NORM_AT,i))
     i: i + 1
   exp_out: o
   return count
-fwd_chain tp:
-  pass: 0
-  tb: arena + FWDBUF
-  as long as pass < 4
-    n: load_into(tp, tb, 4095)
-    if n <= 0
-      return 0
-    if n >= 4095
-      return 0
-    i: 0
-    seen: 0
-    ns0: 0
-    ns1: 0
-    as long as i < n
-      c0: peek_byte(tb,i)
-      if c0 is 32
+module_fwd_target tb n tp:
+  i: 0
+  seen: 0
+  ns0: 0
+  ns1: 0
+  as long as i < n
+    c0: peek_byte(tb,i)
+    if c0 is 32
+      i: i + 1
+    if not
+      if c0 is 9
         i: i + 1
       if not
-        if c0 is 9
+        if c0 is 13
           i: i + 1
         if not
-          if c0 is 13
+          if c0 is 10
             i: i + 1
           if not
-            if c0 is 10
-              i: i + 1
+            if c0 is 35
+              as long as i < n
+                if peek_byte(tb,i) is 10
+                  leave
+                i: i + 1
             if not
-              if c0 is 35
-                as long as i < n
-                  if peek_byte(tb,i) is 10
+              if seen is 1
+                return 0
+              if i + 3 <= n and kw_at(tb, i, "use", 3) is 1
+                j: i + 3
+                as long as j < n
+                  if peek_byte(tb,j) is not 32
+                    if peek_byte(tb,j) is not 9
+                      leave
+                  j: j + 1
+                ns0: j
+                as long as j < n
+                  c1: peek_byte(tb,j)
+                  if c1 is 10
                     leave
-                  i: i + 1
+                  if c1 is 13
+                    leave
+                  if c1 is 32
+                    leave
+                  if c1 is 9
+                    leave
+                  j: j + 1
+                ns1: j
+                seen: 1
+                i: j
               if not
-                if seen is 1
-                  return 0
-                if kw_at(tb, i, "use", 3) is 1
-                  j: i + 3
-                  as long as j < n
-                    if peek_byte(tb,j) is not 32
-                      if peek_byte(tb,j) is not 9
-                        leave
-                    j: j + 1
-                  ns0: j
-                  as long as j < n
-                    c1: peek_byte(tb,j)
-                    if c1 is 10
-                      leave
-                    if c1 is 13
-                      leave
-                    if c1 is 32
-                      leave
-                    if c1 is 9
-                      leave
-                    j: j + 1
-                  ns1: j
-                  seen: 1
-                  i: j
-                if not
-                  return 0
-    if seen is 0
-      return 0
-    st: cat_lit(libprefix, path_len(libprefix), tp, 0)
-    j: ns0
-    as long as j < ns1
-      poke_byte(tp, st, peek_byte(tb,j))
-      st: st + 1
-      j: j + 1
-    poke_byte(tp, st, 0)
-    st: cat_lit(libsuffix, 4, tp, st)
-    poke_byte(tp, st, 0)
+                return 0
+  if seen is 0
+    return 0
+  pn: path_len(libprefix)
+  if ns1 <= ns0 or pn + ns1 - ns0 + 4 >= 320
+    return 0
+  st: cat_lit(libprefix,pn,tp,0)
+  j: ns0
+  as long as j < ns1
+    poke_byte(tp, st, peek_byte(tb,j))
+    st: st + 1
+    j: j + 1
+  poke_byte(tp, st, 0)
+  st: cat_lit(libsuffix, 4, tp, st)
+  poke_byte(tp, st, 0)
+  return 1
+# Forwarding is a small regular-file probe. Never consume bytes from
+# a stream here: load_module owns the stream reader.
+fwd_once tp:
+  fd: syscall(2,tp,0,0,0,0,0)
+  if fd < 0
+    return 0
+  sb: arena + DIAG_AT
+  size: 0
+  if syscall(5,fd,sb,0,0,0,0) is 0
+    if band(peek_i32(sb,24),61440) is 32768
+      size: peek_i64(sb,48)
+  tb: 0 - 1
+  if size > 0 and size < 4095
+    tb: syscall(9,0,4096,1,2,fd,0)
+  syscall(3,fd,0,0,0,0,0)
+  if tb < 0
+    return 0
+  forwarded: module_fwd_target(tb,size,tp)
+  syscall(11,tb,4096,0,0,0,0)
+  return forwarded
+fwd_chain tp:
+  pass: 0
+  as long as pass < 4
+    if fwd_once(tp) is 0
+      leave
     pass: pass + 1
   return 0
 expand root bn:
+  # Expanded bytes live away from compiler metadata and root mappings.
+  view: syscall(9,0,INPUT_LEN,3,34,0 - 1,0)
+  if view < 0
+    exp_out: 0
+    bad: 46
+    return 0
+  syscall(28,view,INPUT_LEN,15,0,0,0)
+  src_out: view
   cpyn(in_path, fpath_tab, 300)
   poke_i64(fptr_tab,0,root)
   poke_i64(flen_tab,0,bn)
@@ -2784,13 +2860,13 @@ expand root bn:
                     if peek_byte(bp,k - 1) is 32 
                          ok: 1
                 if ok is 1
-                  poke_byte(arena + OUT_AT,exp_out,35)
-                  poke_byte(arena + OUT_AT,exp_out + 1,126)
-                  poke_byte(arena + OUT_AT,exp_out + 2,10)
+                  poke_byte(src_out,exp_out,35)
+                  poke_byte(src_out,exp_out + 1,126)
+                  poke_byte(src_out,exp_out + 2,10)
                   exp_out: exp_out + 3
                   root_marked: 1
         span_cp(bp, pp, le)
-        poke_byte(arena + OUT_AT,exp_out,10)
+        poke_byte(src_out,exp_out,10)
         exp_out: exp_out + 1
         poke_i64(stk_p,top * 8,le + 1)
       if hit > 0
@@ -2855,22 +2931,16 @@ expand root bn:
                 cyc_n: co
             poke_i64(stk_p,top * 8,le + 1)
           if found is 0
-            # P0.9: the module window is one 48-slot pool of 64 KiB pages and a
-            # module takes as many *consecutive slots* as it needs, so a large
-            # module (library/suite.sov is 200 KiB, library/x86.sov 85 KiB) is
-            # accepted instead of failing with code 44, and the slots it does
-            # not use stay free for the next module.  `exp_nf` is the high-water
-            # slot mark, so fbuf/fptr/flen/stk_f stay consistent for every slot
-            # a module owns.
-            m: load_into(tp, fbuf_tab + exp_nf * 65536, (48 - exp_nf) * 65536)
-            if m <= 0 
-                 bad: 42
-            if m >= (48 - exp_nf) * 65536 
-                 bad: 44
+            m: load_module(tp,exp_nf)
+            if m <= 0
+              bad: 42
+            if m is 0 - 2
+              bad: 44
+            if m is 0 - 3
+              bad: 45
             if bad is 0
               new_i: exp_nf
               dummy: mod_base(tp,mod_name + new_i * 64,0)
-              poke_i64(fptr_tab,exp_nf * 8,fbuf_tab + exp_nf * 65536)
               poke_i64(flen_tab,exp_nf * 8,m)
               poke_i64(stk_f,exp_sp * 8,exp_nf)
               poke_i64(stk_p,exp_sp * 8,0)
@@ -2883,7 +2953,10 @@ expand root bn:
                    poke_byte(frame_mod,exp_nf,exp_nf)
               poke_byte(n_state,exp_nf,1)
               poke_i64(mod_edge,fi * 8,bor(peek_i64(mod_edge,fi * 8),1 << new_i))
-              exp_nf: exp_nf + (m + 65535) / 65536
+              used: 1
+              if peek_i64(fptr_tab,exp_nf * 8) is fbuf_tab + exp_nf * 65536
+                used: (m + 65535) / 65536
+              exp_nf: exp_nf + used
               exp_sp: exp_sp + 1
               poke_i64(stk_p,top * 8,le + 1)
               if exp_sp > 48 
@@ -2898,7 +2971,7 @@ expand root bn:
     m: load_into(rtpath, fbuf_tab, 65536)
     if m > 0
       span_cp(fbuf_tab, 0, m)
-      poke_byte(arena + OUT_AT,exp_out,10)
+      poke_byte(src_out,exp_out,10)
       exp_out: exp_out + 1
   return 0
 skip_at b q n:
@@ -24153,7 +24226,7 @@ main argc argv:
       # Parse that view directly with the same line index.
       expand(in_buf,slen)
       xl: exp_out
-      src: arena + OUT_AT
+      src: src_out
       nlen: source_lines(src,xl,0,0)
       poke_byte(src,xl,10)
     # A build-time capability opt-in only has meaning for a runtime that scans
