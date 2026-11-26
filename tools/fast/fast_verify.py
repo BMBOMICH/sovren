@@ -105,6 +105,8 @@ CHECKS = [
      [PY, 'tools/fast/kernels.py'], 300),
     ('memory_kernels', 'AVX2 set/copy emitters, page guards, boundaries and tails',
      [PY, 'tools/fast/memory_kernels.py'], 120),
+    ('install_local', 'isolated package install, both names and integrity refusal',
+     [PY, 'tools/fast/install_check.py'], 15),
     ('cli_frontdoor', 'unified CLI, literal argv, external working directory and formatter',
      [PY, 'tools/fast/cli_frontdoor.py'], 15),
     ('run_memfd', 'sealed in-memory execution and explicit -o persistence',

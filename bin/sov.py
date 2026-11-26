@@ -168,7 +168,7 @@ def cmd_build(src: str, out: str | None, target: str, flags: list[str]) -> int:
         default = source.with_suffix(".wasm").name
     output = Path(out or default).resolve()
     p = subprocess.run(_compiler(target) + [str(source), "-o", str(output), *flags],
-                       cwd=None if target == _host() else ROOT)
+                       cwd=None if target == _host() and sys.platform != "win32" else ROOT)
     if p.returncode == 0 and target == "windows-arm64" and sys.platform != "win32":
         _patch_arm_pe(str(output))
     return p.returncode
@@ -194,6 +194,18 @@ def cmd_doctor() -> int:
     print(f"sovren host: {host}", flush=True)
     compiler = _compiler(host)
     print(f"compiler: {compiler[-1]}", flush=True)
+    if sys.platform == "win32":
+        with tempfile.TemporaryDirectory(prefix="sov-doctor-") as d:
+            src = Path(d) / "probe.sov"
+            out = Path(d) / "probe.exe"
+            src.write_text("main:\n    return 0\n", encoding="utf-8")
+            rc = cmd_build(str(src), str(out), host, [])
+            if rc:
+                return rc
+            if not out.is_file() or not out.read_bytes().startswith(b"MZ"):
+                print("sov: compiler did not emit a PE image", file=sys.stderr)
+                return 2
+            return subprocess.run([str(out)]).returncode
     return subprocess.run([*compiler, "--version"]).returncode
 
 
