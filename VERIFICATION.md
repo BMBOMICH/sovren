@@ -4307,3 +4307,42 @@ These separate scopes must not be conflated; process minima are 1.093x.
 Evidence: stencil-closeout.json, stencil.json, stencil-loop-vectors.json,
 stencil-goose16.json, stencil-roofline.json and blur-avx2-strip.json under
 tools/fast/evidence/. ARM64 and the remaining roadmap are not closed here.
+
+## 2026-11-26 — cache-blocked i64 and explicit binary64 FMA GEMM
+
+Two relocation-free kernels use 32x64x64 cache panels and 4x8 register tiles.
+The existing checked i64 matrix IR recognizer dispatches automatically; the
+preflight proves |A|,|B| <= 2^20-1, n<=4096, n divisible by eight and C
+disjoint from A/B. Therefore every product and every signed prefix sum fits
+below 2^52. Rejection makes no stores and retains the original ordered,
+checked matrix implementation, including alias and overflow behavior.
+
+The new use matmul API, matmul_f64(a,b,c,n), accepts unboxed row-major square
+binary64 buffers and explicitly accumulates each cell with ascending-k FMA.
+AVX2+FMA and OS state are checked. The native implementation and portable
+FMA loop share that contract; ordinary f64 multiplication/addition are not
+implicitly contracted. Non-multiple-of-eight dimensions and overlap use the
+portable ordered loop. A/B overlap is allowed in the blocked implementation.
+
+Fresh sequential checks: x86 shipped == gen1 == gen2 == gen3, deterministic
+builds and launcher; 58/58 conformance; 16/16 Goose; 35 direct runtime matrix
+cases across native/blocked-disabled/SSA lanes, exact entire shared mappings
+and partial checked-trap stores, including dimensions through 72 for panel
+tails, extrema, NaNs/infinities/subnormals, aliases and software-FMA fallback.
+The retained matrix gate passes 111 cases in all four lanes, structural/IR
+mutation checks and all four existing compiler mutants. All 2,832 generated
+math/GEMM bytes match relocation-free assembly.
+
+The newly pinned signed-i64 matmul256 fixture (unchanged) reports 1,469.591 us
+Sovren / 27,135.634 us GCC -O3 -march=native -flto = 0.054x; all 65,536
+i64 cells match. The separate binary64 FMA 256-cubed fixture reports 1,070.1 us
+Sovren / 9,826.6 us naive GCC = 0.109x and / 1,216.8 us blocked AVX2+FMA
+GCC = 0.879x; all 65,536 binary64 cells match. Both timings exclude
+allocation, input construction and output and use fresh serial alternating
+pinned processes. These are distinct scalar types and distinct workloads.
+Math1000 remains byte-equal at 0.968x GCC in this compiler.
+
+Evidence: gemm-closeout.json, gemm.json, gemm-matrix-kernel.json,
+gemm-goose16.json, gemm-canonical.json and gemm-f64-roofline.json under
+tools/fast/evidence/. This closes the matrix hardware implementation, not
+the general inliner/unroller or the complete eight-step roadmap.

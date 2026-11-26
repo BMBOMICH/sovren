@@ -1,0 +1,333 @@
+{
+  "date": "2026-11-26",
+  "compiler_bytes": 607336,
+  "compiler_sha256": "8ee357fa156fab6886f4eb22c3905bdbc7a017dfe6a1289868cd166525f0e9e7",
+  "core_sha256": "d9844f7271e7f61601ce4b63a72d855062b38d621d05094e9bd9b097ce8b4749",
+  "checks": {
+    "x86_bootstrap": "shipped == gen1 == gen2 == gen3; deterministic; launcher",
+    "conformance": "58/58",
+    "goose": "16/16 byte-exact C differentials",
+    "gemm": "35 runtime matrices; native/blocked-disabled/SSA; exact whole mappings and checked partial stores; separate software-FMA composition",
+    "ordered_matrix": "111 cases across normal/trace/SSA/disabled plus runtime guard fallback, shape/row/argument mutations and four compiler mutants",
+    "generator": "2832 relocation-free bytes exact; native exp/sin plus both GEMM kernels"
+  },
+  "canonical": {
+    "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+    "compiler_sha256": "8ee357fa156fab6886f4eb22c3905bdbc7a017dfe6a1289868cd166525f0e9e7",
+    "manifest_sha256": "5b68c0fc3a36aefefe91b074d14b36762af6e026e5e2c67dcd5c1cd85a22c070",
+    "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "host": [
+      "Linux",
+      "DESKTOP-6L2NOTT",
+      "6.18.54.1-microsoft-standard-WSL2",
+      "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+      "x86_64"
+    ],
+    "pinned_cpu": 0,
+    "processes": "fresh, serial, alternating order",
+    "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+    "rows": [
+      {
+        "name": "matmul256",
+        "source": "tools/fast/canonical_matmul.sov",
+        "twin": "tools/fast/canonical_matmul.c",
+        "source_sha256": "07c10bfed9a3e8d68b9eb19b1f4a505c3de7453cb8145b92a11ec7ef6b3cefc1",
+        "twin_sha256": "9538be87ca9a90789be5c970cb13311f89fcba3f339fb449438f285710415b1a",
+        "input": {
+          "dimension": 256,
+          "scalar_type": "signed i64",
+          "multiply_accumulates": 16777216,
+          "a": "A[q]=(17*q+3)%31-15",
+          "b": "B[q]=(13*q+11)%29-14",
+          "layout": "row-major; i/j/k loop order"
+        },
+        "kernel_scope": "kernel call only; input allocation/construction, result I/O excluded",
+        "result_description": "all 65536 signed i64 cells, little endian",
+        "result_bytes": 524288,
+        "result_sha256": "e31785cc47ad518060ca6a776af593fb3a3cb09ac429693d653d4567d5687f72",
+        "gcc_flags": [
+          "-O3",
+          "-march=native",
+          "-flto"
+        ],
+        "link_flags": [],
+        "sov_flags": [],
+        "expect_rc": 0,
+        "commands": {
+          "sov": [
+            "/root/sovren_fast/compilers/linux/compiler",
+            "/root/sovren_fast/tools/fast/canonical_matmul.sov",
+            "-o",
+            "/tmp/sov-canonical-t73jt12h/sov"
+          ],
+          "gcc": [
+            "gcc",
+            "-O3",
+            "-march=native",
+            "-flto",
+            "/root/sovren_fast/tools/fast/canonical_matmul.c",
+            "-o",
+            "/tmp/sov-canonical-t73jt12h/gcc"
+          ]
+        },
+        "repeat": 11,
+        "image_sha256": {
+          "sov": "9765d608446c7391da0aebeb20e0dd03d2a523733a6495c74bae504a864d50bd",
+          "gcc": "0f427376707d24a0710d3fbbf09f3ae54e20ad651645b810fa75b8b48fe56c88"
+        },
+        "kernel_samples_ns": {
+          "sov": [
+            2186586,
+            1429691,
+            4145775,
+            1506690,
+            1469591,
+            1493690,
+            1454591,
+            1460291,
+            1493991,
+            1423891,
+            1367592
+          ],
+          "gcc": [
+            24497349,
+            27135634,
+            32965098,
+            23430656,
+            27526331,
+            26561437,
+            28395226,
+            27180033,
+            27016935,
+            22905760,
+            28137027
+          ]
+        },
+        "wall_samples_ns": {
+          "sov": [
+            6452561,
+            3765776,
+            7134056,
+            4300073,
+            3644978,
+            4195375,
+            3592778,
+            3662378,
+            3599678,
+            4051076,
+            3497979
+          ],
+          "gcc": [
+            26835236,
+            29252321,
+            36383577,
+            28892623,
+            29567019,
+            29033122,
+            30573312,
+            29374320,
+            29145022,
+            28305827,
+            30220615
+          ]
+        },
+        "kernel_median_us": {
+          "sov": 1469.591,
+          "gcc": 27135.634
+        },
+        "wall_median_us": {
+          "sov": 3765.776,
+          "gcc": 29252.321
+        },
+        "kernel_ratio": 0.054,
+        "wall_ratio": 0.129,
+        "byte_equal": true,
+        "independent_reference": true
+      },
+      {
+        "name": "math1000",
+        "source": "tools/fast/canonical_math.sov",
+        "twin": "tools/fast/canonical_math.c",
+        "source_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+        "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+        "input": {
+          "steps": 1000,
+          "initial": "1.0",
+          "recurrence": "x=exp(sin(sqrt(x)))",
+          "scalar_type": "binary64"
+        },
+        "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+        "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+        "result_bytes": 8000,
+        "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+        "gcc_flags": [
+          "-O3",
+          "-march=native",
+          "-flto"
+        ],
+        "link_flags": [
+          "-lm"
+        ],
+        "sov_flags": [],
+        "expect_rc": 0,
+        "commands": {
+          "sov": [
+            "/root/sovren_fast/compilers/linux/compiler",
+            "/root/sovren_fast/tools/fast/canonical_math.sov",
+            "-o",
+            "/tmp/sov-canonical-t73jt12h/sov"
+          ],
+          "gcc": [
+            "gcc",
+            "-O3",
+            "-march=native",
+            "-flto",
+            "/root/sovren_fast/tools/fast/canonical_math.c",
+            "-o",
+            "/tmp/sov-canonical-t73jt12h/gcc",
+            "-lm"
+          ]
+        },
+        "repeat": 11,
+        "image_sha256": {
+          "sov": "3910b542d0fbbd6397b3343e07b23483618def8bbd1645068fcddee9c372b282",
+          "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+        },
+        "kernel_samples_ns": {
+          "sov": [
+            32500,
+            31400,
+            31300,
+            35799,
+            33200,
+            33100,
+            32900,
+            61899,
+            33200,
+            33200,
+            33100
+          ],
+          "gcc": [
+            32999,
+            33199,
+            32699,
+            57800,
+            35900,
+            32800,
+            34400,
+            37800,
+            34300,
+            33000,
+            34199
+          ]
+        },
+        "wall_samples_ns": {
+          "sov": [
+            1582290,
+            1389192,
+            1238292,
+            2351985,
+            1535391,
+            1397992,
+            1258392,
+            4243274,
+            1879689,
+            1300592,
+            1292092
+          ],
+          "gcc": [
+            1232292,
+            1143393,
+            1496191,
+            5227468,
+            1369091,
+            1305092,
+            1207392,
+            1811889,
+            1319292,
+            1217893,
+            1262692
+          ]
+        },
+        "kernel_median_us": {
+          "sov": 33.1,
+          "gcc": 34.199
+        },
+        "wall_median_us": {
+          "sov": 1397.992,
+          "gcc": 1305.092
+        },
+        "kernel_ratio": 0.968,
+        "wall_ratio": 1.071,
+        "byte_equal": true,
+        "independent_reference": true
+      }
+    ],
+    "passed": true
+  },
+  "f64_roofline": {
+    "compiler_sha256": "8ee357fa156fab6886f4eb22c3905bdbc7a017dfe6a1289868cd166525f0e9e7",
+    "dimension": 256,
+    "scalar_type": "binary64; explicit ascending-k fused multiply-add",
+    "source_sha256": "552ad67877a7d1dcbeafe63ad6dae940d19c680093df50aac3c7b0bffefe1c70",
+    "twin_sha256": "6af80cfc672023b0ac175dc2e96836ec0f765730b054e380482492ac0169f384",
+    "scope": "one matrix call; allocation, input construction and output excluded",
+    "processes": "fresh serial alternating pinned processes",
+    "samples_ns": {
+      "sov": [
+        1687100,
+        1441300,
+        1007400,
+        1070100,
+        1133500,
+        1055400,
+        1189600,
+        998600,
+        1066000
+      ],
+      "gcc_naive": [
+        9708500,
+        12642500,
+        9393800,
+        11211900,
+        9105000,
+        9910800,
+        11012800,
+        9428700,
+        9826600
+      ],
+      "gcc_blocked": [
+        1254200,
+        1229100,
+        1269800,
+        1198600,
+        1190300,
+        1244500,
+        1216800,
+        1213800,
+        1135100
+      ]
+    },
+    "median_us": {
+      "sov": 1070.1,
+      "gcc_naive": 9826.6,
+      "gcc_blocked": 1216.8
+    },
+    "ratios": {
+      "gcc_naive": 0.10889829646062728,
+      "gcc_blocked": 0.8794378698224852
+    },
+    "all_65536_cells_equal": true,
+    "result_sha256": "94fc233cf232af229a85c6f1e96e08fdd6f61a1887389ab40096e47fa2425786",
+    "image_sha256": {
+      "sov": "93eefc5949d82bdbaddd0032d352ac80424ac3caa6d58ce0b53bbf8f15d46ed7",
+      "gcc_naive": "96f20c38f4d99bc86b2f153865840a32c82771f666ceb9407d4085c6712ba4b4",
+      "gcc_blocked": "da5223f57f05b9064cf18051e57f63fb7b746b56a5941e36cfed5e6854c71854"
+    }
+  },
+  "limits": {
+    "i64_kernel": "recognized checked square-matrix task; 8<=n<=4096, n multiple of 8; C disjoint from A/B; abs inputs<=2^20-1, otherwise original scalar implementation",
+    "f64_kernel": "explicit matmul_f64 library API with ascending-k FMA contract; same dimension/alias guards, otherwise portable ordered FMA loop",
+    "unfinished": "remaining C3 inlining/unrolling/specialization/audit and roadmap Steps 2-8"
+  }
+}

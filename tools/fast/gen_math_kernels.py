@@ -9,7 +9,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--write',action='store_true');a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix='sov-math-gen-') as td:
         obj=Path(td)/'math.o'
-        run(['as','--64','-o',obj,ROOT/'tools/fast/math_kernels.S'])
+        run(['as','--64','-o',obj,ROOT/'tools/fast/math_kernels.S',ROOT/'tools/fast/kernels_gemm.S'])
         rel=run(['readelf','-r',obj]);assert b'There are no relocations' in rel,rel
         blob=run(['objcopy','-O','binary','--only-section=.text',obj,'/dev/stdout'])
         syms={}
@@ -17,7 +17,7 @@ def main():
             fields=line.split()
             if len(fields)==4:syms[fields[3]]=(int(fields[0],16),int(fields[1],16))
     blocks=[]
-    for symbol,fn,field in [('k_exp_fma','emit_exp_fma_kernel','exp_fma_addr'),('k_sin_fma','emit_sin_fma_kernel','sin_fma_addr')]:
+    for symbol,fn,field in [('k_exp_fma','emit_exp_fma_kernel','exp_fma_addr'),('k_sin_fma','emit_sin_fma_kernel','sin_fma_addr'),('k_gemm_i64','emit_gemm_i64_kernel','gemm_i64_addr'),('k_gemm_f64','emit_gemm_f64_kernel','gemm_f64_addr')]:
         off,size=syms[symbol];data=blob[off:off+size]
         block=[fn+':','  '+field+': clen']
         for i in range(0,len(data),8):

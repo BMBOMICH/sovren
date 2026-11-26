@@ -49,6 +49,8 @@ CHECKS = [
      [PY, 'tools/fast/boolean_joins.py'], 15),
     ('matrixi64', 'checked matrix pointer induction, aliases, traps, guards and IR mutants',
      [PY, 'tools/fast/matrix_kernel.py'], 15),
+    ('gemm', 'blocked checked i64 and explicit FMA matrices versus ordered oracles',
+     [PY, 'tools/fast/gemm.py'], 15),
     ('floatvals', 'XMM/global snapshots, pressure, clobbers and IEEE operand order',
      [PY, 'tools/fast/float_values.py'], 15),
     ('float_literals', 'exact FP right-literal SSE operands, relocations and mutants',

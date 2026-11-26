@@ -122,8 +122,8 @@ TRACE = '''  if lxo_matrix is 1
 
 
 def run(cmd, *, stdin=None):
-    return subprocess.run(list(map(str, cmd)), cwd=ROOT, stdin=stdin,
-                          capture_output=True, timeout=4)
+    return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,stdin=stdin,
+                          capture_output=True,timeout=18)
 
 
 def oracle(raw):

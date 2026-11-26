@@ -1,0 +1,120 @@
+{
+  "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+  "compiler_sha256": "8ee357fa156fab6886f4eb22c3905bdbc7a017dfe6a1289868cd166525f0e9e7",
+  "manifest_sha256": "5b68c0fc3a36aefefe91b074d14b36762af6e026e5e2c67dcd5c1cd85a22c070",
+  "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "host": [
+    "Linux",
+    "DESKTOP-6L2NOTT",
+    "6.18.54.1-microsoft-standard-WSL2",
+    "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+    "x86_64"
+  ],
+  "pinned_cpu": 0,
+  "processes": "fresh, serial, alternating order",
+  "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+  "rows": [
+    {
+      "name": "matmul256",
+      "source": "tools/fast/canonical_matmul.sov",
+      "twin": "tools/fast/canonical_matmul.c",
+      "source_sha256": "07c10bfed9a3e8d68b9eb19b1f4a505c3de7453cb8145b92a11ec7ef6b3cefc1",
+      "twin_sha256": "9538be87ca9a90789be5c970cb13311f89fcba3f339fb449438f285710415b1a",
+      "input": {
+        "dimension": 256,
+        "scalar_type": "signed i64",
+        "multiply_accumulates": 16777216,
+        "a": "A[q]=(17*q+3)%31-15",
+        "b": "B[q]=(13*q+11)%29-14",
+        "layout": "row-major; i/j/k loop order"
+      },
+      "kernel_scope": "kernel call only; input allocation/construction, result I/O excluded",
+      "result_description": "all 65536 signed i64 cells, little endian",
+      "result_bytes": 524288,
+      "result_sha256": "e31785cc47ad518060ca6a776af593fb3a3cb09ac429693d653d4567d5687f72",
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-flto"
+      ],
+      "link_flags": [],
+      "sov_flags": [],
+      "expect_rc": 0,
+      "commands": {
+        "sov": [
+          "/root/sovren_fast/work/tmp/gemm-g2",
+          "/root/sovren_fast/tools/fast/canonical_matmul.sov",
+          "-o",
+          "/tmp/sov-canonical-2i1dp5pq/sov"
+        ],
+        "gcc": [
+          "gcc",
+          "-O3",
+          "-march=native",
+          "-flto",
+          "/root/sovren_fast/tools/fast/canonical_matmul.c",
+          "-o",
+          "/tmp/sov-canonical-2i1dp5pq/gcc"
+        ]
+      },
+      "repeat": 7,
+      "image_sha256": {
+        "sov": "9765d608446c7391da0aebeb20e0dd03d2a523733a6495c74bae504a864d50bd",
+        "gcc": "0f427376707d24a0710d3fbbf09f3ae54e20ad651645b810fa75b8b48fe56c88"
+      },
+      "kernel_samples_ns": {
+        "sov": [
+          1421600,
+          1375700,
+          2720400,
+          1352700,
+          1357500,
+          1344400,
+          2020600
+        ],
+        "gcc": [
+          22338500,
+          22769700,
+          23627700,
+          23713200,
+          23319400,
+          22292000,
+          22604300
+        ]
+      },
+      "wall_samples_ns": {
+        "sov": [
+          4159800,
+          3429000,
+          6010400,
+          3464800,
+          3449800,
+          4145400,
+          6474300
+        ],
+        "gcc": [
+          24999000,
+          26763900,
+          25990100,
+          25687100,
+          25418800,
+          25059800,
+          25114200
+        ]
+      },
+      "kernel_median_us": {
+        "sov": 1375.7,
+        "gcc": 22769.7
+      },
+      "wall_median_us": {
+        "sov": 4145.4,
+        "gcc": 25418.8
+      },
+      "kernel_ratio": 0.06,
+      "wall_ratio": 0.163,
+      "byte_equal": true,
+      "independent_reference": true
+    }
+  ],
+  "passed": true
+}
