@@ -3269,3 +3269,69 @@ do not replace those canonical rows.
 
 Evidence: c3b2b2-blockforward-{gate,regression,goose,audit,blur,fpdot,array_sum}.json.
 Compiler: `3f1e4dd6499da3e47261b70408140bec717c367bb14f7e1d5696c248c057f639`, 588,932 B.
+
+## C3b-2b-2r (2026-11-26, x86-64): keep short loop locals in existing homes across joins
+
+After ordinary allocation and IV promotion, a short mutable local may share
+an existing value home across forward CFG joins. The first store must
+dominate all loads; the active region, extended through every loaded
+snapshot's final use, must fit strictly inside one loop iteration without
+an interior back edge. The pass checks every overlapping value interval,
+all local snapshots and stored SSA sources, including the interval between
+a new source's definition and its eventual store. A source may not overwrite
+an old snapshot early or remain live beyond a later local overwrite.
+
+No register is reserved before value allocation. Other persistent homes,
+address-taken tasks, secret/float locals and raw parameters are excluded.
+Tasks with calls in loops skip the proof as a compile-cost heuristic; calls
+before loop entry, such as allocation, are allowed. The bounded local map
+reuses scratch storage. The existing emitters consume the resulting home.
+In unchanged Goose blur, the accumulator's four frame stores and two frame
+loads per interior iteration become register operations across both joins.
+
+New registered join_homes.py passes 24/24 semantic/trap fixtures, including
+six stencil sizes/iteration counts, one retained original-source snapshot,
+the unchanged Goose workload, branches, parameters, aliases, loop-carried
+values, zero loops and three checked traps. The independent reference
+recomputes intervals and set-intersection dominators, checks enclosing and
+interior back edges, call-free lifetimes and every interfering GPR owner.
+Normal/trace/SSA images match; a private pass-disabled compiler produces
+equivalent outputs/traps. An isolated probe executes the actual stored-value
+helper on 72 lifetime/clobber combinations. Three mutants are rejected:
+stored SSA values outliving overwrites, old snapshots live after a new source
+definition, and old-local loads between a new source's definition and store.
+
+Fresh sequential regression passes 34/34 selected checks, including bootstrap
+shipped == gen1 == gen2 == gen3 and determinism, conformance 58/58, Goose
+16/16, f64 2/2, kernels/sizes 3/3, native/fallback vectors and crypto, and the
+independent IR/CFG/SSA/allocation proofs. All 24 protected hi:1 bodies match
+7d21704. ARM64, old-cport and assembler remain untouched. Compiler size rises
+588,932 -> 594,373 B (+5,441 B).
+
+Pinned fresh-process serial/interleaved final-artifact runs use blocking waits.
+Baseline is 507fbe1; scope includes startup, input construction, kernel and
+output. Every output matches; raw scheduling/frequency outliers are retained.
+
+| workload | Sovren median | gcc median | prior median | Sovren/gcc | median paired Sovren/prior |
+|---|---:|---:|---:|---:|---:|
+| blur, 151 samples | 2.036 ms | 1.598 ms | 2.154 ms | 1.274x | 0.945x |
+| fpdot, 31 samples | 4.705 ms | 4.082 ms | 4.808 ms | 1.153x | 0.997x |
+| array_sum, 15 samples | 79.749 ms | 85.392 ms | 82.511 ms | 0.934x | 1.009x |
+
+Blur improves against the paired prior image, but still misses <=1.2x gcc.
+fpdot and array_sum images are byte-identical to the prior compiler's; their
+measured time differences are not codegen improvements. Array_sum samples
+are particularly noisy (roughly 60-147 ms across the three lanes).
+
+A separate 15-sample serial/interleaved compile comparison uses the same
+current source and blocking waits: self-build medians 88.465/87.498 ms
+(candidate/prior), paired ratio 1.016x; hello 2.067/2.182 ms, paired 0.983x.
+The initial unrestricted proof cost roughly 9% self-build time and was not
+shipped; the call-free-loop heuristic limits that cost. The smoke harness's
+120 ms self-build, 3.1 ms hello and 64.2 ms memcpy remain archived as observed;
+their plan targets remain open. No translation-speed closure is claimed.
+Step 1 and Steps 2-8 remain incomplete; absent historical matmul/f64-math
+fixtures are not replaced by scoped workloads.
+
+Evidence: c3b2b2-joinhomes-{gate,regression,goose,audit,blur,fpdot,array_sum,compile-pair}.json.
+Compiler: `815b091f80f668240a8dc3569c2b3c45c35fbb8c2f0e0020fb150147e7fd01d4`, 594,373 B.

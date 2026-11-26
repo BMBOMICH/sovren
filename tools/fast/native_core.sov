@@ -15953,6 +15953,216 @@ lir_x_bforward f n:
       dummy: lir_x_cnst(f,n)
   return lbf_count
 
+# A value already using the proposed local home must be that local's load,
+# or a stored value whose early definition cannot overwrite an old snapshot.
+lir_x_jvalue v s f n:
+  if lir_x_srslot(v) is s
+    return 1
+  ljv_def: peek_i64(arena + IR_VDEF_AT,v * 8)
+  ljv_last: peek_i64(arena + IR_VLU_AT,v * 8)
+  ljv_st: 0 - 1
+  ljv_i: f
+  as long as ljv_i < n
+    ljv_p: ir_base + ljv_i * 16
+    ljv_w0: peek_i64(ljv_p,0)
+    ljv_w1: peek_i64(ljv_p,8)
+    if band(ljv_w0,255) is IROP_ST_LOC
+      ljv_s: band(bshr(ljv_w0,48),65535) + band(ljv_w1,255) * 65536 - 1
+      if ljv_s is s
+        if ljv_st >= 0
+          if ljv_i < ljv_last
+            return 0
+        if band(bshr(ljv_w1,8),16777215) is v
+          if ljv_st < 0
+            ljv_st: ljv_i
+    ljv_i: ljv_i + 1
+  if ljv_st < 0
+    return 0
+  ljv_i: f
+  as long as ljv_i < ljv_st
+    ljv_p: ir_base + ljv_i * 16
+    ljv_w0: peek_i64(ljv_p,0)
+    ljv_w1: peek_i64(ljv_p,8)
+    if band(ljv_w0,255) is IROP_LD_LOC
+      if band(bshr(ljv_w1,8),16777215) - 1 is s
+        if ljv_i >= ljv_def
+          return 0
+        ljv_d: band(bshr(ljv_w0,48),65535) + band(ljv_w1,255) * 65536
+        if peek_i64(arena + IR_VLU_AT,ljv_d * 8) > ljv_def
+          return 0
+    ljv_i: ljv_i + 1
+  return 1
+
+# Coalesce a short mutable local across forward CFG joins with an existing
+# value home. No register is removed from ordinary value allocation.
+# A dominating first store and no back edge through the active region prove
+# that each execution starts with a fresh value. Calls, aliases, parameters,
+# secrets, floats and live snapshots conservatively retain frame storage.
+lir_x_jcheck f n s first end h:
+  if h < 1 or h > 9
+    return 0
+  ljc_k: 0
+  as long as ljc_k < loc_n
+    if lir_x_lhom(ljc_k) is h
+      return 0
+    ljc_k: ljc_k + 1
+  if lir_x_ipsafe(f,n,s) is 0
+    return 0
+  ljc_fb: band(bshr(peek_i64(ir_base + first * 16,0),24),16777215)
+  ljc_hot: 0
+  ljc_i: f
+  as long as ljc_i < n
+    ljc_p: ir_base + ljc_i * 16
+    ljc_w0: peek_i64(ljc_p,0)
+    ljc_w1: peek_i64(ljc_p,8)
+    ljc_op: band(ljc_w0,255)
+    if ljc_i >= first
+      if ljc_i <= end
+        if lir_x_iscall(ljc_op) is 1
+          return 0
+    if ljc_op is IROP_LD_LOC
+      if band(bshr(ljc_w1,8),16777215) - 1 is s
+        if ljc_i < first
+          return 0
+        ljc_lb: band(bshr(ljc_w0,24),16777215)
+        if lir_x_dominates(ljc_fb,ljc_lb) is 0
+          return 0
+    if ljc_op is IROP_JMP or ljc_op is IROP_BR
+      ljc_b: band(bshr(ljc_w1,8),16777215) - ir_lab_base
+      if ljc_b >= 1
+        if ljc_b <= cfg_n
+          ljc_head: peek_i64(arena + IR_LROW_AT,ljc_b * 8)
+          if ljc_head <= ljc_i
+            if ljc_head < first and ljc_i > end
+              ljc_hot: 1
+            if ljc_i >= first
+              if ljc_head <= end
+                if ljc_i <= end or ljc_head >= first
+                  return 0
+    ljc_i: ljc_i + 1
+  if ljc_hot is 0
+    return 0
+  ljc_top: ir_vn + 1
+  if ljc_top > IR_VMAX
+    ljc_top: IR_VMAX
+  ljc_v: 1
+  as long as ljc_v <= ljc_top
+    if peek_i32(arena + IR_VLOC_AT,ljc_v * 4) is h
+      ljc_ds: peek_i64(arena + IR_VDEF_AT,ljc_v * 8)
+      ljc_lu: peek_i64(arena + IR_VLU_AT,ljc_v * 8)
+      if ljc_ds >= 0
+        if ljc_lu >= ljc_ds
+          if ljc_ds <= end
+            if ljc_lu >= first
+              if lir_x_jvalue(ljc_v,s,f,n) is 0
+                return 0
+    ljc_v: ljc_v + 1
+  return 1
+
+lir_x_jhome f n:
+  if cfg_n <= 2
+    return 0
+  # Spend the local/interval proof budget only in call-free loop tasks.
+  # Parser/compiler loops normally call helpers; their local homes cannot
+  # amortize this pass. Calls before the loops (such as allocation) are fine.
+  ljh_call: f - 1
+  ljh_loop: 0
+  ljh_i: f
+  as long as ljh_i < n
+    ljh_q: ir_base + ljh_i * 16
+    ljh_op: band(peek_i64(ljh_q,0),255)
+    if ljh_op is IROP_LEA_LOC
+      return 0
+    if lir_x_iscall(ljh_op) is 1
+      ljh_call: ljh_i
+    if ljh_op is IROP_JMP or ljh_op is IROP_BR
+      ljh_b: band(bshr(peek_i64(ljh_q,8),8),16777215) - ir_lab_base
+      if ljh_b >= 1 and ljh_b <= cfg_n
+        ljh_head: peek_i64(arena + IR_LROW_AT,ljh_b * 8)
+        if ljh_head < ljh_i
+          ljh_loop: 1
+          if ljh_call >= ljh_head
+            return 0
+    ljh_i: ljh_i + 1
+  if ljh_loop is 0
+    return 0
+  ljh_top: loc_n
+  if ljh_top > 4096
+    ljh_top: 4096
+  ljh_map: arena + IPS_TMP
+  ljh_s: 0
+  as long as ljh_s < ljh_top
+    poke_i64(ljh_map,ljh_s * 16,0)
+    poke_i64(ljh_map,ljh_s * 16 + 8,0)
+    ljh_s: ljh_s + 1
+  ljh_i: f
+  as long as ljh_i < n
+    ljh_p: ir_base + ljh_i * 16
+    ljh_w0: peek_i64(ljh_p,0)
+    ljh_w1: peek_i64(ljh_p,8)
+    ljh_op: band(ljh_w0,255)
+    if ljh_op is IROP_LEA_LOC
+      return 0
+    ljh_s: 0 - 1
+    if ljh_op is IROP_LD_LOC
+      ljh_s: band(bshr(ljh_w1,8),16777215) - 1
+    if ljh_op is IROP_ST_LOC or ljh_op is IROP_PARAM
+      ljh_s: band(bshr(ljh_w0,48),65535) + band(ljh_w1,255) * 65536 - 1
+    if ljh_s >= 0
+      if ljh_s < ljh_top
+        ljh_m: ljh_map + ljh_s * 16
+        if ljh_op is IROP_PARAM
+          poke_i32(ljh_m,0,NONE32)
+        if ljh_op is IROP_ST_LOC
+          if peek_i32(ljh_m,0) is 0
+            poke_i32(ljh_m,0,ljh_i + 1)
+          poke_i32(ljh_m,12,peek_i32(ljh_m,12) + 1)
+        if ljh_op is IROP_LD_LOC
+          poke_i32(ljh_m,8,peek_i32(ljh_m,8) + 1)
+          ljh_v: band(bshr(ljh_w0,48),65535) + band(ljh_w1,255) * 65536
+          ljh_last: peek_i64(arena + IR_VLU_AT,ljh_v * 8)
+          if ljh_last > peek_i32(ljh_m,4)
+            poke_i32(ljh_m,4,ljh_last)
+        if ljh_i > peek_i32(ljh_m,4)
+          poke_i32(ljh_m,4,ljh_i)
+    ljh_i: ljh_i + 1
+  ljh_count: 0
+  ljh_i: f
+  as long as ljh_i < n
+    ljh_p: ir_base + ljh_i * 16
+    ljh_w0: peek_i64(ljh_p,0)
+    ljh_w1: peek_i64(ljh_p,8)
+    if band(ljh_w0,255) is IROP_LD_LOC
+      ljh_s: band(bshr(ljh_w1,8),16777215) - 1
+      if ljh_s >= 0
+        if ljh_s < ljh_top
+          ljh_m: ljh_map + ljh_s * 16
+          ljh_first: peek_i32(ljh_m,0)
+          if ljh_first > 0 and ljh_first is not NONE32
+            if peek_i32(ljh_m,8) >= 2 and peek_i32(ljh_m,12) >= 2
+              if band(peek_byte(loc_t,ljh_s),10) is 0
+                if lir_x_lhom(ljh_s) is 0
+                  ljh_d: band(bshr(ljh_w0,48),65535) + band(ljh_w1,255) * 65536
+                  ljh_h: peek_i32(arena + IR_VLOC_AT,ljh_d * 4)
+                  ljh_first: ljh_first - 1
+                  ljh_end: peek_i32(ljh_m,4)
+                  if lir_x_jcheck(f,n,ljh_s,ljh_first,ljh_end,ljh_h) is 1
+                    poke_i32(arena + IR_LHOM_AT,ljh_s * 4,ljh_h)
+                    ljh_k: f
+                    as long as ljh_k < n
+                      ljh_q: ir_base + ljh_k * 16
+                      if band(peek_i64(ljh_q,0),255) is IROP_LD_LOC
+                        if band(bshr(peek_i64(ljh_q,8),8),16777215) - 1 is ljh_s
+                          ljh_v: band(bshr(peek_i64(ljh_q,0),48),65535) + band(peek_i64(ljh_q,8),255) * 65536
+                          poke_i32(arena + IR_VLOC_AT,ljh_v * 4,ljh_h)
+                      ljh_k: ljh_k + 1
+                    if ljh_h >= 5
+                      lcr_mask: bor(lcr_mask,bshl(1,ljh_h - 5))
+                    ljh_count: ljh_count + 1
+          poke_i32(ljh_m,0,0)
+    ljh_i: ljh_i + 1
+  return ljh_count
+
 close_task:
   if task_id is 0 
        return 0
@@ -16016,6 +16226,7 @@ close_task:
   if LICM_PASS is 1
     dummy: lir_x_licm(ir_fn_start,ir_body_n)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)
+  dummy: lir_x_jhome(ir_fn_start,ir_body_n)
   dummy: ir_verify(clen)
   if ir_fail > 0
     if bad is 0

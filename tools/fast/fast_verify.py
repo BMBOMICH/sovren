@@ -83,6 +83,8 @@ CHECKS = [
      [PY, 'tools/fast/register_coalesce.py'], 15),
     ('irreloads', 'local reloads versus CFG reaching stores, joins, loops and aliases',
      [PY, 'tools/fast/block_forward.py'], 15),
+    ('irjoins', 'mutable local homes, independent dominance, lifetimes and clobbers',
+     [PY, 'tools/fast/join_homes.py'], 15),
     ('ircopies', 'immutable value copies, metadata, calls and loop snapshots',
      [PY, 'tools/fast/copy_values.py'], 15),
     ('intervals', 'exact value reads, nested-loop intervals and free IV homes',
