@@ -3022,3 +3022,49 @@ The smoke harness still reports self-build 81 ms, hello 2.4 ms and memcpy
 36.5 ms, above the plan targets. Step 1 and Steps 2-8 remain open.
 Evidence: c3b2b2-mulstrength-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
 Compiler: `14602f52d167fd2c1e0d9f83e6ef98a0792bae51bd141c9ac6d618f474b0eddf`, 614,329 B (59cb53d: 613,166 B).
+
+## C3b-2b-2m (2026-11-26, x86-64): propagate immutable IR copies
+
+After range analysis and before dead-row elimination, semantic value operands
+and call/memory argument values resolve to the original immutable SSA value.
+A bounded, flattened map reuses the completed splice/range scratch region;
+its initialization stops at ir_vn + 1. Raw PARAM/store destinations, labels,
+symbols, literal offsets/lengths, side-table indices, packed chain descriptors
+and spare scale bytes retain their meanings. Unknown operations are left
+alone. Existing DCE removes unused MOVs and liveness now spans the original
+definition through its final consumers. Stores/calls cannot turn a snapshot
+into a reread of mutable local or heap storage.
+
+New copy_values.py passes 18/18 fixtures: 64-copy chains, both branch arms,
+seven call arguments, nested/zero/short loops, snapshots across stores and
+counter updates, checked bounds/traps, floating operators, literal metadata
+and address-taken locals. An independent Python classifier checks every
+traced operand rewrite, metadata word and argument count. Normal/trace/SSA
+images match exactly; a private pass-disabled compiler independently produces
+the same outputs/traps. Two injected faults (lost direct rewrite and lost
+call-argument rewrite) are rejected on their corresponding fixtures.
+
+Fresh sequential regression passes 29/29 selected checks, including bootstrap
+shipped == gen1 == gen2 == gen3 and determinism; conformance 58/58; f64 2/2;
+FMA, crypto native/fallback, vectors 34/34, specialization/match 32/32, print
+18/18, Goose 16/16; IR/SSA/CFG/executor; divmod 11/11; strengths 16/16 plus
+1,100 register encodings; copies 18/18; intervals 19/19; ranges 21/21;
+diagnostics 12/12; kernels and sizes 3/3; memory, escape, collections, flags,
+sugar, dead-symbol and no-cache checks. All 24 protected hi:1 bodies match
+7d21704. ARM64, old-cport and assembler remain untouched.
+
+Pinned fresh-process serial interleaved final-artifact measurements:
+
+| workload | Sovren median | gcc median | a6ca2d5 median | Sovren/gcc |
+|---|---:|---:|---:|---:|
+| blur, 61 samples, gcc -O2 | 2.904 ms | 2.331 ms | 3.054 ms | 1.245x |
+| fpdot, 15 samples, gcc -O2 | 4.215 ms | 3.676 ms | 4.109 ms | 1.147x |
+| array_sum, 15 samples, gcc -O3 -march=native | 46.105 ms | 43.935 ms | 46.330 ms | 1.049x |
+
+Blur is 4.9% faster than the interleaved prior-compiler lane, but remains
+above <=1.2x gcc. fpdot's minimum ratio is 1.189x; timing noise remains in
+these process-wide samples, so no fpdot speedup is claimed. Array_sum remains
+within the existing parity range. The smoke harness reports self-build 85 ms,
+hello 2.1 ms and memcpy 36.3 ms, above their plan targets. Step 1 and Steps
+2-8 remain open. Evidence: c3b2b2-copyprop-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
+Compiler: `b235199fd24f287a00b387279cc8a719fc2f65210af6b86449324af48d95b1ce`, 611,391 B (a6ca2d5: 614,329 B).

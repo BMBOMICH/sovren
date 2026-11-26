@@ -11723,6 +11723,80 @@ lir_x_iprom f n:
                                   return lip_count
     lip_i: lip_i + 1
   return lip_count
+# Resolve immutable value copies before liveness and allocation. The splice
+# window is free after range analysis. Its bounded map contains canonical
+# stored value IDs; each copy records an already-flattened source.
+lir_x_copyval v top:
+  if v > 0
+    if v <= top
+      lcp_v: peek_i32(arena + IPS_TMP,v * 4)
+      if lcp_v > 0
+        return lcp_v
+  return v
+lir_x_copies f n:
+  lcp_top: ir_vn + 1
+  if lcp_top > IR_VMAX
+    lcp_top: IR_VMAX
+  lcp_i: 0
+  as long as lcp_i <= lcp_top
+    poke_i32(arena + IPS_TMP,lcp_i * 4,0)
+    lcp_i: lcp_i + 1
+  lcp_changed: 0
+  lcp_i: f
+  as long as lcp_i < n
+    lcp_p: ir_base + lcp_i * 16
+    lcp_w0: peek_i64(lcp_p,0)
+    lcp_w1: peek_i64(lcp_p,8)
+    lcp_op: band(lcp_w0,255)
+    lcp_d: band(bshr(lcp_w0,48),65535) + band(lcp_w1,255) * 65536
+    lcp_u0: band(bshr(lcp_w1,8),16777215)
+    lcp_u1: band(bshr(lcp_w1,32),16777215)
+    # Only semantic value fields may change. Literal write offsets, raw PARAM
+    # slots, labels, symbol IDs and packed chain descriptors stay metadata.
+    lcp_rm: 0
+    if lcp_op >= 3
+      if lcp_op <= IROP_JMP
+        lcp_rm: lir_x_reads(lcp_op)
+    if lcp_op >= IROP_FADD
+      if lcp_op <= IROP_FEQ
+        lcp_rm: lir_x_reads(lcp_op)
+    if lcp_op is IROP_PRINT or lcp_op is IROP_PSTR
+      lcp_rm: 1
+    if band(lcp_rm,1) is 1
+      lcp_a: lir_x_copyval(lcp_u0,lcp_top)
+      if lcp_a is not lcp_u0
+        lcp_w1: lcp_w1 - lcp_u0 * 256 + lcp_a * 256
+        lcp_u0: lcp_a
+        lcp_changed: lcp_changed + 1
+    if band(lcp_rm,2) is 2
+      lcp_b: lir_x_copyval(lcp_u1,lcp_top)
+      if lcp_b is not lcp_u1
+        lcp_w1: lcp_w1 - bshl(lcp_u1,32)
+        lcp_w1: lcp_w1 + bshl(lcp_b,32)
+        lcp_changed: lcp_changed + 1
+    poke_i64(lcp_p,8,lcp_w1)
+    if lcp_op is IROP_MOV
+      if lcp_d > 0
+        if lcp_d <= lcp_top
+          poke_i32(arena + IPS_TMP,lcp_d * 4,lcp_u0)
+    if lcp_op is IROP_CALL or lcp_op is IROP_MEM_LD or lcp_op is IROP_MEM_ST
+      lcp_pk: lcp_u1 - 1
+      lcp_k: bshr(lcp_pk,4)
+      lcp_count: band(lcp_pk,15)
+      lcp_j: 0
+      as long as lcp_j < lcp_count
+        lcp_v: peek_i32(arena + IR_ARG_AT,lcp_k * 4) + 1
+        lcp_a: lir_x_copyval(lcp_v,lcp_top)
+        if lcp_a is not lcp_v
+          poke_i32(arena + IR_ARG_AT,lcp_k * 4,lcp_a - 1)
+          lcp_changed: lcp_changed + 1
+        lcp_k: peek_i32(arena + IR_ARG_PV,lcp_k * 4) - 1
+        lcp_j: lcp_j + 1
+    lcp_i: lcp_i + 1
+  if lcp_changed > 0
+    lir_iv_ok: 0
+  return lcp_changed
+
 lir_x_alloc f n:
   lcr_mask: 0
   lcr_pad: 0
@@ -15822,6 +15896,7 @@ close_task:
     dummy: lir_x_sr(ir_fn_start,ir_body_n)
   if BCE_PASS is 1
     dummy: lir_x_bce(ir_fn_start,ir_body_n)
+  dummy: lir_x_copies(ir_fn_start,ir_body_n)
   if DCE_PASS is 1
     ldx_n: ir_body_n
     as long as 1 = 1
