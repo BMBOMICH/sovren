@@ -42,7 +42,8 @@ def measure(exe, runs=5):
     # median of five so the gate reports the kernel and not the neighbour.
     vals = []
     for _ in range(runs):
-        t = subprocess.run([str(exe)], capture_output=True, timeout=300)
+        t = subprocess.run(['timeout', '-k', '2s', '15s', str(exe)],
+                           capture_output=True, timeout=18)
         if t.returncode != 0:
             raise SystemExit(f'{exe.name}: exit {t.returncode}')
         vals.append(int(t.stdout.split()[0]))

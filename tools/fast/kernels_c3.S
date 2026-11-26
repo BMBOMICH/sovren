@@ -24,10 +24,23 @@ k_mset:
     jz 13f
     subq %r8, %rdx
 12:
+    cmpq $128, %r8
+    jb 15f
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu %ymm0, 32(%rdi)
+    vmovdqu %ymm0, 64(%rdi)
+    vmovdqu %ymm0, 96(%rdi)
+    addq $128, %rdi
+    subq $128, %r8
+    jmp 12b
+15:
+    testq %r8, %r8
+    jz 10b
+16:
     vmovdqu %ymm0, (%rdi)
     addq $32, %rdi
     subq $32, %r8
-    jnz 12b
+    jnz 16b
     jmp 10b
 13:
     testq %rdx, %rdx
@@ -53,10 +66,23 @@ k_mset:
     jz 13b
     subq %r8, %rdx
 23:
+    cmpq $128, %r8
+    jb 24f
+    vmovntdq %ymm0, (%rdi)
+    vmovntdq %ymm0, 32(%rdi)
+    vmovntdq %ymm0, 64(%rdi)
+    vmovntdq %ymm0, 96(%rdi)
+    addq $128, %rdi
+    subq $128, %r8
+    jmp 23b
+24:
+    testq %r8, %r8
+    jz 25f
     vmovntdq %ymm0, (%rdi)
     addq $32, %rdi
     subq $32, %r8
-    jnz 23b
+    jnz 24b
+25:
     sfence
     jmp 10b
 9:
@@ -124,12 +150,30 @@ k_mcopy:
     jz 13f
     subq %r8, %rdx
 14:
+    cmpq $128, %r8
+    jb 15f
+    vmovdqu (%rsi), %ymm0
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu 32(%rsi), %ymm0
+    vmovdqu %ymm0, 32(%rdi)
+    vmovdqu 64(%rsi), %ymm0
+    vmovdqu %ymm0, 64(%rdi)
+    vmovdqu 96(%rsi), %ymm0
+    vmovdqu %ymm0, 96(%rdi)
+    addq $128, %rdi
+    addq $128, %rsi
+    subq $128, %r8
+    jmp 14b
+15:
+    testq %r8, %r8
+    jz 10b
+16:
     vmovdqu (%rsi), %ymm0
     vmovdqu %ymm0, (%rdi)
     addq $32, %rdi
     addq $32, %rsi
     subq $32, %r8
-    jnz 14b
+    jnz 16b
     jmp 10b
 13:
     testq %rdx, %rdx

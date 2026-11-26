@@ -307,8 +307,14 @@ def main():
             ('global-rip-offset','  dummy: rf_add(off)\n  return 0\nlir_x_fldx k v:', '  dummy: rf_add(off + 8)\n  return 0\nlir_x_fldx k v:'),
             ('global-high-bank','  if k >= 8\n    poke_byte(code,clen,68)\n    clen: clen + 1\n  poke_byte(code,clen,15)',
              '  if k >= 8\n    poke_byte(code,clen,64)\n    clen: clen + 1\n  poke_byte(code,clen,15)')]:
-            assert core.count(old)==1,(name,core.count(old))
-            compiler=build(cc,core.replace(old,new,1),'cc-mutant-'+name,['--unsafe','--allow-fs'])[0]
+            # Both global snapshots and FP literal operands use RIP-relative
+            # SSE encodings. Mutate only the global-load helper under test.
+            start=core.index('lir_x_fglob k off:\n')
+            end=core.index('lir_x_fldx k v:\n',start)+len('lir_x_fldx k v:\n')
+            target=core[start:end]
+            assert target.count(old)==1,(name,target.count(old))
+            changed=core[:start]+target.replace(old,new,1)+core[end:]
+            compiler=build(cc,changed,'cc-mutant-'+name,['--unsafe','--allow-fs'])[0]
             out,_=build(compiler,source,'mutant-'+name);p=run([out],inp)
             assert p.returncode!=0 or p.stdout!=outputs['normal'],('global load mutant survived',name)
             rejected.append(name)

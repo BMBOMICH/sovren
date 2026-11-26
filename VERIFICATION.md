@@ -4164,3 +4164,40 @@ Evidence: `c3b2b2-smalltrig-{gate,paired,math-roofline,canonical,goose}.json`.
 Small-kernel source SHA-256: `5fc92cfd2162fd66a2402ff8ea3eb2abcfe6500d4801e6850b79056fa92fc705`;
 retained fixture SHA-256: `7f68c8afb8c4b1c2ed360774e1ade3ec3ffbdea68467779eb03a632f8dd165f9`.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+
+## C3b-2b-2ah (2026-11-26, x86-64): close out pending literal, unary and AVX2 changes
+
+Regenerated the embedded `hw_cha_addr` blob from `kernels_c3.S` after the
+128-byte AVX2 memory-loop changes moved the assembly alignment. The ChaCha20
+and CPU-state blobs now match the assembled bytes exactly. `kernelgen` is
+registered in `fast_verify.py` so subsequent assembly edits cannot leave
+these embedded bytes stale without failing the sweep.
+
+The pending changes preserve native floating unary negation as an exact
+IR sign-bit XOR, clone pure integer unary summaries with their opcode and
+metadata intact, and fold binary64 right-side literals into RIP-relative
+SSE operands without losing their bit patterns. The AVX2 set/copy kernels
+process four vectors per large iteration. Fresh dedicated gates pass:
+float literal operands (four compiler lanes, three fixtures, both mutants
+rejected), native float negation (four lanes and missing-XOR mutant), pure
+unary inlining (15 cases), and all 965 guarded memory-kernel cases.
+
+Fresh x86 bootstrap verifies `shipped == gen1 == gen2 == gen3`, deterministic
+seed builds and the launcher build. The full sequential sweep was run with
+`SOV_X86_ONLY=1` and a 1-GiB address-space limit: **49/53 checks passed**.
+This is not an all-green sweep. Its language, container, limits and atomic
+checks remain red. The language/container/atomic drivers still exercise
+the parked ARM64 compiler even with that environment variable. The x86
+8-MB single-function failure, incorrect atomics, and platform-file failure
+also reproduce with the unchanged `d8a166d` compiler; their retained
+comparison appears in the closeout evidence. These are existing defects,
+not reasons to weaken or omit those gates. No roofline or later roadmap
+step is declared complete by this closeout.
+
+Compiler SHA-256: `7e635b7b5a20017e49bf28cfb1464f521b9b3fee20198d15aa907bc6aa5055ff`;
+size: 601,957 B. Source SHA-256:
+`e19c860ad22e93b901367e53abdfefa0dba5dc619d8657c080ec87d4be5b9f49`.
+Evidence: `c3b2b2-pending-closeout.json`, `c3b2b2-float-literals-gate.json`,
+`c3b2b2-native-float-negation.json`, `c3b2b2-unary-inline.json`, and
+`memory-kernels.json`. The old-cport, assembler and ARM64 files are untouched.
