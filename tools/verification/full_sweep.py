@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Sequential, locked, cold release verification. No quick mode or result reuse."""
+from __future__ import annotations
+import argparse
+import ast
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from common import ROOT,pins,sha
+
+PY=sys.executable
+def plan():
+    checks=[]
+    def add(name,cmd,**meta):checks.append(dict(id=name,command=list(map(str,cmd)),**meta))
+    # Twice, independently, including both architecture chains each time.
+    add("bootstrap-1",["sh","bootstrap.sh"])
+    add("bootstrap-2",["sh","bootstrap.sh"])
+    for lane,compiler,runner,parts in [
+        ("x86","compilers/linux/compiler","",24),
+        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",48)]:
+        for part in range(1,parts+1):
+            add(f"conformance233-{lane}-{part:02}",
+                [PY,"tools/verification/conformance.py","--compiler",ROOT/compiler,
+                 "--runner",runner,"--shard",f"{part}/{parts}"],json_output=True)
+    for part in range(1,9):
+        add(f"libraries-{part:02}",[PY,"tools/verification/libraries.py","--shard",f"{part}/8"],json_output=True)
+    for part in range(1,10):
+        add(f"workloads-{part:02}",[PY,"tools/verification/workloads.py","--shard",f"{part}/9"],json_output=True)
+    for part in range(1,5):
+        add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
+    add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
+    add("release-installers",[PY,"tools/verification/installers.py"],json_output=True)
+    add("release-policy",[PY,"tools/verification/policy.py"],json_output=True)
+    # Importing defines the inventory without invoking main() or running tests.
+    spec=importlib.util.spec_from_file_location("fast_inventory",ROOT/"tools/fast/fast_verify.py")
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    for cid,desc,cmd,_ in mod.CHECKS:
+        if cid in {"selfhost","goose","conformance"}:continue
+        add("fast-"+cid,cmd,description=desc)
+    for name in ("sum","push","strlist","records","tree","interp","graph","words",
+                 "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
+        add("goose-"+name,[PY,"tools/fast/goose.py","--only",name,"--verify-only"],json_output=True)
+    for name in ("sum","push","strlist","records","tree","interp","graph","words",
+                 "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
+        add("goose-arm64-"+name,[PY,"tools/verification/goose_arm64.py","--name",name],json_output=True)
+    # Explicitly avoid the legacy full master entry point and quick mode.
+    spec=importlib.util.spec_from_file_location("master_inventory",ROOT/"tools/verification/master_check.py")
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    for name in mod.CHECKS:
+        add(name,[PY,"tools/verification/master_check.py","--check",name],json_output=True)
+    add("autores",[PY,"tools/fast/autores_gate.py"])
+    add("output-failure-paths",[PY,"tests/conformance/output_safety.py"],json_output=True)
+    add("release-pins",[PY,"tools/release_pins.py","--check"])
+    add("registry-pins",[PY,"tools/release/registry.py","--check"])
+    for entry in json.loads((ROOT/"compilers/registry.json").read_bytes())["entries"]:
+        add("fleet-"+entry["id"],[PY,"tools/fast/rollout_probe.py","--only",entry["id"]],
+            json_output=True,fleet=True)
+    return checks
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--list",action="store_true")
+    ap.add_argument("--only",help="comma-separated exact check IDs for iteration")
+    ap.add_argument("--output",type=Path,default=ROOT/"tools/fast/evidence/final-suite.json")
+    a=ap.parse_args()
+    checks=plan();all_ids=[c["id"] for c in checks]
+    if len(set(all_ids))!=len(all_ids):raise SystemExit("duplicate check ID")
+    if a.list:
+        for c in checks:print(c["id"])
+        return 0
+    wanted=set(a.only.split(",")) if a.only else set(all_ids)
+    unknown=wanted-set(all_ids)
+    if unknown:ap.error("unknown checks: "+",".join(sorted(unknown)))
+    checks=[c for c in checks if c["id"] in wanted]
+    initial=pins();rows=[]
+    started=datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with tempfile.TemporaryDirectory(prefix="sov-final-suite-") as td:
+        d=Path(td)
+        for i,check in enumerate(checks):
+            evidence=d/"result.json";evidence.unlink(missing_ok=True)
+            command=check["command"][:]
+            if check.get("json_output"):command.extend(["--output",str(evidence)])
+            # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
+            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
+            shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
+                   f"export TMPDIR={shlex.quote(str(scratch))}; "
+                   "timeout -k 2s 15s "+shlex.join(command))
+            t0=time.monotonic()
+            try:
+                p=subprocess.run(["flock","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
+                                 cwd=ROOT,capture_output=True,timeout=320)
+                rc=p.returncode;log=(p.stdout+p.stderr).decode(errors="replace").replace(td,"<scratch>")
+            except (OSError,subprocess.TimeoutExpired) as exc:
+                rc=125;log=str(exc)
+            payload=None
+            if evidence.is_file():
+                try:payload=json.loads(evidence.read_bytes())
+                except (ValueError,OSError):rc=1
+            passed=rc==0
+            if check.get("json_output") and payload is None:passed=False
+            if payload and "pass_all" in payload:passed=passed and payload["pass_all"]
+            if check.get("fleet"):
+                fleet=payload.get("rows",[]) if payload else []
+                passed=passed and len(fleet)==1 and fleet[0]["emit"]=="yes"
+            row=dict(id=check["id"],passed=passed,rc=rc,seconds=round(time.monotonic()-t0,4),
+                     command=check["command"],tail=log.splitlines()[-16:])
+            if payload is not None:
+                # Evidence is retained as audit output only; never an input to a test.
+                row["evidence"]=payload
+            rows.append(row)
+            print(f"{i+1}/{len(checks)} {'PASS' if passed else 'FAIL'} {check['id']} {row['seconds']:.2f}s",flush=True)
+            if not passed:
+                for line in row["tail"][-3:]:print("  "+line,flush=True)
+            import shutil
+            shutil.rmtree(scratch)
+            final=pins()
+            doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=final!=initial,
+                     complete_sweep=not a.only,required_checks=all_ids,
+                     passed=sum(r["passed"] for r in rows),total=len(rows),checks=rows,
+                     pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
+                     guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
+                                     timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
+                                     result_cache=False),git_commit=subprocess.check_output(
+                                         ["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip())
+            a.output.parent.mkdir(parents=True,exist_ok=True)
+            a.output.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
+    print(f"{doc['passed']}/{doc['total']} checks passed; complete={doc['complete_sweep']}; drift={doc['input_drift']}")
+    return 0 if all(r["passed"] for r in rows) and not doc["input_drift"] else 1
+if __name__=="__main__":raise SystemExit(main())

@@ -1,0 +1,65 @@
+"""Fresh-process evidence utilities. No result is reused as a build cache."""
+from __future__ import annotations
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import signal
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPILERS = ("compilers/linux/compiler", "compilers/linux/arm64/compiler.arm64")
+INPUTS = (*COMPILERS, "tools/fast/native_core.sov", "tools/fast/native_core_arm64.sov",
+          "tools/fast/rt.sov", "tools/fast/rt_arm64.sov")
+LIMIT = 1024 * 1024 * 1024
+
+def constrain():
+    def terminated(signum, frame):
+        raise SystemExit(124)
+    signal.signal(signal.SIGTERM, terminated)
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def pins(paths=INPUTS):
+    result = {p: sha((ROOT / p).read_bytes()) for p in paths}
+    library = sorted((ROOT / "library").rglob("*.sov"))
+    inventory = "\\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library)
+    result["@library-tree"] = sha(inventory.encode())
+    for p in ("bin/sov.py", "compilers/registry.json", "tests/conformance/full_language_cases.json"):
+        result[p] = sha((ROOT / p).read_bytes())
+    return result
+
+def run(command, cwd=ROOT, env=None):
+    start = time.monotonic()
+    try:
+        p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
+                           cwd=cwd, env=env, capture_output=True, timeout=18)
+        return {"rc": p.returncode, "stdout": p.stdout.decode("utf-8", "replace"),
+                "stderr": p.stderr.decode("utf-8", "replace"),
+                "seconds": round(time.monotonic() - start, 6)}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"rc": 125, "stdout": "", "stderr": str(exc),
+                "seconds": round(time.monotonic() - start, 6)}
+
+def report(kind, rows, output, before, **extra):
+    after = pins()
+    drift = before != after
+    result = dict(schema=1, kind=kind, input_sha256=before, input_drift=drift,
+                  rows=rows, total=len(rows), passed=sum(bool(r["passed"]) for r in rows),
+                  pass_all=bool(rows) and all(r["passed"] for r in rows) and not drift,
+                  memory_limit_bytes=LIMIT, process_timeout_seconds=15,
+                  execution_scope="x86-64 WSL/Linux; ARM64 only where an explicit QEMU runner is recorded",
+                  **extra)
+    if output:
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    print(f"{kind}: {result['passed']}/{len(rows)}" + (" INPUT DRIFT" if drift else ""), flush=True)
+    return 0 if result["pass_all"] else 1

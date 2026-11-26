@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Generate final release documents exclusively from matching executable evidence."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+from common import ROOT,pins,sha
+
+BEGIN="<!-- FINAL-EVIDENCE:BEGIN -->"
+END="<!-- FINAL-EVIDENCE:END -->"
+def output(path,text,check,append=False):
+    path=ROOT/path
+    if append:
+        current=path.read_text() if path.is_file() else "# "+path.stem.replace("_"," ").title()+"\n"
+        if BEGIN in current:
+            if END not in current:raise SystemExit(f"unterminated generated block: {path.name}")
+            current=re.sub(re.escape(BEGIN)+r".*?"+re.escape(END),lambda _:BEGIN+"\n"+text.rstrip()+"\n"+END,
+                           current,flags=re.S)
+        else:current=current.rstrip()+"\n\n"+BEGIN+"\n"+text.rstrip()+"\n"+END+"\n"
+        text=current
+    text=text.rstrip()+"\n"
+    if check:
+        if not path.is_file() or path.read_text()!=text:raise SystemExit(f"{path.name}: generated content is stale")
+    else:path.write_text(text)
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--evidence",required=True,type=Path)
+    ap.add_argument("--check",action="store_true");ap.add_argument("--allow-partial",action="store_true")
+    a=ap.parse_args();doc=json.loads(a.evidence.read_bytes())
+    if doc["input_sha256"]!=pins() or doc["input_drift"]:raise SystemExit("evidence does not match current inputs")
+    if not doc["complete_sweep"] and not a.allow_partial:raise SystemExit("final documents require the complete sweep")
+    rows=doc["checks"];failed=[r["id"] for r in rows if not r["passed"]]
+    summary=f"Observed gates: **{doc['passed']}/{doc['total']} passed**."
+    scope=("This is a complete sequential sweep." if doc["complete_sweep"] else
+           "This is partial preparation evidence and does not qualify a release.")
+    overall="PASS" if doc.get("pass_all") else "FAIL"
+    details=[summary,"",scope,f"Release qualification: **{overall}**.","",
+             "All compile and execution probes use fresh processes, a 15-second",
+             "timeout with 2-second kill grace, the shared flock, and a 1 GiB VM cap.",
+             "Evidence is audit output; it is never reused as a translation cache.","",
+             "| Gate | Result |","| --- | --- |"]
+    details.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in rows)
+    output("FINAL_VERIFICATION_MATRIX.md","# Final verification matrix\n\n"+"\n".join(details),a.check)
+    fleet=[]
+    for r in rows:
+        if r["id"].startswith("fleet-"):
+            fleet.extend((r.get("evidence") or {}).get("rows",[]))
+    target=["# Targets","","Only the execution evidence below establishes current target status.",
+            "A recognized format does not establish loading or execution.",
+            "QEMU results are emulated and never count as native hardware verification.","",
+            "| Target | Emitted | Loaded | Executed | Native OS verified |",
+            "| --- | --- | --- | --- | --- |"]
+    for r in fleet:
+        target.append(f"| {r['id']} | {r['emit']} | {r['load']} | {r['execute']} | "
+                      f"{'Yes' if r['native_verified'] else 'Unverified'} |")
+    if not fleet:target.append("| No fleet probes in this evidence | Unverified | Unverified | Unverified | Unverified |")
+    output("TARGETS.md","\n".join(target),a.check)
+    counts=Counter(r["emit"] for r in fleet)
+    rollout=["# Multi-target rollout","",f"{len(fleet)} target probes recorded; {counts['yes']} expected containers emitted.",
+             "",summary,"","Native certification requires execution on the named OS and hardware.",
+             "Current ARM64 probes use QEMU user mode. Unexecuted targets remain unverified.",
+             "Retained legacy artifacts are not promoted by their presence in the registry.",
+             "Use FINAL_VERIFICATION_MATRIX.md for every gate result and TARGETS.md for loader scope."]
+    output("MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
+    registry=json.loads((ROOT/"compilers/registry.json").read_bytes())
+    artifacts={e["executable"] for e in registry["entries"] if e.get("executable")}
+    artifacts.update({"compilers/linux/arm64/compiler.arm64","compilers/windows/compiler.exe",
+        "compilers/linux/compiler.old-cport","tools/fast/native_core.sov","tools/fast/native_core_arm64.sov",
+        "tools/fast/rt.sov","tools/fast/rt_arm64.sov","install.sh","install.ps1","bin/sov.py",
+        "sovren-libraries.lock","sovren-libraries/registry.json","release-files.json"})
+    hashes=["# Final SHA-256 manifest","","All hashes below are over exact bytes, with no line-ending normalization.",
+            "Identity alone is not verification; consult FINAL_VERIFICATION_MATRIX.md.","",
+            "| Path | Bytes | SHA-256 |","| --- | ---: | --- |"]
+    for path in sorted(artifacts):
+        f=ROOT/path
+        if f.is_file():
+            raw=f.read_bytes();hashes.append(f"| {path} | {len(raw)} | {sha(raw)} |")
+        else:hashes.append(f"| {path} | Missing | Unverified |")
+    output("FINAL_SHA256_MANIFEST.md","\n".join(hashes),a.check)
+    block="\n".join(["## Current generated verification",summary,"",scope,
+        f"Release qualification: **{overall}**.",
+        "Open or failed gates: "+(", ".join(failed) if failed else "none in the recorded sweep")+".",
+        "The complete check inventory and exact artifact identities are recorded in",
+        "FINAL_VERIFICATION_MATRIX.md and FINAL_SHA256_MANIFEST.md.",
+        "Prior measurements in this document are historical and do not certify current bytes."])
+    output("VERIFICATION.md",block,a.check,append=True)
+    output("README.md",block,a.check,append=True)
+    security=[r for r in rows if r["id"].startswith("security-") or r["id"] in {"privacy","output-failure-paths"}]
+    threat=["## Current measured security boundary",
+            "The compiler, runtime, installer and library are separate trust boundaries.",
+            "Untrusted inputs include source text, imported source, package archives, output paths,",
+            "network peers, and concurrent callers. The kernel, process loader, pinned bootstrap",
+            "binaries, Python host and configured release-digest channel remain trusted.",
+            "",
+            "Checks below establish only their concrete fixture coverage. They do not constitute",
+            "an independent crypto audit, a constant-time proof, or complete TLS/PKIX certification.",
+            "No remote release publication is claimed while the registry repository is unconfigured.",
+            "Installer archive hashes require an independently trusted digest; HTTPS alone is not",
+            "a publisher signature. ASan was not executed under the 1 GiB virtual-memory limit.",
+            "", "| Security gate | Observed result |","| --- | --- |"]
+    threat.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in security)
+    if not security:threat.append("| None in this evidence | Unverified |")
+    output("THREAT_MODEL.md","\n".join(threat),a.check,append=True)
+    syntax=["## Verification scope",summary,"",
+            "The grammar above remains the language authority. The 233-case retained",
+            "corpus keeps its source bytes; the canonical policy reports retired mode",
+            "flags and removed syntax as explicit negative tests. Those rejection cases",
+            "are counted separately from accepted execution and checked runtime traps.",
+            "Unsupported native constructs remain failures; no source rewriting is used.",
+            "See tools/verification/conformance.py and FINAL_VERIFICATION_MATRIX.md."]
+    output("SYNTAX.md","\n".join(syntax),a.check,append=True)
+    print(f"Generated eight documents from {len(rows)} matching evidence rows; release={overall}")
+if __name__=="__main__":main()

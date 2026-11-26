@@ -52,11 +52,16 @@ def image_format(data):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--only", help="One exact registry target ID; no sampling")
     ap.add_argument("--windows-native", type=Path)
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     entries = json.loads((ROOT / "compilers/registry.json").read_bytes())["entries"]
+    if a.only:
+        entries = [e for e in entries if e["id"] == a.only]
+        if not entries:
+            ap.error("unknown target ID")
     source_hash = sha(SOURCE.read_bytes())
     win = json.loads(a.windows_native.read_bytes()) if a.windows_native else None
     if win:

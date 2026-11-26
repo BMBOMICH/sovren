@@ -13,7 +13,7 @@ PROFILES = {
     "windows-x64": ["compilers/windows/compiler.exe", "compilers/windows/runtime.sov",
                     "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov"],
 }
-COMMON = ["bin/sov.py", "sovren-libraries.lock"]
+COMMON = ["bin/sov.py", "sovren-libraries.lock", "sovren-libraries/registry.json"]
 
 
 def digest(data):
@@ -30,12 +30,21 @@ def main():
     args = ap.parse_args()
     paths = subprocess.check_output(["git", "ls-files", "-z", "--", "library"], cwd=ROOT)
     modules = sorted(n for n in paths.decode("utf-8").split("\0") if n.endswith(".sov"))
+    registry = json.loads((ROOT / "sovren-libraries/registry.json").read_bytes())
+    if set(registry["files"]) != set(modules):
+        raise SystemExit("library registry inventory is stale")
+    for name in modules:
+        current = digest((ROOT / name).read_bytes().replace(b"\r\n", b"\n"))
+        if current != registry["files"][name]["sha256"]:
+            raise SystemExit(f"library registry content is stale: {name}")
     library = encode({"schema": 1, "algorithm": "sha256", "text_eol": "lf",
+                      "source": registry["source"],
+                      "registry_sha256": digest((ROOT / "sovren-libraries/registry.json").read_bytes()),
                       "files": {n: digest((ROOT / n).read_bytes().replace(b"\r\n", b"\n"))
                                 for n in modules}})
     files = {}
     for n in sorted(set(COMMON) | {n for profile in PROFILES.values() for n in profile}):
-        text = n.endswith((".py", ".sov", ".lock"))
+        text = n.endswith((".py", ".sov", ".lock", ".json"))
         data = library if n == "sovren-libraries.lock" else (ROOT / n).read_bytes()
         files[n] = dict(sha256=digest(data.replace(b"\r\n", b"\n") if text else data),
                         text_lf=text)
