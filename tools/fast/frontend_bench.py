@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,44 @@ CC = ROOT / "compilers/linux/compiler"
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+
+def executable_sha(path):
+    """Keep every executable/data/header byte except the source build-ID value.
+
+    The lazy runtime loader deliberately changes the expanded-source identity
+    of runtime-free roots. A raw-image hash still appears in the report; this
+    second hash proves no other bytes changed between hello compiler lanes.
+    """
+    data = bytearray(path.read_bytes())
+    if data[:5] != b"\x7fELF\x02":
+        raise SystemExit("expected an ELF64 compiler output")
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    stride, count = struct.unpack_from("<HH", data, 54)
+    seen = set()
+    for i in range(count):
+        h = phoff + i * stride
+        if struct.unpack_from("<I", data, h)[0] != 4:
+            continue
+        pos = struct.unpack_from("<Q", data, h + 8)[0]
+        end = pos + struct.unpack_from("<Q", data, h + 32)[0]
+        while pos + 12 <= end:
+            namesz, descsz, kind = struct.unpack_from("<III", data, pos)
+            name = pos + 12
+            desc = name + ((namesz + 3) & ~3)
+            stop = desc + ((descsz + 3) & ~3)
+            if stop > end:
+                raise SystemExit("invalid ELF note bounds")
+            if kind == 3 and data[name:name + namesz] == b"GNU\0":
+                if descsz != 32:
+                    raise SystemExit("unexpected source build-ID width")
+                seen.add(desc)
+                data[desc:desc + descsz] = b"\0" * descsz
+            pos = stop
+    if len(seen) != 1:
+        raise SystemExit("expected one source build ID")
+    return hashlib.sha256(data).hexdigest()
 
 
 def main():
@@ -39,7 +78,7 @@ def main():
 
     def measure(commands, out):
         samples = {k: [] for k in commands}
-        hashes, sizes = {}, {}
+        hashes, sizes, executable_hashes = {}, {}, {}
         for i in range(a.repeat):
             for lane in list(commands)[::(-1 if i % 2 else 1)]:
                 out.unlink(missing_ok=True)
@@ -51,9 +90,12 @@ def main():
                 if lane in hashes and hashes[lane] != h:
                     raise SystemExit(f"{lane}: inconsistent compiler output")
                 hashes[lane], sizes[lane] = h, out.stat().st_size
+                if lane in variants and out.read_bytes()[:5] == b"\x7fELF\x02":
+                    executable_hashes[lane] = executable_sha(out)
         return dict(samples_ns=samples,
                     median_ms={k: statistics.median(v) / 1e6 for k, v in samples.items()},
-                    output_sha256=hashes, output_bytes=sizes)
+                    output_sha256=hashes, output_bytes=sizes,
+                    image_without_build_id_sha256=executable_hashes)
 
     with tempfile.TemporaryDirectory(prefix="sov-frontend-") as td:
         out = Path(td) / "image"
@@ -67,8 +109,8 @@ def main():
                        source_sha256=sha(source), flags=flags)
             if name == "self" and row["output_sha256"]["current"] != sha(CC):
                 raise SystemExit("candidate does not reproduce the shipped image")
-            if name == "hello" and len(set(row["output_sha256"].values())) != 1:
-                raise SystemExit("hello image changed")
+            if name == "hello" and len(set(row["image_without_build_id_sha256"].values())) != 1:
+                raise SystemExit("hello image changed beyond its source build ID")
             report["rows"][name] = row
         if a.sa_dir:
             sa, asm = (Path(td) / name for name in ("sa", "sa.asm"))

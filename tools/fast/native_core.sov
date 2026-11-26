@@ -2489,6 +2489,49 @@ has_rt_word p n:
            return 1
     i: i + 1
   return 0
+# A root with no imports needs no runtime tail unless it names a runtime
+# construct or export. Prefixes include the runtime's public data cells;
+# comments/literals may conservatively keep the tail. No source is rewritten.
+root_runtime_words p n:
+  if has_rt_word(p,n) is 1
+    return 1
+  i: 0
+  as long as i < n
+    c: peek_byte(p,i)
+    if is_wordc(c) is 1
+      k: i + 1
+      as long as k < n
+        if is_wordc(peek_byte(p,k)) is 0
+          leave
+        k: k + 1
+      w: k - i
+      if w >= 3
+        if c is 114 or c is 82
+          if peek_byte(p,i + 2) is 95
+            if band(peek_i32(p,i),16777215) is 6255730
+              return 1
+            if band(peek_i32(p,i),16777215) is 6247506
+              return 1
+      if w >= 5
+        if c is 104
+          if str_eq(p + i,"heap_",5) is 1
+            return 1
+        if c is 103
+          if str_eq(p + i,"g_arg",5) is 1
+            return 1
+      if c is 98 and w is 5
+        if str_eq(p + i,"blank",5) is 1
+          return 1
+      if c is 97 and w is 11
+        if str_eq(p + i,"arena_blank",11) is 1
+          return 1
+      if c is 83 and w is 7
+        if str_eq(p + i,"SOV_OOM",7) is 1
+          return 1
+      i: k
+    if not
+      i: i + 1
+  return 0
 # Root-wide runtime-reference gate (bit 2).  prescan fused this into its line
 # walk; it is one SWAR underscore search over the raw root, which is exactly
 # what prescan computed, so the gate verdict is unchanged.  It reuses the one
@@ -9051,17 +9094,10 @@ lir_lab_clear n:
 # C3b-2: a printer row calls the prelude, so it clobbers the caller-saved
 # half exactly as a CALL row does and the interval scan must treat it as one.
 lir_x_iscall op:
-  if op is IROP_CALL
-       return 1
-  if op is IROP_PRINT
-       return 1
-  if op is IROP_PSTR
-       return 1
-  # A literal write sets rsi/rdi even without buffering; the pump also
-  # clobbers r8/r9. Live values must use the callee-saved bank across it.
-  if op is IROP_WRITE
-       return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(2017614832085237760,op),1)
 # P2.4 step 1 -- live intervals, per task, before anything is emitted.
 #
 # Every row defines at most one value and names at most two, so a value's life is
@@ -9069,55 +9105,10 @@ lir_x_iscall op:
 # computing it up front is what lets the prologue know which callee-saved
 # registers the task will clobber before it emits a single byte.
 lir_x_defs op:
-  if op >= 3
-    if op <= 24
-      return 1
-  if op is IROP_PARAM
-    return 1
-  if op is IROP_CONST_I
-    return 1
-  if op is IROP_LD_LOC
-    return 1
-  if op is IROP_MOV
-    return 1
-  if op is IROP_NEG
-    return 1
-  if op is IROP_NOT
-    return 1
-  if op is IROP_MEM_LD
-    return 1
-  if op is IROP_CALL
-    return 1
-  if op is IROP_LD_GLOB
-    return 1
-  if op is IROP_LEA_GLOB
-    return 1
-  if op is IROP_PHI
-    return 1
-  if op is IROP_FADD
-    return 1
-  if op is IROP_FSUB
-    return 1
-  if op is IROP_FMUL
-    return 1
-  if op is IROP_FDIV
-    return 1
-  # C3b-2: every binary64 row defines its result.
-  if op is IROP_CONST_F
-    return 1
-  if op is IROP_FSQRT
-    return 1
-  if op is IROP_F2I
-    return 1
-  if op is IROP_I2F
-    return 1
-  if op is IROP_FCMP
-    return 1
-  if op is IROP_FLT
-    return 1
-  if op is IROP_FEQ
-    return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(288057151161630712,op),1)
 # P2.5 -- dead-row elimination over one task's body.
 #
 # The fold and copy passes leave rows whose value nobody reads: an expression
@@ -9128,52 +9119,10 @@ lir_x_defs op:
 # whatever the liveness table says.
 #
 lir_x_pure op:
-  # A division or a remainder traps on a zero divisor in hardware, not in the
-  # guard, so it traps even in a --unsafe image: a dead `a / b` is not dead
-  # code and those rows are never removed.  The checked operators keep their
-  # row because removing one would also remove the overflow trap it owns.
-  if op >= 3
-    if op <= 15
-      return 1
-  if op >= 21
-    if op <= 24
-      return 1
-  if op is IROP_CONST_I
-    return 1
-  if op is IROP_CONST_F
-    return 1
-  if op is IROP_MOV
-    return 1
-  if op is IROP_NEG
-    return 1
-  if op is IROP_NOT
-    return 1
-  if op is IROP_CONV
-    return 1
-  if op is IROP_LD_LOC
-    return 1
-  if op is IROP_LD_GLOB
-    return 1
-  if op is IROP_LEA_GLOB
-    return 1
-  if op is IROP_LEA_LOC
-    return 1
-  if op is IROP_LEA_FN
-    return 1
-  # C3b-2: each of these only computes a value from its operands.
-  if op is IROP_FSQRT
-    return 1
-  if op is IROP_F2I
-    return 1
-  if op is IROP_I2F
-    return 1
-  if op is IROP_FCMP
-    return 1
-  if op is IROP_FLT
-    return 1
-  if op is IROP_FEQ
-    return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(283744917021327352,op),1)
 # Reverse mark from effectful rows and live results, then compact once.
 # A value operand follows its definition in row order. Back edges carry
 # mutable slots (their loads keep those stores alive); SSA phi rows are
@@ -10241,27 +10190,11 @@ ips_run f n:
 # symbols and argument-chain tails are not value reads. Unknown rows retain
 # both operands conservatively. Argument-chain values are scanned separately.
 lir_x_reads op:
-  if op is IROP_ENTER or op is IROP_PARAM
-    return 0
-  if op is IROP_CONST_I or op is IROP_CONST_F
-    return 0
-  if op is IROP_LD_LOC or op is IROP_LABEL or op is IROP_JMP
-    return 0
-  if op is IROP_LD_GLOB or op is IROP_LEA_GLOB
-    return 0
-  if op is IROP_LEA_LOC or op is IROP_LEA_FN
-    return 0
-  if op is IROP_CALL or op is IROP_MEM_LD or op is IROP_MEM_ST
-    return 0
-  if op is IROP_BR
-    return 2
-  if op is IROP_ST_LOC or op is IROP_ST_GLOB
-    return 1
-  if op is IROP_MOV or op is IROP_NEG or op is IROP_NOT
-    return 1
-  if op is IROP_RET or op is IROP_PRINT or op is IROP_PSTR
-    return 1
-  return 3
+  # Unknown rows conservatively read both operands, including opcodes >= 64.
+  # Only the opcode-specific exceptions clear one or both bits.
+  if op < 0 or op > 63
+    return 3
+  return 3 - band(bshr(215022840053766,op),1) - bshl(band(bshr(1729597211399946246,op),1),1)
 # Stack entries are nested loop {head row, back-edge row}, outermost first.
 # A definition before a loop must survive that loop's back edge. Definitions
 # inside an outer loop but before an inner loop need the inner pin too: an
@@ -11293,49 +11226,18 @@ lir_x_immprep f n:
 # earlier block reads as empty and the table is never cleared.
 lir_cse_gen: 0
 lir_x_cse_bar op:
-  if op is IROP_LABEL
-    return 1
-  if op is IROP_JMP
-    return 1
-  if op is IROP_BR
-    return 1
-  if op is IROP_RET
-    return 1
-  if op is IROP_CALL
-    return 1
-  if op is IROP_PRINT
-    return 1
-  if op is IROP_PSTR
-    return 1
-  if op is IROP_INTR
-    return 1
-  if op is IROP_SYSCALL
-    return 1
-  if op is IROP_ST_LOC
-    return 1
-  if op is IROP_ST_GLOB
-    return 1
-  if op is IROP_MEM_ST
-    return 1
-  if op is IROP_LEA_LOC
-    return 1
-  if op is IROP_PARAM
-    return 1
-  if op is IROP_ENTER
-    return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(1729540055451566086,op),1)
 # 1 when the row may be numbered: the operators that cannot trap, plus a local
 # load.  A division or a remainder traps on a zero divisor, so a second one is a
 # second trap that has to happen and those rows are never numbered.
 lir_x_cse_pure op:
-  if op >= 3
-    if op <= 24
-      if op is not 19
-        if op is not 20
-          return 1
-  if op is IROP_LD_LOC
-    return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(166199288,op),1)
 lir_x_cse_h op tw fl u0 u1:
   lch_v: band(op,255) + band(tw,255) * 7 + band(fl,255) * 13
   lch_v: lch_v + band(u0,16777215) * 3 + band(u1,16777215) * 5
@@ -13929,19 +13831,10 @@ lir_x_fbin op d u0 u1:
 # C3b-2: the float rows that name their operands in u0/u1 instead of relying
 # on the row's value class.  FADD..FDIV are class-typed and handled above.
 lir_x_fcls op:
-  if op is IROP_FSQRT
-       return 1
-  if op is IROP_F2I
-       return 1
-  if op is IROP_I2F
-       return 1
-  if op is IROP_FCMP
-       return 1
-  if op is IROP_FLT
-       return 1
-  if op is IROP_FEQ
-       return 1
-  return 0
+  # One bit per opcode replaces repeated branch-chain classification.
+  if op < 0 or op > 63
+    return 0
+  return band(bshr(283726776524341248,op),1)
 # 1 when a float row names every id its lowering reads.  FSQRT, F2I and I2F
 # read one operand; the three comparisons read two; each defines a result.
 lir_x_fid op d u0 u1:
@@ -17633,36 +17526,14 @@ lir_x_deadstores f n:
     lir_iv_ok: 0
   return lds_out
 
-close_task:
-  if task_id is 0 
-       return 0
-  if ir_over is not 0
-    bad: 60
-    bad_at: task_src
-    return 0
-  close_all()
-  # P2.2-P2.3: close the exit edge, then run the CFG/SSA verifier on the rows
-  # this task emitted.  A straight-line task takes the linear verification
-  # path; only branched tasks pay for dominators and phi placement.
-  cfg_edge(cfg_cur,1)
-  dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + 1,0 - 1,1)
-  cfg_blocks_total: cfg_blocks_total + cfg_n
-  if cfg_n > 2
-    dummy: cfg_dominators()
-  if not
-    poke_i32(cfg_base + 819200,0,0)
-    poke_i32(cfg_base + 843776,0,1)
-    poke_i32(cfg_base + 7243008,0,0)
-    poke_i32(cfg_base + 7275776,0,3)
-    if cfg_n > 1
-      poke_i32(cfg_base + 819204,0,0)
-      poke_i32(cfg_base + 843780,0,1)
-      poke_i32(cfg_base + 7243012,0,1)
-      poke_i32(cfg_base + 7275780,0,3)
-  # Rows past this point are the SSA checker's phi nodes, not the program: the
-  # lowering slice reads the body's own rows, so its output cannot depend on
-  # whether the checker ran.
-  ir_body_n: ir_n
+# Every lowering candidate runs the same full optimization pipeline. An
+# opaque byte emitter cannot consume its result, and ips_save rejects its
+# summary too. Keep the full walk in diagnostic builds for CFG/SSA coverage.
+optimize_task:
+  if hi is not 0 or hc_at is not 0
+    if CFG_DUMP is 0 and SSA_CHECK is 0
+      dummy: ips_save(ir_fn_start,ir_body_n)
+      return 0
   if CONST_PASS is 1
     dummy: lir_x_cnst(ir_fn_start,ir_body_n)
   ir_n: ips_run(ir_fn_start,ir_body_n)
@@ -17703,6 +17574,39 @@ close_task:
     dummy: lir_x_licm(ir_fn_start,ir_body_n)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)
   dummy: lir_x_jhome(ir_fn_start,ir_body_n)
+  return 0
+
+close_task:
+  if task_id is 0 
+       return 0
+  if ir_over is not 0
+    bad: 60
+    bad_at: task_src
+    return 0
+  close_all()
+  # P2.2-P2.3: close the exit edge, then run the CFG/SSA verifier on the rows
+  # this task emitted.  A straight-line task takes the linear verification
+  # path; only branched tasks pay for dominators and phi placement.
+  cfg_edge(cfg_cur,1)
+  dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + 1,0 - 1,1)
+  cfg_blocks_total: cfg_blocks_total + cfg_n
+  if cfg_n > 2
+    dummy: cfg_dominators()
+  if not
+    poke_i32(cfg_base + 819200,0,0)
+    poke_i32(cfg_base + 843776,0,1)
+    poke_i32(cfg_base + 7243008,0,0)
+    poke_i32(cfg_base + 7275776,0,3)
+    if cfg_n > 1
+      poke_i32(cfg_base + 819204,0,0)
+      poke_i32(cfg_base + 843780,0,1)
+      poke_i32(cfg_base + 7243012,0,1)
+      poke_i32(cfg_base + 7275780,0,3)
+  # Rows past this point are the SSA checker's phi nodes, not the program: the
+  # lowering slice reads the body's own rows, so its output cannot depend on
+  # whether the checker ran.
+  ir_body_n: ir_n
+  dummy: optimize_task()
   dummy: ir_verify(clen)
   if ir_fail > 0
     if bad is 0
@@ -24204,28 +24108,37 @@ main argc argv:
     auto_rt: band(psc,2)
     psc: bor(psc,2)
     if band(psc,1) is 0
-      tail: nlen
-      if peek_byte(in_buf,slen - 1) is 10
-        tail: slen
-      m: 0 - 1
-      if tail + 65538 < INPUT_LEN
-        m: load_into(rtpath,in_buf + tail,65536)
-      if not
-        m: load_into(rtpath,fbuf_tab,65536)
-        if m > 0
-          if tail + m + 2 >= INPUT_LEN
-            return report(46)
-          dummy: copy_str(fbuf_tab,m,in_buf + tail)
-      if m > 0
-        if tail is slen
-          if lno > 0
-            if peek_i32(arena + LINE_AT,(lno - 1) * 4) is slen
-              lno: lno - 1
+      root_tail: auto_rt
+      if root_tail is 0
+        root_tail: root_runtime_words(in_buf,slen)
+      if cli_allow_fs is 1 or cli_allow_net is 1
+        root_tail: 1
+      if root_tail > 0
+        tail: nlen
+        if peek_byte(in_buf,slen - 1) is 10
+          tail: slen
+        m: 0 - 1
+        if tail + 65538 < INPUT_LEN
+          m: load_into(rtpath,in_buf + tail,65536)
         if not
-          poke_byte(in_buf,slen,10)
-        poke_byte(in_buf,tail + m,10)
-        nlen: source_lines(in_buf + tail,m + 1,tail,0)
-      poke_byte(in_buf,nlen - 1,10)
+          m: load_into(rtpath,fbuf_tab,65536)
+          if m > 0
+            if tail + m + 2 >= INPUT_LEN
+              return report(46)
+            dummy: copy_str(fbuf_tab,m,in_buf + tail)
+        if m > 0
+          if tail is slen
+            if lno > 0
+              if peek_i32(arena + LINE_AT,(lno - 1) * 4) is slen
+                lno: lno - 1
+          if not
+            poke_byte(in_buf,slen,10)
+          poke_byte(in_buf,tail + m,10)
+          nlen: source_lines(in_buf + tail,m + 1,tail,0)
+        poke_byte(in_buf,nlen - 1,10)
+      if not
+        # source_lines already indexed this root, including its EOF sentinel.
+        poke_byte(in_buf,nlen - 1,10)
     if not
       # Expansion still owns one contiguous view, including module markers.
       # Parse that view directly with the same line index.

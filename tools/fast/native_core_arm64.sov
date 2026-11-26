@@ -1669,6 +1669,76 @@ sov_scan p n:
   return 0
 has_sov p n:
   return sov_scan(p, n)
+# P4.1: the constructs the compiler lowers into calls it emits itself, plus
+# the raw syscall builtin, all need the runtime startup path even though the
+# source names no _sov_ helper: syscall steps outside the core allow-list,
+# keep/scoped use the scoped arena, secret/wipe the lockdown pair and match the
+# runtime matcher.  Word boundaries come from kw_at, so a user task called
+# my_syscall or a local named keeper does not count.
+has_rt_word p n:
+  i: 0
+  as long as i < n
+    if peek_byte(p,i) is 107
+      if kw_at(p, i, "keep", 4) is 1 
+           return 1
+    if peek_byte(p,i) is 109
+      if kw_at(p, i, "match", 5) is 1 
+           return 1
+    if peek_byte(p,i) is 115
+      if kw_at(p, i, "scoped", 6) is 1 
+           return 1
+      if kw_at(p, i, "secret", 6) is 1 
+           return 1
+      if kw_at(p, i, "syscall", 7) is 1 
+           return 1
+    if peek_byte(p,i) is 119
+      if kw_at(p, i, "wipe", 4) is 1 
+           return 1
+    i: i + 1
+  return 0
+# A root with no imports needs no runtime tail unless it names a runtime
+# construct or export. Prefixes include the runtime's public data cells;
+# comments/literals may conservatively keep the tail. No source is rewritten.
+root_runtime_words p n:
+  if has_rt_word(p,n) is 1
+    return 1
+  i: 0
+  as long as i < n
+    c: peek_byte(p,i)
+    if is_wordc(c) is 1
+      k: i + 1
+      as long as k < n
+        if is_wordc(peek_byte(p,k)) is 0
+          leave
+        k: k + 1
+      w: k - i
+      if w >= 3
+        if c is 114 or c is 82
+          if peek_byte(p,i + 2) is 95
+            if band(peek_i32(p,i),16777215) is 6255730
+              return 1
+            if band(peek_i32(p,i),16777215) is 6247506
+              return 1
+      if w >= 5
+        if c is 104
+          if str_eq(p + i,"heap_",5) is 1
+            return 1
+        if c is 103
+          if str_eq(p + i,"g_arg",5) is 1
+            return 1
+      if c is 98 and w is 5
+        if str_eq(p + i,"blank",5) is 1
+          return 1
+      if c is 97 and w is 11
+        if str_eq(p + i,"arena_blank",11) is 1
+          return 1
+      if c is 83 and w is 7
+        if str_eq(p + i,"SOV_OOM",7) is 1
+          return 1
+      i: k
+    if not
+      i: i + 1
+  return 0
 # Root-wide runtime-reference gate (bit 2).  prescan fused this into its line
 # walk; it is one SWAR underscore search over the raw root, which is exactly
 # what prescan computed, so the gate verdict is unchanged.  It reuses the one
@@ -9633,28 +9703,37 @@ main argc argv:
     auto_rt: band(psc,2)
     psc: bor(psc,2)
     if band(psc,1) is 0
-      tail: nlen
-      if peek_byte(in_buf,slen - 1) is 10
-        tail: slen
-      m: 0 - 1
-      if tail + 65538 < INPUT_LEN
-        m: load_into(rtpath,in_buf + tail,65536)
-      if not
-        m: load_into(rtpath,fbuf_tab,65536)
-        if m > 0
-          if tail + m + 2 >= INPUT_LEN
-            return report(46)
-          dummy: copy_str(fbuf_tab,m,in_buf + tail)
-      if m > 0
-        if tail is slen
-          if lno > 0
-            if peek_i32(arena + LINE_AT,(lno - 1) * 4) is slen
-              lno: lno - 1
+      root_tail: auto_rt
+      if root_tail is 0
+        root_tail: root_runtime_words(in_buf,slen)
+      if cli_allow_fs is 1 or cli_allow_net is 1
+        root_tail: 1
+      if root_tail > 0
+        tail: nlen
+        if peek_byte(in_buf,slen - 1) is 10
+          tail: slen
+        m: 0 - 1
+        if tail + 65538 < INPUT_LEN
+          m: load_into(rtpath,in_buf + tail,65536)
         if not
-          poke_byte(in_buf,slen,10)
-        poke_byte(in_buf,tail + m,10)
-        nlen: source_lines(in_buf + tail,m + 1,tail,0)
-      poke_byte(in_buf,nlen - 1,10)
+          m: load_into(rtpath,fbuf_tab,65536)
+          if m > 0
+            if tail + m + 2 >= INPUT_LEN
+              return report(46)
+            dummy: copy_str(fbuf_tab,m,in_buf + tail)
+        if m > 0
+          if tail is slen
+            if lno > 0
+              if peek_i32(arena + LINE_AT,(lno - 1) * 4) is slen
+                lno: lno - 1
+          if not
+            poke_byte(in_buf,slen,10)
+          poke_byte(in_buf,tail + m,10)
+          nlen: source_lines(in_buf + tail,m + 1,tail,0)
+        poke_byte(in_buf,nlen - 1,10)
+      if not
+        # source_lines already indexed this root, including its EOF sentinel.
+        poke_byte(in_buf,nlen - 1,10)
     if not
       # Expansion still owns one contiguous view, including module markers.
       # Parse that view directly with the same line index.

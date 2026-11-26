@@ -156,6 +156,8 @@ CHECKS = [
      [PY, 'tools/fast/dead_stores.py'], 15),
     ('ircopies', 'immutable value copies, metadata, calls and loop snapshots',
      [PY, 'tools/fast/copy_values.py'], 15),
+    ('ir_schedule', 'exact opcode traits, opaque-task scheduling and lazy runtime identity',
+     [PY, 'tools/fast/frontend_schedule.py'], 15),
     ('intervals', 'exact value reads, nested-loop intervals and free IV homes',
      [PY, 'tools/fast/intervals.py'], 15),
     ('ranges', 'dominating single-store forwarding, loop ranges and checked-image equivalence',

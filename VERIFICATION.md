@@ -1,5 +1,33 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 translation scheduling update
+
+The bounded [current sweep](tools/fast/evidence/fast-structural-2026-11-27.json)
+passed **72/72** checks. This includes both shipped three-generation fixed
+points, the x86-64 58-case conformance corpus and Goose 16/16. The separate
+[ARM64 corpus](tools/fast/evidence/arm-conformance-structural-2026-11-27.json)
+passed all 58 cases under QEMU.
+
+Opcode traits now use exact bit tables; opaque byte-emitter tasks avoid IR
+passes whose results they cannot consume. Runtime-free roots avoid loading
+and parsing an unused runtime tail on both ISAs. The permanent
+[scheduling regression](tools/fast/frontend_schedule.py) compares 1,806
+opcode answers and five emitted-image/behavior cases with forced full
+scheduling and eager runtime loading. Only the source build-ID descriptor is
+excluded when the expanded source deliberately differs; all other ELF bytes
+are compared.
+
+The serial [paired benchmark](tools/fast/evidence/frontend-structural-2026-11-27.json)
+measured self-build medians of **96.399 ms current / 112.224 ms baseline**
+(14.1% reduction), and sa at 3.616 ms. Hello measured 2.967 ms current /
+2.394 ms baseline in this noisy sample. The 3.40 ms self-build and 0.6 ms hello
+targets remain **unmet**. No remaining master-plan batch is certified by
+this update.
+
+The older measurements below are historical and describe their named
+artifacts; the linked current evidence identifies both shipped hashes.
+
+
 Every line below is the output of a fresh process on this checkout: no cache, no
 warm state, no reuse of an earlier translation. Re-run it with
 
