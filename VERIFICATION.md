@@ -4398,3 +4398,29 @@ tripwire pass. The unchanged 200M-step wrapping LCG source now measures
 Reproduce with loop_unroll.py and loop_unroll_bench.py --baseline <prior-cc>.
 Evidence: loop-unroll{,-bench,-goose16,-closeout}.json. Runtime-trip/odd-tail
 unrolling, remaining C3 specialization/audit and roadmap Steps 2–8 stay open.
+
+
+## 2026-11-26 — C3 integer execution audit
+
+Eight x86-64 workloads were built from source and run in fresh, serial,
+alternating processes on one pinned CPU. All samples matched the independent
+C twin and the pinned stdout digest. GCC used -O3 -march=native -flto.
+These median process wall times include input construction, output and the
+timeout wrapper; the find and sort twins use glibc memmem and qsort.
+
+| Workload | Sovren ms | GCC ms | Ratio |
+|---|---:|---:|---:|
+| LCG, 200M steps | 238.674 | 201.334 | 1.185 |
+| FNV-1a, 16 MiB | 129.110 | 30.899 | 4.178 |
+| fib(34) | 50.119 | 13.183 | 3.802 |
+| tak(24,16,8) | 9.481 | 4.521 | 2.097 |
+| Pooled binary trees, max depth 18 | 609.912 | 162.227 | 3.760 |
+| sortqs, 1M items | 182.108 | 110.789 | 1.644 |
+| find, 3,000 x 160 KiB | 1166.381 | 211.545 | 5.514 |
+| Dictionary, 100k inserts and 100k lookups | 75.303 | 10.770 | 6.992 |
+
+The pooled tree and dictionary fixtures are newly pinned. The original audit
+fixtures for those cases, fib(35), and the 20k sort are unavailable. LCG, FNV,
+and find miss their current absolute roofline gates. Reproduce with
+tools/fast/c3_audit.py; commands, hashes, samples, and work rates are in
+tools/fast/evidence/c3-integer-audit.json.
