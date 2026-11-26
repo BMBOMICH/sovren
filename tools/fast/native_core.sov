@@ -5996,6 +5996,7 @@ do_call wp wl:
     #-- pick a syscall number without a second source file; the branch is dead
     #-- once the number is chosen, and it costs two bytes when folded.
     if kw_is(wp, "arch_arm64", 10) is 1
+      dummy: ir_const_i(0)
       poke_byte(code,clen,49)      # xor eax,eax
       poke_byte(code,clen+1,192)
       clen: clen+2
@@ -6006,6 +6007,8 @@ do_call wp wl:
       return 0
     #-- hardware atomics: x86-64 lock-prefixed read-modify-write --
     if kw_is(wp, "atomic_add", 10) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       two_args()
       w3(240,72,15)
       poke_byte(code,clen,193)
@@ -6015,6 +6018,8 @@ do_call wp wl:
       w3(72,137,200)
       return 0
     if kw_is(wp, "atomic_load", 11) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       ep: ep + 1
       expr_lvl(1)
       w3(72,139,0)
@@ -6024,17 +6029,23 @@ do_call wp wl:
            ep: ep + 1
       return 0
     if kw_is(wp, "atomic_store", 12) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       two_args()
       w3(72,137,8)
       w3(72,137,200)
       w3(15,174,240)
       return 0
     if kw_is(wp, "atomic_swap", 11) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       two_args()
       w3(72,135,8)
       w3(72,137,200)
       return 0
     if kw_is(wp, "atomic_cas", 10) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       three_args()
       poke_byte(code,clen,72)
       clen: clen+1
@@ -6047,6 +6058,8 @@ do_call wp wl:
       clen: clen+1
       return 0
     if kw_is(wp, "atomic_fence", 12) is 1
+      # The inline instruction has no semantic IR row yet.
+      hi: 1
       ep: ep + 1
       eskip()
       if peek_byte(src,ep) is 41 
@@ -7783,11 +7796,10 @@ init_names:
 # Calls into the scoped-arena runtime.  Names are interned before rt.sov is
 # parsed; the later definitions reuse the same symbol ids.
 arena_begin_code:
-  # C3b-2: the arena markers are lowering-supported now.  The slice re-emits
-  # the begin call itself -- it has to run after the rows bind the parameters
-  # -- and the end call from lir_x_ret, so a task that carries them keeps the
-  # linear form.  hmark, not hi, marks that: hi still retires a task whose
-  # bytes the rows cannot describe at all.
+  # Record the synthetic begin exactly once. Lowering moves this call before
+  # its tail-entry label while preserving all incoming argument registers;
+  # lir_x_ret emits the matching end. hmark distinguishes these known effects
+  # from opaque inline instructions, which still require hi.
   hmark: 1
   id: sym_intern(arena + NAME_AT, 21)
   call_task(id, 0)
@@ -15645,6 +15657,37 @@ lower_ir_x64:
   # the slice re-emits both markers itself, and the global-store keep-alive
   # site reads the same bit.
   lxo_arb: band(peek_byte(id_t,lxo_tid),2)
+  lxo_mark: 0 - 1
+  lxo_begid: 0
+  lxo_endid: 0
+  if lxo_arb is 2
+    lxo_begid: sym_intern(arena + NAME_AT,21)
+    lxo_endid: sym_intern(arena + NAME_AT + 32,19)
+    # Only the first non-header row may be the parser's synthetic begin.
+    # Validate it before replacing any bytes; a user call with the same name
+    # later in the body remains an ordinary CALL row.
+    lxo_head: ir_fn_start
+    as long as lxo_head < ir_body_n
+      lxo_q: ir_base + lxo_head * 16
+      lxo_qop: band(peek_i64(lxo_q,0),255)
+      lxo_hdr: 0
+      if lxo_qop is IROP_ENTER or lxo_qop is IROP_LABEL
+        lxo_hdr: 1
+      if lxo_qop is IROP_PARAM
+        lxo_hdr: 1
+      if lxo_hdr is 0
+        leave
+      lxo_head: lxo_head + 1
+    if lxo_head >= ir_body_n
+      return 0
+    if lxo_qop is not IROP_CALL
+      return 0
+    lxo_q1: peek_i64(lxo_q,8)
+    if band(bshr(lxo_q1,8),16777215) - 1 is not lxo_begid
+      return 0
+    if band(band(bshr(lxo_q1,32),16777215) - 1,15) is not 0
+      return 0
+    lxo_mark: lxo_head
   poke_byte(id_t,lxo_tid,band(peek_byte(id_t,lxo_tid),251))
   lxo_old: clen
   lxo_rf0: rf_n
@@ -15703,24 +15746,21 @@ lower_ir_x64:
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
-  # Wave 4G for lowered bodies: a self tail call jumps back to this label, so
-  # the parameter binding rows run again on the current frame.  cfg_n is one
-  # past the last block, so it never collides with a row label.
+  # Arena setup is an entry effect, before the tail-entry label. Preserve
+  # rdi/rsi/rdx/rcx/r8/r9 across its call; six pushes keep rsp aligned, and
+  # restoring rsp also leaves the seventh stack argument at [rbp+16].
+  if lxo_arb is 2
+    poke_i64(code,clen,5855049232025802327)
+    clen: clen + 8
+    dummy: lir_x_call(lxo_begid,0)
+    poke_i64(code,clen,6872029421193222465)
+    clen: clen + 8
+  # A self tail call rebinds its parameters on the current frame, after the
+  # single arena begin. cfg_n is one past the last block's ordinary label.
   lxo_skip: 0
   # C3b-2a: the row of the branch that will consume a held-back compare
   lir_f_pend: 0 - 1
   dummy: lir_lab_set(cfg_n)
-  # C3b-2: the arena begin must run after the parameter rows have drained the
-  # ABI registers -- it is a call, so it clobbers every one of them -- and
-  # before the first statement of the body, so it is emitted at the first row
-  # that is neither ENTER nor PARAM.  A self tail call jumps back to cfg_n,
-  # which sits above the row walk, so lxo_beg keeps it to once per entry.
-  lxo_beg: 0
-  lxo_begid: 0
-  lxo_endid: 0
-  if lxo_arb is 2
-    lxo_begid: sym_intern(arena + NAME_AT, 21)
-    lxo_endid: sym_intern(arena + NAME_AT + 32, 19)
   lir_ret_endid: lxo_endid
   # the intervals were computed by lir_x_alloc in close_task; re-walking rows
   # here would only repeat it behind the register assignment it must precede
@@ -15745,12 +15785,10 @@ lower_ir_x64:
     lxe_d: band(bshr(lxe_w0,48),65535) + band(lxe_w1,255) * 65536
     lxe_u0: band(bshr(lxe_w1,8),16777215)
     lxe_u1: band(bshr(lxe_w1,32),16777215)
-    if lxo_arb is 2
-      if lxo_beg is 0
-        if lxe_op is not IROP_PARAM
-          if lxe_op is not IROP_ENTER
-            lxo_beg: 1
-            dummy: lir_x_call(lxo_begid,0)
+    # The validated synthetic begin was emitted before the tail-entry label.
+    # Keep its IR intact, but do not emit its CALL or its unused result twice.
+    if lxe_i is lxo_mark
+      lxe_op: IROP_ENTER
     if lxe_op is IROP_PARAM
       lir_x_arg(lxe_u0 - 1)
       lxe_h: lir_x_lhom(lxe_d - 1)

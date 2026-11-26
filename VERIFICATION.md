@@ -4201,3 +4201,23 @@ size: 601,957 B. Source SHA-256:
 Evidence: `c3b2b2-pending-closeout.json`, `c3b2b2-float-literals-gate.json`,
 `c3b2b2-native-float-negation.json`, `c3b2b2-unary-inline.json`, and
 `memory-kernels.json`. The old-cport, assembler and ARM64 files are untouched.
+
+## 2026-11-26 — x86 intrinsic effects and lowered arena entry
+
+Promoted `fc4ea8aa…` (604,611 bytes). `arch_arm64()` now records its zero
+IR value. The six inline atomic intrinsics retain their exact parser effects
+until semantic atomic rows are implemented. Lowered tasks preserve all six
+register arguments around exactly one synthetic arena begin, before their
+tail-entry label; the seventh stack argument remains in its ABI slot.
+
+Fresh `intrinsic_effects.py`: 12/12 normal/SSA/parser cases, four mutants
+rejected, a seven-argument allocation task and 10,000 tail calls with exactly
+three balanced begin/end events across main and its two callees. Dynamic
+`str_cut` and the original platform-services probe now run correctly.
+
+Full sequential `fast_verify.py`: **50/54**, with x86 fixed-point bootstrap,
+determinism and launcher green. Failures remain visible: parked ARM64 in
+language/containers/atomics, stale or externally unexecuted language lanes,
+and the existing N34 8-MB-function failure. This is correctness evidence, not
+proof of any remaining performance or roadmap target. Details:
+`tools/fast/evidence/intrinsic-effects.json` and `intrinsic-closeout.json`.

@@ -91,6 +91,8 @@ CHECKS = [
      [PY, 'tools/fast/diag.py'], 60),
     ('sizes', 'image sizes and front-end throughput against staged targets',
      [PY, 'tools/fast/sizes.py'], 200),
+    ('intrinsic_effects', 'x86 intrinsic results, entry ABI and balanced arena tail calls',
+     [PY, 'tools/fast/intrinsic_effects.py'], 120),
     ('atomics', 'lock xadd/xchg/cmpxchg and ldaxr/stlxr, semantics on both ISAs',
      [PY, 'tools/fast/atomics.py'], 180),
     ('ir', '16-byte IR row verifier, SSA proof and liveness mutants',
