@@ -2978,3 +2978,47 @@ to the baseline, so its timing variation is not credited as a codegen win.
 Blur's <=1.2x target remains open. Self-build 81 ms, hello 2.5 ms and memcpy
 37.9 ms also miss their plan targets. Step 1 and Steps 2-8 remain open.
 Compiler: `159cb3da719b70f08ff4a99b2871d0211d54f97765a7c04a1f2915756e307969`, 613,166 B (a89414a: 617,521 B). ARM64, old-cport and assembler are untouched.
+
+## C3b-2b-2l (2026-11-26, x86-64): wrapping multiply strength forms
+
+IR wrapping multiply by 2/3/5/9 uses one LEA from the original source home;
+other positive powers of two use SHL. The helper covers every allocated GPR
+and scratch rax, including REX.R/X/B and r13's required zero displacement.
+It avoids moves when source and destination are already the same register.
+Other constants retain immediate IMUL, and checked multiply retains its IMUL
+and overflow guard, including dead checked results. No mode, source rewrite,
+persisted cache, ARM64 or protected bespoke-assembly change is introduced.
+
+New ir_strength.py passes 16/16 semantic/trap fixtures, with 2,000 exact
+Python-reference products in each default/unsafe lane and normal/diagnostic/
+SSA image equality. Register allocation naturally reaches only a subset of
+homes in these programs, so a separate probe compiles the actual helper text,
+checks 1,100 instruction encodings across all 100 supported register pairs,
+and executes 110,000 full-width products, including signed extremes.
+It also verifies unsupported constants decline without emitting bytes.
+Three injected encoding faults are rejected: missing REX.X, missing r13
+zero displacement, and the wrong shift direction.
+
+Fresh sequential regression passes 28/28 registered selected checks:
+bootstrap shipped == gen1 == gen2 == gen3 and determinism, conformance 58/58,
+f64 2/2, FMA, loop vectors 34/34, specialization/match 32/32, print 18/18,
+ChaCha/SHA native and fallback checks, Goose 16/16, IR/SSA/CFG/executor,
+lowering, divmod 11/11, multiply strengths, intervals 19/19, ranges 21/21,
+flags, kernels and sizes 3/3, memory, escape, collections, sugar, diagnostics
+12/12, dead symbols and no-cache audit. All 24 hi:1 bodies match 7d21704.
+
+Pinned serial interleaved final-artifact samples, including startup/construction:
+
+| workload | Sovren median | gcc median | 59cb53d median | Sovren/gcc |
+|---|---:|---:|---:|---:|
+| blur, 61 samples, gcc -O2 | 3.045 ms | 2.371 ms | 3.013 ms | 1.284x |
+| fpdot, 15 samples, gcc -O2 | 4.385 ms | 4.696 ms | 4.429 ms | 0.934x |
+| array_sum, 15 samples, gcc -O3 -march=native | 48.976 ms | 46.318 ms | 49.661 ms | 1.057x |
+
+These samples do not establish a blur speedup; its <=1.2x target remains
+open. fpdot's minimum ratio is 1.190x. Array_sum's image is byte-identical
+to the baseline, so its timing variation is not an optimization claim.
+The smoke harness still reports self-build 81 ms, hello 2.4 ms and memcpy
+36.5 ms, above the plan targets. Step 1 and Steps 2-8 remain open.
+Evidence: c3b2b2-mulstrength-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
+Compiler: `14602f52d167fd2c1e0d9f83e6ef98a0792bae51bd141c9ac6d618f474b0eddf`, 614,329 B (59cb53d: 613,166 B).

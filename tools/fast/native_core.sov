@@ -12456,6 +12456,54 @@ lir_x_dmagic op value:
     dummy: rr_me(41,11,0)
   return 0
 
+# Wrapping multiplication needs only the low 64 bits. LEA forms for
+# 2/3/5/9 use the source directly even when the destination has another home;
+# powers of two use a shift. Checked IMUL retains its full overflow semantics.
+lir_x_muli d s v:
+  lmu_sc: 0 - 1
+  if v is 2
+    lmu_sc: 0
+  if v is 3
+    lmu_sc: 1
+  if v is 5
+    lmu_sc: 2
+  if v is 9
+    lmu_sc: 3
+  if lmu_sc >= 0
+    lmu_rex: 72
+    if d >= 8
+      lmu_rex: lmu_rex + 4
+    if s >= 8
+      lmu_rex: lmu_rex + 3
+    lmu_mod: 0
+    if band(s,7) is 5
+      lmu_mod: 64
+    poke_byte(code,clen,lmu_rex)
+    poke_byte(code,clen + 1,141)
+    lmu_m: lmu_mod + band(d,7) * 8
+    poke_byte(code,clen + 2,lmu_m + 4)
+    lmu_sib: lmu_sc * 64 + band(s,7) * 8
+    poke_byte(code,clen + 3,lmu_sib + band(s,7))
+    clen: clen + 4
+    if lmu_mod > 0
+      poke_byte(code,clen,0)
+      clen: clen + 1
+    return 1
+  lmu_k: pow2_k(v)
+  if lmu_k > 0
+    if d != s
+      dummy: lir_x_movrr(d,s)
+    lmu_rex: 72
+    if d >= 8
+      lmu_rex: 73
+    poke_byte(code,clen,lmu_rex)
+    poke_byte(code,clen + 1,193)
+    poke_byte(code,clen + 2,224 + band(d,7))
+    poke_byte(code,clen + 3,lmu_k)
+    clen: clen + 4
+    return 1
+  return 0
+
 # C3b-2a: the same operators with the right operand as an immediate.  1 when the
 # row emitted here.  The checked add/sub/mul keep their overflow guard after the
 # immediate form exactly as after the register form -- the imm forms set CF/OF
@@ -12543,13 +12591,17 @@ lir_x_dimm op d u0 v:
     dummy: overflow_guard()
     lir_x_put(d)
     return 1
-  if lir_x_vreg((d)) > 0
-    dummy: lir_x_getr(lir_x_vreg((d)),u0)
-    dummy: lir_x_imul_imm(lir_x_vreg((d)),lir_x_vreg((d)),v)
-    return 1
-  dummy: lir_x_getr(0,u0)
-  dummy: lir_x_imul_imm(0,0,v)
-  lir_x_put(d)
+  lxi_dr: lir_x_vreg(d)
+  lxi_sr: lir_x_vreg(u0)
+  if lxi_sr < 1
+    dummy: lir_x_getr(lxi_dr,u0)
+    lxi_sr: lxi_dr
+  if lir_x_muli(lxi_dr,lxi_sr,v) is 0
+    if lxi_dr != lxi_sr
+      dummy: lir_x_movrr(lxi_dr,lxi_sr)
+    dummy: lir_x_imul_imm(lxi_dr,lxi_dr,v)
+  if lxi_dr is 0
+    dummy: lir_x_put(d)
   return 1
 # C3b-2a: a comparison whose only reader is the branch on the very next row
 # leaves its flags in place instead of materialising a 0/1 byte and testing that
