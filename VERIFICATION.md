@@ -4458,3 +4458,24 @@ Nine serial pinned process builds of the same 713 KiB core gave 105.119 ms
 vs 108.790 ms with the previous compiler. Hello was 1.882 ms and 1,548 B;
 the local sa self-build was 4.013 ms. The translation and tiny-hello targets
 remain open. Use tools/fast/frontend_bench.py for the paired measurement.
+
+
+## 2026-11-26 — private source views and compact line offsets
+
+Regular x86 inputs use a private file mapping over the input window. The
+unchanged anonymous tail protects aligned EOF and provides space for the
+runtime append. Pipes use a bounded read loop. The parser indexes the raw
+root or the expanded module view in place. Line offsets use four bytes,
+and task definitions use the already known line number to record diagnostics.
+
+Twelve mapped/pipe pairs straddling aligned EOF, CRLF and no final newline
+produced byte-identical programs and did not modify the source files.
+strace showed a private mapping and no read of the root file. Exact sugar
+positions, 12 diagnostic fixtures, seven limits cases and the three
+size/layout cases passed, along with x86 bootstrap, 58/58 conformance and
+16/16 Goose. The unused runtime probe for an undefined intrinsic was removed.
+
+Nine paired fresh builds of the same 709 KiB core gave medians of 106.853 ms
+vs 107.529 ms with the previous compiler. Hello was 2.237 ms vs 3.073 ms,
+with the same 1,548 B single-RX image. The locked local sa reference was
+3.564 ms. The translation target and the smaller image floor remain open.

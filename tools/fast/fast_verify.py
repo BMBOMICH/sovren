@@ -105,6 +105,8 @@ CHECKS = [
      [PY, 'tools/fast/flags.py'], 120),
     ('diag', 'a failed compile names the identifier and the first definition line',
      [PY, 'tools/fast/diag.py'], 60),
+    ('source_map', 'private source mapping, aligned EOF, pipes and raw diagnostics',
+     [PY, 'tools/fast/source_map.py'], 15),
     ('sizes', 'image sizes and front-end throughput against staged targets',
      [PY, 'tools/fast/sizes.py'], 200),
     ('intrinsic_effects', 'x86 intrinsic results, entry ABI and balanced arena tail calls',

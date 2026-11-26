@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Exercise mapped and stream input at EOF page boundaries."""
+import mmap
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+CC = ROOT / "compilers/linux/compiler"
+
+
+def run(*cmd, data=None):
+    return subprocess.run(["timeout", "-k", "2s", "15s", *map(str, cmd)],
+                          cwd=ROOT, input=data, capture_output=True, timeout=18)
+
+
+def main():
+    page = mmap.PAGESIZE
+    with tempfile.TemporaryDirectory(prefix="sov-source-map-") as td:
+        t = Path(td)
+        src, img, log = (t / name for name in ("root.sov", "image", "trace"))
+        checked = 0
+        for n in (page - 1, page, page + 1, page * 2):
+            for eol in (b"\n", b"\r\n", b""):
+                v = b'main:\n    print "literal -> ;; text"\n# trailing comment -> ;;'
+                v += b" " * (n - len(v) - len(eol)) + eol
+                src.write_bytes(v)
+                p = run(CC, src, "-o", img)
+                assert p.returncode == 0, p.stderr
+                assert src.read_bytes() == v
+                mapped_image = img.read_bytes()
+                p = run(CC, "/proc/self/fd/0", "-o", img, data=v)
+                assert p.returncode == 0, p.stderr
+                assert mapped_image == img.read_bytes()
+                p = run(img)
+                assert (p.returncode, p.stdout) == (0, b"literal -> ;; text\n")
+                checked += 1
+        for text, needle, where in [
+            (b"main:\n    a: 2;; a: 3           \n", b"';;'", b":2:9:"),
+            (b"main:\n    if 1 -> print 3      \n", b"'->'", b":2:10:"),
+        ]:
+            src.write_bytes(text)
+            p = run(CC, src, "-o", img)
+            assert p.returncode == 2 and needle in p.stderr and where in p.stderr, p.stderr
+        if shutil.which("strace"):
+            src.write_bytes(b"main:\n    print 3\n")
+            p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
+            assert p.returncode == 0, p.stderr
+            lines = [s for s in log.read_text().splitlines() if str(src) in s]
+            assert any(s.startswith("mmap(") and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
+            assert not any(s.startswith("read(") for s in lines), lines
+            print("strace: root file privately mapped; no read into a source buffer")
+    print(f"{checked} page/EOF mapped-vs-pipe pairs and both exact sugar diagnostics passed")
+
+
+if __name__ == "__main__":
+    main()
