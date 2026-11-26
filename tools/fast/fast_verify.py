@@ -75,6 +75,8 @@ CHECKS = [
      [PY, 'tools/fast/ir_div.py'], 15),
     ('intervals', 'exact value reads, nested-loop intervals and free IV homes',
      [PY, 'tools/fast/intervals.py'], 15),
+    ('ranges', 'dominating single-store forwarding, loop ranges and checked-image equivalence',
+     [PY, 'tools/fast/ranges.py'], 15),
     ('memory', 'OOM exit 3, validated free, allocator churn + peak RSS',
      [PY, 'tools/fast/memory.py'], 180),
     ('escape', 'arena escape: published pointer survives, store-free task reclaims',

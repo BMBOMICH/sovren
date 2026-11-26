@@ -11215,10 +11215,118 @@ lir_x_bc_mem row slot bound:
   poke_i64(lbm_p,8,lbm_nw1)
   lir_iv_ok: 0
   return 1
+# Nonnegative upper bounds, stored +1 (zero means unknown). The finite
+# domain ends at 2^60-1, so proof arithmetic itself cannot overflow. Scratch
+# reuses the completed IPS splice window; no cache or mutable globals.
+lir_x_rng_get v:
+  if v < 1 or v > IR_VMAX
+    return 0 - 1
+  return peek_i64(arena + IPS_TMP,v * 8) - 1
+lir_x_rng_put v upper:
+  if v > 0
+    if v <= IR_VMAX
+      if upper >= 0
+        if upper <= 1152921504606846975
+          poke_i64(arena + IPS_TMP,v * 8,upper + 1)
+  return 0
+lir_x_rng_init:
+  lri_top: ir_vn + 1
+  if lri_top > IR_VMAX
+    lri_top: IR_VMAX
+  lri_i: 0
+  as long as lri_i <= lri_top
+    poke_i64(arena + IPS_TMP,lri_i * 8,0)
+    lri_i: lri_i + 1
+  return 0
+# The counted-loop proof already establishes zero initialization, one +1
+# write and a dominating strict bound. Requiring the update immediately
+# before the edge also keeps inner loops from incrementing this induction.
+# Include the final header test conservatively with i <= bound.
+lir_x_rng_loop head edge up slot bound:
+  if up + 1 is not edge
+    return 0
+  lrl_max: lir_x_imv(bound)
+  if lrl_max < 0
+    return 0
+  lrl_i: head
+  as long as lrl_i < edge
+    lrl_p: ir_base + lrl_i * 16
+    lrl_w0: peek_i64(lrl_p,0)
+    lrl_w1: peek_i64(lrl_p,8)
+    if band(lrl_w0,255) is IROP_LD_LOC
+      if band(bshr(lrl_w1,8),16777215) - 1 is slot
+        lrl_d: band(bshr(lrl_w0,48),65535) + band(lrl_w1,255) * 65536
+        dummy: lir_x_rng_put(lrl_d,lrl_max)
+    lrl_i: lrl_i + 1
+  return 0
+# Propagate bounds through SSA values. An operator becomes wrapping only
+# after proving every input and every possible result fits the signed range.
+# Negative/unknown values, subtraction and unsupported operations keep checks.
+lir_x_rng_fold f n:
+  lrf_i: f
+  lrf_changed: 0
+  as long as lrf_i < n
+    lrf_p: ir_base + lrf_i * 16
+    lrf_w0: peek_i64(lrf_p,0)
+    lrf_w1: peek_i64(lrf_p,8)
+    lrf_op: band(lrf_w0,255)
+    lrf_d: band(bshr(lrf_w0,48),65535) + band(lrf_w1,255) * 65536
+    lrf_u0: band(bshr(lrf_w1,8),16777215)
+    lrf_u1: band(bshr(lrf_w1,32),16777215)
+    lrf_max: 0 - 1
+    if lrf_op is IROP_CONST_I
+      lrf_max: lir_x_imv(lrf_d)
+    if lrf_op is IROP_MOV
+      lrf_max: lir_x_rng_get(lrf_u0)
+    if lrf_op >= 3
+      if lrf_op <= 10
+        lrf_max: 1
+    lrf_a: lir_x_rng_get(lrf_u0)
+    lrf_b: lir_x_rng_get(lrf_u1)
+    if lrf_op is 13
+      lrf_mask: lir_x_imv(lrf_u1)
+      if lrf_mask >= 0
+        lrf_max: lrf_mask
+    if lrf_a >= 0
+      if lrf_b >= 0
+        if lrf_op is 16 or lrf_op is 22
+          if lrf_a <= 1152921504606846975 - lrf_b
+            lrf_max: lrf_a + lrf_b
+        if lrf_op is 18 or lrf_op is 24
+          if lrf_b is 0
+            lrf_max: 0
+          if not
+            if lrf_a <= 1152921504606846975 / lrf_b
+              lrf_max: lrf_a * lrf_b
+        if lrf_op is 19 or lrf_op is 20
+          lrf_div: lir_x_imv(lrf_u1)
+          if lrf_div > 0
+            if lrf_op is 19
+              lrf_max: lrf_a / lrf_div
+            if not
+              lrf_max: lrf_div - 1
+              if lrf_a < lrf_max
+                lrf_max: lrf_a
+    if lrf_max >= 0
+      dummy: lir_x_rng_put(lrf_d,lrf_max)
+      if lrf_op is 16 or lrf_op is 18
+        lrf_new: 22
+        if lrf_op is 18
+          lrf_new: 24
+        lrf_fl: band(bshr(lrf_w0,16),255)
+        lrf_w0: lrf_w0 - lrf_op - band(lrf_fl,F_CHK) * 65536
+        if band(lrf_fl,F_WRAP) is 0
+          lrf_w0: lrf_w0 + F_WRAP * 65536
+        poke_i64(lrf_p,0,lrf_w0 + lrf_new)
+        lrf_changed: lrf_changed + 1
+    lrf_i: lrf_i + 1
+  if lrf_changed > 0
+    lir_iv_ok: 0
+  return lrf_changed
 # Prove one back-edge span, then rewrite checked accesses before its induction
 # update.  Nested control flow is allowed because every body path is dominated
 # by the loop header; writes to either proof local make the candidate fail.
-lir_x_bc_loop f n head edge:
+lir_x_bc_prove f n head edge:
   lbc_br: 0 - 1
   lbc_cmp: 0 - 1
   lbc_slot: 0 - 1
@@ -11286,6 +11394,7 @@ lir_x_bc_loop f n head edge:
     return 0
   if lbc_up < 0
     return 0
+  lbc_nested: 0
   lbc_i: f
   as long as lbc_i < n
     lbc_p: ir_base + lbc_i * 16
@@ -11304,7 +11413,11 @@ lir_x_bc_loop f n head edge:
               if lbc_i >= edge
                 return 0
               if lbc_r <= lbc_i
-                return 0
+                if lbc_r <= head
+                  return 0
+                if lbc_i >= lbc_up
+                  return 0
+                lbc_nested: 1
     if lbc_op is IROP_JMP
       if lbc_i is not edge
         lbc_t: band(bshr(peek_i64(lbc_p,8),8),16777215) - ir_lab_base
@@ -11318,8 +11431,30 @@ lir_x_bc_loop f n head edge:
                 if lbc_i >= edge
                   return 0
                 if lbc_r <= lbc_i
-                  return 0
+                  if lbc_r <= head
+                    return 0
+                  if lbc_i >= lbc_up
+                    return 0
+                  lbc_nested: 1
     lbc_i: lbc_i + 1
+  if lbc_nested is 1
+    if lbc_up + 1 is not edge
+      return 0
+  # Both row indices fit 22 bits (IR_MAX < 2^22). No global outputs.
+  return lbc_br + 1 + (lbc_up + 1) * 4194304
+lir_x_bc_loop f n head edge:
+  lbc_proof: lir_x_bc_prove(f,n,head,edge)
+  if lbc_proof is 0
+    return 0
+  lbc_br: band(lbc_proof,4194303) - 1
+  lbc_up: bshr(lbc_proof,22) - 1
+  lbc_w1: peek_i64(ir_base + lbc_br * 16,8)
+  lbc_cv: band(bshr(lbc_w1,32),16777215)
+  lbc_cmp: peek_i64(arena + IR_VDEF_AT,lbc_cv * 8)
+  lbc_c1: peek_i64(ir_base + lbc_cmp * 16,8)
+  lbc_slot: lir_x_srslot(band(bshr(lbc_c1,8),16777215))
+  lbc_bound: band(bshr(lbc_c1,32),16777215)
+  dummy: lir_x_rng_loop(head,edge,lbc_up,lbc_slot,lbc_bound)
   lbc_changed: 0
   lbc_i: lbc_br + 1
   as long as lbc_i < lbc_up
@@ -11333,6 +11468,7 @@ lir_x_bc_loop f n head edge:
 lir_x_bce f n:
   if n <= f
     return 0
+  dummy: lir_x_rng_init()
   dummy: lir_x_ivals(f,n)
   lbe_changed: 0
   lbe_i: f
@@ -11355,6 +11491,7 @@ lir_x_bce f n:
             if lbe_h < lbe_i
               lbe_changed: lir_x_bc_loop(f,n,lbe_h,lbe_i) + lbe_changed
     lbe_i: lbe_i + 1
+  dummy: lir_x_rng_fold(f,n)
   return lbe_changed
 #-- C3b-2b: register homes for counted-loop induction slots ---------------
 # A candidate is the local written by `i = i + 1` inside a back-edge span.
@@ -11436,6 +11573,25 @@ lir_x_ipbusy h beg end s up:
                 return 1
     lib_v: lib_v + 1
   return 0
+# A persistent slot survives each containing back edge even when its last
+# textual access occurs earlier in that body. Values defined after that
+# access may not reuse its home while the next iteration still needs it.
+lir_x_ipend f n end:
+  lie_end: end
+  lie_i: f
+  as long as lie_i < n
+    lie_p: ir_base + lie_i * 16
+    lie_op: band(peek_i64(lie_p,0),255)
+    if lie_op is IROP_JMP or lie_op is IROP_BR
+      lie_b: band(bshr(peek_i64(lie_p,8),8),16777215) - ir_lab_base
+      if lie_b >= 1
+        if lie_b <= cfg_n
+          lie_head: peek_i64(arena + IR_LROW_AT,lie_b * 8)
+          if lie_head <= lie_end
+            if lie_end < lie_i
+              lie_end: lie_i
+    lie_i: lie_i + 1
+  return lie_end
 lir_x_iprom f n:
   lir_ip_home: 0
   lir_ip_hold: 0
@@ -11500,15 +11656,9 @@ lir_x_iprom f n:
                         lip_j: lip_j + 1
                       if lip_ldn >= 2
                         if lip_stn is 1
-                          # A canonical counted loop writes the induction
-                          # slot in the row immediately before its back edge.
-                          # The interval scan pins head values through that edge,
-                          # but no row can read the old value after this store.
-                          lip_sf: 0
-                          if lip_crow + 1 is lip_i
-                            lip_sf: 1
-                          if not
-                            lip_sf: lir_x_ipsafe(f,n,lip_slot)
+                          # Every store in the task must preserve loaded
+                          # snapshots, including stores in other loop bodies.
+                          lip_sf: lir_x_ipsafe(f,n,lip_slot)
                           if lip_sf is 1
                             lip_beg: n
                             lip_end: f
@@ -11542,6 +11692,7 @@ lir_x_iprom f n:
                                   lip_end: lip_j
                               lip_j: lip_j + 1
                             if lip_init is 1
+                              lip_end: lir_x_ipend(f,n,lip_end)
                               lip_h: 5
                               as long as lip_h <= 9
                                 if band(bshr(lip_used,lip_h),1) is 0
@@ -15442,6 +15593,93 @@ lower_ir_x64:
     print lxo_old - ir_fn_clen
     print clen - ir_fn_clen
   return 1
+# A local with one syntactic store may be read from its dominating SSA
+# source. The store may run repeatedly in a loop: dominance and row order
+# prove the current iteration's value is available, and loop liveness keeps
+# that value across any nested back edge. Multiple stores/parameters, address
+# aliases and secret locals retain their frame semantics.
+# Optimization must not read cfg_dom's interval numbering: only diagnostic
+# builds construct those intervals. Walk current immediate dominators and
+# reject unreachable blocks or an exhausted chain, including a nonmatch at
+# the root. The predecessor-edge verifier has a different root convention.
+lir_x_dominates a b:
+  if a < 0 or a >= cfg_n
+    return 0
+  if b < 0 or b >= cfg_n
+    return 0
+  lsd_reach: cfg_base + 843776
+  if peek_i32(lsd_reach,a * 4) is not 1
+    return 0
+  if peek_i32(lsd_reach,b * 4) is not 1
+    return 0
+  lsd_cur: b
+  lsd_steps: 0
+  as long as lsd_steps < cfg_n
+    if lsd_cur is a
+      return 1
+    if lsd_cur is 0 or lsd_cur is NONE32
+      return 0
+    lsd_cur: peek_i32(cfg_base + 819200,lsd_cur * 4)
+    lsd_steps: lsd_steps + 1
+  return 0
+lir_x_sforward f n:
+  lsf_t: arena + IR_LROW_AT + 131072
+  lsf_max: loc_n
+  if lsf_max > 4096
+    lsf_max: 4096
+  lsf_i: 0
+  as long as lsf_i < lsf_max
+    poke_i64(lsf_t,lsf_i * 8,0)
+    lsf_i: lsf_i + 1
+  lsf_i: f
+  as long as lsf_i < n
+    lsf_p: ir_base + lsf_i * 16
+    lsf_w0: peek_i64(lsf_p,0)
+    lsf_w1: peek_i64(lsf_p,8)
+    lsf_op: band(lsf_w0,255)
+    if lsf_op is IROP_LEA_LOC
+      return 0
+    if lsf_op is IROP_PARAM or lsf_op is IROP_ST_LOC
+      lsf_s: band(bshr(lsf_w0,48),65535) + band(lsf_w1,255) * 65536 - 1
+      if lsf_s >= 0
+        if lsf_s < lsf_max
+          if lsf_op is IROP_PARAM
+            poke_i64(lsf_t,lsf_s * 8,0 - 1)
+          if not
+            if peek_i64(lsf_t,lsf_s * 8) is 0
+              poke_i64(lsf_t,lsf_s * 8,lsf_i + 1)
+            if not
+              poke_i64(lsf_t,lsf_s * 8,0 - 1)
+    lsf_i: lsf_i + 1
+  lsf_count: 0
+  lsf_i: f
+  as long as lsf_i < n
+    lsf_p: ir_base + lsf_i * 16
+    lsf_w0: peek_i64(lsf_p,0)
+    lsf_w1: peek_i64(lsf_p,8)
+    if band(lsf_w0,255) is IROP_LD_LOC
+      lsf_s: band(bshr(lsf_w1,8),16777215) - 1
+      if lsf_s >= 0
+        if lsf_s < lsf_max
+          if band(peek_byte(loc_t,lsf_s),8) is 0
+            lsf_st: peek_i64(lsf_t,lsf_s * 8) - 1
+            if lsf_st >= f
+              if lsf_st < lsf_i
+                lsf_q: ir_base + lsf_st * 16
+                lsf_sb: band(bshr(peek_i64(lsf_q,0),24),16777215)
+                lsf_lb: band(bshr(lsf_w0,24),16777215)
+                if lir_x_dominates(lsf_sb,lsf_lb) is 1
+                  lsf_src: band(bshr(peek_i64(lsf_q,8),8),16777215)
+                  poke_i64(lsf_p,0,lsf_w0 - IROP_LD_LOC + IROP_MOV)
+                  poke_i64(lsf_p,8,band(lsf_w1,255) + bshl(lsf_src,8))
+                  lsf_count: lsf_count + 1
+    lsf_i: lsf_i + 1
+  if lsf_count > 0
+    lir_iv_ok: 0
+    if CONST_PASS is 1
+      dummy: lir_x_cnst(f,n)
+  return lsf_count
+
 close_task:
   if task_id is 0 
        return 0
@@ -15476,6 +15714,7 @@ close_task:
     if CONST_PASS is 1
       dummy: lir_x_cnst(ir_fn_start,ir_body_n)
   dummy: ips_save(ir_fn_start,ir_body_n)
+  dummy: lir_x_sforward(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
     dummy: lir_x_cse(ir_fn_start,ir_body_n)
   if SR_PASS is 1

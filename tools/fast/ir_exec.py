@@ -83,6 +83,9 @@ BIN = {
     18: lambda a, b: s64(a * b),
     19: trunc_div,
     20: trunc_mod,
+    22: lambda a, b: s64(a + b),                 # wrap_add / proved add
+    23: lambda a, b: s64(a - b),                 # wrap_sub
+    24: lambda a, b: s64(a * b),                 # wrap_mul / proved multiply
 }
 
 

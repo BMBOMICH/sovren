@@ -2782,3 +2782,71 @@ Self-build measured 74 ms and hello 2.3 ms, so Step 2 remains open; passing the
 existing size harness is not target closure. memcpy measured 32.2 ms versus
 the 30 ms plan target. Broader Step 1 work and Steps 2-8 remain open. ARM64,
 the assembler and old-cport are untouched.
+
+## C3b-2b-2h (2026-11-26, x86-64): dominating snapshots and counted-loop ranges
+
+Single-store locals may now forward their stored SSA value to dominated later
+loads. Parameters, multiple stores, secret locals and tasks with a local-address
+escape retain frame semantics. Dominance walks the current immediate-dominator
+tree with a block-count bound and rejects unreachable blocks. The initial
+candidate incorrectly consulted interval numbers that only diagnostic builds
+construct; SSA-on/off image equivalence exposed it, and that candidate was
+neither committed nor synced.
+
+Canonical zero-based unit-step loops supply nonnegative IV upper bounds.
+Bounds propagate through copies, comparisons, positive masks, safe add/multiply
+and positive constant division/remainder. Only proved additions/multiplications
+lose their overflow checks. The proof domain stops at 2^60-1 so the compiler's
+own range arithmetic cannot overflow. Negative/unknown values, subtraction,
+unsupported rows and real overflow retain their guards. Nested BCE accepts
+inner back edges only before the unique outer update, with that update at the
+outer tail. Short lengths and zero-trip trap ordering remain checked. Scratch
+reuses the completed in-process specialization window; no cache is introduced.
+
+Forwarding also exposed two existing IV coalescing assumptions. A persistent
+slot now lives through a containing back edge even if its last textual access
+occurs earlier in the body. Every store checks whether an earlier loaded
+snapshot remains live; a canonical update in one loop does not waive checks
+for other stores. Without the fixes, num_text's second loop overwrote its IV
+with a byte load, and a saved pre-loop counter changed with later increments.
+Ordinary value allocation still precedes IV promotion and keeps its homes.
+
+New registered ranges.py passes 21/21 semantic/trap fixtures. Private diagnostics
+prove actual forwarding/guard removal and preserve output bytes; each fixture
+also compiles with SSA_CHECK=1 to require identical images. Three injected
+mutants are rejected: diagnostic-only dominance, short slot lifetime, and
+skipped snapshot safety. The independent IR executor now models the existing
+wrapping add/sub/multiply opcodes; loop.sov exercises the newly proved add.
+Evidence: c3b2b2-range-{gate,mutants,regression,goose,fpdot,sum,blur}.json.
+
+Fresh serial verification passes conformance 58/58; f64 2/2 (1,805 exact ops);
+FMA native/software; loop vectors 20/20; specialization/match 32/32; print
+18/18; ChaCha native/portable/capability emulation; SHA all scalar/native
+lanes, emulated SHA-NI, high-length and hex; Goose 16/16; IR equivalence
+10/10 and 4/4 rejected verifier mutants; CFG vs two references; IR executor
+11 fixtures/534 rows; lower-IR, divmod 11/11, intervals 19/19, ranges 21/21;
+flags 4/4; kernels 3/3; sizes/layout 3/3; memory 5/5; escape 3/3;
+collections 3/3; removed-syntax rejection; dead-symbol and no-cache audits.
+Bootstrap proves shipped == gen1 == gen2 == gen3, determinism and launcher
+compilation. All 24 protected preexisting hi:1 bodies are unchanged.
+
+An extra diag.py run fails undefined-call:line: an unresolved lowered call
+reports appended runtime line 1274 instead of source line 4. The exact failure
+also reproduces with committed 65e19ed's compiler (recorded in mutant evidence).
+This is an open baseline diagnostic defect, not a passing gate claim.
+
+Pinned fresh-process interleaved measurements, including startup/construction:
+
+| workload | Sovren min / median | gcc min / median | median ratio |
+|---|---:|---:|---:|
+| fpdot, 11 samples, gcc -O2 | 4.222 / 4.810 ms | 3.664 / 4.865 ms | 0.989x |
+| array_sum, 11 samples, gcc -O3 -march=native | 49.623 / 53.762 ms | 46.271 / 51.430 ms | 1.045x |
+| blur, 21 samples, gcc -O2 | 2.354 / 3.886 ms | 2.168 / 2.652 ms | 1.466x |
+
+fpdot's minimum ratio is 1.152x. Blur's baseline third lane is 2.464 / 3.567 ms;
+the wide scheduling variation prevents a stable speedup claim. Blur remains
+open against <=1.2x despite the lower guard count. Raw samples and exact
+source/compiler/image hashes are retained. The size harness measured self
+81 ms and hello 2.2 ms, both far above Step 2 targets. memcpy measured 35.4 ms
+against the 30 ms plan target. Broader Step 1 work and Steps 2-8 remain open.
+Compiler: `fc2d46fc93f9dc015a6fb15e4c319ec9d50c7df9e528eee3bba22e5caaab890d`, 617,900 B. ARM64, old-cport and the assembler are untouched.
