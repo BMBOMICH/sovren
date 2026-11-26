@@ -23834,7 +23834,6 @@ run_image_fd csz dsz av:
     syscall(3,fd,0,0,0,0,0)
     return cli_err("cannot seal compiled image")
   poke_i64(av,0,in_path)
-  poke_i64(av,8,0)
   syscall(322,fd,"",av,0,4096,0)
   syscall(3,fd,0,0,0,0,0)
   return cli_err("cannot execute the in-memory program")
@@ -24103,7 +24102,7 @@ cli_help:
   print "usage: sovren [build|run] <file.sov> [-o <out>] [--unsafe]"
   print "       sovren --help | --version"
   print "  build   compile to <out> (default a.out)"
-  print "  run     compile then execve the program"
+  print "  run     execute the program; use -- before its arguments"
   return 1
 cli_version:
   print "sovren 1.0 (single-pass core)"
@@ -24157,8 +24156,14 @@ main argc argv:
   out_path: 0
   out_set: 0
   ai: 1
+  run_args_pos: argc
   as long as ai < argc
     a: peek_ptr(argv, ai)
+    if s_eq(a,"--") is 1
+      if cli_mode is not 1 or in_path is 0
+        return cli_err("-- needs run and an input file")
+      run_args_pos: ai + 1
+      leave
     cli_ai: ai + 1
     if peek_byte(a,0) is 45
       c: cli_flag(a, argv, argc)
@@ -24402,14 +24407,15 @@ main argc argv:
     dlen: dlen + 1
   csz: clen
   dsz: dlen
+  # Reuse argv's existing NULL-terminated suffix. The preceding slot
+  # becomes argv[0]; the user arguments and their strings are unchanged.
+  av: argv + (run_args_pos - 1) * 8
   if cli_mode is 1 and out_set is 0
-    return run_image_fd(csz,dsz,arena + ARGV_AT)
+    return run_image_fd(csz,dsz,av)
   if flush_image(out_path, csz, dsz) != 0 
     return cli_err("cannot write output")
   if cli_mode is 1
-    av: arena + ARGV_AT
-    poke_i64(av, 0, out_path)
-    poke_i64(av, 8, 0)
+    poke_i64(av,0,out_path)
     xexec(out_path, av)
     return cli_err("cannot execute the compiled program")
   return 0

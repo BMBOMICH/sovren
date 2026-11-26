@@ -4593,3 +4593,20 @@ dependency. The 41-include case, seven limits cases, bounded dual
 bootstrap, 58/58 x86 conformance and 16/16 Goose passed. The loader still
 has a 48-slot graph and a contiguous expanded view. This is an import
 loader change, not the 5,000-file or 200 MB scale target.
+
+
+## 2026-11-27 — one command handler and real run arguments
+
+The sov and sovren entry points share the host-aware command handler. Linux
+run reaches the compiler's sealed image path. The compiler reuses the
+NULL-terminated argv suffix, preserving whitespace and empty arguments.
+Build paths resolve from the caller's directory. Test executes source files
+and reports their exit statuses; fmt only adjusts whitespace. LSP's
+removed-syntax diagnostics skip comments and quoted text.
+
+The smoke check ran every entry point from outside the checkout, verified
+the complete argv output, checked build/check/fmt/test/doctor, and confirmed
+SOVREN_NO_UPDATE=1. Parallel linking and a remote update source are still
+unimplemented; the CLI does not silently report those operations as done.
+Dual bootstrap, x86 conformance 58/58, Goose 16/16 and the sealed-run check
+passed. This is CLI work, separate from the debug format and fleet port.

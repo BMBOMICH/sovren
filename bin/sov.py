@@ -6,14 +6,14 @@ build invokes the shipped single-mode compiler, and fmt/lsp read the file
 text directly on every request.
 """
 from __future__ import annotations
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, platform, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 TARGETS = {
     "linux-x64": "compilers/linux/compiler",
-    "linux-arm64": "compilers/linux/arm64/compiler",
+    "linux-arm64": "compilers/linux/arm64/compiler.arm64",
     "android-arm64": "compilers/android/compiler.arm64",
     "freebsd-x64": "compilers/operating-systems/freebsd/compiler",
     "openbsd-x64": "compilers/operating-systems/openbsd/compiler",
@@ -50,17 +50,43 @@ KEYWORDS = {
     "include": "Includes a source file at this position.",
 }
 
+ALIASES = {"arm64": "linux-arm64", "linux-aarch64": "linux-arm64",
+           "linux-x86_64": "linux-x64"}
+
+
+def _host() -> str:
+    machine = platform.machine().lower()
+    cpu = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
+    if cpu and (sys.platform.startswith("linux") or sys.platform == "win32"):
+        return ("windows-" if sys.platform == "win32" else "linux-") + cpu
+    raise SystemExit(f"sov: no native compiler for {sys.platform}/{machine}")
+
+
+def _target(target: str | None) -> str:
+    return ALIASES.get(target, target) if target else _host()
+
+
 def _compiler(target: str) -> list[str]:
     rel = TARGETS.get(target)
     if not rel:
         raise SystemExit(f"sov: unknown target '{target}' (try 'sov targets')")
+    host = _host()
+    runner = []
+    if sys.platform == "win32":
+        if target != host:
+            raise SystemExit(f"sov: no Windows-hosted cross compiler for {target}")
+        rel += ".exe"
+    elif target in RUNNERS and target != host:
+        runner = RUNNERS[target]
+    elif host == "linux-arm64" and target not in ("linux-arm64", "android-arm64"):
+        runner = ["qemu-x86_64"]
+    if runner and not shutil.which(runner[0]):
+        raise SystemExit(f"sov: {runner[0]} is needed to build {target} on {host}")
     exe = ROOT / rel
     if not exe.is_file():
         raise SystemExit(f"sov: target compiler missing: {rel}")
-    cmd = [str(exe)]
-    if target in RUNNERS:
-        cmd = RUNNERS[target] + cmd
-    return cmd
+    return runner + [str(exe)]
+
 
 def cmd_targets() -> int:
     for name in TARGETS:
@@ -123,56 +149,61 @@ def _patch_arm_pe(path: str) -> None:
     struct.pack_into("<II", b, opt + 208, 0x30e0, 48)
     p.write_bytes(b)
 
-def cmd_build(src: str, out: str | None, target: str, unsafe: bool, extra: list[str]) -> int:
-    if not Path(src).is_file():
-        print(f"sov: cannot read {src}", file=sys.stderr)
-        return 2
-    out = out or ("hello.exe" if target.startswith("windows-")
-                  else "hello.wasm" if target == "wasm32"
-                  else "a.out")
-    cmd = _compiler(target) + [src, "-o", out]
-    if unsafe:
-        cmd.append("--unsafe")
-    cmd += extra
-    p = subprocess.run(cmd, cwd=ROOT)
-    if p.returncode == 0 and target == "windows-arm64":
-        _patch_arm_pe(out)
+def _source(src: str) -> Path:
+    p = Path(src).resolve()
+    if not p.is_file():
+        raise SystemExit(f"sov: cannot read {src}")
+    return p
+
+
+def _flags(unsafe: bool, allow_fs: bool, allow_net: bool) -> list[str]:
+    return [k for k, enabled in (("--unsafe", unsafe), ("--allow-fs", allow_fs),
+                                ("--allow-net", allow_net)) if enabled]
+
+
+def cmd_build(src: str, out: str | None, target: str, flags: list[str]) -> int:
+    source = _source(src)
+    default = source.with_suffix(".exe").name if target.startswith("windows-") else "a.out"
+    if target == "wasm32":
+        default = source.with_suffix(".wasm").name
+    output = Path(out or default).resolve()
+    p = subprocess.run(_compiler(target) + [str(source), "-o", str(output), *flags],
+                       cwd=None if target == _host() else ROOT)
+    if p.returncode == 0 and target == "windows-arm64" and sys.platform != "win32":
+        _patch_arm_pe(str(output))
     return p.returncode
 
-def cmd_run(src: str, unsafe: bool, allow_fs: bool, allow_net: bool) -> int:
-    out = "/tmp/.sov-run"
-    rc = cmd_build(src, out, "linux-x64", unsafe, [])
-    if rc:
-        return rc
-    try:
-        os.chmod(out, 0o755)
-    except OSError:
-        pass
-    argv = [out]
-    if allow_fs:
-        argv.append("--allow-fs")
-    if allow_net:
-        argv.append("--allow-net")
-    return subprocess.run(argv, cwd=ROOT).returncode
+
+def cmd_run(src: str, target: str, flags: list[str], argv: list[str]) -> int:
+    host = _host()
+    if target != host:
+        raise SystemExit(f"sov: {target} is not the host; build it with --target and use its runner")
+    if sys.platform != "win32":
+        cmd = _compiler(target) + ["run", str(_source(src)), *flags]
+        if argv:
+            cmd += ["--", *argv]
+        return subprocess.run(cmd).returncode
+    with tempfile.TemporaryDirectory(prefix="sov-run-") as d:
+        out = Path(d) / "program.exe"
+        rc = cmd_build(src, str(out), target, flags)
+        return rc or subprocess.run([str(out), *argv]).returncode
+
+
+def cmd_doctor() -> int:
+    host = _host()
+    print(f"sovren host: {host}", flush=True)
+    compiler = _compiler(host)
+    print(f"compiler: {compiler[-1]}", flush=True)
+    return subprocess.run([*compiler, "--version"]).returncode
+
 
 def _fmt_text(text: str) -> str:
-    out = []
-    for raw in text.splitlines():
-        line = raw.rstrip(" \t\r")
-        if line.startswith("\t"):
-            n = len(line) - len(line.lstrip("\t"))
-            line = "    " * n + line[n:]
-        m = re.match(r"^(\s*)if (.*?) -> (.*)$", line)
-        if m:
-            out.append(f"{m.group(1)}if {m.group(2)}")
-            out.append(f"{m.group(1)}    {m.group(3)}")
-            continue
-        if line.startswith("use:"):
-            line = "use " + line[4:].lstrip()
-        out.append(line)
-    while out and out[-1] == "":
-        out.pop()
-    return "\n".join(out) + "\n" if out else ""
+    # Whitespace only: the parser diagnoses obsolete syntax.
+    lines = [line.rstrip(" \t\r") for line in text.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines) + "\n" if lines else ""
+
 
 def _sov_files(path: Path) -> list[Path]:
     if path.is_file():
@@ -222,25 +253,37 @@ def _word_at(text: str, line: int, col: int) -> str:
 
 def _diagnostics(text: str) -> list[dict]:
     out = []
+
+    def add(line, ln, start, width, message, severity=1):
+        col = len(line[:start].encode("utf-16-le")) // 2
+        out.append({"range": {"start": {"line": ln, "character": col},
+                              "end": {"line": ln, "character": col + width}},
+                    "severity": severity, "source": "sovren", "message": message})
+
     for ln, line in enumerate(text.splitlines()):
-        if "->" in line and not line.lstrip().startswith("#"):
-            c = line.index("->")
-            out.append({"range": {"start": {"line": ln, "character": c},
-                                  "end": {"line": ln, "character": c + 2}},
-                        "severity": 1,
-                        "source": "sovren",
-                        "message": "removed syntax '->': indent the body on the next line"})
-        if "\t" in line[:len(line) - len(line.lstrip())]:
-            out.append({"range": {"start": {"line": ln, "character": 0},
-                                  "end": {"line": ln, "character": 1}},
-                        "severity": 2, "source": "sovren",
-                        "message": "use 4 spaces for indentation"})
-        if line.lstrip().startswith("use:"):
-            c = line.index("use:")
-            out.append({"range": {"start": {"line": ln, "character": c},
-                                  "end": {"line": ln, "character": c + 4}},
-                        "severity": 1, "source": "sovren",
-                        "message": "removed syntax 'use:': write one 'use <module>' line"})
+        indent = len(line) - len(line.lstrip())
+        if "\t" in line[:indent]:
+            add(line, ln, line.index("\t"), 1, "use spaces for indentation", 2)
+        if line[indent:].startswith("use:"):
+            add(line, ln, indent, 4, "removed syntax 'use:': write one 'use <module>' line")
+        quote, escaped = None, False
+        for i, ch in enumerate(line):
+            if quote:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+                continue
+            if ch == "#":
+                break
+            if ch in ("'", '"'):
+                quote = ch
+            elif line[i:i + 2] == "->":
+                add(line, ln, i, 2, "removed syntax '->': indent the body on the next line")
+            elif line[i:i + 2] == ";;":
+                add(line, ln, i, 2, "removed syntax ';;': write one statement per line")
     return out
 
 def _send(obj: dict) -> None:
@@ -344,53 +387,77 @@ def cmd_lsp() -> int:
         elif mid is not None:
             _send({"jsonrpc": "2.0", "id": mid, "result": None})
 
+def _program_options(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("src")
+    ap.add_argument("--target")
+    ap.add_argument("--unsafe", action="store_true")
+    ap.add_argument("--allow-fs", action="store_true")
+    ap.add_argument("--allow-net", action="store_true")
+
+
 def main() -> int:
-    if len(sys.argv) == 1:
-        print("usage: sov <build|run|test|fmt|lsp|version|targets> ...")
-        return 2
-    cmd = sys.argv[1]
-    rest = sys.argv[2:]
-    if cmd in ("version", "--version", "-V"):
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print("usage: sovren <build|run|check|test|fmt|doctor|lsp|upgrade|targets|version> ...")
+        return 0
+    cmd, *rest = argv
+    if cmd in ("--version", "version"):
         return cmd_version()
     if cmd == "targets":
         return cmd_targets()
+    if cmd == "doctor":
+        return cmd_doctor()
+    if cmd == "upgrade":
+        if os.environ.get("SOVREN_NO_UPDATE") == "1":
+            print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
+            return 0
+        print("sovren: no update source configured", file=sys.stderr)
+        return 2
     if cmd == "fmt":
-        check = "--check" in rest
-        args = [a for a in rest if a != "--check"]
-        return cmd_fmt(args[0] if args else ".", check)
+        ap = argparse.ArgumentParser(prog="sov fmt")
+        ap.add_argument("path", nargs="?", default=".")
+        ap.add_argument("--check", action="store_true")
+        a = ap.parse_args(rest)
+        return cmd_fmt(a.path, a.check)
     if cmd == "lsp":
         return cmd_lsp()
-    if cmd == "build":
-        ap = argparse.ArgumentParser(prog="sov build")
-        ap.add_argument("src")
-        ap.add_argument("-o", "--output")
-        ap.add_argument("--target", default="linux-x64")
-        ap.add_argument("--unsafe", action="store_true")
-        ap.add_argument("-j", type=int, default=1)
-        ap.add_argument("extra", nargs="*")
+    if cmd in ("build", "check", "run"):
+        ap = argparse.ArgumentParser(prog=f"sov {cmd}")
+        _program_options(ap)
+        if cmd == "build":
+            ap.add_argument("-o", "--output")
+            ap.add_argument("-j", type=int, default=1)
+        guest = []
+        if cmd == "run" and "--" in rest:
+            stop = rest.index("--")
+            guest, rest = rest[stop + 1:], rest[:stop]
         a = ap.parse_args(rest)
-        return cmd_build(a.src, a.output, a.target, a.unsafe, a.extra)
-    if cmd == "run":
-        ap = argparse.ArgumentParser(prog="sov run")
-        ap.add_argument("src")
-        ap.add_argument("--unsafe", action="store_true")
-        ap.add_argument("--allow-fs", action="store_true")
-        ap.add_argument("--allow-net", action="store_true")
-        a = ap.parse_args(rest)
-        return cmd_run(a.src, a.unsafe, a.allow_fs, a.allow_net)
+        flags = _flags(a.unsafe, a.allow_fs, a.allow_net)
+        target = _target(a.target)
+        if cmd == "run":
+            return cmd_run(a.src, target, flags, guest)
+        if cmd == "check":
+            with tempfile.TemporaryDirectory(prefix="sov-check-") as d:
+                return cmd_build(a.src, str(Path(d) / "image"), target, flags)
+        if a.j != 1:
+            ap.error("multi-file parallel linking is not implemented")
+        return cmd_build(a.src, a.output, target, flags)
     if cmd == "test":
-        path = Path(rest[0]) if rest and not rest[0].startswith("-") else Path("tests")
-        files = _sov_files(path)
-        ok = 0
-        for f in files:
-            p = subprocess.run(_compiler("linux-x64") + [str(f), "-o", "/tmp/.sov-test"],
-                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if p.returncode == 0:
-                ok += 1
-        print(f"sov test: {ok}/{len(files)} compiled")
-        return 0 if ok == len(files) else 1
+        ap = argparse.ArgumentParser(prog="sov test")
+        ap.add_argument("path", type=Path)
+        a = ap.parse_args(rest)
+        files = ([a.path] if a.path.is_file() else
+                 sorted(set(a.path.glob("test_*.sov")) | set(a.path.glob("*_test.sov"))))
+        if not files:
+            print("sov test: no test files", file=sys.stderr)
+            return 2
+        host = _host()
+        passed = sum(cmd_run(str(f), host, [], []) == 0 for f in files)
+        print(f"sov test: {passed}/{len(files)} passed")
+        return 0 if passed == len(files) else 1
     print(f"sov: unknown command '{cmd}'", file=sys.stderr)
     return 2
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
