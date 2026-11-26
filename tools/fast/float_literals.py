@@ -256,7 +256,6 @@ def main():
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    os.environ['SOV_X86_ONLY'] = '1'
     seed = ROOT / args.compiler
     core = (ROOT / args.source).read_text()
     assert core.count(FCONST_HEADER) == core.count(FMEM_HEADER) == 1

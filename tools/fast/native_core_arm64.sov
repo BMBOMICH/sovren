@@ -204,7 +204,7 @@ OUT_AT: 50331648
 NORM_AT: 100663296
 # line spans recorded by normalise: u32 end offset per line, then the indent
 LINE_AT: 65011712
-LINE_ID: 66060288
+LINE_ID: 65536000
 LINE_MAX: 131072
 FBUF: 30670848
 FPATH: 34308096
@@ -258,7 +258,6 @@ dlen: 0
 scratch: 0
 cls: 0
 syms: 0
-sym_ids: 0
 src: 0
 slen: 0
 in_path: 0
@@ -332,7 +331,6 @@ cf_from: 0
 cf_src: 0
 reach: 0
 psn: 0
-nrm: 0
 loc_ptr: 0
 loc_len: 0
 lhash: 0
@@ -449,6 +447,7 @@ bad: 0
 bad_at: 0
 sug_n: 0
 sug_at: 0
+sug_src: 0
 sug_kind: 0
 rf_n: 0
 # N28: 1 when epos indexes the raw source (lint), 0 when it indexes the buffer
@@ -633,7 +632,6 @@ core_init:
   scratch: arena + SCRATCH_AT
   cls: arena + CLASS_AT
   syms: arena + SYMS_AT
-  sym_ids: arena + SYMID_AT
   src: arena + INPUT_AT
   in_buf: arena + INPUT_AT
   b_ind: arena + B_IND
@@ -664,7 +662,6 @@ core_init:
   cyc_n: 0
   npaths: 0
   src_out: arena + OUT_AT
-  nrm: arena + NORM_AT
   fbuf_tab: arena + FBUF
   fpath_tab: arena + FPATH
   fptr_tab: arena + FPTR
@@ -899,55 +896,48 @@ is_sov p n:
   if peek_byte(p,4) != 95 
        return 0
   return 1
-sym_intern p n:
-  slot: id_hash(p, n)
+# One 16-byte bucket per name: pointer, length u32, stable id u32.
+# The 4096-entry value bank (VALS..ID_T) is the current id ceiling.
+sym_probe p n add:
+  if n <= 0
+    return 0
+  slot: id_hash(p,n)
   probe: 0
   as long as probe <= TAB_MASK
     base: band(slot + probe,TAB_MASK) * 16
-    cur: peek_i64(syms,base + 8)
+    cur: peek_i32(syms,base + 8)
     if cur is 0
+      if add is 0
+        return 0
+      if nsym >= 4095
+        bad: 65
+        bad_at: epos
+        return 0
       nsym: nsym + 1
       poke_i64(syms,base,p)
-      poke_i64(syms,base + 8,n)
-      poke_i64(sym_ids,band(slot + probe,TAB_MASK) * 8,nsym)
+      poke_i32(syms,base + 8,n)
+      poke_i32(syms,base + 12,nsym)
       poke_byte(id_sov,nsym,is_sov(p,n))
       return nsym
     if cur is n
-      if n < 9
-        mk: bshr(18446744073709551615,64 - n * 8)
-        if band(peek_i64(peek_i64(syms,base),0),mk) is band(peek_i64(p,0),mk)
-             return peek_i64(sym_ids,band(slot + probe,TAB_MASK) * 8)
       if str_eq(peek_i64(syms,base),p,n) is 1
-           return peek_i64(sym_ids,band(slot + probe,TAB_MASK) * 8)
+        return peek_i32(syms,base + 12)
     probe: probe + 1
   return 0
+sym_intern p n:
+  return sym_probe(p,n,1)
 sym_find p n:
-  slot: id_hash(p, n)
-  probe: 0
-  as long as probe <= TAB_MASK
-    base: band(slot + probe,TAB_MASK) * 16
-    cur: peek_i64(syms,base + 8)
-    if cur is 0 
-         return 0
-    if cur is n
-      if n < 9
-        mk: bshr(18446744073709551615,64 - n * 8)
-        if band(peek_i64(peek_i64(syms,base),0),mk) is band(peek_i64(p,0),mk)
-             return peek_i64(sym_ids,band(slot + probe,TAB_MASK) * 8)
-      if str_eq(peek_i64(syms,base),p,n) is 1
-           return peek_i64(sym_ids,band(slot + probe,TAB_MASK) * 8)
-    probe: probe + 1
-  return 0
+  return sym_probe(p,n,0)
 kind_of id:
   return peek_byte(n_kinds,id)
 # N08: copy the interned name of `id` to dst, returning the byte count.  Only
 # the diagnostic path pays the linear scan over the bounded symbol table.
 sym_text id dst:
-  i: 1
+  i: 0
   as long as i <= TAB_MASK
-    base: (i - 1) * 32
-    if peek_i64(syms,base + 24) is id
-      return copy_str(peek_i64(syms,base + 8),peek_i64(syms,base + 16),dst)
+    base: i * 16
+    if peek_i32(syms,base + 12) is id
+      return copy_str(peek_i64(syms,base),peek_i32(syms,base + 8),dst)
     i: i + 1
   return 0
 set_kind id k:
@@ -1459,22 +1449,6 @@ file_of p dst st:
     i: i + 1
   poke_byte(dst,st + i,0)
   return st + i
-# a ;; b -> 2 statements; head -> body -> header + body
-# compile_src consumes one recorded span per output line instead of rescanning
-# the buffer for the newline and the indent: normalise already knows both.
-mark_line iv:
-  if lno < LINE_MAX
-    poke_i64(arena + LINE_AT, lno * 8, exp_out)
-    poke_byte(arena + LINE_ID, lno, iv)
-    lno: lno + 1
-  return 0
-pad_to k:
-  j: 0
-  as long as j < k
-    poke_byte(nrm,exp_out,32)
-    exp_out: exp_out + 1
-    j: j + 1
-  return 0
 # Column-0 line header rule: a ':' with no space before it makes the line a
 # header, and a trailing comment after that colon is lint 41.  Same verdict as
 # the removed prescan pass, but bounded by the line's first space or newline
@@ -1505,178 +1479,112 @@ line_hdr p st n:
         epos: j
         epos_raw: 1
   return 0
-normalise p n:
-  return normalise_at(p, n, 0, 0)
-plain8 w:
-  x: bxor(w,723401728380766730)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  x: bxor(w,2459565876494606882)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  x: bxor(w,2531906049332683555)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  x: bxor(w,2821266740684990247)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  x: bxor(w,3255307777713450285)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  x: bxor(w,4268070197446523707)
-  if band(band(x - 72340172838076673,bnot(x)),9259542123273814144) is not 0
-    return 0
-  return 1
-# st is the output start offset: st is 0 for a fresh stream (the line table
-# restarts) and non-zero to continue one (the appended runtime tail).  g=1
-# records the line-start lint/directive gates, g=0 leaves psc untouched, so a
-# normalise of the inlined expansion cannot disturb the root's verdicts.
-normalise_at p n st g:
-  if st is 0 
-       lno: 0
-  exp_out: st
-  i: 0
-  ind: 0
-  q: 0
+# Scan raw source in place. The line table is a dense u32 end-offset array
+# followed by one byte of indentation per line. The parser only uses the
+# source view and offsets; no normalized copy is needed.
+source_lf p lo n:
+  as long as lo + 8 <= n
+    w: bxor(peek_i64(p,lo),723401728380766730)
+    if band(band(wrap_sub(w,72340172838076673),bxor(w,0 - 1)),9259542123273814144) is not 0
+      leave
+    lo: lo + 8
+  as long as lo < n
+    if peek_byte(p,lo) is 10
+      return lo
+    lo: lo + 1
+  return n
+source_maybe_sugar p q z:
+  as long as q + 8 <= z
+    word: peek_i64(p,q)
+    a: bxor(word,4268070197446523707)
+    b: bxor(word,4485090715960753726)
+    if band(bor(band(wrap_sub(a,72340172838076673),bxor(a,0 - 1)),band(wrap_sub(b,72340172838076673),bxor(b,0 - 1))),9259542123273814144) is not 0
+      return 1
+    q: q + 8
+  as long as q < z
+    c: peek_byte(p,q)
+    if c is 59 or c is 62
+      return 1
+    q: q + 1
+  return 0
+source_sugar p lo z st:
+  q: lo
+  quote: 0
   esc: 0
-  cmt: 0
-  bol: 0
-  lst: 0
-  atb: 1
-  as long as i < n
-    c: peek_byte(p,i)
-    if c is not 32 
-         bol: 0
-    # Line-start gates, once per raw line at its first non-space byte: leading
-    # tab (lint 40), use/include directive (bit 1), column-0 header colon rule
-    # (lint 41).  atb is 1 only at a line start and the first line counts.
-    if atb is 1
-      if c is not 32
-        atb: 0
-        if g is 1
-          if peek_byte(p,lst) is 9
-            psc: bor(psc,64)
-            if epos_raw is 0
-              epos: lst
-              epos_raw: 1
-          if c is 105
-            if kw_at(p, i, "include", 7) is 1 
-                 psc: bor(psc,1)
-          if c is 117
-            if kw_at(p, i, "use", 3) is 1 
-                 psc: bor(psc,1)
-          if peek_byte(p,lst) is not 32 
-               dummy: line_hdr(p, lst, n)
-    # plain run: bytes outside {LF,#,'," ; -} copy verbatim; leading
-    # spaces at a line start count the indent (replaces the j scan)
-    fb: 0
-    if cmt is 0
-      if q is 0
-        if peek_byte(cls,c) is not 5
-          if peek_byte(cls,c) is not 7
-            if c is 32
-              if bol is 1 
-                   ind: ind + 1
-            poke_byte(nrm,exp_out,c)
-            exp_out: exp_out + 1
-            fb: 1
-            # A line's leading spaces only need the indent counter; once the
-            # first non-space byte is reached the run copies without any
-            # per-byte indent bookkeeping.
-            as long as bol is 1
-              if i + 9 <= n
-                if peek_i64(p,i + 1) is 2314885530818453536
-                  poke_i64(nrm,exp_out,2314885530818453536)
-                  exp_out: exp_out + 8
-                  ind: ind + 8
-                  i: i + 8
-              if i + 1 >= n 
-                   leave
-              if peek_byte(p,i + 1) is not 32 
-                   leave
-              poke_byte(nrm,exp_out,32)
-              exp_out: exp_out + 1
-              ind: ind + 1
-              i: i + 1
-            bol: 0
-            as long as i + 9 <= n
-              w8: peek_i64(p,i + 1)
-              if plain8(w8) is 0
-                leave
-              poke_i64(nrm,exp_out,w8)
-              exp_out: exp_out + 8
-              i: i + 8
-            as long as i + 1 < n
-              d: peek_byte(p,i + 1)
-              dk: peek_byte(cls,d)
-              if dk is 5 
-                   leave
-              if dk is 7 
-                   leave
-              poke_byte(nrm,exp_out,d)
-              exp_out: exp_out + 1
-              i: i + 1
-    if fb is 0
-      if c is 10
-        poke_byte(nrm,exp_out,10)
-        ml0: mark_line(ind)
-        exp_out: exp_out + 1
-        q: 0
+  as long as q < z
+    c: peek_byte(p,q)
+    if quote is 0
+      if c is 35
+        return 0
+      if c is 34 or c is 39
+        quote: c
+      if q + 1 < z
+        kind: 0
+        if c is 59 and peek_byte(p,q + 1) is 59
+          kind: 1
+        if c is 45 and peek_byte(p,q + 1) is 62
+          kind: 2
+        if kind is not 0
+          sug_n: 1
+          sug_at: st + q
+          sug_src: p - st
+          sug_kind: kind
+          return 0
+    if not
+      if esc is 1
         esc: 0
-        cmt: 0
-        ind: 0
-        bol: 1
-        lst: i + 1
-        atb: 1
-      if c is not 10
-        if cmt is 1
-          poke_byte(nrm,exp_out,c)
-          exp_out: exp_out + 1
-          as long as i + 8 <= n
-            w: peek_i64(p,i + 1)
-            wt: bxor(w,723401728380766730)
-            if band(band(wt - 72340172838076673,bxor(wt,0 - 1)),bor(bshl(36170086419038336,8),128)) is not 0 
-                 leave
-            poke_i64(nrm,exp_out,w)
-            exp_out: exp_out + 8
-            i: i + 8
-        if not
-          did: 0
-          if q is 0
-            if c is 35 
-                 cmt: 1
-            if c is 39 
-                 q: 39
-            if c is 34 
-                 q: 34
-            if c is 59
-              if peek_byte(p,i + 1) is 59
-                if sug_n is 0
-                  sug_at: exp_out
-                  sug_kind: 1
-                sug_n: sug_n + 1
-            if c is 45
-              if peek_byte(p,i + 1) is 62
-                if sug_n is 0
-                  sug_at: exp_out
-                  sug_kind: 2
-                sug_n: sug_n + 1
-          if not
-            if esc is 1 
-                 esc: 0
-            if not
-              if c is 92 
-                   esc: 1
-              if c is q 
-                   q: 0
-          if did is 0
-            poke_byte(nrm,exp_out,c)
-            exp_out: exp_out + 1
-    i: i + 1
-  poke_byte(nrm,exp_out,10)
-  ml3: mark_line(ind)
-  exp_out: exp_out + 1
-  return exp_out
+      if not
+        if c is 92
+          esc: 1
+        if c is quote
+          quote: 0
+    q: q + 1
+  return 0
+source_lines p n st g:
+  if st is 0
+    lno: 0
+  lo: 0
+  as long as lo <= n
+    le: n
+    if lo < n
+      le: source_lf(p,lo,n)
+    f: lo
+    as long as f + 8 <= le
+      if peek_i64(p,f) is not 2314885530818453536
+        leave
+      f: f + 8
+    as long as f < le
+      if peek_byte(p,f) is not 32
+        leave
+      f: f + 1
+    if f < le
+      c: peek_byte(p,f)
+      if g is 1
+        if c is 9 and f is lo
+          psc: bor(psc,64)
+          if epos_raw is 0
+            epos: lo
+            epos_raw: 1
+        if c is 105 and f + 7 <= le
+          if kw_at(p,f,"include",7) is 1
+            psc: bor(psc,1)
+        if c is 117 and f + 3 <= le
+          if kw_at(p,f,"use",3) is 1
+            psc: bor(psc,1)
+        if f is lo
+          dummy: line_hdr(p,lo,le)
+      if sug_n is 0 and c is not 35
+        if source_maybe_sugar(p,f,le) is 1
+          dummy: source_sugar(p,f,le,st)
+    if lno < LINE_MAX
+      iv: f - lo
+      if iv > 255
+        iv: 255
+      poke_i32(arena + LINE_AT,lno * 4,st + le)
+      poke_byte(arena + LINE_ID,lno,iv)
+      lno: lno + 1
+    lo: le + 1
+  return st + n + 1
 # The runtime-reference gate matches four symbol prefixes: the SOV arena
 # helpers, the wrap/atomic wrappers and the raw-pointer helper.  Every one of
 # them hinges on an underscore byte, so one 8-byte SWAR search for `_` plus a
@@ -2074,6 +1982,7 @@ expand root bn:
           if peek_byte(bp,ns) is 58
             if sug_n is 0
               sug_at: ns
+              sug_src: bp
               sug_kind: 3
             sug_n: sug_n + 1
             bad: 1
@@ -2184,31 +2093,7 @@ skip_space q n:
     i: i + 1
   return i
 line_end q n:
-  i: q
-  as long as i + 32 <= n
-    w: bxor(peek_i64(src,i),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 8),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 16),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    w: bxor(peek_i64(src,i + 24),723401728380766730)
-    if band(band(w - 72340172838076673,bnot(w)),9259542123273814144) is not 0
-      leave
-    i: i + 32
-  as long as i + 8 <= n
-    w: bxor(peek_i64(src,i),723401728380766730)
-    if band(band(w - 72340172838076673,bxor(w,0 - 1)),bor(bshl(36170086419038336,8),128)) is not 0 
-         leave
-    i: i + 8
-  as long as i < n
-    if peek_byte(src,i) is 10 
-         return i
-    i: i + 1
-  return n
+  return source_lf(src,q,n)
 indent_of q:
   i: 0
   as long as peek_i64(src,q + i) is 2314885530818453536
@@ -5771,7 +5656,7 @@ sub_at p lit n:
     sbp_i: sbp_i + 1
   return 1
 task_publ: 0
-open_task q wl np_pos colon:
+open_task q wl np_pos colon ln:
   # P0.10: a top-level name may be defined once.  sym_intern is also used to
   # pre-register runtime names before parsing, so a name counts as *defined*
   # only once its definition line is recorded below; a second definition is
@@ -5788,8 +5673,7 @@ open_task q wl np_pos colon:
   id: sym_intern(src + q, wl)
   poke_byte(n_priv,id,task_private)
   poke_byte(n_mod,id,cur_mod)
-  dloc(q)
-  poke_i32(n_dpos, id * 4, diag_line)
+  poke_i32(n_dpos,id * 4,ln)
   set_kind(id, 1)
   if INS_CHECK is 1
     if ins_last != clen
@@ -7370,8 +7254,13 @@ lower_ir_arm64:
       ins_gap_bytes: ins_gap_bytes + clen - ins_fs - (ins_b - ins_fsb)
   return 1
 close_task:
-  if task_id is 0 
-       return 0
+  if task_id is 0
+    return 0
+  if ir_vn + 1 > IR_VMAX
+    bad: 66
+    bad_at: task_src
+    task_id: 0
+    return 0
   close_all()
   cfg_edge(cfg_cur,1)
   dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + 1,0 - 1,1)
@@ -7594,7 +7483,7 @@ ceval q lim:
   cend: lim
   return cexpr(1)
 #-- top level --
-top_line q lim:
+top_line q lim ln:
   task_private: 0
   if enum_open is 1 
        enum_open: 0
@@ -7643,7 +7532,7 @@ top_line q lim:
       if dce_dead(src + q, wl) is 1
         psc: bor(psc,16)
         return 0
-    open_task(q, wl, r, colon)
+    open_task(q,wl,r,colon,ln)
     return 0
   if peek_byte(src,after) is 35
     close_task()
@@ -7651,7 +7540,7 @@ top_line q lim:
       if dce_dead(src + q, wl) is 1
         psc: bor(psc,16)
         return 0
-    open_task(q, wl, r, colon)
+    open_task(q,wl,r,colon,ln)
     return 0
   # global constant cell
   close_task()
@@ -7669,8 +7558,7 @@ top_line q lim:
       bad: 56
       return 0
   id: sym_intern(src + q, wl)
-  dloc(q)
-  poke_i32(n_dpos, id * 4, diag_line)
+  poke_i32(n_dpos,id * 4,ln)
   set_kind(id, 3)
   off: dcell()
   set_val(id, off)
@@ -7997,21 +7885,25 @@ compile_src n:
     # The line table is a cache, not the source of truth (N34): past LINE_MAX
     # entries there is no row, and reading one anyway pointed the walk at the
     # indent bytes, truncating every function past 131,072 lines.  Fall back to
-    # scanning the normalised buffer, exactly as for a cache miss.
+    # scanning the bounded source view.
     le: 0
     ind: 0
     if ln < LINE_MAX
-      le: peek_i64(arena + LINE_AT, ln * 8)
+      le: peek_i32(arena + LINE_AT,ln * 4)
       ind: peek_byte(arena + LINE_ID, ln)
     if le is 0
       le: line_end(p, n)
       ind: indent_of(p)
+    if ind is 255
+      ind: indent_of(p)
     if ind is 0
       psc: band(psc,0 - 17)
-      top_line(p, le)
+      top_line(p,le,ln + 1)
     if not
       if band(psc,16) is 0 
            body_line(p, le)
+    if bad is 65 or bad is 66
+      return 0
     p: le + 1
     ln: ln + 1
   close_task()
@@ -8996,25 +8888,47 @@ flush_image out csz dsz:
 # AArch64 I/O seams used by the frontend diagnostics and : write() is 64
 # and execve() is 221, so the x86-64 numbers in the core would be wrong here.
 load_file path:
-  fd: syscall(56, 0 - 100, path, 0, 0, 0, 0)
-  if fd < 0 
-       return 0 - 1
+  fd: syscall(56,0 - 100,path,0,0,0,0)
+  if fd < 0
+    return 0 - 1
+  # Keep the root at INPUT_AT. Its file mapping ends at the last file page
+  # and the rest remains anonymous, including the guard/sentinel after a
+  # page-aligned file. A runtime tail can COW only the last partial page.
+  # Linux AArch64 stat: st_mode at 16 and st_size at 48.
+  sb: arena + DIAG_AT
+  if syscall(80,fd,sb,0,0,0,0) is 0
+    if band(peek_i32(sb,16),61440) is 32768
+      sz: peek_i64(sb,48)
+      if sz >= INPUT_LEN - 1
+        syscall(57,fd,0,0,0,0,0)
+        return 0 - 2
+      if sz > 0
+        mp: syscall(222,src,sz,3,18,fd,0)
+        if mp is src
+          syscall(57,fd,0,0,0,0,0)
+          in_buf: mp
+          return sz
+  # Pipes, zero-sized virtual files and filesystems without mmap have the
+  # same bounded, streaming fallback. Do not parse a partial failed read.
   n: 0
   got: 1
-  # 64 KiB chunks: this kernel faults in the whole requested range per read(),
-  # so one huge read made every compile cost INPUT_LEN of resident memory.
   as long as got > 0
     wr: INPUT_LEN - 1 - n
-    if wr > 65536 
-         wr: 65536
-    got: syscall(63, fd, src + n, wr, 0, 0, 0)
-    if got > 0 
-         n: n + got
-  syscall(57, fd, 0, 0, 0, 0, 0)
-  # P0.5 (A3): reaching the cap means the file did not fit - refuse it.
-  if n >= INPUT_LEN - 1 
-       return 0 - 2
+    if wr > 65536
+      wr: 65536
+    got: syscall(63,fd,src + n,wr,0,0,0)
+    if got is 0 - 4
+      got: 1
+    if not
+      if got < 0
+        syscall(57,fd,0,0,0,0,0)
+        return 0 - 1
+      n: n + got
+  syscall(57,fd,0,0,0,0,0)
+  if n >= INPUT_LEN - 1
+    return 0 - 2
   poke_byte(src,n,0)
+  in_buf: src
   return n
 
 #-- ELF64 AArch64 --
@@ -9066,7 +8980,7 @@ dloc at:
     ls: 0
     k: 0
     as long as k < at
-      if peek_byte(arena + INPUT_AT, k) is 10
+      if peek_byte(in_buf,k) is 10
         ln: ln + 1
         ls: k + 1
       k: k + 1
@@ -9075,15 +8989,27 @@ dloc at:
     if diag_col < 1 
          diag_col: 1
     return 0
-  ln: 1
+  # mark_line records the offset of the newline that *ends* output line k+1,
+  # not the start of it, and the normalised stream opens with a newline that
+  # is not counted.  So a byte after LINE_AT[k] belongs to line k+2 and its
+  # column counts from LINE_AT[k]+1.  Treating the entry as a line start made
+  # every diagnostic name the line *before* the offending one.
+  # D2: LINE_AT is sorted, so binary search for the last entry below `at`.
+  # The old loop scanned every line recorded so far and open_task calls this
+  # once per top-level definition, which made a 13k-line compile pay O(n^2)
+  # peeks here (measured at 20% of a self-compile).
+  lo: 0
+  hi: lno
+  as long as lo < hi
+    mid: (lo + hi) / 2
+    if peek_i32(arena + LINE_AT,mid * 4) < at
+      lo: mid + 1
+    if not
+      hi: mid
+  ln: lo + 1
   ls: 0
-  k: 0
-  as long as k < lno
-    o: peek_i64(arena + LINE_AT, k * 8)
-    if o <= at
-      ln: k + 1
-      ls: o
-    k: k + 1
+  if lo > 0
+    ls: peek_i32(arena + LINE_AT,(lo - 1) * 4) + 1
   diag_line: ln
   diag_col: at - ls + 1
   if diag_col < 1 
@@ -9111,6 +9037,18 @@ report code:
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
   o: cat_lit(": error: ", 9, b, o)
+  if code is 65
+    o: cat_lit("too many global symbols (limit 4095)", 36, b, o)
+    poke_byte(b,o,10)
+    o: o + 1
+    ewrite(b, o)
+    return 2
+  if code is 66
+    o: cat_lit("function exceeds ARM64 value limit (74000)", 42, b, o)
+    poke_byte(b,o,10)
+    o: o + 1
+    ewrite(b, o)
+    return 2
   if code is 62
     o: cat_lit("circular module import: ", 24, b, o)
     o: o + copy_str(arena + CYC_AT,cyc_n,b + o)
@@ -9174,7 +9112,12 @@ report_sugar:
   o: o + copy_str(in_path, s_len(in_path), b + o)
   o: cat_lit(":", 1, b, o)
   epos: sug_at
+  saved: in_buf
+  if sug_src is not 0
+    in_buf: sug_src
+  epos_raw: 1
   dloc(epos)
+  in_buf: saved
   o: o + u_dec(diag_line, b + o)
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
@@ -9567,37 +9510,45 @@ main argc argv:
   if slen < 0 
        return cli_err("cannot read input")
   auto_rt: 0
+  nlen: slen
+  src: in_buf
   if slen > 0
-    # J3: no use/include in root -> output is input
-    # followed by the rt prelude.  Append rt in place - INPUT_AT
-    # headroom - never copying source through EXP_AT.
-    # The root is normalised first, so its gates are known before the
-    # pipeline is chosen: one walk supplies lint 40/41 and the use/include
-    # gate, and one SWAR scan supplies the runtime-reference gate.  The extra
-    # prescan pass is gone.
     psc: 0
-    nlen: normalise_at(arena + INPUT_AT, slen, 0, 1)
-    dummy: sov_mark(arena + INPUT_AT, slen)
+    nlen: source_lines(in_buf,slen,0,1)
+    dummy: sov_mark(in_buf,slen)
     auto_rt: band(psc,2)
     psc: bor(psc,2)
     if band(psc,1) is 0
-      # No directive: the runtime tail continues the same output and line
-      # table.  The root walk already closed its stream; drop that closing LF
-      # and its line entry so the tail's first line takes its place, exactly
-      # as if the two segments had been normalised as one buffer.
-      m: append_rt(arena + INPUT_AT, slen)
-      if m > slen
-        if peek_byte(arena + INPUT_AT, slen - 1) is 10
-          nlen: nlen - 1
-          if lno < LINE_MAX
-            lno: lno - 1
-        nlen: normalise_at(arena + INPUT_AT + slen, m - slen, nlen, 0)
+      tail: nlen
+      if peek_byte(in_buf,slen - 1) is 10
+        tail: slen
+      m: 0 - 1
+      if tail + 65538 < INPUT_LEN
+        m: load_into(rtpath,in_buf + tail,65536)
+      if not
+        m: load_into(rtpath,fbuf_tab,65536)
+        if m > 0
+          if tail + m + 2 >= INPUT_LEN
+            return report(46)
+          dummy: copy_str(fbuf_tab,m,in_buf + tail)
+      if m > 0
+        if tail is slen
+          if lno > 0
+            if peek_i32(arena + LINE_AT,(lno - 1) * 4) is slen
+              lno: lno - 1
+        if not
+          poke_byte(in_buf,slen,10)
+        poke_byte(in_buf,tail + m,10)
+        nlen: source_lines(in_buf + tail,m + 1,tail,0)
+      poke_byte(in_buf,nlen - 1,10)
     if not
-      # expand still runs on the untouched raw root; its output is normalised
-      # from scratch into the same buffer, and the root's gates stay in psc.
-      expand(arena + INPUT_AT, slen)
+      # Expansion still owns one contiguous view, including module markers.
+      # Parse that view directly with the same line index.
+      expand(in_buf,slen)
       xl: exp_out
-      nlen: normalise_at(arena + OUT_AT, xl, 0, 0)
+      src: arena + OUT_AT
+      nlen: source_lines(src,xl,0,0)
+      poke_byte(src,xl,10)
   if sug_n > 0
        return report_sugar()
   # P0.1: size the name table from the expanded program (see the x86-64 core).
@@ -9612,12 +9563,11 @@ main argc argv:
          leave
     lb: lb * 2
   lmsk: lb - 1
-  if has_sov(arena + NORM_AT, nlen) is 1
+  if has_sov(src,nlen) is 1
     psc: bor(psc,2)
   # AArch64 _start: argc/argv are passed on the caller stack.
   main_fix: emit_start()
   entry_fix: main_fix
-  src: arena + NORM_AT
   slen: nlen
   if band(psc,128) is 128 
        bad: 41
@@ -9638,6 +9588,8 @@ main argc argv:
   dummy: dce_scan(nlen)
   emit_prelude()
   compile_src(nlen)
+  if bad is 65 or bad is 66
+    return report(bad)
   # P1.6: bake compile-time capability opt-ins into the runtime data cells.
   if cli_allow_net is 1
     cid: sym_find("rt_allow_net", 12)

@@ -101,11 +101,7 @@ def main():
     bad = 0
     with tempfile.TemporaryDirectory(prefix='sov-lower-ir-') as tmp_name:
         tmp = Path(tmp_name)
-        lanes = [False]
-        if os.environ.get('SOV_X86_ONLY') == '1':
-            print('     note: SOV_X86_ONLY=1 -> arm64 lane skipped')
-        else:
-            lanes.append(True)
+        lanes = [False, True]
         for arm64 in lanes:
             ok, msg = lane(arm64, tmp)
             print(('ok   ' if ok else 'FAIL ') + msg)

@@ -4522,3 +4522,20 @@ ARM64 compiler SHA-256:
 5c4fe3de08c17652a8d8d5213b0fc7d47811a66f95319c3d84e9b4e2b963d1e7.
 This restores the verification lane; native execution and the full
 optimization port remain separate requirements.
+
+
+## 2026-11-26 — ARM64 source views and mandatory dual bootstrap
+
+The AArch64 front end now shares the source mapping model, four-byte line
+offsets, direct task line numbers and packed symbol layout. Its newline
+scanner uses bounded machine-word scans. A task beyond the 74,000-value
+table now receives a positioned diagnostic before allocation and lowering.
+The bootstrap and verification tools no longer skip the ARM64 lane.
+
+Fresh bounded dual bootstrap and launcher, x86 58/58 and Goose 16/16,
+QEMU ARM64 58/58 in six shards, atomic instruction/semantic checks,
+containers, CFG, IR executor and lowering checks passed. The mapped/pipe
+gate passed 12 pairs on both ISAs; ARM64 rejected the oversized function
+without writing an image. ARM64 seed SHA-256:
+e23ab1b1c1baf5a814e8517a456d60a7a2ee16082815e81177ac90498e6dc007.
+The remaining C2/C3 optimizer and native SIMD ports have no completion claim.

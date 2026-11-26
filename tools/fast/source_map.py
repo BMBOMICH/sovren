@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise mapped and stream input at EOF page boundaries."""
+import argparse
 import mmap
 from pathlib import Path
 import shutil
@@ -16,6 +17,11 @@ def run(*cmd, data=None):
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--arm64", action="store_true", help="run the ARM64 compiler under QEMU")
+    args = ap.parse_args()
+    runner = ["qemu-aarch64"] if args.arm64 else []
+    cc = [*runner, ROOT / "compilers/linux/arm64/compiler.arm64"] if args.arm64 else [CC]
     page = mmap.PAGESIZE
     with tempfile.TemporaryDirectory(prefix="sov-source-map-") as td:
         t = Path(td)
@@ -26,14 +32,14 @@ def main():
                 v = b'main:\n    print "literal -> ;; text"\n# trailing comment -> ;;'
                 v += b" " * (n - len(v) - len(eol)) + eol
                 src.write_bytes(v)
-                p = run(CC, src, "-o", img)
+                p = run(*cc, src, "-o", img)
                 assert p.returncode == 0, p.stderr
                 assert src.read_bytes() == v
                 mapped_image = img.read_bytes()
-                p = run(CC, "/proc/self/fd/0", "-o", img, data=v)
+                p = run(*cc, "/proc/self/fd/0", "-o", img, data=v)
                 assert p.returncode == 0, p.stderr
                 assert mapped_image == img.read_bytes()
-                p = run(img)
+                p = run(*runner, img)
                 assert (p.returncode, p.stdout) == (0, b"literal -> ;; text\n")
                 checked += 1
         for text, needle, where in [
@@ -41,17 +47,24 @@ def main():
             (b"main:\n    if 1 -> print 3      \n", b"'->'", b":2:10:"),
         ]:
             src.write_bytes(text)
-            p = run(CC, src, "-o", img)
+            p = run(*cc, src, "-o", img)
             assert p.returncode == 2 and needle in p.stderr and where in p.stderr, p.stderr
         src.write_text("".join(f"name_{i}: {i}\n" for i in range(4100))
                        + "main:\n    total: 0\n"
                        + "".join(f"    total: total + name_{i}\n" for i in range(4100))
                        + "    print total\n")
         img.unlink(missing_ok=True)
-        p = run(CC, src, "-o", img)
+        p = run(*cc, src, "-o", img)
         assert p.returncode == 2 and b"global symbols (limit 4095)" in p.stderr, p.stderr
         assert not img.exists()
-        if shutil.which("strace"):
+        if args.arm64:
+            src.write_text("main argc argv:\n    a: 0\n"
+                           + "    a: a + argc\n" * 28_000 + "    print a\n")
+            p = run(*cc, src, "-o", img, "--unsafe")
+            assert p.returncode == 2 and b"ARM64 value limit (74000)" in p.stderr, p.stderr
+            assert not img.exists()
+            print("ARM64: oversized value region rejected before allocation")
+        if not args.arm64 and shutil.which("strace"):
             src.write_bytes(b"main:\n    print 3\n")
             p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
             assert p.returncode == 0, p.stderr
