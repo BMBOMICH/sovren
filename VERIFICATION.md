@@ -3168,3 +3168,53 @@ registered in fast_verify.py. Source/binary optimizations are not claimed.
 Evidence: c3b2b2-roofline-refresh-{print,buf,aes128ecb,chacha20,sha256,
 regression,goose,wait}.json. Compiler remains 606,959 B,
 `e9b5ab1db1d42517b2217167b6c0e5e0db74a9ea4f481a288c65edc235b98617`.
+
+## C3b-2b-2p (2026-11-26, x86-64): coalesce destructive ALU final reads
+
+The ordinary value allocator may hand a destructive integer ALU result the
+left operand's home, or the right operand's when the left remains live. The
+source must have its exact last read at that row and still own the physical
+register. The result's call-preservation bank is respected; reserved local
+homes and values read later remain unavailable. No register is reserved or
+taken away from value allocation. Existing checked arithmetic keeps its own
+overflow guard, and the direct ALU emitter already handles every overlap.
+
+New registered register_coalesce.py passes 22/22 semantic/trap fixtures.
+It recomputes traced intervals with the independent per-loop reference,
+checks every same-home overlap is a legal final-read ALU handoff, and rejects
+caller-saved lifetimes across calls and all print forms. It covers all nine
+operators, ordered right-home subtraction, 14 live values/spills, calls,
+literal writes, seven raw parameters, nested/zero loops, heap aliases and
+three checked traps. Normal/trace/SSA images match; a private allocator with
+handoffs disabled produces equivalent outputs/traps. An isolated actual-helper
+probe checks 1,323 ownership/lifetime/bank combinations. Three injected faults
+(future reads, stale ownership and ignored call bank) are rejected.
+
+Fresh sequential regression passes 32/32 selected checks, including conformance
+58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, native/fallback vector and crypto
+paths, independent IR/CFG/SSA checks, arithmetic encoder probes, and bootstrap
+shipped == gen1 == gen2 == gen3 plus determinism. The coalescing fixture set was
+then extended with literal-write preservation and passed 22/22 separately.
+All 24 protected hi:1 bodies match 7d21704. ARM64, old-cport and assembler are
+untouched. Compiler size falls 606,959 -> 590,147 B (-16,812 B, 2.77%).
+
+Pinned fresh-process serial/interleaved measurements use blocking waits and
+include startup, input construction, kernel and output. Baseline is 6a8985b:
+
+| workload | Sovren median | gcc median | prior median | Sovren/gcc | median paired Sovren/prior |
+|---|---:|---:|---:|---:|---:|
+| blur, 101 samples | 2.202 ms | 1.443 ms | 1.881 ms | 1.526x | 0.967x |
+| fpdot, 31 samples | 4.124 ms | 3.547 ms | 4.117 ms | 1.163x | 1.003x |
+| array_sum, 15 samples | 43.167 ms | 43.386 ms | 43.752 ms | 0.995x | 0.989x |
+
+Blur's raw samples are bimodal: middle 20-sample windows shift from roughly
+1.65/1.20/1.68 ms (Sovren/gcc/prior) to 2.45/1.61/2.54 ms and back. The
+unpaired medians therefore exaggerate the candidate/prior gap; all samples
+are retained and the paired median is reported as well. This does not close
+blur <=1.2x, and no roofline speedup is claimed. fpdot remains in its staged
+range and array_sum remains near parity. The size reduction is deterministic.
+The smoke harness reports self-build 84 ms, hello 2.1 ms and memcpy 38.7 ms;
+their plan targets remain open. Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-coalesce-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
+Compiler: `5515780cf91dc9f55e2dc314d89b49148fbadb98f1d61866fc0dd8f41a26145a`, 590,147 B.

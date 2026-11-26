@@ -10203,6 +10203,21 @@ lir_x_argscan f n:
     lxs_i: lxs_i + 1
   return 0
 
+# A destructive ALU result may inherit an operand's physical home only at
+# that operand's exact final read. Reserved local homes have no SSA owner and
+# cannot be borrowed. Live-through values and the call-safe bank stay intact.
+lir_x_reuse i v need:
+  if v < 1 or v > IR_VMAX
+    return 0 - 1
+  if peek_i64(arena + IR_VLU_AT,v * 8) is not i
+    return 0 - 1
+  lru_h: peek_i32(arena + IR_VLOC_AT,v * 4) - 1
+  if lru_h < need or lru_h >= LIR_REGN
+    return 0 - 1
+  if peek_i64(arena + IR_ROCC_AT,lru_h * 8) is not v
+    return 0 - 1
+  return lru_h
+
 lir_x_take i d e n nc:
   # A call row pops its arguments into the caller-saved half of the pool, so a
   # value that must SURVIVE one may only live in rbx/r12..r15 -- the prologue
@@ -10228,6 +10243,25 @@ lir_x_take i d e n nc:
       if lxt_free < 0
         lxt_free: lxt_r
     lxt_r: lxt_r + 1
+  lxt_p: ir_base + i * 16
+  lxt_op: band(peek_i64(lxt_p,0),255)
+  lxt_two: 0
+  if lxt_op >= 11
+    if lxt_op <= 13
+      lxt_two: 1
+  if lxt_op >= 16
+    if lxt_op <= 18
+      lxt_two: 1
+  if lxt_op >= 22
+    if lxt_op <= 24
+      lxt_two: 1
+  if lxt_two is 1
+    lxt_w1: peek_i64(lxt_p,8)
+    lxt_reuse: lir_x_reuse(i,band(bshr(lxt_w1,8),16777215),lxt_need)
+    if lxt_reuse < 0
+      lxt_reuse: lir_x_reuse(i,band(bshr(lxt_w1,32),16777215),lxt_need)
+    if lxt_reuse >= 0
+      lxt_free: lxt_reuse
   if lxt_free >= 0
     if peek_i32(arena + IR_VLOC_AT,d * 4) is 0
       poke_i32(arena + IR_VLOC_AT,d * 4,lxt_free + 1)
