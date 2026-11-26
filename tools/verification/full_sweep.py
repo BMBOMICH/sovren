@@ -24,18 +24,22 @@ def plan():
     add("bootstrap-1",["sh","bootstrap.sh"])
     add("bootstrap-2",["sh","bootstrap.sh"])
     for lane,compiler,runner,parts in [
-        ("x86","compilers/linux/compiler","",24),
-        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",48)]:
+        ("x86","compilers/linux/compiler","",233),
+        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",233)]:
         for part in range(1,parts+1):
             add(f"conformance233-{lane}-{part:02}",
                 [PY,"tools/verification/conformance.py","--compiler",ROOT/compiler,
                  "--runner",runner,"--shard",f"{part}/{parts}"],json_output=True)
-    for part in range(1,9):
-        add(f"libraries-{part:02}",[PY,"tools/verification/libraries.py","--shard",f"{part}/8"],json_output=True)
-    for part in range(1,10):
-        add(f"workloads-{part:02}",[PY,"tools/verification/workloads.py","--shard",f"{part}/9"],json_output=True)
+    library_count=len(list((ROOT/"library").glob("*.sov")))+len(list((ROOT/"library/nonportable").glob("*.sov")))
+    for part in range(1,library_count+1):
+        add(f"libraries-{part:03}",[PY,"tools/verification/libraries.py","--shard",f"{part}/{library_count}"],json_output=True)
+    workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
+    for part in range(1,workload_count+1):
+        add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)
     for part in range(1,5):
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
+    for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):
+        add("performance-"+name,[PY,"tools/verification/performance.py","--case",name],json_output=True)
     add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
     add("release-installers",[PY,"tools/verification/installers.py"],json_output=True)
     add("release-policy",[PY,"tools/verification/policy.py"],json_output=True)
@@ -123,15 +127,16 @@ def main():
             shutil.rmtree(scratch)
             final=pins()
             doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=final!=initial,
-                     complete_sweep=not a.only,required_checks=all_ids,
+                     complete_sweep=not a.only and len(rows)==len(checks),required_checks=all_ids,
                      passed=sum(r["passed"] for r in rows),total=len(rows),checks=rows,
                      pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
                      guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
                                      timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
                                      result_cache=False),git_commit=subprocess.check_output(
                                          ["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip())
-            a.output.parent.mkdir(parents=True,exist_ok=True)
-            a.output.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
+            if len(rows)%25==0 or len(rows)==len(checks):
+                a.output.parent.mkdir(parents=True,exist_ok=True)
+                a.output.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
     print(f"{doc['passed']}/{doc['total']} checks passed; complete={doc['complete_sweep']}; drift={doc['input_drift']}")
     return 0 if all(r["passed"] for r in rows) and not doc["input_drift"] else 1
 if __name__=="__main__":raise SystemExit(main())

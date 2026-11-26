@@ -31,6 +31,13 @@ def main():
     a=ap.parse_args();doc=json.loads(a.evidence.read_bytes())
     if doc["input_sha256"]!=pins() or doc["input_drift"]:raise SystemExit("evidence does not match current inputs")
     if not doc["complete_sweep"] and not a.allow_partial:raise SystemExit("final documents require the complete sweep")
+    from full_sweep import plan
+    expected=[c["id"] for c in plan()]
+    observed=[r["id"] for r in doc["checks"]]
+    if doc["complete_sweep"] and observed!=expected:
+        if not a.allow_partial:raise SystemExit("evidence check inventory is stale or incomplete")
+        doc["complete_sweep"]=False
+        doc["pass_all"]=False
     rows=doc["checks"];failed=[r["id"] for r in rows if not r["passed"]]
     summary=f"Observed gates: **{doc['passed']}/{doc['total']} passed**."
     scope=("This is a complete sequential sweep." if doc["complete_sweep"] else
@@ -41,6 +48,22 @@ def main():
              "timeout with 2-second kill grace, the shared flock, and a 1 GiB VM cap.",
              "Evidence is audit output; it is never reused as a translation cache.","",
              "| Gate | Result |","| --- | --- |"]
+    grouped=[]
+    for label,prefix in (("x86-64 retained conformance","conformance233-x86-"),
+                         ("ARM64 retained conformance under QEMU","conformance233-arm64-"),
+                         ("Library imports and explicit facade classifications","libraries-"),
+                         ("Retained workloads (compile or pinned oracle as recorded)","workloads-"),
+                         ("Goose native C differentials","goose-"),
+                         ("Goose ARM64 QEMU C differentials","goose-arm64-")):
+        members=[r for r in rows if r["id"].startswith(prefix) and
+                 not (prefix=="goose-" and r["id"].startswith("goose-arm64-"))]
+        if members:
+            if prefix.startswith("conformance") or prefix in {"libraries-","workloads-"}:
+                executed=[x for r in members for x in (r.get("evidence") or {}).get("rows",[])]
+                grouped.append(f"{label}: {sum(bool(x.get('passed')) for x in executed)}/{len(executed)} recorded cases; "
+                               f"{sum(not r['passed'] for r in members)} failed or unavailable check processes.")
+            else:grouped.append(f"{label}: {sum(r['passed'] for r in members)}/{len(members)} exact workloads.")
+    if grouped:details[7:7]=grouped+[""]
     details.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in rows)
     output("FINAL_VERIFICATION_MATRIX.md","# Final verification matrix\n\n"+"\n".join(details),a.check)
     fleet=[]

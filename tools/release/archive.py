@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a deterministic release ZIP from current verified package pins."""
+"""Create a deterministic release ZIP from current SHA-256 package pins."""
 import argparse,hashlib,json,stat,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/"tools"))
@@ -12,7 +12,7 @@ def main():
     files={n:release["files"][n] for n in [*release["common"],*release["profiles"][a.profile]]}
     files.update({n:{"sha256":h,"text_lf":True} for n,h in lock["files"].items()})
     data={n:checked(ROOT,n,spec) for n,spec in files.items()}
-    for n in ["tools/install_local.py","release-files.json","install.sh","install.ps1","LICENSE"]:
+    for n in ["tools/install_local.py","release-files.json","install.sh","install.ps1","LICENSE","README.md","TARGETS.md","FINAL_VERIFICATION_MATRIX.md","THREAT_MODEL.md"]:
         data[n]=(ROOT/n).read_bytes()
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(a.output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:

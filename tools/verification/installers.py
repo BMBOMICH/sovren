@@ -9,6 +9,9 @@ from common import ROOT,constrain,pins,report,run,sha
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--output",required=True,type=Path);a=ap.parse_args()
     constrain();before=pins();rows=[]
+    payload=(ROOT/"tools/release/install.py").read_text()
+    for name in ("install.sh","install.ps1"):
+        rows.append(dict(name=name+"-embedded-payload",passed=payload in (ROOT/name).read_text()))
     spec=importlib.util.spec_from_file_location("remote_installer",ROOT/"tools/release/install.py")
     helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
     with tempfile.TemporaryDirectory(prefix="sov-installer-test-") as td:
@@ -21,13 +24,24 @@ def main():
         if len(archives)==2:
             rows.append(dict(name="archive-determinism",passed=archives[0].read_bytes()==archives[1].read_bytes()))
             digest=sha(archives[0].read_bytes());prefix=d/"prefix"
-            result=run(["sh","install.sh","--archive",archives[0],"--sha256",digest,"--prefix",prefix])
+            standalone=d/"install.sh";standalone.write_bytes((ROOT/"install.sh").read_bytes())
+            result=run(["sh",standalone,"--archive",archives[0],"--sha256",digest,"--prefix",prefix])
             rows.append(dict(name="pinned-archive-install",passed=result["rc"]==0,result=result))
             for name in ("sov","sovren"):
                 result=run([prefix/"bin"/name,"check",ROOT/"tests/hello.sov"],cwd=d)
                 rows.append(dict(name=name+"-external-cwd",passed=result["rc"]==0,result=result))
-            result=run(["sh","install.sh","--archive",archives[0],"--sha256","0"*64,"--prefix",d/"bad-prefix"])
+            result=run(["sh",standalone,"--archive",archives[0],"--sha256","0"*64,"--prefix",d/"bad-prefix"])
             rows.append(dict(name="bad-digest-refused",passed=result["rc"]==2 and not (d/"bad-prefix").exists(),result=result))
+        if len(archives)==2:
+            altered=d/"tampered.zip"
+            with zipfile.ZipFile(archives[0]) as original,zipfile.ZipFile(altered,"w") as changed:
+                for info in original.infolist():
+                    content=original.read(info)
+                    if info.filename=="sovren/compilers/linux/compiler":content+=b"corruption"
+                    changed.writestr(info,content)
+            result=run(["sh",standalone,"--archive",altered,"--sha256",sha(altered.read_bytes()),"--prefix",d/"tampered"])
+            rows.append(dict(name="inner-pin-tampering-refused",passed=result["rc"]==2 and
+                             not (d/"tampered/bin/sov").exists(),result=result))
         for i,path in enumerate(("sovren/../../escape","/absolute","sovren/a/../escape","sovren/a\\escape","sovren/C:escape")):
             bad=d/f"malicious{i}.zip"
             with zipfile.ZipFile(bad,"w") as z:z.writestr(path,b"untrusted")
