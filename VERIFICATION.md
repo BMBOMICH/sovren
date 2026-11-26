@@ -3335,3 +3335,50 @@ fixtures are not replaced by scoped workloads.
 
 Evidence: c3b2b2-joinhomes-{gate,regression,goose,audit,blur,fpdot,array_sum,compile-pair}.json.
 Compiler: `815b091f80f668240a8dc3569c2b3c45c35fbb8c2f0e0020fb150147e7fd01d4`, 594,373 B.
+
+## C3b-2b-2s (2026-11-26, x86-64): remove stores to unread nonsecret locals
+
+After immutable copy propagation, a bounded byte map marks every remaining
+local read. Stable row compaction removes only ST_LOC rows for unreferenced,
+nonsecret locals. Any address-taken local disables the pass for the whole
+task. Out-of-map/invalid slots remain unchanged, as do PARAM rows and every
+other opcode/operand. The existing value DCE then removes dead definitions
+while retaining checked overflow and bounds traps and effectful calls.
+Changed row counts invalidate intervals. The pass reuses scratch bytes
+before allocation initializes them and adds no globals or register homes.
+
+Registered dead_stores.py passes 16/16 semantic/trap fixtures. Its independent
+set-based reference checks every input/output row and exact stable compaction,
+PARAM metadata, alias bailout, secret flags and interval invalidation.
+Normal/trace/SSA images match; the private disabled lane has equivalent
+outputs/traps. Twenty isolated cases execute the actual helper, including
+secret/float flags, reads, aliases, sentinel prefixes, high/invalid slots
+and the 4096-slot boundary. Three actual helper mutants are rejected: lost
+read marking, lost alias bailout and lost secret guard. The unchanged blur
+compilation removes 43 stores across all included tasks.
+
+Fresh sequential regression passes 35/35 selected checks, including bootstrap
+shipped == gen1 == gen2 == gen3 and determinism, conformance 58/58, Goose
+16/16, f64 2/2 and kernels/sizes 3/3. All 24 protected hi:1 bodies match
+7d21704. ARM64, old-cport and assembler remain untouched. Compiler size falls
+594,373 -> 586,209 B (-8,164 B).
+
+Pinned final-artifact measurements use serial/interleaved fresh processes,
+blocking waits and committed d900158 as the paired baseline. Scope includes
+startup, input construction, kernel and output; raw outliers are retained.
+
+| workload | Sovren median | gcc median | prior median | Sovren/gcc | median paired Sovren/prior |
+|---|---:|---:|---:|---:|---:|
+| blur, 151 samples | 1.566 ms | 1.258 ms | 1.606 ms | 1.245x | 0.977x |
+| fpdot, 31 samples | 4.303 ms | 3.646 ms | 4.275 ms | 1.180x | 1.001x |
+| array_sum, 15 samples | 53.731 ms | 52.440 ms | 52.745 ms | 1.025x | 0.982x |
+
+Blur remains above <=1.2x gcc; no closure is claimed. A 15-sample compile
+comparison on the same source reports self-build medians 90.674/90.485 ms
+(candidate/prior), paired 0.995x; hello 2.151/2.102 ms, paired 1.026x.
+These measurements do not establish a translation-speed gain. The smoke
+harness reports self-build 109 ms, hello 2.4 ms and memcpy 43.1 ms; those
+plan targets remain open. Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-deadstores-{gate,regression,goose,audit,blur,fpdot,array_sum,compile-pair}.json.
+Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.

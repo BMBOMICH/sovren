@@ -16163,6 +16163,51 @@ lir_x_jhome f n:
     ljh_i: ljh_i + 1
   return ljh_count
 
+# Once immutable copies have replaced all reads of a local, its frame
+# stores are dead. Address-taken tasks and secret locals keep every store.
+# The hot-local byte map is free until allocation initializes it.
+lir_x_deadstores f n:
+  lds_top: loc_n
+  if lds_top > 4096
+    lds_top: 4096
+  lds_s: 0
+  as long as lds_s < lds_top
+    poke_byte(arena + IR_LHOT_AT,lds_s,0)
+    lds_s: lds_s + 1
+  lds_i: f
+  as long as lds_i < n
+    lds_p: ir_base + lds_i * 16
+    lds_w0: peek_i64(lds_p,0)
+    if band(lds_w0,255) is IROP_LEA_LOC
+      return n
+    if band(lds_w0,255) is IROP_LD_LOC
+      lds_s: band(bshr(peek_i64(lds_p,8),8),16777215) - 1
+      if lds_s >= 0 and lds_s < lds_top
+        poke_byte(arena + IR_LHOT_AT,lds_s,1)
+    lds_i: lds_i + 1
+  lds_out: f
+  lds_i: f
+  as long as lds_i < n
+    lds_p: ir_base + lds_i * 16
+    lds_w0: peek_i64(lds_p,0)
+    lds_w1: peek_i64(lds_p,8)
+    lds_keep: 1
+    if band(lds_w0,255) is IROP_ST_LOC
+      lds_s: band(bshr(lds_w0,48),65535) + band(lds_w1,255) * 65536 - 1
+      if lds_s >= 0 and lds_s < lds_top
+        if band(peek_byte(loc_t,lds_s),8) is 0
+          if peek_byte(arena + IR_LHOT_AT,lds_s) is 0
+            lds_keep: 0
+    if lds_keep is 1
+      if lds_i is not lds_out
+        poke_i64(ir_base + lds_out * 16,0,lds_w0)
+        poke_i64(ir_base + lds_out * 16,8,lds_w1)
+      lds_out: lds_out + 1
+    lds_i: lds_i + 1
+  if lds_out is not n
+    lir_iv_ok: 0
+  return lds_out
+
 close_task:
   if task_id is 0 
        return 0
@@ -16206,6 +16251,8 @@ close_task:
   if BCE_PASS is 1
     dummy: lir_x_bce(ir_fn_start,ir_body_n)
   dummy: lir_x_copies(ir_fn_start,ir_body_n)
+  ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
+  ir_n: ir_body_n
   if DCE_PASS is 1
     ldx_n: ir_body_n
     as long as 1 = 1
