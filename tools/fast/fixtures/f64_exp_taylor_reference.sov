@@ -1,0 +1,44 @@
+# Retained degree-14 exp with old reduction/scaling from c695ba9.
+f64_exp x:
+    if f64_is_nan(x) is 1
+        return x
+    if f64_is_inf(x) is 1
+        if f64_sign(x) is 1
+            return 0
+        return x
+    if f64_is_zero(x) is 1
+        return F64C_ONE
+    if f64_cmp(x, f64_from_i64(710)) > 0
+        return F64_INFB
+    if f64_cmp(x, f64_from_i64(0 - 746)) < 0
+        return 0
+    k: f64_roundi(f64_mul(x, F64C_INVLN2))
+    kf: f64_from_i64(k)
+    r: f64_sub(x, f64_mul(kf, F64C_LN2HI))
+    r: f64_sub(r, f64_mul(kf, F64C_LN2LO))
+    # Degree-14 Taylor on the existing reduced argument, grouped by powers.
+    # Each coefficient is round-to-nearest binary64(1/n!); no implicit FMA.
+    # f64_transcendentals.py expands these exact source polynomials.
+    exp_pair_0_0: f64_add(4607182418800017408,f64_mul(r,4607182418800017408))
+    exp_pair_0_1: f64_add(4602678819172646912,f64_mul(r,4595172819793696085))
+    exp_pair_0_2: f64_add(4586165620538955093,f64_mul(r,4575957461383581969))
+    exp_pair_0_3: f64_add(4564047942368979991,f64_mul(r,4551452160554016794))
+    exp_pair_0_4: f64_add(4537941361671905306,f64_mul(r,4523617214285662004))
+    exp_pair_0_5: f64_add(4508805057796939612,f64_mul(r,4493156764026750180))
+    exp_pair_0_6: f64_add(4477122120089393304,f64_mul(r,4460272573143870729))
+    exp_pair_power1: f64_mul(r,r)
+    exp_pair_1_0: f64_add(exp_pair_0_0,f64_mul(exp_pair_power1,exp_pair_0_1))
+    exp_pair_1_1: f64_add(exp_pair_0_2,f64_mul(exp_pair_power1,exp_pair_0_3))
+    exp_pair_1_2: f64_add(exp_pair_0_4,f64_mul(exp_pair_power1,exp_pair_0_5))
+    exp_pair_1_3: f64_add(exp_pair_0_6,f64_mul(exp_pair_power1,4443145680587881629))
+    exp_pair_power2: f64_mul(exp_pair_power1,exp_pair_power1)
+    exp_pair_2_0: f64_add(exp_pair_1_0,f64_mul(exp_pair_power2,exp_pair_1_1))
+    exp_pair_2_1: f64_add(exp_pair_1_2,f64_mul(exp_pair_power2,exp_pair_1_3))
+    exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)
+    exp_pair_3_0: f64_add(exp_pair_2_0,f64_mul(exp_pair_power3,exp_pair_2_1))
+    s: exp_pair_3_0
+    # Normal powers of two need no recursive scaling helper.
+    if k >= 0 - 1022
+        if k <= 1023
+            return f64_mul(s,bshl(k + 1023,52))
+    return f64_ldexp(s, k)

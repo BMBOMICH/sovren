@@ -12,6 +12,7 @@ import argparse
 import ast
 import ctypes as ct
 import ctypes.util
+from decimal import Decimal, localcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -34,6 +35,7 @@ RETAINED = ROOT / 'tools/fast/fixtures/f64_series_reference.sov'
 SCALE_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_estrin_reference.sov'
 REDUCTION_REFERENCE = ROOT / 'tools/fast/fixtures/f64_reduction_reference.sov'
 REDUCTION_BOUNDARIES = (4605249457297304854, 4612488097114038737)
+EXP_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_taylor_reference.sov'
 
 
 def bits(x):
@@ -75,6 +77,7 @@ class Reference:
             self.states.append((a, b))
         for name in ('sin', 'cos', 'exp'):
             getattr(self.mp, 'mpfr_' + name).argtypes = [ct.POINTER(MP), ct.POINTER(MP), ct.c_int]
+        self.mp.mpfr_exp2.argtypes = [ct.POINTER(MP), ct.POINTER(MP), ct.c_int]
         self.cache = {}
 
     def get(self, name, raw):
@@ -88,6 +91,19 @@ class Reference:
             assert bits(results[0]) == bits(results[1]) or all(math.isnan(x) for x in results), ('reference precision disagreement', name, hex(raw))
             self.cache[key] = results[0]
         return self.cache[key]
+
+    def exp2_table(self):
+        result = []
+        for j in range(32):
+            rounded = []
+            for a,b in self.states:
+                self.mp.mpfr_set_d(ct.byref(a), j/32, 0)
+                self.mp.mpfr_exp2(ct.byref(b), ct.byref(a), 0)
+                rounded.append(bits(self.mp.mpfr_get_d(ct.byref(b), 0)))
+            assert rounded[0] == rounded[1], ('exp2 table precision',j)
+            result.append(rounded[0])
+        return result
+
 
     def close(self):
         for pair in self.states:
@@ -132,6 +148,13 @@ def inputs():
     for x in (-746.0, -745.1332191019411, -744.4400719213812, -708.3964185322641, 709.782712893384, 710.0):
         exps += list(neighbors(x, 32))
     exps += all_exponents
+    # Every table residue in multiple binades, ties, and both fast-path edges.
+    table_bins = set(range(-96,97))
+    for exponent in (-1009,-512,-1,0,1,512,1009):
+        table_bins.update(exponent*32+j for j in range(32))
+    for k in sorted(table_bins):
+        exps += list(neighbors((k+.5)*math.log(2)/32,4))
+    for x in (-700.,700.): exps += list(neighbors(x,64))
     return [(op, bits(x)) for op, xs in enumerate((reduced, reduced, full, full, exps)) for x in xs]
 
 
@@ -189,7 +212,7 @@ main:
 
 
 def function(source, name):
-    found = re.search(r'^' + name + r' [^\n]*:\n.*?(?=^[A-Za-z_]|\Z)', source, re.M | re.S)
+    found = re.search(r'^(?:private )?' + name + r' [^\n]*:\n.*?(?=^[A-Za-z_]|\Z)', source, re.M | re.S)
     assert found, ('missing function', name)
     return found.group()
 
@@ -251,6 +274,108 @@ def polynomial_proof(library):
         assert polynomial == expected, ('polynomial coefficient mismatch', name)
         result.append(dict(function=name, degree=max(degrees), coefficients=len(expected), exact_rational_expansion=True))
     return result
+
+
+def fast_exp_proof(library):
+    """Reproduce rounded constants and expand the actual degree-six kernel.
+
+    The tail bound is for exact real arithmetic on |r|<=.011, before stored
+    coefficient rounding or binary64 evaluation. MPFR samples measure total
+    numerical error independently; this is not a correct-rounding proof.
+    """
+    derivations = []
+    for precision in (100,160):
+        with localcontext() as context:
+            context.prec = precision
+            ln2 = Decimal(2).ln()
+            table = [bits(float((ln2*Decimal(j)/32).exp())) for j in range(32)]
+            reciprocal = bits(float(32/ln2))
+            a = Decimal('.011')
+            tail = a.exp()*a**7/Decimal(math.factorial(7))
+            coefficient_error = sum(abs(Decimal.from_float(float(Fraction(1,math.factorial(i))))-
+                                        Decimal(1)/Decimal(math.factorial(i)))*a**i for i in range(7))
+            derivations.append((table,reciprocal))
+    assert derivations[0] == derivations[1], 'table/reciprocal precision disagreement'
+    table,reciprocal = derivations[0]
+    independent = Reference()
+    try: assert table == independent.exp2_table(), 'table differs from independent MPFR exp2'
+    finally: independent.close()
+    body = function(library,'f64_exp'); helper = function(library,'f64_exp_table')
+    for j,raw in enumerate(table):
+        assert re.search(r'^private F64ET'+str(j)+r': '+str(j)+r'$',library,re.M), ('table index',j)
+        assert helper.count('        F64ET'+str(j)+':\n            return '+str(raw)+'\n') == 1, ('table entry',j)
+    assert body.count('scaled: f64_mul(x,'+str(reciprocal)+')') == 1
+    assert body.count('rounded: f64_add(scaled,4843621399236968448)') == 1
+    assert body.count('k: rounded - 4843621399236968448') == 1
+    assert body.count('kf: f64_sub(rounded,4843621399236968448)') == 1
+    assert body.count('if band(x,9223372036854775807) <= '+str(bits(700.))) == 1
+    for original in (4604418534311723008,4461442080421002358):
+        assert body.count('f64_mul(kf,'+str(bits(value(original)/32))+')') == 1
+    assert body.count('tab: f64_exp_table(band(k,31))') == 1
+    assert body.count('return mantissa + bshl(bsar(k,5),52)') == 1
+    begin = body.index('        r2:')
+    end = re.search(r'^        polynomial:.*$',body,re.M).end()
+    env = {'r': {1:Fraction(1)}}
+    # t=RN(x*c), k=RN(t). |t-x*c|<2^-38 at |x|<=700.
+    # Each split product/subtraction is separately rounded. Conservative
+    # absolute error bounds follow from their magnitude binades, not samples.
+    c = Fraction.from_float(value(reciprocal))
+    hi = Fraction.from_float(value(4604418534311723008)/32)
+    lo = Fraction.from_float(value(4461442080421002358)/32)
+    residual = (Fraction(1,2)+Fraction(1,2**38))/c + 32318*abs(1/c-hi-lo)
+    residual += Fraction(1,2**43)+Fraction(3,2**52)
+    radius = Fraction(11,1000)
+    assert residual < radius
+    assert 32318*abs(hi) < 1024 and 32318*abs(lo) < 1
+    intervals = {'r':(-radius,radius)}
+    def interval(node):
+        if isinstance(node,ast.Name): return intervals[node.id]
+        if isinstance(node,ast.Constant):
+            v = Fraction.from_float(value(node.value)); return v,v
+        a,b = map(interval,node.args)
+        if node.func.id=='f64_add': lower,upper = a[0]+b[0],a[1]+b[1]
+        else:
+            products = [x*y for x in a for y in b]
+            lower,upper = min(products),max(products)
+        assert max(abs(lower),abs(upper)) < 2, 'roundoff bound binade'
+        rounding = Fraction(1,2**52)
+        return lower-rounding,upper+rounding
+    def expression(node):
+        if isinstance(node,ast.Name): return env[node.id]
+        if isinstance(node,ast.Constant): return {0:Fraction.from_float(value(node.value))}
+        assert isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and len(node.args)==2
+        a,b = map(expression,node.args)
+        if node.func.id=='f64_add': return add(a,b)
+        assert node.func.id=='f64_mul'
+        return multiply(a,b)
+    for line in body[begin:end].splitlines():
+        name,source = line.strip().split(':',1)
+        node = ast.parse(source.strip(),mode='eval').body
+        env[name] = expression(node)
+        intervals[name] = interval(node)
+    expected = {i:Fraction.from_float(float(Fraction(1,math.factorial(i)))) for i in range(7)}
+    assert env['polynomial']==expected, 'fast exp polynomial mismatch'
+    tab_min,tab_max = min(map(lambda raw:Fraction.from_float(value(raw)),table)),max(map(lambda raw:Fraction.from_float(value(raw)),table))
+    lower,upper = intervals['polynomial']
+    mantissa_lower = tab_min*lower-Fraction(1,2**52)
+    mantissa_upper = tab_max*upper+Fraction(1,2**52)
+    assert Fraction(1,2) < mantissa_lower and mantissa_upper < 2, 'normal mantissa bound'
+    # A conservative exact bound establishes normal scaling and i64 safety.
+    # |scaled|<32318; shift addition rounds to an integer in that range.
+    bound = Fraction(700)*Fraction.from_float(value(reciprocal))
+    assert bound < 32318-Fraction(1,2)
+    assert (1022-1010)>0 and (1023+1009)<2047
+    return dict(table_entries=32,degree=6,coefficient_precisions=[100,160],coefficient_bits_agree=True,
+                table_sha256=hashlib.sha256(struct.pack('<32Q',*table)).hexdigest(),
+                table_independent_mpfr_exp2=True,exact_rational_residual_bound=str(float(residual)),
+                exact_rational_evaluation_interval=[str(float(lower)),str(float(upper))],
+                exact_rational_mantissa_interval=[str(float(mantissa_lower)),str(float(mantissa_upper))],
+                reciprocal_bits=reciprocal,exact_rational_source_expansion=True,
+                real_arithmetic_radius='.011',real_arithmetic_taylor_tail_bound=str(tail),
+                stored_coefficient_absolute_error_bound=str(coefficient_error),
+                integer_k_absolute_bound=32318,scale_exponent_bounds=[-1010,1009],
+                output_normal_exponent_bounds=[12,2032],
+                limits='real polynomial bounds exclude floating evaluation; sampled total error checked with MPFR')
 
 
 def reduction_proof(library):
@@ -358,6 +483,7 @@ def main():
     library = (ROOT/args.library).read_text(); retained = RETAINED.read_text()
     proofs = polynomial_proof(library)
     reduction_boundaries = reduction_proof(library)
+    fast_exp = fast_exp_proof(library)
     old = library
     for name in ('f64_exp','f64_poly_sin','f64_poly_cos'):
         old = old.replace(function(old,name),function(retained,name))
@@ -384,7 +510,13 @@ def main():
             assert ssa == output and meta['image_sha256'] == lanes[1]['image_sha256'], 'SSA image/results changed'
             lanes.append(meta)
             scale_source = SCALE_REFERENCE.read_text()
-            scale_library = library.replace(function(library,'f64_exp'),function(scale_source,'f64_exp'))
+            # Compare only the scaling tail, retaining the current reduction
+            # and polynomial choices in both lanes.
+            normal_tail = '    # Normal powers of two need no recursive scaling helper.\n'
+            current_exp = function(library,'f64_exp')
+            start = current_exp.index(normal_tail)
+            scale_exp = current_exp[:start]+'    return f64_ldexp(s, k)\n'
+            scale_library = library.replace(current_exp,scale_exp)
             scale_output,meta = build_run(tmp,'retained-exp-scaling',scale_library,io,data)
             assert scale_output == output, 'normal-scale path changed raw result bytes'
             meta['bit_exact_current'] = True; lanes.append(meta)
@@ -393,7 +525,14 @@ def main():
             reduction_output,meta = build_run(tmp,'retained-reduction',reduction_library,io,data)
             assert reduction_output == output, 'small-quadrant path changed raw result/reduction bytes'
             meta['bit_exact_current'] = True; lanes.append(meta)
+            exp_reference_source = EXP_REFERENCE.read_text()
+            exp_reference_library = library.replace(function(library,'f64_exp'),function(exp_reference_source,'f64_exp'))
+            exp_reference_output,meta = build_run(tmp,'retained-taylor-exp',exp_reference_library,io,data)
+            meta.update(check(cases,exp_reference_output,ref,baseline=baseline)); lanes.append(meta)
             for name,before,after in [
+                ('exp-table-entry','F64ET1:\n            return 4607281034790536564','F64ET1:\n            return 4607182418800017408'),
+                ('exp-table-index','tab: f64_exp_table(band(k,31))','tab: f64_exp_table(band(k,15))'),
+                ('exp-table-signed-scale','bshl(bsar(k,5),52)','bshl(bsar(k,4),52)'),
                 ('reduction-zero-upper-edge','if magnitude <= 4605249457297304854','if magnitude <= 4605249457297304855'),
                 ('reduction-one-upper-edge','if magnitude <= 4612488097114038737','if magnitude <= 4612488097114038738'),
                 ('reduction-negative-quadrant','f64_rq: 0 - 1','f64_rq: 1'),
@@ -410,8 +549,8 @@ def main():
                 ('exp-lost-scaling','return f64_ldexp(s, k)','return s')]:
                 assert library.count(before) == 1, name
                 changed = library.replace(before,after)
-                bad, _ = build_run(tmp,name,changed,io,data)
                 try:
+                    bad, _ = build_run(tmp,name,changed,io,data)
                     check(cases,bad,ref,baseline=baseline)
                     if name.startswith('reduction-'): assert bad == output, 'raw reduction mismatch'
                 except AssertionError as exc: reason = str(exc)[:300]
@@ -423,10 +562,17 @@ def main():
             except AssertionError: pass
             else: raise AssertionError('degree-14 coefficient omission survived rational proof')
             mutants.append(dict(name='exp-high-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
+            before = 'p3: f64_add(p2,f64_mul(r2,4564047942368979991))'
+            assert library.count(before) == 1
+            try: fast_exp_proof(library.replace(before,'p3: p2'))
+            except AssertionError: pass
+            else: raise AssertionError('degree-6 coefficient omission survived rational proof')
+            mutants.append(dict(name='exp-table-high-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
         result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
                       library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
                       scaling_reference_sha256=hashlib.sha256(scale_source.encode()).hexdigest(),
                       reduction_reference_sha256=hashlib.sha256(reduction_source.encode()).hexdigest(),reduction_boundaries=reduction_boundaries,
+                      exp_reference_sha256=hashlib.sha256(exp_reference_source.encode()).hexdigest(),fast_exp_proof=fast_exp,
                       input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
                       reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
                                      distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
@@ -435,7 +581,7 @@ def main():
                                            full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('5/5 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print('6/6 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 

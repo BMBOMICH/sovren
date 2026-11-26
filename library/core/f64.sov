@@ -829,7 +829,132 @@ f64_log x:
     ef: f64_from_i64(e)
     hh: f64_add(f64_mul(ef, F64C_LN2HI), lgm)
     return f64_add(hh, f64_mul(ef, F64C_LN2LO))
+# Reproducibly rounded by Decimal at 100/160 digits and checked against MPFR.
+# Named match indices use the native dense table; no mutable table allocation.
+private F64ET0: 0
+private F64ET1: 1
+private F64ET2: 2
+private F64ET3: 3
+private F64ET4: 4
+private F64ET5: 5
+private F64ET6: 6
+private F64ET7: 7
+private F64ET8: 8
+private F64ET9: 9
+private F64ET10: 10
+private F64ET11: 11
+private F64ET12: 12
+private F64ET13: 13
+private F64ET14: 14
+private F64ET15: 15
+private F64ET16: 16
+private F64ET17: 17
+private F64ET18: 18
+private F64ET19: 19
+private F64ET20: 20
+private F64ET21: 21
+private F64ET22: 22
+private F64ET23: 23
+private F64ET24: 24
+private F64ET25: 25
+private F64ET26: 26
+private F64ET27: 27
+private F64ET28: 28
+private F64ET29: 29
+private F64ET30: 30
+private F64ET31: 31
+private f64_exp_table j:
+    match j:
+        F64ET0:
+            return 4607182418800017408
+        F64ET1:
+            return 4607281034790536564
+        F64ET2:
+            return 4607381810190059791
+        F64ET3:
+            return 4607484792283487057
+        F64ET4:
+            return 4607590029391122811
+        F64ET5:
+            return 4607697570891348394
+        F64ET6:
+            return 4607807467243790904
+        F64ET7:
+            return 4607919770012999393
+        F64ET8:
+            return 4608034531892639509
+        F64ET9:
+            return 4608151806730217931
+        F64ET10:
+            return 4608271649552348194
+        F64ET11:
+            return 4608394116590569773
+        F64ET12:
+            return 4608519265307732519
+        F64ET13:
+            return 4608647154424958850
+        F64ET14:
+            return 4608777843949196329
+        F64ET15:
+            return 4608911395201373573
+        F64ET16:
+            return 4609047870845172685
+        F64ET17:
+            return 4609187334916431732
+        F64ET18:
+            return 4609329852853191047
+        F64ET19:
+            return 4609475491526397459
+        F64ET20:
+            return 4609624319271280859
+        F64ET21:
+            return 4609776405919417829
+        F64ET22:
+            return 4609931822831497360
+        F64ET23:
+            return 4610090642930804061
+        F64ET24:
+            return 4610252940737434541
+        F64ET25:
+            return 4610418792403263047
+        F64ET26:
+            return 4610588275747672732
+        F64ET27:
+            return 4610761470294069353
+        F64ET28:
+            return 4610938457307194503
+        F64ET29:
+            return 4611119319831255903
+        F64ET30:
+            return 4611304142728892634
+        F64ET31:
+            return 4611493012720993600
+        _:
+            return 4607182418800017408
 f64_exp x:
+    # In [-700,700], reduce by ln(2)/32 and use a degree-6 Taylor kernel.
+    # Shift has unit spacing on both sides: adding it selects nearest-even k,
+    # and subtracting its raw bits yields that same integer without a cast.
+    # The table stores nearest binary64(2^(j/32)); explicit ops round separately.
+    # Result exponents stay normal, so the final integer offset scales exactly.
+    if band(x,9223372036854775807) <= 4649368480934526976
+        scaled: f64_mul(x,4631694138158056190)
+        rounded: f64_add(scaled,4843621399236968448)
+        k: rounded - 4843621399236968448
+        kf: f64_sub(rounded,4843621399236968448)
+        r: f64_sub(x,f64_mul(kf,4581900536174870528))
+        r: f64_sub(r,f64_mul(kf,4438924082284149878))
+        r2: f64_mul(r,r)
+        r4: f64_mul(r2,r2)
+        p0: f64_add(4607182418800017408,r)
+        p1: f64_add(4602678819172646912,f64_mul(r,4595172819793696085))
+        p2: f64_add(4586165620538955093,f64_mul(r,4575957461383581969))
+        p3: f64_add(p2,f64_mul(r2,4564047942368979991))
+        lower: f64_add(p0,f64_mul(r2,p1))
+        polynomial: f64_add(lower,f64_mul(r4,p3))
+        tab: f64_exp_table(band(k,31))
+        mantissa: f64_mul(tab,polynomial)
+        return mantissa + bshl(bsar(k,5),52)
     if f64_is_nan(x) is 1
         return x
     if f64_is_inf(x) is 1

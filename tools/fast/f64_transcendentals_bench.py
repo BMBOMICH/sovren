@@ -26,7 +26,7 @@ def main():
     cpu = min(os.sched_getaffinity(0)); os.sched_setaffinity(0,{cpu})
     current = (ROOT/'library/core/f64.sov').read_text(); old = current
     retained = (ROOT/args.baseline_fixture).read_text()
-    names = ['f64_exp'] if args.baseline_fixture.endswith('f64_exp_estrin_reference.sov') else ['f64_exp','f64_poly_sin','f64_poly_cos']
+    names = ['f64_exp'] if args.baseline_fixture.endswith(('f64_exp_estrin_reference.sov','f64_exp_taylor_reference.sov')) else ['f64_exp','f64_poly_sin','f64_poly_cos']
     if args.baseline_fixture.endswith('f64_reduction_reference.sov'): names = ['f64_red']
     for name in names:
         old = old.replace(function(old,name),function(retained,name))

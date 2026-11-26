@@ -4003,3 +4003,59 @@ tools/fast/fixtures/f64_reduction_reference.sov --repeat 101; canonical_roofline
 blur --repeat 101, each with --output. All compiles are fresh.
 Evidence: c3b2b2-smallred-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+## C3b-2b-2ae (2026-11-26, x86-64): bounded table reduction for exp
+
+For finite |x| <= 700, f64_exp now reduces by ln(2)/32, evaluates the
+degree-six Taylor polynomial with separate rounded binary64 operations,
+and reconstructs the result from a 32-entry 2^(j/32) table. The private
+match helper uses the existing native dense jump table, with no mutable
+allocation. A unit-spaced 1.5*2^52 shift selects the nearest-even reduction
+integer; signed quotient/remainder reconstruction scales the positive
+normal mantissa by an integer exponent offset. Other inputs retain the
+previous exp path, including NaN payload and extreme scaling behavior.
+
+The registered numerical gate derives the table and reciprocal independently
+at 100/160 Decimal digits and checks every entry against 256/384-bit MPFR
+exp2. Exact rational source expansion checks every degree-six coefficient.
+Conservative rational interval bounds establish |r| < 0.010830425,
+0.9889392 < mantissa < 1.9787916 and normal output exponents [12,2032]
+throughout the bounded path. The real-arithmetic Taylor tail is <3.91e-18;
+this bound excludes binary64 evaluation error and is not a correct-rounding
+proof. Six runtime lanes execute 71,129 cases each, adding table-residue,
+half-bin and +/-700 boundary neighbors. Current/SSA bytes match. Independent
+MPFR checks observe at most 3 ULP for exp (the retained degree-14 path
+observes 2 ULP), and 2 ULP for the reduced trig kernels. Eighteen mutants
+are rejected, including a table value, index, signed scale and highest
+degree-six coefficient. Existing full-range trig and near-zero relative
+accuracy limitations remain open.
+
+Fresh 101-pair canonical math timings give retained/current medians
+89.1/65.3 us and a 0.836x median paired ratio; the earlier private experiment
+measured 66.3/55.9 us and 0.844x paired. Unpaired medians and paired ratios
+differ because host timing varies; all raw samples are retained. The fresh
+31-sample gcc audit is math 54.1/32.8 us (1.649x) and matrix
+24.586/22.467 ms (1.094x). Every one of the 524,288 matrix bytes and
+8,000 quantized math snapshot bytes matches the independent pinned
+reference. The math row does not claim IEEE-bit identity with libm.
+The <=1.2x math target remains open. Fresh fpdot is 4.196/3.591 ms
+(1.169x), checksum 1299285759741; blur is 1.759/1.417 ms (1.241x,
+101 samples), checksum 8140433. No change in those images or performance
+is assigned to the exp table.
+
+The sequential regression sweep passes 43/43 checks: conformance 58/58,
+Goose 16/16, f64 2/2, kernels/sizes 3/3, and optimizer/allocation/mutation
+checks. Fresh bootstrap confirms shipped == gen1 == gen2 == gen3 plus
+determinism and launcher build. memcpy still misses its plan target
+(47.3 ms versus 30 ms); self/hello compilation is 88/2.3 ms. The compiler,
+its 24 protected hi:1 bodies, ARM64, old-cport and assembler are unchanged.
+Step 1 and Steps 2-8 remain incomplete.
+
+Reproduce sequentially with SOV_X86_ONLY=1, ulimit -v 1048576 and a separate
+timeout -k 2s 15s per check: f64_transcendentals.py; f64_transcendentals_bench.py
+--baseline-fixture tools/fast/fixtures/f64_exp_taylor_reference.sov --repeat 101;
+canonical_roofline.py --repeat 31; loop_bench.py --only fpdot --repeat 31;
+loop_bench.py --only blur --repeat 101 (each with --output). Fresh compilation
+is required; per-check temporary directories are removed on exit.
+Evidence: c3b2b2-exptable-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
