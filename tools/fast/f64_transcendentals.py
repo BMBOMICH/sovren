@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Runtime-loaded exp/sin/cos versus MPFR and retained pre-Estrin series.
+
+MPFR at 256 and 384 bits must agree after binary64 rounding. This is a
+sampled accuracy gate, not a proof of correct rounding. Reduced kernels
+and exp allow 3 ULP. Full trig through |x| <= 1e8 allows 2**-50 absolute
+error because the existing three-piece reducer loses ULPs near zeros.
+For larger finite inputs reduction/dispatch and the retained fallback are
+checked; full-range trig accuracy remains unresolved.
+"""
+import argparse
+import ast
+import ctypes as ct
+import ctypes.util
+from fractions import Fraction
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+import resource
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+NAMES = ('poly_sin', 'poly_cos', 'sin', 'cos', 'exp')
+MASK = (1 << 64) - 1
+SIGN = 1 << 63
+INF = 0x7ff0000000000000
+RETAINED = ROOT / 'tools/fast/fixtures/f64_series_reference.sov'
+
+
+def bits(x):
+    return struct.unpack('<Q', struct.pack('<d', x))[0]
+
+
+def value(raw):
+    return struct.unpack('<d', struct.pack('<Q', raw))[0]
+
+
+def ulps(a, b):
+    def ordered(raw):
+        return (~raw & MASK) if raw & SIGN else raw | SIGN
+    return abs(ordered(bits(a)) - ordered(bits(b)))
+
+
+class MP(ct.Structure):
+    _fields_ = [('prec', ct.c_long), ('sign', ct.c_int), ('exp', ct.c_long), ('limbs', ct.POINTER(ct.c_ulong))]
+
+
+class Reference:
+    def __init__(self):
+        library = ctypes.util.find_library('mpfr')
+        if not library:
+            raise RuntimeError('MPFR is required for the independent numerical gate')
+        self.mp = ct.CDLL(library)
+        self.mp.mpfr_init2.argtypes = [ct.POINTER(MP), ct.c_long]
+        self.mp.mpfr_clear.argtypes = [ct.POINTER(MP)]
+        self.mp.mpfr_set_d.argtypes = [ct.POINTER(MP), ct.c_double, ct.c_int]
+        self.mp.mpfr_get_d.argtypes = [ct.POINTER(MP), ct.c_int]
+        self.mp.mpfr_get_d.restype = ct.c_double
+        self.mp.mpfr_get_version.restype = ct.c_char_p
+        self.version = self.mp.mpfr_get_version().decode()
+        self.states = []
+        for precision in (256, 384):
+            a, b = MP(), MP()
+            self.mp.mpfr_init2(ct.byref(a), precision)
+            self.mp.mpfr_init2(ct.byref(b), precision)
+            self.states.append((a, b))
+        for name in ('sin', 'cos', 'exp'):
+            getattr(self.mp, 'mpfr_' + name).argtypes = [ct.POINTER(MP), ct.POINTER(MP), ct.c_int]
+        self.cache = {}
+
+    def get(self, name, raw):
+        key = (name, raw)
+        if key not in self.cache:
+            results = []
+            for a, b in self.states:
+                self.mp.mpfr_set_d(ct.byref(a), value(raw), 0)
+                getattr(self.mp, 'mpfr_' + name)(ct.byref(b), ct.byref(a), 0)
+                results.append(self.mp.mpfr_get_d(ct.byref(b), 0))
+            assert bits(results[0]) == bits(results[1]) or all(math.isnan(x) for x in results), ('reference precision disagreement', name, hex(raw))
+            self.cache[key] = results[0]
+        return self.cache[key]
+
+    def close(self):
+        for pair in self.states:
+            for item in pair:
+                self.mp.mpfr_clear(ct.byref(item))
+
+
+def neighbors(x, radius=2):
+    yield x
+    for direction in (-math.inf, math.inf):
+        y = x
+        for _ in range(radius):
+            y = math.nextafter(y, direction)
+            yield y
+
+
+def inputs():
+    rng = random.Random(0xE571164)
+    tiny = [value((s << 63) | raw) for s in (0, 1) for raw in
+            (0, 1, 2, 3, 1 << 51, (1 << 52) - 1, 1 << 52, (1 << 52) + 1)]
+    special = [value((s << 63) | INF | m) for s in (0, 1)
+               for m in (0, 1, 1 << 51, (1 << 52) - 1)]
+    reduced = tiny + [i * (math.pi / 4) / 4096 for i in range(-4096, 4097)]
+    reduced += [rng.uniform(-math.pi / 4, math.pi / 4) for _ in range(2048)]
+    for x in (-math.pi/4, math.pi/4, -math.log(2)/2, math.log(2)/2):
+        reduced += list(neighbors(x, 4))
+    full = tiny + [rng.uniform(-1e8, 1e8) for _ in range(2048)]
+    full += [rng.uniform(-32, 32) for _ in range(2048)]
+    for q in list(range(-128, 129)) + [rng.randint(-63661977, 63661977) for _ in range(512)]:
+        full += list(neighbors(q * math.pi / 2))
+    all_exponents = [value((s << 63) | (e << 52) | rng.getrandbits(52))
+                     for e in range(2047) for s in (0, 1)]
+    full += all_exponents + special
+    exps = tiny + special
+    for k in range(-1076, 1027):
+        exps += list(neighbors(k * math.log(2), 1))
+        exps += list(neighbors((k + .5) * math.log(2), 1))
+    exps += [rng.uniform(-746, 711) for _ in range(4096)]
+    for x in (-746.0, -745.1332191019411, -744.4400719213812, -708.3964185322641, 709.782712893384, 710.0):
+        exps += list(neighbors(x, 32))
+    exps += all_exponents
+    return [(op, bits(x)) for op, xs in enumerate((reduced, reduced, full, full, exps)) for x in xs]
+
+
+IO = '''evaluate data out n:
+    i: 0
+    as long as i < n
+        op: peek_i64(data,i * 16)
+        x: peek_i64(data,i * 16 + 8)
+        y: 0
+        r: x
+        q: 0
+        if op is 0
+            y: f64_poly_sin(x)
+        if op is 1
+            y: f64_poly_cos(x)
+        if op is 2
+            y: f64_sin(x)
+        if op is 3
+            y: f64_cos(x)
+        if op is 4
+            y: f64_exp(x)
+        if op >= 2
+            if op <= 3
+                if band(x,9223372036854775807) < 9218868437227405312
+                    r: f64_red(x)
+                    q: band(f64_rq,3)
+        poke_i64(out,i * 24,y)
+        poke_i64(out,i * 24 + 8,r)
+        poke_i64(out,i * 24 + 16,q)
+        i: i + 1
+    return 0
+main:
+    n: CASE_COUNT
+    data: _sov_alloc(n * 16)
+    out: _sov_alloc(n * 24)
+    have: 0
+    as long as have < n * 16
+        at: data + have
+        left: n * 16 - have
+        got: syscall(0,0,at,left,0,0,0)
+        if got <= 0
+            return 1
+        have: have + got
+    evaluate(data,out,n)
+    sent: 0
+    as long as sent < n * 24
+        at: out + sent
+        left: n * 24 - sent
+        got: syscall(1,1,at,left,0,0,0)
+        if got <= 0
+            return 1
+        sent: sent + got
+    return 0
+'''
+
+
+def function(source, name):
+    found = re.search(r'^' + name + r' [^\n]*:\n.*?(?=^[A-Za-z_]|\Z)', source, re.M | re.S)
+    assert found, ('missing function', name)
+    return found.group()
+
+
+def add(a, b):
+    result = dict(a)
+    for k, v in b.items():
+        result[k] = result.get(k, Fraction(0)) + v
+    return {k: v for k, v in result.items() if v}
+
+
+def multiply(a, b):
+    result = {}
+    for i, x in a.items():
+        for j, y in b.items():
+            result[i+j] = result.get(i+j, Fraction(0)) + x*y
+    return {k: v for k, v in result.items() if v}
+
+
+def polynomial_proof(library):
+    """Expand actual source with rational arithmetic, including stored coefficients."""
+    result = []
+    for name, degrees in [('exp', range(15)), ('poly_sin', range(1, 20, 2)), ('poly_cos', range(0, 19, 2))]:
+        body = function(library, 'f64_' + name)
+        if name == 'exp':
+            body = body[body.index('    # Degree-14'):body.index('    return f64_ldexp')]
+        env = {'r': {1: Fraction(1)}}
+        def expression(node):
+            if isinstance(node, ast.Name):
+                return env[node.id]
+            if isinstance(node, (ast.Constant, ast.BinOp)):
+                def integer(n):
+                    if isinstance(n, ast.Constant) and isinstance(n.value, int): return n.value
+                    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Sub): return integer(n.left) - integer(n.right)
+                    raise AssertionError('not an integer bit literal')
+                return {0: Fraction.from_float(value(integer(node) & MASK))}
+            assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 2
+            a, b = map(expression, node.args)
+            if node.func.id == 'f64_add': return add(a, b)
+            assert node.func.id == 'f64_mul', node.func.id
+            return multiply(a, b)
+        polynomial = None
+        for line in body.splitlines():
+            line = line.strip()
+            if not line or line.startswith(('#','f64_','if ','return f64_series_')): continue
+            if line.startswith('return '):
+                polynomial = expression(ast.parse(line[7:], mode='eval').body)
+            else:
+                variable, expr = line.split(':', 1)
+                env[variable] = expression(ast.parse(expr.strip(), mode='eval').body)
+        if name == 'exp': polynomial = env['s']
+        expected = {}
+        for degree in degrees:
+            sign = 1 if name == 'exp' else (-1) ** (degree // 2)
+            expected[degree] = Fraction.from_float(float(Fraction(sign, math.factorial(degree))))
+        assert polynomial == expected, ('polynomial coefficient mismatch', name)
+        result.append(dict(function=name, degree=max(degrees), coefficients=len(expected), exact_rational_expansion=True))
+    return result
+
+
+def run(command, data=None):
+    return subprocess.run(['timeout', '-k', '2s', '15s', *map(str, command)], cwd=ROOT,
+                          input=data, capture_output=True, timeout=17)
+
+
+def build_run(tmp, lane, prefix, io, data, compiler=None):
+    src = tmp / (lane + '.sov'); src.write_text(prefix + '\n' + io)
+    image = tmp / lane
+    p = run([compiler or ROOT/'compilers/linux/compiler', src, '-o', image])
+    assert p.returncode == 0, (lane, 'build', p.returncode, p.stderr[-500:])
+    p = run([image], data)
+    assert p.returncode == 0 and len(p.stdout) == len(data)//16*24, (lane, 'execute', p.returncode, len(p.stdout), p.stderr[-500:])
+    return p.stdout, dict(lane=lane, source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+                          image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(), output_sha256=hashlib.sha256(p.stdout).hexdigest())
+
+
+def check(cases, output, ref, baseline=None, retained=False):
+    rows = {}; worst = {}; reduced_checks = 0
+    for i, (op, raw) in enumerate(cases):
+        actual, reduced, q = struct.unpack_from('<QQQ', output, i*24)
+        x, got = value(raw), value(actual)
+        name = NAMES[op]; large = name in ('sin', 'cos') and math.isfinite(x) and abs(x) > 1e8
+        bucket = name + ('_large_unresolved' if large else '')
+        row = rows.setdefault(bucket, dict(cases=0,max_ulp=0,max_absolute_error=0.0,class_mismatches=0,over_4ulp=0))
+        row['cases'] += 1
+        expected = ref.get(name.removeprefix('poly_'), raw)
+        if math.isnan(expected):
+            assert math.isnan(got), (name, hex(raw), 'expected NaN')
+            if raw & 0xfffffffffffff: assert actual == raw, (name, 'NaN payload changed', hex(raw), hex(actual))
+            continue
+        if baseline is not None:
+            old, old_r, old_q = struct.unpack_from('<QQQ', baseline, i*24)
+            assert reduced == old_r and q == old_q, (name, 'reduction changed', hex(raw))
+            if large:
+                assert math.isfinite(got) == math.isfinite(value(old)) and math.isnan(got) == math.isnan(value(old)), (name, 'large classification changed', hex(raw))
+                if abs(value(reduced)) > math.pi/4 + 2**-48:
+                    assert actual == old or math.isnan(got) and math.isnan(value(old)), (name,'unbounded fallback changed',hex(raw))
+        if math.isfinite(expected) and math.isfinite(got):
+            distance = ulps(got, expected)
+            error = abs(got-expected)
+            row['over_4ulp'] += int(distance > 4)
+            if distance > row['max_ulp']:
+                row['max_ulp'] = distance
+                worst[bucket] = dict(input=x.hex(),actual=got.hex(),reference=expected.hex(),ulps=distance)
+            row['max_absolute_error'] = max(row['max_absolute_error'], error)
+        else:
+            row['class_mismatches'] += int(got != expected)
+        if large:
+            continue
+        if not math.isfinite(expected):
+            assert got == expected, (name, hex(raw), got, expected)
+            continue
+        assert math.isfinite(got), (name, hex(raw), 'nonfinite result')
+        if name in ('sin', 'cos'):
+            assert abs(got-expected) <= 2**-50, (name, hex(raw), got, expected, 'full trig absolute bound')
+            if abs(value(reduced)) <= math.pi/4 + 2**-48 and x != 0:
+                kernel = 'cos' if (q + (name == 'cos')) & 1 else 'sin'
+                reduced_ref = ref.get(kernel, reduced)
+                negative = (q in (1,2)) if name == 'cos' else q >= 2
+                if negative: reduced_ref = -reduced_ref
+                assert ulps(got,reduced_ref) <= (4 if retained else 3), (name,hex(raw),'dispatch/kernel error',q,got,reduced_ref)
+                reduced_checks += 1
+        else:
+            limit = 4 if retained else 3
+            assert ulps(got,expected) <= limit, (name,hex(raw),'ULP bound',got,expected,ulps(got,expected))
+        if expected == 0 and not (retained and name == 'poly_sin'):
+            assert actual == bits(expected), (name,hex(raw),'zero sign')
+    return dict(rows=rows,worst=worst,dispatch_checks=reduced_checks)
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument('--library', default='library/core/f64.sov'); ap.add_argument('--output'); args = ap.parse_args()
+    resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3)); resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    library = (ROOT/args.library).read_text(); retained = RETAINED.read_text()
+    proofs = polynomial_proof(library)
+    old = library
+    for name in ('f64_exp','f64_poly_sin','f64_poly_cos'):
+        old = old.replace(function(old,name),function(retained,name))
+    cases = inputs(); data = b''.join(struct.pack('<QQ',op,raw) for op,raw in cases)
+    io = IO.replace('CASE_COUNT',str(len(cases)))
+    ref = Reference(); lanes = []; mutants = []
+    try:
+        with tempfile.TemporaryDirectory(prefix='sov-f64-trans-',dir=os.environ.get('TMPDIR')) as td:
+            tmp = Path(td)
+            baseline, meta = build_run(tmp,'retained-series',old,io,data)
+            meta.update(check(cases,baseline,ref,retained=True)); lanes.append(meta)
+            print('ok retained series',len(cases),'runtime-loaded cases',flush=True)
+            prefix = 'use f64\n' if args.library == 'library/core/f64.sov' else library
+            output, meta = build_run(tmp,'estrin',prefix,io,data)
+            meta.update(check(cases,output,ref,baseline=baseline)); lanes.append(meta)
+            print('ok Estrin',len(cases),'MPFR/dispatch checks',flush=True)
+            core = (ROOT/'tools/fast/native_core.sov').read_text()
+            assert core.count('SSA_CHECK: 0') == 1
+            ssa_source = tmp/'ssa-compiler.sov'; ssa_source.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1))
+            ssa_compiler = tmp/'ssa-compiler'
+            p = run([ROOT/'compilers/linux/compiler',ssa_source,'-o',ssa_compiler,'--unsafe','--allow-fs'])
+            assert p.returncode == 0, ('private SSA compiler',p.returncode,p.stderr[-500:])
+            ssa, meta = build_run(tmp,'ssa',prefix,io,data,compiler=ssa_compiler)
+            assert ssa == output and meta['image_sha256'] == lanes[1]['image_sha256'], 'SSA image/results changed'
+            lanes.append(meta)
+            for name,before,after in [
+                ('sin-coefficient-sign','(0 - 4628199217061079723)','4628199217061079723'),
+                ('cos-lost-power','cos_pair_power1: f64_mul(r2,r2)','cos_pair_power1: r2'),
+                ('exp-lost-power','exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)','exp_pair_power3: exp_pair_power1'),
+                ('sin-wrong-quadrant','if q is 1\n        return f64_poly_cos(r)','if q is 1\n        return f64_poly_sin(r)'),
+                ('sin-lost-interval-fallback','if band(r,9223372036854775807) > 4605249457297304888\n        return f64_series_sin(r)',
+                 'if band(r,9223372036854775807) > 9223372036854775807\n        return f64_series_sin(r)'),
+                ('exp-lost-scaling','return f64_ldexp(s, k)','return s')]:
+                assert library.count(before) == 1, name
+                changed = library.replace(before,after)
+                bad, _ = build_run(tmp,name,changed,io,data)
+                try: check(cases,bad,ref,baseline=baseline)
+                except AssertionError as exc: reason = str(exc)[:300]
+                else: raise AssertionError(('mutant survived',name))
+                mutants.append(dict(name=name,rejected=True,reason=reason)); print('rejected',name,flush=True)
+            before = '4443145680587881629'
+            assert library.count(before) == 1
+            try: polynomial_proof(library.replace(before,'0'))
+            except AssertionError: pass
+            else: raise AssertionError('degree-14 coefficient omission survived rational proof')
+            mutants.append(dict(name='exp-high-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
+        result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
+                      library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
+                      input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
+                      reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
+                                     distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
+                      accuracy_limits=dict(exp_and_reduced_kernels_ulp=3,full_trig_abs_x_le_1e8=2**-50,
+                                           full_trig_near_zeros='existing reducer can lose many ULP; absolute bound only',
+                                           full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
+                      lanes=lanes,mutants=mutants,passed=True)
+        if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
+        print('3/3 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+    finally:
+        ref.close()
+
+
+if __name__ == '__main__': main()

@@ -4,8 +4,10 @@ use core/base
 #   bit 63 = sign, bits 62..52 = biased exponent (1023 = 2^0), bits 51..0 = mantissa.
 # Exact, correctly rounded (round-to-nearest-even, one rounding step per op):
 # from_i64, to_i64, add, sub, mul, div, cmp, neg, abs, from_frac.
-# Transcendentals log/exp/pow/sin/cos/tan: correctly rounded primitives +
-# polynomial kernels - a few ULP (not correctly rounded).
+# Transcendentals log/exp/pow/sin/cos/tan are polynomial approximations.
+# Reduced sin/cos and exp kernels aim for a few ULP, not correct rounding.
+# Three-part trig reduction loses relative accuracy near zeros and does not
+# provide full-range accuracy for every finite input (see the numerical gate).
 # inf/NaN produced by overflow, x/0, 0/0, inf-inf, 0*inf, and reported by cmp as 2.
 F64_MANH: 4503599627370496
 F64_MANL: 4503599627370495
@@ -757,7 +759,7 @@ f64_sqrt x:
     if rm != 0 
          q_si: 1
     return f64_round(0, se / 2 - 27)
-# ---- transcendentals (built on the exact primitives; a few ULP) ----
+# ---- transcendentals (approximate kernels; limited trig reduction) ----
 f64_nanx:
     return F64_QNAN
 f64_pow2i k:
@@ -844,37 +846,27 @@ f64_exp x:
     kf: f64_from_i64(k)
     r: f64_sub(x, f64_mul(kf, F64C_LN2HI))
     r: f64_sub(r, f64_mul(kf, F64C_LN2LO))
-    # Taylor: term_{n} = term_{n-1} * r / n, |r| <= ln2/2 + eps
-    s: F64C_ONE
-    term: F64C_ONE
-    term: f64_mul(term, r)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R2)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R3)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R4)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R5)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R6)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R7)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R8)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R9)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R10)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R11)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R12)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R13)
-    s: f64_add(s, term)
-    term: f64_mul(f64_mul(term, r), F64C_R14)
-    s: f64_add(s, term)
+    # Degree-14 Taylor on the existing reduced argument, grouped by powers.
+    # Each coefficient is round-to-nearest binary64(1/n!); no implicit FMA.
+    # f64_transcendentals.py expands these exact source polynomials.
+    exp_pair_0_0: f64_add(4607182418800017408,f64_mul(r,4607182418800017408))
+    exp_pair_0_1: f64_add(4602678819172646912,f64_mul(r,4595172819793696085))
+    exp_pair_0_2: f64_add(4586165620538955093,f64_mul(r,4575957461383581969))
+    exp_pair_0_3: f64_add(4564047942368979991,f64_mul(r,4551452160554016794))
+    exp_pair_0_4: f64_add(4537941361671905306,f64_mul(r,4523617214285662004))
+    exp_pair_0_5: f64_add(4508805057796939612,f64_mul(r,4493156764026750180))
+    exp_pair_0_6: f64_add(4477122120089393304,f64_mul(r,4460272573143870729))
+    exp_pair_power1: f64_mul(r,r)
+    exp_pair_1_0: f64_add(exp_pair_0_0,f64_mul(exp_pair_power1,exp_pair_0_1))
+    exp_pair_1_1: f64_add(exp_pair_0_2,f64_mul(exp_pair_power1,exp_pair_0_3))
+    exp_pair_1_2: f64_add(exp_pair_0_4,f64_mul(exp_pair_power1,exp_pair_0_5))
+    exp_pair_1_3: f64_add(exp_pair_0_6,f64_mul(exp_pair_power1,4443145680587881629))
+    exp_pair_power2: f64_mul(exp_pair_power1,exp_pair_power1)
+    exp_pair_2_0: f64_add(exp_pair_1_0,f64_mul(exp_pair_power2,exp_pair_1_1))
+    exp_pair_2_1: f64_add(exp_pair_1_2,f64_mul(exp_pair_power2,exp_pair_1_3))
+    exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)
+    exp_pair_3_0: f64_add(exp_pair_2_0,f64_mul(exp_pair_power3,exp_pair_2_1))
+    s: exp_pair_3_0
     return f64_ldexp(s, k)
 f64_pow x y:
     if f64_is_zero(y) is 1
@@ -915,7 +907,7 @@ f64_pow x y:
 f64_red x:
     # three-part pi/2: H1/H2 carry 24 significant bits each, so q*H is
     # exact for |q| < 2^29 and the reduced argument stays accurate to
-    # ~1e-16 even at |x| ~ 1e8 (beyond that it degrades gracefully).
+    # ~1e-16 even at |x| ~ 1e8; full-range accuracy is not guaranteed.
     q: f64_roundi(f64_mul(x, F64C_INVPIO2))
     qf: f64_from_i64(q)
     r: f64_sub(x, f64_mul(qf, F64C_PIO2H1))
@@ -923,7 +915,8 @@ f64_red x:
     r: f64_sub(r, f64_mul(qf, F64C_PIO2H3))
     f64_rq: q
     return r
-f64_poly_sin r:
+# Preserve the previous kernels outside the bounded reduced interval.
+f64_series_sin r:
     r2: f64_mul(r, r)
     term: r
     s: r
@@ -946,7 +939,7 @@ f64_poly_sin r:
     term: f64_mul(f64_mul(term, r2), F64C_G19)
     s: f64_sub(s, term)
     return s
-f64_poly_cos r:
+f64_series_cos r:
     r2: f64_mul(r, r)
     term: F64C_ONE
     s: F64C_ONE
@@ -969,6 +962,40 @@ f64_poly_cos r:
     term: f64_mul(f64_mul(term, r2), F64C_H18)
     s: f64_sub(s, term)
     return s
+f64_poly_sin r:
+    if band(r,9223372036854775807) > 4605249457297304888
+        return f64_series_sin(r)
+    r2: f64_mul(r,r)
+    sin_pair_0_0: f64_add(4607182418800017408,f64_mul(r2,(0 - 4628199217061079723)))
+    sin_pair_0_1: f64_add(4575957461383581969,f64_mul(r2,(0 - 4671919876300759014)))
+    sin_pair_0_2: f64_add(4523617214285662004,f64_mul(r2,(0 - 4730215272828025628)))
+    sin_pair_0_3: f64_add(4460272573143870729,f64_mul(r2,(0 - 4797767418267846625)))
+    sin_pair_0_4: f64_add(4389130328383466826,f64_mul(r2,(0 - 4872062899121471145)))
+    sin_pair_power1: f64_mul(r2,r2)
+    sin_pair_1_0: f64_add(sin_pair_0_0,f64_mul(sin_pair_power1,sin_pair_0_1))
+    sin_pair_1_1: f64_add(sin_pair_0_2,f64_mul(sin_pair_power1,sin_pair_0_3))
+    sin_pair_power2: f64_mul(sin_pair_power1,sin_pair_power1)
+    sin_pair_2_0: f64_add(sin_pair_1_0,f64_mul(sin_pair_power2,sin_pair_1_1))
+    sin_pair_power3: f64_mul(sin_pair_power2,sin_pair_power2)
+    sin_pair_3_0: f64_add(sin_pair_2_0,f64_mul(sin_pair_power3,sin_pair_0_4))
+    return f64_mul(r,sin_pair_3_0)
+f64_poly_cos r:
+    if band(r,9223372036854775807) > 4605249457297304888
+        return f64_series_cos(r)
+    r2: f64_mul(r,r)
+    cos_pair_0_0: f64_add(4607182418800017408,f64_mul(r2,(0 - 4620693217682128896)))
+    cos_pair_0_1: f64_add(4586165620538955093,f64_mul(r2,(0 - 4659324094485795817)))
+    cos_pair_0_2: f64_add(4537941361671905306,f64_mul(r2,(0 - 4714566979057836196)))
+    cos_pair_0_3: f64_add(4477122120089393304,f64_mul(r2,(0 - 4780226356266894179)))
+    cos_pair_0_4: f64_add(4407590220077447199,f64_mul(r2,(0 - 4853048094864343657)))
+    cos_pair_power1: f64_mul(r2,r2)
+    cos_pair_1_0: f64_add(cos_pair_0_0,f64_mul(cos_pair_power1,cos_pair_0_1))
+    cos_pair_1_1: f64_add(cos_pair_0_2,f64_mul(cos_pair_power1,cos_pair_0_3))
+    cos_pair_power2: f64_mul(cos_pair_power1,cos_pair_power1)
+    cos_pair_2_0: f64_add(cos_pair_1_0,f64_mul(cos_pair_power2,cos_pair_1_1))
+    cos_pair_power3: f64_mul(cos_pair_power2,cos_pair_power2)
+    cos_pair_3_0: f64_add(cos_pair_2_0,f64_mul(cos_pair_power3,cos_pair_0_4))
+    return cos_pair_3_0
 f64_sin x:
     if f64_is_nan(x) is 1
         return x

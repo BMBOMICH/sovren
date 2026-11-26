@@ -3846,3 +3846,62 @@ Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-canary-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+## C3b-2b-2ab (2026-11-26, x86-64): bounded Estrin transcendental kernels
+
+exp's degree-14 Taylor polynomial and the reduced sine/cosine degree-19/18
+polynomials now use balanced Estrin trees. Each coefficient is the nearest
+binary64 representation of the signed reciprocal factorial. Existing exp
+guards, reduction and scaling remain intact; no implicit FMA is introduced.
+Single-assignment intermediates use the existing XMM lifetime allocator.
+The previous trig kernels remain as fallbacks when the absolute reduced
+argument exceeds pi/4 plus 32 binary64 steps. This avoids regrouping-induced
+infinity/NaN changes outside the validated reduced interval.
+
+The registered f64_transcendentals.py gate executes 65,926 runtime-loaded
+cases in retained-series, current and private SSA-verifier lanes. Current
+and SSA images/results are identical. MPFR 4.2.1 at 256 and 384 bits agrees
+after binary64 rounding on 81,701 distinct reference values. Exact rational
+expansion of the actual source confirms all 35 stored polynomial coefficients
+and powers. Seven mutants are rejected: sine coefficient sign, cosine/exp
+powers, sine quadrant, lost out-of-interval fallback, exp scaling and omitted
+highest exp coefficient. Samples cover the reduced interval, both signs,
+subnormals, every finite exponent, NaNs/infinities, quadrant neighbors, every
+exp reduction bin and dense underflow/overflow transition neighborhoods.
+
+Observed maxima versus MPFR: reduced sine 2 ULP, reduced cosine 2 ULP
+(retained 3), exp 2 ULP (retained 4). Full sin/cos for |x| <= 1e8 has maximum
+absolute error 2.221e-16 (retained 3.331e-16). These are sampled bounds, not
+correct-rounding proofs. The existing reducer still loses up to 105,539 ULP
+in near-zero samples, despite tiny absolute error. Inputs beyond 1e8 remain
+unresolved: 1,922 of 1,995 large samples per trig function produce the wrong
+finite/nonfinite class versus MPFR in both retained and current code. The
+gate records these failures and checks retained out-of-interval behavior;
+its pass does not certify full-range transcendental accuracy. Library comments
+now state that limitation explicitly.
+
+Fresh 101-pair canonical math medians improve 112.5 -> 78.8 us; median paired
+ratio 0.699x. Fresh 31-sample gcc audit: matrix 22.791/22.049 ms (1.034x),
+math 77.2/33.3 us (2.318x). All 524,288 matrix bytes and 8,000 quantized math
+snapshot bytes match the pinned independent references. This is not IEEE-bit
+identity with libm. fpdot is 4.236/3.669 ms (1.154x gcc -O2), checksum
+1299285759741. Blur is 1.752/1.444 ms (1.213x, 101 samples). Their image hashes
+are unchanged from 9c6ed17; their timing changes are not attributed to Estrin.
+
+Fresh sequential regression passes 43/43 selected gates: conformance 58/58,
+Goose 16/16, f64 2/2, kernels/sizes 3/3 and independent IR/CFG/SSA/allocation/
+mutation checks. Bootstrap and a separate fresh generation audit verify
+shipped == gen1 == gen2 == gen3, determinism and launcher build. All 24
+protected hi:1 bodies match 7d21704; ARM64, old-cport and assembler are
+untouched. The compiler itself is unchanged at 595,976 B. The kernel check
+still misses memcpy's roofline (35.8 ms versus 30 ms). Self/hello compilation
+is 88/2.1 ms in the size gate, far above the explicit translation targets.
+Math/blur and the other Step 1 targets, and Steps 2-8, remain incomplete.
+
+Reproduce serially with the 15-second/1-GiB guard: f64_transcendentals.py
+--output ..., f64_transcendentals_bench.py --repeat 101 --output ...,
+canonical_roofline.py --repeat 31 --output ..., loop_bench.py --repeat 31
+--output ..., and loop_bench.py --only blur --repeat 101 --output ....
+Every invocation compiles afresh; result JSON is evidence, never a cache.
+Evidence: c3b2b2-estrin-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
