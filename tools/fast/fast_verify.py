@@ -75,6 +75,8 @@ CHECKS = [
      [PY, 'tools/fast/ir_div.py'], 15),
     ('irstrength', 'wrapping multiply strengths, register encodings and checked overflow',
      [PY, 'tools/fast/ir_strength.py'], 15),
+    ('iralu', 'direct integer ALU homes, every overlap, spills and overflow flags',
+     [PY, 'tools/fast/register_alu.py'], 15),
     ('ircopies', 'immutable value copies, metadata, calls and loop snapshots',
      [PY, 'tools/fast/copy_values.py'], 15),
     ('intervals', 'exact value reads, nested-loop intervals and free IV homes',

@@ -12415,54 +12415,50 @@ lir_x_binm op u0 u1:
     dummy: imul_slo(u1)
     return 1
   return 0
-# P2.5: the operators with a one-instruction register form `op dv, rax` that
-# leaves its result in dv itself.  The right operand is read into rax first
-# because the scan may have given the destination the same register as the
-# right operand (its live range can end at this row); writing dv before that
-# read would destroy the operand.  Everything else returns 0 and keeps the
-# rax/rcx shape: the shifts want cl, div/mod want rdx:rax, and a comparison
-# leaves its flag result in rax rather than in dv.
-# rr_me encodes op rm, reg, so the destination register is its second
-# operand: rr_me(1,0,dv) is dd dv, rax, which leaves the result in dv.
+# Integer register ALU: consume a live right-hand home directly when loading
+# the left cannot overwrite it. A commutative destination already holding the
+# right operand instead reads the left; subtraction keeps its ordered scratch
+# fallback. Every checked form tests the arithmetic instruction's own flags.
 lir_x_dalu op dv u0 u1:
+  lda_oc: 0
   if op is 11
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: rr_me(9,0,dv)
-    return 1
+    lda_oc: 9
   if op is 12
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: rr_me(49,0,dv)
-    return 1
+    lda_oc: 49
   if op is 13
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: rr_me(33,0,dv)
-    return 1
-  if op is 16
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: rr_me(1,0,dv)
-    dummy: overflow_guard()
-    return 1
-  if op is 18
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: imul_rr(dv,0)
-    dummy: overflow_guard()
-    return 1
-  if op is 22
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: rr_me(1,0,dv)
-    return 1
-  if op is 24
-    lir_x_getr(0,u1)
-    lir_x_getr(dv,u0)
-    dummy: imul_rr(dv,0)
-    return 1
-  return 0
+    lda_oc: 33
+  if op is 16 or op is 22
+    lda_oc: 1
+  if op is 17 or op is 23
+    lda_oc: 41
+  if op is 18 or op is 24
+    lda_oc: 256
+  if lda_oc is 0
+    return 0
+  lda_r: lir_x_vreg(u1)
+  if lda_r is 0
+    dummy: lir_x_getr(0,u1)
+    dummy: lir_x_getr(dv,u0)
+  if not
+    if lda_r is dv
+      if lda_oc is 41
+        dummy: lir_x_getr(0,u1)
+        dummy: lir_x_getr(dv,u0)
+        lda_r: 0
+      if not
+        lda_r: lir_x_vreg(u0)
+        if lda_r is 0
+          dummy: lir_x_getr(0,u0)
+    if not
+      dummy: lir_x_getr(dv,u0)
+  if lda_oc is 256
+    dummy: imul_rr(dv,lda_r)
+  if not
+    dummy: rr_me(lda_oc,lda_r,dv)
+  if op >= 16
+    if op <= 18
+      dummy: overflow_guard()
+  return 1
 
 # Constant div/mod in the IR allocator's scratch bank only. The parser's
 # magic emitter uses r8, which is an allocated value home here; r10 is reserved

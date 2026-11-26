@@ -3068,3 +3068,58 @@ within the existing parity range. The smoke harness reports self-build 85 ms,
 hello 2.1 ms and memcpy 36.3 ms, above their plan targets. Step 1 and Steps
 2-8 remain open. Evidence: c3b2b2-copyprop-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
 Compiler: `b235199fd24f287a00b387279cc8a719fc2f65210af6b86449324af48d95b1ce`, 611,391 B (a6ca2d5: 614,329 B).
+
+## C3b-2b-2n (2026-11-26, x86-64): direct integer ALU homes and timing audit
+
+Register ALU rows consume the right operand's existing GPR home directly
+when loading the left cannot overwrite it. A commutative result sharing the
+right home instead consumes the left. Ordered subtraction saves its right
+operand before overwriting a shared destination. Checked add/sub/multiply
+still test their own overflow flags immediately after arithmetic; spilled
+operands keep the reserved scratch path. This also adds the direct checked/
+wrapping subtraction forms. No value allocation or protected assembly changes.
+
+New register_alu.py passes 15/15 fixtures with normal/trace/SSA byte equality,
+288 independent arithmetic answers and six retained checked overflow traps.
+An isolated probe runs the actual emitter and real GPR load/move/ALU helpers
+over every destination/left/right register-or-spill combination: 8,100 exact
+encodings, 58,581 full-width results and 21,600 independent overflow-flag
+checks. Shared source homes receive equal inputs, as required by immutable
+value identity. Three mutants are rejected: lost destination overlap, treating
+subtraction as commutative, and dropping multiply overflow checking.
+
+**Timing correction:** a side-by-side 61-sample audit exposed timeout-poll
+exit-reaping latency in the earlier Python subprocess harness. The same blur
+images measured medians of 2.759/2.297 ms (Sovren/gcc) with timeout polling,
+versus 1.675/1.162 ms with blocking waits. The extra roughly 1.1 ms compresses
+short-run ratios toward one; the older process timings remain archived but
+must not establish roofline closure. loop_bench.py now blocks in communicate/
+waitpid, with a four-second SIGALRM kill/reap deadline. Output/stderr,
+nonzero exits, timeout termination and alarm restoration are checked. The
+guard still imposes its separate 15-second/1-GiB process limits.
+
+Corrected pinned fresh-process, serial interleaved final-artifact measurements:
+
+| workload | Sovren median | gcc median | 4d68bb2 median | Sovren/gcc |
+|---|---:|---:|---:|---:|
+| blur, 61 samples, gcc -O2 | 1.688 ms | 1.234 ms | 1.762 ms | 1.368x |
+| fpdot, 31 samples, gcc -O2 | 4.125 ms | 3.544 ms | 4.112 ms | 1.164x |
+| array_sum, 15 samples, gcc -O3 -march=native | 46.546 ms | 46.484 ms | 46.556 ms | 1.001x |
+
+The direct ALU candidate improves blur about 4.2% against the interleaved
+committed baseline, but the corrected <=1.2x target remains open. fpdot's
+minimum ratio is 1.177x. These fresh ratios supersede timeout-poll ratios for
+current target assessment; no parity claim is based on harness wait overhead.
+
+Fresh sequential regression passes 30/30 selected checks: bootstrap shipped
+== gen1 == gen2 == gen3 and determinism; conformance 58/58; f64 2/2; FMA,
+native/fallback crypto, vectors 34/34, specialization/match 32/32, print 18/18,
+Goose 16/16; IR/SSA/CFG/executor, lowering, divmod 11/11, strengths 16/16,
+copies 18/18, ALU 15/15, intervals 19/19, ranges 21/21, diagnostics 12/12,
+kernels and sizes 3/3, memory, escape, collections, flags, sugar, dead symbols
+and no-cache audit. All 24 protected hi:1 bodies match 7d21704. The smoke
+harness reports self-build 85 ms, hello 2.2 ms and memcpy 35.7 ms; their
+targets remain open. ARM64, old-cport and assembler remain untouched.
+Step 1 and Steps 2-8 remain open. Evidence: c3b2b2-directalu-{gate,mutants,
+regression,goose,audit,blur,fpdot,array_sum,waiting-audit,wait-tests}.json.
+Compiler: `e9b5ab1db1d42517b2217167b6c0e5e0db74a9ea4f481a288c65edc235b98617`, 606,959 B (4d68bb2: 611,391 B).

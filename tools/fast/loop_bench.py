@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -84,6 +85,25 @@ int main(void) {
 }
 """
 
+def wait_process(command, timeout=4):
+    """Bounded blocking reap: Popen timeout polling biases millisecond runs."""
+    child=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    expired=False
+    def alarm(signum,frame):
+        nonlocal expired
+        expired=True
+        child.kill()
+    previous=signal.signal(signal.SIGALRM,alarm)
+    signal.setitimer(signal.ITIMER_REAL,timeout)
+    try:
+        out,err=child.communicate()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        signal.signal(signal.SIGALRM,previous)
+    if expired:
+        raise subprocess.TimeoutExpired(command,timeout,output=out,stderr=err)
+    return subprocess.CompletedProcess(command,child.returncode,out,err)
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--only',choices=['fpdot','array_sum','blur'],default='fpdot')
@@ -133,7 +153,7 @@ def main():
             order=list(images) if sample%2==0 else list(images)[::-1]
             for lane in order:
                 start=time.perf_counter_ns()
-                p=subprocess.run([str(images[lane])],capture_output=True,timeout=4)
+                p=wait_process([str(images[lane])])
                 elapsed=(time.perf_counter_ns()-start)/1000
                 assert p.returncode==0 and p.stdout==expected,(lane,p.returncode,p.stdout)
                 times[lane].append(elapsed)
@@ -147,6 +167,7 @@ def main():
                 'gcc_flags':cflags,'repeat':a.repeat,'verified_stdout':expected.decode().strip(),
                 'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
                 'scope':'process startup, input construction, kernel, output',
+                'timing_method':'monotonic_ns; blocking communicate/waitpid; 4s SIGALRM child kill; no timeout polling',
                 'stats':stats,'ratio_min':round(min(times['sov'])/min(times['gcc']),3),
                 'ratio_median':round(statistics.median(times['sov'])/statistics.median(times['gcc']),3)}
         print(json.dumps(result,indent=2))
