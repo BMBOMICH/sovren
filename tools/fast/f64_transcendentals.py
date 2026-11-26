@@ -31,6 +31,7 @@ MASK = (1 << 64) - 1
 SIGN = 1 << 63
 INF = 0x7ff0000000000000
 RETAINED = ROOT / 'tools/fast/fixtures/f64_series_reference.sov'
+SCALE_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_estrin_reference.sov'
 
 
 def bits(x):
@@ -209,7 +210,10 @@ def polynomial_proof(library):
     for name, degrees in [('exp', range(15)), ('poly_sin', range(1, 20, 2)), ('poly_cos', range(0, 19, 2))]:
         body = function(library, 'f64_' + name)
         if name == 'exp':
-            body = body[body.index('    # Degree-14'):body.index('    return f64_ldexp')]
+            body = body[body.index('    # Degree-14'):]
+            final = re.search(r'^    s:.*$',body,re.M)
+            assert final, 'missing exp polynomial result'
+            body = body[:final.end()]
         env = {'r': {1: Fraction(1)}}
         def expression(node):
             if isinstance(node, ast.Name):
@@ -344,6 +348,11 @@ def main():
             ssa, meta = build_run(tmp,'ssa',prefix,io,data,compiler=ssa_compiler)
             assert ssa == output and meta['image_sha256'] == lanes[1]['image_sha256'], 'SSA image/results changed'
             lanes.append(meta)
+            scale_source = SCALE_REFERENCE.read_text()
+            scale_library = library.replace(function(library,'f64_exp'),function(scale_source,'f64_exp'))
+            scale_output,meta = build_run(tmp,'retained-exp-scaling',scale_library,io,data)
+            assert scale_output == output, 'normal-scale path changed raw result bytes'
+            meta['bit_exact_current'] = True; lanes.append(meta)
             for name,before,after in [
                 ('sin-coefficient-sign','(0 - 4628199217061079723)','4628199217061079723'),
                 ('cos-lost-power','cos_pair_power1: f64_mul(r2,r2)','cos_pair_power1: r2'),
@@ -351,6 +360,9 @@ def main():
                 ('sin-wrong-quadrant','if q is 1\n        return f64_poly_cos(r)','if q is 1\n        return f64_poly_sin(r)'),
                 ('sin-lost-interval-fallback','if band(r,9223372036854775807) > 4605249457297304888\n        return f64_series_sin(r)',
                  'if band(r,9223372036854775807) > 9223372036854775807\n        return f64_series_sin(r)'),
+                ('exp-normal-bias','return f64_mul(s,bshl(k + 1023,52))','return f64_mul(s,bshl(k + 1024,52))'),
+                ('exp-normal-low-bound','if k >= 0 - 1022\n        if k <= 1023','if k >= 0 - 1074\n        if k <= 1023'),
+                ('exp-normal-high-bound','if k >= 0 - 1022\n        if k <= 1023','if k >= 0 - 1022\n        if k <= 1024'),
                 ('exp-lost-scaling','return f64_ldexp(s, k)','return s')]:
                 assert library.count(before) == 1, name
                 changed = library.replace(before,after)
@@ -367,6 +379,7 @@ def main():
             mutants.append(dict(name='exp-high-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
         result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
                       library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
+                      scaling_reference_sha256=hashlib.sha256(scale_source.encode()).hexdigest(),
                       input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
                       reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
                                      distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
@@ -375,7 +388,7 @@ def main():
                                            full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('3/3 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print('4/4 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 

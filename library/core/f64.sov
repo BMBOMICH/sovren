@@ -867,6 +867,10 @@ f64_exp x:
     exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)
     exp_pair_3_0: f64_add(exp_pair_2_0,f64_mul(exp_pair_power3,exp_pair_2_1))
     s: exp_pair_3_0
+    # Normal powers of two need no recursive scaling helper.
+    if k >= 0 - 1022
+        if k <= 1023
+            return f64_mul(s,bshl(k + 1023,52))
     return f64_ldexp(s, k)
 f64_pow x y:
     if f64_is_zero(y) is 1

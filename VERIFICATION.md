@@ -3906,3 +3906,49 @@ canonical_roofline.py --repeat 31 --output ..., loop_bench.py --repeat 31
 Every invocation compiles afresh; result JSON is evidence, never a cache.
 Evidence: c3b2b2-estrin-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+## C3b-2b-2ac (2026-11-26, x86-64): direct normal exp scaling
+
+When exp's reduction exponent k lies in [-1022,1023], its final scaling is
+now the existing binary64 multiply by the directly encoded normal power
+2^k. This removes a call to f64_ldexp and that helper's zero/range checks
+from the common path. Extreme exponents retain the previous recursive
+scaling, including its rounding sequence. Classification, range guards,
+reduction and all polynomial coefficients are unchanged. Private integer
+range-guard and manual rounding-call expansions were measured but not
+promoted: they did not add a useful gain over this small change.
+
+The registered numerical gate now has four lanes. Its new retained-exp
+lane substitutes the exact pre-change Estrin exp body from 81a596f and
+matches all 1,582,224 current result/reduction bytes across 65,926 cases.
+Current and SSA-verifier images/results remain identical. The independent
+dual-precision MPFR checks retain the observed 2-ULP reduced-kernel/exp
+maxima. Three new mutants (normal exponent bias and both endpoint guards)
+are rejected, for ten total. Full-range trig limitations remain explicitly
+unresolved, exactly as in the previous entry.
+
+Fresh 101-pair math measurements: retained/current unpaired medians are
+82.7/82.6 us, while the median matched-pair ratio is 0.967x, with 70/101
+pairs faster. The discrepancy is retained honestly; the observed gain is
+modest and timings varied. A separate five-way private exploration measured
+the scale-only path at 0.968x paired ratio. Fresh 31-sample gcc audit: matrix
+23.623/22.046 ms (1.072x); math 73.8/33.2 us (2.223x). All pinned output
+bytes match the independent references; the math checksum is quantized,
+not IEEE-bit equality with libm. fpdot is 4.262/3.629 ms (1.174x), checksum
+1299285759741; blur is 1.560/1.229 ms (1.270x, 101 samples). No performance
+improvement is attributed to this exp change in those other kernels.
+
+Fresh sequential regression passes 43/43 selected gates on the first sweep,
+including conformance 58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3 and the
+independent optimizer/allocation/mutation checks. Fresh bootstrap verifies
+shipped == gen1 == gen2 == gen3, determinism and launcher build. The compiler
+and all 24 protected hi:1 bodies are unchanged. ARM64, old-cport and assembler
+are untouched. memcpy still misses its target (33.4 ms versus 30 ms), and
+the size gate's self/hello compilation is 95/2.1 ms. These generic passes
+do not close roofline/translation gaps. Step 1 and Steps 2-8 remain open.
+
+Paired benchmark command: tools/fast/f64_transcendentals_bench.py
+--baseline-fixture tools/fast/fixtures/f64_exp_estrin_reference.sov
+--repeat 101 --output ... (under the serial 15-second/1-GiB guard).
+Evidence: c3b2b2-expscale-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
