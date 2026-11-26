@@ -38,7 +38,7 @@ def main():
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     mod.ARGS=SimpleNamespace(quick=False,freeze=False,strict=True)
     def bounded(args,timeout=15,cwd=ROOT,env=None):
-        result=run(args,cwd=cwd,env=env)
+        result=run([*mod._emu_prefix(args[0]), *args],cwd=cwd,env=env)
         return result["rc"],result["stdout"],result["stderr"]
     mod.run=bounded
     name,args=CHECKS[a.check]

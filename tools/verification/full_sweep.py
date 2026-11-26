@@ -85,6 +85,7 @@ def main():
     if unknown:ap.error("unknown checks: "+",".join(sorted(unknown)))
     checks=[c for c in checks if c["id"] in wanted]
     initial=pins();rows=[]
+    initial_commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     started=datetime.datetime.now(datetime.timezone.utc).isoformat()
     with tempfile.TemporaryDirectory(prefix="sov-final-suite-") as td:
         d=Path(td)
@@ -132,8 +133,7 @@ def main():
                      pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
                      guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
                                      timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
-                                     result_cache=False),git_commit=subprocess.check_output(
-                                         ["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip())
+                                     result_cache=False),git_commit=initial_commit)
             if len(rows)%25==0 or len(rows)==len(checks):
                 a.output.parent.mkdir(parents=True,exist_ok=True)
                 a.output.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")

@@ -34,6 +34,14 @@ def pins(paths=INPUTS):
     result["@library-tree"] = sha(inventory.encode())
     for p in ("bin/sov.py", "compilers/registry.json", "tests/conformance/full_language_cases.json"):
         result[p] = sha((ROOT / p).read_bytes())
+    audit = []
+    for base in ("tools/verification", "tools/release", "tools/fast", "tests/conformance", "tests/gates"):
+        for p in sorted((ROOT / base).rglob("*")):
+            if p.is_file() and "evidence" not in p.parts and p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in"):
+                audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
+    for name in ("bootstrap.sh", ".github/workflows/ci.yml"):
+        audit.append(name + ":" + sha((ROOT / name).read_bytes()))
+    result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result
 
 def run(command, cwd=ROOT, env=None):
