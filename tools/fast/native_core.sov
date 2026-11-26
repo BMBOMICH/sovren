@@ -10355,8 +10355,8 @@ lir_x_take i d e n nc:
 # reaches it and compiles exactly as it did before.  A binary64 local
 # takes an xmm home from xmm2..xmm13; an integer local takes one of the
 # four callee-saved pool registers the prologue already saves.  No xmm
-# index ever enters IR_ROCC or lcr_mask: the two allocators share no
-# bookkeeping, so nothing here can move an integer value.
+# index enters the nine GPR ownership words or lcr_mask: the two
+# allocators share no ownership, so nothing here can move an integer value.
 #
 # A slot is promoted only when every row that names it is a load of it, a
 # store to it, or the parameter bind that creates it.  A slot whose P1.7
@@ -10661,6 +10661,68 @@ lir_x_lprom f n:
             poke_i32(arena + IR_XHOM_AT,lxq_d * 4,lxq_h - 16)
             poke_i32(arena + IR_VLOC_AT,lxq_d * 4,0 - 1)
     lxq_i: lxq_i + 1
+  return 0
+# C3b-2b-2y: reusable XMM homes for immutable binary64 arithmetic values.
+# Reuse only after an inclusive interval has ended, and only in registers
+# not reserved by existing local/value promotion. A home never crosses a
+# call, direct output, or global store. Mixed integer consumers stay in the
+# ordinary allocator. Existing loop intervals protect back-edge reads.
+# Scratch is 16 words inside the existing ROCC window, above the nine GPR
+# ownership words. Integer-only tasks leave immediately; no new globals.
+lir_x_fvals f n:
+  if lir_xon is 0
+    return 0
+  # Memory bodies can gain AVX2 loop/SLP prefixes after allocation.
+  # Those synthetic prefixes use the vector bank without a CALL row;
+  # retain the established allocator for the entire memory-bearing body.
+  lfv_scan: f
+  as long as lfv_scan < n
+    lfv_sop: band(peek_i64(ir_base + lfv_scan * 16,0),255)
+    if lfv_sop is IROP_MEM_LD or lfv_sop is IROP_MEM_ST
+      return 0
+    lfv_scan: lfv_scan + 1
+  lfv_occ: arena + IR_ROCC_AT + 128
+  lfv_k: 2
+  as long as lfv_k < 14
+    poke_i64(lfv_occ,lfv_k * 8,0)
+    lfv_k: lfv_k + 1
+  lfv_nc: f
+  as long as lfv_nc < n
+    lfv_cop: band(peek_i64(ir_base + lfv_nc * 16,0),255)
+    if lir_x_iscall(lfv_cop) is 1 or lfv_cop is IROP_ST_GLOB
+      leave
+    lfv_nc: lfv_nc + 1
+  lfv_i: f
+  as long as lfv_i < n
+    as long as lfv_nc < lfv_i
+      lfv_nc: lfv_nc + 1
+      as long as lfv_nc < n
+        lfv_cop: band(peek_i64(ir_base + lfv_nc * 16,0),255)
+        if lir_x_iscall(lfv_cop) is 1 or lfv_cop is IROP_ST_GLOB
+          leave
+        lfv_nc: lfv_nc + 1
+    lfv_p: ir_base + lfv_i * 16
+    lfv_w0: peek_i64(lfv_p,0)
+    lfv_op: band(lfv_w0,255)
+    if lfv_op >= IROP_FADD and lfv_op <= IROP_FDIV
+      lfv_w1: peek_i64(lfv_p,8)
+      lfv_d: band(bshr(lfv_w0,48),65535) + band(lfv_w1,255) * 65536
+      if lfv_d >= 1 and lfv_d <= ir_vn + 1
+        if lfv_d <= IR_VMAX
+          if lir_x_xhom(lfv_d) is 0
+            if band(peek_byte(arena + IR_XUSE_AT,lfv_d),3) is 1
+              lfv_end: peek_i64(arena + IR_VLU_AT,lfv_d * 8)
+              if lfv_end > lfv_i and lfv_end < lfv_nc
+                lfv_k: 2
+                as long as lfv_k < 14
+                  if band(bshr(lir_xmask,lfv_k),1) is 0
+                    if peek_i64(lfv_occ,lfv_k * 8) <= lfv_i
+                      poke_i32(arena + IR_XHOM_AT,lfv_d * 4,lfv_k)
+                      poke_i32(arena + IR_VLOC_AT,lfv_d * 4,0 - 1)
+                      poke_i64(lfv_occ,lfv_k * 8,lfv_end + 1)
+                      leave
+                  lfv_k: lfv_k + 1
+    lfv_i: lfv_i + 1
   return 0
 #-- C3b-2a: immediate right operands over the IR rows -------------------------
 # The parser's own emitter folds "x op literal" into the instruction (see
@@ -11933,6 +11995,7 @@ lir_x_alloc f n:
     poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
     lxa_r: lxa_r + 1
   dummy: lir_x_lprom(f,n)
+  dummy: lir_x_fvals(f,n)
   # first call row at or after f; advanced in step with the row walk below
   lxa_nc: f
   as long as lxa_nc < n
@@ -13149,11 +13212,10 @@ lir_x_fbin op d u0 u1:
         lfb_s: 1
     if lfb_s < 0
       if lfb_b is lfb_k
-        if lfb_a > 0
-          lfb_s: lfb_a
-        if not
-          dummy: lir_x_fldx(1,u0 - 1)
-          lfb_s: 1
+        # Preserve left/right order even for NaN payloads in add/multiply.
+        dummy: lir_x_xmov(1,lfb_b)
+        dummy: lir_x_fldx(lfb_k,u0 - 1)
+        lfb_s: 1
     if lfb_s < 0
       if lfb_a > 0
         dummy: lir_x_xmov(lfb_k,lfb_a)
@@ -13163,12 +13225,10 @@ lir_x_fbin op d u0 u1:
           dummy: lir_x_fldx(1,u1 - 1)
           lfb_s: 1
       if not
+        dummy: lir_x_fldx(lfb_k,u0 - 1)
         if lfb_b > 0
-          dummy: lir_x_xmov(lfb_k,lfb_b)
-          dummy: lir_x_fldx(1,u0 - 1)
-          lfb_s: 1
+          lfb_s: lfb_b
         if not
-          dummy: lir_x_fldx(lfb_k,u0 - 1)
           dummy: lir_x_fldx(1,u1 - 1)
           lfb_s: 1
     dummy: lir_x_farith(lfb_o,lfb_k,lfb_s)

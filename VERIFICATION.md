@@ -3702,3 +3702,53 @@ Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-matrix-{gate,regression,audit,goose,canonical,before-canonical,fpdot,blur,compile-pair}.json.
 Compiler: `0fa2963fb235b76d9859c30a63d7cc6cf44c4ef050f43ace5e2235e225dfbf6a`, 592,474 B.
+
+## C3b-2b-2y (2026-11-26, x86-64): reuse XMM arithmetic value intervals
+
+Immutable FADD/FSUB/FMUL/FDIV results can now reuse xmm2..xmm13 after
+the previous inclusive live interval has ended. Existing local/value
+reservations, loop-expanded intervals, mixed integer reads and call/output/
+global-store barriers are respected. Ownership uses sixteen spare words in
+the existing ROCC scratch window, separate from the nine GPR ownership words;
+no globals or GPR reservations are added. Integer-only tasks leave immediately.
+Memory-bearing functions conservatively retain the existing allocator:
+later synthetic AVX2 loop/SLP prefixes can clobber the bank without CALL rows.
+
+Two latent SSE2 operand-order bugs exposed by register reuse are fixed.
+When the RHS already occupies the destination it is saved before loading
+the LHS. An unhomed LHS is also loaded before applying a homed RHS. This
+preserves subtraction/division and add/multiply NaN payload operand order.
+
+Registered float_values.py checks 12,293 runtime-loaded IEEE and effect
+results per normal/trace/SSA/disabled lane (49,172 total), including random
+bits, signed zeros, subnormals, infinities, NaNs, pressure, branches, back
+edges, multiple reads, mixed bit consumers and real call/global effects.
+All result bytes match the unchanged-emitter lane; NaNs also satisfy the
+independent semantic oracle. Normal/trace/SSA images match. An independent
+IR interval proof validates 135 assignments, 97 reuses and all twelve XMM
+registers. Seven actual compiler mutants are rejected, including lost
+memory-prefix bailout and both operand-order bugs. The explicit RHS loop
+regression prints 6 and 8 in all lanes.
+
+Fresh 101-pair canonical math medians improve from 164.8 to 119.4 us versus
+e3b0872, median paired ratio 0.724x, with all 8,000 quantized snapshot bytes
+equal to the pinned independent reference. Fresh gcc audit (31 samples):
+matrix 24.266/22.332 ms (1.087x); math 115.8/33.0 us (3.509x). No IEEE-bit
+identity with libm is claimed. fpdot is 4.248/3.850 ms (1.103x gcc -O2),
+checksum 1299285759741. Blur is 1.640/1.272 ms (1.289x gcc -O2, 101 samples).
+Their image hashes match the prior commit, so those timing differences are
+not code-generation improvements. Paired self/hello compile medians are
+100.691/106.673 ms and 2.177/2.089 ms; median paired ratios 0.992x/1.041x.
+Translation and <=1.2x math/blur targets remain open.
+
+Recovered completed sequential regression: 41/41 selected checks, including
+conformance 58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, canonical rows
+and all registered IR/CFG/SSA/allocation/mutation checks. Bootstrap confirms
+shipped == gen1 == gen2 == gen3, determinism and launcher build. All 24 hi:1
+bodies match 7d21704. ARM64, old-cport and assembler remain untouched.
+Compiler grows 592,474 -> 593,942 B (+1,468 B). Generic kernel/size passes
+do not certify missed roofline/translation targets. Step 1 and Steps 2-8
+remain incomplete.
+
+Evidence: c3b2b2-fvals-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
+Compiler: `eb28f0d0009e2b166fa38c38fb7513ab8a9d9d5cd06a49e53b154d9767b33ec5`, 593,942 B.
