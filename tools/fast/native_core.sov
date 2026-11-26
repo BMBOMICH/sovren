@@ -10662,7 +10662,7 @@ lir_x_lprom f n:
             poke_i32(arena + IR_VLOC_AT,lxq_d * 4,0 - 1)
     lxq_i: lxq_i + 1
   return 0
-# C3b-2b-2y: reusable XMM homes for immutable binary64 arithmetic values.
+# C3b-2b-2y/z: reusable XMM homes for binary64 arithmetic/global snapshots.
 # Reuse only after an inclusive interval has ended, and only in registers
 # not reserved by existing local/value promotion. A home never crosses a
 # call, direct output, or global store. Mixed integer consumers stay in the
@@ -10704,7 +10704,12 @@ lir_x_fvals f n:
     lfv_p: ir_base + lfv_i * 16
     lfv_w0: peek_i64(lfv_p,0)
     lfv_op: band(lfv_w0,255)
+    lfv_can: 0
     if lfv_op >= IROP_FADD and lfv_op <= IROP_FDIV
+      lfv_can: 1
+    if lfv_op is IROP_LD_GLOB
+      lfv_can: 1
+    if lfv_can is 1
       lfv_w1: peek_i64(lfv_p,8)
       lfv_d: band(bshr(lfv_w0,48),65535) + band(lfv_w1,255) * 65536
       if lfv_d >= 1 and lfv_d <= ir_vn + 1
@@ -13090,6 +13095,20 @@ lir_x_gsync r v:
       dummy: lir_x_movrr(r,lxg_r)
     return 0
   dummy: lir_x_ldfm(r,lir_x_vslot(v))
+  return 0
+# C3b-2b-2z: binary64-only global snapshots load into their assigned XMM.
+# Data references use the same PC-relative fixup table as ordinary loads.
+lir_x_fglob k off:
+  poke_byte(code,clen,242)
+  clen: clen + 1
+  if k >= 8
+    poke_byte(code,clen,68)
+    clen: clen + 1
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,16)
+  poke_byte(code,clen + 2,5 + band(k,7) * 8)
+  clen: clen + 3
+  dummy: rf_add(off)
   return 0
 lir_x_fldx k v:
   lfx_h: lir_x_xhom(v + 1)
@@ -15991,8 +16010,12 @@ lower_ir_x64:
         lir_x_getr(10,(lxe_v0 + 1))
         lir_x_strr(10,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
     if lxe_op is IROP_LD_GLOB
-      dummy: ld_abs(lxe_u0 - 1)
-      lir_x_put((lxe_d))
+      lxe_xh: lir_x_xhom(lxe_d)
+      if lxe_xh > 0
+        dummy: lir_x_fglob(lxe_xh,lxe_u0 - 1)
+      if not
+        dummy: ld_abs(lxe_u0 - 1)
+        lir_x_put((lxe_d))
     if lxe_op is IROP_LEA_GLOB
       dummy: lea_data(lxe_u0 - 1)
       lir_x_put((lxe_d))

@@ -3752,3 +3752,51 @@ remain incomplete.
 
 Evidence: c3b2b2-fvals-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
 Compiler: `eb28f0d0009e2b166fa38c38fb7513ab8a9d9d5cd06a49e53b154d9767b33ec5`, 593,942 B.
+
+## C3b-2b-2z (2026-11-26, x86-64): direct XMM global snapshots
+
+The reusable XMM interval pass now includes LD_GLOB values whose consumers
+all accept floating registers. Each qualifying snapshot emits a direct
+RIP-relative movsd through the existing data fixup table. Inclusive interval
+ownership, local/value reservations, loop lifetimes, memory-body bailout and
+call/output/global-store barriers are unchanged. Mixed integer consumers
+retain their ordinary homes. Global reads are neither folded nor moved:
+the load still runs at its original IR row and reads the current bytes.
+The emitter supports xmm2..xmm13, including the REX.R high-bank encoding.
+
+The expanded registered float-values gate passes 21,073 runtime-loaded IEEE
+and effect results in each normal/trace/SSA/disabled lane (84,292 total).
+It checks raw NaN payload/evaluation-order equivalence against the disabled
+lane and an independent IEEE oracle for semantic results. New fixtures keep
+integer-derived LHS operands and multiply-read RHS values live, retain global
+snapshots across mutation, and hold twenty distinct globals under register
+pressure. The independent interval proof validates 256 assignments, 183
+reuses and 105 global snapshots across all twelve available XMM registers.
+Nine actual compiler mutants are rejected, including a wrong data offset,
+lost high-bank REX.R, both operand-order bugs and lost allocation barriers.
+Normal/trace/SSA images remain byte-identical.
+
+Fresh 101-pair canonical math medians are 116.8 us before and 115.6 us after,
+median paired ratio 0.978x versus e6f9472. The small gain is reported as
+measured. Fresh 31-sample gcc audit: matrix 22.477/21.667 ms (1.037x), math
+116.2/33.5 us (3.469x). All 524,288 matrix bytes and all 8,000 quantized math
+snapshot bytes match the pinned independent references. No bit identity
+with libm is claimed. fpdot is 4.168/3.676 ms (1.134x gcc -O2), checksum
+1299285759741; blur is 1.578/1.259 ms (1.253x, 101 samples). Paired self/hello
+compile medians are 89.950/90.154 ms and 3.587/2.395 ms; median paired ratios
+0.999x/1.145x. The translation targets and <=1.2x math/blur remain open.
+
+Sequential regression finishes 41/41 selected checks, including conformance
+58/58, Goose 16/16, f64 2/2 and kernels/sizes 3/3. One dead-bounds trap process
+hit its four-second deadline on the initial sweep; the unchanged gate passed
+in an isolated retry and in the resumed sweep. The original failed attempt
+is retained in the regression evidence, rather than reported as a clean
+first attempt. All independent IR/CFG/SSA/allocation/mutation checks pass.
+Bootstrap verifies shipped == gen1 == gen2 == gen3, determinism and launcher
+build. All 24 protected hi:1 bodies match 7d21704; ARM64, old-cport and
+assembler remain untouched. Compiler grows 593,942 -> 594,484 B (+542 B).
+Generic kernel/size passes do not certify missed roofline/translation
+targets. Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-fglobals-{gate,regression,audit,goose,canonical,fpdot,blur,compile-pair,math-pair}.json.
+Compiler: `53c96462dab382871c752b5a1dd704c8c10b0579a6f5bb32509a555075276e1c`, 594,484 B.

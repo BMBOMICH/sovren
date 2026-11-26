@@ -70,7 +70,7 @@ def proof(data):
         elif tag==940:task['mask']=next(nums)
         elif tag==941:task['assignments'].append([next(nums) for _ in range(6)])
         else:raise AssertionError(('trace tag',tag))
-    assignments=reuses=multi=0;ops=set();bank=set()
+    assignments=reuses=multi=0;ops=set();bank=set();global_bank=set();global_count=0
     for task in tasks:
         reference(task)
         if task['assignments']:
@@ -79,7 +79,7 @@ def proof(data):
         active={}
         for i,v,k,end,nc,reads in task['assignments']:
             _,op,d,_,_=rows[i]
-            assert op in (48,49,50,51) and v==d and 1<=v<=task['top']
+            assert op in (29,48,49,50,51) and v==d and 1<=v<=task['top']
             assert task['values'][v]==(i,end) and end>i
             assert 2<=k<=13 and not task['mask']&(1<<k),('reserved xmm',task['id'],v,k)
             clobbers=[r for r,o,*_ in task['rows'] if r>=i and o in (28,41,58,59,60)]
@@ -93,7 +93,8 @@ def proof(data):
                 assert active[k]<i,('overlapping xmm values',task['id'],v,k,active[k],i)
                 reuses+=1
             active[k]=end;assignments+=1;multi+=bool(reads&4);ops.add(op);bank.add(k)
-    return dict(tasks=len(tasks),assignments=assignments,reuses=reuses,multiple_reads=multi,opcodes=sorted(ops),registers=sorted(bank))
+            if op==29:global_bank.add(k);global_count+=1
+    return dict(tasks=len(tasks),assignments=assignments,reuses=reuses,multiple_reads=multi,opcodes=sorted(ops),registers=sorted(bank),global_assignments=global_count,global_registers=sorted(global_bank))
 
 
 def fixtures():
@@ -108,6 +109,18 @@ def fixtures():
     task('rhs_mul',['value: f64_sub(a,b)','other: coefficient','return f64_mul(other,value)'],lambda op,a,b,c:op('mul',c,op('sub',a,b)))
     task('diamond',['value: f64_add(a,b)','other: coefficient','left: f64_sub(other,value)','right: f64_div(value,other)','return f64_add(left,right)'],
          lambda op,a,b,c:op('add',op('sub',c,op('add',a,b)),op('div',op('add',a,b),c)))
+    for operation in ['sub','div','add','mul']:
+        task('rhs_integer_'+operation,['value: f64_add(a,b)','other: band(coefficient,9223372036854775807)',f'return f64_{operation}(other,value)'],
+             lambda op,a,b,c,operation=operation:op(operation,c&((1<<63)-1),op('add',a,b)))
+    task('global_snapshot',['saved: coefficient','coefficient: a','coefficient: saved','return f64_sub(saved,b)'],lambda op,a,b,c:op('sub',c,b))
+    for operation in ['sub','div','add','mul']:
+        task('retain_rhs_'+operation,['value: f64_add(a,b)','other: band(coefficient,9223372036854775807)',f'left: f64_{operation}(other,value)','return f64_add(left,value)'],
+             lambda op,a,b,c,operation=operation:op('add',op(operation,c&((1<<63)-1),op('add',a,b)),op('add',a,b)))
+    def global_pressure_ref(op,a,b,c):
+        value=a
+        for constant in constants.values():value=op('add',value,constant)
+        return value
+    task('global_pressure',[f'g{i}: K{i}' for i in range(20)]+['total: a']+[f'total: f64_add(total,g{i})' for i in range(20)]+['return total'],global_pressure_ref)
     serial=['value: a']
     sequence=[]
     for i in range(96):
@@ -237,7 +250,7 @@ def main():
             out,_=build(compiler,ORDER_REPRO,'order-repro-'+lane);p=run([out])
             assert p.returncode==0 and p.stdout==b'6\n8\n',(lane,'RHS destination regression',p.returncode,p.stdout)
         assert allocation['assignments']>=40 and allocation['reuses']>=20 and allocation['multiple_reads']>=1,allocation
-        assert set(allocation['opcodes'])=={48,49,50,51} and len(allocation['registers'])>=8,allocation
+        assert set(allocation['opcodes'])=={29,48,49,50,51} and len(allocation['registers'])>=8,allocation
         mutants=[('live-overlap',diagnostic.replace('poke_i64(lfv_occ,lfv_k * 8,lfv_end + 1)','poke_i64(lfv_occ,lfv_k * 8,0)',1)),
                  ('call-clobber',diagnostic.replace('lfv_end < lfv_nc','lfv_end < n',1)),
                  ('reserved-bank',diagnostic.replace('if band(bshr(lir_xmask,lfv_k),1) is 0','if lfv_k > 0',1)),
@@ -290,7 +303,17 @@ def main():
         compiler=build(cc,core.replace(old,replacement,1),'cc-mutant-rhs-destination',['--unsafe','--allow-fs'])[0]
         out,_=build(compiler,ORDER_REPRO,'mutant-rhs-destination');p=run([out])
         assert p.returncode!=0 or p.stdout!=b'6\n8\n','RHS-destination mutant survived';rejected.append('RHS-destination')
-        print('ok',allocation,'and seven actual compiler mutants',flush=True)
+        for name,old,new in [
+            ('global-rip-offset','  dummy: rf_add(off)\n  return 0\nlir_x_fldx k v:', '  dummy: rf_add(off + 8)\n  return 0\nlir_x_fldx k v:'),
+            ('global-high-bank','  if k >= 8\n    poke_byte(code,clen,68)\n    clen: clen + 1\n  poke_byte(code,clen,15)',
+             '  if k >= 8\n    poke_byte(code,clen,64)\n    clen: clen + 1\n  poke_byte(code,clen,15)')]:
+            assert core.count(old)==1,(name,core.count(old))
+            compiler=build(cc,core.replace(old,new,1),'cc-mutant-'+name,['--unsafe','--allow-fs'])[0]
+            out,_=build(compiler,source,'mutant-'+name);p=run([out],inp)
+            assert p.returncode!=0 or p.stdout!=outputs['normal'],('global load mutant survived',name)
+            rejected.append(name)
+        assert allocation['global_assignments']>=20 and any(k>=8 for k in allocation['global_registers']),allocation
+        print('ok',allocation,'and nine actual compiler mutants',flush=True)
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest(),fixture_source=source,
                 input_sha256=hashlib.sha256(inp).hexdigest(),checks=checks,allocation=allocation,
                 operand_order_reproducer=ORDER_REPRO,operand_order_expected='6\n8\n',mutants_rejected=rejected,passed=True)
