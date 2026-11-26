@@ -909,6 +909,26 @@ f64_pow x y:
         return 0
     return f64_exp(f64_mul(y, f64_log(x)))
 f64_red x:
+    # Small quadrants avoid rounding/conversion and multiplication by 0/+1/-1.
+    # These inclusive magnitude boundaries reproduce the old binary64
+    # roundi(x * INVPIO2) transitions exactly, including their tie rounding.
+    # The independent rational boundary check lives in f64_transcendentals.py.
+    magnitude: band(x,9223372036854775807)
+    if magnitude <= 4605249457297304854
+        f64_rq: 0
+        return x
+    if magnitude <= 4612488097114038737
+        if x < 0
+            r: f64_add(x,F64C_PIO2H1)
+            r: f64_add(r,F64C_PIO2H2)
+            r: f64_add(r,F64C_PIO2H3)
+            f64_rq: 0 - 1
+            return r
+        r: f64_sub(x,F64C_PIO2H1)
+        r: f64_sub(r,F64C_PIO2H2)
+        r: f64_sub(r,F64C_PIO2H3)
+        f64_rq: 1
+        return r
     # three-part pi/2: H1/H2 carry 24 significant bits each, so q*H is
     # exact for |q| < 2^29 and the reduced argument stays accurate to
     # ~1e-16 even at |x| ~ 1e8; full-range accuracy is not guaranteed.

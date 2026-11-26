@@ -32,6 +32,8 @@ SIGN = 1 << 63
 INF = 0x7ff0000000000000
 RETAINED = ROOT / 'tools/fast/fixtures/f64_series_reference.sov'
 SCALE_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_estrin_reference.sov'
+REDUCTION_REFERENCE = ROOT / 'tools/fast/fixtures/f64_reduction_reference.sov'
+REDUCTION_BOUNDARIES = (4605249457297304854, 4612488097114038737)
 
 
 def bits(x):
@@ -119,6 +121,9 @@ def inputs():
     all_exponents = [value((s << 63) | (e << 52) | rng.getrandbits(52))
                      for e in range(2047) for s in (0, 1)]
     full += all_exponents + special
+    # Both signs at every neighbor around the actual roundi quadrant edges.
+    for boundary in REDUCTION_BOUNDARIES:
+        full += [value(raw | (sign << 63)) for raw in range(boundary-128,boundary+129) for sign in (0,1)]
     exps = tiny + special
     for k in range(-1076, 1027):
         exps += list(neighbors(k * math.log(2), 1))
@@ -248,6 +253,35 @@ def polynomial_proof(library):
     return result
 
 
+def reduction_proof(library):
+    """Endpoint proof for the monotone, separately rounded original dispatch.
+
+    Multiplication by the fixed positive reciprocal and addition of 0.5
+    are monotone on these nonnegative finite intervals. Correctly rounded
+    Fraction->float conversions model each distinct binary64 operation.
+    Adjacent representable endpoints therefore locate the entire transition,
+    rather than only sampling values inside it. Odd symmetry handles negatives.
+    """
+    constants = dict(F64C_INVPIO2=4603909380684499075,
+                     F64C_PIO2H1=4609753056584663040,
+                     F64C_PIO2H2=4500296887714185216,
+                     F64C_PIO2H3=4393339057712419184)
+    for name,raw in constants.items():
+        assert re.search(r'^'+name+r': '+str(raw)+r'$',library,re.M), ('reduction constant',name)
+    reciprocal = Fraction.from_float(value(constants['F64C_INVPIO2']))
+    def quadrant(raw):
+        product = Fraction.from_float(float(Fraction.from_float(value(raw))*reciprocal))
+        adjusted = float(product+Fraction(1,2))
+        return int(adjusted)
+    body = function(library,'f64_red'); result = []
+    for q,raw in enumerate(REDUCTION_BOUNDARIES):
+        assert body.count('if magnitude <= '+str(raw)) == 1
+        assert quadrant(raw) == q and quadrant(raw+1) == q+1, ('quadrant boundary',q,raw)
+        result.append(dict(last_magnitude_bits=raw,last_quadrant=q,next_quadrant=q+1,
+                           exact_rational_binary64_operations=True,monotone_interval=True))
+    return result
+
+
 def run(command, data=None):
     return subprocess.run(['timeout', '-k', '2s', '15s', *map(str, command)], cwd=ROOT,
                           input=data, capture_output=True, timeout=17)
@@ -323,6 +357,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3)); resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     library = (ROOT/args.library).read_text(); retained = RETAINED.read_text()
     proofs = polynomial_proof(library)
+    reduction_boundaries = reduction_proof(library)
     old = library
     for name in ('f64_exp','f64_poly_sin','f64_poly_cos'):
         old = old.replace(function(old,name),function(retained,name))
@@ -353,7 +388,16 @@ def main():
             scale_output,meta = build_run(tmp,'retained-exp-scaling',scale_library,io,data)
             assert scale_output == output, 'normal-scale path changed raw result bytes'
             meta['bit_exact_current'] = True; lanes.append(meta)
+            reduction_source = REDUCTION_REFERENCE.read_text()
+            reduction_library = library.replace(function(library,'f64_red'),function(reduction_source,'f64_red'))
+            reduction_output,meta = build_run(tmp,'retained-reduction',reduction_library,io,data)
+            assert reduction_output == output, 'small-quadrant path changed raw result/reduction bytes'
+            meta['bit_exact_current'] = True; lanes.append(meta)
             for name,before,after in [
+                ('reduction-zero-upper-edge','if magnitude <= 4605249457297304854','if magnitude <= 4605249457297304855'),
+                ('reduction-one-upper-edge','if magnitude <= 4612488097114038737','if magnitude <= 4612488097114038738'),
+                ('reduction-negative-quadrant','f64_rq: 0 - 1','f64_rq: 1'),
+                ('reduction-negative-piece','r: f64_add(r,F64C_PIO2H2)','r: r'),
                 ('sin-coefficient-sign','(0 - 4628199217061079723)','4628199217061079723'),
                 ('cos-lost-power','cos_pair_power1: f64_mul(r2,r2)','cos_pair_power1: r2'),
                 ('exp-lost-power','exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)','exp_pair_power3: exp_pair_power1'),
@@ -367,7 +411,9 @@ def main():
                 assert library.count(before) == 1, name
                 changed = library.replace(before,after)
                 bad, _ = build_run(tmp,name,changed,io,data)
-                try: check(cases,bad,ref,baseline=baseline)
+                try:
+                    check(cases,bad,ref,baseline=baseline)
+                    if name.startswith('reduction-'): assert bad == output, 'raw reduction mismatch'
                 except AssertionError as exc: reason = str(exc)[:300]
                 else: raise AssertionError(('mutant survived',name))
                 mutants.append(dict(name=name,rejected=True,reason=reason)); print('rejected',name,flush=True)
@@ -380,6 +426,7 @@ def main():
         result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
                       library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
                       scaling_reference_sha256=hashlib.sha256(scale_source.encode()).hexdigest(),
+                      reduction_reference_sha256=hashlib.sha256(reduction_source.encode()).hexdigest(),reduction_boundaries=reduction_boundaries,
                       input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
                       reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
                                      distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
@@ -388,7 +435,7 @@ def main():
                                            full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('4/4 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print('5/5 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 

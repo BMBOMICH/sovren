@@ -3952,3 +3952,54 @@ Paired benchmark command: tools/fast/f64_transcendentals_bench.py
 --repeat 101 --output ... (under the serial 15-second/1-GiB guard).
 Evidence: c3b2b2-expscale-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+## C3b-2b-2ad (2026-11-26, x86-64): exact small-quadrant trig reduction
+
+f64_red now returns x directly in quadrant zero, and performs the same
+three rounded additions/subtractions in quadrants +1/-1 without multiplying
+the split pi/2 constants by +1/-1. Inclusive magnitude cutoffs are the actual
+binary64 roundi(x * INVPIO2) transition predecessors, 4605249457297304854
+and 4612488097114038737. Other arguments retain the previous reducer.
+No polynomial, coefficient, FMA policy or full-range accuracy claim changes.
+
+The registered numerical gate independently locates both transitions with
+exact Fraction multiplication and separate nearest-even binary64 rounding.
+Monotonicity on nonnegative finite inputs proves the intervals from the
+adjacent endpoint pairs; odd symmetry covers negative inputs. Dense +/-128
+bit-neighbor windows at both boundaries add 2,056 cases. Five lanes now
+execute 67,982 cases each. The frozen reducer from 953bbb8 matches every
+one of the current result/reduction/quadrant bytes (1,631,568 B per lane).
+Normal and SSA images/results still match; dual-precision MPFR checks retain
+the 2-ULP observed reduced-kernel/exp maxima. Four new mutants (both one-bit
+upper-edge errors, negative quadrant and missing split piece) are rejected,
+for fourteen total. Existing near-zero relative error and full-range trig
+failures remain unresolved and recorded; passing this gate does not close them.
+
+Fresh 101-pair canonical math medians: retained/current 76.7/65.7 us, with
+median paired ratio 0.859x (about 14% faster). Independent private exploration
+measured 78.4/66.8 us, also 0.859x paired. Fresh 31-sample gcc audit gives
+math 65.0/34.3 us (1.895x), so the <=1.2x target remains open. Matrix is
+27.646/25.948 ms (1.065x). All 524,288 matrix bytes and 8,000 quantized math
+snapshot bytes match independent pinned references; libm IEEE-bit identity
+is not claimed. fpdot is 4.452/3.962 ms (1.123x), checksum 1299285759741;
+blur is 1.721/1.428 ms (1.205x, 101 samples), checksum 8140433. Host timing
+variation is visible in raw samples; no gains in those kernels are assigned
+to this reducer change. Private branchless-roundi, ordered-exp-guard and
+XMM lifetime variants did not show a useful enough gain and were not promoted.
+
+The first sequential regression sweep passes 43/43 checks: conformance
+58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3 and optimizer/allocation/
+mutation checks. Fresh bootstrap verifies shipped == gen1 == gen2 == gen3,
+determinism and launcher build. The compiler remains 595,976 B, with all
+24 protected hi:1 bodies unchanged. ARM64, old-cport and assembler remain
+untouched. memcpy still misses its target (57.9 ms versus 30 ms on this
+sweep), and self/hello compilation is 102/2.2 ms. Generic gate passes do
+not certify the roofline targets. Step 1 and Steps 2-8 remain incomplete.
+
+Reproduce serially under the 15-second/1-GiB guard: f64_transcendentals.py;
+f64_transcendentals_bench.py --baseline-fixture
+tools/fast/fixtures/f64_reduction_reference.sov --repeat 101; canonical_roofline.py
+--repeat 31; loop_bench.py --only fpdot --repeat 31; and loop_bench.py --only
+blur --repeat 101, each with --output. All compiles are fresh.
+Evidence: c3b2b2-smallred-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
