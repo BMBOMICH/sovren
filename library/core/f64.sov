@@ -1111,7 +1111,18 @@ f64_series_cos r:
     term: f64_mul(f64_mul(term, r2), F64C_H18)
     s: f64_sub(s, term)
     return s
+# Short Taylor kernels for |r| <= 1/8; retain broad kernels below.
 f64_poly_sin r:
+    if band(r,9223372036854775807) <= 4593671619917905920
+        small_z: f64_mul(r,r)
+        small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4595172819793696085))
+        small_p1: f64_sub(4575957461383581969,f64_mul(small_z,4551452160554016794))
+        small_p2: f64_sub(4523617214285662004,f64_mul(small_z,4493156764026750180))
+        small_z2: f64_mul(small_z,small_z)
+        small_lower: f64_add(small_p0,f64_mul(small_z2,small_p1))
+        small_z4: f64_mul(small_z2,small_z2)
+        small_answer: f64_add(small_lower,f64_mul(small_z4,small_p2))
+        return f64_mul(r,small_answer)
     if band(r,9223372036854775807) > 4605249457297304888
         return f64_series_sin(r)
     r2: f64_mul(r,r)
@@ -1129,6 +1140,15 @@ f64_poly_sin r:
     sin_pair_3_0: f64_add(sin_pair_2_0,f64_mul(sin_pair_power3,sin_pair_0_4))
     return f64_mul(r,sin_pair_3_0)
 f64_poly_cos r:
+    if band(r,9223372036854775807) <= 4593671619917905920
+        small_z: f64_mul(r,r)
+        small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4602678819172646912))
+        small_p1: f64_sub(4586165620538955093,f64_mul(small_z,4564047942368979991))
+        small_p2: f64_sub(4537941361671905306,f64_mul(small_z,4508805057796939612))
+        small_z2: f64_mul(small_z,small_z)
+        small_lower: f64_add(small_p0,f64_mul(small_z2,small_p1))
+        small_z4: f64_mul(small_z2,small_z2)
+        return f64_add(small_lower,f64_mul(small_z4,small_p2))
     if band(r,9223372036854775807) > 4605249457297304888
         return f64_series_cos(r)
     r2: f64_mul(r,r)

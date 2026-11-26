@@ -4111,3 +4111,56 @@ loop_bench.py --only blur --repeat 101 (each with --output). All compiles
 are fresh, and temporary directories are removed after each check.
 Evidence: c3b2b2-trigdispatch-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+
+## C3b-2b-2ag (2026-11-26, x86-64): bounded short-radius sine and cosine kernels
+
+`f64_poly_sin` and `f64_poly_cos` now use factored degree-11 and degree-10
+Taylor kernels when `abs(r) <= 1/8`; their existing broad kernels remain the
+fallback. The cutoff is tested on the magnitude bits, so both signed zeros
+enter the small path while NaNs and infinities do not. The retained-kernel
+fixture freezes both broad functions for differential testing.
+
+The source proof expands the factored binary64 coefficient literals exactly
+over the rationals and checks that they match the rounded Taylor coefficients.
+It records separate real-arithmetic Taylor-tail and coefficient-rounding
+bounds; these do not purport to bound floating-point evaluation. The runtime
+gate therefore compares 74,497 cases per lane against MPFR at 256 and 384
+bits, checks both sides of the cutoff directly and after quadrant reduction,
+and confirms the broad fallback is bit-identical outside the short interval.
+All seven lanes pass within the existing 3-ULP reduced-kernel limit, and all
+26 sign, power, guard, coefficient, reduction and dispatch mutants are
+rejected. Full-range trig accuracy remains unresolved.
+
+Fresh 31-pair canonical math timings against the retained broad kernels are
+55.7/49.8 us (retained/current), a 0.926x paired ratio. A separate fresh
+21-sample GCC comparison measures 47.4/32.9 us (Sovren/GCC, 1.441x) for the
+newly pinned 1,000-step `sqrt`/`sin`/`exp` recurrence. Its checksum remains
+`b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3`; all
+8,000 result bytes match the independent C twin and pinned reference. The
+`<=1.2x` math target remains open. The separately pinned `matmul 256^3`
+source and C twin also remain byte-equal. These measurements do not close the
+blur or front-end targets.
+
+Sequential checks pass: bootstrap fixed point and determinism; native
+conformance 58/58; trig dispatch 4/4 lanes with 28,514 exact result/state
+pairs and six rejected mutants; f64 2/2; canonical fixtures 2/2; Goose 16/16;
+kernels 3/3; sizes 3/3; and the no-cache source tripwire. The kernel gate's
+memcpy time is 40.6 ms against the 30 ms plan goal, and size-gate timings are
+self-compile 85 ms / hello 2.0 ms against the 2.5-3.3 ms / 0.6 ms goals.
+Those performance goals remain open. ARM64, old-cport, assembler and the 24
+protected `hi: 1` bodies are unchanged. Step 1 and Steps 2-8 remain incomplete.
+
+Reproduce under sequential `SOV_X86_ONLY=1`, 1-GiB address-space and
+15-second timeout guards: `f64_transcendentals.py`; `f64_transcendentals_bench.py
+--baseline-fixture tools/fast/fixtures/f64_small_trig_reference.sov --repeat
+31`; `canonical_roofline.py --only math1000 --repeat 21`; then bootstrap,
+conformance, `trig_dispatch.py`, `f64.py`, `canonical_roofline.py
+--verify-only`, `goose.py --verify-only`, `kernels.py`, `sizes.py` and
+`no_cache_policy.py`. Each benchmark compiles fresh and removes its temporary
+directory on exit.
+
+Evidence: `c3b2b2-smalltrig-{gate,paired,math-roofline,canonical,goose}.json`.
+Small-kernel source SHA-256: `5fc92cfd2162fd66a2402ff8ea3eb2abcfe6500d4801e6850b79056fa92fc705`;
+retained fixture SHA-256: `7f68c8afb8c4b1c2ed360774e1ade3ec3ffbdea68467779eb03a632f8dd165f9`.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.

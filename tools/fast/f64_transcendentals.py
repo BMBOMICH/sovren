@@ -36,6 +36,7 @@ SCALE_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_estrin_reference.sov'
 REDUCTION_REFERENCE = ROOT / 'tools/fast/fixtures/f64_reduction_reference.sov'
 REDUCTION_BOUNDARIES = (4605249457297304854, 4612488097114038737)
 EXP_REFERENCE = ROOT / 'tools/fast/fixtures/f64_exp_taylor_reference.sov'
+SMALL_TRIG_REFERENCE = ROOT / 'tools/fast/fixtures/f64_small_trig_reference.sov'
 
 
 def bits(x):
@@ -148,6 +149,12 @@ def inputs():
     for x in (-746.0, -745.1332191019411, -744.4400719213812, -708.3964185322641, 709.782712893384, 710.0):
         exps += list(neighbors(x, 32))
     exps += all_exponents
+    # Both sides of the small-kernel cutoff, directly and after reduction.
+    for raw in range(bits(.125)-128,bits(.125)+129):
+        for sign in (0,1): reduced.append(value(raw | (sign<<63)))
+    for q in (-4,-3,-2,-1,0,1,2,3,4):
+        for sign in (-1,1):
+            full += list(neighbors(q*math.pi/2+sign*.125,32))
     # Every table residue in multiple binades, ties, and both fast-path edges.
     table_bins = set(range(-96,97))
     for exponent in (-1009,-512,-1,0,1,512,1009):
@@ -242,6 +249,8 @@ def polynomial_proof(library):
             final = re.search(r'^    s:.*$',body,re.M)
             assert final, 'missing exp polynomial result'
             body = body[:final.end()]
+        if name.startswith('poly_'):
+            body = body[body.index('    if band(r,9223372036854775807) > 4605249457297304888'):]
         env = {'r': {1: Fraction(1)}}
         def expression(node):
             if isinstance(node, ast.Name):
@@ -273,6 +282,59 @@ def polynomial_proof(library):
             expected[degree] = Fraction.from_float(float(Fraction(sign, math.factorial(degree))))
         assert polynomial == expected, ('polynomial coefficient mismatch', name)
         result.append(dict(function=name, degree=max(degrees), coefficients=len(expected), exact_rational_expansion=True))
+    return result
+
+
+def small_polynomial_proof(library):
+    """Exact stored-coefficient expansion; real Taylor bounds exclude FP evaluation."""
+    result = []
+    radius = Fraction(1, 8)
+    for suffix, degree in [('sin', 11), ('cos', 10)]:
+        body = function(library, 'f64_poly_' + suffix)
+        header = '    if band(r,9223372036854775807) <= 4593671619917905920\n'
+        assert body.count(header) == 1, ('small trig dispatch', suffix)
+        stop = body.index('    if band(r,9223372036854775807) > 4605249457297304888')
+        body = body[body.index(header) + len(header):stop]
+        env = {'r': {1: Fraction(1)}}
+
+        def expression(node):
+            if isinstance(node, ast.Name):
+                return env[node.id]
+            if isinstance(node, ast.Constant):
+                return {0: Fraction.from_float(value(node.value))}
+            assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 2
+            left, right = map(expression, node.args)
+            if node.func.id == 'f64_add':
+                return add(left, right)
+            if node.func.id == 'f64_sub':
+                return add(left, {power: -coefficient for power, coefficient in right.items()})
+            assert node.func.id == 'f64_mul', node.func.id
+            return multiply(left, right)
+
+        polynomial = None
+        for line in body.splitlines():
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('return '):
+                polynomial = expression(ast.parse(line[7:], mode='eval').body)
+            else:
+                name, source = line.split(':', 1)
+                env[name] = expression(ast.parse(source.strip(), mode='eval').body)
+        start = 1 if suffix == 'sin' else 0
+        exact = {power: Fraction((-1)**(power//2), math.factorial(power))
+                 for power in range(start, degree+1, 2)}
+        expected = {power: Fraction.from_float(float(coefficient)) for power, coefficient in exact.items()}
+        assert polynomial == expected, ('small polynomial mismatch', suffix)
+        tail = radius**(degree+2) / math.factorial(degree+2)
+        coefficient_error = sum(abs(expected[power]-coefficient) * radius**power
+                                for power, coefficient in exact.items())
+        result.append(dict(function='f64_poly_' + suffix, degree=degree,
+                           radius='1/8', cutoff_bits=4593671619917905920,
+                           exact_rational_expansion=True, coefficients=len(expected),
+                           real_arithmetic_taylor_tail_bound=float(tail),
+                           stored_coefficient_absolute_error_bound=float(coefficient_error),
+                           limits='real bounds exclude binary64 evaluation; total error sampled against dual-precision MPFR'))
     return result
 
 
@@ -484,6 +546,7 @@ def main():
     proofs = polynomial_proof(library)
     reduction_boundaries = reduction_proof(library)
     fast_exp = fast_exp_proof(library)
+    small_trig = small_polynomial_proof(library)
     old = library
     for name in ('f64_exp','f64_poly_sin','f64_poly_cos'):
         old = old.replace(function(old,name),function(retained,name))
@@ -529,7 +592,34 @@ def main():
             exp_reference_library = library.replace(function(library,'f64_exp'),function(exp_reference_source,'f64_exp'))
             exp_reference_output,meta = build_run(tmp,'retained-taylor-exp',exp_reference_library,io,data)
             meta.update(check(cases,exp_reference_output,ref,baseline=baseline)); lanes.append(meta)
+            small_source = SMALL_TRIG_REFERENCE.read_text()
+            small_library = library
+            for name in ('f64_poly_sin','f64_poly_cos'):
+                current_body = function(small_library,name)
+                broad_body = function(small_source,name)
+                broad_start = current_body.index('    if band(r,9223372036854775807) > 4605249457297304888')
+                assert current_body[broad_start:] == broad_body[broad_body.index('    if band(r,'):], 'broad fallback source changed'
+                small_library = small_library.replace(current_body,broad_body,1)
+            small_output,meta = build_run(tmp,'retained-broad-trig',small_library,io,data)
+            meta.update(check(cases,small_output,ref,baseline=baseline))
+            for i,(op,raw) in enumerate(cases):
+                if op in (0,1):
+                    same = (raw & ((1<<63)-1)) > 4593671619917905920
+                elif op in (2,3):
+                    reduced = struct.unpack_from('<Q',output,i*24+8)[0]
+                    same = (reduced & ((1<<63)-1)) > 4593671619917905920
+                else:
+                    same = True
+                if same:
+                    assert output[i*24:i*24+24] == small_output[i*24:i*24+24], ('small kernel changed fallback',op,hex(raw))
+            meta['outside_small_interval_bit_exact'] = True; lanes.append(meta)
             for name,before,after in [
+                ('small-sin-sign','small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4595172819793696085))','small_p0: f64_add(4607182418800017408,f64_mul(small_z,4595172819793696085))'),
+                ('small-cos-sign','small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4602678819172646912))','small_p0: f64_add(4607182418800017408,f64_mul(small_z,4602678819172646912))'),
+                ('small-sin-power','small_z2: f64_mul(small_z,small_z)','small_z2: small_z'),
+                ('small-cos-power','small_z2: f64_mul(small_z,small_z)','small_z2: small_z'),
+                ('small-sin-guard','<= 4593671619917905920','<= 4605249457297304888'),
+                ('small-cos-guard','<= 4593671619917905920','<= 4605249457297304888'),
                 ('exp-table-entry','F64ET1:\n            return 4607281034790536564','F64ET1:\n            return 4607182418800017408'),
                 ('exp-table-index','tab: f64_exp_table(band(k,31))','tab: f64_exp_table(band(k,15))'),
                 ('exp-table-signed-scale','bshl(bsar(k,5),52)','bshl(bsar(k,4),52)'),
@@ -548,6 +638,8 @@ def main():
                 ('exp-normal-high-bound','if k >= 0 - 1022\n        if k <= 1023','if k >= 0 - 1022\n        if k <= 1024'),
                 ('exp-lost-scaling','return f64_ldexp(s, k)','return s')]:
                 target = function(library,'f64_red') if name.startswith('reduction-') else library
+                if name.startswith('small-sin-'): target = function(library,'f64_poly_sin')
+                if name.startswith('small-cos-'): target = function(library,'f64_poly_cos')
                 assert target.count(before) == 1, name
                 changed = library.replace(target,target.replace(before,after,1),1)
                 try:
@@ -569,11 +661,21 @@ def main():
             except AssertionError: pass
             else: raise AssertionError('degree-6 coefficient omission survived rational proof')
             mutants.append(dict(name='exp-table-high-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
+            for name in ('f64_poly_sin','f64_poly_cos'):
+                target = function(library,name)
+                before = 'small_p2: f64_sub('
+                line = next(line for line in target.splitlines() if before in line)
+                changed = library.replace(target,target.replace(line,'        small_p2: 0',1),1)
+                try: small_polynomial_proof(changed)
+                except AssertionError: pass
+                else: raise AssertionError(('small coefficient omission survived',name))
+                mutants.append(dict(name=name+'-small-coefficient-omission',rejected=True,reason='exact rational coefficient proof'))
         result = dict(compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
                       library_sha256=hashlib.sha256(library.encode()).hexdigest(),retained_sha256=hashlib.sha256(retained.encode()).hexdigest(),
                       scaling_reference_sha256=hashlib.sha256(scale_source.encode()).hexdigest(),
                       reduction_reference_sha256=hashlib.sha256(reduction_source.encode()).hexdigest(),reduction_boundaries=reduction_boundaries,
                       exp_reference_sha256=hashlib.sha256(exp_reference_source.encode()).hexdigest(),fast_exp_proof=fast_exp,
+                      small_trig_reference_sha256=hashlib.sha256(small_source.encode()).hexdigest(),small_trig_proofs=small_trig,
                       input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
                       reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
                                      distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
@@ -582,7 +684,7 @@ def main():
                                            full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('6/6 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print('7/7 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 
