@@ -3218,3 +3218,54 @@ their plan targets remain open. Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-coalesce-{gate,mutants,regression,goose,audit,blur,fpdot,array_sum}.json.
 Compiler: `5515780cf91dc9f55e2dc314d89b49148fbadb98f1d61866fc0dd8f41a26145a`, 590,147 B.
+
+## C3b-2b-2q (2026-11-26, x86-64): forward local reloads through linear CFG regions
+
+The local reload pass replaces a frame load with the immutable value from
+the last local store. Its generation map crosses a label only when that
+block has exactly one predecessor, equal to the immediately preceding block.
+Joins and back edges reset the map. Any address-taken local disables the
+pass for the task; secret locals retain frame reads, and raw PARAM stores
+invalidate entries without treating their slot metadata as SSA values.
+Later stores cannot change a forwarded snapshot. Changed tasks invalidate
+intervals and rerun constant propagation before the existing copy/DCE passes.
+The map reuses bounded scratch storage; no reserved registers or new globals.
+
+New registered block_forward.py passes 16/16 semantic/trap fixtures. Its
+independent reference solves reaching-store sets to a fixed point across
+all CFG predecessors and independently checks defining-value dominance.
+Cases cover both branch arms, single-arm joins, nested/back/zero loops,
+snapshots, calls, address-taken locals, raw parameters and checked traps.
+Normal/trace/SSA images match; a private pass-disabled compiler produces
+equivalent outputs/traps. The unchanged blur compilation contains 111
+reference-checked rewrites, including two in the user task. Three actual
+compiler mutants are rejected: lost CFG resets, lost address-taken bailout,
+and raw PARAM metadata used as an SSA value.
+
+Fresh sequential regression passes 33/33 selected checks: conformance 58/58,
+Goose 16/16, f64 2/2, kernels/sizes 3/3, vector/crypto native and fallback
+paths, independent IR/CFG/SSA checks, allocator and arithmetic proofs,
+bootstrap shipped == gen1 == gen2 == gen3 and determinism. All 24 protected
+hi:1 bodies match 7d21704. ARM64, old-cport and assembler are untouched.
+Compiler size falls 590,147 -> 588,932 B (-1,215 B).
+
+Pinned fresh-process serial/interleaved measurements use blocking waits;
+baseline is committed 679894e. Scope includes startup, input construction,
+kernel and output. Raw samples remain in the evidence.
+
+| workload | Sovren median | gcc median | prior median | Sovren/gcc | median paired Sovren/prior |
+|---|---:|---:|---:|---:|---:|
+| blur, 101 samples | 1.809 ms | 1.323 ms | 1.799 ms | 1.367x | 1.007x |
+| fpdot, 31 samples | 4.698 ms | 3.910 ms | 4.612 ms | 1.202x | 0.999x |
+| array_sum, 15 samples | 46.310 ms | 45.686 ms | 46.206 ms | 1.014x | 0.991x |
+
+These runs do not establish a speedup from local reload forwarding. Blur
+remains above <=1.2x, fpdot remains in its staged range, and array_sum remains
+near parity (its emitted image is identical to the prior compiler's).
+The smoke harness reports self-build 86 ms, hello 2.3 ms and memcpy 35.8 ms;
+their plan targets remain open. Step 1 and Steps 2-8 remain incomplete.
+Historical matmul and f64-math fixtures remain unrecovered; scoped workloads
+do not replace those canonical rows.
+
+Evidence: c3b2b2-blockforward-{gate,regression,goose,audit,blur,fpdot,array_sum}.json.
+Compiler: `3f1e4dd6499da3e47261b70408140bec717c367bb14f7e1d5696c248c057f639`, 588,932 B.

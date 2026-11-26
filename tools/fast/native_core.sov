@@ -15885,6 +15885,74 @@ lir_x_sforward f n:
       dummy: lir_x_cnst(f,n)
   return lsf_count
 
+# Carry a local's most recent SSA store through one linear CFG region.
+# A join or back edge starts a fresh generation. The map can cross a label
+# only when its sole predecessor is the immediately preceding block.
+# Address-taken tasks retain frame reads, as do secret locals and raw PARAMs.
+lir_x_bforward f n:
+  lbf_top: loc_n
+  if lbf_top > 4096
+    lbf_top: 4096
+  lbf_tags: arena + IPS_TMP
+  lbf_vals: lbf_tags + 16384
+  lbf_i: 0
+  as long as lbf_i < lbf_top
+    poke_i32(lbf_tags,lbf_i * 4,0)
+    lbf_i: lbf_i + 1
+  lbf_i: f
+  as long as lbf_i < n
+    if band(peek_i64(ir_base + lbf_i * 16,0),255) is IROP_LEA_LOC
+      return 0
+    lbf_i: lbf_i + 1
+  lbf_gen: 1
+  lbf_prev: 0 - 1
+  lbf_count: 0
+  lbf_i: f
+  as long as lbf_i < n
+    lbf_p: ir_base + lbf_i * 16
+    lbf_w0: peek_i64(lbf_p,0)
+    lbf_w1: peek_i64(lbf_p,8)
+    lbf_op: band(lbf_w0,255)
+    lbf_block: band(bshr(lbf_w0,24),16777215)
+    if lbf_op is IROP_LABEL
+      lbf_keep: 0
+      if lbf_block >= 0
+        if lbf_block < cfg_n
+          lbf_edge: peek_i32(cfg_base + 24576,lbf_block * 4)
+          if lbf_edge is not NONE32
+            if peek_i32(cfg_base + 557056,lbf_edge * 4) is NONE32
+              if peek_i32(cfg_base + 32768,lbf_edge * 4) is lbf_prev
+                lbf_keep: 1
+      if lbf_keep is 0
+        lbf_gen: lbf_gen + 1
+    if lbf_op is IROP_ST_LOC or lbf_op is IROP_PARAM
+      lbf_s: band(bshr(lbf_w0,48),65535) + band(lbf_w1,255) * 65536 - 1
+      if lbf_s >= 0
+        if lbf_s < lbf_top
+          poke_i32(lbf_tags,lbf_s * 4,lbf_gen)
+          lbf_value: 0
+          if lbf_op is IROP_ST_LOC
+            lbf_value: band(bshr(lbf_w1,8),16777215)
+          poke_i32(lbf_vals,lbf_s * 4,lbf_value)
+    if lbf_op is IROP_LD_LOC
+      lbf_s: band(bshr(lbf_w1,8),16777215) - 1
+      if lbf_s >= 0
+        if lbf_s < lbf_top
+          if band(peek_byte(loc_t,lbf_s),8) is 0
+            if peek_i32(lbf_tags,lbf_s * 4) is lbf_gen
+              lbf_value: peek_i32(lbf_vals,lbf_s * 4)
+              if lbf_value > 0
+                poke_i64(lbf_p,0,lbf_w0 - IROP_LD_LOC + IROP_MOV)
+                poke_i64(lbf_p,8,band(lbf_w1,255) + bshl(lbf_value,8))
+                lbf_count: lbf_count + 1
+    lbf_prev: lbf_block
+    lbf_i: lbf_i + 1
+  if lbf_count > 0
+    lir_iv_ok: 0
+    if CONST_PASS is 1
+      dummy: lir_x_cnst(f,n)
+  return lbf_count
+
 close_task:
   if task_id is 0 
        return 0
@@ -15920,6 +15988,7 @@ close_task:
       dummy: lir_x_cnst(ir_fn_start,ir_body_n)
   dummy: ips_save(ir_fn_start,ir_body_n)
   dummy: lir_x_sforward(ir_fn_start,ir_body_n)
+  dummy: lir_x_bforward(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
     dummy: lir_x_cse(ir_fn_start,ir_body_n)
   if SR_PASS is 1
