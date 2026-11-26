@@ -3478,3 +3478,57 @@ Step 1 and Steps 2-8 remain incomplete.
 Evidence: c3b2b2-canonical-baseline.json and
 c3b2b2-canonical-monotonic-{print,buf,aes128ecb,chacha20,sha256}.json.
 Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.
+
+## C3b-2b-2u (2026-11-26, x86-64): make IEEE classifiers inlineable bit predicates
+
+f64_sign, f64_is_zero, f64_is_inf and f64_is_nan now directly return their
+IEEE sign/exponent/mantissa predicates. The existing integer call-specializer
+can inline these straight-line leaves instead of calling the former branching
+bodies. NaN means absolute bits > 0x7ff0000000000000; both infinities and
+both zeros are classified independently of sign. No floating arithmetic,
+polynomial, argument reduction, rounding order or assembly body is changed.
+These predicates use the format's fixed masks, with no mutable global reads.
+
+New registered f64_classify.py checks 20,480 runtime-loaded raw bit patterns:
+every one of 2048 exponents, both signs, four mantissa boundaries, plus 4096
+seeded random payloads. An independent field-based oracle checks 81,920
+predicates per lane in the imported library, a private call-specialization-
+disabled compiler, and retained original branching bodies (245,760 checks).
+Four actual helper mutants are rejected: lost sign masking for NaN/zero,
+infinity incorrectly included as NaN, and positive zero included as negative.
+
+Fresh sequential regression passes 37/37 selected checks, including f64 2/2,
+conformance 58/58, Goose 16/16, kernels/sizes 3/3, both canonical rows,
+native/fallback FMA/vector/crypto cases and all independent IR/SSA proofs.
+Bootstrap remains shipped == gen1 == gen2 == gen3 with determinism. The
+compiler image and source are unchanged from 9382506, so the previously
+audited 24 protected hi:1 bodies remain identical to 7d21704. ARM64, old-cport
+and assembler remain untouched; only the shared portable library classifiers
+changed. No ARM64 execution is claimed.
+
+The isolated 101-sample serial/interleaved paired math comparison flattens
+the same pinned canonical fixture with candidate/previous core/f64 libraries,
+controlling module layout. It keeps every quantized snapshot byte-identical:
+candidate median 239.959 us; previous 264.550 us; median paired ratio 0.876x.
+
+Fresh 31-sample pinned canonical process runs retain both kernel and process
+timings. These are current ratios against the unchanged C fixtures; they
+must not be read as a cross-run speedup from older medians on this noisy host.
+
+| workload | Sovren kernel median | gcc kernel median | kernel ratio |
+|---|---:|---:|---:|
+| matmul256 | 83.537 ms | 26.133 ms | 3.197x |
+| math1000 | 0.171 ms | 0.034 ms | 5.095x |
+
+fpdot remains in its staged range: 4.461 ms / 3.766 ms, 1.185x gcc -O2,
+checksum 1299285759741 (31 fresh serial/interleaved processes). Matmul and
+math remain above <=1.2x; blur's previous unchanged-source image remains
+above target. The smoke harness reports self 145 ms, hello 2.4 ms and memcpy
+56.1 ms; those performance targets remain open. Step 1 and Steps 2-8 remain
+incomplete. Two private experiments (Horner polynomial rewrites and folded-
+compare register homes) were not promoted; their small/no gains do not justify
+shipping unneeded arithmetic or allocator changes.
+
+Evidence: c3b2b2-classify-{gate,regression,pair,canonical,fpdot,goose}.json.
+Library SHA-256: `9eb4d73bda4f39d0db687a116597a1692e1b0a00d644692d2949e8d0bbf19fe6`.
+Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.

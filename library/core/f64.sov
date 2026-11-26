@@ -108,31 +108,22 @@ u64_neg a:
     dummy: u64_add(bxor(a, 0 - 1), 1)
     return ua_r
 
+# IEEE classifiers are pure bit predicates for all 64-bit patterns.
+# Straight-line returns let ordinary call specialization inline them.
 f64_sign x:
-    if x < 0 
-         return 1
-    return 0
+    return x < 0
 
 f64_absbits x:
     return band(x, 9223372036854775807)
 
 f64_is_zero x:
-    if band(f64_absbits(x), 9223372036854775807) = 0 
-         return 1
-    return 0
+    return band(x, 9223372036854775807) is 0
 
 f64_is_inf x:
-    if band(f64_absbits(x), 9223372036854775807) = F64_INFB 
-         return 1
-    return 0
+    return band(x, 9223372036854775807) is 9218868437227405312
 
 f64_is_nan x:
-    a: f64_absbits(x)
-    if a <= F64_INFB 
-         return 0
-    if band(a, F64_MANL) = 0 
-         return 0
-    return 1
+    return band(x, 9223372036854775807) > 9218868437227405312
 
 f64_neg x:
     return bxor(x, bshl(1, 63))
