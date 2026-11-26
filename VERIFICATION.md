@@ -3532,3 +3532,52 @@ shipping unneeded arithmetic or allocator changes.
 Evidence: c3b2b2-classify-{gate,regression,pair,canonical,fpdot,goose}.json.
 Library SHA-256: `9eb4d73bda4f39d0db687a116597a1692e1b0a00d644692d2949e8d0bbf19fe6`.
 Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.
+
+## C3b-2b-2v (2026-11-26, x86-64): preserve short-circuit branch joins
+
+The float-summary experiment exposed a pre-existing correctness defect:
+`if x >= 48 and x <= 51` returned true for x=0..47, and a three-part `is not`
+test ignored earlier false predicates. The same defect reproduces with
+d900158, 162e7da, IR lowering disabled, compare folding disabled, and copy
+propagation disabled. It is not caused by the unpromoted floating inliner.
+
+The recorded rows correctly retain both predicates and an expression PHI.
+The parser's cmp_branch peephole rewound the RHS boolean materialisation
+at a short-circuit join. Earlier branches had already been patched to the
+old code end, so they jumped past the newly emitted condition branch into
+the true body. cmp_branch now declines this rewind when the last row is
+an expression join. The full boolean remains materialised and every incoming
+path reaches the same test. Ordinary comparison/branch fusion is retained.
+No grammar, precedence, source rewriting, public flags or globals are added.
+
+Registered boolean_joins.py passes five fixtures in four lanes: shipped,
+parser-only, SSA-verified, and all parser comparison peepholes disabled.
+Each lane checks 12,348 truth-table results (12 expressions, 343 runtime
+input triples, return/if/loop contexts), 135 effect-order cases, mutable loop
+conditions, skipped divide/overflow traps and a required overflow trap.
+Normal and SSA images match. Restoring the old rewind and reversing the
+AND short-circuit jump are actual compiler mutants; both are rejected.
+
+The known-bug seed builds a transitional 586,342-byte image. Rebuilding the
+same corrected source with that image produces the 586,606-byte fixed point;
+the next two images match it exactly. The corrected image is installed, and
+a fresh bootstrap confirms shipped == gen1 == gen2 == gen3 and deterministic
+bytes. This one-generation correction is recorded, not hidden as seed parity.
+
+Fresh sequential selected regression passes 38/38, including conformance
+58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, both canonical rows, the
+new boolean gate and the independent IR/CFG/SSA/allocation/mutation checks.
+All 24 protected hi:1 bodies match 7d21704. ARM64, old-cport and assembler
+remain untouched. Compiler size changes 586,209 -> 586,606 B (+397 B).
+
+Fresh serial/interleaved process timings: fpdot 4.395/3.697 ms, 1.189x gcc
+-O2, checksum 1299285759741 (31 samples); blur 1.537/1.207 ms, 1.274x
+gcc -O2 (101 samples). Both emitted workload images are byte-identical to
+162e7da; these timing differences do not represent a code-generation change.
+The 31-sample canonical kernel medians are matmul 75.041/23.024 ms (3.259x)
+and math 171.3/32.7 us (5.239x); complete result payloads remain equal.
+The <=1.2x blur/matmul/math and translation targets remain open. Step 1 and
+Steps 2-8 are incomplete; the floating inliner is still private and unpromoted.
+
+Evidence: c3b2b2-booljoins-{gate,regression,audit,goose,fpdot,blur,canonical}.json.
+Compiler: `99be009d0a9663e112fb741429adea4eef3392f7128275b3588f9eff17808880`, 586,606 B.

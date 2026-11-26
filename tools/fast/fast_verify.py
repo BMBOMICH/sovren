@@ -41,6 +41,8 @@ CHECKS = [
      [PY, 'tools/fast/limits.py'], 120),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
      [PY, 'tools/fast/f64.py'], 180),
+    ('booljoins', 'short-circuit truth tables, branch joins, effects and checked traps',
+     [PY, 'tools/fast/boolean_joins.py'], 15),
     ('f64class', 'all-exponent IEEE classifiers, raw stdin, no-inline lane and mutants',
      [PY, 'tools/fast/f64_classify.py'], 15),
     ('fma', 'explicit fused binary64, exact fallback and independent rational oracle',

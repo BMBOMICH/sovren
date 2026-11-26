@@ -7342,6 +7342,12 @@ st_secret q lim:
 # materialisation is dead: rewind it and jump on the compare flags instead.
 # Returns the jump hole, or -1 when the last emitted code is not one.
 cmp_branch:
+  # Short-circuit predecessors already jump to the current code end.
+  # Rewinding the final materialisation would put the new branch before
+  # that join and let those predecessors bypass the condition test.
+  if ir_n > ir_fn_start
+    if band(peek_i64(ir_base + (ir_n - 1) * 16,0),255) is IROP_PHI
+      return 0 - 1
   if clen < 6 
        return 0 - 1
   pv: clen - 6
