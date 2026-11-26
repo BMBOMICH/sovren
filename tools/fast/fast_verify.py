@@ -164,6 +164,8 @@ CHECKS = [
      [PY, 'tools/fast/intervals.py'], 15),
     ('ranges', 'dominating single-store forwarding, loop ranges and checked-image equivalence',
      [PY, 'tools/fast/ranges.py'], 15),
+    ('hmac_kdf', 'HMAC/PBKDF2 byte oracles, aliasing, cleanup and iteration bounds on both ISAs',
+     [PY, 'tools/fast/hmac_kdf.py'], 15),
     ('secret_memory', 'live secret coverage, growing mapping registry and copied-key cleanup',
      [PY, 'tools/fast/secret_memory.py'], 15),
     ('memory', 'OOM exit 3, validated free, allocator churn + peak RSS',

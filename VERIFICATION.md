@@ -1,5 +1,30 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 HMAC and PBKDF2 correctness
+
+The [new independent byte oracle](tools/fast/evidence/hmac-kdf-2026-11-27.json)
+passes on both x86-64 and ARM64 QEMU: 30 HMAC cases spanning zero-length,
+64-byte and hashed long keys, 18 multi-block/partial-tail PBKDF2 cases,
+overlapping HMAC inputs/output, text digests, verification failure, invalid
+lengths, null outputs and persisted iteration-count parsing.
+
+HMAC now copies the 32 digest bytes produced by sha256_bytes when reducing
+a long key. Its former widened-word conversion read past that digest and
+produced incorrect results. All private HMAC scratch is released through the
+wiping allocator, including verification digests and hashed keys. A 1,000-call
+regression verifies stable mapping counts and observes the next key block
+wiped and marked free. PBKDF2 rejects nonpositive iterations, invalid lengths
+and a wrapping block index before touching output, then wipes/releases its
+scratch. auth_num bounds persisted decimal input before arithmetic.
+Unsupported standalone private markers were removed from the affected
+callable KDF/auth bodies; this adds no alternate grammar or privacy promise.
+
+The [targeted sweep](tools/fast/evidence/fast-hmac-kdf-2026-11-27.json)
+passed **10/10**, including dual bootstrap, x86 conformance 58/58, Goose
+16/16, SHA-256, memory, secrecy, install pins and no-cache policy.
+The expanded full sweep contains 75 checks; its final run remains pending
+at this checkpoint. The earlier 74/74 result below names its earlier sources.
+
 ## 2026-11-27 secret memory ownership
 
 The [bounded sequential sweep](tools/fast/evidence/fast-secret-memory-2026-11-27.json)

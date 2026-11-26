@@ -1,8 +1,22 @@
 use hmac
-use secret
 use mem
 use bit32
 pbkdf2_sha256 pw pw_n salt salt_n iters n out:
+    if out is 0
+        return 0
+    if pw_n < 0
+        return 0
+    if salt_n < 0
+        return 0
+    if salt_n > 9223372036854775803
+        return 0
+    if iters < 1
+        return 0
+    if n < 1
+        return 0
+    # The four-byte block index must never wrap back to block zero.
+    if n > 137438953440
+        return 0
     sb: _sov_alloc(salt_n + 4)
     j: salt_n
     mem_copy(sb, salt, salt_n)
@@ -10,7 +24,6 @@ pbkdf2_sha256 pw pw_n salt salt_n iters n out:
     t: _sov_alloc(32)
     done: 0
     i: 1
-    private
     as long as done < n
         poke_byte(sb, salt_n, wand(shr(i, 24), 255))
         poke_byte(sb, salt_n + 1, wand(shr(i, 16), 255))
@@ -36,7 +49,7 @@ pbkdf2_sha256 pw pw_n salt salt_n iters n out:
             j: j + 1
         done: done + take
         i: i + 1
-    secret_wipe_bytes(u, 32)
-    secret_wipe_bytes(t, 32)
-    secret_wipe_bytes(sb, salt_n + 4)
+    _sov_free(u)
+    _sov_free(t)
+    _sov_free(sb)
     return 1

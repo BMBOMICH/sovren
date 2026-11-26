@@ -9,16 +9,12 @@ hmac_block key klen b:
         poke_byte(b, _hmac9608d1_i, 0)
         _hmac9608d1_i: _hmac9608d1_i + 1
     if klen > 64
-        _hmac9608d1_h: _sov_heap_alloc(64)
+        # sha256_bytes returns 32 network-order digest bytes, not eight
+        # widened machine words. Preserve those bytes as the reduced key.
+        _hmac9608d1_h: _sov_heap_alloc(32)
         sha256_bytes(key, klen, _hmac9608d1_h)
-        _hmac9608d1_i: 0
-        as long as _hmac9608d1_i < 8
-            _hmac9608d1_v: peek_i64(_hmac9608d1_h, _hmac9608d1_i * 8)
-            poke_byte(b, _hmac9608d1_i * 4, wand(shr(_hmac9608d1_v, 24), 255))
-            poke_byte(b, _hmac9608d1_i * 4 + 1, wand(shr(_hmac9608d1_v, 16), 255))
-            poke_byte(b, _hmac9608d1_i * 4 + 2, wand(shr(_hmac9608d1_v, 8), 255))
-            poke_byte(b, _hmac9608d1_i * 4 + 3, wand(_hmac9608d1_v, 255))
-            _hmac9608d1_i: _hmac9608d1_i + 1
+        mem_copy(b, _hmac9608d1_h, 32)
+        _sov_free(_hmac9608d1_h)
     if not 
          mem_copy(b, key, klen)
     poke_byte(b, 64, 0)
@@ -53,8 +49,21 @@ hmac_sha256 key msg:
         poke_byte(out, i * 2 + 1, sha_hexd(v % 16))
         i: i + 1
     poke_byte(out, 64, 0)
+    _sov_free(kb)
+    _sov_free(ipad)
+    _sov_free(ib)
+    _sov_free(opad)
+    _sov_free(ob2)
     return as text out
 hmac_raw key klen msg mlen out:
+    if klen < 0
+        return 0
+    if mlen < 0
+        return 0
+    if mlen > 9223372036854775742
+        return 0
+    if out is 0
+        return 0
     kb: _sov_heap_alloc(65)
     hmac_block(key, klen, kb)
     ipad: _sov_heap_alloc(65 + mlen)
@@ -80,8 +89,17 @@ hmac_raw key klen msg mlen out:
     as long as i < 32
         poke_byte(out, i, peek_byte(ob2, i))
         i: i + 1
+    _sov_free(kb)
+    _sov_free(ipad)
+    _sov_free(ib)
+    _sov_free(opad)
+    _sov_free(ob2)
     return out
 hmac_verify key klen msg mlen want:
     _hmac749b91_have: _sov_heap_alloc(32)
-    hmac_raw(key, klen, msg, mlen, _hmac749b91_have)
-    return ct_eq(want, _hmac749b91_have, 32)
+    if hmac_raw(key, klen, msg, mlen, _hmac749b91_have) is 0
+        _sov_free(_hmac749b91_have)
+        return 0
+    _hmac749b91_ok: ct_eq(want, _hmac749b91_have, 32)
+    _sov_free(_hmac749b91_have)
+    return _hmac749b91_ok

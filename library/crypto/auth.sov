@@ -13,6 +13,10 @@ auth_num s:
     v: 0
     i: 0
     n: str_len(s)
+    # Persisted iteration counts have at most eight decimal digits. Bound
+    # before multiplying so adversarial records cannot wrap or trap.
+    if n > 8
+        return 0
     as long as i < n
         c: peek_byte(s, i)
         if c < 48 
@@ -21,10 +25,11 @@ auth_num s:
              return 0
         v: v * 10 + c - 48
         i: i + 1
+    if v > 10000000
+        return 0
     return v
 auth_mix salt pass iters:
     o: _sov_alloc(32)
-    private
     pbkdf2_sha256(pass, _sov_strlen(pass), salt, _sov_strlen(salt), iters, 32, o)
     r: hex_from_bytes(o, 32)
     secret_wipe_bytes(o, 32)
@@ -62,7 +67,6 @@ auth_find text name:
              return str_cut(text, line, n)
     return blank
 auth_check path name pass:
-    private
     text: file_read_all(path)
     if text is 0 
          return 0
