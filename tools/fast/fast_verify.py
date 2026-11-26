@@ -52,6 +52,8 @@ CHECKS = [
      [PY, 'tools/fast/gen_find_kernel.py'], 15),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
      [PY, 'tools/fast/f64.py'], 180),
+    ('cfi_entries', 'resolved task and ELF entry landing pads on both ISAs',
+     [PY, 'tools/fast/cfi_entries.py'], 15),
     ('canary', 'inline return checks, every cookie bit, frame offsets and both emitters',
      [PY, 'tools/fast/inline_canary.py'], 15),
     ('booljoins', 'short-circuit truth tables, branch joins, effects and checked traps',

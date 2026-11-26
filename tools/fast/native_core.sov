@@ -8512,7 +8512,7 @@ open_task q wl np_pos colon ln:
   poke_byte(code,clen + 2,30)
   poke_byte(code,clen + 3,250)
   clen: clen + 4
-  set_val(id, clen)
+  set_val(id, clen - 4)
   fn_start: clen
   fx_cf0: cf_n
   fx_rf0: rf_n
@@ -8520,12 +8520,12 @@ open_task q wl np_pos colon ln:
   fx_n: 0
   fx_over: 0
   if first_task is 0 
-       first_task: clen
+       first_task: clen - 4
   if entry_next is 1
-    root_entry: clen
+    root_entry: clen - 4
     entry_next: 0
   if kw_is(q, "main", 4) is 1 
-       main_addr: clen
+       main_addr: clen - 4
   poke_byte(params,id,0)
   task_id: id
   lir_cf_from: id
@@ -18732,7 +18732,7 @@ emit_rt_hot:
        return 0
   # _sov_alloc(32): no frame. Five guards branch to one cold tail jump.
   hot_endbr()
-  set_val(ha,clen)
+  set_val(ha,clen - 4)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,131)
   poke_byte(code,clen + 2,255)
@@ -18795,7 +18795,7 @@ emit_rt_hot:
   hot_jmp_task(has,ha,1)
   # _sov_free: validated 32-byte body. Failures tail to the full checker.
   hot_endbr()
-  set_val(hf,clen)
+  set_val(hf,clen - 4)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,133)
   poke_byte(code,clen + 2,255)
@@ -18938,7 +18938,7 @@ emit_comp_hot:
        return 0
   # is_wordc(c)
   hot_endbr()
-  set_val(ec_iw,clen)
+  set_val(ec_iw,clen - 4)
   hot_ld_rax(ec_cls)
   poke_byte(code,clen,15)
   poke_byte(code,clen + 1,182)
@@ -18961,7 +18961,7 @@ emit_comp_hot:
   # skip_space(q,n): byte loop is shorter than the emitted SWAR frame for the
   # overwhelmingly common zero-to-four-space spans.
   hot_endbr()
-  set_val(ec_ss,clen)
+  set_val(ec_ss,clen - 4)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
   poke_byte(code,clen + 2,248)
@@ -19000,7 +19000,7 @@ emit_comp_hot:
   clen: clen + 1
   # word_len(q,n)
   hot_endbr()
-  set_val(ec_wl,clen)
+  set_val(ec_wl,clen - 4)
   poke_byte(code,clen,49)
   poke_byte(code,clen + 1,192)
   clen: clen + 2
@@ -19043,7 +19043,7 @@ emit_comp_hot:
   clen: clen + 1
   # kw_is(q,lit,n)
   hot_endbr()
-  set_val(ec_kw,clen)
+  set_val(ec_kw,clen - 4)
   hot_ld_rcx(ec_src)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,1)
@@ -24209,6 +24209,8 @@ main argc argv:
   if buf_on is 1
     pbuf_off: dcell()
     dat_mut: 1
+  # The ELF entry is a landing pad as well as every callable task.
+  dummy: hot_endbr()
   # P1.8: argv comes directly from the initial stack.  The startup choice is
   # emitted only now that main-rooted DCE has produced the runtime verdict.
   if need_rt is 1

@@ -5876,14 +5876,14 @@ open_task q wl np_pos colon ln:
   poke_byte(code,clen + 2,3)
   poke_byte(code,clen + 3,213)
   clen: clen + 4
-  set_val(id, clen)
+  set_val(id, clen - 4)
   if first_task is 0 
-       first_task: clen
+       first_task: clen - 4
   if entry_next is 1
-    root_entry: clen
+    root_entry: clen - 4
     entry_next: 0
   if kw_is(q, "main", 4) is 1 
-       main_addr: clen
+       main_addr: clen - 4
   poke_byte(params,id,0)
   task_id: id
   poke_byte(id_t,id,0)
@@ -9659,6 +9659,7 @@ call_name p n argc:
 #-- expressions --
 
 emit_start:
+  emit4(3573752927)            # bti c
   emit4(4181722080)
   emit4(2432705505)
   emit4(3506471935)

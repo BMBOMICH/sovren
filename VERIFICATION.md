@@ -1,5 +1,25 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 resolved CFI landing pads
+
+Task symbols and all three entry-selection routes on both backends now point
+at their landing instruction. Previously the recorded offset was four bytes
+after endbr64/bti c, including x86 hot replacements. The ELF entry now starts
+with the appropriate landing instruction as well.
+
+The [independent entry audit](tools/fast/evidence/cfi-entries-2026-11-27.json)
+observes every defined task address while rebuilding each compiler. It checks
+the corresponding bytes in the actual output ELF: **705 x86-64** and
+**474 ARM64** task entries. Inspection reproduces the shipped compiler
+byte for byte. Named main, first-task fallback and marked entry execute on
+both ISAs. This is an emission/target-address proof, not a claim that this
+host enforces CET or a native ARM CPU was tested.
+
+The [targeted sweep](tools/fast/evidence/fast-cfi-entries-2026-11-27.json)
+passed **13/13**, including both three-generation fixed points, x86
+conformance 58/58, Goose 16/16, IR/SSA, CFG, canaries and containers.
+The full sweep now contains 76 checks. CSPRNG canaries remain open.
+
 ## 2026-11-27 HMAC and PBKDF2 correctness
 
 The [new independent byte oracle](tools/fast/evidence/hmac-kdf-2026-11-27.json)
