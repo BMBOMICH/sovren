@@ -3885,8 +3885,9 @@ ratio 0.699x. Fresh 31-sample gcc audit: matrix 22.791/22.049 ms (1.034x),
 math 77.2/33.3 us (2.318x). All 524,288 matrix bytes and 8,000 quantized math
 snapshot bytes match the pinned independent references. This is not IEEE-bit
 identity with libm. fpdot is 4.236/3.669 ms (1.154x gcc -O2), checksum
-1299285759741. Blur is 1.752/1.444 ms (1.213x, 101 samples). Their image hashes
-are unchanged from 9c6ed17; their timing changes are not attributed to Estrin.
+1299285759741. Blur is 1.752/1.444 ms (1.213x, 101 samples). The blur image hash
+is unchanged from 9c6ed17; the fpdot image hash changes with the imported
+library. Neither timing difference is claimed as a kernel improvement.
 
 Fresh sequential regression passes 43/43 selected gates: conformance 58/58,
 Goose 16/16, f64 2/2, kernels/sizes 3/3 and independent IR/CFG/SSA/allocation/
