@@ -3382,3 +3382,99 @@ plan targets remain open. Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-deadstores-{gate,regression,goose,audit,blur,fpdot,array_sum,compile-pair}.json.
 Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.
+
+## C3b-2b-2t (2026-11-26, x86-64): pin replacement canonical matmul/math and monotonic audit clocks
+
+The scoped tests/ and tests/exec/ searches found no original matmul256 or
+1k sqrt/sin/exp source. The specific external /root/speedwork/exec folder
+is absent. 0e28647:VERIFICATION.md records a 1000-step chained math row
+and its final integer 2, but no source. The user confirmed the external
+November 17 audit and repository re-baseline at 3e03df8. Following the user's
+explicit fallback, the sources below are NEWLY PINNED CANONICAL FIXTURES;
+the missing November 17 files have not been recovered. Their timings do not
+establish a historical apples-to-apples speedup.
+
+matmul256 uses signed i64 256x256 row-major matrices and the conventional
+i/j/k order: 16,777,216 multiply-accumulates. A[q]=(17*q+3)%31-15 and
+B[q]=(13*q+11)%29-14. Every one of the 65,536 result cells is emitted and
+checked byte-for-byte against both the C twin and an independent Python
+row/column dot-product reference. Inputs and sums cannot overflow i64.
+
+math1000 starts at binary64 1.0 and performs 1000 dependent steps of
+x=exp(sin(sqrt(x))). Each step stores a snapshot. Outside the timed region,
+both twins truncate snapshot*1e6 to i64 and emit all 1000 results. The full
+8000-byte output matches the independent Python libm recurrence. This is
+six-decimal-place output equivalence, NOT bit-exact transcendental accuracy;
+the existing primitive IEEE tests remain a separate gate.
+
+Both twins use gcc -O3 -march=native -flto (plus -lm for math), default
+checked Sovren compilation, fresh processes and no persisted build cache.
+All compiles/runs are sequential under the 1 GiB/15 s guard. Exact command
+arrays, source/image/output hashes, inputs and raw samples are in the
+manifest and evidence. Reproduction from the repository root:
+
+```sh
+compilers/linux/compiler tools/fast/canonical_matmul.sov -o "$TMPDIR/matmul.sov"
+gcc -O3 -march=native -flto tools/fast/canonical_matmul.c -o "$TMPDIR/matmul.c"
+compilers/linux/compiler tools/fast/canonical_math.sov -o "$TMPDIR/math.sov"
+gcc -O3 -march=native -flto tools/fast/canonical_math.c -o "$TMPDIR/math.c" -lm
+python3 tools/fast/canonical_roofline.py --repeat 31
+```
+
+| row | source SHA-256 | C twin SHA-256 | byte-equal result SHA-256 |
+|---|---|---|---|
+| matmul256 | `07c10bfed9a3e8d68b9eb19b1f4a505c3de7453cb8145b92a11ec7ef6b3cefc1` | `9538be87ca9a90789be5c970cb13311f89fcba3f339fb449438f285710415b1a` | `e31785cc47ad518060ca6a776af593fb3a3cb09ac429693d653d4567d5687f72` |
+| math1000 | `3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01` | `ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345` | `b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3` |
+
+An initial realtime-clock measurement was rejected when its reported
+kernel duration exceeded the monotonic process wall duration (41.4 s vs
+85.7 ms). The library time_now_ns() intentionally wraps CLOCK_REALTIME,
+which can jump under WSL. These fixtures and the crypto/I/O audit now use
+explicit CLOCK_MONOTONIC in both languages and reject zero or implausible
+kernel durations. The eight-byte elapsed-ns header is excluded from pinned
+result hashes. No clock API or compiler semantics were changed. Prior
+realtime-clock evidence remains historical and is superseded by this fresh
+monotonic audit. benchmark_wait.py checks all generated clock sources and
+rejects four invalid-header/time cases, in addition to its blocking/deadline tests.
+
+Thirty-one samples, serial/interleaved on one allowed CPU, blocking waits:
+
+| newly pinned row | Sovren kernel median | gcc kernel median | kernel ratio | Sovren process median | gcc process median |
+|---|---:|---:|---:|---:|---:|
+| matmul256 | 74.066 ms | 21.864 ms | 3.388x | 75.710 ms | 23.411 ms |
+| math1000 | 0.193 ms | 0.033 ms | 5.839x | 0.826 ms | 0.589 ms |
+
+The kernel includes the call and all computation/snapshot stores. Input
+construction, quantization and result serialization are excluded. Process
+medians include those costs and startup. The <=1.2x math and matmul targets
+remain OPEN; process startup must not mask the math kernel's deficit.
+
+Fresh monotonic crypto/I/O audit, nine samples per row; warm crypto repeats
+eight complete messages after one warm-up, reusing key/context setup.
+All complete outputs match the C/OpenSSL lanes before accepting timings.
+Cold results include provider/context/API allocation costs, so the warm
+rows better expose steady-state crypto gaps. These are observed ratios,
+not universal hardware limits or a claim of OpenSSL parity.
+
+| operation/mode | Sovren median | gcc/OpenSSL median | ratio |
+|---|---:|---:|---:|
+| print cold | 3.794 ms | 12.235 ms | 0.310x |
+| buf cold | 0.303 ms | 0.220 ms | 1.381x |
+| aes128ecb cold | 0.872 ms | 2.115 ms | 0.412x |
+| aes128ecb warm | 2.902 ms | 1.980 ms | 1.466x |
+| chacha20 cold | 0.714 ms | 1.993 ms | 0.358x |
+| chacha20 warm | 3.442 ms | 2.513 ms | 1.370x |
+| sha256 cold | 3.375 ms | 3.216 ms | 1.049x |
+| sha256 warm | 28.387 ms | 16.525 ms | 1.718x |
+
+Integer print meets <=10 ms; buf reaches 790.8 MB/s, above 285 MB/s.
+Warm crypto remains within the plan's <=2x bound, but AES/ChaCha/SHA do not
+reach parity. Compiler source and shipped image are unchanged from 9382506;
+its 35/35 regression, fixed point, conformance 58/58 and Goose 16/16 remain
+applicable. New canonical verification passes 2/2, and the extended benchmark
+wait gate passes. The new canonical gate is registered in fast_verify.py.
+Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-canonical-baseline.json and
+c3b2b2-canonical-monotonic-{print,buf,aes128ecb,chacha20,sha256}.json.
+Compiler: `f54d96e55618a4947d13bd8d4c194d6d40773f3c24a11ab09435dfcf548c31dd`, 586,209 B.

@@ -14,6 +14,17 @@ import roofline_audit
 
 
 def main():
+    for name in ('buf','aes128ecb','chacha20','sha256'):
+        for warm in ((0,) if name=='buf' else (0,8)):
+            sov,_,_=roofline_audit.sources(name,warm)
+            assert 'syscall(228,1,ts,0,0,0,0)' in sov
+            assert 'time_now_ns()' not in sov
+    payload=b'byte-equal-result'
+    assert roofline_audit.elapsed_payload((123).to_bytes(8,'little')+payload,124)==(123,payload)
+    for data,wall in [(b'',1),((0).to_bytes(8,'little'),100),((101).to_bytes(8,'little'),100),((2**64-1).to_bytes(8,'little'),100)]:
+        try:roofline_audit.elapsed_payload(data,wall)
+        except AssertionError:pass
+        else:raise AssertionError('invalid timing accepted')
     original = signal.getsignal(signal.SIGALRM)
     def marker(signum, frame):
         raise AssertionError('unexpected alarm')
@@ -62,7 +73,7 @@ def main():
         signal.signal(signal.SIGALRM, original)
     print(json.dumps(dict(passed=True, binary_pipes=True, nonzero_exit=True,
         explicit_cwd=True, roofline_cwd=True, timeout_kills_and_reaps=True,
-        alarm_handler_restored=True)))
+        alarm_handler_restored=True, monotonic_sources=True, invalid_timing_rejected=True)))
 
 
 if __name__ == '__main__':

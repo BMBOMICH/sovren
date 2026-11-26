@@ -1,0 +1,60 @@
+# Newly pinned canonical fixture, 2026-11-26; not the missing Nov 17 source.
+# Signed i64 256x256 A*B, conventional i/j/k order. All 65536 results escape.
+canonical_matmul_now ts:
+    failed: syscall(228,1,ts,0,0,0,0)
+    if failed is not 0
+        return 0
+    sec: peek_i64(ts,0)
+    ns: peek_i64(ts,8)
+    return sec * 1000000000 + ns
+
+canonical_matmul a b c n:
+    i: 0
+    as long as i < n
+        j: 0
+        as long as j < n
+            s: 0
+            k: 0
+            as long as k < n
+                ai: i * n + k
+                bi: k * n + j
+                s: s + peek_i64(a,ai * 8) * peek_i64(b,bi * 8)
+                k: k + 1
+            ci: i * n + j
+            poke_i64(c,ci * 8,s)
+            j: j + 1
+        i: i + 1
+    return 0
+
+canonical_matmul_send p n:
+    sent: 0
+    as long as sent < n
+        at: p + sent
+        left: n - sent
+        got: syscall(1,1,at,left,0,0,0)
+        if got <= 0
+            return 1
+        sent: sent + got
+    return 0
+
+main:
+    a: _sov_alloc(524288)
+    b: _sov_alloc(524288)
+    c: _sov_alloc(524288)
+    stamp: _sov_alloc(8)
+    clock: _sov_alloc(16)
+    i: 0
+    as long as i < 65536
+        av: (i * 17 + 3) % 31 - 15
+        bv: (i * 13 + 11) % 29 - 14
+        poke_i64(a,i * 8,av)
+        poke_i64(b,i * 8,bv)
+        i: i + 1
+    t0: canonical_matmul_now(clock)
+    canonical_matmul(a,b,c,256)
+    t1: canonical_matmul_now(clock)
+    poke_i64(stamp,0,t1 - t0)
+    failed: canonical_matmul_send(stamp,8)
+    if failed is not 0
+        return failed
+    return canonical_matmul_send(c,524288)

@@ -65,7 +65,7 @@ C_TAIL='''  uint64_t elapsed=now()-t0;
 }
 '''
 
-def sources(name,warm=0):
+def _sources(name,warm=0):
     if name=='print':
         sov='''main:
     i: 0
@@ -205,6 +205,36 @@ main:
         return sov,c,expected
     return sov,c+C_TAIL,expected
 
+
+# CLOCK_REALTIME can jump in WSL. Keep both language lanes on MONOTONIC.
+SOV_CLOCK = """private roofline_now:
+    ts: _sov_alloc(16)
+    failed: syscall(228,1,ts,0,0,0,0)
+    if failed is not 0
+        return 0
+    sec: peek_i64(ts,0)
+    ns: peek_i64(ts,8)
+    return sec * 1000000000 + ns
+"""
+
+
+def sources(name,warm=0):
+    sov,c,expected=_sources(name,warm)
+    if name!='print':
+        assert sov.count('main:\n')==1
+        sov=sov.replace('use time\n','')
+        sov=sov.replace('main:\n',SOV_CLOCK+'main:\n',1)
+        sov=sov.replace('time_now_ns()','roofline_now()')
+    return sov,c,expected
+
+
+def elapsed_payload(data,wall):
+    assert len(data)>=8,'missing timing header'
+    elapsed=struct.unpack('<Q',data[:8])[0]
+    assert 0<elapsed<=wall,('invalid monotonic kernel clock',elapsed,wall)
+    return elapsed,data[8:]
+
+
 def run(cmd):
     return wait_process(list(map(str,cmd)),cwd=ROOT)
 
@@ -226,7 +256,7 @@ def main():
             'openssl':run(['openssl','version']).stdout.decode().strip(),
             'gcc':run(['gcc','--version']).stdout.decode().splitlines()[0],
             'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
-            'timing_method':'blocking communicate/waitpid with SIGALRM deadline; no timeout polling',
+            'timing_method':'CLOCK_MONOTONIC in both lanes; kernel <= monotonic process wall; blocking communicate/waitpid with SIGALRM deadline; no timeout polling',
             'repeat':a.repeat,'warm_iterations':a.warm_iterations,
             'source_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['tools/fast/rt.sov','library/crypto/sha256.sov','library/crypto/chacha20.sov','library/crypto/aes.sov']},'cases':[]}
     with tempfile.TemporaryDirectory(prefix='sov-roofline-') as td:
@@ -258,8 +288,7 @@ def main():
                     data=p.stdout
                     elapsed=wall
                     if name!='print':
-                        assert len(data)>=8,(name,lane,'missing timing header')
-                        elapsed=struct.unpack('<Q',data[:8])[0];data=data[8:]
+                        elapsed,data=elapsed_payload(data,wall)
                     if expected is not None:
                         assert data==expected,(name,lane,'reference mismatch',len(data))
                     if ref is None:ref=data

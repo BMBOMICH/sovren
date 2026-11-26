@@ -55,6 +55,8 @@ CHECKS = [
      [PY, 'tools/fast/sha256.py'], 15),
     ('benchwait', 'blocking benchmark deadlines, binary pipes, child reaping and cwd',
      [PY, 'tools/fast/benchmark_wait.py'], 15),
+    ('canonical', 'pinned 256-cubed matmul and 1000-step math versus gcc and references',
+     [PY, 'tools/fast/canonical_roofline.py', '--verify-only'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',
