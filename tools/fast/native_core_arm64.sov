@@ -4703,6 +4703,7 @@ do_call wp wl:
       emit4(3577471040)            # mrs x0, cntvct_el0
       return 0
     if kw_is(wp, "hw_have", 7) is 1
+      hi: 1
       ep: ep + 1
       eskip()
       if peek_byte(src,ep) is 41
@@ -7685,6 +7686,9 @@ dce_scan n:
     fe: 0 - 1
     pq: 0
     fl: peek_byte(src, p)
+    if fl is 112
+      if kw_at(src,p,"private",7) is 1
+        k: skip_space(p + 7,line_end(p,n))
     as long as k < n
       c: peek_byte(src, k)
       if c is 10
@@ -8221,9 +8225,12 @@ emit_hw:
   dloop: clen
   a64_ldr_q(0,1)
   emit4(2332299431)             # add x7,x5,x4,lsl #4
+  # AESD xors its round key before the inverse substitution. The
+  # first uses the final raw key; inner keys need inverse mix.
   a64_ldr_q(1,7)
-  a64_eor_v(0,0,1)
-  emit4(1358955654)             # sub w6,w4,#1
+  a64_aesd(0,1)
+  a64_aesimc(0,0)
+  emit4(1358956678)             # sub w6,w4,#2
   dmid: clen
   a64_sub_imm(7,7,16)
   a64_ldr_q(1,7)
@@ -8234,8 +8241,13 @@ emit_hw:
   db: clen
   emit4(a64_bcond(1))
   a64_patch19(db,dmid)
-  a64_ldr_q(1,5)
+  # Round one has no inverse mix of the state. Key zero is a plain xor.
+  a64_sub_imm(7,7,16)
+  a64_ldr_q(1,7)
+  a64_aesimc(1,1)
   a64_aesd(0,1)
+  a64_ldr_q(1,5)
+  a64_eor_v(0,0,1)
   a64_str_q(0,2)
   a64_add_imm(1,1,16)
   a64_add_imm(2,2,16)

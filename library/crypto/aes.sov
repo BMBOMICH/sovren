@@ -55,24 +55,14 @@ ae_s b:
 ae_si b:
     x: wxor(wxor(ae_rotl8(b, 1), ae_rotl8(b, 3)), ae_rotl8(b, 6))
     return ae_inv(wxor(x, 5))
-# S-box table, still available for callers that want it (test vectors, tls).
-# It is built from the constant-time formula, never from a linear scan.
-ae_sbox: 0
-ae_ready: 0
+# Compatibility helpers retain their results without a mutable table.
 ae_build:
-    if ae_ready is 1 
-         return 0
-    ae_sbox: _sov_heap_alloc(256)
-    i: 0
-    as long as i < 256
-        poke_byte(ae_sbox, i, ae_s(i))
-        i: i + 1
-    ae_ready: 1
     return 0
 ae_sb b:
-    ae_build()
-    return peek_byte(ae_sbox, b)
+    return ae_s(b)
 ae_expand_k key klen rk:
+    if klen is not 16 and klen is not 24 and klen is not 32
+        return 0
     nk: klen / 4
     nr: nk + 6
     i: 0
@@ -172,20 +162,65 @@ ae_addkey st rk r:
         poke_byte(st, i, wxor(peek_byte(st, i), peek_byte(rk, r * 16 + i)))
         i: i + 1
     return 0
-# constant-time substitution over the whole state
-ae_sub st:
+# Portable eight-lane GF(2^8): each lane stays within its own byte.
+# Neither an address nor a condition depends on state/key bytes.
+private ae_mul8 a b:
+    r: 0
     i: 0
-    as long as i < 16
-        poke_byte(st, i, ae_s(peek_byte(st, i)))
+    as long as i < 8
+        mask: wrap_mul(band(b, 72340172838076673), 255)
+        r: bxor(r, band(a, mask))
+        high: bshr(band(a, 9259542123273814144), 7)
+        a: bxor(band(bshl(a, 1), 18374403900871474942), wrap_mul(high, 27))
+        b: band(bshr(b, 1), 9187201950435737471)
         i: i + 1
+    return r
+# Squaring in the AES field is a linear map. Its basis images are fixed.
+private ae_square8 a:
+    r: band(a, 72340172838076673)
+    r: bxor(r, wrap_mul(band(bshr(a, 1), 72340172838076673), 4))
+    r: bxor(r, wrap_mul(band(bshr(a, 2), 72340172838076673), 16))
+    r: bxor(r, wrap_mul(band(bshr(a, 3), 72340172838076673), 64))
+    r: bxor(r, wrap_mul(band(bshr(a, 4), 72340172838076673), 27))
+    r: bxor(r, wrap_mul(band(bshr(a, 5), 72340172838076673), 108))
+    r: bxor(r, wrap_mul(band(bshr(a, 6), 72340172838076673), 171))
+    r: bxor(r, wrap_mul(band(bshr(a, 7), 72340172838076673), 154))
+    return r
+private ae_inv8 a:
+    a2: ae_square8(a)
+    a3: ae_mul8(a2, a)
+    a12: ae_square8(ae_square8(a3))
+    a15: ae_mul8(a12, a3)
+    a60: ae_square8(ae_square8(a15))
+    a240: ae_square8(ae_square8(a60))
+    return ae_mul8(ae_mul8(a240, a12), a2)
+private ae_rot8 a n:
+    low: wrap_mul(72340172838076673, bshl(1, n) - 1)
+    return bor(band(bshl(a, n), bxor(low, 0 - 1)), band(bshr(a, 8 - n), low))
+private ae_s8 b:
+    a: ae_inv8(b)
+    r: bxor(a, ae_rot8(a, 1))
+    r: bxor(r, ae_rot8(a, 2))
+    r: bxor(r, ae_rot8(a, 3))
+    r: bxor(r, ae_rot8(a, 4))
+    return bxor(r, 7161677110969590627)
+private ae_si8 b:
+    a: bxor(ae_rot8(b, 1), ae_rot8(b, 3))
+    a: bxor(a, ae_rot8(b, 6))
+    return ae_inv8(bxor(a, 361700864190383365))
+ae_sub st:
+    poke_i64(st, 0, ae_s8(peek_i64(st, 0)))
+    poke_i64(st, 8, ae_s8(peek_i64(st, 8)))
     return 0
 ae_isub st:
-    i: 0
-    as long as i < 16
-        poke_byte(st, i, ae_si(peek_byte(st, i)))
-        i: i + 1
+    poke_i64(st, 0, ae_si8(peek_i64(st, 0)))
+    poke_i64(st, 8, ae_si8(peek_i64(st, 8)))
     return 0
+private ae_rounds_ok nr:
+    return nr is 10 or nr is 12 or nr is 14
 ae_enc_block_n rk nr in out:
+    if ae_rounds_ok(nr) is 0
+        return 0
     st: _sov_alloc(16)
     mem_copy(st, in, 16)
     ae_addkey(st, rk, 0)
@@ -203,8 +238,12 @@ ae_enc_block_n rk nr in out:
     ae_shift(st)
     ae_addkey(st, rk, nr)
     mem_copy(out, st, 16)
+    _sov_wipe(st, 16)
+    _sov_free(st)
     return out
 ae_dec_block_n rk nr in out:
+    if ae_rounds_ok(nr) is 0
+        return 0
     st: _sov_alloc(16)
     mem_copy(st, in, 16)
     ae_addkey(st, rk, nr)
@@ -222,17 +261,16 @@ ae_dec_block_n rk nr in out:
     ae_isub(st)
     ae_addkey(st, rk, 0)
     mem_copy(out, st, 16)
+    _sov_wipe(st, 16)
+    _sov_free(st)
     return out
 ae_enc_block rk in out:
     return ae_enc_block_n(rk, 10, in, out)
 ae_dec_block rk in out:
     return ae_dec_block_n(rk, 10, in, out)
-# Bulk entry points.  hw_have() is a compiler builtin: 1 means the AES-NI
-# kernel was linked in (no --no-simd), so whole buffers run in the hardware
-# pipe; the software loop is the constant-time fallback and the KAT reference.
+# Bulk entry points use CPU dispatch. The portable path is table free.
 # The AES-NI kernels read one key context (round count in byte 0, schedule at
 # offset 16), which keeps every entry point within five arguments.
-ae_hctx: 0
 ae_hctx_mk rk nr dst:
     poke_byte(dst, 0, nr)
     i: 0
@@ -241,13 +279,19 @@ ae_hctx_mk rk nr dst:
         i: i + 1
     return dst
 ae_hctx_get rk nr:
-    if ae_hctx is 0 
-         ae_hctx: _sov_heap_alloc(272)
-    return ae_hctx_mk(rk, nr, ae_hctx)
+    if ae_rounds_ok(nr) is 0
+        return 0
+    return ae_hctx_mk(rk, nr, _sov_alloc(272))
 ae_ecb_enc rk nr in out n:
+    if ae_rounds_ok(nr) is 0
+        return 0
+    if n <= 0
+        return out
     if hw_have() is 1
         cx: ae_hctx_get(rk, nr)
         hw_ecb_enc(cx, in, out, n, 0)
+        _sov_wipe(cx, 272)
+        _sov_free(cx)
         return out
     i: 0
     as long as i < n
@@ -255,9 +299,15 @@ ae_ecb_enc rk nr in out n:
         i: i + 1
     return out
 ae_ecb_dec rk nr in out n:
+    if ae_rounds_ok(nr) is 0
+        return 0
+    if n <= 0
+        return out
     if hw_have() is 1
         cx: ae_hctx_get(rk, nr)
         hw_ecb_dec(cx, in, out, n, 0)
+        _sov_wipe(cx, 272)
+        _sov_free(cx)
         return out
     i: 0
     as long as i < n
@@ -265,17 +315,13 @@ ae_ecb_dec rk nr in out n:
         i: i + 1
     return out
 ae_ctr_inc cb:
-    ci_k: 15
-    ci_done: 0
-    as long as ci_k >= 0
-        if ci_done is 0
-            ci_v: peek_byte(cb, ci_k) + 1
-            if ci_v > 255
-                poke_byte(cb, ci_k, 0)
-            if not
-                poke_byte(cb, ci_k, ci_v)
-                ci_done: 1
-        ci_k: ci_k - 1
+    i: 15
+    carry: 1
+    as long as i >= 0
+        x: peek_byte(cb, i) + carry
+        poke_byte(cb, i, band(x, 255))
+        carry: bshr(x, 8)
+        i: i - 1
     return 0
 ae_ctr_xor rk nr iv in out n:
     if hw_have() is 1

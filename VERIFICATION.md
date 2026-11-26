@@ -4554,3 +4554,26 @@ were unchanged in both the anonymous and explicit-output lanes.
 On ARM64 QEMU, memfd creation, writev, chmod, sealing and failure cleanup
 executed; emulated execveat returned ENOENT. Native ARM64 run is unverified.
 Dual fixed-point bootstrap, x86 58/58, Goose 16/16 and 4/4 CLI cases passed.
+
+
+## 2026-11-26 — AES packed byte lanes and private key contexts
+
+The AES software state substitution computes eight independent GF(2^8)
+lanes in a word with fixed operations and no state-indexed table.
+The unused global substitution table and shared hardware key context were
+removed. Bulk calls own their context, wipe it, and free it; software block
+calls wipe and free their state. The counter carry loop visits all bytes.
+Invalid schedule sizes and round counts are rejected before reading a key.
+
+ARM64 DCE now indexes a private task by its declared name. The ARM cryptographic
+decrypt sequence uses the final raw round key first, inverse mixes the inner
+keys, and ends with a plain key-zero xor. The portable and dispatched lanes
+match FIPS-197 AES-128/192/256 answers and round trips on x86 and under QEMU.
+The CTR carry and invalid-length cases passed. OpenSSL matched the complete
+1.6 MB AES-128 ECB result. The pinned warm public-operation median was
+0.390 ms per 100,000-block operation (0.240 ms OpenSSL, both with key setup
+outside), and the cold median was 0.849 ms (2.271 ms OpenSSL).
+Dual bootstrap, x86 58/58, Goose 16/16, SHA-256 and binary64 gates passed.
+
+This is packed byte arithmetic, not a fixsliced round layout or a dudect /
+Wycheproof closeout. The remaining crypto, TLS and PKIX audit stays open.
