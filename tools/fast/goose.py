@@ -34,13 +34,14 @@ C_DIR = ROOT / 'tools' / 'fast' / 'twins' / 'goose'
 EVIDENCE = ROOT / 'tools' / 'fast' / 'evidence' / 'goose16.json'
 NAMES = ['sum', 'push', 'strlist', 'records', 'tree', 'interp', 'graph', 'words',
          'particles', 'sexp', 'lru', 'scene', 'calc', 'bintrees', 'respond', 'blur']
-TIMEOUT = 60
+TIMEOUT = 15
 # flag rows whose measured runtime is dominated by process startup
 EXTRA_ARGS = {}
 
 
 def run(cmd, timeout=TIMEOUT, cwd=ROOT):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout)
+    return subprocess.run(['timeout', '-k', '2s', '15s', *map(str, cmd)],
+                          cwd=cwd, capture_output=True, timeout=timeout + 3)
 
 
 def sha(data):

@@ -50,6 +50,11 @@ IR_ARG_SV: 324975000
 # P2.4 live intervals, one 8-byte row per value id (ids are stored +1, so a
 # value id never exceeds ir_vn and the tables are ir_vn + 1 entries).  This is
 # the free window above the IR arenas and below ARENA_LEN; nothing else is here.
+# These offsets and IR_VMAX are mutable region descriptors. The initial small
+# tables stay in the packed arena; ir_meta_grow moves them to anonymous memory
+# when a task needs more values, preserving parse-time facts and call sites.
+IR_VSPILL_AT: 325000000
+IR_SPHEAP_AT: 325300000
 IR_VDEF_AT: 330000000
 IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
@@ -839,6 +844,52 @@ ir_side_base: 0
 # Nothing in a row is a `code` offset: a branch names a label id and a 64-bit
 # immediate lives in the side table with only its index in the row, so jump
 # relaxation belongs to lowering instead of to the row format.
+# Grow value metadata before writing the first id beyond its capacity. Only
+# KNOWN and VSRC carry parse-time state; the other tables are rebuilt by the
+# passes after the task closes. The old anonymous mapping is unmapped after
+# copying. No source, object or result survives the compiler process.
+ir_meta_grow need:
+  img_cap: IR_VMAX * 2
+  as long as img_cap < need
+    img_cap: img_cap * 2
+  img_e: img_cap + 1
+  img_def: 16
+  img_lu: img_def + img_e * 8
+  img_loc: img_lu + img_e * 8
+  img_xhom: img_loc + img_e * 4
+  img_xuse: img_xhom + img_e * 4
+  img_known: (img_xuse + img_e + 7) / 8 * 8
+  img_use: img_known + img_e * 8
+  img_src: img_use + img_e * 4
+  img_spill: img_src + img_e * 4
+  img_heap: (img_spill + img_e * 4 + 7) / 8 * 8
+  img_len: (img_heap + img_e * 16 + 4095) / 4096 * 4096
+  img_mem: syscall(9,0,img_len,3,34,0 - 1,0)
+  if img_mem < 0
+    ir_over: 1
+    return 0
+  dummy: syscall(28,img_mem,img_len,15,0,0,0)
+  poke_i64(img_mem,0,img_len)
+  img_i: 0
+  as long as img_i <= IR_VMAX
+    poke_i64(img_mem + img_known,img_i * 8,peek_i64(arena + IR_KNOWN_AT,img_i * 8))
+    poke_i32(img_mem + img_src,img_i * 4,peek_i32(arena + IR_VSRC_AT,img_i * 4))
+    img_i: img_i + 1
+  if IR_VDEF_AT is not 330000000
+    img_old: arena + IR_VDEF_AT - 16
+    dummy: syscall(11,img_old,peek_i64(img_old,0),0,0,0,0)
+  IR_VDEF_AT: img_mem - arena + img_def
+  IR_VLU_AT: img_mem - arena + img_lu
+  IR_VLOC_AT: img_mem - arena + img_loc
+  IR_XHOM_AT: img_mem - arena + img_xhom
+  IR_XUSE_AT: img_mem - arena + img_xuse
+  IR_KNOWN_AT: img_mem - arena + img_known
+  IR_VUSE_AT: img_mem - arena + img_use
+  IR_VSRC_AT: img_mem - arena + img_src
+  IR_VSPILL_AT: img_mem - arena + img_spill
+  IR_SPHEAP_AT: img_mem - arena + img_heap
+  IR_VMAX: img_cap
+  return 1
 ir_row op tw fl def u0 u1 blk:
   if task_id is 0 
        return 0
@@ -853,8 +904,10 @@ ir_row op tw fl def u0 u1 blk:
       return 0
     irr_v: ir_vn
     ir_cur: ir_vn
-    if irr_v + 1 <= IR_VMAX
-      poke_i64(arena + IR_KNOWN_AT,(irr_v + 1) * 8,0 - 1)
+    if irr_v + 1 > IR_VMAX
+      if ir_meta_grow(irr_v + 1) is 0
+        return 0
+    poke_i64(arena + IR_KNOWN_AT,(irr_v + 1) * 8,0 - 1)
   irr_p: ir_base + ir_n * 16
   irr_w0: bor(bor(band(op,255),bshl(band(tw,255),8)),bor(bshl(band(fl,255),16),bshl(band(blk,16777215),24)))
   irr_w0: bor(irr_w0,bshl(band(irr_v + 1,65535),48))
@@ -12123,8 +12176,49 @@ lir_x_alloc f n:
   dummy: lir_x_iprom(f,n)
   return 0
 
+# Interval coloring for spill slots. The min-heap contains one {last-use,
+# slot} per allocated slot. If its root has expired, reuse that slot and
+# restore heap order; otherwise add a slot. Back-edge-extended intervals keep
+# loop values live until their last iteration. This is O(values log pressure),
+# with a frame proportional to concurrent spills rather than all SSA ids.
+lir_x_spill d row count:
+  lsp_heap: arena + IR_SPHEAP_AT
+  lsp_end: peek_i64(arena + IR_VLU_AT,d * 8)
+  lsp_slot: count
+  lsp_at: count
+  if count > 0
+    if peek_i64(lsp_heap,0) < row
+      lsp_slot: peek_i64(lsp_heap,8)
+      lsp_at: 0
+      as long as lsp_at * 2 + 1 < count
+        lsp_child: lsp_at * 2 + 1
+        if lsp_child + 1 < count
+          if peek_i64(lsp_heap,(lsp_child + 1) * 16) < peek_i64(lsp_heap,lsp_child * 16)
+            lsp_child: lsp_child + 1
+        if peek_i64(lsp_heap,lsp_child * 16) >= lsp_end
+          leave
+        poke_i64(lsp_heap,lsp_at * 16,peek_i64(lsp_heap,lsp_child * 16))
+        poke_i64(lsp_heap,lsp_at * 16 + 8,peek_i64(lsp_heap,lsp_child * 16 + 8))
+        lsp_at: lsp_child
+      poke_i64(lsp_heap,lsp_at * 16,lsp_end)
+      poke_i64(lsp_heap,lsp_at * 16 + 8,lsp_slot)
+      poke_i32(arena + IR_VSPILL_AT,d * 4,loc_n + lsp_slot + 1)
+      return count
+  as long as lsp_at > 0
+    lsp_parent: (lsp_at - 1) / 2
+    if peek_i64(lsp_heap,lsp_parent * 16) <= lsp_end
+      leave
+    poke_i64(lsp_heap,lsp_at * 16,peek_i64(lsp_heap,lsp_parent * 16))
+    poke_i64(lsp_heap,lsp_at * 16 + 8,peek_i64(lsp_heap,lsp_parent * 16 + 8))
+    lsp_at: lsp_parent
+  poke_i64(lsp_heap,lsp_at * 16,lsp_end)
+  poke_i64(lsp_heap,lsp_at * 16 + 8,lsp_slot)
+  poke_i32(arena + IR_VSPILL_AT,d * 4,loc_n + lsp_slot + 1)
+  return count + 1
 lir_x_vslot raw:
-  return loc_n + raw - 2
+  # Lowering assigns compact slots only to live spilled definitions. Raw SSA
+  # ids include dead values and are never a measure of the frame size.
+  return peek_i32(arena + IR_VSPILL_AT,raw * 4) - 1
 # A memory primitive is one instruction once its operands are in place: a load
 # reads [rax + rcx] into rax, a store writes rax to [rdx + rcx].  The width is
 # the row's `tw` byte, so the lowering needs no other state to pick it.
@@ -15473,6 +15567,7 @@ lower_ir_x64:
   lxo_lab: 0 - 1
   lxo_loop: 0
   lxo_sp: 0
+  lxo_sc: 0
   lxo_f64: 0
   lxo_i: ir_fn_start
   as long as lxo_i < ir_body_n
@@ -15489,6 +15584,7 @@ lower_ir_x64:
           if peek_i64(arena + IR_VLU_AT,lxo_dn * 8) >= lxo_i
             if lir_x_vreg(lxo_dn) is 0
               if lir_x_xhom(lxo_dn) is 0
+                lxo_sc: lir_x_spill(lxo_dn,lxo_i,lxo_sc)
                 lxo_sp: lxo_sp + 1
     lxo_ok: 0
     if band(bshr(lxo_w0,8),255) is TW_F64
@@ -15704,7 +15800,7 @@ lower_ir_x64:
   clen: clen + 4
   poke_i32(code,clen,15499592)
   clen: clen + 3
-  lxo_slots: loc_n + ir_vn
+  lxo_slots: loc_n + lxo_sc
   lxo_can: 0 - 1
   if lxo_slots >= 8
     lxo_can: lxo_slots
@@ -16673,6 +16769,10 @@ lir_x_deadstores f n:
 close_task:
   if task_id is 0 
        return 0
+  if ir_over is not 0
+    bad: 60
+    bad_at: task_src
+    return 0
   close_all()
   # P2.2-P2.3: close the exit edge, then run the CFG/SSA verifier on the rows
   # this task emitted.  A straight-line task takes the linear verification

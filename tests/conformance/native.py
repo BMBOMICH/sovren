@@ -88,7 +88,7 @@ add('nested-effects-short-circuit','mark n:\n    print n\n    return n\nmain:\n 
 
 def run(cmd):
     try:
-        q=subprocess.run(list(map(str,cmd)),cwd=R,capture_output=True,timeout=60)
+        q=subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=R,capture_output=True,timeout=18)
         return dict(rc=q.returncode,stdout=q.stdout.decode(errors='replace'),stderr=q.stderr.decode(errors='replace'))
     except (OSError,subprocess.TimeoutExpired) as e:
         return dict(rc=125,stdout='',stderr=str(e),unavailable=True)

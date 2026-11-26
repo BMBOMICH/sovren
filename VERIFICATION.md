@@ -4221,3 +4221,29 @@ language/containers/atomics, stale or externally unexecuted language lanes,
 and the existing N34 8-MB-function failure. This is correctness evidence, not
 proof of any remaining performance or roadmap target. Details:
 `tools/fast/evidence/intrinsic-effects.json` and `intrinsic-closeout.json`.
+
+## 2026-11-26 — growable value metadata and colored spill slots
+
+Promoted `06f2d0bb…` (574,358 bytes). Value tables grow in anonymous mappings
+before a new value exceeds capacity. Parse-time constant facts and call-site
+positions survive growth; old mappings are released. New regions retain Linux
+`MADV_NOHUGEPAGE=15`. Allocation failure marks an internal compile error before
+passes or lowering read incomplete metadata.
+
+Spill slots are colored by last-use intervals using a min-heap. An expired
+slot is reused; loop-extended intervals stay live across back edges. Frames
+reserve locals plus peak concurrent spills and the existing canary, not one
+slot per SSA id. The 8.3 MB / 640,000-statement N34 fixture now prints
+`1919994` in a 1,284-byte image; the previous image reserved a 13.9 MB frame
+and exited 139. A separate 50,000-statement runtime-input fixture passes all
+eight inputs/lanes, including 64-entry initial tables, zero GPR value homes
+and SSA verification, with maximum emitted frames of 96 bytes.
+
+Fresh sequential checks: x86 shipped/gen1/gen2/gen3 equality, determinism,
+launcher, **58/58** native conformance, **16/16** Goose byte-equal C twins,
+**7/7** limits, intrinsic/platform/dynamic-string regression, floating values,
+integer ALU overlaps, interval proofs and join-home proofs. Bootstrap and the
+common conformance/Goose/limits child runs now use external 15-second bounds.
+Evidence: `value-regions.json`, `value-region-closeout.json`,
+`spill-goose16.json`, `intrinsic-effects.json`. ARM64 and later roadmap
+requirements remain open.

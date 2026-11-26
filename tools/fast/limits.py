@@ -27,13 +27,17 @@ ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers' / 'linux' / 'compiler'
 
 
+def bounded_run(cmd, **kwargs):
+    return subprocess.run(['timeout', '-k', '2s', '15s', *map(str, cmd)], **kwargs)
+
+
 def build(src, out, extra=()):
-    return subprocess.run([str(CC), str(src), '-o', str(out), '--unsafe', *extra],
+    return bounded_run([str(CC), str(src), '-o', str(out), '--unsafe', *extra],
                           capture_output=True)
 
 
 def run(exe, timeout=120):
-    return subprocess.run([str(exe)], capture_output=True, timeout=timeout)
+    return bounded_run([str(exe)], capture_output=True, timeout=timeout)
 
 
 def case_locals(tmp):
@@ -74,7 +78,10 @@ def case_bigfn(tmp):
     r = build(src, tmp / 'bigfn8mb')
     if r.returncode != 0:
         return f'compile failed ({size} B): {r.stderr.decode()[:120]}'
-    got = run(tmp / 'bigfn8mb').stdout.strip()
+    executed = run(tmp / 'bigfn8mb')
+    if executed.returncode != 0:
+        return f'run exit {executed.returncode}: {executed.stderr.decode()[:120]}'
+    got = executed.stdout.strip()
     if got != want:
         return f'wrong sum {got!r} != {want!r}'
     return f'pass ({size / 1e6:.1f} MB single function)'
@@ -112,11 +119,11 @@ def case_paths(tmp):
     shutil.copyfile(CC, copy)
     os.chmod(copy, 0o755)
     hello = ROOT / 'tests' / 'hello.sov'
-    ok = subprocess.run([str(copy), str(hello), '-o', str(outside / 'h')],
+    ok = bounded_run([str(copy), str(hello), '-o', str(outside / 'h')],
                         cwd=ROOT, capture_output=True)
     if ok.returncode != 0:
         return f'cwd fallback failed: {(ok.stderr or ok.stdout).decode()[:120]}'
-    bad = subprocess.run([str(copy), str(hello), '-o', str(outside / 'h2')],
+    bad = bounded_run([str(copy), str(hello), '-o', str(outside / 'h2')],
                          cwd=str(outside), capture_output=True)
     msg = (bad.stderr + bad.stdout).decode(errors='replace')
     if bad.returncode == 0:
@@ -142,10 +149,10 @@ def case_includes(tmp):
     main.write_text(src)
     total = sum((d / f'f{k}.sov').stat().st_size for k in range(40)) + (d / 'big.sov').stat().st_size
     out = d / 'all'
-    r = subprocess.run([str(CC), str(main), '-o', str(out), '--unsafe'], capture_output=True)
+    r = bounded_run([str(CC), str(main), '-o', str(out), '--unsafe'], capture_output=True)
     if r.returncode != 0:
         return f'{total} bytes over 41 files: {(r.stderr or r.stdout).decode()[:100]}'
-    run = subprocess.run([str(out)], capture_output=True)
+    run = bounded_run([str(out)], capture_output=True)
     got = run.stdout.decode().split()
     if got[:2] != ['39', '0']:
         return f'ran and printed {got[:2]}, expected [39, 0]'

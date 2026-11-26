@@ -37,6 +37,8 @@ CHECKS = [
      [PY, 'tools/fast/verify_containers.py'], 60),
     ('goose', 'Goose-16 differential vs independent C twins',
      [PY, 'tools/fast/goose.py', '--verify-only'], 120),
+    ('value_regions', 'growing value tables and interval-colored spill slots',
+     [PY, 'tools/fast/value_regions.py'], 30),
     ('limits', 'locals/function/input/data ceilings + path independence',
      [PY, 'tools/fast/limits.py'], 120),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',

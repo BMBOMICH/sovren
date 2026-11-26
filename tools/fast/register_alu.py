@@ -35,10 +35,10 @@ def emitter_probe(cc,t,core):
         match=re.search(r'^'+name+r'(?: [^\n]*)?:\n',core,re.M);assert match,name
         end=re.search(r'^[A-Za-z_][^\n]*:\n',core[match.end():],re.M);assert end,name
         return core[match.start():match.end()+end.start()]
-    source='code: 0\nclen: 0\narena: 0\nloc_n: 2\nIR_VLOC_AT: 0\n'
+    source='code: 0\nclen: 0\narena: 0\nloc_n: 2\nIR_VLOC_AT: 0\nIR_VSPILL_AT: 16\n'
     source+='safe_checks:\n  return 1\nlir_x_xhom v:\n  return 0\nlir_x_x2r r h:\n  return 0\n'
     source+=''.join(task(n) for n in ('rr_rex','rr_me','imul_rr','overflow_guard','lir_x_lreg','lir_x_vslot','lir_x_vreg','lir_x_movrr','lir_x_getr','lir_x_dalu'))
-    body=['main:','  code: _sov_alloc(128)','  arena: _sov_alloc(32)','  hs: _sov_alloc(80)','  ops: _sov_alloc(72)']
+    body=['main:','  code: _sov_alloc(128)','  arena: _sov_alloc(32)','  poke_i32(arena,20,2)','  poke_i32(arena,24,3)','  hs: _sov_alloc(80)','  ops: _sov_alloc(72)']
     body += [f'  poke_i64(hs,{i*8},{v})' for i,v in enumerate(HOMES)]
     body += [f'  poke_i64(ops,{i*8},{v})' for i,v in enumerate(OPS)]
     body += ['  di: 1','  as long as di < 10','    li: 0','    as long as li < 10','      ri: 0','      as long as ri < 10',
