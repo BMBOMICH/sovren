@@ -4059,3 +4059,55 @@ loop_bench.py --only blur --repeat 101 (each with --output). Fresh compilation
 is required; per-check temporary directories are removed on exit.
 Evidence: c3b2b2-exptable-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
 Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.
+
+## C3b-2b-2af (2026-11-26, x86-64): direct small-quadrant sine dispatch
+
+f64_sin now dispatches quadrants 0/+1/-1 from one magnitude test. The path
+performs the same three separately rounded split-pi/2 operations as f64_red,
+writes the same f64_rq value and calls the same polynomial. This removes
+the reducer call, repeated classification and the following masked-quadrant
+dispatch on that interval. Signed zeros return before touching f64_rq;
+other arguments retain the existing wrapper. Polynomial coefficients,
+reduction cutoffs and all numerical accuracy limits are unchanged.
+
+The new registered trig_dispatch.py gate replaces the complete sin/cos
+wrappers with frozen bodies from 1eda0fc, while keeping identical kernels
+in both lanes. It compares 26,174 runtime-loaded result/quadrant-state pairs
+(418,784 B per lane), observing f64_rq immediately after each call with a
+sentinel rather than overwriting it with a separate reducer call. Normal,
+SSA and no-inlining compilers match the retained result/state bytes; normal
+and SSA images match. Both transition windows, every exponent class, both
+signs, signed zero, NaN payloads, infinities and large arguments participate.
+Independent special-state assertions and the existing exact rational
+quadrant-boundary proof supplement the retained reference. Six actual
+library mutants are rejected: zero-state write, both off-by-one cutoffs,
+negative quadrant, lost negative split and wrong positive polynomial.
+The main 71,129-case, six-lane MPFR gate also passes with eighteen mutants.
+Its reduction mutants now target f64_red specifically, since the wrapper
+contains the same exact small-quadrant arithmetic.
+
+Fresh 101-pair math timings are retained/current 55.5/51.8 us, with median
+paired ratio 0.932x. The independent private experiment was 0.933x. Fresh
+31-sample gcc medians are math 54.925/34.883 us (1.575x) and matrix
+26.466/24.938 ms (1.061x). All pinned matrix and quantized math output bytes
+match their independent references. The <=1.2x math target remains open.
+Fresh fpdot is 4.481/3.875 ms, checksum 1299285759741; blur is
+1.547/1.172 ms (1.320x, 101 samples), checksum 8140433. No speed improvement
+in those workloads is attributed to sine dispatch; their raw timing
+variation and remaining blur gap are retained honestly.
+
+The sequential sweep passes 44/44 selected checks, including conformance
+58/58, Goose 16/16, f64 2/2 and kernels/sizes 3/3. Fresh bootstrap confirms
+shipped == gen1 == gen2 == gen3, determinism and launcher build. The compiler
+remains 595,976 B; the 24 protected hi:1 bodies, ARM64, old-cport and assembler
+are unchanged. memcpy still misses 30 ms (53.4 ms on this sweep), and
+self/hello compilation is 95/2.3 ms. Step 1 and Steps 2-8 remain open.
+
+Reproduce under the separate serial 15-second/1-GiB guards: trig_dispatch.py;
+f64_transcendentals.py; f64_transcendentals_bench.py --baseline-fixture
+tools/fast/fixtures/f64_trig_dispatch_reference.sov --repeat 101;
+canonical_roofline.py --repeat 31; loop_bench.py --only fpdot --repeat 31;
+loop_bench.py --only blur --repeat 101 (each with --output). All compiles
+are fresh, and temporary directories are removed after each check.
+Evidence: c3b2b2-trigdispatch-{gate,regression,audit,goose,canonical,fpdot,blur,math-pair}.json.
+Compiler: `9183cbda2eb99f4ea831f078c749a8d948cc2409eaadd238623193a8c0d3e681`, 595,976 B.

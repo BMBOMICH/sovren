@@ -1,0 +1,33 @@
+# Retained public trig wrappers from 1eda0fc, before direct small-quadrant dispatch.
+f64_sin x:
+    if f64_is_nan(x) is 1
+        return x
+    if f64_is_inf(x) is 1
+        return f64_nanx()
+    if f64_is_zero(x) is 1
+        return x
+    r: f64_red(x)
+    q: band(f64_rq, 3)
+    if q is 0
+        return f64_poly_sin(r)
+    if q is 1
+        return f64_poly_cos(r)
+    if q is 2
+        return f64_neg(f64_poly_sin(r))
+    return f64_neg(f64_poly_cos(r))
+f64_cos x:
+    if f64_is_nan(x) is 1
+        return x
+    if f64_is_inf(x) is 1
+        return f64_nanx()
+    if f64_is_zero(x) is 1
+        return F64C_ONE
+    r: f64_red(x)
+    q: band(f64_rq, 3)
+    if q is 0
+        return f64_poly_cos(r)
+    if q is 1
+        return f64_neg(f64_poly_sin(r))
+    if q is 2
+        return f64_neg(f64_poly_cos(r))
+    return f64_poly_sin(r)

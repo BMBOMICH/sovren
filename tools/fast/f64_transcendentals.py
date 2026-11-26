@@ -547,8 +547,9 @@ def main():
                 ('exp-normal-low-bound','if k >= 0 - 1022\n        if k <= 1023','if k >= 0 - 1074\n        if k <= 1023'),
                 ('exp-normal-high-bound','if k >= 0 - 1022\n        if k <= 1023','if k >= 0 - 1022\n        if k <= 1024'),
                 ('exp-lost-scaling','return f64_ldexp(s, k)','return s')]:
-                assert library.count(before) == 1, name
-                changed = library.replace(before,after)
+                target = function(library,'f64_red') if name.startswith('reduction-') else library
+                assert target.count(before) == 1, name
+                changed = library.replace(target,target.replace(before,after,1),1)
                 try:
                     bad, _ = build_run(tmp,name,changed,io,data)
                     check(cases,bad,ref,baseline=baseline)

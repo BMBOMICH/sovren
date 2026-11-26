@@ -1146,6 +1146,24 @@ f64_poly_cos r:
     cos_pair_3_0: f64_add(cos_pair_2_0,f64_mul(cos_pair_power3,cos_pair_0_4))
     return cos_pair_3_0
 f64_sin x:
+    magnitude: band(x,9223372036854775807)
+    if magnitude <= 4612488097114038737
+        if magnitude is 0
+            return x
+        if magnitude <= 4605249457297304854
+            f64_rq: 0
+            return f64_poly_sin(x)
+        if x < 0
+            r: f64_add(x,F64C_PIO2H1)
+            r: f64_add(r,F64C_PIO2H2)
+            r: f64_add(r,F64C_PIO2H3)
+            f64_rq: 0 - 1
+            return f64_neg(f64_poly_cos(r))
+        r: f64_sub(x,F64C_PIO2H1)
+        r: f64_sub(r,F64C_PIO2H2)
+        r: f64_sub(r,F64C_PIO2H3)
+        f64_rq: 1
+        return f64_poly_cos(r)
     if f64_is_nan(x) is 1
         return x
     if f64_is_inf(x) is 1

@@ -53,6 +53,8 @@ CHECKS = [
      [PY, 'tools/fast/float_inline.py'], 15),
     ('f64trans', 'exp/sin/cos vs dual-precision MPFR, retained series and mutants',
      [PY, 'tools/fast/f64_transcendentals.py'], 15),
+    ('trigdispatch', 'exact trig wrappers, observable quadrant state, SSA and no-inline lanes',
+     [PY, 'tools/fast/trig_dispatch.py'], 15),
     ('f64class', 'all-exponent IEEE classifiers, raw stdin, no-inline lane and mutants',
      [PY, 'tools/fast/f64_classify.py'], 15),
     ('fma', 'explicit fused binary64, exact fallback and independent rational oracle',

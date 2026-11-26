@@ -28,6 +28,7 @@ def main():
     retained = (ROOT/args.baseline_fixture).read_text()
     names = ['f64_exp'] if args.baseline_fixture.endswith(('f64_exp_estrin_reference.sov','f64_exp_taylor_reference.sov')) else ['f64_exp','f64_poly_sin','f64_poly_cos']
     if args.baseline_fixture.endswith('f64_reduction_reference.sov'): names = ['f64_red']
+    if args.baseline_fixture.endswith('f64_trig_dispatch_reference.sov'): names = ['f64_sin','f64_cos']
     for name in names:
         old = old.replace(function(old,name),function(retained,name))
     fixture = (ROOT/'tools/fast/canonical_math.sov').read_text().replace('use f64\n','')
