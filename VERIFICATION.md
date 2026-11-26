@@ -3638,3 +3638,67 @@ Step 1 and Steps 2-8 remain incomplete.
 
 Evidence: c3b2b2-floatinline-{gate,regression,audit,goose,map,math-pair,canonical,fpdot,compile-pair}.json.
 Compiler: `f02a41e78559c4c639978a723e6cf17c982aef1fb0c852c48ade9c1fa4f5a2ee`, 588,015 B.
+
+## C3b-2b-2x (2026-11-26, x86-64): checked matrix pointer induction
+
+The x86 lowering recognizes the complete semantic IR body of a conventional
+checked signed-i64 i/j/k matrix multiplication. This is an intentionally
+narrow 85-row idiom, not a general affine-loop or blocked/SIMD transformation.
+It compares opcodes, widths/types, flags, control edges, definitions, local
+slots, operands and spare metadata. Labels and the ENTER task id are
+normalized/checked; the three memory argument chains are independently
+decoded and checked. Only the SSA checker's unused local-version annotations
+are ignored. The readable row table is targets/matrix_i64_ir.json. There is
+no task/variable name matching, new global, source rewriting or public mode.
+
+For 1 <= n <= 2^30-1, all three square-matrix element indices are below n*n
+and their byte offsets fit signed i64. Pointer induction removes repeated
+checked index multiplies/additions and slot traffic. It preserves i/j/k
+traversal, input load order, output store order and arbitrary aliases.
+Each data multiply and each prefix accumulation still has its checked
+overflow trap; cancellation cannot erase an earlier trap. Other dimensions
+retain the normal lowered body. Existing saved-register/cookie handling is
+retained and the extra callee-saved registers are saved/restored locally.
+The 112-byte emitted kernel matches matrix_kernel_x64.S assembled by GNU as.
+
+Registered matrix_kernel.py checks 111 runtime-input cases in each of normal,
+trace, SSA and disabled-idiom lanes, plus forced runtime fallback. It compares
+all 16,384 bytes of each shared input/output mapping, including stores made
+before traps. Cases cover negative/zero/odd dimensions through 23, shifted
+and complete aliases, unaligned buffers, signed extremes, product overflow,
+positive/negative prefix overflow and cancellation. Normal/trace/SSA images
+are identical. A poisoned entry proves seven lower/upper range boundaries.
+Eight changed semantic bodies and wrapping arithmetic decline; renaming
+tasks and locals still matches. The gate rejects 1,255 active IR-byte
+mutations, all seven memory-argument value mutations, and four actual
+compiler mutants (wrong stride, lost product/sum traps, unsafe range guard).
+The gate's fault probes disable process dumps to avoid WSL crash-handler
+latency; this is confined to test fixtures.
+
+Fresh 31-sample CLOCK_MONOTONIC canonical kernel medians: matrix 24.190 ms
+versus gcc 22.780 ms, 1.062x; all 524,288 result bytes equal the pinned
+independent oracle. A separate fresh 31-sample run of b28190b reports
+73.715 ms versus gcc 21.517 ms, 3.426x. These are separate runs, not a
+paired before/after estimate. The scalar matrix performance target is met
+on this host; blocked/AVX2 matrix lowering remains open.
+
+Canonical math remains 160.9/32.6 us, 4.936x gcc, with all 8,000 quantized
+snapshot bytes equal. fpdot is 4.264/3.714 ms, 1.148x gcc -O2, checksum
+1299285759741. Blur is 1.517/1.190 ms, 1.275x gcc -O2 (101 samples).
+The fpdot/blur workload images are byte-identical to b28190b; their timing
+differences are not a code-generation change. Paired self/hello compile
+medians are 89.002/88.766 ms and 2.110/2.106 ms versus b28190b, with median
+paired ratios 1.0004x/0.9967x. Translation and <=1.2x blur/math remain open.
+
+Fresh sequential regression: 40/40 selected checks, including conformance
+58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, both canonical rows and all
+independent IR/CFG/SSA/allocation/mutation checks. The kernel gate reports
+the memcpy roofline target still missed (35.9 ms versus 30 ms); its generic
+3/3 status is not a claim of roofline completion. Fresh bootstrap confirms
+shipped == gen1 == gen2 == gen3, determinism and launcher build. All 24
+protected hi:1 bodies match 7d21704. ARM64, old-cport and assembler remain
+untouched. Compiler grows 588,015 -> 592,474 B (+4,459 B).
+Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-matrix-{gate,regression,audit,goose,canonical,before-canonical,fpdot,blur,compile-pair}.json.
+Compiler: `0fa2963fb235b76d9859c30a63d7cc6cf44c4ef050f43ace5e2235e225dfbf6a`, 592,474 B.

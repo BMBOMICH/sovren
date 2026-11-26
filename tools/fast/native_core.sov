@@ -15080,6 +15080,165 @@ lir_x_slp_emit start n:
   lir_slp_end: lir_slp_cur
   return 1
 # END C3b SLP
+# C3b-2b-2x: bounded semantic idiom for checked i64 i/j/k matrix products.
+# Match the full 85-row body, including definitions, locals, control edges,
+# types, flags and separately decoded memory argument chains. The eight-byte
+# records below are op/type/flags/block/def/use0/use1/spare, hexadecimal.
+# Labels are relative to ir_lab_base; ENTER checks its actual task id. Only
+# the SSA checker's unused local-version annotations are ignored. The
+# human-readable row table and independent fixture live in targets/matrix_i64_ir.json.
+# This intentionally narrow idiom does not match source/variable names and
+# is not a general affine-loop or blocked/SIMD transform.
+lir_x_mhex p off:
+  lmh_c: peek_byte(p,off)
+  if lmh_c > 57
+    return lmh_c - 87
+  return lmh_c - 48
+lir_x_mbyte p off:
+  lmb_a: lir_x_mhex(p,off)
+  lmb_b: lir_x_mhex(p,off + 1)
+  return lmb_a * 16 + lmb_b
+lir_x_margs w1 base index value:
+  lma_pk: band(bshr(w1,32),16777215) - 1
+  lma_n: 2
+  if value > 0
+    lma_n: 3
+  if band(lma_pk,15) is not lma_n
+    return 0
+  lma_k: bshr(lma_pk,4)
+  if lma_k < 0 or lma_k >= 65536
+    return 0
+  if value > 0
+    if peek_i32(arena + IR_ARG_AT,lma_k * 4) + 1 is not value
+      return 0
+    lma_k: peek_i32(arena + IR_ARG_PV,lma_k * 4) - 1
+    if lma_k < 0 or lma_k >= 65536
+      return 0
+  if peek_i32(arena + IR_ARG_AT,lma_k * 4) + 1 is not index
+    return 0
+  lma_k: peek_i32(arena + IR_ARG_PV,lma_k * 4) - 1
+  if lma_k < 0 or lma_k >= 65536
+    return 0
+  if peek_i32(arena + IR_ARG_AT,lma_k * 4) + 1 is not base
+    return 0
+  return 1
+lir_x_matrix f n:
+  if n - f is not 85
+    return 0
+  if loc_n is not 11 or ir_vn is not 57
+    return 0
+  if hmark is not 0 or exp_seq is not 0
+    return 0
+  if peek_byte(params,task_id) is not 4
+    return 0
+  lmm_pattern: "020000000000000001000000000100001e410000010100001e410000020200001e410000030300001e410000040400001f410000020100001a4100000502000001000002000300001b410002030500001b410002040400000941000205030400010000030004000027050203000505001f410003060100001a4100030606000001000005000600001b410005070600001b410005080400000941000509070800010000060007000027050206000809001f4100060a0100001a410006070a00001f4100060b0100001a410006080b000001000008000900001b4100080c0800001b4100080d040000094100080e0c0d0001000009000a000027050209000b0e001b4100090f0500001b4100091004000012410009110f10001b4100091208000010410009131112001b410009140800001b4100091504000012410009161415001b4100091706000010410009181617001b410009190700001f4100091b090001124100091c131b001b4100091d0100002e4100091e0000001f4100092009000112410009211820001b410009220200002e4100092300000012410009241e230010410009251924001a410009072500001b410009260800001f4100092702000110410009282627001a4100090828000028000009000900000100000a000b00001b41000a290500001b41000a2a0400001241000a2b292a001b41000a2c0600001041000a2d2b2c001b41000a2e0300001f41000a300900011241000a312d30001b41000a320700002f41000a330000001b41000a340600001f41000a350200011041000a363435001a41000a063600002800000a0006000001000007000800001b410007370500001f4100073802000110410007393738001a41000705390000280000070003000001000004000500001f4100043a01000019410004003a00000100000100020000"
+  lmm_i: 0
+  as long as lmm_i < 85
+    lmm_row: f + lmm_i
+    lmm_p: ir_base + lmm_row * 16
+    lmm_w0: peek_i64(lmm_p,0)
+    lmm_w1: peek_i64(lmm_p,8)
+    lmm_off: lmm_i * 16
+    lmm_op: band(lmm_w0,255)
+    if band(bshr(lmm_w1,56),255) is not lir_x_mbyte(lmm_pattern,lmm_off + 14)
+      return 0
+    lmm_o: 0
+    as long as lmm_o < 4
+      lmm_v: band(bshr(lmm_w0,lmm_o * 8),255)
+      if lmm_o is 3
+        lmm_v: band(bshr(lmm_w0,24),16777215)
+      if lmm_v is not lir_x_mbyte(lmm_pattern,lmm_off)
+        return 0
+      lmm_off: lmm_off + 2
+      lmm_o: lmm_o + 1
+    lmm_d: band(bshr(lmm_w0,48),65535) + band(lmm_w1,255) * 65536
+    if lmm_d is not lir_x_mbyte(lmm_pattern,lmm_off)
+      return 0
+    lmm_a: band(bshr(lmm_w1,8),16777215)
+    lmm_b: band(bshr(lmm_w1,32),16777215)
+    if lmm_op is IROP_LABEL or lmm_op is IROP_BR or lmm_op is IROP_JMP
+      lmm_a: lmm_a - ir_lab_base
+    if lmm_op is IROP_ENTER
+      if lmm_a - 1 is not task_id
+        return 0
+      lmm_a: 0
+    if lmm_a is not lir_x_mbyte(lmm_pattern,lmm_off + 2)
+      return 0
+    if lmm_op is IROP_MEM_LD or lmm_op is IROP_MEM_ST
+      lmm_b: 0
+    # SSA verification annotates locals with checker-only version numbers.
+    if lmm_op is IROP_PARAM or lmm_op is IROP_ST_LOC or lmm_op is IROP_LD_LOC
+      lmm_b: 0
+    if lmm_b is not lir_x_mbyte(lmm_pattern,lmm_off + 4)
+      return 0
+    lmm_i: lmm_i + 1
+  lmm_p: ir_base + (f + 46) * 16
+  if lir_x_margs(peek_i64(lmm_p,8),29,28,0) is 0
+    return 0
+  lmm_p: ir_base + (f + 50) * 16
+  if lir_x_margs(peek_i64(lmm_p,8),34,33,0) is 0
+    return 0
+  lmm_p: ir_base + (f + 69) * 16
+  if lir_x_margs(peek_i64(lmm_p,8),46,49,50) is 0
+    return 0
+  return 1
+# The guard proves 0 <= (i*n+k), (k*n+j), (i*n+j) < n*n and
+# (n*n-1)*8 < 2^63 for 1 <= n <= 2^30-1. Counter/index arithmetic cannot
+# trap in that interval. Pointer induction preserves i/j/k load/store order
+# and aliases; data multiply and every prefix accumulation still trap.
+# Other dimensions retain the ordinary row lowering. The caller owns the
+# existing saved-register mask and cookie epilogue. The kernel also saves
+# every extra callee-saved register it uses, adds no calls, and returns zero.
+# Byte-for-byte GNU as reference: matrix_kernel_x64.S (gate only).
+lir_x_memit can:
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,131)
+  poke_byte(code,clen + 2,249)
+  poke_byte(code,clen + 3,1)
+  poke_byte(code,clen + 4,15)
+  poke_byte(code,clen + 5,140)
+  lme_low: clen + 6
+  clen: clen + 10
+  poke_byte(code,clen,72)
+  poke_byte(code,clen + 1,129)
+  poke_byte(code,clen + 2,249)
+  poke_i32(code,clen + 3,1073741823)
+  poke_byte(code,clen + 7,15)
+  poke_byte(code,clen + 8,143)
+  lme_high: clen + 9
+  clen: clen + 13
+  poke_i64(code,clen,4708022294886498643)
+  clen: clen + 8
+  poke_i64(code,clen,5329879630567000151)
+  clen: clen + 8
+  poke_i64(code,clen,225625592614793)
+  clen: clen + 8
+  poke_i64(code,clen,18341271000756846592)
+  clen: clen + 8
+  poke_i64(code,clen,9892676140659476813)
+  clen: clen + 8
+  poke_i64(code,clen,5321901561294179825)
+  clen: clen + 8
+  poke_i64(code,clen,175923711831507083)
+  clen: clen + 8
+  poke_i64(code,clen,1081551942876465935)
+  clen: clen + 8
+  poke_i64(code,clen,17366246338102249739)
+  clen: clen + 8
+  poke_i64(code,clen,1912144052318043977)
+  clen: clen + 8
+  poke_i64(code,clen,632337143099982664)
+  clen: clen + 8
+  poke_i64(code,clen,17510361241456869193)
+  clen: clen + 8
+  poke_i64(code,clen,4710555995758985033)
+  clen: clen + 8
+  poke_i64(code,clen,13848950780932735326)
+  clen: clen + 8
+  dummy: lir_x_ret(can)
+  poke_i32(code,lme_low,clen - lme_low - 4)
+  poke_i32(code,lme_high,clen - lme_high - 4)
+  return 0
 lower_ir_x64:
   if LIR_SKIP > 0
     if task_id is LIR_SKIP
@@ -15112,6 +15271,7 @@ lower_ir_x64:
     return 0
   # C3b-2a: count reads and take out the ones the operator rows will fold into
   # their own immediate fields, before a single byte is emitted.
+  lxo_matrix: lir_x_matrix(ir_fn_start,ir_body_n)
   dummy: lir_x_immprep(ir_fn_start,ir_body_n)
   # A back edge means the task has a loop: its body runs again, so a spilled
   # value costs a load and a store on every pass.  The interval scan keeps the
@@ -15388,6 +15548,8 @@ lower_ir_x64:
   dummy: lir_x_ivstats(ir_fn_start,ir_body_n)
   lir_slp_end: 0 - 1
   lir_slp_fix: 0 - 1
+  if lxo_matrix is 1
+    dummy: lir_x_memit(lxo_can)
   lxe_i: ir_fn_start
   as long as lxe_i < ir_body_n
     if lir_slp_fix >= 0

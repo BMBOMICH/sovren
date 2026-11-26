@@ -43,6 +43,8 @@ CHECKS = [
      [PY, 'tools/fast/f64.py'], 180),
     ('booljoins', 'short-circuit truth tables, branch joins, effects and checked traps',
      [PY, 'tools/fast/boolean_joins.py'], 15),
+    ('matrixi64', 'checked matrix pointer induction, aliases, traps, guards and IR mutants',
+     [PY, 'tools/fast/matrix_kernel.py'], 15),
     ('floatinline', 'pure floating summaries, exact clone metadata, IEEE results and effects',
      [PY, 'tools/fast/float_inline.py'], 15),
     ('f64class', 'all-exponent IEEE classifiers, raw stdin, no-inline lane and mutants',
