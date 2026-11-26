@@ -237,6 +237,8 @@ SR_PASS: 1
 # C3b-2b-1: remove a checked memory row's per-iteration guard only when a
 # canonical counted loop proves the same index and invariant length.
 BCE_PASS: 1
+# Bounded counted-loop x2/x4 expansion, without changing checked operations.
+UNROLL_PASS: 1
 # C2b-2: a loop body with more than this many spilled definitions keeps the
 # parser's emission instead of the lowering (see the gate in the lowering
 # slice).  65535 lowers every body, and it was measured: goose -3.7% but the
@@ -11883,7 +11885,7 @@ lir_x_bc_prove f n head edge:
   if lbc_bs is lbc_slot
     return 0
   if lbc_bs < 0
-    if lir_x_imv(lbc_bound) < 0
+    if lir_x_uconst(lbc_bound) < 0
       return 0
   lbc_up: 0 - 1
   lbc_writes: 0
@@ -12006,6 +12008,238 @@ lir_x_bce f n:
     lbe_i: lbe_i + 1
   dummy: lir_x_rng_fold(f,n)
   return lbe_changed
+# Resolve a nonnegative integer constant through immutable value copies.
+# Wide constants live in the side table and are not IR_KNOWN facts.
+lir_x_uconst v:
+  luc_i: 0
+  as long as luc_i < 8
+    if v < 1 or v > IR_VMAX
+      return 0 - 1
+    luc_row: peek_i64(arena + IR_VDEF_AT,v * 8)
+    if luc_row < 0
+      return 0 - 1
+    luc_p: ir_base + luc_row * 16
+    luc_w0: peek_i64(luc_p,0)
+    luc_w1: peek_i64(luc_p,8)
+    luc_op: band(luc_w0,255)
+    if luc_op is IROP_CONST_I
+      if band(bshr(luc_w0,16),F_SIDE) is F_SIDE
+        return peek_i64(ir_side_base,(band(bshr(luc_w1,32),16777215) - 1) * 8)
+      return band(bshr(luc_w1,8),16777215) - 1
+    if luc_op is not IROP_MOV
+      return 0 - 1
+    v: band(bshr(luc_w1,8),16777215)
+    luc_i: luc_i + 1
+  return 0 - 1
+# A body read must already be defined. A nonconstant header snapshot cannot
+# be reused by a later unrolled iteration because its local may have moved.
+lir_x_uread v head beg row:
+  if v < 1 or v > IR_VMAX
+    return 0
+  lur_def: peek_i64(arena + IR_VDEF_AT,v * 8)
+  if lur_def < 0 or lur_def >= row
+    return 0
+  if lur_def >= head and lur_def < beg
+    lur_op: band(peek_i64(ir_base + lur_def * 16,0),255)
+    if lur_op is not IROP_CONST_I and lur_op is not IROP_CONST_F
+      return 0
+  return 1
+lir_x_umap v beg edge:
+  if v > 0 and v <= IR_VMAX
+    lum_def: peek_i64(arena + IR_VDEF_AT,v * 8)
+    if lum_def >= beg and lum_def < edge
+      return peek_i32(arena + IR_VUSE_AT,v * 4)
+  return v
+# Clone a two/three/four-node memory argument chain in source order. Original
+# chains remain immutable and stores retain their exact ordered byte effects.
+lir_x_uchain packed beg edge:
+  luc_n: band(packed,15)
+  luc_k: bshr(packed,4)
+  luc_j: luc_n
+  as long as luc_j > 0
+    luc_j: luc_j - 1
+    poke_i64(arena + IPS_ARGS,luc_j * 8,peek_i32(arena + IR_ARG_AT,luc_k * 4) + 1)
+    luc_k: peek_i32(arena + IR_ARG_PV,luc_k * 4) - 1
+  luc_saved: ir_arg_head
+  ir_arg_head: 0 - 1
+  luc_j: 0
+  as long as luc_j < luc_n
+    luc_v: lir_x_umap(peek_i64(arena + IPS_ARGS,luc_j * 8),beg,edge)
+    dummy: ir_arg_push(luc_v - 1)
+    luc_j: luc_j + 1
+  luc_result: ir_arg_head * 16 + luc_n
+  ir_arg_head: luc_saved
+  return luc_result
+# Expand one proven zero-origin, unit-step loop with a constant trip count.
+# Only multiples of two/four qualify, so the existing exit test and back edge
+# remain sufficient and no speculative iteration or arithmetic is introduced.
+# Keep the original value ids in the final copy, preserving exit snapshots.
+lir_x_unroll_one f n head edge:
+  luo_proof: lir_x_bc_prove(f,n,head,edge)
+  if luo_proof is 0
+    return n
+  luo_br: band(luo_proof,4194303) - 1
+  luo_up: bshr(luo_proof,22) - 1
+  if luo_up + 1 is not edge
+    return n
+  luo_beg: luo_br + 1
+  if edge - luo_beg > 48 or edge <= luo_beg
+    return n
+  luo_cv: band(bshr(peek_i64(ir_base + luo_br * 16,8),32),16777215)
+  luo_cmp: peek_i64(arena + IR_VDEF_AT,luo_cv * 8)
+  luo_bound: band(bshr(peek_i64(ir_base + luo_cmp * 16,8),32),16777215)
+  luo_count: lir_x_uconst(luo_bound)
+  if luo_count < 2
+    return n
+  luo_factor: 2
+  if band(luo_count,1) is not 0
+    return n
+  if band(luo_count,3) is 0
+    luo_factor: 4
+  luo_extra: (edge - luo_beg) * (luo_factor - 1)
+  if n + luo_extra >= IR_MAX
+    return n
+  if ir_vn + luo_extra + 2 > IR_VMAX
+    return n
+  if ir_arg_n + luo_extra * 4 >= 65536
+    return n
+  if lir_x_vec_match(head,n) > 0
+    return n
+  luo_i: luo_beg
+  as long as luo_i < edge
+    luo_p: ir_base + luo_i * 16
+    luo_w0: peek_i64(luo_p,0)
+    luo_w1: peek_i64(luo_p,8)
+    luo_op: band(luo_w0,255)
+    luo_ok: 0
+    if luo_op >= 3 and luo_op <= 24
+      luo_ok: 1
+    if luo_op is IROP_CONST_I or luo_op is IROP_CONST_F
+      luo_ok: 1
+    if luo_op is IROP_LD_LOC or luo_op is IROP_ST_LOC
+      luo_ok: 1
+    if luo_op is IROP_MOV or luo_op is IROP_NEG or luo_op is IROP_NOT
+      luo_ok: 1
+    if ips_freads(luo_op) > 0
+      luo_ok: 1
+    if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
+      luo_ok: 1
+    if luo_ok is 0
+      return n
+    luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
+    if lir_x_defs(luo_op) is 1
+      if luo_d > 0
+        if peek_i64(arena + IR_VLU_AT,luo_d * 8) > edge
+          return n
+    luo_a: band(bshr(luo_w1,8),16777215)
+    luo_b: band(bshr(luo_w1,32),16777215)
+    luo_reads: lir_x_reads(luo_op)
+    if band(luo_reads,1) is 1
+      if lir_x_uread(luo_a,head,luo_beg,luo_i) is 0
+        return n
+    if band(luo_reads,2) is 2
+      if lir_x_uread(luo_b,head,luo_beg,luo_i) is 0
+        return n
+    if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
+      luo_pk: luo_b - 1
+      luo_an: band(luo_pk,15)
+      if luo_an < 2 or luo_an > 4
+        return n
+      luo_ak: bshr(luo_pk,4)
+      luo_aj: 0
+      as long as luo_aj < luo_an
+        if luo_ak < 0 or luo_ak >= ir_arg_n
+          return n
+        luo_av: peek_i32(arena + IR_ARG_AT,luo_ak * 4) + 1
+        if lir_x_uread(luo_av,head,luo_beg,luo_i) is 0
+          return n
+        luo_ak: peek_i32(arena + IR_ARG_PV,luo_ak * 4) - 1
+        luo_aj: luo_aj + 1
+      if luo_ak is not 0 - 1
+        return n
+    luo_i: luo_i + 1
+  luo_out: 0
+  luo_i: f
+  as long as luo_i < luo_beg
+    luo_p: ir_base + luo_i * 16
+    luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
+    luo_i: luo_i + 1
+  luo_copy: 1
+  as long as luo_copy < luo_factor
+    luo_i: luo_beg
+    as long as luo_i < edge
+      luo_p: ir_base + luo_i * 16
+      luo_w0: peek_i64(luo_p,0)
+      luo_w1: peek_i64(luo_p,8)
+      luo_op: band(luo_w0,255)
+      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
+      if lir_x_defs(luo_op) is 1
+        if luo_d > 0
+          ir_vn: ir_vn + 1
+          poke_i32(arena + IR_VUSE_AT,luo_d * 4,ir_vn + 1)
+          poke_i64(arena + IR_KNOWN_AT,(ir_vn + 1) * 8,0 - 1)
+      luo_i: luo_i + 1
+    luo_i: luo_beg
+    as long as luo_i < edge
+      luo_p: ir_base + luo_i * 16
+      luo_w0: peek_i64(luo_p,0)
+      luo_w1: peek_i64(luo_p,8)
+      luo_op: band(luo_w0,255)
+      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
+      if lir_x_defs(luo_op) is 1
+        if luo_d > 0
+          luo_d: peek_i32(arena + IR_VUSE_AT,luo_d * 4)
+      luo_a: band(bshr(luo_w1,8),16777215)
+      luo_b: band(bshr(luo_w1,32),16777215)
+      luo_reads: lir_x_reads(luo_op)
+      if band(luo_reads,1) is 1
+        luo_a: lir_x_umap(luo_a,luo_beg,edge)
+      if band(luo_reads,2) is 2
+        luo_b: lir_x_umap(luo_b,luo_beg,edge)
+      if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
+        luo_b: lir_x_uchain(luo_b - 1,luo_beg,edge) + 1
+      luo_c0: bor(band(luo_w0,281474976710655),bshl(band(luo_d,65535),48))
+      luo_c1: bshr(luo_d,16) + luo_a * 256
+      luo_c1: bor(luo_c1,bshl(luo_b,32))
+      luo_c1: bor(luo_c1,bshl(bshr(luo_w1,56),56))
+      luo_out: ips_put(arena + IPS_TMP,luo_out,luo_c0,luo_c1)
+      luo_i: luo_i + 1
+    luo_copy: luo_copy + 1
+  luo_i: luo_beg
+  as long as luo_i < n
+    luo_p: ir_base + luo_i * 16
+    luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
+    luo_i: luo_i + 1
+  luo_i: 0
+  as long as luo_i < luo_out
+    luo_p: arena + IPS_TMP + luo_i * 16
+    poke_i64(ir_base + (f + luo_i) * 16,0,peek_i64(luo_p,0))
+    poke_i64(ir_base + (f + luo_i) * 16,8,peek_i64(luo_p,8))
+    luo_i: luo_i + 1
+  lir_iv_ok: 0
+  return f + luo_out
+lir_x_unroll f n:
+  if hi is not 0 or hc_at is not 0
+    return n
+  if n - f > 512 or cfg_n > 64
+    return n
+  if lir_x_matrix(f,n) > 0
+    return n
+  dummy: lir_x_ivals(f,n)
+  dummy: lir_x_argscan(f,n)
+  lup_i: f
+  as long as lup_i < n
+    lup_p: ir_base + lup_i * 16
+    if band(peek_i64(lup_p,0),255) is IROP_JMP
+      lup_t: band(bshr(peek_i64(lup_p,8),8),16777215) - ir_lab_base
+      if lup_t > 0 and lup_t <= cfg_n
+        lup_head: peek_i64(arena + IR_LROW_AT,lup_t * 8)
+        if lup_head >= f and lup_head < lup_i
+          lup_n: lir_x_unroll_one(f,n,lup_head,lup_i)
+          if lup_n is not n
+            return lup_n
+    lup_i: lup_i + 1
+  return n
 #-- C3b-2b: register homes for counted-loop induction slots ---------------
 # A candidate is the local written by `i = i + 1` inside a back-edge span.
 # Allocation has already run: the pass reuses a callee-saved pool register only
@@ -17430,6 +17664,24 @@ close_task:
       ldx_n: ldx_m
     ir_n: ldx_n
     ir_body_n: ldx_n
+  if UNROLL_PASS is 1
+    lun_end: lir_x_unroll(ir_fn_start,ir_body_n)
+    if lun_end is not ir_body_n
+      ir_n: lun_end
+      ir_body_n: lun_end
+      dummy: lir_x_bforward(ir_fn_start,ir_body_n)
+      dummy: lir_x_copies(ir_fn_start,ir_body_n)
+      ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
+      ir_n: ir_body_n
+      if DCE_PASS is 1
+        ldx_n: ir_body_n
+        as long as 1 = 1
+          ldx_m: lir_x_dce(ir_fn_start,ldx_n)
+          if ldx_m is ldx_n
+            leave
+          ldx_n: ldx_m
+        ir_n: ldx_n
+        ir_body_n: ldx_n
   # C2b-2: code motion runs after the dead-row pass, not before it.  The last
   # dead-row pass leaves the interval scan valid for the rows it kept, so the
   # hoist below reuses that scan instead of paying for its own -- the scan

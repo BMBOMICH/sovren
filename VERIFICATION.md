@@ -4372,3 +4372,29 @@ The GCC gap remains open. Reproduce with body_inline.py and
 body_inline_bench.py --baseline <previous-compiler>; evidence is in
 body-inline{,-bench,-goose16,-specialize,-closeout}.json. The counted-loop
 unroller and the complete eight-step roadmap remain unfinished.
+
+
+## 2026-11-26 — proven counted-loop x2/x4 body expansion
+
+The default x86 pass expands a bounded straight-line counted body when its
+zero origin, invariant constant trip count and exactly one unit increment
+prove two/four complete iterations. New value identities and immutable cloned
+memory argument chains preserve operation order, IEEE rounding and checked
+traps. The final copy keeps original value identities. Unknown control exits,
+address escape and changing/header snapshots retain the original loop;
+recognized vector and matrix kernels are preserved. Wide constant bounds
+are decoded from the side table without weakening integer constant facts.
+
+Fresh bootstrap is byte-fixed through three generations and deterministic,
+the launcher builds, conformance is 58/58 and Goose is 16/16. The new gate
+passes 23 cases in native, disabled and SSA lanes, including exact shared
+mapping bytes preceding an overflow trap. Existing body inlining (13 cases,
+four lanes), GEMM (35), vector loops (34), width-257 stencil and the no-cache
+tripwire pass. The unchanged 200M-step wrapping LCG source now measures
+252.270 ms versus 395.856 ms before and 214.608 ms GCC (-O3 -march=native
+-flto), five fresh alternating pinned process samples per lane. This is
+0.637x the prior compiler and 1.175x GCC, including process/timeout overhead.
+
+Reproduce with loop_unroll.py and loop_unroll_bench.py --baseline <prior-cc>.
+Evidence: loop-unroll{,-bench,-goose16,-closeout}.json. Runtime-trip/odd-tail
+unrolling, remaining C3 specialization/audit and roadmap Steps 2–8 stay open.
