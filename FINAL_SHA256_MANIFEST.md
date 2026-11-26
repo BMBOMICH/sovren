@@ -1,6 +1,6 @@
 # Final SHA-256 manifest
 
-Snapshot reflected in 2026-11-27 verification. Compiler executables are
+Snapshot refreshed for the 2026-11-27 Agent 1 process-random canary verification. Compiler executables are
 hashed byte for byte. Text entries are normalized only for CRLF/LF
 checkout differences. Release installs also verify
 [release-files.json](release-files.json) and [sovren-libraries.lock](sovren-libraries.lock).
@@ -24,8 +24,8 @@ checkout differences. Release installs also verify
 | `compilers/apple/watchos/compiler` | 540344 | `0d7553244fe7d6e5a25cee37d628d40a0559a93e08f7d96805771d773b1dcd12` |
 | `compilers/linux/arm64-shared-object/compiler` | 531000 | `da933cd3164a33f4adf71000b973182a4235e82654766e0245cce547b91e49ae` |
 | `compilers/linux/arm64/compiler` | 539592 | `830c1b6db13dd02187205db2027f9f0084502d587c019a6c0634c1b4d402ccd4` |
-| `compilers/linux/arm64/compiler.arm64` | 427932 | `fbca2a383e68b33e53635d4b60b3f8dc80ee3cdcc58e11e0933720ff3a8d4dfb` |
-| `compilers/linux/compiler` | 626359 | `fe3b44eb497a5fe46a0beb063c474528e4b91517ae2bf93986ec55b7e6ee7434` |
+| `compilers/linux/arm64/compiler.arm64` | 436608 | `647a1c745bb2166e412d33cb7542ff4d5a05fa695a04b53e3170053f5b3761db` |
+| `compilers/linux/compiler` | 626377 | `60d8f76cfea744e3ffff9324e4e3810c4de6bfdb3264bf4414367da95f739ea6` |
 | `compilers/linux/compiler.old-cport` | 320304 | `4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7` |
 | `compilers/operating-systems/dragonfly/compiler` | 263495 | `fe25804416bbab0fa3c835296569de68961a5e7795b4ac81b266d14a81ab06ad` |
 | `compilers/operating-systems/freebsd/compiler` | 263519 | `6590d3a514234e042d0ad54c856ca151326d1210fe31161e121c81cd8986dd6b` |
@@ -52,9 +52,9 @@ checkout differences. Release installs also verify
 | `compilers/windows/store/compiler` | 1425952 | `fc1b0bbd7f91c72d5c1c50b48d36f64154c87a145e2074c940ed4a702c4f18fd` |
 | `install.ps1` | 287 | `bc1f529d13a44cfc36798322935dfed00bc3122acd97a3ff4aedf65f364c04db` |
 | `install.sh` | 117 | `f58736a381a05f4ef812c82fa20496c49b246e21b6caee0afbee4cc80cab4a4c` |
-| `release-files.json` | 2022 | `0b00b27cc4ac9f7836c25bb8d5f7267c4b680fb71ed08780d448184bc88e07f2` |
-| `sovren-libraries.lock` | 46224 | `b19d7a2201ced13ff8cc0b5ca6297abe840be9d48a14c6a433b19b668a72be3c` |
-| `tools/fast/native_core.sov` | 728063 | `71e9bc252ae45c2e73349e447b4e59a87177d4c25ce580ccc9db31fb281b6ac3` |
-| `tools/fast/native_core_arm64.sov` | 271919 | `644fc54bb7550325990904a3e6ad91b8f26e8eac5398d26e8835349ddb676625` |
-| `tools/fast/rt.sov` | 35957 | `88ab1b90cf0d42cb76a2f3b836634c2d312cbfa04f5391382256bb221f42221f` |
-| `tools/fast/rt_arm64.sov` | 28289 | `b41eda519c6e17ec71c59b8d75f6a058726d67ed924f3511a3aacdb3d565b1ed` |
+| `release-files.json` | 2022 | `4941807838d2923b17a3bdaa58f5cb0fcffb6bc03d87dd98b3f167535e4df1dc` |
+| `sovren-libraries.lock` | 46224 | `8d7ca9211b15d7983098ed351322b721a494bde0b9815b589c4f6e08785a3555` |
+| `tools/fast/native_core.sov` | 727947 | `8a1280514063e1b21888719537ffa4fbc49293a47747d6a06963731950cc8ea9` |
+| `tools/fast/native_core_arm64.sov` | 276267 | `d7c05452ef5145d76aa5e468e31775e10ed6d7cc1fea27c496123e12c6cce07e` |
+| `tools/fast/rt.sov` | 37881 | `d6671a8836314806a7652a5a75d69066a4e009261363b76b1cc772fdc0b971e2` |
+| `tools/fast/rt_arm64.sov` | 30218 | `ce4e0f9b07bebaa03ea68d59ffbce1c1b8dd9635a37b8a417277061d7afab43e` |

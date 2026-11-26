@@ -12,11 +12,21 @@ integrity, and the identity of compiler and library inputs.
 | Boundary | Current mitigation | Coverage limit |
 | --- | --- | --- |
 | Source and imports | Bounded input windows, private mappings, checked symbol and value limits, positioned diagnostics | Files are expected to stay stable during compilation; large graph and value capacities remain |
-| Generated Linux code | W^X ELF mappings, PIE, non-executable stack, stack canaries and checked arithmetic where enabled | Unsafe code and explicitly granted capabilities can exceed the checked policy |
+| Generated Linux code | W^X ELF mappings, PIE, non-executable stack, resolved endbr64/bti c task entries, process-random stack canaries and checked arithmetic where enabled | Canaries cover frames selected by the existing eight-slot policy; unsafe code and explicitly granted capabilities can exceed the checked policy |
 | Run and output | Sealed Linux memory file for default run, explicit-output ELF written via a temporary file and rename | Native ARM64 memory-file execution still needs a host run; QEMU execveat was unsuccessful |
-| Secrets and crypto | Runtime wipe primitive, lockdown support, per-call AES contexts and table-free portable substitution | Heap and whole-program secret-flow rules are partial; crypto timing and independent audits are incomplete |
+| Secrets and crypto | Live bump coverage, growing registry for every slab/large mapping, checked dumpability, copied-key and HMAC/KDF scratch wipes, per-call AES contexts and table-free portable substitution | Heap hardening applies to the live snapshot when requested; future allocations require another request. Whole-program secret-flow rules, crypto timing and independent audits remain incomplete |
 | Local package | SHA-256 pins verified before installing the package or reusing an existing release directory | The local manifest is the trust root; no signed remote registry or update channel is provided |
 | External targets | Separate emit, load, execute and native columns | Binary format recognition and emulation do not confer native OS or device verification |
+
+Linux canary keys come from the first eight bytes of the kernel-provided
+AT_RANDOM entry before any generated task executes. Missing or null seed
+entries trap; there is no predictable fallback. The key is shared within the
+process and kept in a writable data cell. Arbitrary memory disclosure or
+arbitrary writes can defeat this mitigation. The binary file still contains
+only a zero initializer; output bytes and build IDs remain deterministic.
+The native x86 and ARM64 QEMU tests compare the live key with their actual
+auxiliary vectors and corrupt every cookie bit. This does not certify CET/BTI
+enforcement on the WSL CPU or any native ARM64 device.
 
 A compromised kernel, compiler, or installer trust root can defeat these
 controls. See [SECURITY.md](SECURITY.md) for responsible disclosure and

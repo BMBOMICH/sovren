@@ -306,6 +306,8 @@ frame_patch: 0
 can_slot: 0
 can_pos: 0
 canary_addr: 0
+canary_off: 0 - 1
+can_seed_fix: 0
 sw_sha_addr: 0
 hw_aes_enc_addr: 0
 hw_aes_dec_addr: 0
@@ -7069,7 +7071,8 @@ lower_ir_arm64:
   if lao_can >= 0
     # the cookie is built in x10, not x1: the rows that follow bind parameters
     # from the caller's frame, and a helper that clobbers x1 is not assumed.
-    a64_num_x(10,1511506142)
+    dummy: rf_emit(10,canary_data())
+    a64_ldr_x(10,10,0)
     a64_eor_reg(10,29,10)
     a64_local_store(10,lao_can)
   lir_fx_n: 0
@@ -7540,7 +7543,8 @@ close_task:
     a64_push(30)
     a64_num_x(11,off)
     emit4(3406496683)            # sub x11,x29,x11
-    a64_num_x(10,1511506142)
+    dummy: rf_emit(10,canary_data())
+    a64_ldr_x(10,10,0)
     emit4(3389653929)            # eor x9,x29,x10
     emit4(4177526784 + 11 * 32 + 9) # str x9,[x11]
     a64_pop(30)
@@ -8444,6 +8448,34 @@ emit_hw:
   return 0
 
 # print_int: rax = value, prints decimal+NL
+# BEGIN generated canary seed
+emit_canary_seed:
+  seed_at: clen
+  emit4(3573752927)
+  emit4(4181721089)
+  emit4(2332101633)
+  emit4(2432712737)
+  emit4(4164977698)
+  emit4(3053453282)
+  emit4(4181721122)
+  emit4(3019899266)
+  emit4(4043334751)
+  emit4(1409286240)
+  emit4(2432712737)
+  emit4(402653179)
+  emit4(4181722146)
+  emit4(3019899074)
+  emit4(4181721154)
+  dummy: rf_emit(9,canary_data())
+  emit4(4177527074)
+  emit4(3596551104)
+  emit4(3558866944)
+  return 0
+# END generated canary seed
+canary_data:
+  if canary_off < 0
+    canary_off: dcell()
+  return canary_off
 emit_prelude:
   ps_addr: clen
   emit4(2852127721)
@@ -8637,8 +8669,8 @@ emit_prelude:
   emit4(3596551104)
   # P1.4b: shared checker; mismatch branches over ret into brk #0.
   canary_addr: clen
-  emit4(3531603968 + (49374 << 5) + 9)   # movz x9,#0xc0de
-  emit4(4070572032 + (23063 << 5) + 9)   # movk x9,#0x5a17,lsl16
+  dummy: rf_emit(9,canary_data())
+  a64_ldr_x(9,9,0)
   emit4(3389587489)                       # eor x1,x1,x9
   emit4(3942711327)                       # cmp x0,x1
   emit4(1409286209)                       # b.ne +2 words (brk)
@@ -9660,6 +9692,9 @@ call_name p n argc:
 
 emit_start:
   emit4(3573752927)            # bti c
+  a64_add_imm(0,31,0)          # original kernel stack
+  can_seed_fix: clen
+  emit4(2483027968)            # bl seed (patched after compilation)
   emit4(4181722080)
   emit4(2432705505)
   emit4(3506471935)
@@ -9811,6 +9846,8 @@ main argc argv:
   dummy: dce_scan(nlen)
   emit_prelude()
   compile_src(nlen)
+  a64_patch26(can_seed_fix,clen)
+  dummy: emit_canary_seed()
   if bad is 65 or bad is 66
     return report(bad)
   # P1.6: bake compile-time capability opt-ins into the runtime data cells.

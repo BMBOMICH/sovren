@@ -1,5 +1,44 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 process-random canaries (Agent 1 isolated worktree)
+
+Both Linux backends seed one process key from the kernel AT_RANDOM auxiliary
+vector before calling any generated task. Missing or null seed entries trap;
+there is no predictable fallback. Protected frames store/check frame-pointer
+xor key. The initializer in the ELF stays zero, so output and source build IDs
+remain reproducible. x86 tasks without protected frames allocate no key cell
+and retain their one-RX-load layout. Coverage retains the existing eight-slot
+frame-selection policy; this does not claim protection for every frame.
+
+The fresh [82-check sweep](tools/fast/evidence/agent1-canary-fast-2026-11-27.json)
+passed every check, including x86 and QEMU ARM64 shipped == gen1 == gen2 ==
+gen3, x86 conformance 58/58 and Goose 16/16. The first attempt found the tracked
+sov/bin/sov shims non-executable in a fresh Git worktree. Their executable bits
+are now recorded, and the failed CLI check passed on retry with unchanged
+compiler sources/hashes. Both raw attempts are retained in the evidence.
+
+Checks cover 4,101 independent x86 encodings, 594 valid/corrupt-cookie probes,
+all 64 cookie bits, six rejected checker mutants, exact live auxiliary-vector
+key matches across 16 fresh processes on each ISA, missing/null seed traps,
+and 66 actual ARM64 checker probes in four bounded shards. Every compiler and
+test process ran serially under /tmp/sovren_wsl.lock with the 1 GiB cap; each
+individual gate had a 15-second deadline. Scratch directories were removed.
+
+The [paired cost measurement](tools/fast/evidence/agent1-canary-cost-2026-11-27.json)
+compares this change with the preceding fixed-cookie compiler and a temporary
+no-guard diagnostic compiler. fib34 was 51.222 ms versus 50.951 ms previously
+(1.0053x), and 1.0026x the no-guard control. The deliberately protected fib30
+was 21.327 ms versus 21.478 ms previously (0.9930x), but 1.0908x its no-guard
+control. The <=3% standard-fib gate is met; a blanket <=3% overhead claim for
+all protected functions would be false. This does not certify hardware CET/BTI
+enforcement or native ARM64 execution. Translation-speed targets remain open.
+
+Shipped x86 SHA-256:
+`60d8f76cfea744e3ffff9324e4e3810c4de6bfdb3264bf4414367da95f739ea6`.
+Shipped ARM64 SHA-256:
+`647a1c745bb2166e412d33cb7542ff4d5a05fa695a04b53e3170053f5b3761db`.
+
+
 ## 2026-11-27 resolved CFI landing pads
 
 Task symbols and all three entry-selection routes on both backends now point
