@@ -28,6 +28,7 @@ def output(path,text,check,append=False):
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--evidence",required=True,type=Path)
     ap.add_argument("--check",action="store_true");ap.add_argument("--allow-partial",action="store_true")
+    ap.add_argument("--windows-evidence", type=Path, help="optional independent native Windows probe")
     a=ap.parse_args();doc=json.loads(a.evidence.read_bytes())
     if doc["input_sha256"]!=pins() or doc["input_drift"]:raise SystemExit("evidence does not match current inputs")
     if not doc["complete_sweep"] and not a.allow_partial:raise SystemExit("final documents require the complete sweep")
@@ -38,11 +39,17 @@ def main():
         if not a.allow_partial:raise SystemExit("evidence check inventory is stale or incomplete")
         doc["complete_sweep"]=False
         doc["pass_all"]=False
+    native = None
+    if a.windows_evidence:
+        from native_windows import input_pins
+        native = json.loads(a.windows_evidence.read_bytes())
+        if native.get("kind") != "native-windows" or native.get("input_drift") or native.get("input_sha256") != input_pins(ROOT):
+            raise SystemExit("native Windows evidence does not match current package inputs")
     rows=doc["checks"];failed=[r["id"] for r in rows if not r["passed"]]
     summary=f"Observed gates: **{doc['passed']}/{doc['total']} passed**."
     scope=("This is a complete sequential sweep." if doc["complete_sweep"] else
            "This is partial preparation evidence and does not qualify a release.")
-    overall="PASS" if doc.get("pass_all") else "FAIL"
+    overall="PASS" if doc.get("pass_all") and (native is None or native.get("pass_all")) else "FAIL"
     details=[summary,"",scope,f"Release qualification: **{overall}**.","",
              "All compile and execution probes use fresh processes, a 15-second",
              "timeout with 2-second kill grace, the shared flock, and a 1 GiB VM cap.",
@@ -65,6 +72,13 @@ def main():
             else:grouped.append(f"{label}: {sum(r['passed'] for r in members)}/{len(members)} exact workloads.")
     if grouped:details[7:7]=grouped+[""]
     details.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in rows)
+    if native:
+        details += ["", "## Native Windows package probe", "",
+                    native["scope"] + ".", "",
+                    "This is PE hello and installer coverage; it does not certify the complete language.",
+                    "", "| Native Windows fixture | Result |", "| --- | --- |"]
+        details.extend(f"| {r['name']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in native["rows"])
+        details += ["", "Package SHA-256: " + str(native["archive_sha256"]) + "."]
     output("FINAL_VERIFICATION_MATRIX.md","# Final verification matrix\n\n"+"\n".join(details),a.check)
     fleet=[]
     for r in rows:
@@ -78,6 +92,11 @@ def main():
     for r in fleet:
         target.append(f"| {r['id']} | {r['emit']} | {r['load']} | {r['execute']} | "
                       f"{'Yes' if r['native_verified'] else 'Unverified'} |")
+    if native:
+        pe = next((r for r in native["rows"] if r["name"] == "native-PE-execute"), {})
+        status = "yes" if pe.get("passed") else "no"
+        target.append(f"| windows-x64 package hello (limited smoke scope) | {status} | {status} | {status} | "
+                      + ("Yes, hello smoke only" if status == "yes" else "Unverified") + " |")
     if not fleet:target.append("| No fleet probes in this evidence | Unverified | Unverified | Unverified | Unverified |")
     output("TARGETS.md","\n".join(target),a.check)
     counts=Counter(r["emit"] for r in fleet)

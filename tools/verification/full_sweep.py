@@ -55,6 +55,18 @@ def plan():
     for name in ("sum","push","strlist","records","tree","interp","graph","words",
                  "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
         add("goose-arm64-"+name,[PY,"tools/verification/goose_arm64.py","--name",name],json_output=True)
+    from dudect import inventory, check_id
+    for lane, cipher, index in inventory():
+        add(check_id(lane, cipher, index), [PY, "tools/verification/dudect.py",
+            "--lane", lane, "--cipher", cipher, "--index", index], json_output=True)
+    add("security-dudect-statistics", [PY, "tools/verification/dudect.py"],
+        json_output=True, aggregate_timing=True)
+    from tls_pkix import CASES
+    for lane in ("x86", "arm64"):
+        for case in CASES:
+            add(f"security-tls-{lane}-{case}",
+                [PY, "tools/verification/tls_pkix.py", "--lane", lane, "--case", case],
+                json_output=True)
     # Explicitly avoid the legacy full master entry point and quick mode.
     spec=importlib.util.spec_from_file_location("master_inventory",ROOT/"tools/verification/master_check.py")
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
@@ -92,6 +104,11 @@ def main():
         for i,check in enumerate(checks):
             evidence=d/"result.json";evidence.unlink(missing_ok=True)
             command=check["command"][:]
+            if check.get("aggregate_timing"):
+                samples=d/"current-timing-samples.json"
+                samples.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
+                    checks={r["id"]:r for r in rows if r["id"].startswith("security-dudect-")})))
+                command.extend(["--aggregate", str(samples)])
             if check.get("json_output"):command.extend(["--output",str(evidence)])
             # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
             scratch=d/"scratch";scratch.mkdir(exist_ok=True)

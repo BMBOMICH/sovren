@@ -683,19 +683,28 @@ def c_hardening(tmp: Path, want_pie: bool) -> tuple[str, str]:
     """
     cc = ROOT / "compilers/linux/compiler"
     bad, notes = [], []
+    mutable = tmp / "mutable.sov"
+    mutable.write_text("counter: 0\nstep n:\n    counter: counter + n\n    return counter\n"
+                       "main argc argv:\n    print step(argc)\n    print step(argc)\n    return 0\n")
     cases = [
+        ("x86-64 mutable", [cc, mutable, "-o", tmp / "mutable.elf"], tmp / "mutable.elf", True),
         ("x86-64 hello", [cc, "tests/hello.sov", "-o", tmp / "h.elf"], tmp / "h.elf", False),
-        ("x86-64 fib", [cc, "tests/exec/fib.sov", "-o", tmp / "hb.elf"], tmp / "hb.elf", True),
+        ("x86-64 fib", [cc, "tests/exec/fib.sov", "-o", tmp / "hb.elf"], tmp / "hb.elf", False),
     ]
     a64 = ROOT / "compilers/linux/arm64/compiler.arm64"
     if a64.is_file():
+        cases.append(("arm64 mutable", [a64, mutable, "-o", tmp / "mutable.a64"], tmp / "mutable.a64", True))
         cases.append(("arm64 hello", [a64, "tests/hello.sov", "-o", tmp / "h.a64"], tmp / "h.a64", False))
-        cases.append(("arm64 fib", [a64, "tests/exec/fib.sov", "-o", tmp / "hb.a64"], tmp / "hb.a64", True))
+        cases.append(("arm64 fib", [a64, "tests/exec/fib.sov", "-o", tmp / "hb.a64"], tmp / "hb.a64", False))
     for label, argv, out, has_data in cases:
         rc, _, err = run(argv, timeout=300)
         if rc != 0 or not out.is_file():
             bad.append(f"{label}: compile rc={rc} {err.strip()[:40]}")
             continue
+        if has_data:
+            rc, stdout, stderr = run([out], timeout=15)
+            if (rc, stdout, stderr) != (0, "1\n2\n", ""):
+                bad.append(f"{label}: mutable-global execution mismatch rc={rc}")
         h = _elf_hardening(out)
         if h["wx"]:
             bad.append(f"{label}: writable+executable PT_LOAD")
@@ -917,7 +926,9 @@ def c_timing(tmp: Path) -> tuple[str, str]:
         ts = []
         for _ in range(n):
             t0 = time.perf_counter()
-            run(argv)
+            rc, stdout, stderr = run(argv)
+            if rc != 0:
+                raise RuntimeError(f"timing command failed rc={rc}: {stderr[:160]}")
             ts.append((time.perf_counter() - t0) * 1000)
         ts.sort()
         return ts
@@ -935,10 +946,10 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     # The spawn+launch floor is measured with the same harness, so the
     # self-compile row can be read against the plan's C-launcher numbers.
     floor = measure([cc, "tests/hello.sov", "-o", tmp / "f.elf"])
-    times = measure([cc, src, "-o", tmp / "t.elf", "--allow-fs"])
+    times = measure([cc, src, "-o", tmp / "t.elf", "--unsafe", "--allow-fs"])
     med = times[len(times) // 2]
     delta = times[0] - floor[0]
-    work = insn([cc, src, "-o", tmp / "ti.elf", "--allow-fs"])
+    work = insn([cc, src, "-o", tmp / "ti.elf", "--unsafe", "--allow-fs"])
     lock = json.loads(LOCK.read_text()) if LOCK.is_file() else {}
     base = lock.get("compile_body_ms_min")
     wall_lock = lock.get("self_compile_ms_min")

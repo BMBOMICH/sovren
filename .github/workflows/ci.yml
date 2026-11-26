@@ -34,3 +34,22 @@ jobs:
           name: full-verification-evidence
           path: tools/fast/evidence/final-suite.json
           if-no-files-found: error
+
+  windows-package:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Preserve exact repository bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Native PowerShell installation and PE execution
+        run: python -B tools/verification/native_windows.py --output native-windows.json
+      - name: Retain native Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-package-evidence
+          path: native-windows.json
+          if-no-files-found: error

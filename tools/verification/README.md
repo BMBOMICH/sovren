@@ -25,7 +25,7 @@ the starting checkout. Every current entry is checked. Transitive source
 files are separately Git-commit and SHA-256 pinned in sovren-libraries.
 Facade classification is not import qualification or execution certification.
 
-The 82-workload inventory is compiled completely; only entries with an
+The historical 82-workload inventory and every currently retained addition are compiled completely; only entries with an
 existing independent output hash claim execution correctness. Other entries
 are explicitly compile/container checks. Goose checks use exact named
 independent C twins on x86 and QEMU ARM64. QEMU never counts as native hardware.
@@ -43,3 +43,15 @@ for preparing explicitly incomplete drafts, never a release promotion.
 
 Result JSON is an audit deliverable. No test ever reads an earlier result
 to skip work or recover a compiled artifact.
+
+TLS/PKIX runs as separate parser/capability and individual certificate fixtures
+on each ISA. Timing samples also have separate bounded processes. The Welch
+screen reads only samples generated earlier in the same invocation; missing
+samples fail. That temporary aggregation is audit analysis within one sweep,
+not a persisted result cache, and it does not prove constant-time behavior.
+
+On Windows, run python -B tools/verification/native_windows.py --output FILE.
+It imposes a 1 GiB inherited process-memory job limit and 15-second child
+deadlines, installs a standalone ZIP into a fresh temporary directory, checks
+both aliases and natively compiles/runs PE hello. Pass its fresh output to
+render.py --windows-evidence FILE to include this narrowly scoped native result.

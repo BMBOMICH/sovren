@@ -10,12 +10,10 @@ from common import ROOT, constrain, pins, report, run
 # Each function is an independent fresh process. Known failures are fatal.
 CHECKS={
  "security-crypto":("c_wave5_crypto",()),
- "security-tls-pkix":("c_wave5_tls_pkix",()),
  "security-seccomp":("c_p16_seccomp",()),
  "security-secret":("c_p17_secret",()),
  "security-argv-output":("c_p18_argv_output",()),
  "security-canary":("c_p14_canary",()),
- "security-dudect":("c_p13_dudect",()),
  "security-wx":("c_hardening",(False,)),
  "security-pie":("c_hardening",(True,)),
  "security-pe":("c_hardening_pe",()),

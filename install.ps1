@@ -15,6 +15,7 @@ if ($Archive) { $InstallArguments += @("--archive", $Archive) }
 $LocalInstaller = Join-Path $PSScriptRoot "tools/release/install.py"
 if (Test-Path -LiteralPath $LocalInstaller) {
     & $Python -B $LocalInstaller @InstallArguments
+    $InstallExitCode = $LASTEXITCODE
 } else {
     $Bootstrap = @'
 """Pinned local or HTTPS release installation; no mutable release tag trust."""
@@ -93,6 +94,14 @@ if __name__=="__main__":
         print(f"install: {exc}",file=sys.stderr);raise SystemExit(2)
 
 '@
-    & $Python -B -c $Bootstrap @InstallArguments
+    $BootstrapPath = [System.IO.Path]::GetTempFileName()
+    try {
+        $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($BootstrapPath, $Bootstrap, $Utf8NoBom)
+        & $Python -B $BootstrapPath @InstallArguments
+        $InstallExitCode = $LASTEXITCODE
+    } finally {
+        Remove-Item -LiteralPath $BootstrapPath -ErrorAction SilentlyContinue
+    }
 }
-exit $LASTEXITCODE
+exit $InstallExitCode

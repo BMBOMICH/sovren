@@ -63,6 +63,18 @@ def main():
                 median,minimum=map(int,measured["stdout"].split());row.update(median_ns=median,min_ns=minimum)
                 if a.case=="self-compile":
                     value=source.stat().st_size*1000/median;row.update(value=value,unit="MB/s",passed=value>=threshold)
+                    assembler=ROOT/"sovren-assembler/sa";asm_source=ROOT/"sovren-assembler/sa.asm"
+                    parity=dict(name="self-compile-assembler-parity",passed=False)
+                    if assembler.is_file() and asm_source.is_file():
+                        asm_command=[assembler,asm_source,d/"assembler-output"]
+                        asm_proof=run(asm_command)
+                        control=run([launcher,"7",*asm_command]) if asm_proof["rc"]==0 else asm_proof
+                        parity.update(result=control,reference_source_sha256=sha(asm_source.read_bytes()),
+                                      reference_command=list(map(str,asm_command)))
+                        if control["rc"]==0:
+                            asm_ns=int(control["stdout"].split()[0]);ratio=median/asm_ns
+                            parity.update(value=ratio,unit="Sovren/assembler self-build",threshold=1.0,passed=ratio<=1.0)
+                    rows.append(parity)
                 elif reference is not None:
                     control=run([launcher,"7",native]);row["control"]=control
                     if control["rc"]==0:

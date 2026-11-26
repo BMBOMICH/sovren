@@ -32,14 +32,27 @@ def pins(paths=INPUTS):
     library = sorted((ROOT / "library").rglob("*.sov"))
     inventory = "\\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library)
     result["@library-tree"] = sha(inventory.encode())
-    for p in ("bin/sov.py", "compilers/registry.json", "tests/conformance/full_language_cases.json"):
+    for p in ("bin/sov.py", "bin/sov", "sov", "install.sh", "install.ps1",
+              "release-files.json", "sovren-libraries.lock", "sovren-libraries/registry.json",
+              "compilers/registry.json", "tests/conformance/full_language_cases.json"):
         result[p] = sha((ROOT / p).read_bytes())
+    registry = json.loads((ROOT / "compilers/registry.json").read_bytes())
+    drivers = {e.get("executable") for e in registry["entries"]}
+    for entry in registry["entries"]:
+        drivers.update(row.get("path") for row in entry.get("native_host_executables", []))
+    release = json.loads((ROOT / "release-files.json").read_bytes())
+    drivers.update(release["files"])
+    drivers.add("sovren-assembler/sa")
+    for name in sorted(n for n in drivers if n):
+        path = ROOT / name
+        result[name] = sha(path.read_bytes()) if path.is_file() else "MISSING"
     audit = []
-    for base in ("tools/verification", "tools/release", "tools/fast", "tests/conformance", "tests/gates"):
+    for base in ("tools/verification", "tools/release", "tools/fast", "tests/conformance", "tests/gates", "bin"):
         for p in sorted((ROOT / base).rglob("*")):
             if p.is_file() and "evidence" not in p.parts and p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in"):
                 audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
-    for name in ("bootstrap.sh", ".github/workflows/ci.yml"):
+    for name in ("bootstrap.sh", ".github/workflows/ci.yml", "tools/install_local.py", "tools/release_pins.py",
+                 "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result
@@ -69,5 +82,8 @@ def report(kind, rows, output, before, **extra):
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    for row in rows:
+        if not row["passed"]:
+            print("FAIL " + json.dumps(row, sort_keys=True)[:1800], flush=True)
     print(f"{kind}: {result['passed']}/{len(rows)}" + (" INPUT DRIFT" if drift else ""), flush=True)
     return 0 if result["pass_all"] else 1

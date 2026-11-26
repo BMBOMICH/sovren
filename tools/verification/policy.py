@@ -23,7 +23,7 @@ def main():
     rows.append(dict(name="no-legacy-sugar-engine",passed=not violations,violations=violations))
     rows.append(dict(name="canonical-grammar-present",passed=(ROOT/"SYNTAX.md").is_file()))
     rows.append(dict(name="legacy-artifacts-untouched",passed=not __import__("subprocess").check_output(
-        ["git","diff","43018ab","--","compilers/linux/compiler.old-cport","compilers/linux/arm64/compiler"],
+        ["git","diff","43018ab","--","compilers/linux/compiler.old-cport","compilers/linux/arm64/compiler", "sovren-assembler/sa"],
         cwd=ROOT)))
     return report("release-policy",rows,a.output,before)
 if __name__=="__main__":raise SystemExit(main())
