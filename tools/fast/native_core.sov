@@ -525,7 +525,7 @@ frame_patch: 0
 # P1.4b: per-function canary slot/position and the shared check stub.
 can_slot: 0
 can_pos: 0
-canary_addr: 0
+canary_off: 0 - 1
 pr_pos: 0
 spill_hi: 0
 rt_start: 0
@@ -8617,14 +8617,14 @@ open_task q wl np_pos colon ln:
   # P1.4b: emit a placeholder store now, then select the canary slot after all
   # locals are known.  This leaves local/register allocation unchanged.
   can_pos: clen
-  poke_byte(code,clen,72)        # mov rax,rbp
-  poke_byte(code,clen+1,137)
-  poke_byte(code,clen+2,232)
-  poke_byte(code,clen+3,185)     # mov ecx,imm32
-  poke_i32(code,clen+4,1511506142)
-  poke_byte(code,clen+8,72)      # xor rax,rcx
-  poke_byte(code,clen+9,49)
-  poke_byte(code,clen+10,200)
+  poke_byte(code,clen,72)        # mov rax,[rip+key] (registered if retained)
+  poke_byte(code,clen+1,139)
+  poke_byte(code,clen+2,5)
+  poke_i32(code,clen+3,0)
+  poke_byte(code,clen+7,72)      # xor rax,rbp
+  poke_byte(code,clen+8,49)
+  poke_byte(code,clen+9,232)
+  poke_byte(code,clen+10,144)
   poke_byte(code,clen+11,72)     # mov [rbp-disp32],rax
   poke_byte(code,clen+12,137)
   poke_byte(code,clen+13,133)
@@ -12803,26 +12803,33 @@ lxs_mask_pop:
     lmp_b: lmp_b - 1
   return 0
 
-# C3b-2b-2aa: inline the existing stored == (rbp xor 0x5a17c0de) check.
-# Only r11 and flags are scratch; rax and all argument/home registers survive.
-# Entropy policy is unchanged. A mismatch still executes ud2 immediately.
+# One lazily allocated process key, seeded before the first protected call.
+# Runtime-free images without protected frames retain their read-only layout.
+canary_data:
+  if canary_off < 0
+    canary_off: dcell()
+  dat_mut: 1
+  return canary_off
+# Only r11 and flags are scratch; rax and every ABI/home register survive.
 emit_canary_check slot:
   ecc_off: 0 - (slot + 1) * 8
-  poke_byte(code,clen,65)
-  poke_byte(code,clen + 1,187)
-  poke_i32(code,clen + 2,1511506142)
-  poke_byte(code,clen + 6,73)
-  poke_byte(code,clen + 7,49)
-  poke_byte(code,clen + 8,235)
-  poke_byte(code,clen + 9,76)
-  poke_byte(code,clen + 10,57)
-  poke_byte(code,clen + 11,157)
-  poke_i32(code,clen + 12,ecc_off)
-  poke_byte(code,clen + 16,116)
-  poke_byte(code,clen + 17,2)
-  poke_byte(code,clen + 18,15)
-  poke_byte(code,clen + 19,11)
-  clen: clen + 20
+  poke_byte(code,clen,76)        # mov r11,[rip+key]
+  poke_byte(code,clen + 1,139)
+  poke_byte(code,clen + 2,29)
+  clen: clen + 3
+  dummy: rf_add(canary_data())
+  poke_byte(code,clen,73)        # xor r11,rbp
+  poke_byte(code,clen + 1,49)
+  poke_byte(code,clen + 2,235)
+  poke_byte(code,clen + 3,76)    # cmp [rbp-disp32],r11
+  poke_byte(code,clen + 4,57)
+  poke_byte(code,clen + 5,157)
+  poke_i32(code,clen + 6,ecc_off)
+  poke_byte(code,clen + 10,116)
+  poke_byte(code,clen + 11,2)
+  poke_byte(code,clen + 12,15)
+  poke_byte(code,clen + 13,11)
+  clen: clen + 14
   return 0
 lir_x_ret cs:
   dummy: lxs_mask_pop()
@@ -16594,20 +16601,15 @@ lower_ir_x64:
     # The cookie is built in r11, not rcx: the rows that follow bind the
     # parameters out of the ABI registers, and rcx is the fourth of them.
     # (The parser can use rcx here because it stores its parameters first.)
-    poke_byte(code,clen,72)
-    poke_byte(code,clen + 1,137)
+    dummy: hot_ld_rax(canary_data())
+    poke_byte(code,clen,72)      # xor rax,rbp
+    poke_byte(code,clen + 1,49)
     poke_byte(code,clen + 2,232)
-    poke_byte(code,clen + 3,65)
-    poke_byte(code,clen + 4,187)
-    poke_i32(code,clen + 5,1511506142)
-    poke_byte(code,clen + 9,76)
-    poke_byte(code,clen + 10,49)
-    poke_byte(code,clen + 11,216)
-    poke_byte(code,clen + 12,72)
-    poke_byte(code,clen + 13,137)
-    poke_byte(code,clen + 14,133)
-    poke_i32(code,clen + 15,4294967296 - (lxo_can + 1) * 8)
-    clen: clen + 19
+    poke_byte(code,clen + 3,72)
+    poke_byte(code,clen + 4,137)
+    poke_byte(code,clen + 5,133)
+    poke_i32(code,clen + 6,4294967296 - (lxo_can + 1) * 8)
+    clen: clen + 10
   if stencil_cpu >= 0
     dummy: lir_x_vec_save()
     dummy: lir_x_stencil_cap()
@@ -17699,6 +17701,7 @@ close_task:
     can_slot: frame_n
     frame_n: frame_n + 1
     poke_i32(code,can_pos+14,4294967296 - (can_slot + 1) * 8)
+    dummy: rf_at(can_pos + 3,canary_data())
     dummy: emit_canary_check(can_slot)
   if not
     dummy: fx_insr(6,can_pos,18,0)
@@ -23038,6 +23041,36 @@ emit_gemm_f64_kernel:
   clen: clen + 8
   return 0
 # END generated math kernels
+# BEGIN generated canary seed
+emit_canary_seed:
+  seed_at: clen
+  poke_i64(code,clen,2613366829331910643)
+  clen: clen + 8
+  poke_i64(code,clen,10036299000972134408)
+  clen: clen + 8
+  poke_i64(code,clen,13872573429628225537)
+  clen: clen + 8
+  poke_i64(code,clen,13872573398653662325)
+  clen: clen + 8
+  poke_i64(code,clen,465025216671129716)
+  clen: clen + 8
+  poke_i64(code,clen,10036532263937737544)
+  clen: clen + 8
+  poke_i64(code,clen,5191371365693261889)
+  clen: clen + 8
+  poke_i64(code,clen,23778033803)
+  clen: clen + 8
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  poke_byte(code,clen,15)
+  clen: clen + 1
+  poke_byte(code,clen,11)
+  clen: clen + 1
+  dummy: rf_at(seed_at + 61,canary_data())
+  return 0
+# END generated canary seed
 emit_prelude:
   # C3a-2: buffered print group.  One blob carries both entry points: the
   # append pump at pw_addr and the flush at pw_addr + 204.  Its four
@@ -23293,22 +23326,6 @@ emit_prelude:
   if band(pre_f,8) is 8
     dummy: emit_gemm_f64_kernel()
   dummy: emit_simd()
-  # P1.4b: shared check.  rdi = stored value, rsi = frame pointer; mismatch
-  # executes ud2 immediately.
-  canary_addr: clen
-  poke_byte(code,clen,72)        # xor rsi,imm32
-  poke_byte(code,clen+1,129)
-  poke_byte(code,clen+2,246)
-  poke_i32(code,clen+3,1511506142)
-  poke_byte(code,clen+7,72)      # cmp rdi,rsi
-  poke_byte(code,clen+8,57)
-  poke_byte(code,clen+9,247)
-  poke_byte(code,clen+10,117)    # jne +1 -> ud2
-  poke_byte(code,clen+11,1)
-  poke_byte(code,clen+12,195)    # ret
-  poke_byte(code,clen+13,15)     # ud2
-  poke_byte(code,clen+14,11)
-  clen: clen+15
   # P4.1: an image that reaches no runtime helper installs the core seccomp
   # allow-list from this prelude instead of linking _sov_startup for it.
   if need_rt is 0
@@ -24211,6 +24228,11 @@ main argc argv:
     dat_mut: 1
   # The ELF entry is a landing pad as well as every callable task.
   dummy: hot_endbr()
+  # Reserve one call before startup; it stays a canonical NOP when no
+  # function needs a canary, so no writable key cell is forced on hello.
+  seed_call: clen
+  dummy: mnop(clen,5)
+  clen: clen + 5
   # P1.8: argv comes directly from the initial stack.  The startup choice is
   # emitted only now that main-rooted DCE has produced the runtime verdict.
   if need_rt is 1
@@ -24263,6 +24285,10 @@ main argc argv:
   if buf_on is 1
        poke_i32(code,pbuf_fix,pf_addr - pbuf_fix - 4)
   compile_src(nlen)
+  if canary_off >= 0
+    poke_byte(code,seed_call,232)
+    poke_i32(code,seed_call + 1,clen - seed_call - 5)
+    dummy: emit_canary_seed()
   if bad is 65
     return report(65)
   # P1.6: bake the compile-time capability opt-ins into the runtime's data
