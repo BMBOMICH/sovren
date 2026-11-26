@@ -3581,3 +3581,60 @@ Steps 2-8 are incomplete; the floating inliner is still private and unpromoted.
 
 Evidence: c3b2b2-booljoins-{gate,regression,audit,goose,fpdot,blur,canonical}.json.
 Compiler: `99be009d0a9663e112fb741429adea4eef3392f7128275b3588f9eff17808880`, 586,606 B.
+
+## C3b-2b-2w (2026-11-26, x86-64): inline pure binary64 task summaries
+
+The existing bounded whole-program summary pass now clones pure FADD/FSUB/
+FMUL/FDIV, FSQRT/F2I/I2F, FLT/FEQ and CONST_F rows. Each clone preserves its
+opcode, type, flags, constant side-table reference and spare metadata while
+remapping value operands and caller block/destination. Unary metadata is
+not treated as a value id. The integer constant interpreter explicitly
+declines floating rows/constants; arithmetic order and rounding are unchanged.
+Generic FCMP, global/memory effects, other calls, opaque intrinsics, checked
+traps and unknown branches retain their existing conservative handling.
+
+Runtime imports add an automatic arena-begin call even to pure leaf tasks.
+A summary may omit only the exact first synthetic marker, proved by the
+automatic task flag, expected symbol id and zero arity. Every other row
+still passes the purity whitelist. Explicit resource effects and user calls
+are not erased. Summary limits stay 64 rows/64 values/16 locals with the
+existing per-caller growth budget; no globals or register reservations added.
+
+Registered float_inline.py verifies 16,620 runtime-loaded IEEE results in
+each of normal/trace/SSA/disabled-summary lanes (66,480 results). Coverage
+includes edge-pattern Cartesian products, 1024 seeded random pairs, all nine
+new arithmetic/conversion/comparison opcodes, literal side-table constants,
+signed zeros, subnormals, infinities, NaNs and saturation. NaNs satisfy the
+existing semantic contract and their actual output bytes also match the
+unchanged emitter. All normal/trace/SSA images match. Twenty actual clone
+rows have independently checked op/type/flags/operands/block/def/spare fields.
+Constant arguments, once-only argument effects, global/memory-effect bailout
+and checked overflow are covered. Three compiler mutants are rejected:
+wrong RHS remapping, lost row type, and integer interpretation of float rows.
+
+The committed paired benchmark harness embeds the exact source in evidence,
+compiles both lanes freshly and uses CLOCK_MONOTONIC kernel timings plus
+bounded blocking waits and a pinned CPU. Baseline is bbc0d1c, not gcc.
+For 1,000,000 elements x10, the ordinary float multiply/add wrapper map
+falls from 63.066 ms to 29.189 ms (31 pairs, median paired ratio 0.465x;
+checksum 3996982024). This auxiliary row does not replace any canonical row.
+The unchanged pinned math1000 fixture improves 175.5 -> 164.7 us against
+the prior compiler (101 pairs, median paired ratio 0.939x); every quantized
+snapshot payload matches its independent reference. No libm parity claimed.
+
+Fresh canonical-versus-gcc runs (31 samples) report matmul 77.777/22.677 ms
+(3.430x), math 178.9/35.3 us (5.068x). fpdot is 4.308/3.682 ms, 1.170x
+gcc -O2, checksum 1299285759741. Self/hello paired compile medians are
+91.224/90.631 ms and 2.125/2.025 ms; median paired ratios 1.001x/1.016x.
+The <=1.2x math/matmul/blur and translation targets remain open.
+
+Fresh sequential regression passes 39/39 selected checks: conformance
+58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, both canonical fixtures,
+both new semantic gates, independent IR/CFG/SSA/allocation proofs and mutants.
+Fresh bootstrap confirms shipped == gen1 == gen2 == gen3 and determinism.
+All 24 protected hi:1 bodies match 7d21704. ARM64, old-cport and assembler
+remain untouched. Compiler size changes 586,606 -> 588,015 B (+1,409 B).
+Step 1 and Steps 2-8 remain incomplete.
+
+Evidence: c3b2b2-floatinline-{gate,regression,audit,goose,map,math-pair,canonical,fpdot,compile-pair}.json.
+Compiler: `f02a41e78559c4c639978a723e6cf17c982aef1fb0c852c48ade9c1fa4f5a2ee`, 588,015 B.
