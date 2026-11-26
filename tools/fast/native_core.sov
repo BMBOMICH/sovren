@@ -116,6 +116,8 @@ IPS_MAP: 400723968
 IPS_LOC: 400724992
 IPS_ARGS: 400725248
 IPS_FACT: 400725504
+# Exact local type bytes for bounded pure-body summaries, 16 per symbol.
+IPS_TYPES: 402000000
 # Sixteen nested matches, 64 arms each, at most 256 table entries per match.
 MX_STATE: 401000000
 MX_ARMS: 401004096
@@ -9569,12 +9571,15 @@ lir_x_cnst2 op a b:
 # are admitted. Pure binary64 rows are cloned without integer evaluation.  Parameters are raw local slots, never value ids.
 # Forward-only control flow may be evaluated for known arguments. A branch
 # may be cloned away only when its condition is known after substituting the
-# call arguments; unknown or backward edges retain the original call.
+# call arguments. Other small pure bodies retain their original control flow
+# through fresh values/locals/labels and a rebuilt CFG. Closed callees are
+# summarized after their own calls are inlined, giving bottom-up composition.
 ips_used: 0
 ips_result: 0
 ips_inline: 0
 ips_const: 0
 IPS_DUMP: 0
+IPS_BODY: 1
 ips_changed: 0
 ips_value v:
   if v > 0
@@ -9640,6 +9645,14 @@ ips_save f n:
     return 0
   if loc_n > 16
     return 0
+  ipss_l: 0
+  as long as ipss_l < loc_n
+    # A secret local belongs to the callee's wipe scope, which cannot be
+    # erased by pure-body inlining.
+    if band(peek_byte(loc_t,ipss_l),8) is 8
+      return 0
+    poke_byte(arena + IPS_TYPES,task_id * 16 + ipss_l,peek_byte(loc_t,ipss_l))
+    ipss_l: ipss_l + 1
   if ir_vn + 1 > 64
     return 0
   if n - f > 64
@@ -9719,6 +9732,8 @@ ips_save f n:
   poke_i64(arena + IPS_TAB,task_id * 16,ipss_at + 1)
   ipss_desc: ips_used - ipss_at + peek_byte(params,task_id) * 256
   ipss_desc: ipss_desc + ipss_linear * 4096
+  ipss_desc: ipss_desc + loc_n * 65536 + (ir_vn + 1) * 16777216
+  ipss_desc: ipss_desc + cfg_n * 4294967296
   poke_i64(arena + IPS_TAB,task_id * 16 + 8,ipss_desc)
   return 1
 # Resolve a relative block label within a small summary.  A backward branch
@@ -9916,9 +9931,164 @@ ips_eval at count mode block out:
     ips_result: 0
     return out
   return 0 - 1
+# Emit a structural/local row into the bounded splice window, with raw
+# (id+1) fields. Arithmetic rows keep their original types/flags below.
+ips_plain out op block d a b:
+  ipc_tw: TW_I64
+  if op is IROP_LABEL or op is IROP_JMP
+    ipc_tw: TY_NONE
+  ipc_w0: op + ipc_tw * 256 + block * 16777216
+  ipc_w0: bor(ipc_w0,bshl(band(d,65535),48))
+  ipc_w1: bshr(d,16) + a * 256
+  ipc_w1: bor(ipc_w1,bshl(b,32))
+  return ips_put(arena + IPS_TMP,out,ipc_w0,ipc_w1)
+# General small pure bodies retain their branches and loop edges. Locals,
+# values and labels receive fresh identities; every return writes one private
+# result slot and branches to one join. Arguments already ran in the caller.
+# This path never interprets an unknown predicate or speculative arithmetic.
+ips_clone id at count block out:
+  ipc_desc: peek_i64(arena + IPS_TAB,id * 16 + 8)
+  ipc_loc: band(bshr(ipc_desc,16),255)
+  ipc_vals: band(bshr(ipc_desc,24),255)
+  ipc_blocks: bshr(ipc_desc,32)
+  if loc_n + ipc_loc + 1 >= 65535
+    return 0 - 1
+  if cfg_n + ipc_blocks + 1 >= CFG_MAX
+    return 0 - 1
+  if ir_lab_base + cfg_n + ipc_blocks + 1 >= 16777213
+    return 0 - 1
+  if ir_vn + ipc_vals + 2 > IR_VMAX
+    return 0 - 1
+  ipc_slots: loc_n
+  ipc_result: loc_n + ipc_loc + 1
+  ipc_labels: cfg_n
+  ipc_j: 0
+  as long as ipc_j <= ipc_blocks
+    dummy: cfg_new()
+    ipc_j: ipc_j + 1
+  ipc_join: ipc_labels + ipc_blocks
+  ipc_j: 0
+  as long as ipc_j < ipc_loc
+    poke_byte(loc_t,ipc_slots + ipc_j,peek_byte(arena + IPS_TYPES,id * 16 + ipc_j))
+    ipc_j: ipc_j + 1
+  poke_byte(loc_t,ipc_result - 1,0)
+  loc_n: ipc_result
+  ipc_base: ir_vn + 1
+  ir_vn: ir_vn + ipc_vals + 1
+  ipc_zero: ir_vn + 1
+  ipc_j: ipc_base + 1
+  as long as ipc_j <= ipc_zero
+    poke_i64(arena + IR_KNOWN_AT,ipc_j * 8,0 - 1)
+    ipc_j: ipc_j + 1
+  out: ips_plain(out,IROP_CONST_I,block,ipc_zero,1,0)
+  out: ips_plain(out,IROP_ST_LOC,block,ipc_result,ipc_zero,0)
+  ipc_i: 0
+  as long as ipc_i < count
+    ipc_p: arena + IPS_ROWS + (at + ipc_i) * 16
+    ipc_w0: peek_i64(ipc_p,0)
+    ipc_w1: peek_i64(ipc_p,8)
+    ipc_op: band(ipc_w0,255)
+    ipc_d: band(bshr(ipc_w0,48),65535) + band(ipc_w1,255) * 65536
+    ipc_a: band(bshr(ipc_w1,8),16777215)
+    ipc_b: band(bshr(ipc_w1,32),16777215)
+    ipc_blk: ipc_labels + band(bshr(ipc_w0,24),16777215)
+    if ipc_op is not IROP_ENTER
+      if ipc_op is IROP_RET
+        out: ips_plain(out,IROP_ST_LOC,ipc_blk,ipc_result,ipc_base + ipc_a,0)
+        out: ips_plain(out,IROP_JMP,ipc_blk,0,ir_lab_base + ipc_join + 1,0)
+      if not
+        if ipc_op is IROP_PARAM
+          ipc_op: IROP_ST_LOC
+          ipc_d: ipc_d + ipc_slots
+          ipc_a: peek_i64(arena + IPS_ARGS,(ipc_a - 1) * 8)
+          ipc_b: 0
+        if not
+          if ipc_d > 0
+            if ipc_op is IROP_ST_LOC
+              ipc_d: ipc_d + ipc_slots
+            if not
+              ipc_d: ipc_d + ipc_base
+          if ipc_op is IROP_LABEL or ipc_op is IROP_JMP or ipc_op is IROP_BR
+            ipc_a: ipc_a + ir_lab_base + ipc_labels
+            if ipc_op is IROP_BR
+              ipc_b: ipc_b + ipc_base
+          if not
+            if ipc_op is IROP_LD_LOC
+              ipc_a: ipc_a + ipc_slots
+            if not
+              if ipc_op is not IROP_CONST_I and ipc_op is not IROP_CONST_F
+                ipc_a: ipc_a + ipc_base
+                if ipc_op >= 3 and ipc_op <= 24
+                  ipc_b: ipc_b + ipc_base
+                if ips_freads(ipc_op) is 3
+                  ipc_b: ipc_b + ipc_base
+        ipc_c0: band(ipc_w0,16777215) - band(ipc_w0,255) + ipc_op + ipc_blk * 16777216
+        ipc_c0: bor(ipc_c0,bshl(band(ipc_d,65535),48))
+        ipc_c1: bshr(ipc_d,16) + ipc_a * 256
+        ipc_c1: bor(ipc_c1,bshl(ipc_b,32))
+        ipc_c1: bor(ipc_c1,bshl(bshr(ipc_w1,56),56))
+        out: ips_put(arena + IPS_TMP,out,ipc_c0,ipc_c1)
+    ipc_i: ipc_i + 1
+  out: ips_plain(out,IROP_LABEL,ipc_join,0,ir_lab_base + ipc_join + 1,0)
+  ips_result: ipc_result
+  return out
+# Rebuild CFG edges and row ownership after a structural splice. Labels are
+# authoritative; explicit terminators suppress fallthrough, and a conditional
+# retains both its target and physical fallthrough. No source is reread.
+ips_recfg f n:
+  ipc_saved: cfg_n
+  cfg_n: 0
+  cfg_en: 0
+  as long as cfg_n < ipc_saved
+    dummy: cfg_new()
+  ipc_block: 0
+  ipc_before: 0
+  ipc_label: 0 - 1
+  ipc_fall: 1
+  ipc_i: f
+  as long as ipc_i < n
+    ipc_p: ir_base + ipc_i * 16
+    ipc_w0: peek_i64(ipc_p,0)
+    ipc_w1: peek_i64(ipc_p,8)
+    ipc_op: band(ipc_w0,255)
+    if ipc_op is IROP_LABEL
+      ipc_before: ipc_block
+      ipc_label: ipc_i
+      ipc_next: band(bshr(ipc_w1,8),16777215) - ir_lab_base - 1
+      if ipc_next is not ipc_block
+        if ipc_fall is 1
+          dummy: cfg_edge(ipc_block,ipc_next)
+      ipc_block: ipc_next
+      ipc_fall: 1
+    ipc_c0: bor(band(ipc_w0,16777215),bshl(ipc_block,24))
+    ipc_c0: bor(ipc_c0,bshl(bshr(ipc_w0,48),48))
+    poke_i64(ipc_p,0,ipc_c0)
+    if ipc_op is IROP_BR or ipc_op is IROP_JMP
+      ipc_from: ipc_block
+      # Parser conditions place the body's label immediately before BR;
+      # the condition and its false edge still belong to the predecessor.
+      if ipc_op is IROP_BR
+        if ipc_label + 1 is ipc_i
+          ipc_from: ipc_before
+          ipc_c0: bor(band(ipc_w0,16777215),bshl(ipc_from,24))
+          ipc_c0: bor(ipc_c0,bshl(bshr(ipc_w0,48),48))
+          poke_i64(ipc_p,0,ipc_c0)
+      dummy: cfg_edge(ipc_from,band(bshr(ipc_w1,8),16777215) - ir_lab_base - 1)
+    if ipc_op is IROP_JMP
+      ipc_fall: 0
+    if ipc_op is IROP_RET
+      dummy: cfg_edge(ipc_block,1)
+      ipc_fall: 0
+    ipc_i: ipc_i + 1
+  if ipc_fall is 1
+    if ipc_block is not 1
+      dummy: cfg_edge(ipc_block,1)
+  dummy: cfg_dominators()
+  lir_iv_ok: 0
+  return 0
 ips_run f n:
   ips_changed: 0
-  if n + 256 > IR_MAX
+  if n + 1024 > IR_MAX
     return n
   # Most tasks have no eligible call: do not touch the splice window for
   # them and do not rerun constant propagation for an unchanged stream.
@@ -9944,6 +10114,7 @@ ips_run f n:
   ipsr_out: 0
   ipsr_changed: 0
   ipsr_budget: 256
+  ipsr_cfg: 0
   as long as ipsr_i < n
     ipsr_p: ir_base + ipsr_i * 16
     ipsr_w0: peek_i64(ipsr_p,0)
@@ -9997,6 +10168,13 @@ ips_run f n:
                     ipsr_budget: ipsr_budget - ipsr_count
                   if not
                     ir_vn: ipsr_vstart
+                  if ipsr_mode < 0 and IPS_BODY is 1
+                    if ipsr_budget >= ipsr_count * 2 + 4
+                      ipsr_end: ips_clone(ipsr_id,ipsr_at,ipsr_count,ipsr_blk,ipsr_out)
+                      if ipsr_end >= 0
+                        ipsr_mode: 2
+                        ipsr_cfg: 1
+                        ipsr_budget: ipsr_budget - ipsr_count * 2 - 4
           if ipsr_mode >= 0
             ipsr_out: ipsr_end
             ipsr_fl: band(bshr(ipsr_w0,16),255)
@@ -10007,7 +10185,10 @@ ips_run f n:
               ipsr_w1: ipsr_w1 + 256
               ips_const: ips_const + 1
             if not
-              ipsr_w0: ipsr_w0 + IROP_MOV
+              if ipsr_mode is 2
+                ipsr_w0: ipsr_w0 + IROP_LD_LOC
+              if not
+                ipsr_w0: ipsr_w0 + IROP_MOV
               ips_inline: ips_inline + 1
             ipsr_changed: 1
     ipsr_out: ips_put(arena + IPS_TMP,ipsr_out,ipsr_w0,ipsr_w1)
@@ -10021,6 +10202,8 @@ ips_run f n:
     poke_i64(ir_base + (f + ipsr_i) * 16,8,peek_i64(ipsr_p,8))
     ipsr_i: ipsr_i + 1
   lir_iv_ok: 0
+  if ipsr_cfg is 1
+    dummy: ips_recfg(f,f + ipsr_out)
   ips_changed: 1
   return f + ipsr_out
 

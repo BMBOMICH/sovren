@@ -73,6 +73,8 @@ CHECKS = [
      [PY, 'tools/fast/loop_vectors.py'], 15),
     ('stencil', 'eight-pixel checked stencil strips, tails, overlap and CPU fallback',
      [PY, 'tools/fast/stencil.py'], 15),
+    ('body_inline', 'pure-body CFG clones, unknown branches, loops, effects and SSA',
+     [PY, 'tools/fast/body_inline.py'], 15),
     ('specialize', 'pure-call constants/inlining and native dense match tables',
      [PY, 'tools/fast/specialize_match.py'], 15),
     ('printbuffer', 'automatic loop buffering, literal prints and direct-output order',

@@ -4346,3 +4346,29 @@ Evidence: gemm-closeout.json, gemm.json, gemm-matrix-kernel.json,
 gemm-goose16.json, gemm-canonical.json and gemm-f64-roofline.json under
 tools/fast/evidence/. This closes the matrix hardware implementation, not
 the general inliner/unroller or the complete eight-step roadmap.
+
+
+## 2026-11-26 — bottom-up pure-body control-flow inlining
+
+Small pure summaries now retain unknown branches, loops, implicit returns and
+multiple explicit returns through fresh values, typed locals and labels. A
+shared return slot and a rebuilt CFG preserve each path; parser conditional
+labels keep their false edge on the condition predecessor. Earlier closed
+callees are composed before saving their caller summary. Secret locals retain
+their own wipe scope and are excluded. Memory, globals, calls and resource
+effects still retain calls; this does not claim general recursive inlining.
+
+Fresh x86 bootstrap is byte-fixed through three generations, deterministic,
+and builds the launcher; native conformance is 58/58 and Goose is 16/16. The
+new gate verifies 13 cases in native, disabled, SSA and CFG-dump lanes, with
+independent dominator checks and byte-identical diagnostic/SSA images. Existing
+32 specialization/match cases, float/unary summaries, 35 GEMM matrices, 34
+loop-vector cases, 35 stencil checks and 22 allocator/coalescing fixtures pass.
+
+The new two-million-call runtime-predicate fixture reports 8,755.496 us before
+and 6,051.898 us after (0.691x), versus GCC 367.300 us. These are kernel-only
+fresh alternating pinned processes, with the complete i64 checksum equal.
+The GCC gap remains open. Reproduce with body_inline.py and
+body_inline_bench.py --baseline <previous-compiler>; evidence is in
+body-inline{,-bench,-goose16,-specialize,-closeout}.json. The counted-loop
+unroller and the complete eight-step roadmap remain unfinished.
