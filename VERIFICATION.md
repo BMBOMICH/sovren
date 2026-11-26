@@ -4610,3 +4610,59 @@ SOVREN_NO_UPDATE=1. Parallel linking and a remote update source are still
 unimplemented; the CLI does not silently report those operations as done.
 Dual bootstrap, x86 conformance 58/58, Goose 16/16 and the sealed-run check
 passed. This is CLI work, separate from the debug format and fleet port.
+
+
+## 2026-11-27 — bounded verification and roadmap status
+
+The final sequential fast sweep passed **71/71** under a 1 GiB virtual-memory
+cap. Bootstrap reproduced shipped/gen1/gen2/gen3 on both ISAs. Native
+x86 conformance passed **58/58**, x86 Goose passed **16/16**, and the final
+ARM64 corpus under QEMU passed **58/58** across six shards. The wide stencil
+check ran separately within the same deadline. The copy and reload test lanes
+disable both sites of their passes. The floating-point alias mutation uses a
+private allocator lane to exercise release at final use; it is rejected.
+
+The fresh pinned x86 results used this release's compiler hash. The math
+and matrix kernel snapshots and the memory, stencil, and eight integer
+workloads matched their respective byte oracles.
+
+| Workload | Sovren | Reference | Ratio |
+| --- | ---: | ---: | ---: |
+| Binary64 math, 1,000 steps | 32.4 us | 32.9 us GCC | 0.985 |
+| i64 matmul, 256 cubed | 1.388 ms | 21.284 ms GCC | 0.065 |
+| Binary64 FMA matmul, 256 cubed | 1.053 ms | 1.181 ms blocked GCC | 0.891 |
+| Blur, three passes and copies | 293.499 us | 368.100 us native GCC | 0.797 |
+| Set, 8 MiB | 14.190 ms | 16.620 ms glibc | 0.854 |
+| Copy, 8 MiB | 30.431 ms | 32.906 ms glibc | 0.925 |
+| Find, 3,000 x 160 KiB | 30.072 ms | 205.725 ms GCC/glibc | 0.146 |
+| FNV-1a, 16 MiB | 111.199 ms | 28.647 ms GCC | 3.882 |
+| Dictionary, 100k inserts + lookups | 61.810 ms | 9.956 ms GCC | 6.208 |
+
+Binary64, matrix and blur use the pinned kernel scopes. Memory uses the
+8 MiB benchmark's repeated timed operations. Find, hash and dictionary are
+fresh process wall times. Each raw result records the exact scope and
+output hashes. The self-build median was 127.247 ms vs 3.397 ms for sa;
+hello compiled in 2.277 ms to a 1,548-byte image.
+
+Local installation passed on Linux x86-64 and native Windows x64 in
+temporary prefixes. The Windows package built and ran hello and emitted
+24,576 bytes with DllCharacteristics 0x160. Source pins cover 477 files;
+that count is not a library conformance result. Across 39 registered
+targets, 21 produced an expected container, 14 reported memory exhaustion
+under the stated cap, and four produced a different format. Native and
+emulated runs are kept distinct in FINAL_VERIFICATION_MATRIX.md.
+
+| Step | Landed and checked | Open |
+| --- | --- | --- |
+| 1 | FMA math, vector stencil, blocked GEMM and find, bounded inlining/unrolling and the integer audit | General specialization and the slower integer rows |
+| 2 | Private source views, compact line and symbol tables, 64-byte AVX2 scan and reverse IR DCE | Translation and smallest-image targets, keyword dispatch |
+| 3 | Recovered ARM64 fixed point, exclusive atomics, raw source loader and dual bootstrap | Remaining optimizer/instruction ports and native ARM64 run |
+| 4 | Sealed Linux run, AES key isolation, packed substitution and corrected AArch64 decrypt | Remaining secret flow, crypto and RFC 9846/PKIX audit |
+| 5 | Mapped imports, bounded streams and an isolated expansion arena | 5,000-file, 1M-symbol and 200 MB targets, modules and parallel linking |
+| 6 | Existing native semantics reverified | Full typed language, concurrency, C ABI and expanded corpora |
+| 7 | Unified CLI and fresh multi-target audit | DWARF, complete format ports and native fleet qualification |
+| 8 | Pinned local installers, fresh verification, hash manifest and threat model | Published registry and complete roadmap qualification |
+
+The locked old-cport and assembler digests remained unchanged. Evidence
+files in tools/fast/evidence/ carry the final 2026-11-27 date. This closes
+the listed changes and gates, while the remaining roadmap is open.

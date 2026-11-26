@@ -45,12 +45,13 @@ Sovren aims to reduce common native-code failure modes:
   calls fail closed.
 - **Fail-closed linking:** unresolved runtime helpers and unresolved C FFI
   libraries/symbols do not silently become zero stubs.
-- **No manifests:** the compiler reads `.sov` inputs directly; there is no
-  project file parser or dependency-resolution service to trust.
+- **Local package integrity:** the installers check the packaged binaries and
+  library sources against SHA-256 pins from the checkout. Normal compilation
+  reads `.sov` inputs directly and does not contact a dependency service.
 
-The boundary is the current Linux x86-64 and Linux ARM64 validation targets.
-Historical platform backends, modeled interfaces, and unvalidated build
-configurations are outside the v0.1.0 security claim.
+The current Linux x86-64 and emulated ARM64 validation scopes are recorded in
+[THREAT_MODEL.md](THREAT_MODEL.md). The separate Windows x64 package smoke test
+does not extend those security claims to Windows or to other retained targets.
 
 ## Cryptography and TLS
 

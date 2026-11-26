@@ -51,6 +51,16 @@ main:
 '''
 
 
+RHS_REPRO = """use f64
+rhs_home x y:
+    right: f64_add(x,y)
+    difference: f64_sub(x,right)
+    return f64_add(difference,x)
+main:
+    print f64_to_i64(rhs_home(f64_from_i64(6),f64_from_i64(2)))
+"""
+
+
 def run(cmd, data=None):
     return subprocess.run(list(map(str,cmd)),cwd=ROOT,input=data,capture_output=True,timeout=4)
 
@@ -300,9 +310,20 @@ def main():
           lfb_s: 1
 '''
         assert core.count(old)==1
-        compiler=build(cc,core.replace(old,replacement,1),'cc-mutant-rhs-destination',['--unsafe','--allow-fs'])[0]
-        out,_=build(compiler,ORDER_REPRO,'mutant-rhs-destination');p=run([out])
-        assert p.returncode!=0 or p.stdout!=b'6\n8\n','RHS-destination mutant survived';rejected.append('RHS-destination')
+        # The shipping allocator releases an operand after its final row.
+        # Let this private lane reuse an operand at that row, to exercise the
+        # emitter's right-operand alias handling with the same input homes
+        # in the reference and mutant.
+        release='if peek_i64(lfv_occ,lfv_k * 8) <= lfv_i'
+        assert core.count(release)==1
+        sharing=core.replace(release, release+' + 1', 1)
+        ref=build(cc,sharing,'cc-share-rhs',['--unsafe','--allow-fs'])[0]
+        compiler=build(cc,sharing.replace(old,replacement,1),'cc-mutant-rhs-destination',['--unsafe','--allow-fs'])[0]
+        out,_=build(ref,RHS_REPRO,'rhs-destination-reference');p=run([out])
+        assert (p.returncode,p.stdout)==(0,b'4\n'),('RHS destination reference',p.returncode,p.stdout)
+        out,_=build(compiler,RHS_REPRO,'mutant-rhs-destination');p=run([out])
+        assert p.returncode!=0 or p.stdout!=b'4\n','RHS-destination mutant survived'
+        rejected.append('RHS-destination')
         for name,old,new in [
             ('global-rip-offset','  dummy: rf_add(off)\n  return 0\nlir_x_fldx k v:', '  dummy: rf_add(off + 8)\n  return 0\nlir_x_fldx k v:'),
             ('global-high-bank','  if k >= 8\n    poke_byte(code,clen,68)\n    clen: clen + 1\n  poke_byte(code,clen,15)',

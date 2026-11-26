@@ -1,9 +1,13 @@
 # Current project scope
 
-30 native machine-code compilers and all 10 WebAssembly variants are retained. Outdated/ancient targets, firmware, standalone IR products and non-WebAssembly transpilers remain removed. Internal compiler structures and machine-code helper sources are required parts of compilation.
+The registry retains 39 output target IDs. The current self-hosting compilers
+are Linux x86-64 and Linux ARM64. The x86 lane runs on the WSL2 Linux kernel;
+the ARM64 lane runs under QEMU user mode. A separate native Windows x64
+package check built and ran hello. These are different validation scopes.
 
-The language repair stage is complete within the accepted execution boundaries: 40/40 reproducible drivers, 233/233 checks per target, and four-image self fixed points for all 40 targets. See COMPILER_COMPLETENESS.md, TARGETS.md and work/language/ledger.json.
-
-Compiler host support and emitted program targets are distinct: all registered cross drivers run on Linux x86-64, both Windows variants also have native Windows drivers, and self images run through the interfaces recorded in TARGETS.md. Apple device installation/signing and actual foreign OS certification are outside this accepted repair scope.
-
-No compiler/result cache was added. SA translation speed parity is unfinished. Speed work remains paused until the user gives instructions.
+[FINAL_VERIFICATION_MATRIX.md](FINAL_VERIFICATION_MATRIX.md) records the
+fresh emit, load, execute, and native results. Older reports and registry
+certifications describe their recorded hashes and should not be read as
+fresh verification of the current checkout. Cross-target rollout,
+translation parity, advanced language coverage, and the full crypto audit
+remain open.

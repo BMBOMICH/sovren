@@ -14,9 +14,12 @@ Usage:
   tools/fast/fast_verify.py --only selfhost,conformance
 """
 import argparse
+import hashlib
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -30,7 +33,7 @@ CHECKS = [
     ('conformance', 'native semantic corpus (58 cases)',
      [PY, 'tests/conformance/native.py'], 120),
     ('language', '16-case full-language corpus (host-executable lanes)',
-     [PY, 'tests/conformance/language_conformance.py', '--output', '/tmp/sov-lc.json'], 180),
+     [PY, 'tests/conformance/language_conformance.py'], 180),
     ('sugar', 'removed-syntax rejection with positioned diagnostics',
      [SH, 'tests/gates/sugar_reject.sh'], 60),
     ('containers', 'ELF64 / PE64 / Mach-O / Wasm32 container structure',
@@ -76,7 +79,9 @@ CHECKS = [
     ('loopvectors', 'counted-loop/SLP semantics, tails, aliases and CPU fallback',
      [PY, 'tools/fast/loop_vectors.py'], 15),
     ('stencil', 'eight-pixel checked stencil strips, tails, overlap and CPU fallback',
-     [PY, 'tools/fast/stencil.py'], 15),
+     [PY, 'tools/fast/stencil.py', '--widths', '9,10,17'], 15),
+    ('stencil_wide', 'wide stencil strips and checked tail stores under the same deadline',
+     [PY, 'tools/fast/stencil.py', '--widths', '257'], 15),
     ('loop_unroll', 'counted x2/x4 loops, ordered memory, checked traps and SSA',
      [PY, 'tools/fast/loop_unroll.py'], 15),
     ('body_inline', 'pure-body CFG clones, unknown branches, loops, effects and SSA',
@@ -117,6 +122,8 @@ CHECKS = [
      [PY, 'tools/fast/diag.py'], 60),
     ('source_map', 'private source mapping, aligned EOF, pipes and raw diagnostics',
      [PY, 'tools/fast/source_map.py'], 15),
+    ('source_map_arm64', 'ARM64 root/import mappings, streams and capacity diagnostics',
+     [PY, 'tools/fast/source_map.py', '--arm64'], 15),
     ('sizes', 'image sizes and front-end throughput against staged targets',
      [PY, 'tools/fast/sizes.py'], 200),
     ('intrinsic_effects', 'x86 intrinsic results, entry ABI and balanced arena tail calls',
@@ -129,6 +136,8 @@ CHECKS = [
      [PY, 'tools/fast/cfg.py'], 300),
     ('irexec', 'the recorded rows execute to the compiled program (independent IR executor)',
      [PY, 'tools/fast/ir_exec.py'], 180),
+    ('irexec_arm64', 'ARM64 IR executor compares the rows and generated binaries',
+     [PY, 'tools/fast/ir_exec.py', '--arm64'], 15),
     ('lowerir', 'verified straight-line tasks are emitted authoritatively from IR rows',
      [PY, 'tools/fast/lower_ir.py'], 180),
     ('irdiv', 'signed constant div/mod, traps and IR scratch-register preservation',
@@ -168,37 +177,53 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', default='')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--output', type=Path, help='Optional JSON evidence')
     a = ap.parse_args()
     if a.list:
         for cid, desc, _, _ in CHECKS:
             print(f'{cid:<12} {desc}')
         return 0
-    selected = [c for c in CHECKS if not a.only or c[0] in a.only.split(',')]
-    results, total = [], 0.0
-    for cid, desc, cmd, timeout in selected:
-        t0 = time.time()
-        try:
-            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
-            rc, tail = r.returncode, (r.stdout + r.stderr).decode(errors='replace')
-        except FileNotFoundError as exc:
-            rc, tail = 127, str(exc)
-        except subprocess.TimeoutExpired:
-            rc, tail = 124, f'timeout after {timeout}s'
-        dt = time.time() - t0
-        # A wall-clock adjustment during a run must not print a negative
-        # duration or shrink the total; clamp instead of trusting the clock.
-        if dt < 0.0:
-            dt = 0.0
-        total += dt
-        ok = rc == 0
-        results.append((cid, ok, dt, tail))
-        print(f'{"ok  " if ok else "FAIL"} {cid:<12} {dt:7.2f}s  {desc}')
-        if not ok:
-            for line in tail.strip().splitlines()[-12:]:
-                print(f'     | {line}')
-    bad = [c for c in results if not c[1]]
-    print(f'\n{len(results) - len(bad)}/{len(results)} checks passed in {total:.2f}s')
-    return 0 if not bad else 1
+    wanted = set(a.only.split(',')) if a.only else {c[0] for c in CHECKS}
+    unknown = wanted - {c[0] for c in CHECKS}
+    if unknown:
+        ap.error("unknown check(s): " + ", ".join(sorted(unknown)))
+    selected = [c for c in CHECKS if c[0] in wanted]
+    results = []
+    with tempfile.TemporaryDirectory(prefix="sov-fast-check-") as td:
+        for cid, desc, cmd, limit in selected:
+            bound = min(limit, 15)
+            if cid in ("conformance", "language", "goose"):
+                cmd = [*cmd, "--output", str(Path(td) / (cid + ".json"))]
+            t0 = time.monotonic()
+            try:
+                r = subprocess.run(["timeout", "-k", "2s", f"{bound}s", *cmd],
+                                   cwd=ROOT, capture_output=True, timeout=bound + 3,
+                                   env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=td))
+                rc = r.returncode
+                tail = (r.stdout + r.stderr).decode(errors="replace").replace(td, "<scratch>")
+            except FileNotFoundError as exc:
+                rc, tail = 127, str(exc)
+            except subprocess.TimeoutExpired:
+                rc, tail = 124, f"timeout after {bound}s"
+            dt = time.monotonic() - t0
+            ok = rc == 0
+            lines = tail.strip().splitlines()[-12:]
+            results.append(dict(id=cid, rc=rc, passed=ok, seconds=round(dt, 4),
+                                timeout_seconds=bound, tail=lines))
+            print(f'{"ok  " if ok else "FAIL"} {cid:<12} {dt:7.2f}s  {desc}', flush=True)
+            if not ok:
+                for line in lines:
+                    print(f'     | {line}', flush=True)
+    passed = sum(r["passed"] for r in results)
+    total = sum(r["seconds"] for r in results)
+    print(f'\n{passed}/{len(results)} checks passed in {total:.2f}s')
+    if a.output:
+        compiler_paths = ("compilers/linux/compiler", "compilers/linux/arm64/compiler.arm64")
+        evidence = dict(host=list(os.uname()), passed=passed, total=len(results),
+                        compiler_sha256={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
+                                         for p in compiler_paths}, checks=results)
+        a.output.write_text(json.dumps(evidence, indent=2) + "\n")
+    return 0 if passed == len(results) else 1
 
 
 if __name__ == '__main__':

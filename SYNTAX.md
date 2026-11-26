@@ -8,11 +8,22 @@ earlier `emit:` / `<value>:` / `name = expr` shorthands are gone.
 A removed form is a compile error, not a silent expansion:
 
 ```
-$ sovren old.sov
+$ sovren build old.sov
 old.sov:2:10: error: removed syntax '->': indent the body on the next line
 old.sov:2:9:  error: removed syntax ';;': write one statement per line
 use.sov:1:4:  error: removed syntax 'use:': write one 'use <module>' line per module
 ```
+
+The verification scope of the shipped parsers is recorded in
+[CURRENT_SCOPE.md](CURRENT_SCOPE.md). Examples here do not certify unshipped
+generic, foreign ABI, or concurrency extensions.
+
+## Program arguments
+
+A task can take its raw entry arguments as `main argc argv:`.
+`use arg` provides `arg_count()` and `arg_at(i)`. Pass program arguments
+with `sov run file.sov -- first second`. Index 0 names the entry source
+or executable; the program arguments start at index 1.
 
 ## Lines, indentation, blocks
 

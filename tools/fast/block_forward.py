@@ -163,9 +163,14 @@ def main():
     compiler=ROOT/a.compiler;core=(ROOT/'tools/fast/native_core.sov').read_text();rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-block-forward-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td);diag=diagnostic_core(core)
-        call='  dummy: lir_x_bforward(ir_fn_start,ir_body_n)\n';assert core.count(call)==1
+        call='dummy: lir_x_bforward(ir_fn_start,ir_body_n)'
+        sites=[line for line in core.splitlines(keepends=True) if line.strip()==call]
+        assert len(sites)==2, sites
+        off=core
+        for line in sites:
+            off=off.replace('\n'+line,'\n')
         compilers={'normal':compiler}
-        for lane,source in [('trace',diag),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',core.replace(call,''))]:
+        for lane,source in [('trace',diag),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',off)]:
             src=t/(lane+'.sov');src.write_text(source);out=t/lane
             p=run([compiler,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr[-300:])
             compilers[lane]=out
