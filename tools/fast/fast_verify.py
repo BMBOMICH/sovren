@@ -42,6 +42,8 @@ CHECKS = [
      [PY, 'tools/fast/goose.py', '--verify-only'], 120),
     ('value_regions', 'growing value tables and interval-colored spill slots',
      [PY, 'tools/fast/value_regions.py'], 30),
+    ('local_names', 'dense per-task name tables, rehashing and both-ISA generations',
+     [PY, 'tools/fast/local_names.py'], 15),
     ('limits', 'locals/function/input/data ceilings + path independence',
      [PY, 'tools/fast/limits.py'], 120),
     ('text_find', 'bounded native and scalar text find versus bytes.find at guard pages',

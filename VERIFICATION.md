@@ -1,5 +1,24 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 dense local-name tables
+
+Both ISAs now start each task with 64 local-name buckets and rehash at 50%
+occupancy, retaining stable slot IDs and fresh type bytes. Probes and the
+existing maximum remain bounded. This removes source-size-driven table
+touches: [measured minor faults](tools/fast/evidence/local-name-faults-2026-11-27.json)
+fell from 2,738 to 1,804.5 per self-build (34.1%). The paired wall-time
+[benchmark](tools/fast/evidence/frontend-dense-locals-2026-11-27.json)
+was 91.879 ms baseline / 90.376 ms current, so this is a locality improvement;
+it does not close the translation-speed target.
+
+The [targeted sweep](tools/fast/evidence/fast-dense-locals-2026-11-27.json)
+passed 7/7 (dual bootstrap, conformance 58/58, Goose 16/16, limits,
+IR/SSA equivalence, local growth, and scheduling). The new
+[local-name regression](tools/fast/local_names.py) exercises eleven function
+sizes across every small-table growth boundary on both ISAs with three
+argument counts. Its x86 output is byte-identical to the previous compiler.
+The expanded full sweep now contains 73 checks.
+
 ## 2026-11-27 translation scheduling update
 
 The bounded [current sweep](tools/fast/evidence/fast-structural-2026-11-27.json)

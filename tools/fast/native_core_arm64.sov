@@ -648,7 +648,7 @@ core_init:
   loc_ptr: arena + LOC_PTR
   loc_len: arena + LOC_LEN
   lhash: arena + LHASH
-  lmsk: 262143
+  lmsk: 63
   n_kinds: arena + KINDS
   n_vals: arena + VALS
   n_dpos: arena + DPOS_AT
@@ -978,18 +978,11 @@ loc_find p n:
     h: (h + 1) & lmsk
     k: k + 1
   return 0 - 1
-loc_new p n:
-  # P0.1: 65535-name capacity, bounded probe, fail closed (code 53).
-  if loc_n >= 65535 
-       loc_op: 1
-  if loc_n >= 65535 
-       return 0
-  slot: loc_n
-  loc_n: loc_n + 1
-  # P2.10: loc_t survives the per-task loc_n reset, so a stale float type
-  # byte used to make the next task's integer parameters take the VFP path.
-  poke_byte(loc_t,slot,0)
-  h: loc_hash(p, n)
+# Dense per-task local names. Generations discard earlier tables without a
+# clear; growing rehashes the current names from the stable slot arrays.
+# Small tasks touch a 2 KiB table instead of source-sized scattered pages.
+loc_bind p n slot:
+  h: loc_hash(p,n)
   k: 0
   as long as k < 512
     e: lhash + h * 32
@@ -998,15 +991,45 @@ loc_new p n:
       poke_i64(e,8,p)
       poke_i64(e,16,n)
       poke_i64(e,24,slot)
-      if slot >= frame_n 
-           frame_n: slot + 1
-      if slot >= loc_hi 
-           loc_hi: slot + 1
-      return slot
+      return 1
     h: (h + 1) & lmsk
     k: k + 1
   loc_op: 1
   return 0
+loc_grow:
+  if lmsk >= 65535
+    return 0
+  if (loc_n + 1) * 2 <= lmsk + 1
+    return 0
+  lmsk: lmsk * 2 + 1
+  loc_gen: loc_gen + 1
+  lg_i: 0
+  as long as lg_i < loc_n
+    if loc_bind(peek_i64(loc_ptr,lg_i * 8),peek_i64(loc_len,lg_i * 8),lg_i) is 0
+      return 0
+    lg_i: lg_i + 1
+  return 0
+loc_new p n:
+  # P0.1: every probe remains bounded and exhausted tables fail closed.
+  if loc_n >= 65535
+    loc_op: 1
+    return 0
+  dummy: loc_grow()
+  if loc_op is 1
+    return 0
+  slot: loc_n
+  loc_n: loc_n + 1
+  # Stable slot order and fresh type bytes are independent of hash capacity.
+  poke_i64(loc_ptr,slot * 8,p)
+  poke_i64(loc_len,slot * 8,n)
+  poke_byte(loc_t,slot,0)
+  if loc_bind(p,n,slot) is 0
+    return 0
+  if slot >= frame_n
+    frame_n: slot + 1
+  if slot >= loc_hi
+    loc_hi: slot + 1
+  return slot
 #-- literal pool --
 dbytes p n:
   # P0.5 (A4): bounded literal pool, 16 bytes of slack for padding/cell.
@@ -5856,6 +5879,7 @@ open_task q wl np_pos colon ln:
   loc_n: 0
   ex_k: 0
   loc_gen: loc_gen + 1
+  lmsk: 63
   dm0: 0
   dm1: 0
   dm2: 0
@@ -9744,18 +9768,10 @@ main argc argv:
       poke_byte(src,xl,10)
   if sug_n > 0
        return report_sugar()
-  # P0.1: size the name table from the expanded program (see the x86-64 core).
-  if loc_op is 1 
-       return report(53)
-  mx: slen
-  if nlen > slen 
-       mx: nlen
-  lb: 4096
-  as long as lb < 65536
-    if lb * 6 >= mx 
-         leave
-    lb: lb * 2
-  lmsk: lb - 1
+  # Per-task tables grow from actual bindings, as on x86-64.
+  if loc_op is 1
+    return report(53)
+  lmsk: 63
   if has_sov(src,nlen) is 1
     psc: bor(psc,2)
   # AArch64 _start: argc/argv are passed on the caller stack.
