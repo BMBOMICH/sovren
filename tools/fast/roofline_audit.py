@@ -15,9 +15,10 @@ from pathlib import Path
 import resource
 import statistics
 import struct
-import subprocess
 import tempfile
 import time
+
+from loop_bench import wait_process
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 N=1048576
@@ -205,7 +206,7 @@ main:
     return sov,c+C_TAIL,expected
 
 def run(cmd):
-    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+    return wait_process(list(map(str,cmd)),cwd=ROOT)
 
 def main():
     ap=argparse.ArgumentParser()
@@ -225,6 +226,7 @@ def main():
             'openssl':run(['openssl','version']).stdout.decode().strip(),
             'gcc':run(['gcc','--version']).stdout.decode().splitlines()[0],
             'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
+            'timing_method':'blocking communicate/waitpid with SIGALRM deadline; no timeout polling',
             'repeat':a.repeat,'warm_iterations':a.warm_iterations,
             'source_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['tools/fast/rt.sov','library/crypto/sha256.sov','library/crypto/chacha20.sov','library/crypto/aes.sov']},'cases':[]}
     with tempfile.TemporaryDirectory(prefix='sov-roofline-') as td:

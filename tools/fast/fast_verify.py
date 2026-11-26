@@ -53,6 +53,8 @@ CHECKS = [
      [PY, 'tools/fast/chacha.py'], 15),
     ('sha256', 'SHA-256 scalar/BMI2/SHA-NI digests, guard pages and full length',
      [PY, 'tools/fast/sha256.py'], 15),
+    ('benchwait', 'blocking benchmark deadlines, binary pipes, child reaping and cwd',
+     [PY, 'tools/fast/benchmark_wait.py'], 15),
     ('kernels', 'CRC-32 table, memset/memcpy throughput and correctness',
      [PY, 'tools/fast/kernels.py'], 300),
     ('flags', 'single compiler mode, atomic output, exit codes',

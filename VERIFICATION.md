@@ -3123,3 +3123,48 @@ targets remain open. ARM64, old-cport and assembler remain untouched.
 Step 1 and Steps 2-8 remain open. Evidence: c3b2b2-directalu-{gate,mutants,
 regression,goose,audit,blur,fpdot,array_sum,waiting-audit,wait-tests}.json.
 Compiler: `e9b5ab1db1d42517b2217167b6c0e5e0db74a9ea4f481a288c65edc235b98617`, 606,959 B (4d68bb2: 611,391 B).
+
+## C3b-2b-2o (2026-11-26, x86-64): refresh bounded crypto/I/O measurements
+
+roofline_audit.py now shares loop_bench.py's blocking communicate/waitpid
+helper with a four-second SIGALRM kill/reap deadline. The helper accepts an
+explicit working directory. New registered benchwait checks full binary
+stdout/stderr pipes, nonzero exits, both working-directory paths, deadline
+termination, child reaping and signal-handler restoration. The compiler and
+its emitted programs are unchanged by this measurement-only slice.
+
+Fresh compiles, 15 pinned serial/interleaved samples per lane, OpenSSL 3.0.13,
+gcc 13.3.0 -O3 -march=native linked to libcrypto.so.3. Every complete output
+matches its twin; SHA-256 also matches Python hashlib. Crypto/buffer timers
+are embedded elapsed-ns headers, so their timed regions exclude startup,
+input construction and serialization. Print includes startup, formatting and
+pipe output and is the row affected by the waiting correction. Warm crypto
+samples repeat eight complete messages after one warm-up; times below are
+per message, AES expanded keys and OpenSSL contexts reused. API allocations
+and copies remain included. Cold provider/context setup costs are included.
+
+| workload / scope | Sovren median/op | C/OpenSSL median/op | Sovren/twin | Sovren throughput |
+|---|---:|---:|---:|---:|
+| print, cold | 3.731 ms | 11.831 ms | 0.315x | - |
+| buf, cold | 0.283 ms | 0.209 ms | 1.350x | 848.7 MB/s |
+| aes128ecb, cold | 0.861 ms | 2.055 ms | 0.419x | 1858.1 MB/s |
+| aes128ecb, warm | 0.369 ms | 0.251 ms | 1.473x | 4330.8 MB/s |
+| chacha20, cold | 0.655 ms | 1.973 ms | 0.332x | 1600.1 MB/s |
+| chacha20, warm | 0.417 ms | 0.304 ms | 1.372x | 2517.2 MB/s |
+| sha256, cold | 5.439 ms | 4.985 ms | 1.091x | 192.8 MB/s |
+| sha256, warm | 3.219 ms | 1.996 ms | 1.613x | 325.7 MB/s |
+
+The scoped print <=10 ms and buffer >=285 MB/s targets pass. AES cold
+100,000-block time is below the 1-5 ms range; SHA cold 1 MiB is within 2-8 ms.
+Warm throughput still trails OpenSSL: these are measurements, not a claim
+that all crypto throughput gaps are closed. No scoped row replaces absent
+historical canonical workloads. Matmul/f64-math historical sources remain
+unrecovered, blur <=1.2x remains open, and Step 1 and Steps 2-8 are incomplete.
+
+Fresh sequential regression passes all 30 selected checks, including
+conformance 58/58, Goose 16/16, f64 2/2, kernels/sizes 3/3, bootstrap shipped
+== gen1 == gen2 == gen3 and determinism. benchwait passes separately and is
+registered in fast_verify.py. Source/binary optimizations are not claimed.
+Evidence: c3b2b2-roofline-refresh-{print,buf,aes128ecb,chacha20,sha256,
+regression,goose,wait}.json. Compiler remains 606,959 B,
+`e9b5ab1db1d42517b2217167b6c0e5e0db74a9ea4f481a288c65edc235b98617`.

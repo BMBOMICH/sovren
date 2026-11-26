@@ -85,9 +85,9 @@ int main(void) {
 }
 """
 
-def wait_process(command, timeout=4):
+def wait_process(command, timeout=4, cwd=None):
     """Bounded blocking reap: Popen timeout polling biases millisecond runs."""
-    child=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    child=subprocess.Popen(command,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     expired=False
     def alarm(signum,frame):
         nonlocal expired
