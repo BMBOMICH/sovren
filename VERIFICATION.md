@@ -2926,3 +2926,55 @@ The smoke harness still reports self-build 81 ms, hello 2.2 ms and memcpy
 36.3 ms, above their plan targets. Blur, matmul and the remaining Step 1
 scope are still open; Steps 2-8 are not marked complete.
 Compiler: `297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4`, 617,521 B.
+
+## C3b-2b-2k (2026-11-26, x86-64): vector prefixes survive pointer forwarding
+
+Counted-loop vectorization accepts invariant SSA pointer snapshots in addition
+to unchanged local bases. A snapshot's canonical definition must precede and
+dominate the prefix entry. A bounded descriptor names the original value's
+register/frame home, so the prefix does not depend on a MOV inside the body.
+Mutated local bases, address escapes, aliases requiring scalar iteration and
+unsupported effects keep their existing rejection/runtime fallback. The
+recognizer also accepts proved wrapping scale multiplies after range analysis.
+This restores blur's copy-loop prefix after single-store forwarding removed
+the local loads its older recognizer required. There is no benchmark-name
+recognition, source rewrite, new public mode or persisted cache.
+
+loop_vectors.py now passes 34/34 cases, adding same-task allocated bases
+inside an outer loop, nine tails, exact/disjoint/partial aliases and mutated
+pointers. Every fixture requires SSA-on/off identical image bytes; every
+emitted prefix also runs with its private AVX2 capability test disabled.
+The stronger check exposed a preexisting constant-emission mismatch on the
+negative-overlap copy fixture: VUSE counted label/slot/symbol numbers as value
+reads. Diagnostic-only phi rows shifted later label numbers, retaining one
+otherwise folded literal. VUSE now shares the interval scan's semantic read
+classification and still scans every argument chain. No second classification
+table is introduced. The committed a89414a compiler reproduces the mismatch.
+
+The initial SSA-base candidate incorrectly used the body's MOV id before
+that row ran and failed blur; it was repaired before commit/sync. Three
+injected mutants are rejected by the expanded gate: body-copy-before-entry,
+metadata-as-value counts, and lost forwarded prefixes. Evidence includes raw
+failure output, 34-case results and the full 27/27 serial regression in
+c3b2b2-vecbase-{vectors,mutants,regression,goose,blur,fpdot,array_sum}.json.
+
+Bootstrap proves shipped == gen1 == gen2 == gen3 and determinism. Conformance
+58/58, f64 2/2, FMA native/software, crypto native/fallback/emulation, Goose
+16/16, specialization/match 32/32, print 18/18, IR/SSA/CFG/executor, divmod
+11/11, intervals 19/19, ranges 21/21, diagnostics 12/12, kernels and sizes
+3/3, memory, escape, collections, flags, sugar, dead-symbol and no-cache
+checks pass. All 24 protected preexisting hi:1 bodies are unchanged.
+
+Pinned serial interleaved final-artifact samples, including startup/construction:
+
+| workload | Sovren median | gcc median | a89414a median | Sovren/gcc |
+|---|---:|---:|---:|---:|
+| blur, 61 samples, gcc -O2 | 3.005 ms | 2.324 ms | 3.096 ms | 1.293x |
+| fpdot, 15 samples, gcc -O2 | 4.210 ms | 4.643 ms | 4.188 ms | 0.907x |
+| array_sum, 15 samples, gcc -O3 -march=native | 49.254 ms | 47.810 ms | 50.236 ms | 1.030x |
+
+fpdot's minimum ratio is 1.139x. Array_sum's emitted image is byte-identical
+to the baseline, so its timing variation is not credited as a codegen win.
+Blur's <=1.2x target remains open. Self-build 81 ms, hello 2.5 ms and memcpy
+37.9 ms also miss their plan targets. Step 1 and Steps 2-8 remain open.
+Compiler: `159cb3da719b70f08ff4a99b2871d0211d54f97765a7c04a1f2915756e307969`, 613,166 B (a89414a: 617,521 B). ARM64, old-cport and assembler are untouched.

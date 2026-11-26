@@ -4,6 +4,7 @@
 # CPU fallback is forced by patching a private test image's AVX2 test mask;
 # the compiler has one public mode and gains no testing switch.
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,13 @@ def main():
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-loop-') as td:
         tmp=Path(td)
+        core=(ROOT/'tools/fast/native_core.sov').read_text()
+        assert core.count('SSA_CHECK: 0')==1
+        checked_src=tmp/'checked.sov'
+        checked_src.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1'))
+        checked=tmp/'checked'
+        built=run([a.compiler,checked_src,'-o',checked,'--unsafe','--allow-fs'])
+        assert built.returncode==0,('checked compiler',built.returncode,built.stderr)
         def case(name,body,expected,*,unsafe=False,vector=True,trap=False):
             src=tmp/(name+'.sov'); out=tmp/name
             src.write_text(body)
@@ -38,9 +46,15 @@ def main():
             built=run(cmd)
             assert built.returncode==0,(name,built.stderr.decode())
             data=out.read_bytes()
+            checked_out=tmp/(name+'.checked')
+            checked_build=run([checked,src,'-o',checked_out]+(['--unsafe'] if unsafe else []))
+            assert checked_build.returncode==0,(name,'SSA build',checked_build.returncode,checked_build.stderr)
+            assert checked_out.read_bytes()==data,(name,'SSA changed image')
             count=data.count(CAP)
             if vector:
                 assert count>0,(name,'no vector prefix')
+            else:
+                assert count==0,(name,'unexpected vector prefix')
             got=run([out])
             if trap:
                 assert got.returncode<0,(name,got.returncode,got.stdout)
@@ -158,6 +172,73 @@ main:
             for i in range(33): vals[dest//8+i]=vals[1+i]
             case('copy-alias-'+str(offset),task+body,''.join(str(v)+'\n' for v in vals).encode(),unsafe=True)
 
+        # Same-task allocations and pointer expressions are forwarded SSA
+        # snapshots. Their canonical definitions must be available before the
+        # prefix, including inside another loop and at every vector tail.
+        for count in (1,3,4,7,8,9,31,33,63):
+            body=f"""main:
+    a: _sov_alloc(512)
+    d: _sov_alloc(512)
+    i: 0
+    as long as i < 64
+        poke_i64(a, i * 8, i * 11)
+        poke_i64(d, i * 8, 0 - 1)
+        i: i + 1
+    pass: 0
+    as long as pass < 3
+        i: 0
+        as long as i < {count}
+            poke_i64(d, i * 8, peek_i64(a, i * 8))
+            i: i + 1
+        pass: pass + 1
+    i: 0
+    as long as i < 64
+        print peek_i64(d, i * 8)
+        i: i + 1
+"""
+            want=[i*11 if i<count else -1 for i in range(64)]
+            case('forwarded-copy-tail-'+str(count),body,''.join(str(v)+'\n' for v in want).encode())
+        for offset in (0,1,-1,40):
+            dest=8+offset*8 if offset>=0 else 0
+            body=f"""main:
+    p: _sov_alloc(1024)
+    i: 0
+    as long as i < 128
+        poke_i64(p, i * 8, i)
+        i: i + 1
+    a: p + 8
+    d: p + {dest}
+    i: 0
+    as long as i < 33
+        poke_i64(d, i * 8, peek_i64(a, i * 8))
+        i: i + 1
+    i: 0
+    as long as i < 128
+        print peek_i64(p, i * 8)
+        i: i + 1
+"""
+            want=list(range(128))
+            for i in range(33): want[dest//8+i]=want[1+i]
+            case('forwarded-copy-alias-'+str(offset),body,''.join(str(v)+'\n' for v in want).encode())
+        moving="""main:
+    p: _sov_alloc(1024)
+    d: _sov_alloc(512)
+    i: 0
+    as long as i < 128
+        poke_i64(p, i * 8, i)
+        i: i + 1
+    i: 0
+    as long as i < 32
+        poke_i64(d, i * 8, peek_i64(p, i * 8))
+        p: p + 8
+        i: i + 1
+    i: 0
+    as long as i < 32
+        print peek_i64(d, i * 8)
+        i: i + 1
+"""
+        case('mutating-pointer-no-vector',moving,''.join(str(i*2)+'\n' for i in range(32)).encode(),vector=False)
+
         # Compare all output bits, including subnormals, signed zero, infinity,
         # cancellation and NaN payloads, against the forced scalar image.
         rng=random.Random(0xC3B)
@@ -239,7 +320,7 @@ main:
 '''
             case(name,body,b'',vector=False,trap=True)
     if a.output:
-        Path(a.output).write_text(json.dumps({'rows':rows,'passed':len(rows)},indent=2)+'\n')
+        Path(a.output).write_text(json.dumps({'compiler_sha256':hashlib.sha256(Path(a.compiler).read_bytes()).hexdigest(),'rows':rows,'passed':len(rows)},indent=2)+'\n')
     print(f'{len(rows)}/{len(rows)} loop-vector cases passed')
 
 if __name__=='__main__': main()

@@ -82,14 +82,10 @@ IR_KNOWN_AT: 332500000
 # loop head's row to bound the body, and scanning backwards for it made the
 # span walk quadratic.
 IR_LROW_AT: 333200000
-# C3b-2a: how many times the row stream reads each value.  The sweep that fills
-# it is deliberately fail-closed: it counts both operand fields of every row and
-# every node of every argument chain without asking whether a field is really a
-# read (a definition, a label id or a slot number is counted too).  An
-# over-count only keeps a constant materialised that could have folded into the
-# instruction, so one unconditional pass is enough -- no second copy of the
-# interval scan's read classification, and no way for the count to come out
-# short and drop a literal something still reads.
+# C3b-2a: materialized reads per value, using the interval scan's shared
+# operand classification plus argument chains. Labels, slots, symbols and
+# side-table offsets must not count as values: their numeric ids can collide
+# with a literal id, making diagnostic-only phi rows alter emitted bytes.
 IR_VUSE_AT: 333800000
 # C3b-2a: value numbering inside a basic block.  4096 open-addressed entries of
 # {generation tag, row index}; the tag is drawn from one counter that only ever
@@ -10703,15 +10699,11 @@ lir_x_ucnt f n:
     lue_w0: peek_i64(ir_base + lue_i * 16,0)
     lue_w1: peek_i64(ir_base + lue_i * 16,8)
     lue_op: band(lue_w0,255)
-    dummy: lir_x_ucnt1(band(bshr(lue_w1,8),16777215))
-    # The test-only SSA verifier writes its version into the high operand
-    # field of PARAM, LD_LOC and ST_LOC.  That field is not a value read for
-    # any of the three rows, and counting the annotation made SSA_CHECK alter
-    # which constants the immediate fold kept materialised.
-    if lue_op is not IROP_PARAM
-      if lue_op is not IROP_LD_LOC
-        if lue_op is not IROP_ST_LOC
-          dummy: lir_x_ucnt1(band(bshr(lue_w1,32),16777215))
+    lue_reads: lir_x_reads(lue_op)
+    if band(lue_reads,1) is 1
+      dummy: lir_x_ucnt1(band(bshr(lue_w1,8),16777215))
+    if band(lue_reads,2) is 2
+      dummy: lir_x_ucnt1(band(bshr(lue_w1,32),16777215))
     if lue_op is IROP_CALL
       dummy: lir_x_ucnt2(lue_w1)
     if lue_op is IROP_MEM_LD
@@ -13037,8 +13029,35 @@ lir_x_vdef v:
     v: band(bshr(peek_i64(lvf_p,8),8),16777215)
     lvf_j: lvf_j + 1
   return 0 - 1
-# A base is a local that the accepted body never writes.  All local addresses
-# are rejected by the task proof, so it cannot change through an alias either.
+# A base descriptor is a local slot, or 2^24 + a stored SSA value id.
+# Single-store forwarding may replace a local load by a copy of its original
+# allocation or pointer expression. Such a value stays invariant when its
+# definition precedes and dominates the loop entry. Reusing that value avoids
+# depending on an eliminated local load or rereading mutable pointed memory.
+lir_x_vec_base v head edge:
+  lxb_s: lir_x_srslot(v)
+  if lxb_s >= 0
+    if band(peek_byte(loc_t,lxb_s),8) is not 0
+      return 0 - 1
+    return lxb_s
+  lxb_r: lir_x_vdef(v)
+  if lxb_r < ir_fn_start
+    return 0 - 1
+  if lxb_r >= head
+    return 0 - 1
+  lxb_db: band(bshr(peek_i64(ir_base + lxb_r * 16,0),24),16777215)
+  lxb_hb: band(bshr(peek_i64(ir_base + head * 16,0),24),16777215)
+  if lir_x_dominates(lxb_db,lxb_hb) is 0
+    return 0 - 1
+  # v itself may be a MOV inside the body, whose register has not been
+  # initialized when the prefix enters. Read the dominating definition's id.
+  lxb_p: ir_base + lxb_r * 16
+  lxb_v: band(bshr(peek_i64(lxb_p,0),48),65535) + band(peek_i64(lxb_p,8),255) * 65536
+  if lxb_v < 1 or lxb_v > IR_VMAX
+    return 0 - 1
+  return 16777216 + lxb_v
+# A local base is never written in an accepted body; an SSA base is defined
+# before and dominates entry. Task-wide address escapes remain rejected.
 lir_x_vec_mem v head edge:
   lvm_r: lir_x_vdef(v)
   if lvm_r < head
@@ -13078,7 +13097,7 @@ lir_x_vec_mem v head edge:
   if lvm_t < 0
     return 0 - 1
   lvm_bs: peek_i32(arena + IR_ARG_AT,lvm_t * 4) + 1
-  lvm_s: lir_x_srslot(lvm_bs)
+  lvm_s: lir_x_vec_base(lvm_bs,head,edge)
   if lvm_s < 0
     return 0 - 1
   if lvm_s is lir_vec_i
@@ -13258,7 +13277,7 @@ lir_x_vec_match head n:
     lvx_t: peek_i32(arena + IR_ARG_PV,lvx_t * 4) - 1
     if lvx_t < 0
       return 0
-    lir_vec_d: lir_x_srslot(peek_i32(arena + IR_ARG_AT,lvx_t * 4) + 1)
+    lir_vec_d: lir_x_vec_base(peek_i32(arena + IR_ARG_AT,lvx_t * 4) + 1,head,lvx_edge)
     if lir_vec_d < 0
       return 0
     if lir_vec_d is lir_vec_i
@@ -13335,7 +13354,7 @@ lir_x_vec_match head n:
     if lvx_op is IROP_LABEL
       if lvx_j < lvx_br
         lvx_ok: 1
-    if lvx_op is 18
+    if lvx_op is 18 or lvx_op is 24
       lvx_u0: band(bshr(lvx_w1,8),16777215)
       lvx_u1: band(bshr(lvx_w1,32),16777215)
       if lir_x_srslot(lvx_u0) is lir_vec_i
@@ -13407,6 +13426,8 @@ lir_x_vec_task f n:
     lvt_j: lvt_j + 1
   return lvt_seen
 lir_x_vec_get s:
+  if s >= 16777216
+    return lir_x_getr(0,s - 16777216)
   lvg_h: lir_x_lhom(s)
   if lvg_h >= 16
     dummy: lir_x_x2r(0,lvg_h - 16)
