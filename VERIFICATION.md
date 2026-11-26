@@ -1,5 +1,34 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 secret memory ownership
+
+The [bounded sequential sweep](tools/fast/evidence/fast-secret-memory-2026-11-27.json)
+passed **74/74** checks, including three-generation fixed points on both ISAs,
+x86 conformance 58/58 and Goose 16/16. The separate
+[ARM64 QEMU corpus](tools/fast/evidence/arm-conformance-secret-memory-2026-11-27.json)
+passed **58/58**.
+
+Both runtimes now derive the live bump length from the allocator cursor,
+conservatively including a valid legacy arena cursor. A page-based registry
+grows with mremap rather than dropping slabs after entry 31. Large mappings
+are registered before release to a caller, validated and removed before
+unmapping; general allocations above the last size class use that path.
+Registration failure aborts instead of returning untracked memory.
+
+The [new regression](tools/fast/evidence/secret-memory-2026-11-27.json)
+checks 520 slabs across two registry growth boundaries, large allocation and
+removal through both entry points, live bump growth after an earlier query,
+hardening, copied-key wipes on authenticated and rejected secret_open paths,
+and explicit syscall-denial failures on native x86. QEMU does not enforce
+guest seccomp, so those denial cases are not claimed for ARM64.
+secret_lockdown now checks both setting and reading dumpability.
+
+Shared SHA consumers also compile on ARM64: that backend advertises no
+hardware SHA feature and supplies the existing software compression fallback.
+This closes an API gap; it does not claim a new ARM SHA acceleration kernel.
+The remaining security roadmap, CSPRNG canaries and performance targets remain
+open.
+
 ## 2026-11-27 dense local-name tables
 
 Both ISAs now start each task with 64 local-name buckets and rehash at 50%

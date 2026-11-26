@@ -70,14 +70,19 @@ rt_heap:
 # both ISAs, so every raw number lives in the twin runtimes instead of in
 # library/secret.sov.
 _sov_heap_base:
-    if heap_ptr is 0
-        rt_heap()
-    return rt_base
+    return rt_heap()
 
 _sov_heap_len:
-    if heap_ptr is 0
-        rt_heap()
-    return heap_ptr - rt_base
+    hb: rt_heap()
+    if hb is 0
+        return 0
+    # rt_off is the allocator's current cursor. heap_ptr is a compatibility
+    # cursor used by core/arena; it must never hide live bump allocations.
+    live: rt_off
+    if heap_ptr > hb + live
+        if heap_ptr <= heap_end
+            live: heap_ptr - hb
+    return live
 
 _sov_madvise p n adv:
     a: syscall(28, p, n, adv, 0, 0, 0)
@@ -300,44 +305,84 @@ _sov_startup argc argv:
         i: i + 1
     return _sov_seccomp()
 
-# P1.1b: span registry for class slabs.  Slabs are private mmaps - they must not
-# come out of the bump cursor because scoped arenas rewind it - so the secret
-# helpers cannot infer them from [rt_base, heap_ptr).  The registry is a small
-# private mapping: [count][base0][len0][base1][len1]... with room for 31 slabs
-# (there are at most 20 classes).
+# P1.1b: every slab and large allocation has a registry entry before it
+# can escape to the caller. This independent mapping survives bump rewinds
+# and secret_die wiping the heap. Layout: [count][capacity][base,len]...
+# Grow whole pages with mremap; never silently omit an owned mapping.
 rt_sr: 0
 _sov_span_reg:
     if rt_sr is 0
-        b: syscall(9, 0, 512, 3, 16418, 0 - 1, 0)
-        if b < 0 
-             return 0
+        b: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+        if b < 0
+            return 0
+        poke_i64(b, 0, 0)
+        poke_i64(b, 8, 255)
         rt_sr: b
-        poke_i64(rt_sr, 0, 0)
     return rt_sr
 
 _sov_span_add p n:
-    if p is 0 
-         return 0
-    if _sov_span_reg() is 0 
-         return 0
+    if p is 0
+        return 0
+    if n < 1
+        return 0
+    if _sov_span_reg() is 0
+        return 0
     k: peek_i64(rt_sr, 0)
-    if k >= 31 
-         return 0
-    poke_i64(rt_sr, 8 + k * 16, p)
-    poke_i64(rt_sr, 16 + k * 16, n)
+    cap: peek_i64(rt_sr, 8)
+    if k >= cap
+        old: 16 + cap * 16
+        if old > 4611686018427387903
+            return 0
+        size: old * 2
+        b: syscall(25, rt_sr, old, size, 1, 0, 0)
+        if b < 0
+            return 0
+        rt_sr: b
+        poke_i64(rt_sr, 8, (size - 16) / 16)
+    poke_i64(rt_sr, 16 + k * 16, p)
+    poke_i64(rt_sr, 24 + k * 16, n)
     poke_i64(rt_sr, 0, k + 1)
     return k + 1
 
+# Large mappings leave the registry before munmap. Swap the final entry into
+# the hole so walks stay dense and allocation/free churn does not grow it.
+_sov_span_drop p n:
+    if rt_sr is 0
+        return 0
+    k: peek_i64(rt_sr, 0)
+    i: 0
+    as long as i < k
+        if peek_i64(rt_sr, 16 + i * 16) is p
+            if peek_i64(rt_sr, 24 + i * 16) is not n
+                return 0
+            last: k - 1
+            poke_i64(rt_sr, 16 + i * 16, peek_i64(rt_sr, 16 + last * 16))
+            poke_i64(rt_sr, 24 + i * 16, peek_i64(rt_sr, 24 + last * 16))
+            poke_i64(rt_sr, 16 + last * 16, 0)
+            poke_i64(rt_sr, 24 + last * 16, 0)
+            poke_i64(rt_sr, 0, last)
+            return 1
+        i: i + 1
+    return 0
+
 _sov_span_count:
-    if _sov_span_reg() is 0 
-         return 0
+    if _sov_span_reg() is 0
+        return _sov_oom(4096)
     return peek_i64(rt_sr, 0)
 
 _sov_span_base i:
-    return peek_i64(rt_sr, 8 + i * 16)
+    if i < 0
+        return 0
+    if i >= _sov_span_count()
+        return 0
+    return peek_i64(rt_sr, 16 + i * 16)
 
 _sov_span_len i:
-    return peek_i64(rt_sr, 16 + i * 16)
+    if i < 0
+        return 0
+    if i >= _sov_span_count()
+        return 0
+    return peek_i64(rt_sr, 24 + i * 16)
 
 _sov_w8 p i:
     poke_i64(p, i, 0)
@@ -443,7 +488,9 @@ _sov_new_slab k:
     base: syscall(9, 0, sl, 3, 16418, 0 - 1, 0)
     if base < 0 
          return _sov_oom(sl)
-    dummy: _sov_span_add(base, sl)
+    if _sov_span_add(base, sl) is 0
+        syscall(11, base, sl, 0, 0, 0, 0)
+        return _sov_oom(sl)
     slot: sz + 32
     cnt: sl / slot
     i: 0
@@ -478,6 +525,8 @@ _sov_alloc_slow n:
     # P2.6/P0.8: fold the small class body into the allocation path.  This is
     # the hot half of mem_new -> _sov_alloc -> _sov_class; keeping the large
     # doubling loop here removes a frame without changing any class boundary.
+    if n > 8388608
+        return _sov_class_alloc(n)
     k: 0
     if n > 16
          k: 1
@@ -527,9 +576,14 @@ _sov_class_alloc n:
          if _sov_heap() is 0 
               return _sov_oom(n)
     if n > 8388608
+        if n > 9223372036854775775
+            return _sov_oom(n)
         b: syscall(9, 0, n + 32, 3, 16418, 0 - 1, 0)
-        if b < 0 
-             return _sov_oom(n)
+        if b < 0
+            return _sov_oom(n)
+        if _sov_span_add(b, n + 32) is 0
+            syscall(11, b, n + 32, 0, 0, 0, 0)
+            return _sov_oom(n)
         poke_i64(b, 0, n)
         poke_i64(b, 8, 0 - 2)
         poke_i64(b, 16, 0)
@@ -646,10 +700,14 @@ _sov_free_slow p:
          return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
     if k < 0 - 2 
          return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+    if k is 0 - 2
+        if _sov_span_drop(p - 32, cap + 32) is 0
+            return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
     dummy: _sov_wipe(p, cap)
     poke_i64(p, -8, RT_MAGIC_DEAD)
-    if k is 0 - 2 
-         dummy: syscall(11, p - 32, cap + 32, 0, 0, 0, 0)
+    if k is 0 - 2
+        if syscall(11, p - 32, cap + 32, 0, 0, 0, 0) is not 0
+            return _sov_die("sovren: failed to unmap block (", p, ")\n", 74)
     if p is rt_last 
          rt_last: 0
     return 0
