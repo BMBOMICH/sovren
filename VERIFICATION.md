@@ -4539,3 +4539,18 @@ gate passed 12 pairs on both ISAs; ARM64 rejected the oversized function
 without writing an image. ARM64 seed SHA-256:
 e23ab1b1c1baf5a814e8517a456d60a7a2ee16082815e81177ac90498e6dc007.
 The remaining C2/C3 optimizer and native SIMD ports have no completion claim.
+
+
+## 2026-11-26 — sealed Linux run images
+
+Default Linux run writes the same ELF image to an executable memfd, seals
+it against writes and size changes, and uses execveat with AT_EMPTY_PATH.
+The descriptor closes on a successful exec and is closed on failure.
+An explicit -o still creates the requested executable.
+
+On x86, strace recorded memfd_create, all four seals, and a successful
+execveat with no file opened for writing. The program's output and exit 37
+were unchanged in both the anonymous and explicit-output lanes.
+On ARM64 QEMU, memfd creation, writev, chmod, sealing and failure cleanup
+executed; emulated execveat returned ENOENT. Native ARM64 run is unverified.
+Dual fixed-point bootstrap, x86 58/58, Goose 16/16 and 4/4 CLI cases passed.

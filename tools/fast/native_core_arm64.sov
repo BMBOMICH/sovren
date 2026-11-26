@@ -8832,21 +8832,7 @@ phdr img ph typ fl off va fsz:
        al: 16
   poke_i64(img,ph + 48,al)
   return 0
-flush_image out csz dsz:
-  # N27: fresh temp file, then renameat() into place.
-  tp: arena + TEMPBUF
-  ot: copy_str(out, path_len(out), tp)
-  dummy: cat_lit(".sovtmp", 7, tp, ot)
-  poke_byte(tp, ot + 7, 0)
-  fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
-  if fd < 0 
-       # A previous failed run can leave its own temp file behind; O_EXCL then
-       # refuses the next build of the same output name forever.  Remove only
-       # that exact <.out>.sovtmp and retry once.
-       syscall(35, 0 - 100, tp, 0, 0, 0, 0)
-       fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
-       if fd < 0 
-            return 1
+write_image_fd fd csz dsz:
   hdr: arena + 15732736
   elf_header(hdr, csz, dsz)
   co: band(DAT_AT + dsz + 4095,0 - 4096)
@@ -8871,18 +8857,55 @@ flush_image out csz dsz:
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
   w: syscall(66, fd, iov, 4, 0, 0, 0)
-  syscall(52, fd, 493, 0, 0, 0, 0)
-  syscall(57, fd, 0, 0, 0, 0, 0)
-  if w < 0
-    syscall(35, 0 - 100, tp, 0, 0, 0, 0)
-    return 1
-  if w != co + csz
+  if w is co + csz
+    return 0
+  return 1
+flush_image out csz dsz:
+  # N27: fresh temp file, then renameat() into place.
+  tp: arena + TEMPBUF
+  ot: copy_str(out, path_len(out), tp)
+  dummy: cat_lit(".sovtmp", 7, tp, ot)
+  poke_byte(tp, ot + 7, 0)
+  fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
+  if fd < 0
+       # A previous failed run can leave its own temp file behind; O_EXCL then
+       # refuses the next build of the same output name forever.  Remove only
+       # that exact <.out>.sovtmp and retry once.
+       syscall(35, 0 - 100, tp, 0, 0, 0, 0)
+       fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
+       if fd < 0
+            return 1
+  failed: write_image_fd(fd,csz,dsz)
+  mode: syscall(52,fd,493,0,0,0,0)
+  discard: syscall(57,fd,0,0,0,0,0)
+  if failed is not 0 or mode < 0 or discard < 0
     syscall(35, 0 - 100, tp, 0, 0, 0, 0)
     return 1
   if syscall(38, 0 - 100, tp, 0 - 100, out, 0, 0) < 0
     syscall(35, 0 - 100, tp, 0, 0, 0, 0)
     return 1
   return 0
+# Default run has no filesystem output. Older Linux kernels do not
+# recognize MFD_EXEC; retry only their EINVAL with CLOEXEC|ALLOW_SEALING.
+run_image_fd csz dsz av:
+  fd: syscall(279,"sovren-run",19,0,0,0,0)
+  if fd is 0 - 22
+    fd: syscall(279,"sovren-run",3,0,0,0,0)
+  if fd < 0
+    return cli_err("cannot create executable memory file")
+  failed: write_image_fd(fd,csz,dsz)
+  if failed is 0
+    failed: syscall(52,fd,320,0,0,0,0)
+  if failed is 0
+    failed: syscall(25,fd,1033,15,0,0,0)
+  if failed is not 0
+    syscall(57,fd,0,0,0,0,0)
+    return cli_err("cannot seal compiled image")
+  poke_i64(av,0,in_path)
+  poke_i64(av,8,0)
+  syscall(281,fd,"",av,0,4096,0)
+  syscall(57,fd,0,0,0,0,0)
+  return cli_err("cannot execute the in-memory program")
 
 #-- generated prelude blobs (port_arm64.py substitutes the word lists) --
 # AArch64 I/O seams used by the frontend diagnostics and : write() is 64
@@ -9498,11 +9521,8 @@ main argc argv:
     ai: cli_ai
   if in_path is 0 
        return cli_err("no input file")
-  if out_set is 0
-    if cli_mode is 1 
-         out_path: "/tmp/.sovren-run"
-    if not 
-         out_path: "a.out"
+  if out_set is 0 and cli_mode is 0
+    out_path: "a.out"
   slen: load_file(in_path)
   # P0.5 (A3): -2 means the input is larger than the 32 MiB window.
   if slen is 0 - 2 
@@ -9637,6 +9657,8 @@ main argc argv:
     dlen: dlen + 1
   csz: clen
   dsz: dlen
+  if cli_mode is 1 and out_set is 0
+    return run_image_fd(csz,dsz,arena + ARGV_AT)
   if flush_image(out_path, csz, dsz) != 0 
        return cli_err("cannot write output")
   if cli_mode is 1

@@ -101,6 +101,8 @@ CHECKS = [
      [PY, 'tools/fast/kernels.py'], 300),
     ('memory_kernels', 'AVX2 set/copy emitters, page guards, boundaries and tails',
      [PY, 'tools/fast/memory_kernels.py'], 120),
+    ('run_memfd', 'sealed in-memory execution and explicit -o persistence',
+     [PY, 'tools/fast/run_memfd.py'], 15),
     ('flags', 'single compiler mode, atomic output, exit codes',
      [PY, 'tools/fast/flags.py'], 120),
     ('diag', 'a failed compile names the identifier and the first definition line',
