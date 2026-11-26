@@ -4276,3 +4276,34 @@ Evidence: fma-closeout.json, fma-transcendentals.json, fma-trig-dispatch.json,
 fma-goose16.json, math-fma-sin-exp.json and memory-roofline.json under
 tools/fast/evidence/. ARM64, remaining C3 targets and roadmap Steps 1–8
 are not claimed complete.
+
+## 2026-11-26 — checked AVX2 eight-pixel horizontal stencil strips
+
+The default x86 lowering recognizes a fixed-width 3-tap horizontal i64 /3
+stencil by its complete typed IR, operand edges, local effects and memory
+argument chains. No source names or workload names participate. The AVX2
+strip handles eight interior pixels at once; scalar borders/tails and runtime
+fallback preserve overlap, signed/wide data, checked overflow and partial
+stores. A hidden frame cell records CPU/OS AVX2 support once at entry rather
+than issuing CPUID for each row. The strip proves all lane values are in
+[0,2^29), packs to eight dwords, divides by three exactly, and widens stores.
+
+Fresh sequential checks: x86 shipped == gen1 == gen2 == gen3, determinism
+and launcher; 58/58 conformance; 16/16 Goose; 35 direct stencil checks across
+widths 9,10,17,257, native/forced-CPU-fallback/SSA lanes, all mapped bytes
+including stores preceding arithmetic traps; 34/34 existing loop-vector
+checks; all 23 assembly-derived emitters have no relocations and match the
+compiler bytes. The benchmark wait helper now uses GNU timeout while
+blocking on pipe draining/waitpid; its deadline/reaping/pipes/cwd gate passes.
+
+Tracked Goose blur sources remain unchanged. Ephemeral clock/output-only
+copies time the original three passes plus copies and verify all 65,536
+result cells: Sovren 315.8 us, GCC -O2 409.4 us (0.771x), GCC -O3
+-march=native 405.2 us (0.779x), 15 serial alternating fresh processes pinned
+to one CPU. The unchanged original Goose process, including timeout wrapper,
+startup and construction, reports 2,328 / 2,397 us (0.972x median, 31 samples).
+These separate scopes must not be conflated; process minima are 1.093x.
+
+Evidence: stencil-closeout.json, stencil.json, stencil-loop-vectors.json,
+stencil-goose16.json, stencil-roofline.json and blur-avx2-strip.json under
+tools/fast/evidence/. ARM64 and the remaining roadmap are not closed here.

@@ -69,6 +69,8 @@ CHECKS = [
      [PY, 'tools/fast/fma.py'], 15),
     ('loopvectors', 'counted-loop/SLP semantics, tails, aliases and CPU fallback',
      [PY, 'tools/fast/loop_vectors.py'], 15),
+    ('stencil', 'eight-pixel checked stencil strips, tails, overlap and CPU fallback',
+     [PY, 'tools/fast/stencil.py'], 15),
     ('specialize', 'pure-call constants/inlining and native dense match tables',
      [PY, 'tools/fast/specialize_match.py'], 15),
     ('printbuffer', 'automatic loop buffering, literal prints and direct-output order',

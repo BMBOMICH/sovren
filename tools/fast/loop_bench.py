@@ -85,22 +85,12 @@ int main(void) {
 }
 """
 
-def wait_process(command, timeout=4, cwd=None):
-    """Bounded blocking reap: Popen timeout polling biases millisecond runs."""
-    child=subprocess.Popen(command,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    expired=False
-    def alarm(signum,frame):
-        nonlocal expired
-        expired=True
-        child.kill()
-    previous=signal.signal(signal.SIGALRM,alarm)
-    signal.setitimer(signal.ITIMER_REAL,timeout)
-    try:
-        out,err=child.communicate()
-    finally:
-        signal.setitimer(signal.ITIMER_REAL,0)
-        signal.signal(signal.SIGALRM,previous)
-    if expired:
+def wait_process(command, timeout=15, cwd=None):
+    """Block on pipes/waitpid; GNU timeout owns termination and child reaping."""
+    child=subprocess.Popen(['timeout','-k','2s',str(timeout)+'s',*map(str,command)],
+                           cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    out,err=child.communicate()
+    if child.returncode in (124,-9):
         raise subprocess.TimeoutExpired(command,timeout,output=out,stderr=err)
     return subprocess.CompletedProcess(command,child.returncode,out,err)
 
@@ -113,6 +103,7 @@ def main():
     ap.add_argument('--baseline')
     a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
     cc=ROOT/a.compiler
     with tempfile.TemporaryDirectory(prefix='sov-loop-bench-') as td:
@@ -136,16 +127,16 @@ def main():
         csrc=tmp/'twin.c'; csrc.write_text(twin)
         sov=tmp/'sov'; gcc=tmp/'gcc'
         for cmd in ([cc,src,'-o',sov,*sov_flags],['gcc',*cflags,csrc,'-o',gcc]):
-            p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+            p=subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=4)
             assert p.returncode==0,(cmd,p.stderr)
         images={'sov':sov,'gcc':gcc}
         if a.baseline:
             before=tmp/'baseline'
-            p=subprocess.run(list(map(str,[ROOT/a.baseline,src,'-o',before,*sov_flags])),cwd=ROOT,capture_output=True,timeout=4)
+            p=subprocess.run(['timeout','-k','2s','15s',*map(str,[ROOT/a.baseline,src,'-o',before,*sov_flags])],cwd=ROOT,capture_output=True,timeout=4)
             assert p.returncode==0,('baseline compile',p.stderr)
             images['baseline']=before
         if expected is None:
-            p=subprocess.run([str(gcc)],capture_output=True,timeout=4)
+            p=subprocess.run(['timeout','-k','2s','15s',str(gcc)],capture_output=True,timeout=4)
             assert p.returncode==0,('reference',p.returncode,p.stderr)
             expected=p.stdout
         times={k:[] for k in images}
@@ -166,8 +157,8 @@ def main():
                 'baseline_compiler_sha256':hashlib.sha256((ROOT/a.baseline).read_bytes()).hexdigest() if a.baseline else None,
                 'gcc_flags':cflags,'repeat':a.repeat,'verified_stdout':expected.decode().strip(),
                 'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
-                'scope':'process startup, input construction, kernel, output',
-                'timing_method':'monotonic_ns; blocking communicate/waitpid; 4s SIGALRM child kill; no timeout polling',
+                'scope':'GNU timeout wrapper, process startup, input construction, kernel, output',
+                'timing_method':'monotonic_ns; blocking communicate/waitpid; GNU timeout 15s with 2s kill grace; no timeout polling',
                 'stats':stats,'ratio_min':round(min(times['sov'])/min(times['gcc']),3),
                 'ratio_median':round(statistics.median(times['sov'])/statistics.median(times['gcc']),3)}
         print(json.dumps(result,indent=2))

@@ -19,13 +19,15 @@ def main():
     asm=ROOT/'tools/fast/kernels_loop.S'
     core=ROOT/'tools/fast/native_core.sov'
     s=core.read_text()
-    names=re.findall(r'^\.section \.text\.(\w+),',asm.read_text(),re.M)
+    names=re.findall(r'^\.section \.text\.(\w+),',asm.read_text()+(ROOT/'tools/fast/kernels_stencil.S').read_text(),re.M)
     with tempfile.TemporaryDirectory(prefix='sov-loop-gen-') as td:
         tmp=Path(td); obj=tmp/'loop.o'
-        subprocess.run(['as','--64',asm,'-o',obj],check=True,timeout=3)
+        subprocess.run(['timeout','-k','2s','15s','as','--64',asm,ROOT/'tools/fast/kernels_stencil.S','-o',obj],check=True,timeout=3)
+        reloc=subprocess.run(['timeout','-k','2s','15s','readelf','-r',obj],capture_output=True,check=True).stdout
+        assert b'There are no relocations' in reloc,reloc
         for name in names:
             binary=tmp/'loop.bin'
-            subprocess.run(['objcopy','-O','binary','-j','.text.'+name,obj,binary],check=True,timeout=3)
+            subprocess.run(['timeout','-k','2s','15s','objcopy','-O','binary','-j','.text.'+name,obj,binary],check=True,timeout=3)
             data=binary.read_bytes()
             lines=[name+':']
             for i in range(0,len(data),8):

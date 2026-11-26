@@ -14671,6 +14671,376 @@ lir_x_vec_emit head n:
   if lir_vec_s >= 0
     dummy: lir_x_vec_put(lir_vec_s,1)
   return 1
+# A fixed-width horizontal stencil is recognized solely from its typed IR.
+# Every row, local effect, operand edge and memory argument chain is checked;
+# source names, benchmark names and source offsets never select this path.
+stencil_cpu: 0 - 1
+stencil_x: 0 - 1
+stencil_y: 0 - 1
+stencil_s: 0 - 1
+stencil_w: 0
+stencil_a: 0 - 1
+stencil_b: 0 - 1
+lir_x_stencil_def f row:
+  lsd_p: ir_base + (f + row) * 16
+  return band(bshr(peek_i64(lsd_p,0),48),65535) + band(peek_i64(lsd_p,8),255) * 65536
+lir_x_stencil_local role:
+  if role is 255
+    return stencil_x + 1
+  if role is 254
+    return stencil_y + 1
+  return stencil_s + 1
+lir_x_stencil_operand f row:
+  if row is 0
+    return 0
+  return lir_x_stencil_def(f,row - 1)
+lir_x_stencil_label f row:
+  if row is 250
+    row: 49
+  return band(bshr(peek_i64(ir_base + (f + row - 1) * 16,8),8),16777215)
+lir_x_stencil_base w1:
+  lsb_pk: band(bshr(w1,32),16777215) - 1
+  if band(lsb_pk,15) is 3
+    lsb_pk: (peek_i32(arena + IR_ARG_PV,bshr(lsb_pk,4) * 4) - 1) * 16 + 2
+  if band(lsb_pk,15) is not 2
+    return 0
+  lsb_node: bshr(lsb_pk,4)
+  if lsb_node >= 65536
+    return 0
+  lsb_node: peek_i32(arena + IR_ARG_PV,lsb_node * 4) - 1
+  if lsb_node < 0 or lsb_node >= 65536
+    return 0
+  return peek_i32(arena + IR_ARG_AT,lsb_node * 4) + 1
+lir_x_stencil_match f n:
+  if f + 48 >= n
+    return 0
+  if band(peek_i64(ir_base + (f + 48) * 16,0),255) is not IROP_LABEL
+    return 0
+  stencil_x: band(bshr(peek_i64(ir_base + (f + 1) * 16,8),8),16777215) - 1
+  stencil_y: band(bshr(peek_i64(ir_base + (f + 6) * 16,8),8),16777215) - 1
+  stencil_s: lir_x_stencil_def(f,14) - 1
+  if stencil_x < 0 or stencil_x >= loc_n
+    return 0
+  if stencil_y < 0 or stencil_y >= loc_n
+    return 0
+  if stencil_s < 0 or stencil_s >= loc_n
+    return 0
+  if stencil_x is stencil_y or stencil_x is stencil_s or stencil_y is stencil_s
+    return 0
+  if band(peek_byte(loc_t,stencil_x),10) is not 0
+    return 0
+  if band(peek_byte(loc_t,stencil_y),10) is not 0
+    return 0
+  if band(peek_byte(loc_t,stencil_s),10) is not 0
+    return 0
+  stencil_w: lir_x_imv(lir_x_stencil_def(f,2))
+  if stencil_w < 10 or stencil_w > 134217728
+    return 0
+  lsm_pattern: "01000001000100001b41000101ff00001f41000101fc0000094100010102030001000005000500002705020500fa04001b41000501fe00001f41000501fc000018410805010708001b41000501ff00001641080501090a001f4100050109000018410805010b0c002e410005010000001a410005fd0e00001b41000501ff00001f410005010100000a41000501101100010000130013000027050213001a12001f4100130109000011410013010d15002e4100130100000010410013010e17001a410013fd1800000100001a001a00001b41001a01ff00001f41001a01fb00000941001a011b1c000100001e001e00002705021e00261d001b41001e01fd00001f41001e010900001641081e010d21002e41001e010000001041001e012023001a41001efd24000001000026002600001b41002601fd00001f4100260104000013410026012728001a410026fd2900002f410026010000001b41002601ff00001f4100260102000016410826012c2d001a410026ff2e00002800002600010000"
+  lsm_i: 0
+  as long as lsm_i < 48
+    lsm_p: ir_base + (f + lsm_i) * 16
+    lsm_w0: peek_i64(lsm_p,0)
+    lsm_w1: peek_i64(lsm_p,8)
+    lsm_off: lsm_i * 16
+    lsm_op: band(lsm_w0,255)
+    lsm_expect: lir_x_mbyte(lsm_pattern,lsm_off)
+    lsm_flags: lir_x_mbyte(lsm_pattern,lsm_off + 4)
+    if lsm_i is 8 or lsm_i is 10 or lsm_i is 12 or lsm_i is 33 or lsm_i is 45
+      if lsm_op is lsm_expect - 6
+        lsm_expect: lsm_expect - 6
+        lsm_flags: 0
+    if lsm_op is not lsm_expect
+      return 0
+    if band(bshr(lsm_w0,8),255) is not lir_x_mbyte(lsm_pattern,lsm_off + 2)
+      return 0
+    if band(bshr(lsm_w0,16),255) is not lsm_flags
+      return 0
+    lsm_meta: band(bshr(lsm_w1,56),255)
+    if lsm_op is IROP_CONST_I and lsm_meta is 1
+      lsm_meta: 0
+    if lsm_meta is not 0
+      return 0
+    lsm_brow: lir_x_mbyte(lsm_pattern,lsm_off + 6) - 1
+    lsm_blk: band(bshr(peek_i64(ir_base + (f + lsm_brow) * 16,0),24),16777215)
+    if band(bshr(lsm_w0,24),16777215) is not lsm_blk
+      return 0
+    lsm_d: lir_x_stencil_def(f,lsm_i)
+    lsm_ed: lir_x_mbyte(lsm_pattern,lsm_off + 8)
+    if lsm_op is IROP_ST_LOC
+      if lsm_d is not lir_x_stencil_local(lsm_ed)
+        return 0
+    if not
+      if lsm_ed is 0 and lsm_d is not 0
+        return 0
+      if lsm_ed is 1 and lsm_d < 1
+        return 0
+    lsm_a: band(bshr(lsm_w1,8),16777215)
+    lsm_b: band(bshr(lsm_w1,32),16777215)
+    lsm_ea: lir_x_mbyte(lsm_pattern,lsm_off + 10)
+    lsm_eb: lir_x_mbyte(lsm_pattern,lsm_off + 12)
+    if lsm_op is IROP_LABEL or lsm_op is IROP_BR or lsm_op is IROP_JMP
+      lsm_ea: lir_x_stencil_label(f,lsm_ea)
+      lsm_eb: lir_x_stencil_operand(f,lsm_eb)
+    if not
+      if lsm_op is IROP_CONST_I
+        if lsm_ea is 252
+          lsm_ea: stencil_w + 1
+        if lsm_ea is 251
+          lsm_ea: stencil_w
+      if not
+        if lsm_op is IROP_LD_LOC
+          lsm_ea: lir_x_stencil_local(lsm_ea)
+          lsm_b: 0
+        if not
+          if lsm_op is not IROP_MEM_LD and lsm_op is not IROP_MEM_ST
+            lsm_ea: lir_x_stencil_operand(f,lsm_ea)
+            lsm_eb: lir_x_stencil_operand(f,lsm_eb)
+    if lsm_op is IROP_ST_LOC
+      lsm_b: 0
+    if lsm_op is IROP_MEM_LD or lsm_op is IROP_MEM_ST
+      lsm_b: 0
+    if lsm_a is not lsm_ea or lsm_b is not lsm_eb
+      return 0
+    lsm_i: lsm_i + 1
+  lsm_a: lir_x_stencil_base(peek_i64(ir_base + (f + 13) * 16,8))
+  lsm_b: lir_x_stencil_base(peek_i64(ir_base + (f + 42) * 16,8))
+  if lsm_a < 1 or lsm_b < 1
+    return 0
+  lsm_i: 0
+  as long as lsm_i < 4
+    lsm_row: 13
+    lsm_index: 12
+    lsm_base: lsm_a
+    lsm_value: 0
+    if lsm_i is 1
+      lsm_row: 22
+      lsm_index: 21
+    if lsm_i is 2
+      lsm_row: 34
+      lsm_index: 33
+    if lsm_i is 3
+      lsm_row: 42
+      lsm_base: lsm_b
+      lsm_value: lir_x_stencil_def(f,40)
+    if lir_x_margs(peek_i64(ir_base + (f + lsm_row) * 16,8),lsm_base,lir_x_stencil_def(f,lsm_index),lsm_value) is 0
+      return 0
+    lsm_i: lsm_i + 1
+  stencil_a: lir_x_vec_base(lsm_a,f,f + 47)
+  stencil_b: lir_x_vec_base(lsm_b,f,f + 47)
+  if stencil_a < 0 or stencil_b < 0
+    return 0
+  if stencil_a is stencil_x or stencil_a is stencil_s
+    return 0
+  if stencil_b is stencil_x or stencil_b is stencil_s
+    return 0
+  lsm_i: ir_fn_start
+  as long as lsm_i < n
+    if band(peek_i64(ir_base + lsm_i * 16,0),255) is IROP_LEA_LOC
+      return 0
+    lsm_i: lsm_i + 1
+  return 1
+lir_x_stencil_task f n:
+  lst_i: f
+  as long as lst_i + 48 < n
+    if band(peek_i64(ir_base + lst_i * 16,0),255) is IROP_LABEL
+      if lir_x_stencil_match(lst_i,n) is 1
+        return 1
+    lst_i: lst_i + 1
+  return 0
+lir_x_stencil_emit head n:
+  if stencil_cpu < 0
+    return 0
+  if lir_x_stencil_match(head,n) is 0
+    return 0
+  dummy: lir_x_vec_save()
+  dummy: lir_x_vec_get(stencil_x)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_immr(0,stencil_w)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_vec_get(stencil_y)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_vec_get(stencil_a)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_vec_get(stencil_b)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_ldfm(0,stencil_cpu)
+  poke_byte(code,clen,80)
+  clen: clen + 1
+  dummy: lir_x_vec_setup()
+  dummy: lir_x_stencil_code()
+  dummy: lir_x_vec_restore()
+  dummy: lir_x_vec_put(stencil_x,0)
+  return 1
+lir_x_stencil_cap:
+  poke_i64(code,clen,8216809289404104753)
+  clen: clen + 8
+  poke_i64(code,clen,11677552358795098169)
+  clen: clen + 8
+  poke_i64(code,clen,17978681973765366145)
+  clen: clen + 8
+  poke_i64(code,clen,14497408760881872896)
+  clen: clen + 8
+  poke_i64(code,clen,17907164104709112079)
+  clen: clen + 8
+  poke_i64(code,clen,33153316102)
+  clen: clen + 8
+  poke_i64(code,clen,9222667598022961)
+  clen: clen + 8
+  poke_i64(code,clen,13886303820852428800)
+  clen: clen + 8
+  poke_i64(code,clen,3224437483)
+  clen: clen + 4
+  return 0
+lir_x_stencil_code:
+  poke_i64(code,clen,610796154553672)
+  clen: clen + 8
+  poke_i64(code,clen,153831640286973184)
+  clen: clen + 8
+  poke_i64(code,clen,10092297365316239360)
+  clen: clen + 8
+  poke_i64(code,clen,1135053650381505048)
+  clen: clen + 8
+  poke_i64(code,clen,12614381345637011336)
+  clen: clen + 8
+  poke_i64(code,clen,5260204373450952643)
+  clen: clen + 8
+  poke_i64(code,clen,17978387132872245385)
+  clen: clen + 8
+  poke_i64(code,clen,18446743769991610369)
+  clen: clen + 8
+  poke_i64(code,clen,14427647612372910079)
+  clen: clen + 8
+  poke_i64(code,clen,13927381847675143951)
+  clen: clen + 8
+  poke_i64(code,clen,15673107000597152736)
+  clen: clen + 8
+  poke_i64(code,clen,9371927058386518017)
+  clen: clen + 8
+  poke_i64(code,clen,15926009548435882448)
+  clen: clen + 8
+  poke_i64(code,clen,5546896833390837760)
+  clen: clen + 8
+  poke_i64(code,clen,1909147550209)
+  clen: clen + 8
+  poke_i64(code,clen,9371921560911317320)
+  clen: clen + 8
+  poke_i64(code,clen,8346921940778222000)
+  clen: clen + 8
+  poke_i64(code,clen,117805042940594185)
+  clen: clen + 8
+  poke_i64(code,clen,5731754147997810688)
+  clen: clen + 8
+  poke_i64(code,clen,5245014924132435976)
+  clen: clen + 8
+  poke_i64(code,clen,434878577240769)
+  clen: clen + 8
+  poke_i64(code,clen,12297830551196354560)
+  clen: clen + 8
+  poke_i64(code,clen,16771766488302307498)
+  clen: clen + 8
+  poke_i64(code,clen,5243033605320034337)
+  clen: clen + 8
+  poke_i64(code,clen,2599842591385119875)
+  clen: clen + 8
+  poke_i64(code,clen,1149280078266306547)
+  clen: clen + 8
+  poke_i64(code,clen,7817985015029195903)
+  clen: clen + 8
+  poke_i64(code,clen,4621947206666235940)
+  clen: clen + 8
+  poke_i64(code,clen,4968402931557535731)
+  clen: clen + 8
+  poke_i64(code,clen,8070104599010508559)
+  clen: clen + 8
+  poke_i64(code,clen,9034999306737752893)
+  clen: clen + 8
+  poke_i64(code,clen,10181794332574614872)
+  clen: clen + 8
+  poke_i64(code,clen,14811512076350912579)
+  clen: clen + 8
+  poke_i64(code,clen,319613331809763328)
+  clen: clen + 8
+  poke_i64(code,clen,2366444170956096727)
+  clen: clen + 8
+  poke_i64(code,clen,14193330983305912772)
+  clen: clen + 8
+  poke_i64(code,clen,11656469048789532321)
+  clen: clen + 8
+  poke_i64(code,clen,9124789862281801598)
+  clen: clen + 8
+  poke_i64(code,clen,17432305805903228015)
+  clen: clen + 8
+  poke_i64(code,clen,17576368220811283909)
+  clen: clen + 8
+  poke_i64(code,clen,17720483408920694213)
+  clen: clen + 8
+  poke_i64(code,clen,9071028231908609477)
+  clen: clen + 8
+  poke_i64(code,clen,551988229655)
+  clen: clen + 8
+  poke_i64(code,clen,5035803663176950468)
+  clen: clen + 8
+  poke_i64(code,clen,126444377886476598)
+  clen: clen + 8
+  poke_i64(code,clen,5035803740486361796)
+  clen: clen + 8
+  poke_i64(code,clen,131510858747796278)
+  clen: clen + 8
+  poke_i64(code,clen,5035803817795773124)
+  clen: clen + 8
+  poke_i64(code,clen,136577339609115958)
+  clen: clen + 8
+  poke_i64(code,clen,14195062101340257733)
+  clen: clen + 8
+  poke_i64(code,clen,8358053950355521988)
+  clen: clen + 8
+  poke_i64(code,clen,14249658041959194832)
+  clen: clen + 8
+  poke_i64(code,clen,15020628205328495605)
+  clen: clen + 8
+  poke_i64(code,clen,18286058079118017825)
+  clen: clen + 8
+  poke_i64(code,clen,14179642241567736299)
+  clen: clen + 8
+  poke_i64(code,clen,9071028111276604899)
+  clen: clen + 8
+  poke_i64(code,clen,15423843005693739061)
+  clen: clen + 8
+  poke_i64(code,clen,5269447153708605892)
+  clen: clen + 8
+  poke_i64(code,clen,18446743158496215683)
+  clen: clen + 8
+  poke_i64(code,clen,2599824999199537349)
+  clen: clen + 8
+  poke_i64(code,clen,1149280078265257971)
+  clen: clen + 8
+  poke_i64(code,clen,7813481415401825391)
+  clen: clen + 8
+  poke_i64(code,clen,4621947137946759204)
+  clen: clen + 8
+  poke_i64(code,clen,4968402931556487155)
+  clen: clen + 8
+  poke_i64(code,clen,14160241231145496335)
+  clen: clen + 8
+  poke_i64(code,clen,74900189080432)
+  clen: clen + 8
+  poke_i64(code,clen,8589934592)
+  clen: clen + 8
+  poke_i64(code,clen,25769803780)
+  clen: clen + 8
+  poke_i64(code,clen,8589934592)
+  clen: clen + 8
+  poke_i64(code,clen,25769803780)
+  clen: clen + 8
+  poke_i64(code,clen,2863311531)
+  clen: clen + 4
+  return 0
 # END C3b counted vector loops
 # BEGIN C3b SLP
 
@@ -15536,6 +15906,7 @@ lir_x_memit can:
   poke_i32(code,lme_high,clen - lme_high - 4)
   return 0
 lower_ir_x64:
+  stencil_cpu: 0 - 1
   if LIR_SKIP > 0
     if task_id is LIR_SKIP
       return 0
@@ -15752,11 +16123,15 @@ lower_ir_x64:
   # operator is what the slice removes, and a float body that spills is
   # still the cheaper form.  A loop that carries a binary64 row therefore
   # lowers whatever its slot count; an integer-only loop keeps the gate.
+  lxo_stencil: 0
+  if lxo_loop is 1
+    lxo_stencil: lir_x_stencil_task(ir_fn_start,ir_body_n)
   if lxo_loop is 1
     if lxo_sp > LOOP_SP_MAX
       if lxo_f64 is 0
         if lir_x_vec_task(ir_fn_start,ir_body_n) is 0
-          return 0
+          if lxo_stencil is 0
+            return 0
   lxo_tid: task_id
   # C3b-2: bit 2 of the task's flag byte records that the parser emitted the
   # arena begin and end markers, and the poke below clears it because the
@@ -15812,6 +16187,9 @@ lower_ir_x64:
   poke_i32(code,clen,15499592)
   clen: clen + 3
   lxo_slots: loc_n + lxo_sc
+  if lxo_stencil is 1
+    stencil_cpu: lxo_slots
+    lxo_slots: lxo_slots + 1
   lxo_can: 0 - 1
   if lxo_slots >= 8
     lxo_can: lxo_slots
@@ -15850,6 +16228,11 @@ lower_ir_x64:
     poke_byte(code,clen + 14,133)
     poke_i32(code,clen + 15,4294967296 - (lxo_can + 1) * 8)
     clen: clen + 19
+  if stencil_cpu >= 0
+    dummy: lir_x_vec_save()
+    dummy: lir_x_stencil_cap()
+    dummy: lir_x_stom(0,stencil_cpu)
+    dummy: lir_x_vec_restore()
   lir_fx_n: 0
   lir_lab_ok: 1
   dummy: lir_lab_clear(cfg_n + 1)
@@ -16165,6 +16548,7 @@ lower_ir_x64:
       lir_x_get((lxe_u0))
       lir_x_ret(lxo_can)
     if lxe_op is IROP_LABEL
+      dummy: lir_x_stencil_emit(lxe_i,ir_body_n)
       dummy: lir_x_vec_emit(lxe_i,ir_body_n)
       dummy: lir_lab_set(lxe_u0 - 1 - ir_lab_base)
     if lxe_op is IROP_JMP
