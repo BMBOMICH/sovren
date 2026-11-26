@@ -2892,3 +2892,37 @@ The size harness reports self-build 85 ms and hello 2.5 ms; these do not
 meet Step 2. memcpy is 61.5 ms against the 30 ms plan target despite its
 legacy smoke gate passing. Broader Step 1 and Steps 2-8 remain open.
 Compiler: `3d6981693c12d4dc2b999cf87f8fc184636a54de2d0ea58345feeb8d0aed879f`, 617,287 B. ARM64, old-cport and assembler are untouched.
+
+## C3b-2b-2j (2026-11-26, x86-64): preserve lowered CALL source positions
+
+Fixed the preexisting unresolved-call diagnostic regression recorded in 2h.
+The parser recorded the call position, but authoritative IR lowering discarded
+its fixups and rebuilt each with a zero source offset. CALL result IDs now
+index a bounded, transient source-position table; lowering copies the position
+back to each rebuilt fixup. The key survives row splicing, DCE and scheduling,
+including nested and zero-argument calls. Only CALL entries are written/read;
+no per-task full-table clear or persisted cache is added.
+
+Expanded diag.py passes 12/12 fixtures in both shipped and private SSA-checked
+lanes with exactly identical messages and no failed-build image. It covers
+undefined values and calls, zero arguments, nested arguments, loops, branches,
+prior specialization, per-task ID reuse, forward calls, parser fallback,
+runtime-prefixed unresolved calls and duplicate-definition first positions.
+Committed e7585d0's compiler fails the ordinary unresolved-call fixture at
+the wrong source position, proving the regression gate detects the defect.
+An explicit before/after corpus comparison produces 19 byte-identical images, including all Goose sources, hello, fpdot and the updated compiler source itself.
+
+Fresh serial regression passes 27/27 selected checks: bootstrap shipped ==
+gen1 == gen2 == gen3 and determinism, conformance 58/58, f64 2/2, native/software
+FMA and crypto checks, loop vectors 20/20, specialization/match 32/32, print
+18/18, Goose 16/16, IR/SSA/CFG/executor, lower-IR, divmod 11/11, intervals
+19/19, ranges 21/21, flags, kernels 3/3, sizes 3/3, memory, escape, collections,
+sugar, diagnostics, dead symbols and no-cache audit. All 24 protected hi:1
+bodies match 7d21704. ARM64, old-cport and assembler remain untouched.
+Evidence: c3b2b2-callpos-{gate,regression,goose,audit}.json.
+
+No execution-performance improvement is claimed for metadata preservation.
+The smoke harness still reports self-build 81 ms, hello 2.2 ms and memcpy
+36.3 ms, above their plan targets. Blur, matmul and the remaining Step 1
+scope are still open; Steps 2-8 are not marked complete.
+Compiler: `297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4`, 617,521 B.

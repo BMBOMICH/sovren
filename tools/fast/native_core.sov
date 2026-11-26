@@ -99,6 +99,11 @@ IR_CSE_AT: 334100000
 # P2.6 call forwarding: the resolved target of a wrapper whose whole body is
 # one call that passes its parameters straight through (0 = not a wrapper).
 IFW_T: 334260000
+# Source positions keyed by CALL result id (+1), not row or code offsets.
+# Row splicing, DCE and scheduling preserve these ids. Only CALL entries are
+# written/read, so a new task needs no table clear. 74,001 x 4 B ends below
+# IPS_TAB; this window is disjoint from wrapper and automatic-print tables.
+IR_VSRC_AT: 334400000
 # C3b-2b-2: bounded pure-task summaries and transient splice storage.  These
 # anonymous arena windows hold no source/result cache and start above every
 # existing region.  Only accepted small tasks and expanded callers touch them.
@@ -1978,7 +1983,11 @@ ir_arg_ok head argc:
 ir_call_rec id argc:
   if ir_arg_ok(ir_arg_h,band(argc,15)) is 0
     ir_arg_over: 1
-  return ir_row(IROP_CALL,TW_I64,0,0 - 2,id,band(bor(bshl(band(ir_arg_h,65535),4),band(argc,15)),16777215),cfg_cur)
+  ircr_v: ir_row(IROP_CALL,TW_I64,0,0 - 2,id,band(bor(bshl(band(ir_arg_h,65535),4),band(argc,15)),16777215),cfg_cur)
+  if ircr_v > 0
+    if ircr_v + 1 <= IR_VMAX
+      poke_i32(arena + IR_VSRC_AT,(ircr_v + 1) * 4,epos)
+  return ircr_v
 call_task id argc:
   dummy: ir_call_rec(id,argc)
   hc: 1
@@ -15571,6 +15580,13 @@ lower_ir_x64:
         dummy: lir_x_jmp(cfg_n)
       if not
         dummy: lir_x_call(lxe_u0 - 1,lxe_ac)
+        # The parser fixups were discarded with its bytes. Restore this
+        # exact call's position using its stable result id, including nested
+        # and zero-argument calls. Synthetic arena calls keep their sentinel.
+        if cf_n > 0
+          if lxe_d > 0
+            if lxe_d <= IR_VMAX
+              poke_i64(cf_src,(cf_n - 1) * 8,peek_i32(arena + IR_VSRC_AT,lxe_d * 4))
       if lxe_pad > 0
         poke_byte(code,clen,72)       # add rsp, 16: argument slot and pad
         poke_byte(code,clen + 1,131)
