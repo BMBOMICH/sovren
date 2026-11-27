@@ -68,7 +68,7 @@ primitive constructors. Its prior source hash is retained in the corpus.
 This is an explicit fixture migration, not a runtime source rewrite.
 
 
-The added native-semantics gate executes the same 34 fixtures on both ISAs.
+The added native-semantics gate executes the same inventory-defined fixtures on both ISAs.
 It covers primitive precedence and shifts, immutable bindings, forward text
 results, pointer calls, invalid low-page text traps, recursive/nested exception
 unwinding, deferred effects, catch scope, and canonical syntax refusals. This

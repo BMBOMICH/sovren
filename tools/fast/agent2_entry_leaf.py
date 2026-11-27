@@ -20,12 +20,12 @@ def main():
     for i,(name,start,end) in enumerate(spans):
         for other,a0,a1 in spans[i+1:]:
             assert end<=a0 or a1<=start,(name,other,'scratch overlap')
-    key='  dummy: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)'
+    key='  lxo_fast: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)'
     assert core.count(key)==1
     with tempfile.TemporaryDirectory(prefix='sov-entry-leaf-') as td:
         t=Path(td);lanes={'native':cc}
-        for lane,source in [('disabled',core.replace(key,'  dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
-            src=t/(lane+'.sov');src.write_text(unsafe_tasks(source));out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
+        for lane,source in [('disabled',core.replace(key,'  lxo_fast: 0',1).replace('    dummy: lir_x_entry_path(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)','    dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
+            src=t/(lane+'.sov');src.write_text(source);out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         def case(name,source,want,changed=None,trap=False):
             src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={};codes={}
             for lane,builder in lanes.items():
@@ -93,7 +93,7 @@ calc n:
 main argc argv:
     print calc(argc)
     print g
-''','8\n1\n',False)
+''','8\n1\n',True)
         case('prior-load-fault-retained','''use mem
 dump_off:
     return syscall(157,4,0,0,0,0,0)

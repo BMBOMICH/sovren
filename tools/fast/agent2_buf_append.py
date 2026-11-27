@@ -105,9 +105,10 @@ main:
             ('changed-body','use mem\nbuf_reserve p need:\n    return p\n'+exact.replace('    if m is 0','    if m is 0 or m is 8',1)+'main:\n    print buf_add_n(731,1,8)\n',b'731\n'),
         ]
         for symbol in ('n','p','s','m'):
+            observed={'p':'p is b','s':'peek_i64(s,0)'}.get(symbol,symbol)
             # Each global collides with an original parameter/local binding;
             # the source-disabled compiler independently determines semantics.
-            cases.append(('global-'+symbol,'use buf\n'+symbol+': 19\nmain:\n    b: buf_new(32)\n    b: buf_add_n(b,"abcdefgh",8)\n    print '+symbol+'\n    print buf_len(b)\n',None))
+            cases.append(('global-'+symbol,'use buf\n'+symbol+': 19\nmain:\n    b: buf_new(32)\n    b: buf_add_n(b,"abcdefgh",8)\n    print '+observed+'\n    print buf_len(b)\n',None))
         for name,source,expected in cases:
             src.write_text(unsafe_tasks(source));pair=[];outputs=[]
             for lane,builder in [('native',cc),('source-fallback',disabled)]:

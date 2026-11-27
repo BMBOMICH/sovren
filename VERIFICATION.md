@@ -6453,3 +6453,36 @@ The current dictionary and I/O ratios remain 1.439x and 1.185x. Fresh warm AES i
 The declared regex/LZ4/HTTP/TLS/contention audit is complete for its named fixtures, with its throughput gaps retained. General optimizer breadth remains open. Missing original November 17 fixtures and native ARM64 throughput remain unverified because the originals and native hardware are unavailable; substitutes and QEMU do not close those rows.
 
 Compiler SHA-256: x86-64 8885454bf2371c9cdfabedd6705aebc3df31fca0a3be662ca5d01ada9155d81a; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 826356 bytes. Evidence is pinned in tools/fast/evidence/agent2-roofline-inventory.json and its referenced reports. All compiled/tested/benchmark children ran with bounded fresh processes, the shared WSL lock and the 1 GiB address-space cap. No public optimization mode, disk translation cache, syntax change, protected old-cport change or assembler change was introduced.
+
+
+## 2026-11-27 — Agent 2 effectful leaf paths and exact byte-lane accumulation
+
+The fresh full default sweep passes **114/114**. Both self-host generations reproduce. The entire evidence refresh and aggregate source/hash inventory pass. Math, blur, integer/floating matmul, memory set/copy and find remain green, and all **10/10** auditable numeric roofline ceilings pass. The broader assignment remains in progress.
+
+The x86 entry versioner now proves a bounded call-free path selected by a pure parameter/constant predicate. It executes all original raw-memory/global effects and checked arithmetic in order, without creating a frame. The ordinary entry and recursive tail labels retain their original frames and canary eligibility. Up to six caller registers hold intermediate values; original arguments occupy caller-saved vector snapshots. Unknown paths, register pressure, secret locals and opaque effects retain the original body. A long arena gate is enabled only by the exact existing whole-call-graph allocation verdict.
+
+The new gate checks 21 cases in four independent compiler lanes, including all signed comparisons, six-register pressure, byte/i32/i64/pointer reads, aliased stores, recursive builders, precise faults and overflow, scoped memory and conservative allocation/publication fallbacks. The exact inline mark-publication fragment additionally passes 12,000 independent scalar-oracle and register-preservation cases and rejects two deliberately broken mutants. Its assembly bytes and every RIP-relative metadata relocation are reproducible through gen_entry_kernel.py.
+
+SSE2 byte predicate reductions now accumulate exact qword lanes and fold to a general register once after the vector prefix. They preserve the original overflow decline and scalar odd tail, with no extra live vector-register clobber. Eighteen cases in four lanes include 32 alignments over dense MiB inputs, large negative accumulators, guard pages and all original negative controls.
+
+| Current fixture | Sovren ms | GCC ms | Sovren/GCC |
+| --- | ---: | ---: | ---: |
+| lcg | 111.889 | 198.096 | 0.565 |
+| fnv | 21.814 | 29.612 | 0.737 |
+| fib | 2.552 | 12.848 | 0.199 |
+| tak | 2.559 | 3.119 | 0.821 |
+| bintrees18 | 266.148 | 152.385 | 1.747 |
+| sortqs | 69.403 | 117.542 | 0.590 |
+| findscan | 29.712 | 204.336 | 0.145 |
+| dict100k | 17.732 | 10.477 | 1.692 |
+| divbench | 173.002 | 373.763 | 0.463 |
+| loopsum | 5.195 | 22.892 | 0.227 |
+| alloc | 25.373 | 44.685 | 0.568 |
+| strcat | 86.245 | 505.253 | 0.171 |
+| io | 34.005 | 29.959 | 1.135 |
+
+Fresh public-operation ratios (Sovren/OpenSSL or GCC): cold print 0.399x, cold buf 0.911x, cold aes128ecb 0.329x, warm aes128ecb 0.985x, cold chacha20 0.296x, warm chacha20 1.079x, cold sha256 0.792x, warm sha256 1.222x. Measured misses remain misses; prior favorable samples do not supersede them.
+
+Tree, dictionary and I/O parity, warm crypto and general optimizer breadth remain open software work, not environmental blockers. The declared domain audit is complete for its pinned named fixtures with throughput misses retained. Missing November 17 originals and native ARM64 performance remain explicitly unverified; substitutes and QEMU never close those rows.
+
+Compiler SHA-256: x86-64 e4fda1c698281756de89c269d266457a573066fcc9bd118a9955f8f7d512fc45; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 839827 bytes. All compiled/tested/benchmark children ran as fresh bounded processes under the shared WSL lock and 1 GiB address-space cap. No public mode, disk translation cache, syntax change, protected old-cport edit or assembler edit was introduced.
