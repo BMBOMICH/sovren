@@ -38,6 +38,7 @@ def main():
     ap.add_argument('--input',type=Path,default=CORE)
     ap.add_argument('--seconds',type=float,default=4)
     ap.add_argument('--output',type=Path)
+    ap.add_argument('--event',choices=('cycles','minor-faults'),default='cycles')
     a=ap.parse_args()
     assert 0 < a.seconds <= 10
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
@@ -60,7 +61,8 @@ def main():
         if a.input.resolve()==CORE:command+=['--unsafe','--allow-fs']
         loop=t/'loop.py'
         loop.write_text('import time,subprocess\nend=time.monotonic()+'+repr(a.seconds)+'\nwhile time.monotonic()<end:\n subprocess.run('+repr(['timeout','-k','2s','15s',*command])+',check=True,stdout=subprocess.DEVNULL)\n')
-        run(['perf','record','--no-buildid-cache','--no-buildid','-q','-e','cycles:u','-F','1997','-m','64','-o',t/'perf.data','--',sys.executable,loop])
+        event=['-e','cycles:u','-F','1997'] if a.event=='cycles' else ['-e','minor-faults:u','-c','1']
+        run(['perf','record','--no-buildid-cache','--no-buildid','-q',*event,'-m','64','-o',t/'perf.data','--',sys.executable,loop])
         raw=run(['perf','report','--stdio','--no-children','-g','none','--percent-limit','0','-n','-i',t/'perf.data']).stdout.decode()
         counts=collections.Counter();total=0
         for line in raw.splitlines():
@@ -71,7 +73,7 @@ def main():
                 counts[symbols[i][1] if i>=0 else 'prelude']+=n;total+=n
         assert total>0,raw[:500]
         rows=[dict(name=name,samples=n,share=n/total) for name,n in counts.most_common()]
-        report=dict(compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),input=str(a.input),input_sha256=hashlib.sha256(a.input.read_bytes()).hexdigest(),identical_symbol_target=True,pinned_cpu=min(os.sched_getaffinity(0)),samples=total,rows=rows)
+        report=dict(compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),input=str(a.input),input_sha256=hashlib.sha256(a.input.read_bytes()).hexdigest(),identical_symbol_target=True,event=a.event,pinned_cpu=min(os.sched_getaffinity(0)),samples=total,rows=rows)
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
     print(total,'compiler samples; exact final task-address map')
     for row in rows[:45]:print(f'{row["share"]*100:6.2f}% {row["samples"]:5} {row["name"]}')

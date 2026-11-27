@@ -19,7 +19,9 @@ ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name
 SHA_CAP=bytes.fromhex('c1e81d83e001')
 BMI2_CAP=bytes.fromhex('f7c300010000')
 SSSE3_CAP=bytes.fromhex('f7c100020000')
-AVX2_CAP=bytes.fromhex('81fb20010000')
+AVX2_CAP=bytes.fromhex('f7c320000000')
+OS_AVX_CAP=bytes.fromhex('2500000018')
+XCR0_CAP=bytes.fromhex('83e00683f806')
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
@@ -77,13 +79,24 @@ main:
         assert image.count(SHA_CAP)==1,image.count(SHA_CAP)
         assert image.count(BMI2_CAP)==1,image.count(BMI2_CAP)
         assert image.count(SSSE3_CAP)==1,image.count(SSSE3_CAP)
+        from compact_emitters import instruction_bytes
+        core=(ROOT/'tools/fast/native_core.sov').read_text()
+        block=core.split('# BEGIN generated portable SHA-256',1)[1].split('# END generated portable SHA-256',1)[0]
+        sw_code=instruction_bytes(block)
+        assert image.count(sw_code)==1,('software blob selection',image.count(sw_code))
+        sw_at=image.index(sw_code)
+        def patch_sw(binary,pattern,replacement):
+            part=binary[sw_at:sw_at+len(sw_code)]
+            assert part.count(pattern)==1,('software capability',pattern.hex(),part.count(pattern))
+            return binary[:sw_at]+part.replace(pattern,replacement)+binary[sw_at+len(sw_code):]
         soft=image.replace(SHA_CAP,SHA_CAP[:-1]+b'\0')
-        assert image.count(AVX2_CAP)==1,image.count(AVX2_CAP)
-        noavx=soft.replace(AVX2_CAP,bytes.fromhex('81fbffffff7f'))
-        scalar=noavx.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
-        bmi2=noavx.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
+        scalar=soft.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
+        bmi2=soft.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
+        ssse3=patch_sw(soft,AVX2_CAP,bytes.fromhex('f7c300000000'))
+        no_os=patch_sw(soft,OS_AVX_CAP,bytes.fromhex('2500000000'))
+        no_xcr0=patch_sw(soft,XCR0_CAP,bytes.fromhex('83e00083f806'))
         results={}
-        for lane,data in [('native',image),('forced-software',soft),('forced-no-avx2',noavx),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
+        for lane,data in [('native',image),('forced-software',soft),('forced-ssse3',ssse3),('forced-no-avx-os',no_os),('forced-no-ymm-state',no_xcr0),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
             binary=tmp/lane;binary.write_bytes(data);binary.chmod(0o755)
             got=run([binary])
             assert got==expected,(lane,len(got),len(expected),next((i for i,(x,y) in enumerate(zip(got,expected)) if x!=y),None))

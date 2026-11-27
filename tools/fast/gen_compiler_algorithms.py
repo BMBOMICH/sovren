@@ -212,6 +212,16 @@ class Lower:
                         tests.append(f"*(const {cast}*)({pointer}+{at})=={value}UL")
                         at += width
                 return "({I " + pointer + "=" + args[0] + ";(I)(" + ("&&".join(tests) or "1") + ");})"
+        if name == "emit_hex" and len(args) == 2 and args[0] in self.literals:
+            raw = self.literals[args[0]]
+            match = re.fullmatch(r"\(\(I\)([0-9]+)UL\)", args[1])
+            count = int(match.group(1)) if match else -1
+            if 0 <= count <= (len(raw)-1)//2 and re.fullmatch(b"[0-9a-fA-F]*", raw[:count*2]):
+                self.deps.add("emit_hex")
+                if count == 0:
+                    return "((I)0)"
+                data = bytes.fromhex(raw[:count*2].decode("ascii"))
+                return "compiler_emit_raw("+self.literal(data)+","+str(count)+")"
         names=[self.temp() for _ in args]
         prefix="".join(f"I {n}={a};" for n,a in zip(names,args))
         if name in builtin: result=builtin[name].format(*names)
@@ -253,6 +263,10 @@ class Lower:
                 else:operation=f"({a}{cop}{b})"
                 left=f"({{I {a}={left};I {b}={right};(I){operation};}})"
         return left
+    def literal(self, raw):
+        name = self.temp()
+        seq = ",".join(map(str, raw))
+        return '({I '+name+';__asm__ volatile("lea 1f(%%rip),%0\\n\\tjmp 2f\\n1:\\n\\t.byte '+seq+'\\n2:" : "=r"('+name+'));'+name+';})'
     def atom(self):
         t=self.tokens[self.pos];self.pos+=1
         if t in ("-","not","+"):
@@ -264,9 +278,7 @@ class Lower:
             # absolute address fixup. Numeric asm labels are local to each use.
             import ast
             raw=ast.literal_eval(t).encode()+b"\0"
-            name=self.temp()
-            seq=",".join(map(str,raw))
-            expression = '({I '+name+';__asm__ volatile("lea 1f(%%rip),%0\\n\\tjmp 2f\\n1:\\n\\t.byte '+seq+'\\n2:" : "=r"('+name+'));'+name+';})'
+            expression = self.literal(raw)
             self.literals[expression] = raw
             return expression
         if t[0].isdigit():return f"((I){t}UL)"
@@ -320,14 +332,26 @@ class Lower:
         out.append("  return 0;\n}")
         self.dependencies[name]=set(self.deps)
         result = "\n".join(out)
+        if name == "intrinsic_id":
+            from gen_compiler_keywords import c_kernel, INTRINSICS
+            result = c_kernel("intrinsic_id", INTRINSICS)
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
+        if name == "source_lines":
+            # The maintained walk fuses the exact LF and sugar-candidate scans.
+            # Lowering above already collected callback and inline dependencies.
+            result = (ROOT / "kernels_compiler_lines.inc").read_text()
         if name == "dce_scan":
             # The maintained graph walk consumes validated line boundaries.
             # Edited line/quote scanners conservatively retain the byte walker.
             self.dependencies[name].update(("source_lines", "line_end", "source_lf",
                                             "quote_span", "skip_space", "word_len", "num_at"))
             result = (ROOT / "kernels_compiler_graph.inc").read_text()
+        if name == "native_unpack":
+            scalar = result.replace("I k_compiler_auto_native_unpack(",
+                "static inline __attribute__((always_inline)) I compiler_source_unpack(", 1)
+            self.dependencies[name].add("native_b64")
+            result = scalar + "\n" + (ROOT / "kernels_compiler_unpack.inc").read_text()
         if name == "native_b64":
             # The retained scalar algorithm remains generated verbatim. A
             # maintained bounded bulk prefix never handles a partial group.

@@ -10,6 +10,7 @@ I k_compiler_auto_dce_scan(I n){
   if(sov_has_sov(src,n)==1)need_rt=1;
   if(!need_rt&&compiler_inline_has_rt_word(src,n)==1)need_rt=1;
   if(NOOPT==1)return 0;
+  int ascii_words=compiler_ascii_words();
   I base=arena+DCE_HASH;
   I used=r32(arena+DCE_IDS,0);
   for(I i=0;i<used;++i){
@@ -48,7 +49,7 @@ I k_compiler_auto_dce_scan(I n){
       if(r8(cls,c)==1){
         pq=1;ps=k;
         if(fq<0)fq=k;
-        do{++k;}while(k<le&&r8(cls,r8(src,k))==1);
+        k=compiler_word_end(src,k+1,le,ascii_words);
         ep=k;pl=k-ps;ph=-1;
         c=k<le?r8(src,k):32;
         if(c==35)hs=k;
@@ -134,7 +135,7 @@ I k_compiler_auto_dce_scan(I n){
         global_lengths[r8(src,fq)]|=(U)1<<((fe-fq)&63);
         for(I q=colon+1;q<limit;){
           if(r8(cls,r8(src,q))==1){
-            I length=sov_word_len(q,limit);
+            I length=compiler_word_end(src,q,limit,ascii_words)-q;
             I dep=-1;
             if((global_lengths[r8(src,q)]>>(length&63))&1)
               dep=compiler_inline_dce_findat(

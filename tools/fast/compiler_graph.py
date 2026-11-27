@@ -105,6 +105,16 @@ def fixture(core, payload):
     gt_n: peek_i32(gt_input,gt_at)
     src: gt_input + gt_at + 8
     slen: gt_n
+    dummy: build_classes()
+    gt_flags: peek_i32(gt_input,gt_at + 4)
+    if band(gt_flags,8) is not 0
+      gt_shape: bshr(gt_flags,4)
+      if gt_shape is 0
+        poke_byte(cls,95,0)
+      if gt_shape is 1
+        poke_byte(cls,33,1)
+      if gt_shape is 2
+        poke_byte(cls,255,1)
     gt_mode: 0
     as long as gt_mode < 4
       LINE_MAX: 131072
@@ -118,7 +128,7 @@ def fixture(core, payload):
       psc: 0
       need_rt: band(peek_i32(gt_input,gt_at + 4),1)
       saw_use: band(peek_i32(gt_input,gt_at + 4),2)
-      NOOPT: bshr(peek_i32(gt_input,gt_at + 4),2)
+      NOOPT: band(bshr(peek_i32(gt_input,gt_at + 4),2),1)
       gt_i: 0
       as long as gt_i < 131072
         poke_i64(arena + DCE_EDGE,gt_i,0)
@@ -167,6 +177,13 @@ def main():
     rows = cases()
     payload = b"".join(struct.pack("<II", len(row), i % 8) + row + bytes(16)
                        for i, row in enumerate(rows))
+    # Verify the ASCII rejection path against actual nonstandard class tables.
+    class_rows = [b"A_B: 1\nnode_one:\n  return A_B + node_two()\nnode_two:\n  return 2\nmain:\n  return node_one()\n",
+                  b"A!B: 1\nnode!one:\n  return A!B\nmain:\n  return node!one()\n",
+                  b"A\xffB: 1\nmain:\n  return A\xffB\n"]
+    payload += b"".join(struct.pack("<II", len(row), 8 | (i << 4)) + row + bytes(16)
+                        for i, row in enumerate(class_rows))
+    count = len(rows) + len(class_rows)
     source = fixture(core, payload)
     data, relocs = compile_kernels()["auto_dce_scan"]
     signature = longest_signature(data, relocs)
@@ -192,15 +209,15 @@ def main():
                 reference = result.stdout
             assert result.stdout == reference, (lane, len(result.stdout), len(reference),
                 next((i for i, (x, y) in enumerate(zip(result.stdout, reference)) if x != y), None))
-            lanes[lane] = dict(graphs=len(rows) * 4, state_bytes=len(result.stdout),
+            lanes[lane] = dict(graphs=count * 4, state_bytes=len(result.stdout),
                 sha256=hashlib.sha256(result.stdout).hexdigest())
-    report = dict(passed=True, cases=len(rows), index_modes=["absent", "partial", "complete", "overflow"],
+    report = dict(passed=True, cases=count, index_modes=["absent", "partial", "complete", "overflow"],
                   state="all verdicts, occupied IDs, exact normalized 32-byte buckets, entire initial edge slab",
                   lanes=lanes, compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(len(rows) * 4, "complete source/native graph states agree; missing/partial/full/overflowed line index")
+    print(count * 4, "complete source/native graph states agree; missing/partial/full/overflowed line index")
 
 if __name__ == "__main__":
     main()
