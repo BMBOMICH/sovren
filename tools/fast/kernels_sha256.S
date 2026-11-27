@@ -93,7 +93,29 @@ k_sha256_sw:
     testl $512, %ecx
     jz .Lsha_block
     movl $2, 272(%rsp)
+    # AVX2 also requires enabled XMM/YMM OS state.
+    movl %ecx, %eax
+    andl $0x18000000, %eax
+    cmpl $0x18000000, %eax
+    jne .Lsha_block
+    xorl %ecx, %ecx
+    xgetbv
+    andl $6, %eax
+    cmpl $6, %eax
+    jne .Lsha_block
+    movl $7, %eax
+    xorl %ecx, %ecx
+    cpuid
+    testl $32, %ebx
+    jz .Lsha_block
+    movl $3, 272(%rsp)
 .Lsha_block:
+    cmpl $3, 272(%rsp)
+    jne .Lsha_not_pair
+    cmpq $2, 264(%rsp)
+    jae .Lsha_avx2
+    jmp .Lsha_vector_block
+.Lsha_not_pair:
     cmpl $2, 272(%rsp)
     je .Lsha_vector_block
     movq 256(%rsp), %rsi
@@ -2624,6 +2646,188 @@ k_sha256_sw:
     addq $64, 256(%rsp)
     subq $1, 264(%rsp)
     jne .Lsha_block
+
+    # Schedule four words in each 128-bit lane, sixteen rounds ahead.
+    # The high lane belongs to the next complete input block.
+    .macro S_PAIR off,x0,x1,x2,x3,a,b,c,d,e,f,g,h
+    vpalignr $4,\x0,\x1,%ymm4
+    vpsrld $7,%ymm4,%ymm5
+    vpslld $25,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpsrld $18,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpslld $14,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpsrld $3,%ymm4,%ymm4
+    vpxor %ymm4,%ymm5,%ymm5
+    vpaddd %ymm5,\x0,\x0
+    S_ROUND \off,\a,\b,\c,\d,\e,\f,\g,\h,1,1
+    vpalignr $4,\x2,\x3,%ymm4
+    vpaddd %ymm4,\x0,\x0
+    vpsrldq $8,\x3,%ymm4
+    vpsrld $17,%ymm4,%ymm5
+    vpslld $15,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpsrld $19,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpslld $13,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    S_ROUND \off+4,\h,\a,\b,\c,\d,\e,\f,\g,1,1
+    vpsrld $10,%ymm4,%ymm4
+    vpxor %ymm4,%ymm5,%ymm5
+    vpaddd %ymm5,\x0,\x0
+    vpslldq $8,\x0,%ymm4
+    vpsrld $17,%ymm4,%ymm5
+    vpslld $15,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpsrld $19,%ymm4,%ymm6
+    S_ROUND \off+8,\g,\h,\a,\b,\c,\d,\e,\f,1,1
+    vpxor %ymm6,%ymm5,%ymm5
+    vpslld $13,%ymm4,%ymm6
+    vpxor %ymm6,%ymm5,%ymm5
+    vpsrld $10,%ymm4,%ymm4
+    vpxor %ymm4,%ymm5,%ymm5
+    vpaddd %ymm5,\x0,\x0
+    vbroadcasti128 \off+64(%r15),%ymm7
+    vpaddd \x0,%ymm7,%ymm7
+    vmovdqu %xmm7,\off+64(%rsp)
+    vextracti128 $1,%ymm7,\off+320(%rsp)
+    S_ROUND \off+12,\f,\g,\h,\a,\b,\c,\d,\e,1,1
+    .endm
+    jmp .Lsha_done
+    # Only complete pairs enter; the final odd block keeps the bounded
+    # SSSE3 path. The additional 512-byte schedule is wiped on every exit.
+.Lsha_avx2:
+    subq $512,%rsp
+.Lsha_avx2_pair:
+    movq 768(%rsp),%rsi
+    vbroadcasti128 .Lsha_byte_swap(%rip),%ymm8
+    vmovdqu 0(%rsi),%xmm0
+    vinserti128 $1,64(%rsi),%ymm0,%ymm0
+    vpshufb %ymm8,%ymm0,%ymm0
+    vbroadcasti128 0(%r15),%ymm7
+    vpaddd %ymm0,%ymm7,%ymm7
+    vmovdqu %xmm7,0(%rsp)
+    vextracti128 $1,%ymm7,256(%rsp)
+    vmovdqu 16(%rsi),%xmm1
+    vinserti128 $1,80(%rsi),%ymm1,%ymm1
+    vpshufb %ymm8,%ymm1,%ymm1
+    vbroadcasti128 16(%r15),%ymm7
+    vpaddd %ymm1,%ymm7,%ymm7
+    vmovdqu %xmm7,16(%rsp)
+    vextracti128 $1,%ymm7,272(%rsp)
+    vmovdqu 32(%rsi),%xmm2
+    vinserti128 $1,96(%rsi),%ymm2,%ymm2
+    vpshufb %ymm8,%ymm2,%ymm2
+    vbroadcasti128 32(%r15),%ymm7
+    vpaddd %ymm2,%ymm7,%ymm7
+    vmovdqu %xmm7,32(%rsp)
+    vextracti128 $1,%ymm7,288(%rsp)
+    vmovdqu 48(%rsi),%xmm3
+    vinserti128 $1,112(%rsi),%ymm3,%ymm3
+    vpshufb %ymm8,%ymm3,%ymm3
+    vbroadcasti128 48(%r15),%ymm7
+    vpaddd %ymm3,%ymm7,%ymm7
+    vmovdqu %xmm7,48(%rsp)
+    vextracti128 $1,%ymm7,304(%rsp)
+    movl 0(%rbp),%eax
+    movl 4(%rbp),%ebx
+    movl 8(%rbp),%ecx
+    movl 12(%rbp),%edx
+    movl 16(%rbp),%r8d
+    movl 20(%rbp),%r9d
+    movl 24(%rbp),%r10d
+    movl 28(%rbp),%r11d
+    xorl %edi,%edi
+    S_PAIR 0,%ymm0,%ymm1,%ymm2,%ymm3,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 16,%ymm1,%ymm2,%ymm3,%ymm0,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_PAIR 32,%ymm2,%ymm3,%ymm0,%ymm1,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 48,%ymm3,%ymm0,%ymm1,%ymm2,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_PAIR 64,%ymm0,%ymm1,%ymm2,%ymm3,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 80,%ymm1,%ymm2,%ymm3,%ymm0,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_PAIR 96,%ymm2,%ymm3,%ymm0,%ymm1,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 112,%ymm3,%ymm0,%ymm1,%ymm2,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_PAIR 128,%ymm0,%ymm1,%ymm2,%ymm3,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 144,%ymm1,%ymm2,%ymm3,%ymm0,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_PAIR 160,%ymm2,%ymm3,%ymm0,%ymm1,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
+    S_PAIR 176,%ymm3,%ymm0,%ymm1,%ymm2,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
+    S_ROUND 192,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,1,1
+    S_ROUND 196,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,1,1
+    S_ROUND 200,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,1,1
+    S_ROUND 204,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,1,1
+    S_ROUND 208,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,1,1
+    S_ROUND 212,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,1,1
+    S_ROUND 216,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,1,1
+    S_ROUND 220,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,1,1
+    S_ROUND 224,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,1,1
+    S_ROUND 228,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,1,1
+    S_ROUND 232,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,1,1
+    S_ROUND 236,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,1,1
+    S_ROUND 240,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,1,1
+    S_ROUND 244,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,1,1
+    S_ROUND 248,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,1,1
+    S_ROUND 252,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,1,1
+    addl %eax,0(%rbp)
+    addl %ebx,4(%rbp)
+    addl %ecx,8(%rbp)
+    addl %edx,12(%rbp)
+    addl %r8d,16(%rbp)
+    addl %r9d,20(%rbp)
+    addl %r10d,24(%rbp)
+    addl %r11d,28(%rbp)
+    movl 0(%rbp),%eax
+    movl 4(%rbp),%ebx
+    movl 8(%rbp),%ecx
+    movl 12(%rbp),%edx
+    movl 16(%rbp),%r8d
+    movl 20(%rbp),%r9d
+    movl 24(%rbp),%r10d
+    movl 28(%rbp),%r11d
+    movl $64,%edi
+.Lsha_avx2_second:
+    S_ROUND 0,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,1,1
+    S_ROUND 4,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,1,1
+    S_ROUND 8,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,1,1
+    S_ROUND 12,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,1,1
+    S_ROUND 16,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,1,1
+    S_ROUND 20,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,1,1
+    S_ROUND 24,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,1,1
+    S_ROUND 28,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,1,1
+    addl $8,%edi
+    cmpl $128,%edi
+    jne .Lsha_avx2_second
+    addl %eax,0(%rbp)
+    addl %ebx,4(%rbp)
+    addl %ecx,8(%rbp)
+    addl %edx,12(%rbp)
+    addl %r8d,16(%rbp)
+    addl %r9d,20(%rbp)
+    addl %r10d,24(%rbp)
+    addl %r11d,28(%rbp)
+    addq $128,768(%rsp)
+    subq $2,776(%rsp)
+    cmpq $2,776(%rsp)
+    jae .Lsha_avx2_pair
+    vpxor %ymm0,%ymm0,%ymm0
+    xorl %edi,%edi
+.Lsha_avx2_wipe:
+    vmovdqu %ymm0,(%rsp,%rdi)
+    addl $32,%edi
+    cmpl $512,%edi
+    jne .Lsha_avx2_wipe
+    vpxor %ymm1,%ymm1,%ymm1
+    vpxor %ymm2,%ymm2,%ymm2
+    vpxor %ymm3,%ymm3,%ymm3
+    vpxor %ymm4,%ymm4,%ymm4
+    vpxor %ymm5,%ymm5,%ymm5
+    vpxor %ymm6,%ymm6,%ymm6
+    vpxor %ymm7,%ymm7,%ymm7
+    vpxor %ymm8,%ymm8,%ymm8
+    vzeroupper
+    addq $512,%rsp
+    cmpq $0,264(%rsp)
+    jne .Lsha_block
+    jmp .Lsha_done
 .Lsha_done:
     pxor %xmm0, %xmm0
     pxor %xmm1, %xmm1

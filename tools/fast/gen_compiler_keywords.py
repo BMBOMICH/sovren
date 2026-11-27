@@ -8,7 +8,7 @@ STATEMENTS = "if as do defer leave return stop scoped secret unsafe match print 
 INTRINSICS = "cfunc clz lzcnt ctz tzcnt bounds_i64 bounds_byte bounds_poke bounds_poke_byte peek_byte poke_i64 poke_i32 poke_byte peek_i64 peek_i32 peek_ptr popcnt popcount bor bshl band bxor bshr bsar bnot bits_of_float bits_to_f64 keep arch_arm64 atomic_add atomic_load atomic_store atomic_swap atomic_cas atomic_fence dot_product_i64 dot_product_f64 dot_product trap wrap_add wrap_sub wrap_mul array_sum_i64 array_sum_f64 array_sum arena_alloc sw_sha256 sqrt sqrt_f64 syscall simd_strlen simd_copy simd_find simd_memmem simd_set simd_eq hw_cycles hw_have hw_sha_have hw_crc32 hw_sha256 hw_ecb_enc hw_ecb_dec hw_aesctr hw_chacha20 hw_avx2_have hw_fma_have hw_matmul_f64 hw_sin_fma hw_exp_fma hw_fma f64_add f64_sub f64_mul f64_div f64_sqrt f64_cmp f64_lt f64_eq f64_from_i64 f64_to_i64 f64_to_bits float_of_bits".split()
 
 
-def kernel(name, words):
+def layout(words):
     rows = []
     for number, word in enumerate(words, 1):
         raw = word.encode().ljust(16, bytes(1))
@@ -30,6 +30,11 @@ def kernel(name, words):
     index = [0] * (1 << bits)
     for bucket, row in zip(buckets, rows):
         index[bucket] = row[3]
+    return rows, index, multiplier, bits
+
+
+def kernel(name, words):
+    rows, index, multiplier, bits = layout(words)
     tag = ".L" + name
     text = f"""
 .global k_compiler_{name}
@@ -128,6 +133,45 @@ k_compiler_{name}:
     text += f".p2align 3\n{tag}_table:\n    .quad 0,0,0\n"
     text += "".join("    .quad " + ",".join(map(str, row[:3])) + "\n" for row in rows)
     return text + f".size k_compiler_{name},.-k_compiler_{name}\n"
+
+
+
+def c_kernel(name, words):
+    """The same exact packed identities in guarded native C callers."""
+    assert words == INTRINSICS, "intrinsic-only initial-letter rejection mask"
+    rows, index, multiplier, bits = layout(words)
+    output = [
+        "I k_compiler_auto_" + name + "(I q,I n){",
+        f"  if(n<{min(map(len,words))}||n>{max(map(len,words))})return 0;",
+        "  I p=src+q;B c=r8(p,0);",
+        "  if(c<97||c>122||!((5016751UL>>(c-97))&1))return 0;",
+        "  U lo=0,hi=0,tail=0;I count=n,at=0;",
+        "  if(n>=8){lo=r64(p,0);p+=8;count-=8;}",
+        "  if(count>=8)tail=r64(p,0);",
+        "  else{",
+        "    if(count>=4){tail=r32(p,0);at=4;}",
+        "    if(count-at>=2){tail|=(U)*(const AH*)(p+at)<<(at*8);at+=2;}",
+        "    if(count>at)tail|=(U)r8(p,at)<<(at*8);",
+        "  }",
+        "  if(n>=8)hi=tail;else lo=tail;",
+        "  static const B index[] __attribute__((aligned(8)))={",
+        *["    "+",".join(map(str,index[i:i+32]))+"," for i in range(0,len(index),32)],
+        "  };",
+        "  static const U table[][3] __attribute__((aligned(8)))={",
+        "    {0,0,0},",
+        *["    {"+",".join(str(v)+"UL" for v in row[:3])+"}," for row in rows],
+        "  };",
+        "  I index_at,table_at;",
+        '  __asm__("lea %c1(%%rip),%0" : "=r"(index_at) : "i"(index));',
+        '  __asm__("lea %c1(%%rip),%0" : "=r"(table_at) : "i"(table));',
+        "  U key=lo^((hi<<17)|(hi>>47))^((U)n<<48);",
+        f"  I id=r8(index_at,(key*{multiplier}UL)>>{64-bits});",
+        "  if(!id)return 0;",
+        "  I row=table_at+id*24;",
+        "  return r64(row,0)==(U)n&&r64(row,8)==lo&&r64(row,16)==hi?id:0;",
+        "}",
+    ]
+    return "\n".join(output)
 
 
 def main():

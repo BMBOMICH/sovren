@@ -10,6 +10,7 @@ typedef unsigned char B;
 typedef long AI __attribute__((aligned(1),may_alias));
 typedef unsigned long AU __attribute__((aligned(1),may_alias));
 typedef unsigned int AW __attribute__((aligned(1),may_alias));
+typedef unsigned short AH __attribute__((aligned(1),may_alias));
 #define G(name) extern I name __attribute__((visibility("hidden")))
 G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
 G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
@@ -421,6 +422,44 @@ static inline __attribute__((always_inline)) I compiler_quote_span(I p,I a,I n,I
     }
   }
   return i;
+}
+/* Maintained literal instruction bytes need no hexadecimal decode at run
+ * time. Exact emit_hex body guards protect every specialized literal call. */
+static inline __attribute__((always_inline)) I compiler_emit_raw(I p,I n){
+  I i=0;
+  for(;i+4<=n;i+=4){w32(code,clen,r32(p,i));clen+=4;}
+  for(;i<n;++i){*(B*)(code+clen)=r8(p,i);++clen;}
+  return 0;
+}
+/* Check the actual class table once before using the packed ASCII extent
+ * scan. Nonstandard user-defined class tables retain exact byte lookup. */
+static inline __attribute__((always_inline)) int compiler_ascii_words(void){
+  for(unsigned c=0;c<256;++c){
+    unsigned lower=c|32;
+    int word=(lower>=97&&lower<=122)||(c>=48&&c<=57)||c==95;
+    if((r8(cls,c)==1)!=word)return 0;
+  }
+  return 1;
+}
+static inline __attribute__((always_inline))
+I compiler_word_end(I p,I k,I n,int standard){
+  if(standard){
+    const V16 fold={32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32};
+    const V16 alow={96,96,96,96,96,96,96,96,96,96,96,96,96,96,96,96};
+    const V16 ahigh={123,123,123,123,123,123,123,123,123,123,123,123,123,123,123,123};
+    const V16 dlow={47,47,47,47,47,47,47,47,47,47,47,47,47,47,47,47};
+    const V16 dhigh={58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58};
+    const V16 under={95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95};
+    while(k+16<=n){
+      V16 v=*(const V16*)(p+k),lower=v|fold;
+      V16 word=((lower>alow)&(lower<ahigh))|((v>dlow)&(v<dhigh))|(v==under);
+      unsigned invalid=(~(unsigned)__builtin_ia32_pmovmskb128(word))&65535;
+      if(invalid)return k+__builtin_ctz(invalid);
+      k+=16;
+    }
+  }
+  while(k<n&&r8(cls,r8(p,k))==1)++k;
+  return k;
 }
 /* Decode only complete, guarded AVX2 groups. The generated scalar tail
  * retains exact invalid-alphabet, short-capacity and canonical-tail behavior. */
