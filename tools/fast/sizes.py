@@ -184,8 +184,23 @@ def case_speed(tmp):
         rows[name]['output_bytes'] = out.stat().st_size
         rows[name]['source_bytes'] = source.stat().st_size
         rows[name]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
-        if name == 'self' and out.read_bytes() != CC.read_bytes():
-            return 'production self output differs from the shipped compiler'
+        if name == 'self':
+            # Compare the complete deterministic envelope and its raw payload.
+            # Packing remains a measured build stage; do not compare a raw ELF
+            # directly to the shipped compressed in-memory ELF envelope.
+            from pack_compiler import unpack, pack
+            if out.read_bytes() != unpack(CC):
+                return 'production self output differs from the shipped raw payload'
+            packed = tmp / 'perf-self-packed'
+            start = __import__('time').perf_counter_ns()
+            receipt = pack(out.read_bytes(), packed)
+            packaging_ms = (__import__('time').perf_counter_ns() - start) / 1e6
+            if packed.read_bytes() != CC.read_bytes():
+                return 'production deterministic envelope differs from the shipped compiler'
+            rows[name]['packaging_ms'] = packaging_ms
+            rows[name]['packaged_bytes'] = receipt['bytes']
+            rows[name]['packaged_sha256'] = receipt['sha256']
+            rows[name]['complete_build_ms'] = rows[name]['median_ms'] + packaging_ms
     self_ms, hello_ms = rows['self']['median_ms'], rows['hello']['median_ms']
     mbps = CORE.stat().st_size / 1000000.0 / (self_ms / 1000.0)
     conditions = dict(self_ms=self_ms <= SELF_TARGET_MS,

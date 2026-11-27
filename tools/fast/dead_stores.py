@@ -221,7 +221,7 @@ def main():
             expression = {'+': 'x + 9223372036854775807', '-': '(0 - 9223372036854775807) - x - 1', '*': 'x * 9223372036854775807'}[op]
             source = 'f x:\n    unused: ' + expression + '\n    print 42\nmain argc argv:\n    f(argc + 1)\n'
             case('checked-trap-' + str(ord(op)), source, trap=True, minimum=1)
-        bounds = 'main argc argv:\n    p: _sov_alloc(8)\n    poke_i64(p,0,37)\n    unused: bounds_i64(p,argc,1)\n    print 42\n'
+        bounds = 'main argc argv:\n    p: _sov_slice_new(8)\n    bounds_poke(p,0,1,37)\n    unused: bounds_i64(p,argc,1)\n    print 42\n'
         case('dead-bounds-still-traps', bounds, trap=True, minimum=1)
         case('floating', 'use f64\nmain argc argv:\n    unused: f64_from_i64(argc + 8)\n    x: f64_from_i64(argc + 3)\n    print f64_to_i64(f64_sqrt(x))\n', b'2\n', minimum=1)
         case('goose-blur', (ROOT / 'tests/goose/blur.sov').read_text(), b'8140433\n', minimum=1)

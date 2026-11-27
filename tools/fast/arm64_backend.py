@@ -80,13 +80,13 @@ def main():
         tmp = Path(td)
         def build(name, source, compiler=cc):
             src, out = tmp / (name + '.sov'), tmp / name
-            src.write_text(source)
+            src.write_text(unsafe_tasks(source))
             p = run(['qemu-aarch64', compiler, src, '-o', out])
             assert out.read_bytes()[18:20] == b'\xb7\x00'
             return out, p
         def case(name, source, expected=b'', *, trap=False, reject=False, structural=None):
             if reject:
-                src = tmp / (name + '.sov'); src.write_text(unsafe_tasks(source))
+                src = tmp / (name + '.sov'); src.write_text(source)
                 run(['qemu-aarch64', cc, src, '-o', tmp/name], allowed=(2,))
                 rows.append(dict(name=name, rejected=True, passed=True)); return
             out, _ = build(name, source)

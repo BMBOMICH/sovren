@@ -51,9 +51,17 @@ def main():
         p = run([compiler, ss, '-o', trace, '--unsafe', '--allow-fs'])
         assert p.returncode == 0, ('trace build', p.returncode, p.stderr)
 
-        def case(name, source, expected='', *, trap=False, minimum=0, exact=None, forwarded=None):
+        def case(name, source, expected='', *, trap=False, minimum=0, exact=None, forwarded=None, reject=False):
             src = t/(name+'.sov'); src.write_text(unsafe_tasks(source))
             normal = t/name; diag = t/(name+'.trace')
+            if reject:
+                for builder in (compiler, trace, checked):
+                    refused = run([builder, src, '-o', normal])
+                    assert refused.returncode == 2 and b'local may be read before initialization' in refused.stderr, (name, refused)
+                    assert not normal.exists(), (name, 'rejected program emitted an image')
+                rows.append(dict(name=name, rejected_uninitialized=True, passed=True))
+                print('ok', name, 'definite assignment rejects every compiler lane', flush=True)
+                return
             p = run([compiler, src, '-o', normal])
             assert p.returncode == 0, (name, 'compile', p.returncode, p.stdout, p.stderr)
             p = run([trace, src, '-o', diag])
@@ -216,7 +224,7 @@ main argc argv:
         value: 7
     print value
 '''
-        case('single-store-nondominating', nondom, '7\n', forwarded=0)
+        case('single-store-nondominating', nondom, reject=True)
         alias = '''main:
     n: 7
     ptr: addr_of n
@@ -235,13 +243,13 @@ main argc argv:
         i: i + 1
     return s
 main:
-    a: _sov_alloc(64)
+    a: _sov_slice_new(64)
     i: 0
     as long as i < 8
-        poke_i64(a, i * 8, i)
+        bounds_poke(a, i, 8, i)
         i: i + 1
     print nested(a)
-    _sov_free(a)
+    _sov_slice_free(a)
 '''
         case('nested-bce-matching-length', bce, '112\n', minimum=3)
         case('nested-bce-short-length-traps', bce.replace('bounds_i64(a, i, 8)', 'bounds_i64(a, i, 7)'), trap=True)

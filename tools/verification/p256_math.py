@@ -5,6 +5,9 @@ from pathlib import Path
 import random
 import tempfile
 from common import ROOT,constrain,pins,report,run,sha
+import sys
+sys.path.insert(0,str(ROOT/"tools/fast"))
+from fixture_source import unsafe_tasks
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
@@ -42,7 +45,7 @@ def main():
     runner=[] if a.lane=='x86' else ['qemu-aarch64']
     cc=ROOT/('compilers/linux/compiler' if a.lane=='x86' else 'compilers/linux/arm64/compiler.arm64')
     with tempfile.TemporaryDirectory(prefix='sov-p256-math-') as td:
-        src=Path(td)/'math.sov';out=Path(td)/'program';src.write_text(text)
+        src=Path(td)/'math.sov';out=Path(td)/'program';src.write_text(unsafe_tasks(text))
         build=run([*runner,cc,src,'-o',out])
         result=run([*runner,out]) if build['rc']==0 and out.is_file() else None
         try:observed=list(map(int,result['stdout'].split())) if result else []

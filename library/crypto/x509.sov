@@ -301,12 +301,15 @@ tl_key_of tc cert mb:
         return 1
 tl_tbs_digest tc cert which out:
     unsafe:
-        if which is not 0
+        if which is not 0 and which is not 48
             return 0 - 1
         tbs: tl_child(tc, cert, 0, 0)
         if tl_len(tc, cert, tbs) < 0
             return 0 - 1
-        sha256_bytes(cert + tbs, peek_i64(tc, 32) - tbs, out)
+        if which is 48
+            sha384_bytes(cert + tbs, peek_i64(tc, 32) - tbs, out)
+        if not
+            sha256_bytes(cert + tbs, peek_i64(tc, 32) - tbs, out)
         return 1
 tl_oid_ecdsa tc p off:
     unsafe:
@@ -339,13 +342,14 @@ tl_cert_signed tc cert mb:
         if sl < 1 or sl > 512
             return 0
         k: peek_i64(mb, 512)
-        salg: tl_child(tc, cert, 0, 1)
-        salg: tl_child(tc, cert, salg, 0)
+        algseq: tl_child(tc, cert, 0, 1)
+        salg: tl_child(tc, cert, algseq, 0)
+        pss: tl_sig_pss(tc, cert, algseq)
         kind: peek_i64(mb, 624)
         if kind is 0
             if k < 256 or k > 512 or sl is not k
                 return 0
-            if tl_oid_rsa256(tc, cert, salg) is 0
+            if tl_oid_rsa256(tc, cert, salg) is 0 and pss is 0
                 return 0
         if kind is 1
             if sl is not 64 or tl_oid_ed(tc, cert, salg) is 0
@@ -386,9 +390,17 @@ tl_cert_signed tc cert mb:
             tbs: tl_child(tc, cert, 0, 0)
             tl_len(tc, cert, tbs)
             return ed_verify(mb + 544, cert + tbs, peek_i64(tc, 32) - tbs, sg)
-        dg: _sov_heap_alloc(32)
+        dg: _sov_heap_alloc(48)
         defer _sov_free(dg)
-        tl_tbs_digest(tc, cert, 0, dg)
+        digest_kind: 0
+        if pss is 48
+            digest_kind: 48
+        if tl_tbs_digest(tc, cert, digest_kind, dg) < 0
+            return 0
+        if pss is 32
+            return rsa_pss_sha256(mb, k, mb + 520, peek_i64(mb, 528), sg, sl, dg)
+        if pss is 48
+            return rsa_pss_sha384(mb, k, mb + 520, peek_i64(mb, 528), sg, sl, dg)
         ok: rsa_pkcs1_sha256(mb, k, mb + 520, peek_i64(mb, 528), sg, sl, dg)
         return ok
 tl_key_is_root tc mb:
@@ -1392,8 +1404,32 @@ tl_spki_alg_ok tc cert seq:
         if peek_byte(cert, a) is not 42 or peek_byte(cert, a + 1) is not 134 or peek_byte(cert, a + 2) is not 72 or peek_byte(cert, a + 3) is not 134 or peek_byte(cert, a + 4) is not 247 or peek_byte(cert, a + 5) is not 13 or peek_byte(cert, a + 6) is not 1 or peek_byte(cert, a + 7) is not 1 or peek_byte(cert, a + 8) is not 1
             return 0
         return end - param is 2 and peek_byte(cert, param) is 5 and peek_byte(cert, param + 1) is 0
+# Supported canonical PSS AlgorithmIdentifiers: SHA-256/MGF1-SHA256/salt32
+# and SHA-384/MGF1-SHA384/salt48, trailerField's DER-default value 1.
+# Byte-exact DER matching rejects duplicate, reordered, trailing, default-SHA1,
+# mismatched-MGF, noncanonical INTEGER and unsupported salt/trailer parameters.
+tl_alg_hex tc cert seq text n:
+    unsafe:
+        if tl_len(tc, cert, seq) < 0 or peek_i64(tc, 32) - seq is not n
+            return 0
+        i: 0
+        as long as i < n
+            want: tl_hexv(peek_byte(text, i * 2)) * 16 + tl_hexv(peek_byte(text, i * 2 + 1))
+            if peek_byte(cert, seq + i) is not want
+                return 0
+            i: i + 1
+        return 1
+tl_sig_pss tc cert seq:
+    unsafe:
+        if tl_alg_hex(tc, cert, seq, "304106092a864886f70d01010a3034a00f300d06096086480165030402010500a11c301a06092a864886f70d010108300d06096086480165030402010500a203020120", 67) is 1
+            return 32
+        if tl_alg_hex(tc, cert, seq, "304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d06096086480165030402020500a203020130", 67) is 1
+            return 48
+        return 0
 tl_sig_alg_ok tc cert seq:
     unsafe:
+        if tl_sig_pss(tc, cert, seq) > 0
+            return 1
         if tl_len(tc, cert, seq) < 0
             return 0
         end: peek_i64(tc, 32)

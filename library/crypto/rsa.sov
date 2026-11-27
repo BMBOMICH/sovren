@@ -1,6 +1,7 @@
 # RSA PUBLIC verification only. Never use bigint for private RSA operations.
 use bigint
 use sha256
+use sha384
 use constant
 use mem
 # Strict public representative and key checks before variable-time modpow.
@@ -32,66 +33,93 @@ rsa_public sig sn mod mn exp en out:
             return 0
         bi_mont_pow(sig, sn, out, mod, mn, exp, en)
         return 1
-rsa_mgf256 h out n:
+# Public PSS profiles use equal message/MGF digests and digest-sized salts.
+# Unknown digests and non-profile salt/trailer parameters fail closed.
+rsa_pss_digest data n out hlen:
     unsafe:
-        if n < 0 or n > 512
+        if hlen is 32
+            sha256_bytes(data, n, out)
+            return 1
+        if hlen is 48
+            sha384_bytes(data, n, out)
+            return 1
+        return 0
+rsa_mgf_hash h out n hlen:
+    unsafe:
+        if n < 0 or n > 512 or (hlen is not 32 and hlen is not 48)
             return 0
-        src: _sov_heap_alloc(36)
-        block: _sov_heap_alloc(32)
-        mem_copy(src, h, 32)
+        src: _sov_heap_alloc(hlen + 4)
+        defer _sov_free(src)
+        block: _sov_heap_alloc(hlen)
+        defer _sov_free(block)
+        mem_copy(src, h, hlen)
         i: 0
         count: 0
         as long as i < n
-            poke_byte(src, 32, 0)
-            poke_byte(src, 33, 0)
-            poke_byte(src, 34, 0)
-            poke_byte(src, 35, count)
-            sha256_bytes(src, 36, block)
-            take: 32
+            poke_byte(src, hlen, 0)
+            poke_byte(src, hlen + 1, 0)
+            poke_byte(src, hlen + 2, 0)
+            poke_byte(src, hlen + 3, count)
+            if rsa_pss_digest(src, hlen + 4, block, hlen) is 0
+                return 0
+            take: hlen
             if n - i < take
                 take: n - i
             mem_copy(out + i, block, take)
             i: i + take
             count: count + 1
-        _sov_free(src)
-        _sov_free(block)
         return 1
-rsa_pss_sha256 mod mn exp en sig sn digest:
+rsa_mgf256 h out n:
     unsafe:
-        if mn < 256 or mn > 512
+        return rsa_mgf_hash(h, out, n, 32)
+rsa_pss_hash mod mn exp en sig digest hlen:
+    unsafe:
+        if mn < 256 or mn > 512 or (hlen is not 32 and hlen is not 48)
             return 0
         em: _sov_heap_alloc(mn)
         defer _sov_free(em)
-        if rsa_public(sig, sn, mod, mn, exp, en, em) is 0
+        if rsa_public(sig, mn, mod, mn, exp, en, em) is 0
             return 0
         if peek_byte(em, mn - 1) is not 188 or band(peek_byte(em, 0), 128) is not 0
             return 0
-        dbl: mn - 33
+        dbl: mn - hlen - 1
         db: _sov_heap_alloc(dbl)
         defer _sov_free(db)
         h: em + dbl
-        rsa_mgf256(h, db, dbl)
+        if rsa_mgf_hash(h, db, dbl, hlen) is 0
+            return 0
         i: 0
         as long as i < dbl
             poke_byte(db, i, bxor(peek_byte(db, i), peek_byte(em, i)))
             i: i + 1
         poke_byte(db, 0, band(peek_byte(db, 0), 127))
         i: 0
-        as long as i < dbl - 33
+        as long as i < dbl - hlen - 1
             if peek_byte(db, i) is not 0
                 return 0
             i: i + 1
-        if peek_byte(db, dbl - 33) is not 1
+        if peek_byte(db, dbl - hlen - 1) is not 1
             return 0
-        msg: _sov_heap_alloc(72)
+        msg: _sov_heap_alloc(8 + hlen * 2)
         defer _sov_free(msg)
         mem_zero(msg, 8)
-        mem_copy(msg + 8, digest, 32)
-        mem_copy(msg + 40, db + dbl - 32, 32)
-        want: _sov_heap_alloc(32)
+        mem_copy(msg + 8, digest, hlen)
+        mem_copy(msg + 8 + hlen, db + dbl - hlen, hlen)
+        want: _sov_heap_alloc(hlen)
         defer _sov_free(want)
-        sha256_bytes(msg, 72, want)
-        return ct_eq(want, h, 32)
+        if rsa_pss_digest(msg, 8 + hlen * 2, want, hlen) is 0
+            return 0
+        return ct_eq(want, h, hlen)
+rsa_pss_sha256 mod mn exp en sig sn digest:
+    unsafe:
+        if sn is not mn
+            return 0
+        return rsa_pss_hash(mod, mn, exp, en, sig, digest, 32)
+rsa_pss_sha384 mod mn exp en sig sn digest:
+    unsafe:
+        if sn is not mn
+            return 0
+        return rsa_pss_hash(mod, mn, exp, en, sig, digest, 48)
 rsa_pkcs1_sha256 mod mn exp en sig sn digest:
     unsafe:
         if mn < 256 or mn > 512

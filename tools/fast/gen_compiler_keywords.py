@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit bounded packed keyword binary searches (implementation data only)."""
+"""Emit bounded packed keyword perfect hashes (implementation data only)."""
 import argparse
 from pathlib import Path
 
@@ -14,7 +14,22 @@ def kernel(name, words):
         raw = word.encode().ljust(16, bytes(1))
         rows.append((len(word), int.from_bytes(raw[:8], "little"), int.from_bytes(raw[8:], "little"), number))
     assert len(rows) == len(set(row[:3] for row in rows))
-    rows.sort()
+    assert len(rows) < 256, "byte-sized keyword identities"
+    bits = max(1, (len(rows) * 4 - 1).bit_length())
+    mask = (1 << 64) - 1
+    keys = [lo ^ (((hi << 17) | (hi >> 47)) & mask) ^ (n << 48)
+            for n, lo, hi, _ in rows]
+    assert len(keys) == len(set(keys)), "packed keyword fold collision"
+    for salt in range(1, 100000):
+        multiplier = ((salt * 0x9e3779b97f4a7c15) & mask) | 1
+        buckets = [((key * multiplier) & mask) >> (64 - bits) for key in keys]
+        if len(buckets) == len(set(buckets)):
+            break
+    else:
+        raise AssertionError("no bounded keyword perfect hash")
+    index = [0] * (1 << bits)
+    for bucket, row in zip(buckets, rows):
+        index[bucket] = row[3]
     tag = ".L" + name
     text = f"""
 .global k_compiler_{name}
@@ -78,42 +93,40 @@ k_compiler_{name}:
 {tag}_small_packed:
     mov r10,rdx
 {tag}_search:
+    mov rax,r11
+    rol rax,17
+    xor rax,r10
+    mov rcx,rsi
+    shl rcx,48
+    xor rax,rcx
+    movabs rcx,0x{multiplier:016x}
+    imul rax,rcx
+    shr rax,{64 - bits}
+    lea r9,[rip+{tag}_index]
+    movzx eax,byte ptr [r9+rax]
+    test eax,eax
+    jz {tag}_done
+    lea rcx,[rax+rax*2]
+    shl rcx,3
     lea r9,[rip+{tag}_table]
-    xor edi,edi
-    mov edx,{len(rows)}
-{tag}_probe:
-    cmp rdi,rdx
-    jae {tag}_absent
-    lea rax,[rdi+rdx]
-    shr rax,1
-    mov rcx,rax
-    shl rcx,5
     add rcx,r9
     cmp rsi,[rcx]
-    jb {tag}_left
-    ja {tag}_right
+    jne {tag}_absent
     cmp r10,[rcx+8]
-    jb {tag}_left
-    ja {tag}_right
+    jne {tag}_absent
     cmp r11,[rcx+16]
-    jb {tag}_left
-    ja {tag}_right
-    mov rax,[rcx+24]
+    jne {tag}_absent
 {tag}_done:
     ret
-{tag}_left:
-    mov rdx,rax
-    jmp {tag}_probe
-{tag}_right:
-    lea rdi,[rax+1]
-    jmp {tag}_probe
 {tag}_absent:
     xor eax,eax
     ret
-.p2align 3
-{tag}_table:
+{tag}_index:
 """
-    text += "".join("    .quad " + ",".join(map(str, row)) + "\n" for row in rows)
+    text += "".join("    .byte " + ",".join(map(str, index[i:i+32])) + "\n"
+                    for i in range(0, len(index), 32))
+    text += f".p2align 3\n{tag}_table:\n    .quad 0,0,0\n"
+    text += "".join("    .quad " + ",".join(map(str, row[:3])) + "\n" for row in rows)
     return text + f".size k_compiler_{name},.-k_compiler_{name}\n"
 
 

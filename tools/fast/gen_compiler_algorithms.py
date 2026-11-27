@@ -132,12 +132,37 @@ NAMES += [
 ]
 # Handwritten output emitters benefit from sequenced store combining as well.
 NAMES += ['emit_mod', 'emit_canary_check', 'emit_rt_hot', 'emit_compiler_passes', 'emit_comp_hot', 'emit_print_str', 'emit_simd', 'emit_coresec', 'emit_prelude']
-NAMES += ["native_b64", "native_unpack", "native_copy"]
+NAMES += ["native_b64", "native_unpack", "native_copy", "core_init", "dce_add",
+          "load_file", "load_into", "load_module", "write_image_fd", "flush_image"]
 # Instruction writers retain the same bounded exact-source guards.
 NAMES += ['emit_print_int', 'emit_print_bytes', 'emit_print_text', 'emit_compiler_cnst', 'emit_compiler_copies', 'emit_compiler_cse', 'emit_compiler_dce', 'emit_compiler_dcefind', 'emit_compiler_dceput', 'emit_compiler_dceslot', 'emit_compiler_dceword', 'emit_compiler_deadstores', 'emit_compiler_features', 'emit_compiler_fmap', 'emit_compiler_fnumlen', 'emit_compiler_idhash', 'emit_compiler_intrinsicid', 'emit_compiler_irrow', 'emit_compiler_ivforward', 'emit_compiler_kw', 'emit_compiler_lf', 'emit_compiler_locfind', 'emit_compiler_lochash', 'emit_compiler_numat', 'emit_compiler_numlen', 'emit_compiler_numscan', 'emit_compiler_quotespan', 'emit_compiler_stmtid', 'emit_compiler_symprobe', 'emit_compiler_word', 'emit_hw', 'emit_reduce', 'emit_find', 'emit_text_find', 'emit_text_find_scalar', 'emit_blen', 'emit_bfind', 'emit_bcopy', 'emit_strlen', 'emit_vset', 'emit_copy', 'emit_veq', 'emit_fma_kernel', 'emit_fma_cap_kernel', 'emit_exp_fma_kernel', 'emit_sin_fma_kernel', 'emit_gemm_i64_kernel', 'emit_gemm_f64_kernel', 'emit_canary_seed']
 INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind",
           "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
           "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom")
+
+# Keep frequently nested frontend and relocation work in one native walk.
+# Every inlined retained body remains part of the caller's transitive guards.
+EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
+                "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
+                "dce_slot", "dce_findat", "dce_putat", "dce_word", "dce_add", "is_sp")
+SPECIAL_INLINE = {
+    "kw_at": ("str_eq",),
+    "has_rt_word": ("kw_at",),
+    "root_runtime_words": ("has_rt_word", "str_eq"),
+    "sov_mark": ("str_eq",),
+    "source_lines": ("source_maybe_sugar", "kw_at"),
+    "dce_fact": ("str_eq", "kw_at"),
+    "dce_scan": ("dce_fact", "dce_spaces", "kw_at", "dce_word",
+                 "dce_findat", "dce_putat", "dce_slot", "dce_add"),
+    "dce_spaces": ("is_sp",),
+    "dce_findat": ("str_eq",),
+    "dce_putat": ("str_eq",),
+    "dce_word": ("dce_mix",),
+    "dce_slot": ("dce_mix",),
+    "native_reloc": ("native_hex",),
+    "native_body": ("str_eq",),
+    "native_spanok": ("line_end",),
+}
 
 PREC = {"or":1,"and":2,"=":3,"is":3,"!=":3,"<":3,">":3,"<=":3,">=":3,
         "|":4,"^":5,"&":6,"<<":7,">>":7,"+":8,"-":8,"*":9,"/":9,"%":9}
@@ -148,6 +173,7 @@ class Lower:
         self.globals, self.signatures = globals, signatures
         self.calls, self.fields, self.serial = set(), set(), 0
         self.dependencies, self.deps = {}, set()
+        self.literals = {}
     def temp(self):
         self.serial += 1
         return f"a_{self.serial}"
@@ -167,10 +193,30 @@ class Lower:
                        bshl="(I)((U){0}<<((U){1}&63))",bshr="(I)((U){0}>>((U){1}&63))",
                        bsar="({0}>>((U){1}&63))",wrap_add="(I)((U){0}+(U){1})",
                        wrap_sub="(I)((U){0}-(U){1})",wrap_mul="(I)((U){0}*(U){1})")
+        # A retained exact comparator with a literal operand can use bounded
+        # immediate loads. Keep its dependency guard, including edited-source
+        # fallback, and never read beyond the original comparison length.
+        if name == "str_eq" and len(args) == 3 and args[1] in self.literals:
+            raw = self.literals[args[1]]
+            match = re.fullmatch(r"\(\(I\)([0-9]+)UL\)", args[2])
+            count = int(match.group(1)) if match else -1
+            if 0 <= count <= len(raw):
+                self.deps.add("str_eq")
+                pointer = self.temp()
+                tests, at = [], 0
+                for width, cast in ((8, "AU"), (4, "AW"), (1, "B")):
+                    while at + width <= count:
+                        value = int.from_bytes(raw[at:at+width], "little")
+                        tests.append(f"*(const {cast}*)({pointer}+{at})=={value}UL")
+                        at += width
+                return "({I " + pointer + "=" + args[0] + ";(I)(" + ("&&".join(tests) or "1") + ");})"
         names=[self.temp() for _ in args]
         prefix="".join(f"I {n}={a};" for n,a in zip(names,args))
         if name in builtin: result=builtin[name].format(*names)
-        elif name in INLINE:
+        elif name == "syscall":
+            assert len(args) == 7
+            result="compiler_syscall("+",".join(names)+")"
+        elif name in INLINE or name in SPECIAL_INLINE.get(self.current, ()):
             self.deps.add(name)
             result="compiler_inline_"+name+"("+",".join(names)+")"
         else:
@@ -215,7 +261,9 @@ class Lower:
             raw=ast.literal_eval(t).encode()+b"\0"
             name=self.temp()
             seq=",".join(map(str,raw))
-            return '({I '+name+';__asm__ volatile("lea 1f(%%rip),%0\\n\\tjmp 2f\\n1:\\n\\t.byte '+seq+'\\n2:" : "=r"('+name+'));'+name+';})'
+            expression = '({I '+name+';__asm__ volatile("lea 1f(%%rip),%0\\n\\tjmp 2f\\n1:\\n\\t.byte '+seq+'\\n2:" : "=r"('+name+'));'+name+';})'
+            self.literals[expression] = raw
+            return expression
         if t[0].isdigit():return f"((I){t}UL)"
         if self.pos<len(self.tokens) and self.tokens[self.pos]=="(":
             self.pos+=1;args=[]
@@ -229,6 +277,7 @@ class Lower:
         assert re.fullmatch(r"[A-Za-z_]\w*",t),t
         return self.var(t)
     def task(self,source,name):
+        self.current = name
         self.deps=set()
         raw=function(source,name)
         # Stop before adjacent global cells included by the historical extractor.
@@ -266,6 +315,8 @@ class Lower:
         out.append("  return 0;\n}")
         self.dependencies[name]=set(self.deps)
         result = "\n".join(out)
+        if name == "sov_mark":
+            result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
         if name == "native_b64":
             # The retained scalar algorithm remains generated verbatim. A
             # maintained bounded bulk prefix never handles a partial group.
@@ -289,7 +340,7 @@ def generate_with_dependencies():
     lower=Lower(globals,signatures)
     text_globals=set(re.findall(r'^([A-Za-z_]\w*): [\"\']',source,re.M))
     helpers=[lower.task(source,name).replace("I k_compiler_auto_"+name+"(",
-             "static inline __attribute__((always_inline)) I compiler_inline_"+name+"(",1) for name in INLINE]
+             "static inline __attribute__((always_inline)) I compiler_inline_"+name+"(",1) for name in (*INLINE, *EXTRA_INLINE)]
     bodies=[lower.task(source,name) for name in NAMES]
     assert not lower.fields & text_globals, "native data loads cannot reinterpret text-global offsets"
     dependencies={name:set(values) for name,values in lower.dependencies.items()}
@@ -302,6 +353,7 @@ def generate_with_dependencies():
     text="/* Generated selected integer algorithms; see gen_compiler_algorithms.py. */\n"
     text+="\n".join("G("+name+");" for name in sorted(lower.fields))+"\n"
     text+="\n".join("extern I sov_"+name+"("+(",".join(["I"]*signatures[name]) or "void")+");" for name in sorted(lower.calls))+"\n"
+    text+="\n".join("static inline __attribute__((always_inline)) I compiler_inline_"+name+"("+(",".join(["I"]*signatures[name]) or "void")+");" for name in (*INLINE, *EXTRA_INLINE))+"\n"
     return text+"\n".join(helpers+bodies)+"\n",dependencies
 
 def generate():

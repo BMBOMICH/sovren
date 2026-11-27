@@ -42,7 +42,10 @@ def main():
         assert built.returncode==0,('checked compiler',built.returncode,built.stderr)
         def case(name,body,expected,*,unsafe=False,vector=True,trap=False):
             src=tmp/(name+'.sov'); out=tmp/name
-            src.write_text(unsafe_tasks(body))
+            # The explicit unchecked reference keeps the raw ABI; checked
+            # fixtures use opaque owners with the same sizes and indices.
+            lane_body = body.replace('_sov_slice_new(', '_sov_alloc(') if unsafe else body
+            src.write_text(unsafe_tasks(lane_body))
             cmd=[a.compiler,src,'-o',out]+(['--unsafe'] if unsafe else [])
             built=run(cmd)
             assert built.returncode==0,(name,built.stderr.decode())
@@ -75,10 +78,10 @@ def main():
             print('ok  ',name,'prefixes',count)
 
         fill='''main:
-    p: _sov_alloc(2056)
+    p: _sov_slice_new(2056)
     i: 0
     as long as i < 257
-        poke_i64(p, i * 8, i - 128)
+        bounds_poke(p, i, 257, i - 128)
         i: i + 1
     n: 0
     as long as n <= 257
@@ -104,12 +107,12 @@ def main():
         case('checked-small-upper-bound-all-tails',reduce+limit_fill,limit_want)
         for value in (2147483648,-1,9223372036854775000):
             special='''main:
-    p: _sov_alloc(512)
+    p: _sov_slice_new(512)
     i: 0
     as long as i < 64
-        poke_i64(p,i * 8,1)
+        bounds_poke(p,i,64,1)
         i: i + 1
-    poke_i64(p,128,VALUE)
+    bounds_poke(p,16,64,VALUE)
     print reduce(p,64)
 '''.replace('VALUE',str(value) if value>=0 else '0 - 1')
             case('checked-wide-block-rollback-'+str(value),reduce+special,(str(value+63)+'\n').encode())
@@ -122,20 +125,20 @@ def main():
         i: i + 1
     return s
 main:
-    p: _sov_alloc(256)
+    p: _sov_slice_new(256)
     i: 0
     as long as i < 32
-        poke_i64(p, i * 8, 0)
+        bounds_poke(p, i, 32, 0)
         i: i + 1
-    poke_i64(p, 0, 9223372036854775807)
-    poke_i64(p, 8, 1)
-    poke_i64(p, 16, 0 - 1)
+    bounds_poke(p, 0, 32, 9223372036854775807)
+    bounds_poke(p, 1, 32, 1)
+    bounds_poke(p, 2, 32, 0 - 1)
     print reduce(p, 32)
 '''
         case('checked-prefix-overflow',overflow,b'',trap=True)
         case('wrapping-overflow',overflow,b'9223372036854775807\n',unsafe=True)
         # Byte BCE has unit byte stride and does not receive an i64 SIB scale.
-        byte=reduce.replace('bounds_i64','bounds_byte')+fill.replace('poke_i64(p, i * 8, i - 128)','poke_byte(p, i, band(i,255))')
+        byte=reduce.replace('bounds_i64','bounds_byte')+fill.replace('bounds_poke(p, i, 257, i - 128)','bounds_poke_byte(p, i, 2056, band(i,255))')
         want=''.join(str(sum(x%256 for x in range(n)))+'\n' for n in range(258)).encode()
         case('byte-bounds',byte,want,vector=False)
 

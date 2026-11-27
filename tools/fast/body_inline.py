@@ -132,14 +132,14 @@ main argc argv:
         case('readonly-memory-branches-and-call-site-mutation',"""read p i n:
     if i < 2
         return bounds_i64(p,i,n)
-    return peek_i64(p,16)
+    return bounds_i64(p,2,n)
 main:
-    p: _sov_alloc(32)
-    poke_i64(p,0,11)
-    poke_i64(p,8,22)
-    poke_i64(p,16,33)
+    p: _sov_slice_new(32)
+    bounds_poke(p,0,4,11)
+    bounds_poke(p,1,4,22)
+    bounds_poke(p,2,4,33)
     print read(p,0,3)
-    poke_i64(p,0,44)
+    bounds_poke(p,0,4,44)
     print read(p,0,3)
     print read(p,2,3)
 """,'11\n44\n33\n')
@@ -159,7 +159,7 @@ main:
     ignored: bounds_i64(p,i,n)
     return 7
 main:
-    p: _sov_alloc(16)
+    p: _sov_slice_new(16)
     print read(p,0,2)
     print read(p,2,2)
 """,'',trap=True)
@@ -213,10 +213,10 @@ main argc argv:
     print state
 """,'1\n17\n9\n4\n')
         case('checked-store-keeps-trap-and-prior-effects',"""put p i n:
-    poke_i64(p,0,13)
+    bounds_poke(p,0,1,13)
     return bounds_poke(p,i,n,77)
 main argc argv:
-    p: _sov_alloc(8)
+    p: _sov_slice_new(8)
     print put(p,argc,argc)
 """,'',trap=True)
         case('write-result-and-repeated-alias',"""put p x:

@@ -430,4 +430,71 @@ static inline __attribute__((always_inline)) I compiler_b64_bulk(I p,I n,I out,I
   return consumed;
 }
 
+
+/* Keep syscall evaluation at the language's ordered call boundary. */
+static inline __attribute__((always_inline)) I compiler_syscall(I nr,I a,I b,I c,I d,I e,I f){
+  register I x10 __asm__("r10")=d;
+  register I x8 __asm__("r8")=e;
+  register I x9 __asm__("r9")=f;
+  I result;
+  __asm__ volatile("syscall" : "=a"(result) : "0"(nr),"D"(a),"S"(b),"d"(c),"r"(x10),"r"(x8),"r"(x9) : "rcx","r11","cc","memory");
+  return result;
+}
+/* Candidate scanning needs only baseline SSE2, including on the scalar/AVX-off
+ * lane. Extra candidates are harmless; exact word boundaries and retained
+ * predicates make the final decision. Every load stays within the input. */
+typedef char V16 __attribute__((vector_size(16),aligned(1),may_alias));
+G(psc); G(cls);
+extern I sov_source_lf(I,I,I),sov_quote_span(I,I,I,I),sov_intrinsic_id(I,I);
+static inline __attribute__((always_inline)) I compiler_mark_next(I p,I i,I n){
+  const V16 mask={-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85};
+  const V16 group={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
+  const V16 quote={34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34};
+  const V16 a={97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97};
+  const V16 under={95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95};
+  for(;i+16<=n;i+=16){
+    V16 v=*(const V16*)(p+i);
+    V16 hit=((v&mask)==group)|(v==quote)|(v==a)|(v==under);
+    unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
+    if(bits)return i+__builtin_ctz(bits);
+  }
+  for(;i<n;++i){
+    B c=r8(p,i);
+    if((c&171)==35||c==34||c==97||c==95)return i;
+  }
+  return n;
+}
+static inline __attribute__((always_inline)) I compiler_sov_mark(I p,I n){
+  I i=0;
+  while((i=compiler_mark_next(p,i,n))<n){
+    B c=r8(p,i);
+    if(c==35){i=sov_source_lf(p,i,n);continue;}
+    if(c==34||c==39){
+      I q=c;i=sov_quote_span(p,i,n,1);
+      if(i<n&&r8(p,i)==q)++i;
+      continue;
+    }
+    if((c==95||c==115||c==119||c==97)&&(i==0||r8(cls,r8(p,i-1))!=1)){
+      I k=i+1;
+      while(k<n&&r8(cls,r8(p,k))==1)++k;
+      I w=k-i,keep=0,id;
+      if(c==95&&w>=4){
+        if(w>=5&&r32(p,i)==1987015519U&&r8(p,i+4)==95)keep=1;
+        if(r32(p,i)==2002874975U)keep=1;
+      }
+      if(c==115&&w==6&&r32(p,i)==1919116659U&&r8(p,i+4)==101&&r8(p,i+5)==116)keep=1;
+      if(c==115&&w==6&&r32(p,i)==1886348147U&&r8(p,i+4)==101&&r8(p,i+5)==100)keep=1;
+      if(c==119&&w>=5&&r32(p,i)==1885434487U&&r8(p,i+4)==95){
+        id=sov_intrinsic_id(i,w);if(id<40||id>42)keep=1;
+      }
+      if(c==97&&w>=7&&r32(p,i)==1836020833U&&r8(p,i+4)==105&&r8(p,i+5)==99&&r8(p,i+6)==95){
+        id=sov_intrinsic_id(i,w);if(id<30||id>35)keep=1;
+      }
+      if(keep){psc|=2;return 0;}
+      i=k;
+    }else ++i;
+  }
+  return 0;
+}
+
 #include "kernels_compiler_algorithms.inc"

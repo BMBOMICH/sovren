@@ -25,7 +25,7 @@ PKIX = (
            kind + "_root", "test.example.com", want)
           for kind in ("r4096", "pss256", "pss384", "ec", "ed")
           for state, leaf, want in (("valid", "leaf", 1), ("bad-signature", "bad", 0)))
-CASES = ("parse", "cap") + tuple(row[0] for row in PKIX)
+CASES = ("parse", "cap", "pss-parameters") + tuple(row[0] for row in PKIX)
 HX = """hx s:
     n: str_len(s)
     p: _sov_heap_alloc(n / 2 + 8)
@@ -46,6 +46,26 @@ HX = """hx s:
     return p
 """
 def fixture(name, certs):
+    if name == "pss-parameters":
+        profiles = [bytes.fromhex(x) for x in ['304106092a864886f70d01010a3034a00f300d06096086480165030402010500a11c301a06092a864886f70d010108300d06096086480165030402010500a203020120', '304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d06096086480165030402020500a203020130']]
+        cases = [(profiles[0], 32), (profiles[1], 48)]
+        for source in profiles:
+            for at in (12, 30, 47, 60, 66):
+                mutated = bytearray(source); mutated[at] ^= 1
+                cases.append((bytes(mutated), 0))
+            cases += [(source + b"\x00", 0), (source[:-1], 0)]
+        lines = ["use tls", HX, "main:", "    tc: tl_context_new()",
+                 "    spans: _sov_heap_alloc(256)", "    poke_i64(tc, 216, spans)",
+                 "    poke_i64(tc, 224, 1)"]
+        for index, (data, _) in enumerate(cases):
+            # Extra complete TLV rejects trailing data through its declared span.
+            if index >= 2 and data.endswith(b"\x00") and len(data) == 68:
+                data = bytes([48, 66]) + data[2:]
+            lines += [f'    p: hx("{data.hex()}")',
+                      "    poke_i64(spans, 0, p)", f"    poke_i64(spans, 8, {len(data)})",
+                      "    poke_i64(tc, 232, 0)", "    print tl_sig_pss(tc, p, 0)"]
+        lines += ["    tl_context_free(tc)", "    return 0", ""]
+        return "\n".join(lines), [want for _, want in cases]
     if name == "cap":
         return ("use sys\nmain:\n"
                 "    cap_deny(CAP_FS)\n    print cap_enforce(CAP_FS)\n"

@@ -126,7 +126,7 @@ def main():
         case('counter-snapshot',counter,b'1\n'*6+b'6\n')
         memory='main:\n    p: _sov_alloc(16)\n    q: p\n    poke_i64(q,0,7)\n    saved: peek_i64(q,0)\n    a: saved\n    poke_i64(p,0,99)\n    poke_i64(q,8,a)\n    print a\n    print peek_i64(p,0)\n    print peek_i64(p,8)\n    _sov_free(p)\n'
         case('memory-snapshot',memory,b'7\n99\n7\n',minimum=2)
-        bounds='main argc argv:\n    p: _sov_alloc(16)\n    q: p\n    i: argc - 1\n    alias: i\n    poke_i64(p,0,42)\n    print bounds_i64(q,alias,1)\n    _sov_free(p)\n'
+        bounds='main argc argv:\n    p: _sov_slice_new(16)\n    q: p\n    i: argc - 1\n    alias: i\n    bounds_poke(p,0,2,42)\n    print bounds_i64(q,alias,1)\n    _sov_slice_free(p)\n'
         case('bounded-chain',bounds,b'42\n',minimum=1)
         case('bounded-chain-trap',bounds,argv=('extra',),trap=True,minimum=1)
         floating='use f64\nmain argc argv:\n    x: f64_from_i64(argc + 3)\n    a: x\n    b: a\n    print f64_to_i64(f64_add(a,b))\n    print f64_to_i64(f64_sqrt(b))\n    print f64_lt(a,f64_add(b,b))\n'

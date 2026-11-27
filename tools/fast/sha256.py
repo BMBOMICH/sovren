@@ -18,6 +18,7 @@ from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 SHA_CAP=bytes.fromhex('c1e81d83e001')
 BMI2_CAP=bytes.fromhex('f7c300010000')
+SSSE3_CAP=bytes.fromhex('f7c100020000')
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
@@ -74,10 +75,12 @@ main:
         run([cc,src,'-o',out]);image=out.read_bytes()
         assert image.count(SHA_CAP)==1,image.count(SHA_CAP)
         assert image.count(BMI2_CAP)==1,image.count(BMI2_CAP)
+        assert image.count(SSSE3_CAP)==1,image.count(SSSE3_CAP)
         soft=image.replace(SHA_CAP,SHA_CAP[:-1]+b'\0')
         scalar=soft.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
+        bmi2=soft.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
         results={}
-        for lane,data in [('native',image),('forced-software',soft),('forced-baseline',scalar)]:
+        for lane,data in [('native',image),('forced-software',soft),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
             binary=tmp/lane;binary.write_bytes(data);binary.chmod(0o755)
             got=run([binary])
             assert got==expected,(lane,len(got),len(expected),next((i for i,(x,y) in enumerate(zip(got,expected)) if x!=y),None))

@@ -244,7 +244,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-float-values-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td)
         def build(compiler,text,name,flags=()):
-            src=t/(name+'.sov');src.write_text(unsafe_tasks(text));out=t/name;p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
+            src=t/(name+'.sov');src.write_text(text if flags else unsafe_tasks(text));out=t/name;p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
         compilers={'normal':cc}
         for lane,text in [('trace',diagnostic),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('disabled',core.replace(CALL,'',1))]:
             compilers[lane]=build(cc,text,'cc-'+lane,['--unsafe','--allow-fs'])[0]
