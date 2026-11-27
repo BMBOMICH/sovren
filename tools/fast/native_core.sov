@@ -17533,6 +17533,77 @@ lir_x_gemm_emit can:
   dummy: lir_x_ret(can)
   poke_i32(code,lge_fallback,clen - lge_fallback - 4)
   return 0
+# Parallel SysV argument copies preserve every source before overwriting an
+# ABI destination. A cycle saves one old register in reserved r11; stack/XMM
+# sources remain untouched. The optional seventh argument is pushed first.
+lir_x_abi i:
+  if i is 0
+    return 7
+  if i is 1
+    return 6
+  if i is 2
+    return 2
+  if i is 3
+    return 1
+  if i is 4
+    return 8
+  return 9
+lir_x_callargs count tail:
+  lca_i: count
+  lca_k: tail
+  if count > 6
+    dummy: lir_x_get(peek_i32(arena + IR_ARG_AT,lca_k * 4) + 1)
+    poke_byte(code,clen,80)
+    clen: clen + 1
+    lca_k: peek_i32(arena + IR_ARG_PV,lca_k * 4) - 1
+    lca_i: 6
+  lca_n: lca_i
+  as long as lca_i > 0
+    lca_i: lca_i - 1
+    lca_v: peek_i32(arena + IR_ARG_AT,lca_k * 4) + 1
+    poke_i64(arena + IPS_MAP,lca_i * 8,lca_v)
+    lca_r: lir_x_vreg(lca_v)
+    if lca_r <= 0 or lir_x_xhom(lca_v) > 0
+      lca_r: 0 - 1
+    poke_i64(arena + IPS_MAP,64 + lca_i * 8,lca_r)
+    lca_k: peek_i32(arena + IR_ARG_PV,lca_k * 4) - 1
+  lca_todo: bshl(1,lca_n) - 1
+  as long as lca_todo is not 0
+    lca_progress: 0
+    lca_i: 0
+    as long as lca_i < lca_n
+      if band(lca_todo,bshl(1,lca_i)) is not 0
+        lca_dst: lir_x_abi(lca_i)
+        lca_blocked: 0
+        lca_j: 0
+        as long as lca_j < lca_n
+          if lca_j is not lca_i and band(lca_todo,bshl(1,lca_j)) is not 0
+            if peek_i64(arena + IPS_MAP,64 + lca_j * 8) is lca_dst
+              lca_blocked: 1
+          lca_j: lca_j + 1
+        if lca_blocked is 0
+          lca_src: peek_i64(arena + IPS_MAP,64 + lca_i * 8)
+          if lca_src >= 0
+            dummy: lir_x_movrr(lca_dst,lca_src)
+          if not
+            dummy: lir_x_getr(lca_dst,peek_i64(arena + IPS_MAP,lca_i * 8))
+          lca_todo: band(lca_todo,bnot(bshl(1,lca_i)))
+          lca_progress: 1
+      lca_i: lca_i + 1
+    if lca_progress is 0
+      lca_i: 0
+      as long as band(lca_todo,bshl(1,lca_i)) is 0
+        lca_i: lca_i + 1
+      lca_dst: lir_x_abi(lca_i)
+      dummy: lir_x_movrr(11,lca_dst)
+      lca_j: 0
+      as long as lca_j < lca_n
+        if band(lca_todo,bshl(1,lca_j)) is not 0
+          if peek_i64(arena + IPS_MAP,64 + lca_j * 8) is lca_dst
+            poke_i64(arena + IPS_MAP,64 + lca_j * 8,11)
+        lca_j: lca_j + 1
+  return 0
+
 lower_ir_x64:
   stencil_cpu: 0 - 1
   if LIR_SKIP > 0
@@ -18314,21 +18385,7 @@ lower_ir_x64:
         poke_byte(code,clen + 2,236)
         poke_byte(code,clen + 3,8)
         clen: clen + 4
-      # walk the list from the last argument back to the first, so argument 0
-      # ends up on top of the stack and the pops fill rdi, rsi, rdx, rcx, ...
-      lxe_j: 0
-      as long as lxe_j < lxe_ac
-        lir_x_get((peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1))
-        poke_byte(code,clen,80)
-        clen: clen + 1
-        lxe_k: peek_i32(arena + IR_ARG_PV,lxe_k * 4) - 1
-        lxe_j: lxe_j + 1
-      # the sixth argument is popped last, so the seventh stays where it is
-      lxe_j: 0
-      as long as lxe_j < lxe_ac
-        if lxe_j < 6
-          dummy: pop_reg(lxe_j)
-        lxe_j: lxe_j + 1
+      dummy: lir_x_callargs(lxe_ac,lxe_k)
       lxe_self: 0
       if lxe_ac <= 6
         if lxe_u0 - 1 is lxo_tid
@@ -19500,6 +19557,129 @@ lir_x_textlife f n:
 # Every lowering candidate runs the same full optimization pipeline. An
 # opaque byte emitter cannot consume its result, and ips_save rejects its
 # summary too. Keep the full walk in diagnostic builds for CFG/SSA coverage.
+# Backward local liveness over the actual CFG. A private store is dead when
+# no path reads that slot before its next definition or function exit.
+# Calls cannot observe these slots: address-taken/opaque/secret frames retain
+# their original stores. Side effects and checked SSA producers are unchanged.
+lir_x_localdse f n:
+  if hi is not 0 or hc_at is not 0
+    return n
+  if n - f > 2048 or cfg_n > 256 or loc_n > 4096
+    return n
+  if cfg_n < 1 or loc_n < 1
+    return n
+  ldl_i: f
+  as long as ldl_i < n
+    ldl_scanop: band(peek_i64(ir_base + ldl_i * 16,0),255)
+    if ldl_scanop is IROP_LEA_LOC or ldl_scanop is IROP_MEM_ST
+      # Memory idioms still use local stores as their canonical anchors.
+      return n
+    ldl_i: ldl_i + 1
+  # Loop motion may move rows across old block ownership.
+  dummy: ips_recfg(f,n)
+  ldl_words: (loc_n + 63) / 64
+  ldl_stride: ldl_words * 8
+  ldl_bytes: cfg_n * ldl_stride
+  ldl_use: arena + IPS_TMP
+  ldl_def: ldl_use + ldl_bytes
+  ldl_in: ldl_def + ldl_bytes
+  ldl_out: ldl_in + ldl_bytes
+  ldl_i: 0
+  as long as ldl_i < ldl_bytes * 4
+    poke_i64(ldl_use,ldl_i,0)
+    ldl_i: ldl_i + 8
+  ldl_i: f
+  as long as ldl_i < n
+    ldl_p: ir_base + ldl_i * 16
+    ldl_w0: peek_i64(ldl_p,0)
+    ldl_w1: peek_i64(ldl_p,8)
+    ldl_op: band(ldl_w0,255)
+    ldl_b: band(bshr(ldl_w0,24),16777215)
+    if ldl_b >= cfg_n
+      return n
+    ldl_s: 0 - 1
+    if ldl_op is IROP_LD_LOC
+      ldl_s: band(bshr(ldl_w1,8),16777215) - 1
+    if ldl_op is IROP_ST_LOC or ldl_op is IROP_PARAM
+      ldl_s: band(bshr(ldl_w0,48),65535) + band(ldl_w1,255) * 65536 - 1
+    if ldl_s >= 0 and ldl_s < loc_n
+      ldl_at: ldl_b * ldl_stride + (ldl_s / 64) * 8
+      ldl_bit: bshl(1,band(ldl_s,63))
+      if ldl_op is IROP_LD_LOC
+        if band(peek_i64(ldl_def,ldl_at),ldl_bit) is 0
+          poke_i64(ldl_use,ldl_at,bor(peek_i64(ldl_use,ldl_at),ldl_bit))
+      if not
+        poke_i64(ldl_def,ldl_at,bor(peek_i64(ldl_def,ldl_at),ldl_bit))
+    ldl_i: ldl_i + 1
+  ldl_round: 0
+  ldl_changed: 1
+  as long as ldl_changed is 1
+    if ldl_round > cfg_n
+      return n
+    ldl_changed: 0
+    ldl_b: cfg_n - 1
+    as long as ldl_b >= 0
+      ldl_w: 0
+      as long as ldl_w < ldl_words
+        ldl_live: 0
+        ldl_j: 0
+        ldl_sc: peek_i32(cfg_base + 16384,ldl_b * 4)
+        as long as ldl_j < ldl_sc
+          ldl_succ: peek_i32(cfg_base,ldl_b * 16 + ldl_j * 4)
+          if ldl_succ < 0 or ldl_succ >= cfg_n
+            return n
+          ldl_live: bor(ldl_live,peek_i64(ldl_in,ldl_succ * ldl_stride + ldl_w * 8))
+          ldl_j: ldl_j + 1
+        ldl_at: ldl_b * ldl_stride + ldl_w * 8
+        poke_i64(ldl_out,ldl_at,ldl_live)
+        ldl_live: bor(peek_i64(ldl_use,ldl_at),band(ldl_live,bnot(peek_i64(ldl_def,ldl_at))))
+        if ldl_live is not peek_i64(ldl_in,ldl_at)
+          ldl_changed: 1
+          poke_i64(ldl_in,ldl_at,ldl_live)
+        ldl_w: ldl_w + 1
+      ldl_b: ldl_b - 1
+    ldl_round: ldl_round + 1
+  ldl_i: n - 1
+  ldl_removed: 0
+  as long as ldl_i >= f
+    ldl_p: ir_base + ldl_i * 16
+    ldl_w0: peek_i64(ldl_p,0)
+    ldl_w1: peek_i64(ldl_p,8)
+    ldl_op: band(ldl_w0,255)
+    ldl_s: 0 - 1
+    if ldl_op is IROP_LD_LOC
+      ldl_s: band(bshr(ldl_w1,8),16777215) - 1
+    if ldl_op is IROP_ST_LOC or ldl_op is IROP_PARAM
+      ldl_s: band(bshr(ldl_w0,48),65535) + band(ldl_w1,255) * 65536 - 1
+    if ldl_s >= 0 and ldl_s < loc_n
+      ldl_at: band(bshr(ldl_w0,24),16777215) * ldl_stride + (ldl_s / 64) * 8
+      ldl_bit: bshl(1,band(ldl_s,63))
+      ldl_live: peek_i64(ldl_out,ldl_at)
+      if ldl_op is IROP_LD_LOC
+        poke_i64(ldl_out,ldl_at,bor(ldl_live,ldl_bit))
+      if not
+        if ldl_op is IROP_ST_LOC
+          if band(ldl_live,ldl_bit) is 0
+            if band(peek_byte(loc_t,ldl_s),8) is 0
+              poke_i64(ldl_p,0,ldl_w0 - ldl_op)
+              ldl_removed: ldl_removed + 1
+        poke_i64(ldl_out,ldl_at,band(ldl_live,bnot(ldl_bit)))
+    ldl_i: ldl_i - 1
+  if ldl_removed is 0
+    return n
+  ldl_i: f
+  ldl_end: f
+  as long as ldl_i < n
+    ldl_p: ir_base + ldl_i * 16
+    ldl_w0: peek_i64(ldl_p,0)
+    if band(ldl_w0,255) is not 0
+      poke_i64(ir_base + ldl_end * 16,0,ldl_w0)
+      poke_i64(ir_base + ldl_end * 16,8,peek_i64(ldl_p,8))
+      ldl_end: ldl_end + 1
+    ldl_i: ldl_i + 1
+  lir_iv_ok: 0
+  return ldl_end
+
 optimize_task:
   if hi is not 0 or hc_at is not 0
     if CFG_DUMP is 0 and SSA_CHECK is 0
@@ -19562,6 +19742,8 @@ optimize_task:
     dummy: lir_x_licm(ir_fn_start,ir_body_n)
   if LOOP_HOIST is 1
     dummy: lir_x_hoist(ir_fn_start,ir_body_n)
+  ir_body_n: lir_x_localdse(ir_fn_start,ir_body_n)
+  ir_n: ir_body_n
   if UNROLL_PASS is 1
     lun_end: lir_x_unroll(ir_fn_start,ir_body_n)
     if lun_end is not ir_body_n

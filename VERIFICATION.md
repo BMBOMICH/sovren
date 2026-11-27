@@ -4988,3 +4988,40 @@ Ten of thirteen current integer fixtures meet GCC parity. Trees, dictionary and 
 All 10/10 currently auditable numeric roofline ceilings pass; logical work, transformed dependence graphs, kernel/process timing scopes and hardware model qualifications remain explicit in agent2-roofline-inventory.json. The regex/LZ4/HTTP/TLS/contention audit continues to execute actual pinned implementations and independent oracles.
 
 Compiler SHA-256: x86-64 `1a3cfbce235c28a5f08269a37b7c8b204060b37a3fc3ea8fcb1666c41475a2e0`; ARM64 `d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2`. Exact source pins, complete bytes/hashes and fresh serial alternating samples are checked by tools/fast/agent2_report.py. The locked old-cport and assembler were untouched. No public optimization flags, disk caches or gates were added or weakened. All test activity uses the shared WSL lock, 1-GiB cap and 15-second bounded individual children.
+
+## 2026-11-27 — Agent 2 CFG store liveness and parallel call arguments
+
+The complete fresh default sweep passes **100/100**. The liveness analysis
+uses a backward CFG bitset fixed point for private frame stores and preserves
+checked producers, secrets, address-taken/opaque frames and memory-writing
+kernel anchors. It runs after loop motion and refreshes CFG ownership only
+when eligible. An independent set-based oracle covers 48 generated CFGs,
+including bitset boundaries, loops, joins and conservative fallbacks.
+
+SysV call arguments now use direct parallel copies instead of universal
+push/pop staging. The reserved r11 breaks register cycles. All 720 six-register
+permutations, duplicates, a seventh stack argument, a 10,001-step self-tail
+rotation and arities zero through seven pass in four compiler lanes. Existing
+narrow/wide stencil and nested-loop motion expectations remain intact.
+
+Fresh numeric ceilings: **10/10**. The current integer audit is reproduced below; missing November 17 fixtures remain unverified.
+
+| Current fixture | Sovren ms | GCC ms | Sovren/GCC |
+| --- | ---: | ---: | ---: |
+| lcg | 111.328 | 198.503 | 0.561 |
+| fnv | 21.635 | 30.187 | 0.717 |
+| fib | 2.656 | 13.204 | 0.201 |
+| tak | 2.695 | 2.939 | 0.917 |
+| bintrees18 | 423.311 | 164.258 | 2.577 |
+| sortqs | 73.063 | 116.895 | 0.625 |
+| findscan | 30.719 | 208.191 | 0.148 |
+| dict100k | 25.070 | 12.745 | 1.967 |
+| divbench | 175.994 | 380.274 | 0.463 |
+| loopsum | 5.529 | 23.554 | 0.235 |
+| alloc | 28.908 | 46.570 | 0.621 |
+| strcat | 89.302 | 504.483 | 0.177 |
+| io | 35.257 | 29.534 | 1.194 |
+
+Software parity and broader optimization work continue after this commit. No missing historical fixture or absent native ARM64 machine is treated as a successful measurement. All benchmark images were rebuilt and executed in fresh bounded processes under the shared WSL lock. No public flags, persisted caches, locked old-cport or assembler changes were introduced.
+
+Compiler SHA-256: x86-64 1015ddf5b0f70f546e0e9319196a2ed512f00b307fef6d4ab6f5032235d452e2; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. Exact samples and additional proof are pinned in agent2-roofline-inventory.json, agent2-local-liveness.json and agent2-call-arguments.json.

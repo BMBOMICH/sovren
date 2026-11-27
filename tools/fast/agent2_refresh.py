@@ -28,6 +28,8 @@ JOBS=[
  ('agent2_byte_count.py','byte-count',[]),
  ('agent2_fnv_uniform.py','fnv-uniform',[]),
  ('agent2_lowering_barriers.py','lowering-barriers',[]),
+ ('agent2_local_liveness.py','local-liveness',[]),
+ ('agent2_call_arguments.py','call-arguments',[]),
  ('body_inline.py','body-inline',[]),
  ('loop_unroll.py','runtime-unroll',[]),
  ('agent2_affine.py','affine',[]),
