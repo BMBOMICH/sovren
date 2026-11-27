@@ -75,7 +75,7 @@ def pins(paths=INPUTS):
         if p.is_file() and p.suffix in (".c", ".S", ".h"):
             audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
     for name in ("bootstrap.sh", ".github/workflows/ci.yml", ".github/workflows/verify-fleet.yml", "tools/install_local.py", "tools/release_pins.py",
-                 "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
+                 "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result

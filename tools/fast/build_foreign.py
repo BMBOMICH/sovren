@@ -71,6 +71,10 @@ def source_for(target, blob_task):
     # A bridge replaces Linux-specific policy installation. No foreign sandbox
     # certification is inferred. The core's W^X, static PIE and NX stay intact.
     core = replace_task(core, "emit_coresec", lambda _: "emit_coresec:\n  return 0\n")
+    # The precompiled helper table contains Linux syscall bodies. Foreign
+    # compilers must compile their Sovren bodies through the target bridge.
+    core = replace_task(core, "native_init", lambda _:
+                        "native_init:\n  native_ready: 0 - 1\n  native_count: 0\n  return 0\n")
     def main(body):
         block = """  if need_rt is 0
     poke_byte(code,clen,87)
@@ -136,6 +140,10 @@ def source_for(target, blob_task):
     core=replace_task(core,"emit_print_direct",direct)
     for name in ("intr_syscall", "emit_print_bytes", "emit_print_str", "st_stop"):
         def syscalls(body):
+            if name == "intr_syscall":
+                # A target bridge is a real call. Retain the caller frame and
+                # call-safe locals instead of applying Linux syscall leaf rules.
+                body = body.replace("  hi: 1\n", "  hi: 1\n  hc: 1\n", 1)
             return re.sub(r"(?m)^([ \t]*)poke_i32\(code,clen,1295\)\n[ \t]*clen: clen\+2\n",
                           r"\1call_at(sec_at)\n", body)
         core = replace_task(core, name, syscalls)

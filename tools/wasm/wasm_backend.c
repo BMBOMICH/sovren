@@ -18,7 +18,7 @@ enum {BAD,MOV,MOVSX,LEA,PUSH,POP,RET,CALL,JMP,JCC,SETCC,CMOV,
  VMOV,VXOR,VAND,VOR,VANDN,VCMPEQ,VCMPGT,VMASK,VUNPACK,VSHUFFLE,
  FADD,FSUB,FMUL,FDIV,FSQRT,FCVTI,FCVTINT,FCMP,
  BSWAP,BSF,BSR,POPCNT,BSLZ,BSTZ,PUSHF,POPF,LEAVE};
-typedef struct {U pc,next;int op,size,cond,extra,locked;Arg d,a,b;} Ins;
+typedef struct {U pc,next;int op,size,cond,extra,locked,segment;Arg d,a,b;} Ins;
 typedef struct {State *s;B *image;U length,base,end,entry;Ins *ins;D *insid;B *heads;U *todo;U ntodo,tcap,nins;U *blocks;D *blockid;U nblocks;Buf body;} Compiler;
 
 static void zero(void *p,U n){B *d=p;for(U i=0;i<n;i++)d[i]=0;}
@@ -47,8 +47,9 @@ static Arg modrm(const B *p,U *at,int rex,int size,int vector,int *field){
 static int code(Compiler *c,U pc){return pc>=c->base&&pc<c->end;}
 static const B *raw(Compiler *c,U pc){U ph=rd(c->image+32,8),sz=rd(c->image+54,2),n=rd(c->image+56,2);for(U i=0;i<n;i++){B *h=c->image+ph+i*sz;if(rd(h,4)!=1)continue;U va=rd(h+16,8),f=rd(h+32,8);if(pc>=va&&pc<va+f)return c->image+rd(h+8,8)+(pc-va);}return 0;}
 static Ins decode(Compiler *c,U pc){
- Ins in={0};in.pc=pc;const B *p=raw(c,pc);if(!p)return in;U at=0;int rex=0,prefix=0,p66=0;
- while(at<14){B b=p[at];if(b>=0x40&&b<=0x4f){rex=(b&15)|16;at++;continue;}if(b==0x66){p66=1;at++;continue;}if(b==0xf2||b==0xf3){prefix=b;at++;continue;}if(b==0xf0)in.locked=1;if(b==0xf0||b==0x67||b==0x2e||b==0x3e){at++;continue;}break;}
+ Ins in={0};in.pc=pc;const B *p=raw(c,pc);if(!p)return in;U at=0;int rex=0,prefix=0,p66=0,segment=0;
+ while(at<14){B b=p[at];if(b>=0x40&&b<=0x4f){rex=(b&15)|16;at++;continue;}if(b==0x66){p66=1;at++;continue;}if(b==0xf2||b==0xf3){prefix=b;at++;continue;}if(b==0x64||b==0x65){segment=b;at++;continue;}if(b==0xf0)in.locked=1;if(b==0xf0||b==0x67||b==0x2e||b==0x3e){at++;continue;}break;}
+ in.segment=segment;
  B op=p[at++];int size=(rex&8)?8:p66?2:4;int field=0;in.size=size;
  if(op==0x90){in.op=NOP;}
  else if(op>=0x91&&op<=0x97){in.op=XCHG;in.d=regarg(0,size,rex);in.a=regarg((op&7)|((rex&1)?8:0),size,rex);}
@@ -169,7 +170,9 @@ static U widthmask(int n){return n>=8?~0ULL:(1ULL<<(n*8))-1;}
 static void trunc(Buf *b,int n){if(n<8){qcon(b,widthmask(n));op(b,0x83);}}
 static void signextend(Buf *b,int n){if(n<8){qcon(b,64-n*8);op(b,0x86);qcon(b,64-n*8);op(b,0x87);}}
 static void effective(Buf *b,Arg a,Ins *in){
- if(a.base==16)qcon(b,in->next);else if(a.base>=0)getr(b,a.base);else qcon(b,0);
+ /* GS TLS slots use a zero-based low-memory prefix in the Wasm model. A GS override changes RIP-relative addressing into an absolute segment offset. */
+ if(in->segment==0x65){if(a.base>=0&&a.base!=16)getr(b,a.base);else qcon(b,0);}
+ else if(a.base==16)qcon(b,in->next);else if(a.base>=0)getr(b,a.base);else qcon(b,0);
  if(a.index>=0){getr(b,a.index);qcon(b,a.scale);op(b,0x7e);op(b,0x7c);}if(a.disp){qcon(b,a.disp);op(b,0x7c);}
 }
 static void address(Buf *b,Arg a,Ins *in){effective(b,a,in);if(b->s->variant!=4)op(b,0xa7);}

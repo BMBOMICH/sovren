@@ -115,6 +115,9 @@ def main():
     target=["# Targets","","Only the execution evidence below establishes current target status.",
             "A recognized format does not establish loading or execution.",
             "QEMU results are emulated and never count as native hardware verification.","",
+            "The jobs in .github/workflows/verify-fleet.yml are ready for native CI execution.",
+            "Their configuration is not a completed CI run. macOS/iOS, foreign BSD kernels,",
+            "native ARM64 hardware and eight-core scaling require separate matching evidence.","",
             "| Target | Emitted | Loaded | Executed | Native OS verified |",
             "| --- | --- | --- | --- | --- |"]
     for r in fleet:
@@ -131,6 +134,9 @@ def main():
     rollout=["# Multi-target rollout","",f"{len(fleet)} target probes recorded; {counts['yes']} expected containers emitted.",
              "",summary,"","Native certification requires execution on the named OS and hardware.",
              "Current ARM64 probes use QEMU user mode. Unexecuted targets remain unverified.",
+             "The native fleet workflow at .github/workflows/verify-fleet.yml is CI-ready;",
+             "no remote native CI execution is inferred from its presence.",
+             "macOS/iOS, foreign BSD kernels and adequate eight-core hardware remain external requirements.",
              "Retained legacy artifacts are not promoted by their presence in the registry.",
              "Use FINAL_VERIFICATION_MATRIX.md for every gate result and TARGETS.md for loader scope."]
     output("MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
@@ -161,7 +167,8 @@ def main():
     if not observation.get("native_linux_arm64"):
         blockers.append("Native ARM64 hardware: this sweep used QEMU user mode, which cannot certify native timings, BTI enforcement, or ARM host execution.")
     if not observation.get("native_macos"):
-        blockers.append("Native macOS/Apple hardware and the other named foreign operating systems: this Linux host cannot certify their loaders, kernels, or devices.")
+        blockers.append("Native macOS/iOS/Apple hardware and foreign BSD kernels: this Linux host cannot certify their loaders, kernels, or devices.")
+    blockers.append("Native CI readiness: .github/workflows/verify-fleet.yml configures Linux, Windows, macOS and BSD jobs. No completed remote CI run is included in this local sweep.")
     if not observation.get("library_release_repository_configured"):
         blockers.append("Remote release publication: the commit-pinned library registry has no configured repository/release endpoint. No remote publication or publisher signature is claimed.")
     cfi = next(((case.get("observation") or {})
@@ -230,6 +237,8 @@ def main():
             "Checks below establish only their concrete fixture coverage. They do not constitute",
             "an independent crypto audit, a constant-time proof, or complete TLS/PKIX certification.",
             "No remote release publication is claimed while the registry repository is unconfigured.",
+            "The Windows runtime uses process-local state and preserves Windows GS/TEB.",
+            "Native Windows threads and a Linux BPF sandbox are unavailable on that target.",
             "Installer archive hashes require an independently trusted digest; HTTPS alone is not",
             "a publisher signature. ASan was not executed under the 1 GiB virtual-memory limit.",
             "", "| Security gate | Observed result |","| --- | --- |"]

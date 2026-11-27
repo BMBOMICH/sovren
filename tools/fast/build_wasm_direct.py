@@ -64,6 +64,13 @@ wb_hex p text n:
   return 0
 """
 def frontend_policy(core):
+ # The combined pure-Sovren writer exceeds the historical dynamic bootstrap
+ # buffer before legacy emitters can grow it. Keep this target within the
+ # existing fixed-layout ceiling without changing other compiler targets.
+ old="    CODE_CAP: 67108864\n    code: p3_region(0,0,CODE_CAP)"
+ new="    CODE_CAP: 268435456\n    code: p3_region(0,0,CODE_CAP)"
+ if core.count(old)!=1:raise ValueError("dynamic code-capacity initializer changed")
+ core=core.replace(old,new,1)
  core=replace_task(core,"main",lambda body:body.replace("  simd_off: 0\n","  simd_off: 1\n",1).replace("  dummy: dce_scan(nlen)\n","  dummy: dce_scan(nlen)\n  buf_on: 0\n",1))
  core=replace_task(core,"emit_simd",lambda body:body.replace("      dummy: emit_bcopy()\n","      dummy: emit_bcopy()\n      dummy: wb_emit_sse_eq()\n",1))
  return core+"\n"+(ROOT/"tools/fast/wasm_simd.sov").read_text()

@@ -193,6 +193,7 @@ def plan():
     add("output-failure-paths-arm64",[PY,"tests/conformance/output_safety.py","--native",ROOT/"compilers/linux/arm64/compiler.arm64","--runner","qemu-aarch64"],json_output=True)
     add("release-pins",[PY,"tools/release_pins.py","--check"])
     add("registry-pins",[PY,"tools/release/registry.py","--check"])
+    add("compiler-registry-pins",[PY,"tools/registry_refresh.py","--check"])
     for entry in json.loads((ROOT/"compilers/registry.json").read_bytes())["entries"]:
         add("fleet-"+entry["id"],[PY,"tools/fast/rollout_probe.py","--only",entry["id"]],
             json_output=True,fleet=True)

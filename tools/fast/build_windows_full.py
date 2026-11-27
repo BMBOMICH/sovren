@@ -70,7 +70,78 @@ SCANNER="""pe_has word n:
     i: i + 1
   return 0
 """
+def runtime_source():
+ text=(ROOT/"tools/fast/rt.sov").read_text()
+ def startup(body):
+  for old in ("""        if syscall(157, 4, 0, 0, 0, 0, 0) is not 0
+            syscall(231, 79, 0, 0, 0, 0, 0)
+            return 0 - 1
+""", """        if _sov_seccomp() is not 0
+            syscall(231, 79, 0, 0, 0, 0, 0)
+            return 0 - 1
+"""):
+   assert body.count(old)==1
+   body=body.replace(old,"",1)
+  return body
+ return "# Windows process-local runtime; Linux BPF sandbox and native threads are unavailable.\n"+replace_task(text,"_sov_startup",startup)
+
+def process_tls(core):
+ # Keep Windows' GS/TEB intact. The supported single-thread runtime owns an
+ # image-local state pointer; unsupported thread creation is diagnosed.
+ core=core.replace('"tools/fast/rt.sov"','"compilers/windows/rt.sov"')
+ core="windows_tls_cell: 0\n"+core+"""
+windows_tls_data:
+  if windows_tls_cell is 0
+    windows_tls_cell: dcell() + 1
+  dat_mut: 1
+  return windows_tls_cell - 1
+"""
+ core=replace_task(core,"ex_tls_decl",lambda _:"ex_tls_decl id q n:\n  return 0\n")
+ core=replace_task(core,"nt_hot_offset",lambda _:"nt_hot_offset off:\n  return 0 - 1\n")
+ core=replace_task(core,"nt_spawn",lambda _:"nt_spawn:\n  return tx_error()\n")
+ core=replace_task(core,"ex_tls_load",lambda _:"""ex_tls_load offset:
+  hi: 1
+  dummy: ld_abs(windows_tls_data())
+  dummy: w3(72,139,128)
+  poke_i32(code,clen,offset)
+  clen: clen + 4
+  ex_k: 0
+  return 0
+""")
+ core=replace_task(core,"ex_tls_store",lambda _:"""ex_tls_store offset:
+  hi: 1
+  dummy: w3(73,137,195)
+  dummy: ld_abs(windows_tls_data())
+  dummy: w3(76,137,152)
+  poke_i32(code,clen,offset)
+  clen: clen + 4
+  dummy: w3(76,137,216)
+  return 0
+""")
+ def bridge(body):
+  at=body.index("\n")+1
+  wrapper="""  tls_start: clen
+  dummy: emit_hex("483d9e000000",6)
+  tls_other: jnz_f()
+  dummy: emit_hex("4881ff01100000",7)
+  tls_bad: jnz_f()
+  dummy: emit_hex("488935",3)
+  dummy: rf_add(windows_tls_data())
+  dummy: emit_hex("31c0c3",3)
+  dummy: patch_at(tls_bad)
+  dummy: emit_hex("48c7c0daffffffc3",8)
+  dummy: patch_at(tls_other)
+"""
+  body=body[:at]+wrapper+body[at:]
+  for indent,name in (("    ","emit_windows_full"),("  ","emit_windows_minimal")):
+   old=indent+"return "+name+"()\n"
+   assert body.count(old)==1
+   body=body.replace(old,indent+"dummy: "+name+"()\n"+indent+"sec_at: tls_start\n"+indent+"return 0\n",1)
+  return body
+ return replace_task(core,"emit_target_bridge",bridge)
+
 def source(d):
+ assert (ROOT/"compilers/windows/rt.sov").read_text()==runtime_source(),"stale Windows runtime source"
  mintask,minraw=minimal.bridge(d)
  fulltask,fullraw=full_bridge(d)
  dispatch="""emit_target_bridge:
@@ -79,6 +150,18 @@ def source(d):
   return emit_windows_minimal()
 """
  core=source_for("sovrenos",dispatch)
+ core=process_tls(core)
+ # Windows enters through its loader rather than a Linux argc/auxv stack.
+ # Seed protected frames through the target's SystemFunction036 bridge.
+ core=replace_task(core,"emit_canary_seed",lambda _:"""emit_canary_seed:
+  seed_at: clen
+  dummy: emit_hex("f30f1efa575652b83e010000488d3d",15)
+  dummy: rf_add(canary_data())
+  dummy: emit_hex("be0800000031d2",7)
+  dummy: call_at(sec_at)
+  dummy: emit_hex("4883f80875045a5e5fc30f0b",12)
+  return 0
+""")
  def main(body):
   prefix="""  dummy: hot_endbr()
   poke_i64(arena,500000,0)
