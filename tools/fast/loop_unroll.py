@@ -36,7 +36,14 @@ def main():
         for n in (0,1,2,3,4,6,8,10,12,15,16,32,66):
             value=1
             for i in range(n):value=signed(value*17+i)
-            case('count-'+str(n),template.replace('COUNT',str(n)),str(value)+'\n'+str(n)+'\n',expanded=n>1 and n%2==0)
+            case('count-'+str(n),template.replace('COUNT',str(n)),str(value)+'\n'+str(n)+'\n',expanded=n>1)
+        for bound in (-17,-1,0,1,2,3,4,5,7,9,15,17,31,33):
+            source=template.replace('COUNT','bound').replace('    i: 0','    bound: argc + '+str(bound-1)+'\n    i: 0')
+            value=1
+            for i in range(max(0,bound)):value=signed(value*17+i)
+            case('runtime-count-'+str(bound),source,str(value)+'\n'+str(max(0,bound))+'\n',expanded=True)
+        source=template.replace('COUNT','bound').replace('    i: 0','    bound: wrap_add(0 - 9223372036854775807,argc - 2)\n    i: 0')
+        case('runtime-min-signed-bound',source,'1\n0\n',expanded=True)
         source=template.replace('COUNT','8').replace('    i: 0','    i: argc')
         value=1
         for i in range(1,8):value=signed(value*17+i)
@@ -61,6 +68,26 @@ def main():
         print peek_i64(p,j * 8)
         j: j + 1
 """,'2\n6\n19\n59\n180\n544\n1637\n4917\n14758\n',expanded=True)
+        case('runtime-ordered-memory-and-odd-tail',"""main argc argv:
+    p: _sov_alloc(128)
+    poke_i64(p,0,2)
+    n: argc + 8
+    i: 0
+    as long as i < n
+        poke_i64(p,(i + 1) * 8,peek_i64(p,i * 8) * 3 + i)
+        i: i + 1
+    print peek_i64(p,72)
+    print i
+""",'44282\n9\n',expanded=True)
+        case('runtime-tail-checked-trap',"""main argc argv:
+    n: argc + 8
+    x: 9223372036854775798
+    i: 0
+    as long as i < n
+        x: x + argc + argc
+        i: i + 1
+    print x
+""",'',trap=True,expanded=True)
         case('partial-output-before-checked-trap',"""main argc argv:
     x: 4611686018427387903
     i: 0

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Refresh Agent 2 evidence from source, serially, without reusing build outputs.
+
+Invoke under flock -w 300 /tmp/sovren_wsl.lock and a 1-GiB ulimit.
+Every tested/compiler/benchmark child in these harnesses has a 15-second
+GNU timeout; the orchestration of many separate cases is not one test run.
+The broader fast_verify.py sweep is separate so a refresh never hides it.
+"""
+import os,resource,subprocess,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2]
+JOBS=[
+ ('body_inline.py','body-inline',[]),
+ ('loop_unroll.py','runtime-unroll',[]),
+ ('agent2_affine.py','affine',[]),
+ ('agent2_specialization.py','record-specialization',[]),
+ ('agent2_strings.py','strings',[]),
+ ('agent2_strings.py','strings-arm64',['--arm64']),
+ ('c3_audit.py','integer-audit',['--repeat','3','--baseline','compilers/linux/compiler.old-cport']),
+ ('c3_audit.py','lcg-affine',['--only','lcg','--repeat','5']),
+ ('canonical_roofline.py','canonical-roofline',['--repeat','5']),
+ ('stencil_roofline.py','blur-roofline',['--repeat','5']),
+ ('gemm_roofline.py','gemm-roofline',['--repeat','5']),
+ ('memory_roofline.py','memory-roofline',['--repeat','5']),
+ ('memory_roofline.py','memory64-roofline',['--repeat','5','--bytes','67108864','--operations','1']),
+ ('loop_bench.py','array-sum',['--only','array_sum','--repeat','5']),
+ ('loop_bench.py','fpdot',['--only','fpdot','--repeat','5']),
+ ('agent2_array_audit.py','array-roofline',['--repeat','5']),
+ ('agent2_fnv_audit.py','fnv-roofline',['--repeat','5']),
+ ('agent2_crc_audit.py','crc-roofline',['--repeat','5']),
+ ('roofline_audit.py','crypto-buffer-print',['--repeat','3','--warm-iterations','8']),
+ ('agent2_domain_audit.py','domain-audit',['--repeat','3']),
+ ('goose.py','goose',['--verify-only']),
+]
+def main():
+    resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    for script,name,args in JOBS:
+        print('refresh',name,flush=True)
+        command=[sys.executable,'tools/fast/'+script,*args,'--output','tools/fast/evidence/agent2-'+name+'.json']
+        subprocess.run(command,cwd=ROOT,env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1'),check=True)
+    subprocess.run([sys.executable,'tools/fast/agent2_report.py'],cwd=ROOT,check=True)
+if __name__=='__main__':main()

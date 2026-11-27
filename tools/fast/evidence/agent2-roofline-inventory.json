@@ -1,0 +1,576 @@
+{
+  "date": "2026-11-27",
+  "branch": "wt-2",
+  "base": "43018aba277767207a3325104260f010d1b1ac5a",
+  "compiler_sha256": "7d3ebb2238db599f1205c71dd0b004a59e5648553e52153b913fbcfb4400e38b",
+  "arm64_compiler_sha256": "3a771b0b86ed9fa4a680c78f80ef6916f81760499b9ed93976750877d57deee1",
+  "compiler_bytes": 666027,
+  "arm64_compiler_bytes": 434680,
+  "native_core_sha256": "fed2c7e32a14b85cb8d8aa1e07cd3629c1d98d27ef461f81d91fe3140f618823",
+  "old_cport_sha256": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+  "nominal_host": "Intel Core i3-10100 @3.60 GHz under WSL2; 4 cores/8 threads; AVX2/FMA/AES/PCLMUL/BMI2; SHA instruction flag absent",
+  "timing_note": "Fresh pinned serial alternating processes. Each evidence file identifies setup/kernel/output scope and compile flags. Cycles use nominal 3.6 GHz, not perf counters. Rate counts are logical work, not measured memory traffic. A target range supplies an upper ceiling; faster does not fail.",
+  "fast_verify": {
+    "passed": 79,
+    "total": 79,
+    "evidence": "agent2-fast-verify.json"
+  },
+  "roofline": [
+    {
+      "name": "lcg",
+      "sov_median_ms": 131.660378,
+      "target_range_ms": [
+        170,
+        200
+      ],
+      "upper_target_met": true,
+      "work_units": 200000000,
+      "unit": "steps",
+      "units_per_second": 1519059895.149321,
+      "nominal_cycles_per_unit_3_6_GHz": 2.369886804,
+      "cycles_are_measured": false,
+      "scope": "serial alternating fresh processes, wall clock, including setup/output/timeout",
+      "provenance": "Source survives unchanged from the 2026-11-23 rebaseline; pre-rebaseline Git history was lost",
+      "evidence": "agent2-integer-audit.json",
+      "sov_flags": [],
+      "hardware_floor_model": "About 3 cycles per original recurrence step (~170 ms). Affine contraction changes the dependence graph: logical work can exceed this untransformed floor.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "findscan",
+      "sov_median_ms": 30.001056,
+      "target_range_ms": [
+        50,
+        150
+      ],
+      "upper_target_met": true,
+      "work_units": 491520000,
+      "unit": "logical bytes",
+      "units_per_second": 16383423303.499718,
+      "nominal_cycles_per_unit_3_6_GHz": 0.21973429687499998,
+      "cycles_are_measured": false,
+      "scope": "serial alternating fresh processes, wall clock, including setup/output/timeout",
+      "provenance": "Source survives unchanged from the 2026-11-23 rebaseline; pre-rebaseline Git history was lost",
+      "evidence": "agent2-integer-audit.json",
+      "sov_flags": [],
+      "hardware_floor_model": "SIMD search model: below 50 ms for the plan scan volume. Current fixture work count and full-process scope are recorded separately.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "fnv",
+      "sov_median_ms": 19.983635,
+      "target_range_ms": [
+        14,
+        25
+      ],
+      "upper_target_met": true,
+      "work_units": 16777216,
+      "unit": "bytes",
+      "units_per_second": 839547759.9545828,
+      "nominal_cycles_per_unit_3_6_GHz": 4.288022875785828,
+      "cycles_are_measured": false,
+      "scope": "16 MiB FNV-1a only; same original 24 materialized doublings outside timer; output excluded",
+      "provenance": "Clocked copy of the surviving tests/exec/fnv.sov; primary full-process parity remains separately recorded",
+      "evidence": "agent2-fnv-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "About 3 cycles per byte (~14 ms at nominal 3.6 GHz).",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "array_sum100M",
+      "sov_median_ms": 71.890298,
+      "target_range_ms": [
+        9,
+        15
+      ],
+      "upper_target_met": false,
+      "work_units": 100000000,
+      "unit": "i64 elements",
+      "units_per_second": 1391008283.203945,
+      "nominal_cycles_per_unit_3_6_GHz": 2.5880507280000002,
+      "cycles_are_measured": false,
+      "scope": "100 calls to reduce 1M i64 elements; input allocation/construction and output excluded",
+      "provenance": "Newly pinned existing SUM_SOV fixture; original November 17 source is not established",
+      "evidence": "agent2-array-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "AVX2 arithmetic model about 8 integers/cycle; plan practical target 9-15 ms includes memory limits.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "memory64-set",
+      "sov_median_ms": 3.640016,
+      "target_range_ms": [
+        5,
+        10
+      ],
+      "upper_target_met": true,
+      "work_units": 67108864,
+      "unit": "bytes",
+      "units_per_second": 18436420059.692043,
+      "nominal_cycles_per_unit_3_6_GHz": 0.19526567459106445,
+      "cycles_are_measured": false,
+      "scope": "in-process clock, allocation/pre-touch/output excluded; serial alternating fresh processes pinned to one CPU",
+      "provenance": "new exact-byte 67108864-byte x1 memory kernels; historical source not recovered",
+      "evidence": "agent2-memory64-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "10-20 GB/s logical-byte model: about 3-6 ms per 64 MiB; measured kernel excludes allocation/pre-touch.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "memory64-copy",
+      "sov_median_ms": 9.061286,
+      "target_range_ms": [
+        5,
+        10
+      ],
+      "upper_target_met": true,
+      "work_units": 67108864,
+      "unit": "bytes",
+      "units_per_second": 7406108139.617268,
+      "nominal_cycles_per_unit_3_6_GHz": 0.4860852599143982,
+      "cycles_are_measured": false,
+      "scope": "in-process clock, allocation/pre-touch/output excluded; serial alternating fresh processes pinned to one CPU",
+      "provenance": "new exact-byte 67108864-byte x1 memory kernels; historical source not recovered",
+      "evidence": "agent2-memory64-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "10-20 GB/s logical-byte model: about 3-6 ms per 64 MiB; copy traffic is larger than logical bytes.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "matmul256",
+      "sov_median_ms": 1.437504,
+      "target_range_ms": [
+        3,
+        10
+      ],
+      "upper_target_met": true,
+      "work_units": 16777216,
+      "unit": "i64 multiply-accumulates",
+      "units_per_second": 11671074306.575844,
+      "nominal_cycles_per_unit_3_6_GHz": 0.3084548950195312,
+      "cycles_are_measured": false,
+      "scope": "kernel call only; input allocation/construction, result I/O excluded",
+      "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+      "evidence": "agent2-canonical-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "Blocked AVX2/FMA model: a few milliseconds; fixture is integer, so not a floating FMA peak claim.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "aes128ecb",
+      "sov_median_ms": 0.796713,
+      "target_range_ms": [
+        1,
+        5
+      ],
+      "upper_target_met": true,
+      "work_units": 1600000,
+      "unit": "bytes",
+      "units_per_second": 2008251402.9518785,
+      "nominal_cycles_per_unit_3_6_GHz": 1.79260425,
+      "cycles_are_measured": false,
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "provenance": "Pinned public byte-oracle fixture; default source unchanged by this work",
+      "evidence": "agent2-crypto-buffer-print.json",
+      "sov_flags": [],
+      "hardware_floor_model": "AES-NI model: low milliseconds per 100k blocks; cold public operation measured.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "sha256",
+      "sov_median_ms": 3.226958,
+      "target_range_ms": [
+        2,
+        8
+      ],
+      "upper_target_met": true,
+      "work_units": 1048576,
+      "unit": "bytes",
+      "units_per_second": 324942562.0042157,
+      "nominal_cycles_per_unit_3_6_GHz": 11.078881072998048,
+      "cycles_are_measured": false,
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "provenance": "Pinned public byte-oracle fixture; default source unchanged by this work",
+      "evidence": "agent2-crypto-buffer-print.json",
+      "sov_flags": [],
+      "hardware_floor_model": "SHA-NI/AVX2 model: low milliseconds per MiB; this host has no SHA instruction flag.",
+      "original_nov17_row_closed": false
+    },
+    {
+      "name": "crc32-16MiB",
+      "sov_median_ms": 3.004226,
+      "target_range_ms": [
+        0,
+        6
+      ],
+      "upper_target_met": true,
+      "work_units": 16777216,
+      "unit": "bytes",
+      "units_per_second": 5584538579.986992,
+      "nominal_cycles_per_unit_3_6_GHz": 0.6446369647979736,
+      "cycles_are_measured": false,
+      "scope": "in-process clock; allocation, pre-touch and output excluded; pinned serial alternating fresh processes",
+      "provenance": "Newly clocked IEEE zero-buffer fixture; independent zlib oracle",
+      "evidence": "agent2-crc-roofline.json",
+      "sov_flags": [],
+      "hardware_floor_model": "Supplementary <=6 ms ceiling; not an extra original section 4A.4 row.",
+      "original_nov17_row_closed": false
+    }
+  ],
+  "integer_parity": [
+    {
+      "name": "lcg",
+      "median_ms": {
+        "sov": 131.660378,
+        "gcc": 200.569853,
+        "old_cport": 300.282099
+      },
+      "gcc_ratio": 0.6564315425808285,
+      "gcc_parity_met": true,
+      "old_cport_ratio": 0.43845563368064777,
+      "old_cport_parity_met": true,
+      "baseline_error": null
+    },
+    {
+      "name": "fnv",
+      "median_ms": {
+        "sov": 46.189452,
+        "gcc": 31.214128,
+        "old_cport": 107.302523
+      },
+      "gcc_ratio": 1.4797610876715828,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 0.4304600740841854,
+      "old_cport_parity_met": true,
+      "baseline_error": null
+    },
+    {
+      "name": "fib",
+      "median_ms": {
+        "sov": 49.181177,
+        "gcc": 12.599687,
+        "old_cport": 37.979788
+      },
+      "gcc_ratio": 3.9033649804157835,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 1.2949302665933786,
+      "old_cport_parity_met": false,
+      "baseline_error": null
+    },
+    {
+      "name": "tak",
+      "median_ms": {
+        "sov": 9.37463,
+        "gcc": 4.218998,
+        "old_cport": 7.7556
+      },
+      "gcc_ratio": 2.2220038976079155,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 1.208756253545825,
+      "old_cport_parity_met": false,
+      "baseline_error": null
+    },
+    {
+      "name": "bintrees18",
+      "median_ms": {
+        "sov": 664.097012,
+        "gcc": 192.689336
+      },
+      "gcc_ratio": 3.446464790350411,
+      "gcc_parity_met": false,
+      "old_cport_ratio": null,
+      "old_cport_parity_met": null,
+      "baseline_error": {
+        "stage": "compile-or-run",
+        "reason": "['<scratch>/baseline-compiler', 'tests/exec/bintrees18.sov', '-o', '<scratch>/baseline-image']: exit 2: b''"
+      }
+    },
+    {
+      "name": "sortqs",
+      "median_ms": {
+        "sov": 192.36189,
+        "gcc": 113.869754,
+        "old_cport": 181.1582
+      },
+      "gcc_ratio": 1.6893150572714857,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 1.0618447853864743,
+      "old_cport_parity_met": false,
+      "baseline_error": null
+    },
+    {
+      "name": "findscan",
+      "median_ms": {
+        "sov": 30.001056,
+        "gcc": 211.848654,
+        "old_cport": 3460.238183
+      },
+      "gcc_ratio": 0.14161551387529703,
+      "gcc_parity_met": true,
+      "old_cport_ratio": 0.0086702285835102,
+      "old_cport_parity_met": true,
+      "baseline_error": null
+    },
+    {
+      "name": "dict100k",
+      "median_ms": {
+        "sov": 86.480268,
+        "gcc": 12.05051,
+        "old_cport": 137.404793
+      },
+      "gcc_ratio": 7.176481991218629,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 0.6293831977171276,
+      "old_cport_parity_met": true,
+      "baseline_error": null
+    },
+    {
+      "name": "divbench",
+      "median_ms": {
+        "sov": 555.728138,
+        "gcc": 393.823369,
+        "old_cport": 445.00703
+      },
+      "gcc_ratio": 1.4111101111422362,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 1.2488075480515441,
+      "old_cport_parity_met": false,
+      "baseline_error": null
+    },
+    {
+      "name": "loopsum",
+      "median_ms": {
+        "sov": 78.9477,
+        "gcc": 22.617408,
+        "old_cport": 58.808743
+      },
+      "gcc_ratio": 3.4905723945025,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 1.3424483498992659,
+      "old_cport_parity_met": false,
+      "baseline_error": null
+    },
+    {
+      "name": "alloc",
+      "median_ms": {
+        "sov": 152.865886,
+        "gcc": 45.017486,
+        "old_cport": 341.332623
+      },
+      "gcc_ratio": 3.395700195253018,
+      "gcc_parity_met": false,
+      "old_cport_ratio": 0.44785020739139836,
+      "old_cport_parity_met": true,
+      "baseline_error": null
+    },
+    {
+      "name": "strcat",
+      "median_ms": {
+        "sov": 87.734747,
+        "gcc": 530.664282
+      },
+      "gcc_ratio": 0.16533004005722776,
+      "gcc_parity_met": true,
+      "old_cport_ratio": null,
+      "old_cport_parity_met": null,
+      "baseline_error": {
+        "stage": "compile-or-run",
+        "reason": "[PosixPath('<scratch>/baseline-image')]: exit 1: b''"
+      }
+    },
+    {
+      "name": "io",
+      "median_ms": {
+        "sov": 85.945593,
+        "gcc": 36.419766
+      },
+      "gcc_ratio": 2.359861208333958,
+      "gcc_parity_met": false,
+      "old_cport_ratio": null,
+      "old_cport_parity_met": null,
+      "baseline_error": {
+        "stage": "compile-or-run",
+        "reason": "['<scratch>/baseline-compiler', 'tests/exec/io.sov', '-o', '<scratch>/baseline-image', '--allow-fs']: exit 2: b''"
+      }
+    }
+  ],
+  "provenance": {
+    "rebaseline_commit": "3e03df8fab8705bb4ed4e91a01d4eb61f8d989d8",
+    "rebaseline_date": "2026-11-23",
+    "rebaseline_history_note": "Snapshot restart after earlier .git history was lost; matching this snapshot does not prove original November 17 provenance.",
+    "external_fixture_directory": "/root/speedwork/exec",
+    "external_fixture_directory_exists": false,
+    "rows": [
+      {
+        "name": "lcg",
+        "source": "tests/exec/lcg.sov",
+        "rebaseline_sha256": "2ca49f3347183d2ba9a40119b80c3f57eff761ccefbbcec074232f62ecea517b",
+        "current_sha256": "2ca49f3347183d2ba9a40119b80c3f57eff761ccefbbcec074232f62ecea517b",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "fnv",
+        "source": "tests/exec/fnv.sov",
+        "rebaseline_sha256": "a0c87ed7304a47bf8e197d3eece179099ece18191f58423a2c93b497411f51cb",
+        "current_sha256": "a0c87ed7304a47bf8e197d3eece179099ece18191f58423a2c93b497411f51cb",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "fib",
+        "source": "tests/exec/fib.sov",
+        "rebaseline_sha256": "6198c34ff6e8a0004fa7dbbd28145b417848a236efd532fbdf8c748f98826901",
+        "current_sha256": "6198c34ff6e8a0004fa7dbbd28145b417848a236efd532fbdf8c748f98826901",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "tak",
+        "source": "tests/exec/tak.sov",
+        "rebaseline_sha256": "c84c1acece2377afe6d90d4644fc7d577272e933dbfbe8043d5dbb2639261445",
+        "current_sha256": "c84c1acece2377afe6d90d4644fc7d577272e933dbfbe8043d5dbb2639261445",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "sortqs",
+        "source": "tests/exec/sortqs.sov",
+        "rebaseline_sha256": "fde335f05d1b7c5b6bef73afb3c4414d3a9656d5cbebc0cd481877cd7ac8e3c2",
+        "current_sha256": "fde335f05d1b7c5b6bef73afb3c4414d3a9656d5cbebc0cd481877cd7ac8e3c2",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "findscan",
+        "source": "tests/exec/findscan.sov",
+        "rebaseline_sha256": "61a8196e340c0c5ee2f7227664b939d51893c0de7f04e2689071868773855a02",
+        "current_sha256": "61a8196e340c0c5ee2f7227664b939d51893c0de7f04e2689071868773855a02",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "divbench",
+        "source": "tests/exec/divbench.sov",
+        "rebaseline_sha256": "68e6394777749b5ae74682863873c038036275222ecff5a957706825823c693a",
+        "current_sha256": "68e6394777749b5ae74682863873c038036275222ecff5a957706825823c693a",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "loopsum",
+        "source": "tests/exec/loopsum.sov",
+        "rebaseline_sha256": "2c64402e11bee2a692b1eae757a41d83cb654d3988545e1b16d024501d93321e",
+        "current_sha256": "2c64402e11bee2a692b1eae757a41d83cb654d3988545e1b16d024501d93321e",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "alloc",
+        "source": "tests/exec/alloc.sov",
+        "rebaseline_sha256": "9ca6c2b9b101ab649eaa35a115cc6a43c7d9cdbc80b69bf1ac67493f27892a92",
+        "current_sha256": "9ca6c2b9b101ab649eaa35a115cc6a43c7d9cdbc80b69bf1ac67493f27892a92",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "strcat",
+        "source": "tests/exec/strcat.sov",
+        "rebaseline_sha256": "d55c074fb7c031dd9d5faf121d68135f755a13ee474b2fa407b51afb96b19a82",
+        "current_sha256": "d55c074fb7c031dd9d5faf121d68135f755a13ee474b2fa407b51afb96b19a82",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "io",
+        "source": "tests/exec/io.sov",
+        "rebaseline_sha256": "65c41318b9741066b0ad055af7a90f989b9e9d61bf4cdb27b6275b6dc9239b82",
+        "current_sha256": "65c41318b9741066b0ad055af7a90f989b9e9d61bf4cdb27b6275b6dc9239b82",
+        "matches_rebaseline": true,
+        "nov17_original_recovered": false
+      },
+      {
+        "name": "fpdot",
+        "source": "tests/exec/fpdot.sov",
+        "rebaseline_sha256": "0e86d2b7863665eeebca18b53e171f3c2f269be62dedcab0b1070c1310c8f5bc",
+        "current_sha256": "c6271cd719675b927966d7dcbaf55978926c421d3800f1b2139cc82fad4539bb",
+        "matches_rebaseline": false,
+        "nov17_original_recovered": false
+      }
+    ],
+    "missing_historical_rows": [
+      "math1000 original",
+      "matmul original",
+      "binary-trees d18 original external fixture",
+      "dict 100k original external fixture",
+      "str/mem 64 MiB exact original"
+    ],
+    "new_pinned_rows": [
+      "canonical_math.sov",
+      "canonical_matmul.sov",
+      "bintrees18.sov",
+      "dict100k.sov"
+    ],
+    "canonical_rule": "New rows and scaled substitutes do not close original November 17 rows."
+  },
+  "open_domain_rows": [
+    {
+      "name": "broader-regex",
+      "status": "unverified",
+      "reason": "No named regex engine/fixture under library; string search and match_score are not regex.",
+      "candidates": []
+    },
+    {
+      "name": "lz4-block-throughput",
+      "status": "unverified",
+      "reason": "library/core/lz*.sov implement a distinct custom window/token format; supplementary custom-codec rows cannot close LZ4."
+    },
+    {
+      "name": "http-transport-throughput",
+      "status": "unverified",
+      "reason": "Request serialization is measured separately. End-to-end socket throughput has no pinned independent transport fixture."
+    },
+    {
+      "name": "tls-handshake-and-transport",
+      "status": "unverified",
+      "reason": "Full TLS 1.3/PKIX protocol correctness and independent throughput fixture remain open; AES/SHA or HTTP construction cannot close this row.",
+      "source": "library/net/tls.sov",
+      "source_sha256": "9b71b4be686f4c674f61b3c0f3f0c7a90232fe334972e97ca76eee1347b335a2"
+    },
+    {
+      "name": "multithread-contention",
+      "status": "unverified",
+      "reason": "Atomic instruction semantics have a separate gate, but no named thread/spawn/channel library API or pinned 1/2/4/8-thread contention fixture is present. Process contention is not substituted.",
+      "candidates": [
+        "library/channel.sov",
+        "library/core/channel.sov"
+      ]
+    }
+  ],
+  "optimizer_complete": false,
+  "parity_complete": false,
+  "domain_complete": false,
+  "all_roofline_targets_met": false,
+  "complete": false,
+  "remaining_optimizer_work": [
+    "General profitability-driven user/library/cross-task inlining beyond bounded bottom-up summaries",
+    "Whole-program specialization and escape analysis across arbitrary CFGs/modules",
+    "General stack/aggregate promotion and scalar replacement beyond one small straight-line i64 record",
+    "General vectorization, affine BCE and static branch layout beyond existing guarded idioms"
+  ],
+  "additional_evidence": [
+    "agent2-body-inline.json",
+    "agent2-runtime-unroll.json",
+    "agent2-affine.json",
+    "agent2-record-specialization.json",
+    "agent2-strings.json",
+    "agent2-strings-arm64.json",
+    "agent2-domain-audit.json",
+    "agent2-blur-roofline.json",
+    "agent2-gemm-roofline.json",
+    "agent2-memory-roofline.json",
+    "agent2-array-sum.json",
+    "agent2-fpdot.json",
+    "agent2-goose.json"
+  ]
+}

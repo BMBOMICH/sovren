@@ -257,7 +257,7 @@ def main():
             'gcc':run(['gcc','--version']).stdout.decode().splitlines()[0],
             'processes':'fresh, serial, interleaved, pinned to one allowed CPU',
             'timing_method':'CLOCK_MONOTONIC in both lanes; kernel <= monotonic process wall; blocking communicate/waitpid with SIGALRM deadline; no timeout polling',
-            'repeat':a.repeat,'warm_iterations':a.warm_iterations,
+            'repeat':a.repeat,'warm_iterations':a.warm_iterations,'sov_flags':[],
             'source_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['tools/fast/rt.sov','library/crypto/sha256.sov','library/crypto/chacha20.sov','library/crypto/aes.sov']},'cases':[]}
     with tempfile.TemporaryDirectory(prefix='sov-roofline-') as td:
         tmp=Path(td)
@@ -274,7 +274,7 @@ def main():
             ss=tmp/(label+'.sov');cs=tmp/(label+'.c')
             ss.write_text(sov);cs.write_text(c)
             sb=tmp/(label+'.sovbin');cb=tmp/(label+'.cbin')
-            for cmd in ([compiler,ss,'-o',sb,'--unsafe'],['gcc','-O3','-march=native',cs,'-o',cb,'-l:libcrypto.so.3']):
+            for cmd in ([compiler,ss,'-o',sb],['gcc','-O3','-march=native',cs,'-o',cb,'-l:libcrypto.so.3']):
                 p=run(cmd);assert p.returncode==0,(name,cmd,p.returncode,p.stderr[:400])
             times={'sov':[],'openssl_gcc':[]}
             ref=None
