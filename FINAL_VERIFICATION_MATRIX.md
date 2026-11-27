@@ -62,15 +62,18 @@ Raw [fleet evidence](tools/fast/evidence/rollout-2026-11-27.json),
 ## ARM64 backend qualification update — November 27, 2026
 
 The linux/arm64 row above remains **Native Verified: Unverified**. The current
-compiler is `ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7`
-(581,228 bytes). The
+compiler is `00a7e9b76d85339ad86afc6f20dc9d3ac30ba16e29fbc8106afdc2fc61031a7a`
+(619,664 bytes). The
 [ARM64 acceptance index](tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
 records fresh shipped == gen1 == gen2 == gen3, conformance **58/58**, and
 Goose **16/16** against independent C twins, all under qemu-aarch64 on an
-x86-64 WSL2 host. All **13/13** registered ARM64 gates passed. Its ten
-backend sections cover register/spill allocation, bounded IR optimizations,
+x86-64 WSL2 host. All **18/18** registered ARM64 gates passed. Its ten
+backend sections and five added optimizer proof sections (76 checks total)
+cover register/spill allocation, consumed IR optimizations,
 native FP/f32, NEON, SHA/AES/CRC dispatch, dense match and deep self tail
-calls. These results extend the
+calls, including balanced automatic-arena tail calls. The added gates also
+verify exact IEEE sign/payload results and unrolled checked-store ordering.
+These results extend the
 ARM64 emulation row and do not change other target rows or qualify native
 ARM64 hardware/performance.
 

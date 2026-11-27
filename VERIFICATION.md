@@ -2,12 +2,21 @@
 
 ## 2026-11-27 — ARM64 optimizing backend and QEMU acceptance
 
-The ARM64 compiler is now **581,228 bytes**, SHA-256
-`ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7`. The
+The ARM64 compiler is now **619,664 bytes**, SHA-256
+`00a7e9b76d85339ad86afc6f20dc9d3ac30ba16e29fbc8106afdc2fc61031a7a`. The
 [ARM64 acceptance index](tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
 pins every new report to this compiler, core, runtime and gate. This section
 supersedes older ARM64 optimizer/instruction status below; older measurements
 still describe their named artifacts.
+
+A follow-up activation audit found that automatic arena markers made wrapped
+functions retain the parser's original bytes. The ARM64 lowering now models
+those entry/exit effects explicitly: one begin before the self-tail entry,
+one end per return, and preservation of the exact returned bits. Enabling
+this path also exposed nested intrinsic parsing that overwrote the outer
+call's IR operands. Operand snapshots now belong to each parse invocation;
+checked-memory rows are recorded after their own arguments are parsed.
+The fresh gates below include both fixes.
 
 The optimizing IR pipeline now includes constant propagation, local GVN/CSE,
 LICM, copy and dominating-store/reload forwarding, unread local-store and
@@ -41,7 +50,11 @@ after staging all arguments, including cyclic argument permutations.
 | Shipped/gen1/gen2/gen3 | All four images byte-identical |
 | Retained conformance corpus | **58/58**, six bounded shards |
 | Goose vs independent C twins | **16/16**, four bounded shards |
-| Backend acceptance sections | **10/10**, 42 recorded checks |
+| Backend and optimizer proof sections | **15/15**, 76 recorded checks |
+| Production optimizer activation | **9/9** fixtures; eight confirm consumed optimized IR, one retains address-taken guards |
+| Unrolling | **19/19** boundary/effect cases; private pass-disabled reference, SSA byte identity, overlap and exact stores before a checked trap |
+| Exact FP sign proof | **16,640** IEEE inputs and **83,200** exact results per lane, production and SSA |
+| Automatic arenas | **4/4** checks; wrapped deep tail calls keep marks balanced, escaping pointers survive and scalar-only tasks reclaim |
 | Binary64 matrix | **1,805** independent operation results |
 | FP edge coverage | Ordered/NaN comparisons, mixed types, calls/globals, signed zero, f32 ties/subnormals/infinities and byte guards |
 | NEON memory | 16,254 overlap/length combinations, exact tails and protected page boundaries |
@@ -51,7 +64,7 @@ after staging all arguments, including cyclic argument permutations.
 | Resolved CFI entries | **549** task entries, ELF entry and three entry-selection routes |
 | Existing ARM source-map gate | 12 mapped/pipe pairs, exact sugar diagnostics, grown values and 3.3 MB/streamed imports |
 
-All **13/13** registered ARM64 checks passed through `fast_verify.py`.
+All **18/18** registered ARM64 checks passed through `fast_verify.py`.
 This change ran the ARM64 acceptance sections and shards; it does not claim
 a new complete x86/fleet sweep. Each compiler, oracle and QEMU test ran under
 the shared `flock -w 300 /tmp/sovren_wsl.lock` guard, with 15-second timeouts, a 1 GiB
@@ -70,8 +83,9 @@ The proof boundaries remain explicit: induction/SCEV support is the accepted
 canonical affine/unit-step range/scale analysis, not arbitrary polynomial
 closed forms. NEON coverage is for supported memory/reduction kernels, not
 blanket auto-vectorization or SVE. Tail-call elimination is for eligible
-self calls; opaque, deferred and arena-instrumented bodies retain their
-guarded paths. No ARM64 hardware speed or roofline target is certified.
+self calls, including eligible automatic-arena bodies; opaque, deferred
+and explicitly scoped bodies retain their guarded paths. No ARM64 hardware
+speed or roofline target is certified.
 
 
 ## 2026-11-27 resolved CFI landing pads

@@ -579,6 +579,8 @@ lir_be: 0 - 1
 # the task the lowering slice is re-emitting, kept here because task_id is
 # zeroed while the slice works and lir_a_call must still name the owner
 lir_tid: 0
+lir_ret_arb: 0
+lir_ret_endid: 0
 # the parser's call-record end and the slice's consume cursor (Step 5)
 lao_cf2: 0
 lir_csr: 0
@@ -1385,8 +1387,8 @@ addr_task id:
 a64_patch_addr pos t:
   pd: bshr(t,12) - bshr(pos,12)
   lo: band(pd,3)
-  hi: band(bshr(pd,2),524287)
-  a64_put32(pos,2415919104 + bshl(lo,29) + bshl(hi,5))
+  apa_hi: band(bshr(pd,2),524287)
+  a64_put32(pos,2415919104 + bshl(lo,29) + bshl(apa_hi,5))
   a64_put32(pos + 4,2432696320 + band(t,4095) * 1024)
   return 0
 #-- source inclusion --
@@ -4493,9 +4495,12 @@ one_args:
   if peek_byte(src,ep) is 41
        ep: ep + 1
   return 0
+# The IR operand snapshots belong to this parse invocation. Nested intrinsic
+# calls overwrite the shared result fields, so publish them only after all
+# subexpressions have returned (the machine operands already use the stack).
 two_args:
   expr_lvl(1)
-  t2_a: ir_cur
+  ta2_left: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
@@ -4507,18 +4512,19 @@ two_args:
   eskip()
   if peek_byte(src,ep) is 41 
        ep: ep + 1
+  t2_a: ta2_left
   return 0
 # parse three arguments: value in rax, index in rcx, base in rdx
 three_args:
   expr_lvl(1)
-  t3_a: ir_cur
+  ta3_left: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
   if peek_byte(src,ep) is 44 
        ep: ep + 1
   expr_lvl(1)
-  t3_b: ir_cur
+  ta3_middle: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
@@ -4533,6 +4539,8 @@ three_args:
   eskip()
   if peek_byte(src,ep) is 41 
        ep: ep + 1
+  t3_a: ta3_left
+  t3_b: ta3_middle
   return 0
 # Four checked-memory arguments: base x0, index x1, length x2, value x3.
 # Four checked-memory arguments: base in rdx, index in rcx, length in r8,
@@ -4540,21 +4548,21 @@ three_args:
 # bounds metadata available to the inline guard.
 four_args:
   expr_lvl(1)
-  t4_a: ir_cur
+  ta4_left: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
   if peek_byte(src,ep) is 44 
        ep: ep + 1
   expr_lvl(1)
-  t4_b: ir_cur
+  ta4_second: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
   if peek_byte(src,ep) is 44 
        ep: ep + 1
   expr_lvl(1)
-  t4_c: ir_cur
+  ta4_third: ir_cur
   a64_push(0)
   edepth: edepth + 1
   eskip()
@@ -4570,6 +4578,9 @@ four_args:
   eskip()
   if peek_byte(src,ep) is 41 
        ep: ep + 1
+  t4_a: ta4_left
+  t4_b: ta4_second
+  t4_c: ta4_third
   return 0
 # idx x1, len x2.  Both invalid branches converge on brk #0; the valid path
 # jumps over it.  Patching uses the same imm19 machinery as normal branches.
@@ -4599,17 +4610,20 @@ bounds_scale_i64:
 bounds_i64_intr:
   hi: 1
   three_args()
+  dummy: ir_mem3(IROP_MEM_LD,TW_I64,F_CHK,t3_a,t3_b,t3_c)
   bounds_guard()
   bounds_scale_i64()
   return mem_i64()
 bounds_byte_intr:
   hi: 1
   three_args()
+  dummy: ir_mem3(IROP_MEM_LD,MW_BYTE,F_CHK,t3_a,t3_b,t3_c)
   bounds_guard()
   return mem_byte()
 bounds_poke_intr:
   hi: 1
   four_args()
+  dummy: ir_mem4(IROP_MEM_ST,TW_I64,F_CHK,t4_a,t4_b,t4_c,t4_d)
   bounds_guard()
   bounds_scale_i64()
   a64_mov_reg(2,3)
@@ -4617,6 +4631,7 @@ bounds_poke_intr:
 bounds_poke_byte_intr:
   hi: 1
   four_args()
+  dummy: ir_mem4(IROP_MEM_ST,MW_BYTE,F_CHK,t4_a,t4_b,t4_c,t4_d)
   bounds_guard()
   a64_mov_reg(2,3)
   return st_byte()
@@ -4786,16 +4801,12 @@ do_call wp wl:
       return 0
   if c0 is 98
     if kw_is(wp, "bounds_i64", 10) is 1
-      dummy: ir_mem3(IROP_MEM_LD,TW_I64,F_CHK,t3_a,t3_b,t3_c)
       return bounds_i64_intr()
     if kw_is(wp, "bounds_byte", 11) is 1
-      dummy: ir_mem3(IROP_MEM_LD,MW_BYTE,F_CHK,t3_a,t3_b,t3_c)
       return bounds_byte_intr()
     if kw_is(wp, "bounds_poke", 11) is 1
-      dummy: ir_mem4(IROP_MEM_ST,TW_I64,F_CHK,t4_a,t4_b,t4_c,t4_d)
       return bounds_poke_intr()
     if kw_is(wp, "bounds_poke_byte", 16) is 1
-      dummy: ir_mem4(IROP_MEM_ST,MW_BYTE,F_CHK,t4_a,t4_b,t4_c,t4_d)
       return bounds_poke_byte_intr()
   if c0 is 112
     if kw_is(wp, "peek_byte", 9) is 1
@@ -5958,19 +5969,22 @@ init_names:
 # Calls into the scoped-arena runtime.  Names are interned before rt.sov is
 # parsed; the later definitions reuse the same symbol ids.
 arena_begin_code:
-  hi: 1
+  # This known frame effect is modeled by lowering, not opaque bytecode.
+  hmark: 1
   id: sym_intern(arena + NAME_AT, 21)
   call_task(id, 0)
   return 0
 arena_end_code:
-  hi: 1
+  # This known frame effect is modeled by lowering, not opaque bytecode.
+  hmark: 1
   a64_push(0)
   id: sym_intern(arena + NAME_AT + 32, 19)
   call_task(id, 1)
   a64_add_imm(31,31,16)
   return 0
 arena_end_keep_code:
-  hi: 1
+  # This known frame effect is modeled by lowering, not opaque bytecode.
+  hmark: 1
   a64_push(0)
   id: sym_intern(arena + NAME_AT + 32, 19)
   call_task(id, 1)
@@ -6126,6 +6140,7 @@ open_task q wl np_pos colon ln:
   hc: 0
   hc_at: 0
   hi: 0
+  hmark: 0
   stop_seen: 0
   loc_hi: 0
   frame_n: 0
@@ -6947,7 +6962,7 @@ lat_mask_restore:
     lmr_j: lmr_j + 1
   return 0
 
-lir_a_rf_keep lim lo hi:
+lir_a_rf_keep lim lo lar_hi:
   lar_k: 0
   lar_j: 0
   as long as lar_j < lo
@@ -6957,7 +6972,7 @@ lir_a_rf_keep lim lo hi:
       lar_k: lar_k + 1
     lar_j: lar_j + 1
   lar_j: lo
-  as long as lar_j < hi
+  as long as lar_j < lar_hi
     poke_i64(arena + RF_POS,lar_k * 8,peek_i64(arena + RF_POS,lar_j * 8))
     poke_i64(arena + RF_OFF,lar_k * 8,peek_i64(arena + RF_OFF,lar_j * 8))
     lar_k: lar_k + 1
@@ -7080,6 +7095,12 @@ lir_a_call id argc:
   emit4(2483027968)
   return 0
 lir_a_ret cs:
+  # End exactly the arena begun on entry. The argument is a full ABI stack
+  # slot; preserve the returned bits while the helper keeps escaping pointers.
+  if lir_ret_arb is 2
+    a64_push(0)
+    dummy: lir_a_call(lir_ret_endid,1)
+    a64_pop(0)
   # the bank comes home first, while sp still names the bottom of the frame
   if lat_mask is not 0
     dummy: lat_mask_restore()
@@ -7226,7 +7247,38 @@ lower_ir_arm64:
       return 0
     lao_i: lao_i + 1
   lao_tid: task_id
+  lao_arb: band(peek_byte(id_t,lao_tid),2)
+  lao_mark: 0 - 1
+  lao_begid: 0
+  lao_endid: 0
+  if lao_arb is 2
+    lao_begid: sym_intern(arena + NAME_AT,21)
+    lao_endid: sym_intern(arena + NAME_AT + 32,19)
+    # Validate the exact first synthetic call before replacing any bytes.
+    # An explicit user call to the same helper remains an ordinary IR call.
+    lao_head: ir_fn_start
+    as long as lao_head < ir_body_n
+      lao_q: ir_base + lao_head * 16
+      lao_qop: band(peek_i64(lao_q,0),255)
+      lao_hdr: 0
+      if lao_qop is IROP_ENTER or lao_qop is IROP_LABEL or lao_qop is IROP_PARAM
+        lao_hdr: 1
+      if lao_hdr is 0
+        leave
+      lao_head: lao_head + 1
+    if lao_head >= ir_body_n
+      return 0
+    if lao_qop is not IROP_CALL
+      return 0
+    lao_q1: peek_i64(lao_q,8)
+    if band(bshr(lao_q1,8),16777215) - 1 is not lao_begid
+      return 0
+    if band(band(bshr(lao_q1,32),16777215) - 1,15) is not 0
+      return 0
+    lao_mark: lao_head
   lir_tid: task_id
+  lir_ret_arb: lao_arb
+  lir_ret_endid: lao_endid
   lao_old: clen
   lao_rf0: rf_n
   # the body's call fixups go with the body's bytes
@@ -7277,6 +7329,10 @@ lower_ir_arm64:
   # the intervals were computed by lir_a_alloc in close_task; re-walking rows
   # here would only repeat it behind the register assignment it must precede
   dummy: lir_a_ivstats(ir_fn_start,ir_body_n)
+  # ARM64 arguments live above x29, so the begin cannot clobber them.
+  # Emit it before the self-tail entry and suppress only its validated row.
+  if lao_arb is 2
+    dummy: lir_a_call(lao_begid,0)
   lae_tail_entry: clen
   lae_i: ir_fn_start
   as long as lae_i < ir_body_n
@@ -7288,6 +7344,8 @@ lower_ir_arm64:
     lae_d: band(bshr(lae_w0,48),65535) + band(lae_w1,255) * 65536
     lae_u0: band(bshr(lae_w1,8),16777215)
     lae_u1: band(bshr(lae_w1,32),16777215)
+    if lae_i is lao_mark
+      lae_op: IROP_ENTER
     if lae_op is IROP_PARAM
       a64_arg_load(0,lae_u0 - 1)
       a64_local_store(0,lae_d - 1)
@@ -7663,6 +7721,8 @@ lower_ir_arm64:
   cf_n: lxr_j
   dummy: lir_a_rf_keep(ir_fn_clen,lao_rf0,rf_n)
   task_id: lao_tid
+  lir_ret_arb: 0
+  lir_ret_endid: 0
   rt_n: rt_start
   ir_lower_n: ir_lower_n + 1
   if LOWER_DUMP is 1
@@ -9465,13 +9525,13 @@ dloc at:
   # once per top-level definition, which made a 13k-line compile pay O(n^2)
   # peeks here (measured at 20% of a self-compile).
   lo: 0
-  hi: lno
-  as long as lo < hi
-    mid: (lo + hi) / 2
+  dl_hi: lno
+  as long as lo < dl_hi
+    mid: (lo + dl_hi) / 2
     if peek_i32(arena + LINE_AT,mid * 4) < at
       lo: mid + 1
     if not
-      hi: mid
+      dl_hi: mid
   ln: lo + 1
   ls: 0
   if lo > 0
