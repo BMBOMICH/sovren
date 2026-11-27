@@ -28,6 +28,11 @@ def cases():
         b"main:\n  print 'f() _sov_missing() # : '\n  return 0\n",
         b'main:\n  print "escaped \\" _sov_missing() f()"\n  return 0\n',
         b"main:\n  return _sov_missing()\n",
+        b"main:\n  return addr_of(later)\nlater:\n  return 2\n",
+        b"main:\n  p: fn(later)\n  return 0\nlater:\n  return 2\n",
+        b"main:\n  return 0\nasync worker:\n  return 1\n",
+        b"struct Sample:\n  value: i64\nmain:\n  return 0\n",
+        b"impl Trait Type:\n  method target\ntarget:\n  return 42\nmain:\n  return 0\n",
         b"dead:\n  return absent()\nmain:\n  return 0\n",
         b"#~\none:\n  addr_of two\ntwo:\n  return one()\n",
         b"main:\n  syscall(1,2,0,0,0,0,0)\n  syscall(1,1,0,0,0,0,0)\n",
@@ -73,10 +78,10 @@ def fixture(core, payload):
     text = re.sub(r"^[A-Za-z_]\w*: [^\n]*\n", "", support(core), flags=re.M)
     text = globals_text + text
     names = ("is_sp", "str_eq", "kw_at", "source_lf", "line_end", "quote_span",
-             "source_maybe_sugar", "source_sugar", "line_hdr", "source_lines",
-             "sov_hit", "sov_scan", "has_sov", "has_rt_word", "num_at", "intrinsic_id",
+             "source_maybe_sugar", "source_sugar", "source_parens", "line_hdr", "source_lines",
+             "sov_hit", "sov_scan", "has_sov", "has_rt_word", "tx_has_struct", "num_at", "intrinsic_id",
              "dce_mix", "dce_word", "dce_slot", "dce_spaces", "dce_putat", "dce_findat",
-             "dce_seed", "dce_fact", "dce_live_scan", "dce_flood", "dce_add", "dce_scan",
+             "dce_seed", "dce_fact", "dce_live_scan", "dce_flood", "dce_add", "gp_dce", "dce_runtime_roots", "dce_scan",
              "cpyn", "init_names", "bid_k", "bid_kinit", "bid_bytes")
     for name in names:
         text += re.sub(r"^[A-Za-z_]\w*: [^\n]*\n", "", function(core, name), flags=re.M)

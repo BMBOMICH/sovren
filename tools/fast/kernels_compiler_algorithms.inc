@@ -685,6 +685,7 @@ extern I sov_dce_dead(I,I);
 extern I sov_dce_findat(I,I,I);
 extern I sov_dce_flood(void);
 extern I sov_dce_live_scan(I);
+extern I sov_dce_runtime_roots(void);
 extern I sov_dce_seed(I,I);
 extern I sov_dce_slot(I,I);
 extern I sov_dcell(void);
@@ -5554,6 +5555,7 @@ I k_compiler_auto_dce_scan(I n){
     if(fl==112&&p+7<n&&r32(src,p)==0x76697270U&&
        *(const unsigned short*)(src+p+4)==0x7461&&r8(src,p+6)==101&&
        r8(cls,r8(src,p+7))!=1)k=sov_skip_space(p+7,le);
+    if(compiler_inline_kw_at(src,k,(I)"async",5)==1)k=sov_skip_space(k+5,le);
     while(k<le){
       I c=r8(src,k);
       if(r8(cls,c)==1){
@@ -5574,6 +5576,11 @@ I k_compiler_auto_dce_scan(I n){
         if(pl==7&&r32(src,ps)==0x72646461U&&
            *(const unsigned short*)(src+ps+4)==0x6f5f&&
            r8(src,ps+6)==102)po=1;
+        if((pl==7&&r32(src,ps)==0x736f6c63U&&
+            *(const unsigned short*)(src+ps+4)==0x7275&&r8(src,ps+6)==101)||
+           (pl==2&&*(const unsigned short*)(src+ps)==0x6e66)||
+           (pl==3&&*(const unsigned short*)(src+ps)==0x6663&&r8(src,ps+2)==110)||
+           (pl==5&&r32(src,ps)==0x77617073U&&r8(src,ps+4)==110))po=1;
         if(fl==32&&((global_lengths[r8(src,ps)]>>(pl&63))&1)){
           ph=compiler_inline_dce_slot(src+ps,pl);
           I node=compiler_inline_dce_findat(ph,src+ps,pl);
@@ -5590,6 +5597,9 @@ I k_compiler_auto_dce_scan(I n){
           en=compiler_inline_dce_add(cur,node,en);
           if(en<0)return 0;
         }
+        /* A bare address/function operand is an edge before its delimiter,
+         * including addr_of(name), addr_of name, closures and spawn. */
+        if(po==1)op=1;
         if(pl>4&&r32(src,ps)==1987015519U&&r8(src,ps+4)==95){
           if(ph<0)ph=compiler_inline_dce_slot(src+ps,pl);
           I node=compiler_inline_dce_putat(ph,src+ps,pl);
@@ -5659,6 +5669,7 @@ I k_compiler_auto_dce_scan(I n){
     }
     p=le+1;
   }
+  sov_gp_dce(n);
   if(!roots)return 0;
   used=r32(arena+DCE_IDS,0);
   for(I i=0;i<used;++i){
@@ -5694,13 +5705,7 @@ I k_compiler_auto_dce_scan(I n){
     if(r64(base,slot*32+8)&&r8(base,slot*32+16)==1&&
        r8(base,slot*32+24)==1)need_rt=1;
   }
-  if(need_rt==1){
-    sov_dce_seed(arena+NAME_AT+224,6);
-    sov_dce_seed(arena+NAME_AT+256,12);
-    sov_dce_seed(arena+NAME_AT+288,20);
-    sov_dce_seed(arena+NAME_AT+320,10);
-    sov_dce_flood();
-  }
+  sov_dce_runtime_roots();
   sov_dce_live_scan(n);
   psc|=8;
   return 0;
@@ -5708,70 +5713,70 @@ I k_compiler_auto_dce_scan(I n){
 
 I k_compiler_auto_lir_x_ivals(I v_f,I v_n){
   I v_dummy=0,v_lxi_back=0,v_lxi_top=0,v_lxj_add=0,v_lxj_c=0,v_lxj_depth=0,v_lxj_h=0,v_lxj_i=0,v_lxj_j=0,v_lxj_k=0,v_lxj_n=0,v_lxj_olde=0,v_lxj_oldh=0,v_lxj_op=0,v_lxj_p=0,v_lxj_pk=0,v_lxj_rm=0,v_lxj_stack=0,v_lxj_t=0,v_lxj_u0=0,v_lxj_u1=0,v_lxj_v=0,v_lxj_w0=0,v_lxj_w1=0;
-  if(({I a_8558=lir_iv_ok;I a_8559=((I)1UL);(I)(a_8558==a_8559);})){
-    if(({I a_8560=lir_iv_t;I a_8561=task_id;(I)(a_8560==a_8561);})){
-      if(({I a_8562=lir_iv_f;I a_8563=v_f;(I)(a_8562==a_8563);})){
-        if(({I a_8564=lir_iv_n;I a_8565=v_n;(I)(a_8564==a_8565);})){
-          if(({I a_8566=lir_iv_v;I a_8567=ir_vn;(I)(a_8566==a_8567);})){
+  if(({I a_8318=lir_iv_ok;I a_8319=((I)1UL);(I)(a_8318==a_8319);})){
+    if(({I a_8320=lir_iv_t;I a_8321=task_id;(I)(a_8320==a_8321);})){
+      if(({I a_8322=lir_iv_f;I a_8323=v_f;(I)(a_8322==a_8323);})){
+        if(({I a_8324=lir_iv_n;I a_8325=v_n;(I)(a_8324==a_8325);})){
+          if(({I a_8326=lir_iv_v;I a_8327=ir_vn;(I)(a_8326==a_8327);})){
             return ((I)0UL);
         }
       }
     }
   }
 }
-  v_lxi_top=({I a_8568=ir_vn;I a_8569=((I)1UL);(I)(a_8568+a_8569);});
-  if(({I a_8570=v_lxi_top;I a_8571=IR_VMAX;(I)(a_8570>a_8571);})){
+  v_lxi_top=({I a_8328=ir_vn;I a_8329=((I)1UL);(I)(a_8328+a_8329);});
+  if(({I a_8330=v_lxi_top;I a_8331=IR_VMAX;(I)(a_8330>a_8331);})){
     v_lxi_top=IR_VMAX;
 }
-  v_lxi_back=({I a_8572=v_f;I a_8573=v_n;I a_8574=v_lxi_top;sov_lir_x_ivforward(a_8572,a_8573,a_8574);});
-  if(({I a_8575=v_lxi_back;I a_8576=((I)1UL);(I)(a_8575==a_8576);})){
-    v_lxj_stack=({I a_8579=({I a_8577=arena;I a_8578=IR_LROW_AT;(I)(a_8577+a_8578);});I a_8580=((I)32768UL);(I)(a_8579+a_8580);});
+  v_lxi_back=({I a_8332=v_f;I a_8333=v_n;I a_8334=v_lxi_top;sov_lir_x_ivforward(a_8332,a_8333,a_8334);});
+  if(({I a_8335=v_lxi_back;I a_8336=((I)1UL);(I)(a_8335==a_8336);})){
+    v_lxj_stack=({I a_8339=({I a_8337=arena;I a_8338=IR_LROW_AT;(I)(a_8337+a_8338);});I a_8340=((I)32768UL);(I)(a_8339+a_8340);});
     v_lxj_depth=((I)0UL);
-    v_lxj_i=({I a_8581=v_n;I a_8582=((I)1UL);(I)(a_8581-a_8582);});
-    while(({I a_8583=v_lxj_i;I a_8584=v_f;(I)(a_8583>=a_8584);})){
-      while(({I a_8585=v_lxj_depth;I a_8586=((I)0UL);(I)(a_8585>a_8586);})){
-        if(({I a_8593=v_lxj_i;I a_8594=({I a_8591=v_lxj_stack;I a_8592=({I a_8589=({I a_8587=v_lxj_depth;I a_8588=((I)1UL);(I)(a_8587-a_8588);});I a_8590=((I)16UL);(I)(a_8589*a_8590);});*(AI*)(a_8591+a_8592);});(I)(a_8593>=a_8594);})){
+    v_lxj_i=({I a_8341=v_n;I a_8342=((I)1UL);(I)(a_8341-a_8342);});
+    while(({I a_8343=v_lxj_i;I a_8344=v_f;(I)(a_8343>=a_8344);})){
+      while(({I a_8345=v_lxj_depth;I a_8346=((I)0UL);(I)(a_8345>a_8346);})){
+        if(({I a_8353=v_lxj_i;I a_8354=({I a_8351=v_lxj_stack;I a_8352=({I a_8349=({I a_8347=v_lxj_depth;I a_8348=((I)1UL);(I)(a_8347-a_8348);});I a_8350=((I)16UL);(I)(a_8349*a_8350);});*(AI*)(a_8351+a_8352);});(I)(a_8353>=a_8354);})){
           break;
       }
-        v_lxj_depth=({I a_8595=v_lxj_depth;I a_8596=((I)1UL);(I)(a_8595-a_8596);});
+        v_lxj_depth=({I a_8355=v_lxj_depth;I a_8356=((I)1UL);(I)(a_8355-a_8356);});
     }
-      v_lxj_p=({I a_8599=ir_base;I a_8600=({I a_8597=v_lxj_i;I a_8598=((I)16UL);(I)(a_8597*a_8598);});(I)(a_8599+a_8600);});
-      v_lxj_w0=({I a_8601=v_lxj_p;I a_8602=((I)0UL);*(AI*)(a_8601+a_8602);});
-      v_lxj_w1=({I a_8603=v_lxj_p;I a_8604=((I)8UL);*(AI*)(a_8603+a_8604);});
-      v_lxj_op=({I a_8605=v_lxj_w0;I a_8606=((I)255UL);(I)((U)a_8605&(U)a_8606);});
+      v_lxj_p=({I a_8359=ir_base;I a_8360=({I a_8357=v_lxj_i;I a_8358=((I)16UL);(I)(a_8357*a_8358);});(I)(a_8359+a_8360);});
+      v_lxj_w0=({I a_8361=v_lxj_p;I a_8362=((I)0UL);*(AI*)(a_8361+a_8362);});
+      v_lxj_w1=({I a_8363=v_lxj_p;I a_8364=((I)8UL);*(AI*)(a_8363+a_8364);});
+      v_lxj_op=({I a_8365=v_lxj_w0;I a_8366=((I)255UL);(I)((U)a_8365&(U)a_8366);});
       v_lxj_t=((I)0UL);
-      if((({I a_8607=v_lxj_op;I a_8608=IROP_JMP;(I)(a_8607==a_8608);})||({I a_8609=v_lxj_op;I a_8610=IROP_BR;(I)(a_8609==a_8610);}))){
-        v_lxj_t=({I a_8613=({I a_8611=v_lxj_w1;I a_8612=((I)8UL);(I)((U)a_8611>>((U)a_8612&63));});I a_8614=((I)16777215UL);(I)((U)a_8613&(U)a_8614);});
+      if((({I a_8367=v_lxj_op;I a_8368=IROP_JMP;(I)(a_8367==a_8368);})||({I a_8369=v_lxj_op;I a_8370=IROP_BR;(I)(a_8369==a_8370);}))){
+        v_lxj_t=({I a_8373=({I a_8371=v_lxj_w1;I a_8372=((I)8UL);(I)((U)a_8371>>((U)a_8372&63));});I a_8374=((I)16777215UL);(I)((U)a_8373&(U)a_8374);});
     }
-      if(({I a_8615=v_lxj_t;I a_8616=((I)0UL);(I)(a_8615>a_8616);})){
-        v_lxj_t=({I a_8617=v_lxj_t;I a_8618=ir_lab_base;(I)(a_8617-a_8618);});
-        if(({I a_8619=v_lxj_t;I a_8620=((I)1UL);(I)(a_8619>=a_8620);})){
-          if(({I a_8621=v_lxj_t;I a_8622=cfg_n;(I)(a_8621<=a_8622);})){
-            v_lxj_h=({I a_8627=({I a_8623=arena;I a_8624=IR_LROW_AT;(I)(a_8623+a_8624);});I a_8628=({I a_8625=v_lxj_t;I a_8626=((I)8UL);(I)(a_8625*a_8626);});*(AI*)(a_8627+a_8628);});
-            if(({I a_8629=v_lxj_h;I a_8630=((I)0UL);(I)(a_8629>a_8630);})){
-              if(({I a_8631=v_lxj_h;I a_8632=v_lxj_i;(I)(a_8631<a_8632);})){
+      if(({I a_8375=v_lxj_t;I a_8376=((I)0UL);(I)(a_8375>a_8376);})){
+        v_lxj_t=({I a_8377=v_lxj_t;I a_8378=ir_lab_base;(I)(a_8377-a_8378);});
+        if(({I a_8379=v_lxj_t;I a_8380=((I)1UL);(I)(a_8379>=a_8380);})){
+          if(({I a_8381=v_lxj_t;I a_8382=cfg_n;(I)(a_8381<=a_8382);})){
+            v_lxj_h=({I a_8387=({I a_8383=arena;I a_8384=IR_LROW_AT;(I)(a_8383+a_8384);});I a_8388=({I a_8385=v_lxj_t;I a_8386=((I)8UL);(I)(a_8385*a_8386);});*(AI*)(a_8387+a_8388);});
+            if(({I a_8389=v_lxj_h;I a_8390=((I)0UL);(I)(a_8389>a_8390);})){
+              if(({I a_8391=v_lxj_h;I a_8392=v_lxj_i;(I)(a_8391<a_8392);})){
                 v_lxj_add=((I)1UL);
-                if(({I a_8633=v_lxj_depth;I a_8634=((I)0UL);(I)(a_8633>a_8634);})){
-                  v_lxj_oldh=({I a_8639=v_lxj_stack;I a_8640=({I a_8637=({I a_8635=v_lxj_depth;I a_8636=((I)1UL);(I)(a_8635-a_8636);});I a_8638=((I)16UL);(I)(a_8637*a_8638);});*(AI*)(a_8639+a_8640);});
-                  if(({I a_8641=v_lxj_h;I a_8642=v_lxj_oldh;(I)(a_8641<=a_8642);})){
+                if(({I a_8393=v_lxj_depth;I a_8394=((I)0UL);(I)(a_8393>a_8394);})){
+                  v_lxj_oldh=({I a_8399=v_lxj_stack;I a_8400=({I a_8397=({I a_8395=v_lxj_depth;I a_8396=((I)1UL);(I)(a_8395-a_8396);});I a_8398=((I)16UL);(I)(a_8397*a_8398);});*(AI*)(a_8399+a_8400);});
+                  if(({I a_8401=v_lxj_h;I a_8402=v_lxj_oldh;(I)(a_8401<=a_8402);})){
                     v_lxj_add=((I)0UL);
-                    if(({I a_8643=v_lxj_h;I a_8644=v_lxj_oldh;(I)(a_8643<a_8644);})){
-                      v_lxj_olde=({I a_8645=v_lxj_stack;I a_8646=((I)8UL);*(AI*)(a_8645+a_8646);});
-                      v_lxj_oldh=({I a_8647=v_lxj_stack;I a_8648=((I)0UL);*(AI*)(a_8647+a_8648);});
-                      if(({I a_8649=v_lxj_h;I a_8650=v_lxj_oldh;(I)(a_8649<a_8650);})){
+                    if(({I a_8403=v_lxj_h;I a_8404=v_lxj_oldh;(I)(a_8403<a_8404);})){
+                      v_lxj_olde=({I a_8405=v_lxj_stack;I a_8406=((I)8UL);*(AI*)(a_8405+a_8406);});
+                      v_lxj_oldh=({I a_8407=v_lxj_stack;I a_8408=((I)0UL);*(AI*)(a_8407+a_8408);});
+                      if(({I a_8409=v_lxj_h;I a_8410=v_lxj_oldh;(I)(a_8409<a_8410);})){
                         v_lxj_oldh=v_lxj_h;
                     }
-                      ({I a_8651=v_lxj_stack;I a_8652=((I)0UL);I a_8653=v_lxj_oldh;(*(AI*)(a_8651+a_8652)=a_8653,(I)a_8653);});
-                      ({I a_8654=v_lxj_stack;I a_8655=((I)8UL);I a_8656=v_lxj_olde;(*(AI*)(a_8654+a_8655)=a_8656,(I)a_8656);});
+                      ({I a_8411=v_lxj_stack;I a_8412=((I)0UL);I a_8413=v_lxj_oldh;(*(AI*)(a_8411+a_8412)=a_8413,(I)a_8413);});
+                      ({I a_8414=v_lxj_stack;I a_8415=((I)8UL);I a_8416=v_lxj_olde;(*(AI*)(a_8414+a_8415)=a_8416,(I)a_8416);});
                       v_lxj_depth=((I)1UL);
                   }
                 }
               }
-                if(({I a_8657=v_lxj_add;I a_8658=((I)1UL);(I)(a_8657==a_8658);})){
-                  if(({I a_8659=v_lxj_depth;I a_8660=CFG_MAX;(I)(a_8659<a_8660);})){
-                    ({I a_8663=v_lxj_stack;I a_8664=({I a_8661=v_lxj_depth;I a_8662=((I)16UL);(I)(a_8661*a_8662);});I a_8665=v_lxj_h;(*(AI*)(a_8663+a_8664)=a_8665,(I)a_8665);});
-                    ({I a_8670=v_lxj_stack;I a_8671=({I a_8668=({I a_8666=v_lxj_depth;I a_8667=((I)16UL);(I)(a_8666*a_8667);});I a_8669=((I)8UL);(I)(a_8668+a_8669);});I a_8672=v_lxj_i;(*(AI*)(a_8670+a_8671)=a_8672,(I)a_8672);});
-                    v_lxj_depth=({I a_8673=v_lxj_depth;I a_8674=((I)1UL);(I)(a_8673+a_8674);});
+                if(({I a_8417=v_lxj_add;I a_8418=((I)1UL);(I)(a_8417==a_8418);})){
+                  if(({I a_8419=v_lxj_depth;I a_8420=CFG_MAX;(I)(a_8419<a_8420);})){
+                    ({I a_8423=v_lxj_stack;I a_8424=({I a_8421=v_lxj_depth;I a_8422=((I)16UL);(I)(a_8421*a_8422);});I a_8425=v_lxj_h;(*(AI*)(a_8423+a_8424)=a_8425,(I)a_8425);});
+                    ({I a_8430=v_lxj_stack;I a_8431=({I a_8428=({I a_8426=v_lxj_depth;I a_8427=((I)16UL);(I)(a_8426*a_8427);});I a_8429=((I)8UL);(I)(a_8428+a_8429);});I a_8432=v_lxj_i;(*(AI*)(a_8430+a_8431)=a_8432,(I)a_8432);});
+                    v_lxj_depth=({I a_8433=v_lxj_depth;I a_8434=((I)1UL);(I)(a_8433+a_8434);});
                 }
               }
             }
@@ -5779,34 +5784,34 @@ I k_compiler_auto_lir_x_ivals(I v_f,I v_n){
         }
       }
     }
-      if(({I a_8675=v_lxj_depth;I a_8676=((I)0UL);(I)(a_8675>a_8676);})){
-        v_lxj_rm=({I a_8677=v_lxj_op;compiler_inline_lir_x_reads(a_8677);});
-        if(({I a_8680=({I a_8678=v_lxj_rm;I a_8679=((I)1UL);(I)((U)a_8678&(U)a_8679);});I a_8681=((I)1UL);(I)(a_8680==a_8681);})){
-          v_lxj_u0=({I a_8684=({I a_8682=v_lxj_w1;I a_8683=((I)8UL);(I)((U)a_8682>>((U)a_8683&63));});I a_8685=((I)16777215UL);(I)((U)a_8684&(U)a_8685);});
-          v_dummy=({I a_8686=v_lxj_u0;I a_8687=v_lxj_i;I a_8688=v_lxj_stack;I a_8689=v_lxj_depth;I a_8690=v_lxi_top;sov_lir_x_pin(a_8686,a_8687,a_8688,a_8689,a_8690);});
+      if(({I a_8435=v_lxj_depth;I a_8436=((I)0UL);(I)(a_8435>a_8436);})){
+        v_lxj_rm=({I a_8437=v_lxj_op;compiler_inline_lir_x_reads(a_8437);});
+        if(({I a_8440=({I a_8438=v_lxj_rm;I a_8439=((I)1UL);(I)((U)a_8438&(U)a_8439);});I a_8441=((I)1UL);(I)(a_8440==a_8441);})){
+          v_lxj_u0=({I a_8444=({I a_8442=v_lxj_w1;I a_8443=((I)8UL);(I)((U)a_8442>>((U)a_8443&63));});I a_8445=((I)16777215UL);(I)((U)a_8444&(U)a_8445);});
+          v_dummy=({I a_8446=v_lxj_u0;I a_8447=v_lxj_i;I a_8448=v_lxj_stack;I a_8449=v_lxj_depth;I a_8450=v_lxi_top;sov_lir_x_pin(a_8446,a_8447,a_8448,a_8449,a_8450);});
       }
-        if(({I a_8693=({I a_8691=v_lxj_rm;I a_8692=((I)2UL);(I)((U)a_8691&(U)a_8692);});I a_8694=((I)2UL);(I)(a_8693==a_8694);})){
-          v_lxj_u1=({I a_8697=({I a_8695=v_lxj_w1;I a_8696=((I)32UL);(I)((U)a_8695>>((U)a_8696&63));});I a_8698=((I)16777215UL);(I)((U)a_8697&(U)a_8698);});
-          v_dummy=({I a_8699=v_lxj_u1;I a_8700=v_lxj_i;I a_8701=v_lxj_stack;I a_8702=v_lxj_depth;I a_8703=v_lxi_top;sov_lir_x_pin(a_8699,a_8700,a_8701,a_8702,a_8703);});
+        if(({I a_8453=({I a_8451=v_lxj_rm;I a_8452=((I)2UL);(I)((U)a_8451&(U)a_8452);});I a_8454=((I)2UL);(I)(a_8453==a_8454);})){
+          v_lxj_u1=({I a_8457=({I a_8455=v_lxj_w1;I a_8456=((I)32UL);(I)((U)a_8455>>((U)a_8456&63));});I a_8458=((I)16777215UL);(I)((U)a_8457&(U)a_8458);});
+          v_dummy=({I a_8459=v_lxj_u1;I a_8460=v_lxj_i;I a_8461=v_lxj_stack;I a_8462=v_lxj_depth;I a_8463=v_lxi_top;sov_lir_x_pin(a_8459,a_8460,a_8461,a_8462,a_8463);});
       }
         v_lxj_c=((I)0UL);
-        if(((({I a_8704=v_lxj_op;I a_8705=IROP_CALL;(I)(a_8704==a_8705);})||({I a_8706=v_lxj_op;I a_8707=IROP_MEM_LD;(I)(a_8706==a_8707);}))||({I a_8708=v_lxj_op;I a_8709=IROP_MEM_ST;(I)(a_8708==a_8709);}))){
+        if(((({I a_8464=v_lxj_op;I a_8465=IROP_CALL;(I)(a_8464==a_8465);})||({I a_8466=v_lxj_op;I a_8467=IROP_MEM_LD;(I)(a_8466==a_8467);}))||({I a_8468=v_lxj_op;I a_8469=IROP_MEM_ST;(I)(a_8468==a_8469);}))){
           v_lxj_c=((I)1UL);
       }
-        if(({I a_8710=v_lxj_c;I a_8711=((I)1UL);(I)(a_8710==a_8711);})){
-          v_lxj_pk=({I a_8716=({I a_8714=({I a_8712=v_lxj_w1;I a_8713=((I)32UL);(I)((U)a_8712>>((U)a_8713&63));});I a_8715=((I)16777215UL);(I)((U)a_8714&(U)a_8715);});I a_8717=((I)1UL);(I)(a_8716-a_8717);});
-          v_lxj_n=({I a_8718=v_lxj_pk;I a_8719=((I)15UL);(I)((U)a_8718&(U)a_8719);});
-          v_lxj_k=({I a_8720=v_lxj_pk;I a_8721=((I)4UL);(I)((U)a_8720>>((U)a_8721&63));});
+        if(({I a_8470=v_lxj_c;I a_8471=((I)1UL);(I)(a_8470==a_8471);})){
+          v_lxj_pk=({I a_8476=({I a_8474=({I a_8472=v_lxj_w1;I a_8473=((I)32UL);(I)((U)a_8472>>((U)a_8473&63));});I a_8475=((I)16777215UL);(I)((U)a_8474&(U)a_8475);});I a_8477=((I)1UL);(I)(a_8476-a_8477);});
+          v_lxj_n=({I a_8478=v_lxj_pk;I a_8479=((I)15UL);(I)((U)a_8478&(U)a_8479);});
+          v_lxj_k=({I a_8480=v_lxj_pk;I a_8481=((I)4UL);(I)((U)a_8480>>((U)a_8481&63));});
           v_lxj_j=((I)0UL);
-          while(({I a_8722=v_lxj_j;I a_8723=v_lxj_n;(I)(a_8722<a_8723);})){
-            v_lxj_v=({I a_8730=({I a_8728=({I a_8724=arena;I a_8725=IR_ARG_AT;(I)(a_8724+a_8725);});I a_8729=({I a_8726=v_lxj_k;I a_8727=((I)4UL);(I)(a_8726*a_8727);});(I)*(AW*)(a_8728+a_8729);});I a_8731=((I)1UL);(I)(a_8730+a_8731);});
-            v_dummy=({I a_8732=v_lxj_v;I a_8733=v_lxj_i;I a_8734=v_lxj_stack;I a_8735=v_lxj_depth;I a_8736=v_lxi_top;sov_lir_x_pin(a_8732,a_8733,a_8734,a_8735,a_8736);});
-            v_lxj_k=({I a_8743=({I a_8741=({I a_8737=arena;I a_8738=IR_ARG_PV;(I)(a_8737+a_8738);});I a_8742=({I a_8739=v_lxj_k;I a_8740=((I)4UL);(I)(a_8739*a_8740);});(I)*(AW*)(a_8741+a_8742);});I a_8744=((I)1UL);(I)(a_8743-a_8744);});
-            v_lxj_j=({I a_8745=v_lxj_j;I a_8746=((I)1UL);(I)(a_8745+a_8746);});
+          while(({I a_8482=v_lxj_j;I a_8483=v_lxj_n;(I)(a_8482<a_8483);})){
+            v_lxj_v=({I a_8490=({I a_8488=({I a_8484=arena;I a_8485=IR_ARG_AT;(I)(a_8484+a_8485);});I a_8489=({I a_8486=v_lxj_k;I a_8487=((I)4UL);(I)(a_8486*a_8487);});(I)*(AW*)(a_8488+a_8489);});I a_8491=((I)1UL);(I)(a_8490+a_8491);});
+            v_dummy=({I a_8492=v_lxj_v;I a_8493=v_lxj_i;I a_8494=v_lxj_stack;I a_8495=v_lxj_depth;I a_8496=v_lxi_top;sov_lir_x_pin(a_8492,a_8493,a_8494,a_8495,a_8496);});
+            v_lxj_k=({I a_8503=({I a_8501=({I a_8497=arena;I a_8498=IR_ARG_PV;(I)(a_8497+a_8498);});I a_8502=({I a_8499=v_lxj_k;I a_8500=((I)4UL);(I)(a_8499*a_8500);});(I)*(AW*)(a_8501+a_8502);});I a_8504=((I)1UL);(I)(a_8503-a_8504);});
+            v_lxj_j=({I a_8505=v_lxj_j;I a_8506=((I)1UL);(I)(a_8505+a_8506);});
         }
       }
     }
-      v_lxj_i=({I a_8747=v_lxj_i;I a_8748=((I)1UL);(I)(a_8747-a_8748);});
+      v_lxj_i=({I a_8507=v_lxj_i;I a_8508=((I)1UL);(I)(a_8507-a_8508);});
   }
 }
   lir_iv_ok=((I)1UL);
@@ -5819,26 +5824,26 @@ I k_compiler_auto_lir_x_ivals(I v_f,I v_n){
 }
 I k_compiler_auto_lir_x_pin(I v_v,I v_i,I v_stack,I v_depth,I v_top){
   I v_lxp_d=0,v_lxp_end=0,v_lxp_hi=0,v_lxp_lo=0,v_lxp_mid=0;
-  if(({I a_8749=v_v;I a_8750=((I)0UL);(I)(a_8749>a_8750);})){
-    if(({I a_8751=v_v;I a_8752=v_top;(I)(a_8751<=a_8752);})){
-      v_lxp_d=({I a_8757=({I a_8753=arena;I a_8754=IR_VDEF_AT;(I)(a_8753+a_8754);});I a_8758=({I a_8755=v_v;I a_8756=((I)8UL);(I)(a_8755*a_8756);});*(AI*)(a_8757+a_8758);});
+  if(({I a_8509=v_v;I a_8510=((I)0UL);(I)(a_8509>a_8510);})){
+    if(({I a_8511=v_v;I a_8512=v_top;(I)(a_8511<=a_8512);})){
+      v_lxp_d=({I a_8517=({I a_8513=arena;I a_8514=IR_VDEF_AT;(I)(a_8513+a_8514);});I a_8518=({I a_8515=v_v;I a_8516=((I)8UL);(I)(a_8515*a_8516);});*(AI*)(a_8517+a_8518);});
       v_lxp_lo=((I)0UL);
       v_lxp_hi=v_depth;
-      if(({I a_8759=v_lxp_d;I a_8760=v_i;(I)(a_8759<a_8760);})){
-        while(({I a_8761=v_lxp_lo;I a_8762=v_lxp_hi;(I)(a_8761<a_8762);})){
-          v_lxp_mid=({I a_8765=({I a_8763=v_lxp_lo;I a_8764=v_lxp_hi;(I)(a_8763+a_8764);});I a_8766=((I)2UL);(I)(a_8765/a_8766);});
-          if(({I a_8771=({I a_8769=v_stack;I a_8770=({I a_8767=v_lxp_mid;I a_8768=((I)16UL);(I)(a_8767*a_8768);});*(AI*)(a_8769+a_8770);});I a_8772=v_lxp_d;(I)(a_8771<=a_8772);})){
-            v_lxp_lo=({I a_8773=v_lxp_mid;I a_8774=((I)1UL);(I)(a_8773+a_8774);});
+      if(({I a_8519=v_lxp_d;I a_8520=v_i;(I)(a_8519<a_8520);})){
+        while(({I a_8521=v_lxp_lo;I a_8522=v_lxp_hi;(I)(a_8521<a_8522);})){
+          v_lxp_mid=({I a_8525=({I a_8523=v_lxp_lo;I a_8524=v_lxp_hi;(I)(a_8523+a_8524);});I a_8526=((I)2UL);(I)(a_8525/a_8526);});
+          if(({I a_8531=({I a_8529=v_stack;I a_8530=({I a_8527=v_lxp_mid;I a_8528=((I)16UL);(I)(a_8527*a_8528);});*(AI*)(a_8529+a_8530);});I a_8532=v_lxp_d;(I)(a_8531<=a_8532);})){
+            v_lxp_lo=({I a_8533=v_lxp_mid;I a_8534=((I)1UL);(I)(a_8533+a_8534);});
         }
           else {
             v_lxp_hi=v_lxp_mid;
         }
       }
     }
-      if(({I a_8775=v_lxp_lo;I a_8776=v_depth;(I)(a_8775<a_8776);})){
-        v_lxp_end=({I a_8781=v_stack;I a_8782=({I a_8779=({I a_8777=v_lxp_lo;I a_8778=((I)16UL);(I)(a_8777*a_8778);});I a_8780=((I)8UL);(I)(a_8779+a_8780);});*(AI*)(a_8781+a_8782);});
-        if(({I a_8789=({I a_8787=({I a_8783=arena;I a_8784=IR_VLU_AT;(I)(a_8783+a_8784);});I a_8788=({I a_8785=v_v;I a_8786=((I)8UL);(I)(a_8785*a_8786);});*(AI*)(a_8787+a_8788);});I a_8790=v_lxp_end;(I)(a_8789<a_8790);})){
-          ({I a_8795=({I a_8791=arena;I a_8792=IR_VLU_AT;(I)(a_8791+a_8792);});I a_8796=({I a_8793=v_v;I a_8794=((I)8UL);(I)(a_8793*a_8794);});I a_8797=v_lxp_end;(*(AI*)(a_8795+a_8796)=a_8797,(I)a_8797);});
+      if(({I a_8535=v_lxp_lo;I a_8536=v_depth;(I)(a_8535<a_8536);})){
+        v_lxp_end=({I a_8541=v_stack;I a_8542=({I a_8539=({I a_8537=v_lxp_lo;I a_8538=((I)16UL);(I)(a_8537*a_8538);});I a_8540=((I)8UL);(I)(a_8539+a_8540);});*(AI*)(a_8541+a_8542);});
+        if(({I a_8549=({I a_8547=({I a_8543=arena;I a_8544=IR_VLU_AT;(I)(a_8543+a_8544);});I a_8548=({I a_8545=v_v;I a_8546=((I)8UL);(I)(a_8545*a_8546);});*(AI*)(a_8547+a_8548);});I a_8550=v_lxp_end;(I)(a_8549<a_8550);})){
+          ({I a_8555=({I a_8551=arena;I a_8552=IR_VLU_AT;(I)(a_8551+a_8552);});I a_8556=({I a_8553=v_v;I a_8554=((I)8UL);(I)(a_8553*a_8554);});I a_8557=v_lxp_end;(*(AI*)(a_8555+a_8556)=a_8557,(I)a_8557);});
       }
     }
   }
@@ -5847,100 +5852,100 @@ I k_compiler_auto_lir_x_pin(I v_v,I v_i,I v_stack,I v_depth,I v_top){
   return 0;
 }
 I k_compiler_auto_lir_x_reads(I v_op){
-  if((({I a_8798=v_op;I a_8799=((I)0UL);(I)(a_8798<a_8799);})||({I a_8800=v_op;I a_8801=((I)63UL);(I)(a_8800>a_8801);}))){
+  if((({I a_8558=v_op;I a_8559=((I)0UL);(I)(a_8558<a_8559);})||({I a_8560=v_op;I a_8561=((I)63UL);(I)(a_8560>a_8561);}))){
     return ((I)3UL);
 }
-  return ({I a_8814=({I a_8806=((I)3UL);I a_8807=({I a_8804=({I a_8802=((I)215022840053766UL);I a_8803=v_op;(I)((U)a_8802>>((U)a_8803&63));});I a_8805=((I)1UL);(I)((U)a_8804&(U)a_8805);});(I)(a_8806-a_8807);});I a_8815=({I a_8812=({I a_8810=({I a_8808=((I)1729597211399946246UL);I a_8809=v_op;(I)((U)a_8808>>((U)a_8809&63));});I a_8811=((I)1UL);(I)((U)a_8810&(U)a_8811);});I a_8813=((I)1UL);(I)((U)a_8812<<((U)a_8813&63));});(I)(a_8814-a_8815);});
+  return ({I a_8574=({I a_8566=((I)3UL);I a_8567=({I a_8564=({I a_8562=((I)215022840053766UL);I a_8563=v_op;(I)((U)a_8562>>((U)a_8563&63));});I a_8565=((I)1UL);(I)((U)a_8564&(U)a_8565);});(I)(a_8566-a_8567);});I a_8575=({I a_8572=({I a_8570=({I a_8568=((I)1729597211399946246UL);I a_8569=v_op;(I)((U)a_8568>>((U)a_8569&63));});I a_8571=((I)1UL);(I)((U)a_8570&(U)a_8571);});I a_8573=((I)1UL);(I)((U)a_8572<<((U)a_8573&63));});(I)(a_8574-a_8575);});
   return 0;
 }
 I k_compiler_auto_lir_x_rng_get(I v_v){
-  if((({I a_8816=v_v;I a_8817=((I)1UL);(I)(a_8816<a_8817);})||({I a_8818=v_v;I a_8819=IR_VMAX;(I)(a_8818>a_8819);}))){
-    return ({I a_8820=((I)0UL);I a_8821=((I)1UL);(I)(a_8820-a_8821);});
+  if((({I a_8576=v_v;I a_8577=((I)1UL);(I)(a_8576<a_8577);})||({I a_8578=v_v;I a_8579=IR_VMAX;(I)(a_8578>a_8579);}))){
+    return ({I a_8580=((I)0UL);I a_8581=((I)1UL);(I)(a_8580-a_8581);});
 }
-  return ({I a_8828=({I a_8826=({I a_8822=arena;I a_8823=IPS_TMP;(I)(a_8822+a_8823);});I a_8827=({I a_8824=v_v;I a_8825=((I)8UL);(I)(a_8824*a_8825);});*(AI*)(a_8826+a_8827);});I a_8829=((I)1UL);(I)(a_8828-a_8829);});
+  return ({I a_8588=({I a_8586=({I a_8582=arena;I a_8583=IPS_TMP;(I)(a_8582+a_8583);});I a_8587=({I a_8584=v_v;I a_8585=((I)8UL);(I)(a_8584*a_8585);});*(AI*)(a_8586+a_8587);});I a_8589=((I)1UL);(I)(a_8588-a_8589);});
   return 0;
 }
 I k_compiler_auto_lir_x_immprep(I v_f,I v_n){
   I v_dummy=0,v_lip_c=0,v_lip_i=0,v_lip_ix=0,v_lip_k=0,v_lip_op=0,v_lip_u1=0,v_lip_w0=0,v_lip_w1=0;
-  v_dummy=({I a_8830=v_f;I a_8831=v_n;sov_lir_x_ucnt(a_8830,a_8831);});
+  v_dummy=({I a_8590=v_f;I a_8591=v_n;sov_lir_x_ucnt(a_8590,a_8591);});
   v_lip_i=v_f;
-  while(({I a_8832=v_lip_i;I a_8833=v_n;(I)(a_8832<a_8833);})){
-    v_lip_w0=({I a_8838=({I a_8836=ir_base;I a_8837=({I a_8834=v_lip_i;I a_8835=((I)16UL);(I)(a_8834*a_8835);});(I)(a_8836+a_8837);});I a_8839=((I)0UL);*(AI*)(a_8838+a_8839);});
-    v_lip_w1=({I a_8844=({I a_8842=ir_base;I a_8843=({I a_8840=v_lip_i;I a_8841=((I)16UL);(I)(a_8840*a_8841);});(I)(a_8842+a_8843);});I a_8845=((I)8UL);*(AI*)(a_8844+a_8845);});
-    v_lip_op=({I a_8846=v_lip_w0;I a_8847=((I)255UL);(I)((U)a_8846&(U)a_8847);});
-    if(({I a_8848=v_lip_op;I a_8849=((I)3UL);(I)(a_8848>=a_8849);})){
-      if(({I a_8850=v_lip_op;I a_8851=((I)24UL);(I)(a_8850<=a_8851);})){
-        if(({I a_8853=({I a_8852=v_lip_op;sov_lir_x_dimm_ok(a_8852);});I a_8854=((I)1UL);(I)(a_8853==a_8854);})){
-          v_lip_u1=({I a_8857=({I a_8855=v_lip_w1;I a_8856=((I)32UL);(I)((U)a_8855>>((U)a_8856&63));});I a_8858=((I)16777215UL);(I)((U)a_8857&(U)a_8858);});
-          if(({I a_8859=v_lip_u1;I a_8860=((I)0UL);(I)(a_8859>a_8860);})){
-            if(({I a_8862=({I a_8861=v_lip_u1;sov_lir_x_imv(a_8861);});I a_8863=((I)0UL);(I)(a_8862>=a_8863);})){
-              v_lip_c=({I a_8868=({I a_8864=arena;I a_8865=IR_VUSE_AT;(I)(a_8864+a_8865);});I a_8869=({I a_8866=v_lip_u1;I a_8867=((I)4UL);(I)(a_8866*a_8867);});(I)*(AW*)(a_8868+a_8869);});
-              if(({I a_8870=v_lip_c;I a_8871=((I)0UL);(I)(a_8870>a_8871);})){
-                ({I a_8878=({I a_8872=arena;I a_8873=IR_VUSE_AT;(I)(a_8872+a_8873);});I a_8879=({I a_8874=v_lip_u1;I a_8875=((I)4UL);(I)(a_8874*a_8875);});I a_8880=({I a_8876=v_lip_c;I a_8877=((I)1UL);(I)(a_8876-a_8877);});(*(AW*)(a_8878+a_8879)=(W)a_8880,(I)a_8880);});
+  while(({I a_8592=v_lip_i;I a_8593=v_n;(I)(a_8592<a_8593);})){
+    v_lip_w0=({I a_8598=({I a_8596=ir_base;I a_8597=({I a_8594=v_lip_i;I a_8595=((I)16UL);(I)(a_8594*a_8595);});(I)(a_8596+a_8597);});I a_8599=((I)0UL);*(AI*)(a_8598+a_8599);});
+    v_lip_w1=({I a_8604=({I a_8602=ir_base;I a_8603=({I a_8600=v_lip_i;I a_8601=((I)16UL);(I)(a_8600*a_8601);});(I)(a_8602+a_8603);});I a_8605=((I)8UL);*(AI*)(a_8604+a_8605);});
+    v_lip_op=({I a_8606=v_lip_w0;I a_8607=((I)255UL);(I)((U)a_8606&(U)a_8607);});
+    if(({I a_8608=v_lip_op;I a_8609=((I)3UL);(I)(a_8608>=a_8609);})){
+      if(({I a_8610=v_lip_op;I a_8611=((I)24UL);(I)(a_8610<=a_8611);})){
+        if(({I a_8613=({I a_8612=v_lip_op;sov_lir_x_dimm_ok(a_8612);});I a_8614=((I)1UL);(I)(a_8613==a_8614);})){
+          v_lip_u1=({I a_8617=({I a_8615=v_lip_w1;I a_8616=((I)32UL);(I)((U)a_8615>>((U)a_8616&63));});I a_8618=((I)16777215UL);(I)((U)a_8617&(U)a_8618);});
+          if(({I a_8619=v_lip_u1;I a_8620=((I)0UL);(I)(a_8619>a_8620);})){
+            if(({I a_8622=({I a_8621=v_lip_u1;sov_lir_x_imv(a_8621);});I a_8623=((I)0UL);(I)(a_8622>=a_8623);})){
+              v_lip_c=({I a_8628=({I a_8624=arena;I a_8625=IR_VUSE_AT;(I)(a_8624+a_8625);});I a_8629=({I a_8626=v_lip_u1;I a_8627=((I)4UL);(I)(a_8626*a_8627);});(I)*(AW*)(a_8628+a_8629);});
+              if(({I a_8630=v_lip_c;I a_8631=((I)0UL);(I)(a_8630>a_8631);})){
+                ({I a_8638=({I a_8632=arena;I a_8633=IR_VUSE_AT;(I)(a_8632+a_8633);});I a_8639=({I a_8634=v_lip_u1;I a_8635=((I)4UL);(I)(a_8634*a_8635);});I a_8640=({I a_8636=v_lip_c;I a_8637=((I)1UL);(I)(a_8636-a_8637);});(*(AW*)(a_8638+a_8639)=(W)a_8640,(I)a_8640);});
             }
           }
         }
       }
     }
   }
-    if((({I a_8881=v_lip_op;I a_8882=IROP_FADD;(I)(a_8881>=a_8882);})&&({I a_8883=v_lip_op;I a_8884=IROP_FDIV;(I)(a_8883<=a_8884);}))){
-      v_lip_u1=({I a_8887=({I a_8885=v_lip_w1;I a_8886=((I)32UL);(I)((U)a_8885>>((U)a_8886&63));});I a_8888=((I)16777215UL);(I)((U)a_8887&(U)a_8888);});
-      if(({I a_8890=({I a_8889=v_lip_u1;sov_lir_x_fcdef(a_8889);});I a_8891=((I)0UL);(I)(a_8890>=a_8891);})){
-        v_lip_c=({I a_8896=({I a_8892=arena;I a_8893=IR_VUSE_AT;(I)(a_8892+a_8893);});I a_8897=({I a_8894=v_lip_u1;I a_8895=((I)4UL);(I)(a_8894*a_8895);});(I)*(AW*)(a_8896+a_8897);});
-        if(({I a_8898=v_lip_c;I a_8899=((I)0UL);(I)(a_8898>a_8899);})){
-          ({I a_8906=({I a_8900=arena;I a_8901=IR_VUSE_AT;(I)(a_8900+a_8901);});I a_8907=({I a_8902=v_lip_u1;I a_8903=((I)4UL);(I)(a_8902*a_8903);});I a_8908=({I a_8904=v_lip_c;I a_8905=((I)1UL);(I)(a_8904-a_8905);});(*(AW*)(a_8906+a_8907)=(W)a_8908,(I)a_8908);});
+    if((({I a_8641=v_lip_op;I a_8642=IROP_FADD;(I)(a_8641>=a_8642);})&&({I a_8643=v_lip_op;I a_8644=IROP_FDIV;(I)(a_8643<=a_8644);}))){
+      v_lip_u1=({I a_8647=({I a_8645=v_lip_w1;I a_8646=((I)32UL);(I)((U)a_8645>>((U)a_8646&63));});I a_8648=((I)16777215UL);(I)((U)a_8647&(U)a_8648);});
+      if(({I a_8650=({I a_8649=v_lip_u1;sov_lir_x_fcdef(a_8649);});I a_8651=((I)0UL);(I)(a_8650>=a_8651);})){
+        v_lip_c=({I a_8656=({I a_8652=arena;I a_8653=IR_VUSE_AT;(I)(a_8652+a_8653);});I a_8657=({I a_8654=v_lip_u1;I a_8655=((I)4UL);(I)(a_8654*a_8655);});(I)*(AW*)(a_8656+a_8657);});
+        if(({I a_8658=v_lip_c;I a_8659=((I)0UL);(I)(a_8658>a_8659);})){
+          ({I a_8666=({I a_8660=arena;I a_8661=IR_VUSE_AT;(I)(a_8660+a_8661);});I a_8667=({I a_8662=v_lip_u1;I a_8663=((I)4UL);(I)(a_8662*a_8663);});I a_8668=({I a_8664=v_lip_c;I a_8665=((I)1UL);(I)(a_8664-a_8665);});(*(AW*)(a_8666+a_8667)=(W)a_8668,(I)a_8668);});
       }
     }
   }
-    if(({I a_8911=({I a_8909=v_lip_w0;I a_8910=v_lip_w1;sov_lir_x_mdisp(a_8909,a_8910);});I a_8912=((I)0UL);(I)(a_8911>=a_8912);})){
-      v_lip_k=({I a_8919=({I a_8917=({I a_8915=({I a_8913=v_lip_w1;I a_8914=((I)32UL);(I)((U)a_8913>>((U)a_8914&63));});I a_8916=((I)16777215UL);(I)((U)a_8915&(U)a_8916);});I a_8918=((I)1UL);(I)(a_8917-a_8918);});I a_8920=((I)4UL);(I)((U)a_8919>>((U)a_8920&63));});
-      if(({I a_8921=v_lip_op;I a_8922=IROP_MEM_ST;(I)(a_8921==a_8922);})){
-        v_lip_k=({I a_8929=({I a_8927=({I a_8923=arena;I a_8924=IR_ARG_PV;(I)(a_8923+a_8924);});I a_8928=({I a_8925=v_lip_k;I a_8926=((I)4UL);(I)(a_8925*a_8926);});(I)*(AW*)(a_8927+a_8928);});I a_8930=((I)1UL);(I)(a_8929-a_8930);});
+    if(({I a_8671=({I a_8669=v_lip_w0;I a_8670=v_lip_w1;sov_lir_x_mdisp(a_8669,a_8670);});I a_8672=((I)0UL);(I)(a_8671>=a_8672);})){
+      v_lip_k=({I a_8679=({I a_8677=({I a_8675=({I a_8673=v_lip_w1;I a_8674=((I)32UL);(I)((U)a_8673>>((U)a_8674&63));});I a_8676=((I)16777215UL);(I)((U)a_8675&(U)a_8676);});I a_8678=((I)1UL);(I)(a_8677-a_8678);});I a_8680=((I)4UL);(I)((U)a_8679>>((U)a_8680&63));});
+      if(({I a_8681=v_lip_op;I a_8682=IROP_MEM_ST;(I)(a_8681==a_8682);})){
+        v_lip_k=({I a_8689=({I a_8687=({I a_8683=arena;I a_8684=IR_ARG_PV;(I)(a_8683+a_8684);});I a_8688=({I a_8685=v_lip_k;I a_8686=((I)4UL);(I)(a_8685*a_8686);});(I)*(AW*)(a_8687+a_8688);});I a_8690=((I)1UL);(I)(a_8689-a_8690);});
     }
-      v_lip_ix=({I a_8937=({I a_8935=({I a_8931=arena;I a_8932=IR_ARG_AT;(I)(a_8931+a_8932);});I a_8936=({I a_8933=v_lip_k;I a_8934=((I)4UL);(I)(a_8933*a_8934);});(I)*(AW*)(a_8935+a_8936);});I a_8938=((I)1UL);(I)(a_8937+a_8938);});
-      v_lip_c=({I a_8943=({I a_8939=arena;I a_8940=IR_VUSE_AT;(I)(a_8939+a_8940);});I a_8944=({I a_8941=v_lip_ix;I a_8942=((I)4UL);(I)(a_8941*a_8942);});(I)*(AW*)(a_8943+a_8944);});
-      if(({I a_8945=v_lip_c;I a_8946=((I)0UL);(I)(a_8945>a_8946);})){
-        ({I a_8953=({I a_8947=arena;I a_8948=IR_VUSE_AT;(I)(a_8947+a_8948);});I a_8954=({I a_8949=v_lip_ix;I a_8950=((I)4UL);(I)(a_8949*a_8950);});I a_8955=({I a_8951=v_lip_c;I a_8952=((I)1UL);(I)(a_8951-a_8952);});(*(AW*)(a_8953+a_8954)=(W)a_8955,(I)a_8955);});
+      v_lip_ix=({I a_8697=({I a_8695=({I a_8691=arena;I a_8692=IR_ARG_AT;(I)(a_8691+a_8692);});I a_8696=({I a_8693=v_lip_k;I a_8694=((I)4UL);(I)(a_8693*a_8694);});(I)*(AW*)(a_8695+a_8696);});I a_8698=((I)1UL);(I)(a_8697+a_8698);});
+      v_lip_c=({I a_8703=({I a_8699=arena;I a_8700=IR_VUSE_AT;(I)(a_8699+a_8700);});I a_8704=({I a_8701=v_lip_ix;I a_8702=((I)4UL);(I)(a_8701*a_8702);});(I)*(AW*)(a_8703+a_8704);});
+      if(({I a_8705=v_lip_c;I a_8706=((I)0UL);(I)(a_8705>a_8706);})){
+        ({I a_8713=({I a_8707=arena;I a_8708=IR_VUSE_AT;(I)(a_8707+a_8708);});I a_8714=({I a_8709=v_lip_ix;I a_8710=((I)4UL);(I)(a_8709*a_8710);});I a_8715=({I a_8711=v_lip_c;I a_8712=((I)1UL);(I)(a_8711-a_8712);});(*(AW*)(a_8713+a_8714)=(W)a_8715,(I)a_8715);});
     }
   }
-    v_lip_i=({I a_8956=v_lip_i;I a_8957=((I)1UL);(I)(a_8956+a_8957);});
+    v_lip_i=({I a_8716=v_lip_i;I a_8717=((I)1UL);(I)(a_8716+a_8717);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_lir_x_ucnt(I v_f,I v_n){
   I v_dummy=0,v_lue_i=0,v_lue_op=0,v_lue_reads=0,v_lue_t=0,v_lue_w0=0,v_lue_w1=0;
-  v_lue_t=({I a_8958=ir_vn;I a_8959=((I)1UL);(I)(a_8958+a_8959);});
-  if(({I a_8960=v_lue_t;I a_8961=IR_VMAX;(I)(a_8960>a_8961);})){
+  v_lue_t=({I a_8718=ir_vn;I a_8719=((I)1UL);(I)(a_8718+a_8719);});
+  if(({I a_8720=v_lue_t;I a_8721=IR_VMAX;(I)(a_8720>a_8721);})){
     v_lue_t=IR_VMAX;
 }
   v_lue_i=((I)0UL);
-  while(({I a_8962=v_lue_i;I a_8963=v_lue_t;(I)(a_8962<=a_8963);})){
-    ({I a_8968=({I a_8964=arena;I a_8965=IR_VUSE_AT;(I)(a_8964+a_8965);});I a_8969=({I a_8966=v_lue_i;I a_8967=((I)4UL);(I)(a_8966*a_8967);});I a_8970=((I)0UL);(*(AW*)(a_8968+a_8969)=(W)a_8970,(I)a_8970);});
-    v_lue_i=({I a_8971=v_lue_i;I a_8972=((I)1UL);(I)(a_8971+a_8972);});
+  while(({I a_8722=v_lue_i;I a_8723=v_lue_t;(I)(a_8722<=a_8723);})){
+    ({I a_8728=({I a_8724=arena;I a_8725=IR_VUSE_AT;(I)(a_8724+a_8725);});I a_8729=({I a_8726=v_lue_i;I a_8727=((I)4UL);(I)(a_8726*a_8727);});I a_8730=((I)0UL);(*(AW*)(a_8728+a_8729)=(W)a_8730,(I)a_8730);});
+    v_lue_i=({I a_8731=v_lue_i;I a_8732=((I)1UL);(I)(a_8731+a_8732);});
 }
   v_lue_i=v_f;
-  while(({I a_8973=v_lue_i;I a_8974=v_n;(I)(a_8973<a_8974);})){
-    v_lue_w0=({I a_8979=({I a_8977=ir_base;I a_8978=({I a_8975=v_lue_i;I a_8976=((I)16UL);(I)(a_8975*a_8976);});(I)(a_8977+a_8978);});I a_8980=((I)0UL);*(AI*)(a_8979+a_8980);});
-    v_lue_w1=({I a_8985=({I a_8983=ir_base;I a_8984=({I a_8981=v_lue_i;I a_8982=((I)16UL);(I)(a_8981*a_8982);});(I)(a_8983+a_8984);});I a_8986=((I)8UL);*(AI*)(a_8985+a_8986);});
-    v_lue_op=({I a_8987=v_lue_w0;I a_8988=((I)255UL);(I)((U)a_8987&(U)a_8988);});
-    v_lue_reads=({I a_8989=v_lue_op;compiler_inline_lir_x_reads(a_8989);});
-    if(({I a_8992=({I a_8990=v_lue_reads;I a_8991=((I)1UL);(I)((U)a_8990&(U)a_8991);});I a_8993=((I)1UL);(I)(a_8992==a_8993);})){
-      v_dummy=({I a_8998=({I a_8996=({I a_8994=v_lue_w1;I a_8995=((I)8UL);(I)((U)a_8994>>((U)a_8995&63));});I a_8997=((I)16777215UL);(I)((U)a_8996&(U)a_8997);});sov_lir_x_ucnt1(a_8998);});
+  while(({I a_8733=v_lue_i;I a_8734=v_n;(I)(a_8733<a_8734);})){
+    v_lue_w0=({I a_8739=({I a_8737=ir_base;I a_8738=({I a_8735=v_lue_i;I a_8736=((I)16UL);(I)(a_8735*a_8736);});(I)(a_8737+a_8738);});I a_8740=((I)0UL);*(AI*)(a_8739+a_8740);});
+    v_lue_w1=({I a_8745=({I a_8743=ir_base;I a_8744=({I a_8741=v_lue_i;I a_8742=((I)16UL);(I)(a_8741*a_8742);});(I)(a_8743+a_8744);});I a_8746=((I)8UL);*(AI*)(a_8745+a_8746);});
+    v_lue_op=({I a_8747=v_lue_w0;I a_8748=((I)255UL);(I)((U)a_8747&(U)a_8748);});
+    v_lue_reads=({I a_8749=v_lue_op;compiler_inline_lir_x_reads(a_8749);});
+    if(({I a_8752=({I a_8750=v_lue_reads;I a_8751=((I)1UL);(I)((U)a_8750&(U)a_8751);});I a_8753=((I)1UL);(I)(a_8752==a_8753);})){
+      v_dummy=({I a_8758=({I a_8756=({I a_8754=v_lue_w1;I a_8755=((I)8UL);(I)((U)a_8754>>((U)a_8755&63));});I a_8757=((I)16777215UL);(I)((U)a_8756&(U)a_8757);});sov_lir_x_ucnt1(a_8758);});
   }
-    if(({I a_9001=({I a_8999=v_lue_reads;I a_9000=((I)2UL);(I)((U)a_8999&(U)a_9000);});I a_9002=((I)2UL);(I)(a_9001==a_9002);})){
-      v_dummy=({I a_9007=({I a_9005=({I a_9003=v_lue_w1;I a_9004=((I)32UL);(I)((U)a_9003>>((U)a_9004&63));});I a_9006=((I)16777215UL);(I)((U)a_9005&(U)a_9006);});sov_lir_x_ucnt1(a_9007);});
+    if(({I a_8761=({I a_8759=v_lue_reads;I a_8760=((I)2UL);(I)((U)a_8759&(U)a_8760);});I a_8762=((I)2UL);(I)(a_8761==a_8762);})){
+      v_dummy=({I a_8767=({I a_8765=({I a_8763=v_lue_w1;I a_8764=((I)32UL);(I)((U)a_8763>>((U)a_8764&63));});I a_8766=((I)16777215UL);(I)((U)a_8765&(U)a_8766);});sov_lir_x_ucnt1(a_8767);});
   }
-    if(({I a_9008=v_lue_op;I a_9009=IROP_CALL;(I)(a_9008==a_9009);})){
-      v_dummy=({I a_9010=v_lue_w1;sov_lir_x_ucnt2(a_9010);});
+    if(({I a_8768=v_lue_op;I a_8769=IROP_CALL;(I)(a_8768==a_8769);})){
+      v_dummy=({I a_8770=v_lue_w1;sov_lir_x_ucnt2(a_8770);});
   }
-    if(({I a_9011=v_lue_op;I a_9012=IROP_MEM_LD;(I)(a_9011==a_9012);})){
-      v_dummy=({I a_9013=v_lue_w1;sov_lir_x_ucnt2(a_9013);});
+    if(({I a_8771=v_lue_op;I a_8772=IROP_MEM_LD;(I)(a_8771==a_8772);})){
+      v_dummy=({I a_8773=v_lue_w1;sov_lir_x_ucnt2(a_8773);});
   }
-    if(({I a_9014=v_lue_op;I a_9015=IROP_MEM_ST;(I)(a_9014==a_9015);})){
-      v_dummy=({I a_9016=v_lue_w1;sov_lir_x_ucnt2(a_9016);});
+    if(({I a_8774=v_lue_op;I a_8775=IROP_MEM_ST;(I)(a_8774==a_8775);})){
+      v_dummy=({I a_8776=v_lue_w1;sov_lir_x_ucnt2(a_8776);});
   }
-    v_lue_i=({I a_9017=v_lue_i;I a_9018=((I)1UL);(I)(a_9017+a_9018);});
+    v_lue_i=({I a_8777=v_lue_i;I a_8778=((I)1UL);(I)(a_8777+a_8778);});
 }
   return ((I)0UL);
   return 0;
@@ -5949,36 +5954,36 @@ I k_compiler_auto_lir_x_ipend(I v_f,I v_n,I v_end){
   I v_lie_b=0,v_lie_end=0,v_lie_head=0,v_lie_i=0,v_lie_op=0,v_lie_p=0;
   v_lie_end=v_end;
   v_lie_i=v_f;
-  while(({I a_9019=v_lie_i;I a_9020=v_n;(I)(a_9019<a_9020);})){
-    v_lie_p=({I a_9023=ir_base;I a_9024=({I a_9021=v_lie_i;I a_9022=((I)16UL);(I)(a_9021*a_9022);});(I)(a_9023+a_9024);});
-    v_lie_op=({I a_9027=({I a_9025=v_lie_p;I a_9026=((I)0UL);*(AI*)(a_9025+a_9026);});I a_9028=((I)255UL);(I)((U)a_9027&(U)a_9028);});
-    if((({I a_9029=v_lie_op;I a_9030=IROP_JMP;(I)(a_9029==a_9030);})||({I a_9031=v_lie_op;I a_9032=IROP_BR;(I)(a_9031==a_9032);}))){
-      v_lie_b=({I a_9039=({I a_9037=({I a_9035=({I a_9033=v_lie_p;I a_9034=((I)8UL);*(AI*)(a_9033+a_9034);});I a_9036=((I)8UL);(I)((U)a_9035>>((U)a_9036&63));});I a_9038=((I)16777215UL);(I)((U)a_9037&(U)a_9038);});I a_9040=ir_lab_base;(I)(a_9039-a_9040);});
-      if(({I a_9041=v_lie_b;I a_9042=((I)1UL);(I)(a_9041>=a_9042);})){
-        if(({I a_9043=v_lie_b;I a_9044=cfg_n;(I)(a_9043<=a_9044);})){
-          v_lie_head=({I a_9049=({I a_9045=arena;I a_9046=IR_LROW_AT;(I)(a_9045+a_9046);});I a_9050=({I a_9047=v_lie_b;I a_9048=((I)8UL);(I)(a_9047*a_9048);});*(AI*)(a_9049+a_9050);});
-          if(({I a_9051=v_lie_head;I a_9052=v_lie_end;(I)(a_9051<=a_9052);})){
-            if(({I a_9053=v_lie_end;I a_9054=v_lie_i;(I)(a_9053<a_9054);})){
+  while(({I a_8779=v_lie_i;I a_8780=v_n;(I)(a_8779<a_8780);})){
+    v_lie_p=({I a_8783=ir_base;I a_8784=({I a_8781=v_lie_i;I a_8782=((I)16UL);(I)(a_8781*a_8782);});(I)(a_8783+a_8784);});
+    v_lie_op=({I a_8787=({I a_8785=v_lie_p;I a_8786=((I)0UL);*(AI*)(a_8785+a_8786);});I a_8788=((I)255UL);(I)((U)a_8787&(U)a_8788);});
+    if((({I a_8789=v_lie_op;I a_8790=IROP_JMP;(I)(a_8789==a_8790);})||({I a_8791=v_lie_op;I a_8792=IROP_BR;(I)(a_8791==a_8792);}))){
+      v_lie_b=({I a_8799=({I a_8797=({I a_8795=({I a_8793=v_lie_p;I a_8794=((I)8UL);*(AI*)(a_8793+a_8794);});I a_8796=((I)8UL);(I)((U)a_8795>>((U)a_8796&63));});I a_8798=((I)16777215UL);(I)((U)a_8797&(U)a_8798);});I a_8800=ir_lab_base;(I)(a_8799-a_8800);});
+      if(({I a_8801=v_lie_b;I a_8802=((I)1UL);(I)(a_8801>=a_8802);})){
+        if(({I a_8803=v_lie_b;I a_8804=cfg_n;(I)(a_8803<=a_8804);})){
+          v_lie_head=({I a_8809=({I a_8805=arena;I a_8806=IR_LROW_AT;(I)(a_8805+a_8806);});I a_8810=({I a_8807=v_lie_b;I a_8808=((I)8UL);(I)(a_8807*a_8808);});*(AI*)(a_8809+a_8810);});
+          if(({I a_8811=v_lie_head;I a_8812=v_lie_end;(I)(a_8811<=a_8812);})){
+            if(({I a_8813=v_lie_end;I a_8814=v_lie_i;(I)(a_8813<a_8814);})){
               v_lie_end=v_lie_i;
           }
         }
       }
     }
   }
-    v_lie_i=({I a_9055=v_lie_i;I a_9056=((I)1UL);(I)(a_9055+a_9056);});
+    v_lie_i=({I a_8815=v_lie_i;I a_8816=((I)1UL);(I)(a_8815+a_8816);});
 }
   return v_lie_end;
   return 0;
 }
 I k_compiler_auto_lir_x_vreg(I v_v){
-  return ({I a_9063=({I a_9061=({I a_9057=arena;I a_9058=IR_VLOC_AT;(I)(a_9057+a_9058);});I a_9062=({I a_9059=v_v;I a_9060=((I)4UL);(I)(a_9059*a_9060);});(I)*(AW*)(a_9061+a_9062);});compiler_inline_lir_x_lreg(a_9063);});
+  return ({I a_8823=({I a_8821=({I a_8817=arena;I a_8818=IR_VLOC_AT;(I)(a_8817+a_8818);});I a_8822=({I a_8819=v_v;I a_8820=((I)4UL);(I)(a_8819*a_8820);});(I)*(AW*)(a_8821+a_8822);});compiler_inline_lir_x_lreg(a_8823);});
   return 0;
 }
 I k_compiler_auto_lir_x_lreg(I v_h){
-  if((({I a_9064=v_h;I a_9065=((I)1UL);(I)(a_9064<a_9065);})||({I a_9066=v_h;I a_9067=((I)9UL);(I)(a_9066>a_9067);}))){
+  if((({I a_8824=v_h;I a_8825=((I)1UL);(I)(a_8824<a_8825);})||({I a_8826=v_h;I a_8827=((I)9UL);(I)(a_8826>a_8827);}))){
     return ((I)0UL);
 }
-  return ({I a_9072=({I a_9070=((I)1094616450912UL);I a_9071=({I a_9068=v_h;I a_9069=((I)4UL);(I)(a_9068*a_9069);});(I)((U)a_9070>>((U)a_9071&63));});I a_9073=((I)15UL);(I)((U)a_9072&(U)a_9073);});
+  return ({I a_8832=({I a_8830=((I)1094616450912UL);I a_8831=({I a_8828=v_h;I a_8829=((I)4UL);(I)(a_8828*a_8829);});(I)((U)a_8830>>((U)a_8831&63));});I a_8833=((I)15UL);(I)((U)a_8832&(U)a_8833);});
   return 0;
 }
 I k_compiler_auto_lir_x_slp_match(I v_start,I v_n){
@@ -5990,231 +5995,231 @@ I k_compiler_auto_lir_x_slp_match(I v_start,I v_n){
   v_lss_count=((I)0UL);
   v_lss_width=((I)8UL);
   v_lss_need=((I)4UL);
-  while(({I a_9074=v_lss_j;I a_9075=v_n;(I)(a_9074<a_9075);})){
-    if(({I a_9078=({I a_9076=v_lss_j;I a_9077=v_start;(I)(a_9076-a_9077);});I a_9079=((I)128UL);(I)(a_9078>=a_9079);})){
+  while(({I a_8834=v_lss_j;I a_8835=v_n;(I)(a_8834<a_8835);})){
+    if(({I a_8838=({I a_8836=v_lss_j;I a_8837=v_start;(I)(a_8836-a_8837);});I a_8839=((I)128UL);(I)(a_8838>=a_8839);})){
       return ((I)0UL);
   }
-    v_lss_p=({I a_9082=ir_base;I a_9083=({I a_9080=v_lss_j;I a_9081=((I)16UL);(I)(a_9080*a_9081);});(I)(a_9082+a_9083);});
-    v_lss_w0=({I a_9084=v_lss_p;I a_9085=((I)0UL);*(AI*)(a_9084+a_9085);});
-    v_lss_w1=({I a_9086=v_lss_p;I a_9087=((I)8UL);*(AI*)(a_9086+a_9087);});
-    v_lss_op=({I a_9088=v_lss_w0;I a_9089=((I)255UL);(I)((U)a_9088&(U)a_9089);});
+    v_lss_p=({I a_8842=ir_base;I a_8843=({I a_8840=v_lss_j;I a_8841=((I)16UL);(I)(a_8840*a_8841);});(I)(a_8842+a_8843);});
+    v_lss_w0=({I a_8844=v_lss_p;I a_8845=((I)0UL);*(AI*)(a_8844+a_8845);});
+    v_lss_w1=({I a_8846=v_lss_p;I a_8847=((I)8UL);*(AI*)(a_8846+a_8847);});
+    v_lss_op=({I a_8848=v_lss_w0;I a_8849=((I)255UL);(I)((U)a_8848&(U)a_8849);});
     v_lss_ok=((I)0UL);
-    if(({I a_9090=v_lss_op;I a_9091=IROP_CONST_I;(I)(a_9090==a_9091);})){
+    if(({I a_8850=v_lss_op;I a_8851=IROP_CONST_I;(I)(a_8850==a_8851);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9092=v_lss_op;I a_9093=IROP_LD_LOC;(I)(a_9092==a_9093);})){
+    if(({I a_8852=v_lss_op;I a_8853=IROP_LD_LOC;(I)(a_8852==a_8853);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9094=v_lss_op;I a_9095=IROP_MOV;(I)(a_9094==a_9095);})){
+    if(({I a_8854=v_lss_op;I a_8855=IROP_MOV;(I)(a_8854==a_8855);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9096=v_lss_op;I a_9097=IROP_MEM_LD;(I)(a_9096==a_9097);})){
+    if(({I a_8856=v_lss_op;I a_8857=IROP_MEM_LD;(I)(a_8856==a_8857);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9098=v_lss_op;I a_9099=IROP_FADD;(I)(a_9098>=a_9099);})){
-      if(({I a_9100=v_lss_op;I a_9101=IROP_FDIV;(I)(a_9100<=a_9101);})){
+    if(({I a_8858=v_lss_op;I a_8859=IROP_FADD;(I)(a_8858>=a_8859);})){
+      if(({I a_8860=v_lss_op;I a_8861=IROP_FDIV;(I)(a_8860<=a_8861);})){
         v_lss_ok=((I)1UL);
     }
   }
-    if(({I a_9102=v_lss_op;I a_9103=((I)22UL);(I)(a_9102==a_9103);})){
+    if(({I a_8862=v_lss_op;I a_8863=((I)22UL);(I)(a_8862==a_8863);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9104=v_lss_op;I a_9105=((I)24UL);(I)(a_9104==a_9105);})){
+    if(({I a_8864=v_lss_op;I a_8865=((I)24UL);(I)(a_8864==a_8865);})){
       v_lss_ok=((I)1UL);
   }
-    if(({I a_9106=({sov_safe_checks();});I a_9107=((I)0UL);(I)(a_9106==a_9107);})){
-      if(({I a_9108=v_lss_op;I a_9109=((I)16UL);(I)(a_9108==a_9109);})){
+    if(({I a_8866=({sov_safe_checks();});I a_8867=((I)0UL);(I)(a_8866==a_8867);})){
+      if(({I a_8868=v_lss_op;I a_8869=((I)16UL);(I)(a_8868==a_8869);})){
         v_lss_ok=((I)1UL);
     }
-      if(({I a_9110=v_lss_op;I a_9111=((I)18UL);(I)(a_9110==a_9111);})){
+      if(({I a_8870=v_lss_op;I a_8871=((I)18UL);(I)(a_8870==a_8871);})){
         v_lss_ok=((I)1UL);
     }
   }
-    if(({I a_9112=v_lss_op;I a_9113=IROP_MEM_ST;(I)(a_9112==a_9113);})){
+    if(({I a_8872=v_lss_op;I a_8873=IROP_MEM_ST;(I)(a_8872==a_8873);})){
       v_lss_ok=((I)1UL);
-      if(({I a_9118=({I a_9116=({I a_9114=v_lss_w0;I a_9115=((I)16UL);(I)((U)a_9114>>((U)a_9115&63));});I a_9117=F_CHK;(I)((U)a_9116&(U)a_9117);});I a_9119=((I)0UL);(I)(a_9118!=a_9119);})){
+      if(({I a_8878=({I a_8876=({I a_8874=v_lss_w0;I a_8875=((I)16UL);(I)((U)a_8874>>((U)a_8875&63));});I a_8877=F_CHK;(I)((U)a_8876&(U)a_8877);});I a_8879=((I)0UL);(I)(a_8878!=a_8879);})){
         return ((I)0UL);
     }
-      v_lss_tw=({I a_9122=({I a_9120=v_lss_w0;I a_9121=((I)8UL);(I)((U)a_9120>>((U)a_9121&63));});I a_9123=((I)255UL);(I)((U)a_9122&(U)a_9123);});
-      if(({I a_9124=v_lss_count;I a_9125=((I)0UL);(I)(a_9124==a_9125);})){
-        if(({I a_9126=v_lss_tw;I a_9127=MW_I32;(I)(a_9126==a_9127);})){
+      v_lss_tw=({I a_8882=({I a_8880=v_lss_w0;I a_8881=((I)8UL);(I)((U)a_8880>>((U)a_8881&63));});I a_8883=((I)255UL);(I)((U)a_8882&(U)a_8883);});
+      if(({I a_8884=v_lss_count;I a_8885=((I)0UL);(I)(a_8884==a_8885);})){
+        if(({I a_8886=v_lss_tw;I a_8887=MW_I32;(I)(a_8886==a_8887);})){
           v_lss_width=((I)4UL);
           v_lss_need=((I)8UL);
       }
     }
-      if(({I a_9128=v_lss_width;I a_9129=((I)4UL);(I)(a_9128==a_9129);})){
-        if(({I a_9130=v_lss_tw;I a_9131=MW_I32;(I)(a_9130!=a_9131);})){
+      if(({I a_8888=v_lss_width;I a_8889=((I)4UL);(I)(a_8888==a_8889);})){
+        if(({I a_8890=v_lss_tw;I a_8891=MW_I32;(I)(a_8890!=a_8891);})){
           return ((I)0UL);
       }
     }
-      if(({I a_9132=v_lss_width;I a_9133=((I)8UL);(I)(a_9132==a_9133);})){
-        if(({I a_9134=v_lss_tw;I a_9135=TW_I64;(I)(a_9134!=a_9135);})){
+      if(({I a_8892=v_lss_width;I a_8893=((I)8UL);(I)(a_8892==a_8893);})){
+        if(({I a_8894=v_lss_tw;I a_8895=TW_I64;(I)(a_8894!=a_8895);})){
           return ((I)0UL);
       }
     }
-      if(({I a_9140=({I a_9138=({I a_9136=v_lss_w1;I a_9137=((I)56UL);(I)((U)a_9136>>((U)a_9137&63));});I a_9139=((I)255UL);(I)((U)a_9138&(U)a_9139);});I a_9141=((I)0UL);(I)(a_9140!=a_9141);})){
+      if(({I a_8900=({I a_8898=({I a_8896=v_lss_w1;I a_8897=((I)56UL);(I)((U)a_8896>>((U)a_8897&63));});I a_8899=((I)255UL);(I)((U)a_8898&(U)a_8899);});I a_8901=((I)0UL);(I)(a_8900!=a_8901);})){
         return ((I)0UL);
     }
-      v_lss_pk=({I a_9146=({I a_9144=({I a_9142=v_lss_w1;I a_9143=((I)32UL);(I)((U)a_9142>>((U)a_9143&63));});I a_9145=((I)16777215UL);(I)((U)a_9144&(U)a_9145);});I a_9147=((I)1UL);(I)(a_9146-a_9147);});
-      if(({I a_9150=({I a_9148=v_lss_pk;I a_9149=((I)15UL);(I)((U)a_9148&(U)a_9149);});I a_9151=((I)3UL);(I)(a_9150!=a_9151);})){
+      v_lss_pk=({I a_8906=({I a_8904=({I a_8902=v_lss_w1;I a_8903=((I)32UL);(I)((U)a_8902>>((U)a_8903&63));});I a_8905=((I)16777215UL);(I)((U)a_8904&(U)a_8905);});I a_8907=((I)1UL);(I)(a_8906-a_8907);});
+      if(({I a_8910=({I a_8908=v_lss_pk;I a_8909=((I)15UL);(I)((U)a_8908&(U)a_8909);});I a_8911=((I)3UL);(I)(a_8910!=a_8911);})){
         return ((I)0UL);
     }
-      v_lss_t=({I a_9152=v_lss_pk;I a_9153=((I)4UL);(I)((U)a_9152>>((U)a_9153&63));});
-      if(({I a_9154=v_lss_t;I a_9155=((I)65536UL);(I)(a_9154>=a_9155);})){
+      v_lss_t=({I a_8912=v_lss_pk;I a_8913=((I)4UL);(I)((U)a_8912>>((U)a_8913&63));});
+      if(({I a_8914=v_lss_t;I a_8915=((I)65536UL);(I)(a_8914>=a_8915);})){
         return ((I)0UL);
     }
-      v_lss_val=({I a_9162=({I a_9160=({I a_9156=arena;I a_9157=IR_ARG_AT;(I)(a_9156+a_9157);});I a_9161=({I a_9158=v_lss_t;I a_9159=((I)4UL);(I)(a_9158*a_9159);});(I)*(AW*)(a_9160+a_9161);});I a_9163=((I)1UL);(I)(a_9162+a_9163);});
-      v_lss_t=({I a_9170=({I a_9168=({I a_9164=arena;I a_9165=IR_ARG_PV;(I)(a_9164+a_9165);});I a_9169=({I a_9166=v_lss_t;I a_9167=((I)4UL);(I)(a_9166*a_9167);});(I)*(AW*)(a_9168+a_9169);});I a_9171=((I)1UL);(I)(a_9170-a_9171);});
-      if(({I a_9172=v_lss_t;I a_9173=((I)0UL);(I)(a_9172<a_9173);})){
+      v_lss_val=({I a_8922=({I a_8920=({I a_8916=arena;I a_8917=IR_ARG_AT;(I)(a_8916+a_8917);});I a_8921=({I a_8918=v_lss_t;I a_8919=((I)4UL);(I)(a_8918*a_8919);});(I)*(AW*)(a_8920+a_8921);});I a_8923=((I)1UL);(I)(a_8922+a_8923);});
+      v_lss_t=({I a_8930=({I a_8928=({I a_8924=arena;I a_8925=IR_ARG_PV;(I)(a_8924+a_8925);});I a_8929=({I a_8926=v_lss_t;I a_8927=((I)4UL);(I)(a_8926*a_8927);});(I)*(AW*)(a_8928+a_8929);});I a_8931=((I)1UL);(I)(a_8930-a_8931);});
+      if(({I a_8932=v_lss_t;I a_8933=((I)0UL);(I)(a_8932<a_8933);})){
         return ((I)0UL);
     }
-      v_lss_off=({I a_9182=({I a_9180=({I a_9178=({I a_9174=arena;I a_9175=IR_ARG_AT;(I)(a_9174+a_9175);});I a_9179=({I a_9176=v_lss_t;I a_9177=((I)4UL);(I)(a_9176*a_9177);});(I)*(AW*)(a_9178+a_9179);});I a_9181=((I)1UL);(I)(a_9180+a_9181);});sov_lir_x_imv(a_9182);});
-      if(({I a_9183=v_lss_off;I a_9184=((I)0UL);(I)(a_9183<a_9184);})){
+      v_lss_off=({I a_8942=({I a_8940=({I a_8938=({I a_8934=arena;I a_8935=IR_ARG_AT;(I)(a_8934+a_8935);});I a_8939=({I a_8936=v_lss_t;I a_8937=((I)4UL);(I)(a_8936*a_8937);});(I)*(AW*)(a_8938+a_8939);});I a_8941=((I)1UL);(I)(a_8940+a_8941);});sov_lir_x_imv(a_8942);});
+      if(({I a_8943=v_lss_off;I a_8944=((I)0UL);(I)(a_8943<a_8944);})){
         return ((I)0UL);
     }
-      if(({I a_9185=v_lss_count;I a_9186=((I)0UL);(I)(a_9185==a_9186);})){
+      if(({I a_8945=v_lss_count;I a_8946=((I)0UL);(I)(a_8945==a_8946);})){
         lir_slp_off=v_lss_off;
-        if(({I a_9189=({I a_9187=v_lss_off;I a_9188=v_lss_width;(I)(a_9187%a_9188);});I a_9190=((I)0UL);(I)(a_9189!=a_9190);})){
+        if(({I a_8949=({I a_8947=v_lss_off;I a_8948=v_lss_width;(I)(a_8947%a_8948);});I a_8950=((I)0UL);(I)(a_8949!=a_8950);})){
           return ((I)0UL);
       }
     }
-      v_lss_expected=({I a_9191=v_lss_count;I a_9192=v_lss_width;(I)(a_9191*a_9192);});
-      v_lss_expected=({I a_9193=v_lss_expected;I a_9194=lir_slp_off;(I)(a_9193+a_9194);});
-      if(({I a_9195=v_lss_off;I a_9196=v_lss_expected;(I)(a_9195!=a_9196);})){
+      v_lss_expected=({I a_8951=v_lss_count;I a_8952=v_lss_width;(I)(a_8951*a_8952);});
+      v_lss_expected=({I a_8953=v_lss_expected;I a_8954=lir_slp_off;(I)(a_8953+a_8954);});
+      if(({I a_8955=v_lss_off;I a_8956=v_lss_expected;(I)(a_8955!=a_8956);})){
         return ((I)0UL);
     }
-      v_lss_t=({I a_9203=({I a_9201=({I a_9197=arena;I a_9198=IR_ARG_PV;(I)(a_9197+a_9198);});I a_9202=({I a_9199=v_lss_t;I a_9200=((I)4UL);(I)(a_9199*a_9200);});(I)*(AW*)(a_9201+a_9202);});I a_9204=((I)1UL);(I)(a_9203-a_9204);});
-      if(({I a_9205=v_lss_t;I a_9206=((I)0UL);(I)(a_9205<a_9206);})){
+      v_lss_t=({I a_8963=({I a_8961=({I a_8957=arena;I a_8958=IR_ARG_PV;(I)(a_8957+a_8958);});I a_8962=({I a_8959=v_lss_t;I a_8960=((I)4UL);(I)(a_8959*a_8960);});(I)*(AW*)(a_8961+a_8962);});I a_8964=((I)1UL);(I)(a_8963-a_8964);});
+      if(({I a_8965=v_lss_t;I a_8966=((I)0UL);(I)(a_8965<a_8966);})){
         return ((I)0UL);
     }
-      v_lss_ds=({I a_9215=({I a_9213=({I a_9211=({I a_9207=arena;I a_9208=IR_ARG_AT;(I)(a_9207+a_9208);});I a_9212=({I a_9209=v_lss_t;I a_9210=((I)4UL);(I)(a_9209*a_9210);});(I)*(AW*)(a_9211+a_9212);});I a_9214=((I)1UL);(I)(a_9213+a_9214);});sov_lir_x_srslot(a_9215);});
-      if(({I a_9216=v_lss_ds;I a_9217=((I)0UL);(I)(a_9216<a_9217);})){
+      v_lss_ds=({I a_8975=({I a_8973=({I a_8971=({I a_8967=arena;I a_8968=IR_ARG_AT;(I)(a_8967+a_8968);});I a_8972=({I a_8969=v_lss_t;I a_8970=((I)4UL);(I)(a_8969*a_8970);});(I)*(AW*)(a_8971+a_8972);});I a_8974=((I)1UL);(I)(a_8973+a_8974);});sov_lir_x_srslot(a_8975);});
+      if(({I a_8976=v_lss_ds;I a_8977=((I)0UL);(I)(a_8976<a_8977);})){
         return ((I)0UL);
     }
-      v_lss_r=({I a_9218=v_lss_val;sov_lir_x_vdef(a_9218);});
-      if(({I a_9219=v_lss_r;I a_9220=v_start;(I)(a_9219<a_9220);})){
+      v_lss_r=({I a_8978=v_lss_val;sov_lir_x_vdef(a_8978);});
+      if(({I a_8979=v_lss_r;I a_8980=v_start;(I)(a_8979<a_8980);})){
         return ((I)0UL);
     }
-      if(({I a_9221=v_lss_r;I a_9222=v_lss_j;(I)(a_9221>=a_9222);})){
+      if(({I a_8981=v_lss_r;I a_8982=v_lss_j;(I)(a_8981>=a_8982);})){
         return ((I)0UL);
     }
-      v_lss_rp=({I a_9225=ir_base;I a_9226=({I a_9223=v_lss_r;I a_9224=((I)16UL);(I)(a_9223*a_9224);});(I)(a_9225+a_9226);});
-      v_lss_r0=({I a_9227=v_lss_rp;I a_9228=((I)0UL);*(AI*)(a_9227+a_9228);});
-      v_lss_r1=({I a_9229=v_lss_rp;I a_9230=((I)8UL);*(AI*)(a_9229+a_9230);});
-      v_lss_rop=({I a_9231=v_lss_r0;I a_9232=((I)255UL);(I)((U)a_9231&(U)a_9232);});
+      v_lss_rp=({I a_8985=ir_base;I a_8986=({I a_8983=v_lss_r;I a_8984=((I)16UL);(I)(a_8983*a_8984);});(I)(a_8985+a_8986);});
+      v_lss_r0=({I a_8987=v_lss_rp;I a_8988=((I)0UL);*(AI*)(a_8987+a_8988);});
+      v_lss_r1=({I a_8989=v_lss_rp;I a_8990=((I)8UL);*(AI*)(a_8989+a_8990);});
+      v_lss_rop=({I a_8991=v_lss_r0;I a_8992=((I)255UL);(I)((U)a_8991&(U)a_8992);});
       v_lss_k=((I)0UL);
-      v_lss_as=({I a_9233=((I)0UL);I a_9234=((I)1UL);(I)(a_9233-a_9234);});
-      v_lss_bs=({I a_9235=((I)0UL);I a_9236=((I)1UL);(I)(a_9235-a_9236);});
-      if(({I a_9237=v_lss_rop;I a_9238=IROP_MEM_LD;(I)(a_9237==a_9238);})){
-        if(({I a_9239=v_lss_tw;I a_9240=TW_I64;(I)(a_9239==a_9240);})){
+      v_lss_as=({I a_8993=((I)0UL);I a_8994=((I)1UL);(I)(a_8993-a_8994);});
+      v_lss_bs=({I a_8995=((I)0UL);I a_8996=((I)1UL);(I)(a_8995-a_8996);});
+      if(({I a_8997=v_lss_rop;I a_8998=IROP_MEM_LD;(I)(a_8997==a_8998);})){
+        if(({I a_8999=v_lss_tw;I a_9000=TW_I64;(I)(a_8999==a_9000);})){
           v_lss_k=((I)11UL);
-          v_lss_as=({I a_9241=v_lss_val;I a_9242=v_start;I a_9243=v_lss_j;I a_9244=v_lss_off;I a_9245=v_lss_tw;sov_lir_x_slp_mem(a_9241,a_9242,a_9243,a_9244,a_9245);});
+          v_lss_as=({I a_9001=v_lss_val;I a_9002=v_start;I a_9003=v_lss_j;I a_9004=v_lss_off;I a_9005=v_lss_tw;sov_lir_x_slp_mem(a_9001,a_9002,a_9003,a_9004,a_9005);});
       }
     }
       else {
-        if(({I a_9246=v_lss_width;I a_9247=((I)4UL);(I)(a_9246==a_9247);})){
-          if(({I a_9248=v_lss_rop;I a_9249=((I)22UL);(I)(a_9248==a_9249);})){
+        if(({I a_9006=v_lss_width;I a_9007=((I)4UL);(I)(a_9006==a_9007);})){
+          if(({I a_9008=v_lss_rop;I a_9009=((I)22UL);(I)(a_9008==a_9009);})){
             v_lss_k=((I)5UL);
         }
-          if(({I a_9250=v_lss_rop;I a_9251=((I)24UL);(I)(a_9250==a_9251);})){
+          if(({I a_9010=v_lss_rop;I a_9011=((I)24UL);(I)(a_9010==a_9011);})){
             v_lss_k=((I)6UL);
         }
-          if(({I a_9252=({sov_safe_checks();});I a_9253=((I)0UL);(I)(a_9252==a_9253);})){
-            if(({I a_9254=v_lss_rop;I a_9255=((I)16UL);(I)(a_9254==a_9255);})){
+          if(({I a_9012=({sov_safe_checks();});I a_9013=((I)0UL);(I)(a_9012==a_9013);})){
+            if(({I a_9014=v_lss_rop;I a_9015=((I)16UL);(I)(a_9014==a_9015);})){
               v_lss_k=((I)5UL);
           }
-            if(({I a_9256=v_lss_rop;I a_9257=((I)18UL);(I)(a_9256==a_9257);})){
+            if(({I a_9016=v_lss_rop;I a_9017=((I)18UL);(I)(a_9016==a_9017);})){
               v_lss_k=((I)6UL);
           }
         }
       }
-        if(({I a_9258=v_lss_width;I a_9259=((I)8UL);(I)(a_9258==a_9259);})){
-          if(({I a_9260=v_lss_rop;I a_9261=IROP_FADD;(I)(a_9260>=a_9261);})){
-            if(({I a_9262=v_lss_rop;I a_9263=IROP_FDIV;(I)(a_9262<=a_9263);})){
-              v_lss_k=({I a_9266=({I a_9264=v_lss_rop;I a_9265=IROP_FADD;(I)(a_9264-a_9265);});I a_9267=((I)7UL);(I)(a_9266+a_9267);});
+        if(({I a_9018=v_lss_width;I a_9019=((I)8UL);(I)(a_9018==a_9019);})){
+          if(({I a_9020=v_lss_rop;I a_9021=IROP_FADD;(I)(a_9020>=a_9021);})){
+            if(({I a_9022=v_lss_rop;I a_9023=IROP_FDIV;(I)(a_9022<=a_9023);})){
+              v_lss_k=({I a_9026=({I a_9024=v_lss_rop;I a_9025=IROP_FADD;(I)(a_9024-a_9025);});I a_9027=((I)7UL);(I)(a_9026+a_9027);});
           }
         }
       }
-        if(({I a_9268=v_lss_k;I a_9269=((I)0UL);(I)(a_9268==a_9269);})){
+        if(({I a_9028=v_lss_k;I a_9029=((I)0UL);(I)(a_9028==a_9029);})){
           return ((I)0UL);
       }
-        v_lss_as=({I a_9274=({I a_9272=({I a_9270=v_lss_r1;I a_9271=((I)8UL);(I)((U)a_9270>>((U)a_9271&63));});I a_9273=((I)16777215UL);(I)((U)a_9272&(U)a_9273);});I a_9275=v_start;I a_9276=v_lss_j;I a_9277=v_lss_off;I a_9278=v_lss_tw;sov_lir_x_slp_mem(a_9274,a_9275,a_9276,a_9277,a_9278);});
-        v_lss_bs=({I a_9283=({I a_9281=({I a_9279=v_lss_r1;I a_9280=((I)32UL);(I)((U)a_9279>>((U)a_9280&63));});I a_9282=((I)16777215UL);(I)((U)a_9281&(U)a_9282);});I a_9284=v_start;I a_9285=v_lss_j;I a_9286=v_lss_off;I a_9287=v_lss_tw;sov_lir_x_slp_mem(a_9283,a_9284,a_9285,a_9286,a_9287);});
-        if(({I a_9288=v_lss_bs;I a_9289=((I)0UL);(I)(a_9288<a_9289);})){
+        v_lss_as=({I a_9034=({I a_9032=({I a_9030=v_lss_r1;I a_9031=((I)8UL);(I)((U)a_9030>>((U)a_9031&63));});I a_9033=((I)16777215UL);(I)((U)a_9032&(U)a_9033);});I a_9035=v_start;I a_9036=v_lss_j;I a_9037=v_lss_off;I a_9038=v_lss_tw;sov_lir_x_slp_mem(a_9034,a_9035,a_9036,a_9037,a_9038);});
+        v_lss_bs=({I a_9043=({I a_9041=({I a_9039=v_lss_r1;I a_9040=((I)32UL);(I)((U)a_9039>>((U)a_9040&63));});I a_9042=((I)16777215UL);(I)((U)a_9041&(U)a_9042);});I a_9044=v_start;I a_9045=v_lss_j;I a_9046=v_lss_off;I a_9047=v_lss_tw;sov_lir_x_slp_mem(a_9043,a_9044,a_9045,a_9046,a_9047);});
+        if(({I a_9048=v_lss_bs;I a_9049=((I)0UL);(I)(a_9048<a_9049);})){
           return ((I)0UL);
       }
-        if(({I a_9292=({I a_9290=v_lss_r;I a_9291=v_start;sov_lir_x_slp_mark(a_9290,a_9291);});I a_9293=((I)0UL);(I)(a_9292==a_9293);})){
+        if(({I a_9052=({I a_9050=v_lss_r;I a_9051=v_start;sov_lir_x_slp_mark(a_9050,a_9051);});I a_9053=((I)0UL);(I)(a_9052==a_9053);})){
           return ((I)0UL);
       }
     }
-      if(({I a_9294=v_lss_k;I a_9295=((I)0UL);(I)(a_9294==a_9295);})){
+      if(({I a_9054=v_lss_k;I a_9055=((I)0UL);(I)(a_9054==a_9055);})){
         return ((I)0UL);
     }
-      if(({I a_9296=v_lss_as;I a_9297=((I)0UL);(I)(a_9296<a_9297);})){
+      if(({I a_9056=v_lss_as;I a_9057=((I)0UL);(I)(a_9056<a_9057);})){
         return ((I)0UL);
     }
-      if(({I a_9298=v_lss_count;I a_9299=((I)0UL);(I)(a_9298==a_9299);})){
+      if(({I a_9058=v_lss_count;I a_9059=((I)0UL);(I)(a_9058==a_9059);})){
         lir_slp_kind=v_lss_k;
         lir_slp_a=v_lss_as;
         lir_slp_b=v_lss_bs;
         lir_slp_d=v_lss_ds;
     }
       else {
-        if(({I a_9300=v_lss_k;I a_9301=lir_slp_kind;(I)(a_9300!=a_9301);})){
+        if(({I a_9060=v_lss_k;I a_9061=lir_slp_kind;(I)(a_9060!=a_9061);})){
           return ((I)0UL);
       }
-        if(({I a_9302=v_lss_as;I a_9303=lir_slp_a;(I)(a_9302!=a_9303);})){
+        if(({I a_9062=v_lss_as;I a_9063=lir_slp_a;(I)(a_9062!=a_9063);})){
           return ((I)0UL);
       }
-        if(({I a_9304=v_lss_bs;I a_9305=lir_slp_b;(I)(a_9304!=a_9305);})){
+        if(({I a_9064=v_lss_bs;I a_9065=lir_slp_b;(I)(a_9064!=a_9065);})){
           return ((I)0UL);
       }
-        if(({I a_9306=v_lss_ds;I a_9307=lir_slp_d;(I)(a_9306!=a_9307);})){
+        if(({I a_9066=v_lss_ds;I a_9067=lir_slp_d;(I)(a_9066!=a_9067);})){
           return ((I)0UL);
       }
     }
-      v_lss_count=({I a_9308=v_lss_count;I a_9309=((I)1UL);(I)(a_9308+a_9309);});
-      if(({I a_9310=v_lss_count;I a_9311=v_lss_need;(I)(a_9310==a_9311);})){
+      v_lss_count=({I a_9068=v_lss_count;I a_9069=((I)1UL);(I)(a_9068+a_9069);});
+      if(({I a_9070=v_lss_count;I a_9071=v_lss_need;(I)(a_9070==a_9071);})){
         break;
     }
   }
-    if(({I a_9312=v_lss_ok;I a_9313=((I)0UL);(I)(a_9312==a_9313);})){
+    if(({I a_9072=v_lss_ok;I a_9073=((I)0UL);(I)(a_9072==a_9073);})){
       return ((I)0UL);
   }
-    v_lss_j=({I a_9314=v_lss_j;I a_9315=((I)1UL);(I)(a_9314+a_9315);});
+    v_lss_j=({I a_9074=v_lss_j;I a_9075=((I)1UL);(I)(a_9074+a_9075);});
 }
-  if(({I a_9316=v_lss_count;I a_9317=v_lss_need;(I)(a_9316!=a_9317);})){
+  if(({I a_9076=v_lss_count;I a_9077=v_lss_need;(I)(a_9076!=a_9077);})){
     return ((I)0UL);
 }
   lir_slp_cur=v_lss_j;
   v_lss_j=v_start;
-  while(({I a_9318=v_lss_j;I a_9319=lir_slp_cur;(I)(a_9318<=a_9319);})){
-    v_lss_w0=({I a_9324=({I a_9322=ir_base;I a_9323=({I a_9320=v_lss_j;I a_9321=((I)16UL);(I)(a_9320*a_9321);});(I)(a_9322+a_9323);});I a_9325=((I)0UL);*(AI*)(a_9324+a_9325);});
-    v_lss_w1=({I a_9330=({I a_9328=ir_base;I a_9329=({I a_9326=v_lss_j;I a_9327=((I)16UL);(I)(a_9326*a_9327);});(I)(a_9328+a_9329);});I a_9331=((I)8UL);*(AI*)(a_9330+a_9331);});
-    v_lss_op=({I a_9332=v_lss_w0;I a_9333=((I)255UL);(I)((U)a_9332&(U)a_9333);});
-    v_lss_d=({I a_9342=({I a_9336=({I a_9334=v_lss_w0;I a_9335=((I)48UL);(I)((U)a_9334>>((U)a_9335&63));});I a_9337=((I)65535UL);(I)((U)a_9336&(U)a_9337);});I a_9343=({I a_9340=({I a_9338=v_lss_w1;I a_9339=((I)255UL);(I)((U)a_9338&(U)a_9339);});I a_9341=((I)65536UL);(I)(a_9340*a_9341);});(I)(a_9342+a_9343);});
-    if(({I a_9344=v_lss_d;I a_9345=((I)0UL);(I)(a_9344>a_9345);})){
-      if(({I a_9346=v_lss_d;I a_9347=IR_VMAX;(I)(a_9346>a_9347);})){
+  while(({I a_9078=v_lss_j;I a_9079=lir_slp_cur;(I)(a_9078<=a_9079);})){
+    v_lss_w0=({I a_9084=({I a_9082=ir_base;I a_9083=({I a_9080=v_lss_j;I a_9081=((I)16UL);(I)(a_9080*a_9081);});(I)(a_9082+a_9083);});I a_9085=((I)0UL);*(AI*)(a_9084+a_9085);});
+    v_lss_w1=({I a_9090=({I a_9088=ir_base;I a_9089=({I a_9086=v_lss_j;I a_9087=((I)16UL);(I)(a_9086*a_9087);});(I)(a_9088+a_9089);});I a_9091=((I)8UL);*(AI*)(a_9090+a_9091);});
+    v_lss_op=({I a_9092=v_lss_w0;I a_9093=((I)255UL);(I)((U)a_9092&(U)a_9093);});
+    v_lss_d=({I a_9102=({I a_9096=({I a_9094=v_lss_w0;I a_9095=((I)48UL);(I)((U)a_9094>>((U)a_9095&63));});I a_9097=((I)65535UL);(I)((U)a_9096&(U)a_9097);});I a_9103=({I a_9100=({I a_9098=v_lss_w1;I a_9099=((I)255UL);(I)((U)a_9098&(U)a_9099);});I a_9101=((I)65536UL);(I)(a_9100*a_9101);});(I)(a_9102+a_9103);});
+    if(({I a_9104=v_lss_d;I a_9105=((I)0UL);(I)(a_9104>a_9105);})){
+      if(({I a_9106=v_lss_d;I a_9107=IR_VMAX;(I)(a_9106>a_9107);})){
         return ((I)0UL);
     }
-      if(({I a_9349=({I a_9348=v_lss_op;compiler_inline_lir_x_defs(a_9348);});I a_9350=((I)1UL);(I)(a_9349==a_9350);})){
-        if(({I a_9357=({I a_9355=({I a_9351=arena;I a_9352=IR_VLU_AT;(I)(a_9351+a_9352);});I a_9356=({I a_9353=v_lss_d;I a_9354=((I)8UL);(I)(a_9353*a_9354);});*(AI*)(a_9355+a_9356);});I a_9358=lir_slp_cur;(I)(a_9357>a_9358);})){
+      if(({I a_9109=({I a_9108=v_lss_op;compiler_inline_lir_x_defs(a_9108);});I a_9110=((I)1UL);(I)(a_9109==a_9110);})){
+        if(({I a_9117=({I a_9115=({I a_9111=arena;I a_9112=IR_VLU_AT;(I)(a_9111+a_9112);});I a_9116=({I a_9113=v_lss_d;I a_9114=((I)8UL);(I)(a_9113*a_9114);});*(AI*)(a_9115+a_9116);});I a_9118=lir_slp_cur;(I)(a_9117>a_9118);})){
           return ((I)0UL);
       }
     }
   }
-    if(({I a_9359=v_lss_op;I a_9360=IROP_MEM_LD;(I)(a_9359==a_9360);})){
-      v_lss_bit=({I a_9361=v_lss_j;I a_9362=v_start;(I)(a_9361-a_9362);});
-      v_lss_mask=({I a_9365=((I)1UL);I a_9366=({I a_9363=v_lss_bit;I a_9364=((I)63UL);(I)((U)a_9363&(U)a_9364);});(I)((U)a_9365<<((U)a_9366&63));});
+    if(({I a_9119=v_lss_op;I a_9120=IROP_MEM_LD;(I)(a_9119==a_9120);})){
+      v_lss_bit=({I a_9121=v_lss_j;I a_9122=v_start;(I)(a_9121-a_9122);});
+      v_lss_mask=({I a_9125=((I)1UL);I a_9126=({I a_9123=v_lss_bit;I a_9124=((I)63UL);(I)((U)a_9123&(U)a_9124);});(I)((U)a_9125<<((U)a_9126&63));});
       v_lss_bits=lir_slp_low;
-      if(({I a_9367=v_lss_bit;I a_9368=((I)64UL);(I)(a_9367>=a_9368);})){
+      if(({I a_9127=v_lss_bit;I a_9128=((I)64UL);(I)(a_9127>=a_9128);})){
         v_lss_bits=lir_slp_high;
     }
-      if(({I a_9371=({I a_9369=v_lss_bits;I a_9370=v_lss_mask;(I)((U)a_9369&(U)a_9370);});I a_9372=((I)0UL);(I)(a_9371==a_9372);})){
+      if(({I a_9131=({I a_9129=v_lss_bits;I a_9130=v_lss_mask;(I)((U)a_9129&(U)a_9130);});I a_9132=((I)0UL);(I)(a_9131==a_9132);})){
         return ((I)0UL);
     }
   }
-    v_lss_j=({I a_9373=v_lss_j;I a_9374=((I)1UL);(I)(a_9373+a_9374);});
+    v_lss_j=({I a_9133=v_lss_j;I a_9134=((I)1UL);(I)(a_9133+a_9134);});
 }
   lir_slp_lanes=v_lss_need;
   return ((I)1UL);
@@ -6222,103 +6227,103 @@ I k_compiler_auto_lir_x_slp_match(I v_start,I v_n){
 }
 I k_compiler_auto_lir_x_slp_mem(I v_v,I v_start,I v_end,I v_off,I v_tw){
   I v_lsm_p=0,v_lsm_pk=0,v_lsm_r=0,v_lsm_s=0,v_lsm_t=0,v_lsm_w0=0,v_lsm_w1=0;
-  v_lsm_r=({I a_9375=v_v;sov_lir_x_vdef(a_9375);});
-  if(({I a_9376=v_lsm_r;I a_9377=v_start;(I)(a_9376<a_9377);})){
-    return ({I a_9378=((I)0UL);I a_9379=((I)1UL);(I)(a_9378-a_9379);});
+  v_lsm_r=({I a_9135=v_v;sov_lir_x_vdef(a_9135);});
+  if(({I a_9136=v_lsm_r;I a_9137=v_start;(I)(a_9136<a_9137);})){
+    return ({I a_9138=((I)0UL);I a_9139=((I)1UL);(I)(a_9138-a_9139);});
 }
-  if(({I a_9380=v_lsm_r;I a_9381=v_end;(I)(a_9380>=a_9381);})){
-    return ({I a_9382=((I)0UL);I a_9383=((I)1UL);(I)(a_9382-a_9383);});
+  if(({I a_9140=v_lsm_r;I a_9141=v_end;(I)(a_9140>=a_9141);})){
+    return ({I a_9142=((I)0UL);I a_9143=((I)1UL);(I)(a_9142-a_9143);});
 }
-  v_lsm_p=({I a_9386=ir_base;I a_9387=({I a_9384=v_lsm_r;I a_9385=((I)16UL);(I)(a_9384*a_9385);});(I)(a_9386+a_9387);});
-  v_lsm_w0=({I a_9388=v_lsm_p;I a_9389=((I)0UL);*(AI*)(a_9388+a_9389);});
-  v_lsm_w1=({I a_9390=v_lsm_p;I a_9391=((I)8UL);*(AI*)(a_9390+a_9391);});
-  if(({I a_9394=({I a_9392=v_lsm_w0;I a_9393=((I)255UL);(I)((U)a_9392&(U)a_9393);});I a_9395=IROP_MEM_LD;(I)(a_9394!=a_9395);})){
-    return ({I a_9396=((I)0UL);I a_9397=((I)1UL);(I)(a_9396-a_9397);});
+  v_lsm_p=({I a_9146=ir_base;I a_9147=({I a_9144=v_lsm_r;I a_9145=((I)16UL);(I)(a_9144*a_9145);});(I)(a_9146+a_9147);});
+  v_lsm_w0=({I a_9148=v_lsm_p;I a_9149=((I)0UL);*(AI*)(a_9148+a_9149);});
+  v_lsm_w1=({I a_9150=v_lsm_p;I a_9151=((I)8UL);*(AI*)(a_9150+a_9151);});
+  if(({I a_9154=({I a_9152=v_lsm_w0;I a_9153=((I)255UL);(I)((U)a_9152&(U)a_9153);});I a_9155=IROP_MEM_LD;(I)(a_9154!=a_9155);})){
+    return ({I a_9156=((I)0UL);I a_9157=((I)1UL);(I)(a_9156-a_9157);});
 }
-  if(({I a_9402=({I a_9400=({I a_9398=v_lsm_w0;I a_9399=((I)8UL);(I)((U)a_9398>>((U)a_9399&63));});I a_9401=((I)255UL);(I)((U)a_9400&(U)a_9401);});I a_9403=v_tw;(I)(a_9402!=a_9403);})){
-    return ({I a_9404=((I)0UL);I a_9405=((I)1UL);(I)(a_9404-a_9405);});
+  if(({I a_9162=({I a_9160=({I a_9158=v_lsm_w0;I a_9159=((I)8UL);(I)((U)a_9158>>((U)a_9159&63));});I a_9161=((I)255UL);(I)((U)a_9160&(U)a_9161);});I a_9163=v_tw;(I)(a_9162!=a_9163);})){
+    return ({I a_9164=((I)0UL);I a_9165=((I)1UL);(I)(a_9164-a_9165);});
 }
-  if(({I a_9410=({I a_9408=({I a_9406=v_lsm_w0;I a_9407=((I)16UL);(I)((U)a_9406>>((U)a_9407&63));});I a_9409=F_CHK;(I)((U)a_9408&(U)a_9409);});I a_9411=((I)0UL);(I)(a_9410!=a_9411);})){
-    return ({I a_9412=((I)0UL);I a_9413=((I)1UL);(I)(a_9412-a_9413);});
+  if(({I a_9170=({I a_9168=({I a_9166=v_lsm_w0;I a_9167=((I)16UL);(I)((U)a_9166>>((U)a_9167&63));});I a_9169=F_CHK;(I)((U)a_9168&(U)a_9169);});I a_9171=((I)0UL);(I)(a_9170!=a_9171);})){
+    return ({I a_9172=((I)0UL);I a_9173=((I)1UL);(I)(a_9172-a_9173);});
 }
-  if(({I a_9418=({I a_9416=({I a_9414=v_lsm_w1;I a_9415=((I)56UL);(I)((U)a_9414>>((U)a_9415&63));});I a_9417=((I)255UL);(I)((U)a_9416&(U)a_9417);});I a_9419=((I)0UL);(I)(a_9418!=a_9419);})){
-    return ({I a_9420=((I)0UL);I a_9421=((I)1UL);(I)(a_9420-a_9421);});
+  if(({I a_9178=({I a_9176=({I a_9174=v_lsm_w1;I a_9175=((I)56UL);(I)((U)a_9174>>((U)a_9175&63));});I a_9177=((I)255UL);(I)((U)a_9176&(U)a_9177);});I a_9179=((I)0UL);(I)(a_9178!=a_9179);})){
+    return ({I a_9180=((I)0UL);I a_9181=((I)1UL);(I)(a_9180-a_9181);});
 }
-  v_lsm_pk=({I a_9426=({I a_9424=({I a_9422=v_lsm_w1;I a_9423=((I)32UL);(I)((U)a_9422>>((U)a_9423&63));});I a_9425=((I)16777215UL);(I)((U)a_9424&(U)a_9425);});I a_9427=((I)1UL);(I)(a_9426-a_9427);});
-  if(({I a_9430=({I a_9428=v_lsm_pk;I a_9429=((I)15UL);(I)((U)a_9428&(U)a_9429);});I a_9431=((I)2UL);(I)(a_9430!=a_9431);})){
-    return ({I a_9432=((I)0UL);I a_9433=((I)1UL);(I)(a_9432-a_9433);});
+  v_lsm_pk=({I a_9186=({I a_9184=({I a_9182=v_lsm_w1;I a_9183=((I)32UL);(I)((U)a_9182>>((U)a_9183&63));});I a_9185=((I)16777215UL);(I)((U)a_9184&(U)a_9185);});I a_9187=((I)1UL);(I)(a_9186-a_9187);});
+  if(({I a_9190=({I a_9188=v_lsm_pk;I a_9189=((I)15UL);(I)((U)a_9188&(U)a_9189);});I a_9191=((I)2UL);(I)(a_9190!=a_9191);})){
+    return ({I a_9192=((I)0UL);I a_9193=((I)1UL);(I)(a_9192-a_9193);});
 }
-  v_lsm_t=({I a_9434=v_lsm_pk;I a_9435=((I)4UL);(I)((U)a_9434>>((U)a_9435&63));});
-  if(({I a_9436=v_lsm_t;I a_9437=((I)65536UL);(I)(a_9436>=a_9437);})){
-    return ({I a_9438=((I)0UL);I a_9439=((I)1UL);(I)(a_9438-a_9439);});
+  v_lsm_t=({I a_9194=v_lsm_pk;I a_9195=((I)4UL);(I)((U)a_9194>>((U)a_9195&63));});
+  if(({I a_9196=v_lsm_t;I a_9197=((I)65536UL);(I)(a_9196>=a_9197);})){
+    return ({I a_9198=((I)0UL);I a_9199=((I)1UL);(I)(a_9198-a_9199);});
 }
-  if(({I a_9449=({I a_9448=({I a_9446=({I a_9444=({I a_9440=arena;I a_9441=IR_ARG_AT;(I)(a_9440+a_9441);});I a_9445=({I a_9442=v_lsm_t;I a_9443=((I)4UL);(I)(a_9442*a_9443);});(I)*(AW*)(a_9444+a_9445);});I a_9447=((I)1UL);(I)(a_9446+a_9447);});sov_lir_x_imv(a_9448);});I a_9450=v_off;(I)(a_9449!=a_9450);})){
-    return ({I a_9451=((I)0UL);I a_9452=((I)1UL);(I)(a_9451-a_9452);});
+  if(({I a_9209=({I a_9208=({I a_9206=({I a_9204=({I a_9200=arena;I a_9201=IR_ARG_AT;(I)(a_9200+a_9201);});I a_9205=({I a_9202=v_lsm_t;I a_9203=((I)4UL);(I)(a_9202*a_9203);});(I)*(AW*)(a_9204+a_9205);});I a_9207=((I)1UL);(I)(a_9206+a_9207);});sov_lir_x_imv(a_9208);});I a_9210=v_off;(I)(a_9209!=a_9210);})){
+    return ({I a_9211=((I)0UL);I a_9212=((I)1UL);(I)(a_9211-a_9212);});
 }
-  v_lsm_t=({I a_9459=({I a_9457=({I a_9453=arena;I a_9454=IR_ARG_PV;(I)(a_9453+a_9454);});I a_9458=({I a_9455=v_lsm_t;I a_9456=((I)4UL);(I)(a_9455*a_9456);});(I)*(AW*)(a_9457+a_9458);});I a_9460=((I)1UL);(I)(a_9459-a_9460);});
-  if(({I a_9461=v_lsm_t;I a_9462=((I)0UL);(I)(a_9461<a_9462);})){
-    return ({I a_9463=((I)0UL);I a_9464=((I)1UL);(I)(a_9463-a_9464);});
+  v_lsm_t=({I a_9219=({I a_9217=({I a_9213=arena;I a_9214=IR_ARG_PV;(I)(a_9213+a_9214);});I a_9218=({I a_9215=v_lsm_t;I a_9216=((I)4UL);(I)(a_9215*a_9216);});(I)*(AW*)(a_9217+a_9218);});I a_9220=((I)1UL);(I)(a_9219-a_9220);});
+  if(({I a_9221=v_lsm_t;I a_9222=((I)0UL);(I)(a_9221<a_9222);})){
+    return ({I a_9223=((I)0UL);I a_9224=((I)1UL);(I)(a_9223-a_9224);});
 }
-  v_lsm_s=({I a_9473=({I a_9471=({I a_9469=({I a_9465=arena;I a_9466=IR_ARG_AT;(I)(a_9465+a_9466);});I a_9470=({I a_9467=v_lsm_t;I a_9468=((I)4UL);(I)(a_9467*a_9468);});(I)*(AW*)(a_9469+a_9470);});I a_9472=((I)1UL);(I)(a_9471+a_9472);});sov_lir_x_srslot(a_9473);});
-  if(({I a_9474=v_lsm_s;I a_9475=((I)0UL);(I)(a_9474<a_9475);})){
-    return ({I a_9476=((I)0UL);I a_9477=((I)1UL);(I)(a_9476-a_9477);});
+  v_lsm_s=({I a_9233=({I a_9231=({I a_9229=({I a_9225=arena;I a_9226=IR_ARG_AT;(I)(a_9225+a_9226);});I a_9230=({I a_9227=v_lsm_t;I a_9228=((I)4UL);(I)(a_9227*a_9228);});(I)*(AW*)(a_9229+a_9230);});I a_9232=((I)1UL);(I)(a_9231+a_9232);});sov_lir_x_srslot(a_9233);});
+  if(({I a_9234=v_lsm_s;I a_9235=((I)0UL);(I)(a_9234<a_9235);})){
+    return ({I a_9236=((I)0UL);I a_9237=((I)1UL);(I)(a_9236-a_9237);});
 }
-  if(({I a_9480=({I a_9478=v_lsm_r;I a_9479=v_start;sov_lir_x_slp_mark(a_9478,a_9479);});I a_9481=((I)0UL);(I)(a_9480==a_9481);})){
-    return ({I a_9482=((I)0UL);I a_9483=((I)1UL);(I)(a_9482-a_9483);});
+  if(({I a_9240=({I a_9238=v_lsm_r;I a_9239=v_start;sov_lir_x_slp_mark(a_9238,a_9239);});I a_9241=((I)0UL);(I)(a_9240==a_9241);})){
+    return ({I a_9242=((I)0UL);I a_9243=((I)1UL);(I)(a_9242-a_9243);});
 }
   return v_lsm_s;
   return 0;
 }
 I k_compiler_auto_lir_x_vec_match(I v_head,I v_n){
-  if(({I a_9486=({I a_9484=v_head;I a_9485=v_n;sov_lir_x_vec_linear(a_9484,a_9485);});I a_9487=((I)0UL);(I)(a_9486>a_9487);})){
+  if(({I a_9246=({I a_9244=v_head;I a_9245=v_n;sov_lir_x_vec_linear(a_9244,a_9245);});I a_9247=((I)0UL);(I)(a_9246>a_9247);})){
     return lir_vec_k;
 }
-  return ({I a_9488=v_head;I a_9489=v_n;sov_lir_x_vec_byte(a_9488,a_9489);});
+  return ({I a_9248=v_head;I a_9249=v_n;sov_lir_x_vec_byte(a_9248,a_9249);});
   return 0;
 }
 I k_compiler_auto_lir_x_vdef(I v_v){
   I v_lvf_j=0,v_lvf_p=0,v_lvf_r=0;
   v_lvf_j=((I)0UL);
-  while(({I a_9490=v_lvf_j;I a_9491=((I)8UL);(I)(a_9490<a_9491);})){
-    if(({I a_9492=v_v;I a_9493=((I)1UL);(I)(a_9492<a_9493);})){
-      return ({I a_9494=((I)0UL);I a_9495=((I)1UL);(I)(a_9494-a_9495);});
+  while(({I a_9250=v_lvf_j;I a_9251=((I)8UL);(I)(a_9250<a_9251);})){
+    if(({I a_9252=v_v;I a_9253=((I)1UL);(I)(a_9252<a_9253);})){
+      return ({I a_9254=((I)0UL);I a_9255=((I)1UL);(I)(a_9254-a_9255);});
   }
-    if(({I a_9498=v_v;I a_9499=({I a_9496=ir_vn;I a_9497=((I)1UL);(I)(a_9496+a_9497);});(I)(a_9498>a_9499);})){
-      return ({I a_9500=((I)0UL);I a_9501=((I)1UL);(I)(a_9500-a_9501);});
+    if(({I a_9258=v_v;I a_9259=({I a_9256=ir_vn;I a_9257=((I)1UL);(I)(a_9256+a_9257);});(I)(a_9258>a_9259);})){
+      return ({I a_9260=((I)0UL);I a_9261=((I)1UL);(I)(a_9260-a_9261);});
   }
-    if(({I a_9502=v_v;I a_9503=IR_VMAX;(I)(a_9502>a_9503);})){
-      return ({I a_9504=((I)0UL);I a_9505=((I)1UL);(I)(a_9504-a_9505);});
+    if(({I a_9262=v_v;I a_9263=IR_VMAX;(I)(a_9262>a_9263);})){
+      return ({I a_9264=((I)0UL);I a_9265=((I)1UL);(I)(a_9264-a_9265);});
   }
-    v_lvf_r=({I a_9510=({I a_9506=arena;I a_9507=IR_VDEF_AT;(I)(a_9506+a_9507);});I a_9511=({I a_9508=v_v;I a_9509=((I)8UL);(I)(a_9508*a_9509);});*(AI*)(a_9510+a_9511);});
-    if(({I a_9512=v_lvf_r;I a_9513=((I)0UL);(I)(a_9512<a_9513);})){
-      return ({I a_9514=((I)0UL);I a_9515=((I)1UL);(I)(a_9514-a_9515);});
+    v_lvf_r=({I a_9270=({I a_9266=arena;I a_9267=IR_VDEF_AT;(I)(a_9266+a_9267);});I a_9271=({I a_9268=v_v;I a_9269=((I)8UL);(I)(a_9268*a_9269);});*(AI*)(a_9270+a_9271);});
+    if(({I a_9272=v_lvf_r;I a_9273=((I)0UL);(I)(a_9272<a_9273);})){
+      return ({I a_9274=((I)0UL);I a_9275=((I)1UL);(I)(a_9274-a_9275);});
   }
-    v_lvf_p=({I a_9518=ir_base;I a_9519=({I a_9516=v_lvf_r;I a_9517=((I)16UL);(I)(a_9516*a_9517);});(I)(a_9518+a_9519);});
-    if(({I a_9524=({I a_9522=({I a_9520=v_lvf_p;I a_9521=((I)0UL);*(AI*)(a_9520+a_9521);});I a_9523=((I)255UL);(I)((U)a_9522&(U)a_9523);});I a_9525=IROP_MOV;(I)(a_9524!=a_9525);})){
+    v_lvf_p=({I a_9278=ir_base;I a_9279=({I a_9276=v_lvf_r;I a_9277=((I)16UL);(I)(a_9276*a_9277);});(I)(a_9278+a_9279);});
+    if(({I a_9284=({I a_9282=({I a_9280=v_lvf_p;I a_9281=((I)0UL);*(AI*)(a_9280+a_9281);});I a_9283=((I)255UL);(I)((U)a_9282&(U)a_9283);});I a_9285=IROP_MOV;(I)(a_9284!=a_9285);})){
       return v_lvf_r;
   }
-    v_v=({I a_9530=({I a_9528=({I a_9526=v_lvf_p;I a_9527=((I)8UL);*(AI*)(a_9526+a_9527);});I a_9529=((I)8UL);(I)((U)a_9528>>((U)a_9529&63));});I a_9531=((I)16777215UL);(I)((U)a_9530&(U)a_9531);});
-    v_lvf_j=({I a_9532=v_lvf_j;I a_9533=((I)1UL);(I)(a_9532+a_9533);});
+    v_v=({I a_9290=({I a_9288=({I a_9286=v_lvf_p;I a_9287=((I)8UL);*(AI*)(a_9286+a_9287);});I a_9289=((I)8UL);(I)((U)a_9288>>((U)a_9289&63));});I a_9291=((I)16777215UL);(I)((U)a_9290&(U)a_9291);});
+    v_lvf_j=({I a_9292=v_lvf_j;I a_9293=((I)1UL);(I)(a_9292+a_9293);});
 }
-  return ({I a_9534=((I)0UL);I a_9535=((I)1UL);(I)(a_9534-a_9535);});
+  return ({I a_9294=((I)0UL);I a_9295=((I)1UL);(I)(a_9294-a_9295);});
   return 0;
 }
 I k_compiler_auto_lir_x_lhom(I v_s){
-  if(({I a_9536=v_s;I a_9537=((I)0UL);(I)(a_9536>=a_9537);})){
-    if(({I a_9538=v_s;I a_9539=((I)4096UL);(I)(a_9538<a_9539);})){
-      return ({I a_9544=({I a_9540=arena;I a_9541=IR_LHOM_AT;(I)(a_9540+a_9541);});I a_9545=({I a_9542=v_s;I a_9543=((I)4UL);(I)(a_9542*a_9543);});(I)*(AW*)(a_9544+a_9545);});
+  if(({I a_9296=v_s;I a_9297=((I)0UL);(I)(a_9296>=a_9297);})){
+    if(({I a_9298=v_s;I a_9299=((I)4096UL);(I)(a_9298<a_9299);})){
+      return ({I a_9304=({I a_9300=arena;I a_9301=IR_LHOM_AT;(I)(a_9300+a_9301);});I a_9305=({I a_9302=v_s;I a_9303=((I)4UL);(I)(a_9302*a_9303);});(I)*(AW*)(a_9304+a_9305);});
   }
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_lir_x_xhom(I v_v){
-  if(({I a_9546=lir_xon;I a_9547=((I)0UL);(I)(a_9546==a_9547);})){
+  if(({I a_9306=lir_xon;I a_9307=((I)0UL);(I)(a_9306==a_9307);})){
     return ((I)0UL);
 }
-  if(({I a_9548=v_v;I a_9549=((I)1UL);(I)(a_9548>=a_9549);})){
-    if(({I a_9550=v_v;I a_9551=IR_VMAX;(I)(a_9550<=a_9551);})){
-      return ({I a_9556=({I a_9552=arena;I a_9553=IR_XHOM_AT;(I)(a_9552+a_9553);});I a_9557=({I a_9554=v_v;I a_9555=((I)4UL);(I)(a_9554*a_9555);});(I)*(AW*)(a_9556+a_9557);});
+  if(({I a_9308=v_v;I a_9309=((I)1UL);(I)(a_9308>=a_9309);})){
+    if(({I a_9310=v_v;I a_9311=IR_VMAX;(I)(a_9310<=a_9311);})){
+      return ({I a_9316=({I a_9312=arena;I a_9313=IR_XHOM_AT;(I)(a_9312+a_9313);});I a_9317=({I a_9314=v_v;I a_9315=((I)4UL);(I)(a_9314*a_9315);});(I)*(AW*)(a_9316+a_9317);});
   }
 }
   return ((I)0UL);
@@ -6326,117 +6331,117 @@ I k_compiler_auto_lir_x_xhom(I v_v){
 }
 I k_compiler_auto_cfg_dom_walk(I v_a,I v_b){
   I v_dw_k=0,v_dw_n=0;
-  if(({I a_9558=v_a;I a_9559=((I)0UL);(I)(a_9558==a_9559);})){
+  if(({I a_9318=v_a;I a_9319=((I)0UL);(I)(a_9318==a_9319);})){
     return ((I)1UL);
 }
-  if(({I a_9560=v_a;I a_9561=NONE32;(I)(a_9560==a_9561);})){
+  if(({I a_9320=v_a;I a_9321=NONE32;(I)(a_9320==a_9321);})){
     return ((I)0UL);
 }
-  if(({I a_9562=v_b;I a_9563=NONE32;(I)(a_9562==a_9563);})){
+  if(({I a_9322=v_b;I a_9323=NONE32;(I)(a_9322==a_9323);})){
     return ((I)0UL);
 }
   v_dw_k=v_b;
   v_dw_n=((I)0UL);
-  while(({I a_9564=v_dw_n;I a_9565=((I)4096UL);(I)(a_9564<a_9565);})){
-    v_dw_n=({I a_9566=v_dw_n;I a_9567=((I)1UL);(I)(a_9566+a_9567);});
-    if(({I a_9568=v_dw_k;I a_9569=v_a;(I)(a_9568==a_9569);})){
+  while(({I a_9324=v_dw_n;I a_9325=((I)4096UL);(I)(a_9324<a_9325);})){
+    v_dw_n=({I a_9326=v_dw_n;I a_9327=((I)1UL);(I)(a_9326+a_9327);});
+    if(({I a_9328=v_dw_k;I a_9329=v_a;(I)(a_9328==a_9329);})){
       return ((I)1UL);
   }
-    if(({I a_9570=v_dw_k;I a_9571=NONE32;(I)(a_9570==a_9571);})){
+    if(({I a_9330=v_dw_k;I a_9331=NONE32;(I)(a_9330==a_9331);})){
       return ((I)0UL);
   }
-    if(({I a_9572=v_dw_k;I a_9573=((I)0UL);(I)(a_9572==a_9573);})){
+    if(({I a_9332=v_dw_k;I a_9333=((I)0UL);(I)(a_9332==a_9333);})){
       return ((I)1UL);
   }
-    v_dw_k=({I a_9580=({I a_9578=({I a_9574=cfg_base;I a_9575=((I)819200UL);(I)(a_9574+a_9575);});I a_9579=({I a_9576=v_dw_k;I a_9577=((I)4UL);(I)(a_9576*a_9577);});(I)(a_9578+a_9579);});I a_9581=((I)0UL);(I)*(AW*)(a_9580+a_9581);});
+    v_dw_k=({I a_9340=({I a_9338=({I a_9334=cfg_base;I a_9335=((I)819200UL);(I)(a_9334+a_9335);});I a_9339=({I a_9336=v_dw_k;I a_9337=((I)4UL);(I)(a_9336*a_9337);});(I)(a_9338+a_9339);});I a_9341=((I)0UL);(I)*(AW*)(a_9340+a_9341);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_source_maybe_sugar(I v_p,I v_q,I v_z){
   I v_a=0,v_b=0,v_c=0,v_word=0;
-  while(({I a_9584=({I a_9582=v_q;I a_9583=((I)8UL);(I)(a_9582+a_9583);});I a_9585=v_z;(I)(a_9584<=a_9585);})){
-    v_word=({I a_9586=v_p;I a_9587=v_q;*(AI*)(a_9586+a_9587);});
-    v_a=({I a_9588=v_word;I a_9589=((I)4268070197446523707UL);(I)((U)a_9588^(U)a_9589);});
-    v_b=({I a_9590=v_word;I a_9591=((I)4485090715960753726UL);(I)((U)a_9590^(U)a_9591);});
-    if(({I a_9606=({I a_9604=({I a_9602=({I a_9595=({I a_9592=v_a;I a_9593=((I)72340172838076673UL);(I)((U)a_9592-(U)a_9593);});I a_9596=({I a_9594=v_a;(I)~(U)a_9594;});(I)((U)a_9595&(U)a_9596);});I a_9603=({I a_9600=({I a_9597=v_b;I a_9598=((I)72340172838076673UL);(I)((U)a_9597-(U)a_9598);});I a_9601=({I a_9599=v_b;(I)~(U)a_9599;});(I)((U)a_9600&(U)a_9601);});(I)((U)a_9602|(U)a_9603);});I a_9605=((I)9259542123273814144UL);(I)((U)a_9604&(U)a_9605);});I a_9607=((I)0UL);(I)(a_9606!=a_9607);})){
+  while(({I a_9344=({I a_9342=v_q;I a_9343=((I)8UL);(I)(a_9342+a_9343);});I a_9345=v_z;(I)(a_9344<=a_9345);})){
+    v_word=({I a_9346=v_p;I a_9347=v_q;*(AI*)(a_9346+a_9347);});
+    v_a=({I a_9348=v_word;I a_9349=((I)4268070197446523707UL);(I)((U)a_9348^(U)a_9349);});
+    v_b=({I a_9350=v_word;I a_9351=((I)4485090715960753726UL);(I)((U)a_9350^(U)a_9351);});
+    if(({I a_9366=({I a_9364=({I a_9362=({I a_9355=({I a_9352=v_a;I a_9353=((I)72340172838076673UL);(I)((U)a_9352-(U)a_9353);});I a_9356=({I a_9354=v_a;(I)~(U)a_9354;});(I)((U)a_9355&(U)a_9356);});I a_9363=({I a_9360=({I a_9357=v_b;I a_9358=((I)72340172838076673UL);(I)((U)a_9357-(U)a_9358);});I a_9361=({I a_9359=v_b;(I)~(U)a_9359;});(I)((U)a_9360&(U)a_9361);});(I)((U)a_9362|(U)a_9363);});I a_9365=((I)9259542123273814144UL);(I)((U)a_9364&(U)a_9365);});I a_9367=((I)0UL);(I)(a_9366!=a_9367);})){
       return ((I)1UL);
   }
-    v_q=({I a_9608=v_q;I a_9609=((I)8UL);(I)(a_9608+a_9609);});
+    v_q=({I a_9368=v_q;I a_9369=((I)8UL);(I)(a_9368+a_9369);});
 }
-  while(({I a_9610=v_q;I a_9611=v_z;(I)(a_9610<a_9611);})){
-    v_c=({I a_9612=v_p;I a_9613=v_q;(I)*(B*)(a_9612+a_9613);});
-    if((({I a_9614=v_c;I a_9615=((I)59UL);(I)(a_9614==a_9615);})||({I a_9616=v_c;I a_9617=((I)62UL);(I)(a_9616==a_9617);}))){
+  while(({I a_9370=v_q;I a_9371=v_z;(I)(a_9370<a_9371);})){
+    v_c=({I a_9372=v_p;I a_9373=v_q;(I)*(B*)(a_9372+a_9373);});
+    if((({I a_9374=v_c;I a_9375=((I)59UL);(I)(a_9374==a_9375);})||({I a_9376=v_c;I a_9377=((I)62UL);(I)(a_9376==a_9377);}))){
       return ((I)1UL);
   }
-    v_q=({I a_9618=v_q;I a_9619=((I)1UL);(I)(a_9618+a_9619);});
+    v_q=({I a_9378=v_q;I a_9379=((I)1UL);(I)(a_9378+a_9379);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_dbytes(I v_p,I v_n){
   I v_c=0,v_e=0,v_i=0,v_o=0,v_plain=0,v_slash=0;
-  if(({I a_9624=({I a_9622=({I a_9620=dlen;I a_9621=v_n;(I)(a_9620+a_9621);});I a_9623=((I)16UL);(I)(a_9622+a_9623);});I a_9625=DATA_CAP;(I)(a_9624>a_9625);})){
+  if(({I a_9384=({I a_9382=({I a_9380=dlen;I a_9381=v_n;(I)(a_9380+a_9381);});I a_9383=((I)16UL);(I)(a_9382+a_9383);});I a_9385=DATA_CAP;(I)(a_9384>a_9385);})){
     bad=((I)55UL);
 }
-  if(({I a_9626=bad;I a_9627=((I)55UL);(I)(a_9626==a_9627);})){
+  if(({I a_9386=bad;I a_9387=((I)55UL);(I)(a_9386==a_9387);})){
     return ((I)0UL);
 }
   v_o=dlen;
   v_i=((I)0UL);
-  while(({I a_9630=({I a_9628=v_i;I a_9629=((I)8UL);(I)(a_9628+a_9629);});I a_9631=v_n;(I)(a_9630<=a_9631);})){
-    v_plain=({I a_9634=src;I a_9635=({I a_9632=v_p;I a_9633=v_i;(I)(a_9632+a_9633);});*(AI*)(a_9634+a_9635);});
-    v_slash=({I a_9636=v_plain;I a_9637=((I)6655295901103053916UL);(I)((U)a_9636^(U)a_9637);});
-    if(({I a_9645=({I a_9643=({I a_9641=({I a_9638=v_slash;I a_9639=((I)72340172838076673UL);(I)((U)a_9638-(U)a_9639);});I a_9642=({I a_9640=v_slash;(I)~(U)a_9640;});(I)((U)a_9641&(U)a_9642);});I a_9644=((I)9259542123273814144UL);(I)((U)a_9643&(U)a_9644);});I a_9646=((I)0UL);(I)(a_9645!=a_9646);})){
+  while(({I a_9390=({I a_9388=v_i;I a_9389=((I)8UL);(I)(a_9388+a_9389);});I a_9391=v_n;(I)(a_9390<=a_9391);})){
+    v_plain=({I a_9394=src;I a_9395=({I a_9392=v_p;I a_9393=v_i;(I)(a_9392+a_9393);});*(AI*)(a_9394+a_9395);});
+    v_slash=({I a_9396=v_plain;I a_9397=((I)6655295901103053916UL);(I)((U)a_9396^(U)a_9397);});
+    if(({I a_9405=({I a_9403=({I a_9401=({I a_9398=v_slash;I a_9399=((I)72340172838076673UL);(I)((U)a_9398-(U)a_9399);});I a_9402=({I a_9400=v_slash;(I)~(U)a_9400;});(I)((U)a_9401&(U)a_9402);});I a_9404=((I)9259542123273814144UL);(I)((U)a_9403&(U)a_9404);});I a_9406=((I)0UL);(I)(a_9405!=a_9406);})){
       break;
   }
-    ({I a_9647=dbuf;I a_9648=dlen;I a_9649=v_plain;(*(AI*)(a_9647+a_9648)=a_9649,(I)a_9649);});
-    dlen=({I a_9650=dlen;I a_9651=((I)8UL);(I)(a_9650+a_9651);});
-    v_i=({I a_9652=v_i;I a_9653=((I)8UL);(I)(a_9652+a_9653);});
+    ({I a_9407=dbuf;I a_9408=dlen;I a_9409=v_plain;(*(AI*)(a_9407+a_9408)=a_9409,(I)a_9409);});
+    dlen=({I a_9410=dlen;I a_9411=((I)8UL);(I)(a_9410+a_9411);});
+    v_i=({I a_9412=v_i;I a_9413=((I)8UL);(I)(a_9412+a_9413);});
 }
-  while(({I a_9654=v_i;I a_9655=v_n;(I)(a_9654<a_9655);})){
-    v_c=({I a_9658=src;I a_9659=({I a_9656=v_p;I a_9657=v_i;(I)(a_9656+a_9657);});(I)*(B*)(a_9658+a_9659);});
-    if(({I a_9660=v_c;I a_9661=((I)92UL);(I)(a_9660==a_9661);})){
-      if(({I a_9664=({I a_9662=v_i;I a_9663=((I)1UL);(I)(a_9662+a_9663);});I a_9665=v_n;(I)(a_9664<a_9665);})){
-        v_e=({I a_9670=src;I a_9671=({I a_9668=({I a_9666=v_p;I a_9667=v_i;(I)(a_9666+a_9667);});I a_9669=((I)1UL);(I)(a_9668+a_9669);});(I)*(B*)(a_9670+a_9671);});
-        if(({I a_9672=v_e;I a_9673=((I)110UL);(I)(a_9672==a_9673);})){
+  while(({I a_9414=v_i;I a_9415=v_n;(I)(a_9414<a_9415);})){
+    v_c=({I a_9418=src;I a_9419=({I a_9416=v_p;I a_9417=v_i;(I)(a_9416+a_9417);});(I)*(B*)(a_9418+a_9419);});
+    if(({I a_9420=v_c;I a_9421=((I)92UL);(I)(a_9420==a_9421);})){
+      if(({I a_9424=({I a_9422=v_i;I a_9423=((I)1UL);(I)(a_9422+a_9423);});I a_9425=v_n;(I)(a_9424<a_9425);})){
+        v_e=({I a_9430=src;I a_9431=({I a_9428=({I a_9426=v_p;I a_9427=v_i;(I)(a_9426+a_9427);});I a_9429=((I)1UL);(I)(a_9428+a_9429);});(I)*(B*)(a_9430+a_9431);});
+        if(({I a_9432=v_e;I a_9433=((I)110UL);(I)(a_9432==a_9433);})){
           v_c=((I)10UL);
-          v_i=({I a_9674=v_i;I a_9675=((I)1UL);(I)(a_9674+a_9675);});
+          v_i=({I a_9434=v_i;I a_9435=((I)1UL);(I)(a_9434+a_9435);});
       }
-        if(({I a_9676=v_e;I a_9677=((I)116UL);(I)(a_9676==a_9677);})){
+        if(({I a_9436=v_e;I a_9437=((I)116UL);(I)(a_9436==a_9437);})){
           v_c=((I)9UL);
-          v_i=({I a_9678=v_i;I a_9679=((I)1UL);(I)(a_9678+a_9679);});
+          v_i=({I a_9438=v_i;I a_9439=((I)1UL);(I)(a_9438+a_9439);});
       }
-        if(({I a_9680=v_e;I a_9681=((I)114UL);(I)(a_9680==a_9681);})){
+        if(({I a_9440=v_e;I a_9441=((I)114UL);(I)(a_9440==a_9441);})){
           v_c=((I)13UL);
-          v_i=({I a_9682=v_i;I a_9683=((I)1UL);(I)(a_9682+a_9683);});
+          v_i=({I a_9442=v_i;I a_9443=((I)1UL);(I)(a_9442+a_9443);});
       }
-        if(({I a_9684=v_e;I a_9685=((I)92UL);(I)(a_9684==a_9685);})){
+        if(({I a_9444=v_e;I a_9445=((I)92UL);(I)(a_9444==a_9445);})){
           v_c=((I)92UL);
-          v_i=({I a_9686=v_i;I a_9687=((I)1UL);(I)(a_9686+a_9687);});
+          v_i=({I a_9446=v_i;I a_9447=((I)1UL);(I)(a_9446+a_9447);});
       }
-        if(({I a_9688=v_e;I a_9689=((I)34UL);(I)(a_9688==a_9689);})){
+        if(({I a_9448=v_e;I a_9449=((I)34UL);(I)(a_9448==a_9449);})){
           v_c=((I)34UL);
-          v_i=({I a_9690=v_i;I a_9691=((I)1UL);(I)(a_9690+a_9691);});
+          v_i=({I a_9450=v_i;I a_9451=((I)1UL);(I)(a_9450+a_9451);});
       }
-        if(({I a_9692=v_e;I a_9693=((I)39UL);(I)(a_9692==a_9693);})){
+        if(({I a_9452=v_e;I a_9453=((I)39UL);(I)(a_9452==a_9453);})){
           v_c=((I)39UL);
-          v_i=({I a_9694=v_i;I a_9695=((I)1UL);(I)(a_9694+a_9695);});
+          v_i=({I a_9454=v_i;I a_9455=((I)1UL);(I)(a_9454+a_9455);});
       }
     }
   }
-    ({I a_9696=dbuf;I a_9697=dlen;I a_9698=v_c;(*(B*)(a_9696+a_9697)=(B)a_9698,(I)a_9698);});
-    dlen=({I a_9699=dlen;I a_9700=((I)1UL);(I)(a_9699+a_9700);});
-    v_i=({I a_9701=v_i;I a_9702=((I)1UL);(I)(a_9701+a_9702);});
+    ({I a_9456=dbuf;I a_9457=dlen;I a_9458=v_c;(*(B*)(a_9456+a_9457)=(B)a_9458,(I)a_9458);});
+    dlen=({I a_9459=dlen;I a_9460=((I)1UL);(I)(a_9459+a_9460);});
+    v_i=({I a_9461=v_i;I a_9462=((I)1UL);(I)(a_9461+a_9462);});
 }
   return v_o;
   return 0;
 }
 I k_compiler_auto_dstrz(I v_q,I v_n){
   I v_o=0;
-  v_o=({I a_9703=v_q;I a_9704=v_n;sov_dbytes(a_9703,a_9704);});
-  ({I a_9705=dbuf;I a_9706=dlen;I a_9707=((I)0UL);(*(B*)(a_9705+a_9706)=(B)a_9707,(I)a_9707);});
-  dlen=({I a_9708=dlen;I a_9709=((I)1UL);(I)(a_9708+a_9709);});
+  v_o=({I a_9463=v_q;I a_9464=v_n;sov_dbytes(a_9463,a_9464);});
+  ({I a_9465=dbuf;I a_9466=dlen;I a_9467=((I)0UL);(*(B*)(a_9465+a_9466)=(B)a_9467,(I)a_9467);});
+  dlen=({I a_9468=dlen;I a_9469=((I)1UL);(I)(a_9468+a_9469);});
   return v_o;
   return 0;
 }
@@ -6444,11 +6449,11 @@ I k_compiler_auto_native_hex(I v_p,I v_n){
   I v_nh_b=0,v_nh_i=0,v_nh_v=0;
   v_nh_v=((I)0UL);
   v_nh_i=((I)0UL);
-  while(({I a_9710=v_nh_i;I a_9711=v_n;(I)(a_9710<a_9711);})){
-    v_nh_b=({I a_9712=v_p;I a_9713=v_nh_i;(I)*(B*)(a_9712+a_9713);});
-    v_nh_b=({I a_9722=({I a_9714=v_nh_b;I a_9715=((I)15UL);(I)((U)a_9714&(U)a_9715);});I a_9723=({I a_9720=({I a_9718=({I a_9716=v_nh_b;I a_9717=((I)64UL);(I)((U)a_9716&(U)a_9717);});I a_9719=((I)6UL);(I)((U)a_9718>>((U)a_9719&63));});I a_9721=((I)9UL);(I)(a_9720*a_9721);});(I)(a_9722+a_9723);});
-    v_nh_v=({I a_9726=({I a_9724=v_nh_v;I a_9725=((I)16UL);(I)(a_9724*a_9725);});I a_9727=v_nh_b;(I)(a_9726+a_9727);});
-    v_nh_i=({I a_9728=v_nh_i;I a_9729=((I)1UL);(I)(a_9728+a_9729);});
+  while(({I a_9470=v_nh_i;I a_9471=v_n;(I)(a_9470<a_9471);})){
+    v_nh_b=({I a_9472=v_p;I a_9473=v_nh_i;(I)*(B*)(a_9472+a_9473);});
+    v_nh_b=({I a_9482=({I a_9474=v_nh_b;I a_9475=((I)15UL);(I)((U)a_9474&(U)a_9475);});I a_9483=({I a_9480=({I a_9478=({I a_9476=v_nh_b;I a_9477=((I)64UL);(I)((U)a_9476&(U)a_9477);});I a_9479=((I)6UL);(I)((U)a_9478>>((U)a_9479&63));});I a_9481=((I)9UL);(I)(a_9480*a_9481);});(I)(a_9482+a_9483);});
+    v_nh_v=({I a_9486=({I a_9484=v_nh_v;I a_9485=((I)16UL);(I)(a_9484*a_9485);});I a_9487=v_nh_b;(I)(a_9486+a_9487);});
+    v_nh_i=({I a_9488=v_nh_i;I a_9489=((I)1UL);(I)(a_9488+a_9489);});
 }
   return v_nh_v;
   return 0;
@@ -6456,106 +6461,106 @@ I k_compiler_auto_native_hex(I v_p,I v_n){
 I k_compiler_auto_native_reloc(I v_m,I v_n,I v_start,I v_owner,I v_dry){
   I v_dummy=0,v_nr_argc=0,v_nr_at=0,v_nr_count=0,v_nr_delta=0,v_nr_hash=0,v_nr_i=0,v_nr_len=0,v_nr_ref=0,v_nr_row=0,v_nr_slot=0,v_nr_sym=0,v_nr_tag=0;
   v_nr_i=((I)0UL);
-  while(({I a_9730=v_nr_i;I a_9731=v_n;(I)(a_9730<a_9731);})){
-    v_nr_tag=({I a_9732=v_m;I a_9733=v_nr_i;(I)*(B*)(a_9732+a_9733);});
-    v_nr_i=({I a_9734=v_nr_i;I a_9735=((I)1UL);(I)(a_9734+a_9735);});
-    if(({I a_9736=v_nr_tag;I a_9737=((I)71UL);(I)(a_9736==a_9737);})){
-      v_nr_len=({I a_9738=v_m;I a_9739=v_nr_i;(I)*(AW*)(a_9738+a_9739);});
-      v_nr_hash=({I a_9742=v_m;I a_9743=({I a_9740=v_nr_i;I a_9741=((I)4UL);(I)(a_9740+a_9741);});*(AI*)(a_9742+a_9743);});
-      v_nr_i=({I a_9744=v_nr_i;I a_9745=((I)12UL);(I)(a_9744+a_9745);});
-      if(({I a_9746=v_dry;I a_9747=((I)0UL);(I)(a_9746!=a_9747);})){
-        if(({I a_9751=({I a_9748=v_owner;I a_9749=v_nr_len;I a_9750=v_nr_hash;sov_native_bodyok(a_9748,a_9749,a_9750);});I a_9752=((I)0UL);(I)(a_9751==a_9752);})){
+  while(({I a_9490=v_nr_i;I a_9491=v_n;(I)(a_9490<a_9491);})){
+    v_nr_tag=({I a_9492=v_m;I a_9493=v_nr_i;(I)*(B*)(a_9492+a_9493);});
+    v_nr_i=({I a_9494=v_nr_i;I a_9495=((I)1UL);(I)(a_9494+a_9495);});
+    if(({I a_9496=v_nr_tag;I a_9497=((I)71UL);(I)(a_9496==a_9497);})){
+      v_nr_len=({I a_9498=v_m;I a_9499=v_nr_i;(I)*(AW*)(a_9498+a_9499);});
+      v_nr_hash=({I a_9502=v_m;I a_9503=({I a_9500=v_nr_i;I a_9501=((I)4UL);(I)(a_9500+a_9501);});*(AI*)(a_9502+a_9503);});
+      v_nr_i=({I a_9504=v_nr_i;I a_9505=((I)12UL);(I)(a_9504+a_9505);});
+      if(({I a_9506=v_dry;I a_9507=((I)0UL);(I)(a_9506!=a_9507);})){
+        if(({I a_9511=({I a_9508=v_owner;I a_9509=v_nr_len;I a_9510=v_nr_hash;sov_native_bodyok(a_9508,a_9509,a_9510);});I a_9512=((I)0UL);(I)(a_9511==a_9512);})){
           return ((I)0UL);
       }
     }
   }
-    if(({I a_9753=v_nr_tag;I a_9754=((I)66UL);(I)(a_9753==a_9754);})){
-      v_nr_sym=({I a_9763=({I a_9755=v_m;I a_9756=v_nr_i;(I)*(B*)(a_9755+a_9756);});I a_9764=({I a_9761=({I a_9759=v_m;I a_9760=({I a_9757=v_nr_i;I a_9758=((I)1UL);(I)(a_9757+a_9758);});(I)*(B*)(a_9759+a_9760);});I a_9762=((I)256UL);(I)(a_9761*a_9762);});(I)(a_9763+a_9764);});
-      v_nr_i=({I a_9765=v_nr_i;I a_9766=((I)2UL);(I)(a_9765+a_9766);});
-      if(({I a_9767=v_dry;I a_9768=((I)0UL);(I)(a_9767!=a_9768);})){
-        if(({I a_9771=({I a_9769=v_nr_sym;I a_9770=v_dry;sov_native_dependency(a_9769,a_9770);});I a_9772=((I)0UL);(I)(a_9771==a_9772);})){
+    if(({I a_9513=v_nr_tag;I a_9514=((I)66UL);(I)(a_9513==a_9514);})){
+      v_nr_sym=({I a_9523=({I a_9515=v_m;I a_9516=v_nr_i;(I)*(B*)(a_9515+a_9516);});I a_9524=({I a_9521=({I a_9519=v_m;I a_9520=({I a_9517=v_nr_i;I a_9518=((I)1UL);(I)(a_9517+a_9518);});(I)*(B*)(a_9519+a_9520);});I a_9522=((I)256UL);(I)(a_9521*a_9522);});(I)(a_9523+a_9524);});
+      v_nr_i=({I a_9525=v_nr_i;I a_9526=((I)2UL);(I)(a_9525+a_9526);});
+      if(({I a_9527=v_dry;I a_9528=((I)0UL);(I)(a_9527!=a_9528);})){
+        if(({I a_9531=({I a_9529=v_nr_sym;I a_9530=v_dry;sov_native_dependency(a_9529,a_9530);});I a_9532=((I)0UL);(I)(a_9531==a_9532);})){
           return ((I)0UL);
       }
     }
   }
     v_nr_ref=((I)0UL);
     v_nr_argc=((I)0UL);
-    if((({I a_9773=v_nr_tag;I a_9774=((I)68UL);(I)(a_9773==a_9774);})||({I a_9775=v_nr_tag;I a_9776=((I)67UL);(I)(a_9775==a_9776);}))){
-      v_nr_sym=({I a_9785=({I a_9777=v_m;I a_9778=v_nr_i;(I)*(B*)(a_9777+a_9778);});I a_9786=({I a_9783=({I a_9781=v_m;I a_9782=({I a_9779=v_nr_i;I a_9780=((I)1UL);(I)(a_9779+a_9780);});(I)*(B*)(a_9781+a_9782);});I a_9784=((I)256UL);(I)(a_9783*a_9784);});(I)(a_9785+a_9786);});
-      v_nr_i=({I a_9787=v_nr_i;I a_9788=((I)2UL);(I)(a_9787+a_9788);});
-      if(({I a_9789=v_dry;I a_9790=((I)2UL);(I)(a_9789==a_9790);})){
-        v_nr_slot=({I a_9791=v_nr_sym;sov_native_gslot(a_9791);});
-        if(({I a_9792=v_nr_slot;I a_9793=((I)0UL);(I)(a_9792<a_9793);})){
+    if((({I a_9533=v_nr_tag;I a_9534=((I)68UL);(I)(a_9533==a_9534);})||({I a_9535=v_nr_tag;I a_9536=((I)67UL);(I)(a_9535==a_9536);}))){
+      v_nr_sym=({I a_9545=({I a_9537=v_m;I a_9538=v_nr_i;(I)*(B*)(a_9537+a_9538);});I a_9546=({I a_9543=({I a_9541=v_m;I a_9542=({I a_9539=v_nr_i;I a_9540=((I)1UL);(I)(a_9539+a_9540);});(I)*(B*)(a_9541+a_9542);});I a_9544=((I)256UL);(I)(a_9543*a_9544);});(I)(a_9545+a_9546);});
+      v_nr_i=({I a_9547=v_nr_i;I a_9548=((I)2UL);(I)(a_9547+a_9548);});
+      if(({I a_9549=v_dry;I a_9550=((I)2UL);(I)(a_9549==a_9550);})){
+        v_nr_slot=({I a_9551=v_nr_sym;sov_native_gslot(a_9551);});
+        if(({I a_9552=v_nr_slot;I a_9553=((I)0UL);(I)(a_9552<a_9553);})){
           return ((I)0UL);
       }
-        v_nr_row=({I a_9798=({I a_9794=arena;I a_9795=DCE_HASH;(I)(a_9794+a_9795);});I a_9799=({I a_9796=v_nr_slot;I a_9797=((I)32UL);(I)(a_9796*a_9797);});(I)(a_9798+a_9799);});
-        if((({I a_9802=({I a_9800=v_nr_row;I a_9801=((I)25UL);(I)*(B*)(a_9800+a_9801);});I a_9803=((I)1UL);(I)(a_9802!=a_9803);})||({I a_9806=({I a_9804=v_nr_row;I a_9805=((I)16UL);(I)*(B*)(a_9804+a_9805);});I a_9807=((I)1UL);(I)(a_9806!=a_9807);}))){
+        v_nr_row=({I a_9558=({I a_9554=arena;I a_9555=DCE_HASH;(I)(a_9554+a_9555);});I a_9559=({I a_9556=v_nr_slot;I a_9557=((I)32UL);(I)(a_9556*a_9557);});(I)(a_9558+a_9559);});
+        if((({I a_9562=({I a_9560=v_nr_row;I a_9561=((I)25UL);(I)*(B*)(a_9560+a_9561);});I a_9563=((I)1UL);(I)(a_9562!=a_9563);})||({I a_9566=({I a_9564=v_nr_row;I a_9565=((I)16UL);(I)*(B*)(a_9564+a_9565);});I a_9567=((I)1UL);(I)(a_9566!=a_9567);}))){
           return ((I)0UL);
       }
-        if(({I a_9808=v_nr_tag;I a_9809=((I)68UL);(I)(a_9808==a_9809);})){
-          if(({I a_9812=({I a_9810=v_nr_row;I a_9811=((I)27UL);(I)*(B*)(a_9810+a_9811);});I a_9813=((I)1UL);(I)(a_9812!=a_9813);})){
+        if(({I a_9568=v_nr_tag;I a_9569=((I)68UL);(I)(a_9568==a_9569);})){
+          if(({I a_9572=({I a_9570=v_nr_row;I a_9571=((I)27UL);(I)*(B*)(a_9570+a_9571);});I a_9573=((I)1UL);(I)(a_9572!=a_9573);})){
             return ((I)0UL);
         }
       }
         else {
-          if(({I a_9816=({I a_9814=v_nr_row;I a_9815=((I)27UL);(I)*(B*)(a_9814+a_9815);});I a_9817=((I)0UL);(I)(a_9816!=a_9817);})){
+          if(({I a_9576=({I a_9574=v_nr_row;I a_9575=((I)27UL);(I)*(B*)(a_9574+a_9575);});I a_9577=((I)0UL);(I)(a_9576!=a_9577);})){
             return ((I)0UL);
         }
       }
     }
       else {
-        v_nr_ref=({I a_9818=v_nr_sym;sov_native_ref(a_9818);});
-        if(({I a_9819=v_nr_ref;I a_9820=((I)1UL);(I)(a_9819<a_9820);})){
+        v_nr_ref=({I a_9578=v_nr_sym;sov_native_ref(a_9578);});
+        if(({I a_9579=v_nr_ref;I a_9580=((I)1UL);(I)(a_9579<a_9580);})){
           return ((I)0UL);
       }
-        if(({I a_9821=v_nr_tag;I a_9822=((I)68UL);(I)(a_9821==a_9822);})){
-          if(({I a_9824=({I a_9823=v_nr_ref;compiler_inline_kind_of(a_9823);});I a_9825=((I)3UL);(I)(a_9824!=a_9825);})){
+        if(({I a_9581=v_nr_tag;I a_9582=((I)68UL);(I)(a_9581==a_9582);})){
+          if(({I a_9584=({I a_9583=v_nr_ref;compiler_inline_kind_of(a_9583);});I a_9585=((I)3UL);(I)(a_9584!=a_9585);})){
             return ((I)0UL);
         }
-          v_nr_ref=({I a_9826=v_nr_ref;compiler_inline_val_of(a_9826);});
+          v_nr_ref=({I a_9586=v_nr_ref;compiler_inline_val_of(a_9586);});
       }
         else {
-          if(({I a_9828=({I a_9827=v_nr_ref;compiler_inline_kind_of(a_9827);});I a_9829=((I)1UL);(I)(a_9828!=a_9829);})){
+          if(({I a_9588=({I a_9587=v_nr_ref;compiler_inline_kind_of(a_9587);});I a_9589=((I)1UL);(I)(a_9588!=a_9589);})){
             return ((I)0UL);
         }
       }
     }
-      if(({I a_9830=v_nr_tag;I a_9831=((I)67UL);(I)(a_9830==a_9831);})){
-        v_nr_argc=({I a_9832=v_m;I a_9833=v_nr_i;(I)*(B*)(a_9832+a_9833);});
-        v_nr_i=({I a_9834=v_nr_i;I a_9835=((I)1UL);(I)(a_9834+a_9835);});
+      if(({I a_9590=v_nr_tag;I a_9591=((I)67UL);(I)(a_9590==a_9591);})){
+        v_nr_argc=({I a_9592=v_m;I a_9593=v_nr_i;(I)*(B*)(a_9592+a_9593);});
+        v_nr_i=({I a_9594=v_nr_i;I a_9595=((I)1UL);(I)(a_9594+a_9595);});
     }
   }
-    if(({I a_9836=v_nr_tag;I a_9837=((I)75UL);(I)(a_9836==a_9837);})){
-      if(({I a_9838=v_dry;I a_9839=((I)0UL);(I)(a_9838==a_9839);})){
+    if(({I a_9596=v_nr_tag;I a_9597=((I)75UL);(I)(a_9596==a_9597);})){
+      if(({I a_9598=v_dry;I a_9599=((I)0UL);(I)(a_9598==a_9599);})){
         v_nr_ref=({sov_canary_data();});
     }
   }
-    v_nr_count=({I a_9848=({I a_9840=v_m;I a_9841=v_nr_i;(I)*(B*)(a_9840+a_9841);});I a_9849=({I a_9846=({I a_9844=v_m;I a_9845=({I a_9842=v_nr_i;I a_9843=((I)1UL);(I)(a_9842+a_9843);});(I)*(B*)(a_9844+a_9845);});I a_9847=((I)256UL);(I)(a_9846*a_9847);});(I)(a_9848+a_9849);});
-    v_nr_i=({I a_9850=v_nr_i;I a_9851=((I)2UL);(I)(a_9850+a_9851);});
-    while(({I a_9852=v_nr_count;I a_9853=((I)0UL);(I)(a_9852>a_9853);})){
-      v_nr_at=({I a_9862=({I a_9854=v_m;I a_9855=v_nr_i;(I)*(B*)(a_9854+a_9855);});I a_9863=({I a_9860=({I a_9858=v_m;I a_9859=({I a_9856=v_nr_i;I a_9857=((I)1UL);(I)(a_9856+a_9857);});(I)*(B*)(a_9858+a_9859);});I a_9861=((I)256UL);(I)(a_9860*a_9861);});(I)(a_9862+a_9863);});
-      v_nr_i=({I a_9864=v_nr_i;I a_9865=((I)2UL);(I)(a_9864+a_9865);});
-      if((({I a_9866=v_nr_tag;I a_9867=((I)68UL);(I)(a_9866==a_9867);})||({I a_9868=v_nr_tag;I a_9869=((I)75UL);(I)(a_9868==a_9869);}))){
-        v_nr_delta=({I a_9870=v_m;I a_9871=v_nr_i;(I)*(B*)(a_9870+a_9871);});
-        if(({I a_9872=v_nr_delta;I a_9873=((I)127UL);(I)(a_9872>a_9873);})){
-          v_nr_delta=({I a_9874=v_nr_delta;I a_9875=((I)256UL);(I)(a_9874-a_9875);});
+    v_nr_count=({I a_9608=({I a_9600=v_m;I a_9601=v_nr_i;(I)*(B*)(a_9600+a_9601);});I a_9609=({I a_9606=({I a_9604=v_m;I a_9605=({I a_9602=v_nr_i;I a_9603=((I)1UL);(I)(a_9602+a_9603);});(I)*(B*)(a_9604+a_9605);});I a_9607=((I)256UL);(I)(a_9606*a_9607);});(I)(a_9608+a_9609);});
+    v_nr_i=({I a_9610=v_nr_i;I a_9611=((I)2UL);(I)(a_9610+a_9611);});
+    while(({I a_9612=v_nr_count;I a_9613=((I)0UL);(I)(a_9612>a_9613);})){
+      v_nr_at=({I a_9622=({I a_9614=v_m;I a_9615=v_nr_i;(I)*(B*)(a_9614+a_9615);});I a_9623=({I a_9620=({I a_9618=v_m;I a_9619=({I a_9616=v_nr_i;I a_9617=((I)1UL);(I)(a_9616+a_9617);});(I)*(B*)(a_9618+a_9619);});I a_9621=((I)256UL);(I)(a_9620*a_9621);});(I)(a_9622+a_9623);});
+      v_nr_i=({I a_9624=v_nr_i;I a_9625=((I)2UL);(I)(a_9624+a_9625);});
+      if((({I a_9626=v_nr_tag;I a_9627=((I)68UL);(I)(a_9626==a_9627);})||({I a_9628=v_nr_tag;I a_9629=((I)75UL);(I)(a_9628==a_9629);}))){
+        v_nr_delta=({I a_9630=v_m;I a_9631=v_nr_i;(I)*(B*)(a_9630+a_9631);});
+        if(({I a_9632=v_nr_delta;I a_9633=((I)127UL);(I)(a_9632>a_9633);})){
+          v_nr_delta=({I a_9634=v_nr_delta;I a_9635=((I)256UL);(I)(a_9634-a_9635);});
       }
-        v_nr_i=({I a_9876=v_nr_i;I a_9877=((I)1UL);(I)(a_9876+a_9877);});
-        if(({I a_9878=v_dry;I a_9879=((I)0UL);(I)(a_9878==a_9879);})){
-          v_dummy=({I a_9884=({I a_9880=v_start;I a_9881=v_nr_at;(I)(a_9880+a_9881);});I a_9885=({I a_9882=v_nr_ref;I a_9883=v_nr_delta;(I)(a_9882-a_9883);});sov_rf_at(a_9884,a_9885);});
-      }
-    }
-      if(({I a_9886=v_nr_tag;I a_9887=((I)67UL);(I)(a_9886==a_9887);})){
-        if(({I a_9888=v_dry;I a_9889=((I)0UL);(I)(a_9888==a_9889);})){
-          v_dummy=({I a_9892=({I a_9890=v_start;I a_9891=v_nr_at;(I)(a_9890+a_9891);});I a_9893=v_nr_ref;I a_9894=v_owner;I a_9895=v_nr_argc;sov_native_callfix(a_9892,a_9893,a_9894,a_9895);});
+        v_nr_i=({I a_9636=v_nr_i;I a_9637=((I)1UL);(I)(a_9636+a_9637);});
+        if(({I a_9638=v_dry;I a_9639=((I)0UL);(I)(a_9638==a_9639);})){
+          v_dummy=({I a_9644=({I a_9640=v_start;I a_9641=v_nr_at;(I)(a_9640+a_9641);});I a_9645=({I a_9642=v_nr_ref;I a_9643=v_nr_delta;(I)(a_9642-a_9643);});sov_rf_at(a_9644,a_9645);});
       }
     }
-      if(({I a_9896=v_nr_tag;I a_9897=((I)84UL);(I)(a_9896==a_9897);})){
-        if(({I a_9898=v_dry;I a_9899=((I)0UL);(I)(a_9898==a_9899);})){
-          ({I a_9906=code;I a_9907=({I a_9900=v_start;I a_9901=v_nr_at;(I)(a_9900+a_9901);});I a_9908=({I a_9904=({I a_9902=((I)0UL);I a_9903=v_nr_at;(I)(a_9902-a_9903);});I a_9905=((I)6UL);(I)(a_9904-a_9905);});(*(AW*)(a_9906+a_9907)=(W)a_9908,(I)a_9908);});
+      if(({I a_9646=v_nr_tag;I a_9647=((I)67UL);(I)(a_9646==a_9647);})){
+        if(({I a_9648=v_dry;I a_9649=((I)0UL);(I)(a_9648==a_9649);})){
+          v_dummy=({I a_9652=({I a_9650=v_start;I a_9651=v_nr_at;(I)(a_9650+a_9651);});I a_9653=v_nr_ref;I a_9654=v_owner;I a_9655=v_nr_argc;sov_native_callfix(a_9652,a_9653,a_9654,a_9655);});
       }
     }
-      v_nr_count=({I a_9909=v_nr_count;I a_9910=((I)1UL);(I)(a_9909-a_9910);});
+      if(({I a_9656=v_nr_tag;I a_9657=((I)84UL);(I)(a_9656==a_9657);})){
+        if(({I a_9658=v_dry;I a_9659=((I)0UL);(I)(a_9658==a_9659);})){
+          ({I a_9666=code;I a_9667=({I a_9660=v_start;I a_9661=v_nr_at;(I)(a_9660+a_9661);});I a_9668=({I a_9664=({I a_9662=((I)0UL);I a_9663=v_nr_at;(I)(a_9662-a_9663);});I a_9665=((I)6UL);(I)(a_9664-a_9665);});(*(AW*)(a_9666+a_9667)=(W)a_9668,(I)a_9668);});
+      }
+    }
+      v_nr_count=({I a_9669=v_nr_count;I a_9670=((I)1UL);(I)(a_9669-a_9670);});
   }
 }
   return ((I)1UL);
@@ -6563,83 +6568,83 @@ I k_compiler_auto_native_reloc(I v_m,I v_n,I v_start,I v_owner,I v_dry){
 }
 I k_compiler_auto_native_graphref(I v_p,I v_n){
   I v_ng_b=0,v_ng_s=0;
-  v_ng_s=({I a_9913=({I a_9911=v_p;I a_9912=v_n;sov_dce_slot(a_9911,a_9912);});I a_9914=v_p;I a_9915=v_n;sov_dce_findat(a_9913,a_9914,a_9915);});
-  if(({I a_9916=v_ng_s;I a_9917=((I)0UL);(I)(a_9916<a_9917);})){
+  v_ng_s=({I a_9673=({I a_9671=v_p;I a_9672=v_n;sov_dce_slot(a_9671,a_9672);});I a_9674=v_p;I a_9675=v_n;sov_dce_findat(a_9673,a_9674,a_9675);});
+  if(({I a_9676=v_ng_s;I a_9677=((I)0UL);(I)(a_9676<a_9677);})){
     return ((I)0UL);
 }
-  v_ng_b=({I a_9922=({I a_9918=arena;I a_9919=DCE_HASH;(I)(a_9918+a_9919);});I a_9923=({I a_9920=v_ng_s;I a_9921=((I)32UL);(I)(a_9920*a_9921);});(I)(a_9922+a_9923);});
-  return ((({I a_9926=({I a_9924=v_ng_b;I a_9925=((I)25UL);(I)*(B*)(a_9924+a_9925);});I a_9927=((I)1UL);(I)(a_9926==a_9927);})&&({I a_9930=({I a_9928=v_ng_b;I a_9929=((I)27UL);(I)*(B*)(a_9928+a_9929);});I a_9931=((I)0UL);(I)(a_9930==a_9931);}))&&({I a_9934=({I a_9932=v_ng_b;I a_9933=((I)16UL);(I)*(B*)(a_9932+a_9933);});I a_9935=((I)1UL);(I)(a_9934==a_9935);}));
+  v_ng_b=({I a_9682=({I a_9678=arena;I a_9679=DCE_HASH;(I)(a_9678+a_9679);});I a_9683=({I a_9680=v_ng_s;I a_9681=((I)32UL);(I)(a_9680*a_9681);});(I)(a_9682+a_9683);});
+  return ((({I a_9686=({I a_9684=v_ng_b;I a_9685=((I)25UL);(I)*(B*)(a_9684+a_9685);});I a_9687=((I)1UL);(I)(a_9686==a_9687);})&&({I a_9690=({I a_9688=v_ng_b;I a_9689=((I)27UL);(I)*(B*)(a_9688+a_9689);});I a_9691=((I)0UL);(I)(a_9690==a_9691);}))&&({I a_9694=({I a_9692=v_ng_b;I a_9693=((I)16UL);(I)*(B*)(a_9692+a_9693);});I a_9695=((I)1UL);(I)(a_9694==a_9695);}));
   return 0;
 }
 I k_compiler_auto_native_body(I v_q,I v_nn){
   I v_dummy=0,v_nb_guard=0,v_nb_h=0,v_nb_i=0,v_nb_row=0;
-  if((({I a_9938=({I a_9936=psc;I a_9937=((I)8UL);(I)((U)a_9936&(U)a_9937);});I a_9939=((I)0UL);(I)(a_9938==a_9939);})||({I a_9940=native_ready;I a_9941=((I)0UL);(I)(a_9940<a_9941);}))){
+  if((({I a_9698=({I a_9696=psc;I a_9697=((I)8UL);(I)((U)a_9696&(U)a_9697);});I a_9699=((I)0UL);(I)(a_9698==a_9699);})||({I a_9700=native_ready;I a_9701=((I)0UL);(I)(a_9700<a_9701);}))){
     return ((I)0UL);
 }
-  if(({I a_9942=native_ready;I a_9943=((I)0UL);(I)(a_9942==a_9943);})){
-    if((((((({I a_9947=({I a_9945=({I a_9944;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,111,114,101,95,105,110,105,116,0\n2:" : "=r"(a_9944));a_9944;});I a_9946=((I)9UL);sov_native_graphref(a_9945,a_9946);});I a_9948=((I)0UL);(I)(a_9947==a_9948);})||({I a_9952=({I a_9950=({I a_9949;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,111,109,112,105,108,101,95,115,114,99,0\n2:" : "=r"(a_9949));a_9949;});I a_9951=((I)11UL);sov_native_graphref(a_9950,a_9951);});I a_9953=((I)0UL);(I)(a_9952==a_9953);}))||({I a_9957=({I a_9955=({I a_9954;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 105,115,95,119,111,114,100,99,0\n2:" : "=r"(a_9954));a_9954;});I a_9956=((I)8UL);sov_native_graphref(a_9955,a_9956);});I a_9958=((I)0UL);(I)(a_9957==a_9958);}))||({I a_9962=({I a_9960=({I a_9959;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,107,105,112,95,115,112,97,99,101,0\n2:" : "=r"(a_9959));a_9959;});I a_9961=((I)10UL);sov_native_graphref(a_9960,a_9961);});I a_9963=((I)0UL);(I)(a_9962==a_9963);}))||({I a_9967=({I a_9965=({I a_9964;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 119,111,114,100,95,108,101,110,0\n2:" : "=r"(a_9964));a_9964;});I a_9966=((I)8UL);sov_native_graphref(a_9965,a_9966);});I a_9968=((I)0UL);(I)(a_9967==a_9968);}))||({I a_9972=({I a_9970=({I a_9969;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 107,119,95,105,115,0\n2:" : "=r"(a_9969));a_9969;});I a_9971=((I)5UL);sov_native_graphref(a_9970,a_9971);});I a_9973=((I)0UL);(I)(a_9972==a_9973);}))){
-      native_ready=({I a_9974=((I)0UL);I a_9975=((I)1UL);(I)(a_9974-a_9975);});
+  if(({I a_9702=native_ready;I a_9703=((I)0UL);(I)(a_9702==a_9703);})){
+    if((((((({I a_9707=({I a_9705=({I a_9704;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,111,114,101,95,105,110,105,116,0\n2:" : "=r"(a_9704));a_9704;});I a_9706=((I)9UL);sov_native_graphref(a_9705,a_9706);});I a_9708=((I)0UL);(I)(a_9707==a_9708);})||({I a_9712=({I a_9710=({I a_9709;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,111,109,112,105,108,101,95,115,114,99,0\n2:" : "=r"(a_9709));a_9709;});I a_9711=((I)11UL);sov_native_graphref(a_9710,a_9711);});I a_9713=((I)0UL);(I)(a_9712==a_9713);}))||({I a_9717=({I a_9715=({I a_9714;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 105,115,95,119,111,114,100,99,0\n2:" : "=r"(a_9714));a_9714;});I a_9716=((I)8UL);sov_native_graphref(a_9715,a_9716);});I a_9718=((I)0UL);(I)(a_9717==a_9718);}))||({I a_9722=({I a_9720=({I a_9719;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,107,105,112,95,115,112,97,99,101,0\n2:" : "=r"(a_9719));a_9719;});I a_9721=((I)10UL);sov_native_graphref(a_9720,a_9721);});I a_9723=((I)0UL);(I)(a_9722==a_9723);}))||({I a_9727=({I a_9725=({I a_9724;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 119,111,114,100,95,108,101,110,0\n2:" : "=r"(a_9724));a_9724;});I a_9726=((I)8UL);sov_native_graphref(a_9725,a_9726);});I a_9728=((I)0UL);(I)(a_9727==a_9728);}))||({I a_9732=({I a_9730=({I a_9729;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 107,119,95,105,115,0\n2:" : "=r"(a_9729));a_9729;});I a_9731=((I)5UL);sov_native_graphref(a_9730,a_9731);});I a_9733=((I)0UL);(I)(a_9732==a_9733);}))){
+      native_ready=({I a_9734=((I)0UL);I a_9735=((I)1UL);(I)(a_9734-a_9735);});
       return ((I)0UL);
   }
-    if((((({I a_9979=({I a_9977=({I a_9976;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,114,99,0\n2:" : "=r"(a_9976));a_9976;});I a_9978=((I)3UL);sov_native_graphdata(a_9977,a_9978);});I a_9980=((I)0UL);(I)(a_9979==a_9980);})||({I a_9984=({I a_9982=({I a_9981;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,108,115,0\n2:" : "=r"(a_9981));a_9981;});I a_9983=((I)3UL);sov_native_graphdata(a_9982,a_9983);});I a_9985=((I)0UL);(I)(a_9984==a_9985);}))||({I a_9989=({I a_9987=({I a_9986;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,111,117,114,99,101,95,97,118,120,0\n2:" : "=r"(a_9986));a_9986;});I a_9988=((I)10UL);sov_native_graphdata(a_9987,a_9988);});I a_9990=((I)0UL);(I)(a_9989==a_9990);}))||({I a_9994=({I a_9992=({I a_9991;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,108,101,110,0\n2:" : "=r"(a_9991));a_9991;});I a_9993=((I)4UL);sov_native_graphdata(a_9992,a_9993);});I a_9995=((I)0UL);(I)(a_9994==a_9995);}))){
-      native_ready=({I a_9996=((I)0UL);I a_9997=((I)1UL);(I)(a_9996-a_9997);});
+    if((((({I a_9739=({I a_9737=({I a_9736;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,114,99,0\n2:" : "=r"(a_9736));a_9736;});I a_9738=((I)3UL);sov_native_graphdata(a_9737,a_9738);});I a_9740=((I)0UL);(I)(a_9739==a_9740);})||({I a_9744=({I a_9742=({I a_9741;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 99,108,115,0\n2:" : "=r"(a_9741));a_9741;});I a_9743=((I)3UL);sov_native_graphdata(a_9742,a_9743);});I a_9745=((I)0UL);(I)(a_9744==a_9745);}))||({I a_9749=({I a_9747=({I a_9746;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,111,117,114,99,101,95,97,118,120,0\n2:" : "=r"(a_9746));a_9746;});I a_9748=((I)10UL);sov_native_graphdata(a_9747,a_9748);});I a_9750=((I)0UL);(I)(a_9749==a_9750);}))||({I a_9754=({I a_9752=({I a_9751;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 115,108,101,110,0\n2:" : "=r"(a_9751));a_9751;});I a_9753=((I)4UL);sov_native_graphdata(a_9752,a_9753);});I a_9755=((I)0UL);(I)(a_9754==a_9755);}))){
+      native_ready=({I a_9756=((I)0UL);I a_9757=((I)1UL);(I)(a_9756-a_9757);});
       return ((I)0UL);
   }
     v_dummy=({sov_native_init();});
 }
-  v_nb_h=({I a_10002=({I a_10000=({I a_9998=src;I a_9999=v_q;(I)(a_9998+a_9999);});I a_10001=v_nn;sov_id_hash(a_10000,a_10001);});I a_10003=((I)1023UL);(I)((U)a_10002&(U)a_10003);});
+  v_nb_h=({I a_9762=({I a_9760=({I a_9758=src;I a_9759=v_q;(I)(a_9758+a_9759);});I a_9761=v_nn;sov_id_hash(a_9760,a_9761);});I a_9763=((I)1023UL);(I)((U)a_9762&(U)a_9763);});
   v_nb_guard=((I)0UL);
-  while(({I a_10004=v_nb_guard;I a_10005=((I)1024UL);(I)(a_10004<a_10005);})){
-    v_nb_i=({I a_10010=({I a_10006=arena;I a_10007=((I)851968UL);(I)(a_10006+a_10007);});I a_10011=({I a_10008=v_nb_h;I a_10009=((I)4UL);(I)(a_10008*a_10009);});(I)*(AW*)(a_10010+a_10011);});
-    if(({I a_10012=v_nb_i;I a_10013=((I)0UL);(I)(a_10012==a_10013);})){
+  while(({I a_9764=v_nb_guard;I a_9765=((I)1024UL);(I)(a_9764<a_9765);})){
+    v_nb_i=({I a_9770=({I a_9766=arena;I a_9767=((I)851968UL);(I)(a_9766+a_9767);});I a_9771=({I a_9768=v_nb_h;I a_9769=((I)4UL);(I)(a_9768*a_9769);});(I)*(AW*)(a_9770+a_9771);});
+    if(({I a_9772=v_nb_i;I a_9773=((I)0UL);(I)(a_9772==a_9773);})){
       return ((I)0UL);
   }
-    v_nb_row=({I a_10020=({I a_10014=arena;I a_10015=((I)806912UL);(I)(a_10014+a_10015);});I a_10021=({I a_10018=({I a_10016=v_nb_i;I a_10017=((I)1UL);(I)(a_10016-a_10017);});I a_10019=((I)48UL);(I)(a_10018*a_10019);});(I)(a_10020+a_10021);});
-    if(({I a_10024=({I a_10022=v_nb_row;I a_10023=((I)8UL);*(AI*)(a_10022+a_10023);});I a_10025=v_nn;(I)(a_10024==a_10025);})){
-      if(({I a_10033=({I a_10030=({I a_10026=v_nb_row;I a_10027=((I)0UL);*(AI*)(a_10026+a_10027);});I a_10031=({I a_10028=src;I a_10029=v_q;(I)(a_10028+a_10029);});I a_10032=v_nn;compiler_inline_str_eq(a_10030,a_10031,a_10032);});I a_10034=((I)1UL);(I)(a_10033==a_10034);})){
-        if((({I a_10035=v_nn;I a_10036=((I)13UL);(I)(a_10035==a_10036);})&&({I a_10041=({I a_10040=({I a_10037=src;I a_10038=v_q;(I)(a_10037+a_10038);});(I)(*(const AU*)(a_10040+0)==7088495897754231150UL&&*(const AW*)(a_10040+8)==1870226543UL&&*(const B*)(a_10040+12)==107UL);});I a_10042=((I)1UL);(I)(a_10041==a_10042);}))){
+    v_nb_row=({I a_9780=({I a_9774=arena;I a_9775=((I)806912UL);(I)(a_9774+a_9775);});I a_9781=({I a_9778=({I a_9776=v_nb_i;I a_9777=((I)1UL);(I)(a_9776-a_9777);});I a_9779=((I)48UL);(I)(a_9778*a_9779);});(I)(a_9780+a_9781);});
+    if(({I a_9784=({I a_9782=v_nb_row;I a_9783=((I)8UL);*(AI*)(a_9782+a_9783);});I a_9785=v_nn;(I)(a_9784==a_9785);})){
+      if(({I a_9793=({I a_9790=({I a_9786=v_nb_row;I a_9787=((I)0UL);*(AI*)(a_9786+a_9787);});I a_9791=({I a_9788=src;I a_9789=v_q;(I)(a_9788+a_9789);});I a_9792=v_nn;compiler_inline_str_eq(a_9790,a_9791,a_9792);});I a_9794=((I)1UL);(I)(a_9793==a_9794);})){
+        if((({I a_9795=v_nn;I a_9796=((I)13UL);(I)(a_9795==a_9796);})&&({I a_9801=({I a_9800=({I a_9797=src;I a_9798=v_q;(I)(a_9797+a_9798);});(I)(*(const AU*)(a_9800+0)==7088495897754231150UL&&*(const AW*)(a_9800+8)==1870226543UL&&*(const B*)(a_9800+12)==107UL);});I a_9802=((I)1UL);(I)(a_9801==a_9802);}))){
           return ((I)0UL);
       }
-        return ({I a_10047=({I a_10043=v_nb_row;I a_10044=((I)32UL);*(AI*)(a_10043+a_10044);});I a_10048=({I a_10045=v_nb_row;I a_10046=((I)40UL);*(AI*)(a_10045+a_10046);});I a_10049=((I)0UL);I a_10050=task_id;I a_10051=((I)2UL);sov_native_reloc(a_10047,a_10048,a_10049,a_10050,a_10051);});
+        return ({I a_9807=({I a_9803=v_nb_row;I a_9804=((I)32UL);*(AI*)(a_9803+a_9804);});I a_9808=({I a_9805=v_nb_row;I a_9806=((I)40UL);*(AI*)(a_9805+a_9806);});I a_9809=((I)0UL);I a_9810=task_id;I a_9811=((I)2UL);sov_native_reloc(a_9807,a_9808,a_9809,a_9810,a_9811);});
     }
   }
-    v_nb_h=({I a_10054=({I a_10052=v_nb_h;I a_10053=((I)1UL);(I)(a_10052+a_10053);});I a_10055=((I)1023UL);(I)((U)a_10054&(U)a_10055);});
-    v_nb_guard=({I a_10056=v_nb_guard;I a_10057=((I)1UL);(I)(a_10056+a_10057);});
+    v_nb_h=({I a_9814=({I a_9812=v_nb_h;I a_9813=((I)1UL);(I)(a_9812+a_9813);});I a_9815=((I)1023UL);(I)((U)a_9814&(U)a_9815);});
+    v_nb_guard=({I a_9816=v_nb_guard;I a_9817=((I)1UL);(I)(a_9816+a_9817);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_native_one(I v_name,I v_nn,I v_hex,I v_hn,I v_meta,I v_mn){
   I v_dummy=0,v_no_id=0,v_no_start=0;
-  v_no_id=({I a_10058=v_name;I a_10059=v_nn;sov_native_entryid(a_10058,a_10059);});
-  if(({I a_10060=v_no_id;I a_10061=((I)1UL);(I)(a_10060<a_10061);})){
+  v_no_id=({I a_9818=v_name;I a_9819=v_nn;sov_native_entryid(a_9818,a_9819);});
+  if(({I a_9820=v_no_id;I a_9821=((I)1UL);(I)(a_9820<a_9821);})){
     return ((I)0UL);
 }
-  if(({I a_10063=({I a_10062=v_no_id;compiler_inline_kind_of(a_10062);});I a_10064=((I)1UL);(I)(a_10063!=a_10064);})){
+  if(({I a_9823=({I a_9822=v_no_id;compiler_inline_kind_of(a_9822);});I a_9824=((I)1UL);(I)(a_9823!=a_9824);})){
     return ((I)0UL);
 }
-  if(({I a_10070=({I a_10065=v_meta;I a_10066=v_mn;I a_10067=((I)0UL);I a_10068=v_no_id;I a_10069=((I)1UL);sov_native_reloc(a_10065,a_10066,a_10067,a_10068,a_10069);});I a_10071=((I)0UL);(I)(a_10070==a_10071);})){
+  if(({I a_9830=({I a_9825=v_meta;I a_9826=v_mn;I a_9827=((I)0UL);I a_9828=v_no_id;I a_9829=((I)1UL);sov_native_reloc(a_9825,a_9826,a_9827,a_9828,a_9829);});I a_9831=((I)0UL);(I)(a_9830==a_9831);})){
     return ((I)0UL);
 }
-  while(({I a_10076=({I a_10074=({I a_10072=clen;I a_10073=((I)2UL);(I)(a_10072+a_10073);});I a_10075=((I)15UL);(I)((U)a_10074&(U)a_10075);});I a_10077=((I)0UL);(I)(a_10076!=a_10077);})){
-    ({I a_10078=code;I a_10079=clen;I a_10080=((I)144UL);(*(B*)(a_10078+a_10079)=(B)a_10080,(I)a_10080);});
-    clen=({I a_10081=clen;I a_10082=((I)1UL);(I)(a_10081+a_10082);});
+  while(({I a_9836=({I a_9834=({I a_9832=clen;I a_9833=((I)2UL);(I)(a_9832+a_9833);});I a_9835=((I)15UL);(I)((U)a_9834&(U)a_9835);});I a_9837=((I)0UL);(I)(a_9836!=a_9837);})){
+    ({I a_9838=code;I a_9839=clen;I a_9840=((I)144UL);(*(B*)(a_9838+a_9839)=(B)a_9840,(I)a_9840);});
+    clen=({I a_9841=clen;I a_9842=((I)1UL);(I)(a_9841+a_9842);});
 }
-  v_dummy=({I a_10084=({I a_10083;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 48,102,48,98,0\n2:" : "=r"(a_10083));a_10083;});I a_10085=((I)2UL);sov_emit_hex(a_10084,a_10085);});
+  v_dummy=({I a_9844=({I a_9843;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 48,102,48,98,0\n2:" : "=r"(a_9843));a_9843;});I a_9845=((I)2UL);sov_emit_hex(a_9844,a_9845);});
   v_no_start=clen;
-  v_dummy=({I a_10086=v_no_id;I a_10087=v_no_start;compiler_inline_set_val(a_10086,a_10087);});
-  v_dummy=({I a_10088=v_hex;I a_10089=v_hn;sov_native_copy(a_10088,a_10089);});
-  return ({I a_10090=v_meta;I a_10091=v_mn;I a_10092=v_no_start;I a_10093=v_no_id;I a_10094=((I)0UL);sov_native_reloc(a_10090,a_10091,a_10092,a_10093,a_10094);});
+  v_dummy=({I a_9846=v_no_id;I a_9847=v_no_start;compiler_inline_set_val(a_9846,a_9847);});
+  v_dummy=({I a_9848=v_hex;I a_9849=v_hn;sov_native_copy(a_9848,a_9849);});
+  return ({I a_9850=v_meta;I a_9851=v_mn;I a_9852=v_no_start;I a_9853=v_no_id;I a_9854=((I)0UL);sov_native_reloc(a_9850,a_9851,a_9852,a_9853,a_9854);});
   return 0;
 }
 I k_compiler_auto_native_callfix(I v_pos,I v_id,I v_owner,I v_argc){
-  if(({I a_10095=cf_n;I a_10096=CF_MAX;(I)(a_10095<a_10096);})){
-    ({I a_10099=cf_pos;I a_10100=({I a_10097=cf_n;I a_10098=((I)8UL);(I)(a_10097*a_10098);});I a_10101=v_pos;(*(AI*)(a_10099+a_10100)=a_10101,(I)a_10101);});
-    ({I a_10104=cf_id;I a_10105=({I a_10102=cf_n;I a_10103=((I)8UL);(I)(a_10102*a_10103);});I a_10106=v_id;(*(AI*)(a_10104+a_10105)=a_10106,(I)a_10106);});
-    ({I a_10109=cf_argc;I a_10110=({I a_10107=cf_n;I a_10108=((I)8UL);(I)(a_10107*a_10108);});I a_10111=v_argc;(*(AI*)(a_10109+a_10110)=a_10111,(I)a_10111);});
-    ({I a_10114=cf_from;I a_10115=({I a_10112=cf_n;I a_10113=((I)8UL);(I)(a_10112*a_10113);});I a_10116=v_owner;(*(AI*)(a_10114+a_10115)=a_10116,(I)a_10116);});
-    ({I a_10119=cf_src;I a_10120=({I a_10117=cf_n;I a_10118=((I)8UL);(I)(a_10117*a_10118);});I a_10121=((I)0UL);(*(AI*)(a_10119+a_10120)=a_10121,(I)a_10121);});
-    cf_n=({I a_10122=cf_n;I a_10123=((I)1UL);(I)(a_10122+a_10123);});
+  if(({I a_9855=cf_n;I a_9856=CF_MAX;(I)(a_9855<a_9856);})){
+    ({I a_9859=cf_pos;I a_9860=({I a_9857=cf_n;I a_9858=((I)8UL);(I)(a_9857*a_9858);});I a_9861=v_pos;(*(AI*)(a_9859+a_9860)=a_9861,(I)a_9861);});
+    ({I a_9864=cf_id;I a_9865=({I a_9862=cf_n;I a_9863=((I)8UL);(I)(a_9862*a_9863);});I a_9866=v_id;(*(AI*)(a_9864+a_9865)=a_9866,(I)a_9866);});
+    ({I a_9869=cf_argc;I a_9870=({I a_9867=cf_n;I a_9868=((I)8UL);(I)(a_9867*a_9868);});I a_9871=v_argc;(*(AI*)(a_9869+a_9870)=a_9871,(I)a_9871);});
+    ({I a_9874=cf_from;I a_9875=({I a_9872=cf_n;I a_9873=((I)8UL);(I)(a_9872*a_9873);});I a_9876=v_owner;(*(AI*)(a_9874+a_9875)=a_9876,(I)a_9876);});
+    ({I a_9879=cf_src;I a_9880=({I a_9877=cf_n;I a_9878=((I)8UL);(I)(a_9877*a_9878);});I a_9881=((I)0UL);(*(AI*)(a_9879+a_9880)=a_9881,(I)a_9881);});
+    cf_n=({I a_9882=cf_n;I a_9883=((I)1UL);(I)(a_9882+a_9883);});
 }
   else {
     bad=((I)31UL);
@@ -6649,181 +6654,234 @@ I k_compiler_auto_native_callfix(I v_pos,I v_id,I v_owner,I v_argc){
 }
 I k_compiler_auto_native_add(I v_name,I v_nn,I v_hex,I v_hn,I v_meta,I v_mn){
   I v_na_h=0,v_na_row=0;
-  v_na_row=({I a_10128=({I a_10124=arena;I a_10125=((I)806912UL);(I)(a_10124+a_10125);});I a_10129=({I a_10126=native_count;I a_10127=((I)48UL);(I)(a_10126*a_10127);});(I)(a_10128+a_10129);});
-  ({I a_10130=v_na_row;I a_10131=((I)0UL);I a_10132=v_name;(*(AI*)(a_10130+a_10131)=a_10132,(I)a_10132);});
-  ({I a_10133=v_na_row;I a_10134=((I)8UL);I a_10135=v_nn;(*(AI*)(a_10133+a_10134)=a_10135,(I)a_10135);});
-  ({I a_10136=v_na_row;I a_10137=((I)16UL);I a_10138=v_hex;(*(AI*)(a_10136+a_10137)=a_10138,(I)a_10138);});
-  ({I a_10139=v_na_row;I a_10140=((I)24UL);I a_10141=v_hn;(*(AI*)(a_10139+a_10140)=a_10141,(I)a_10141);});
-  ({I a_10142=v_na_row;I a_10143=((I)32UL);I a_10144=v_meta;(*(AI*)(a_10142+a_10143)=a_10144,(I)a_10144);});
-  ({I a_10145=v_na_row;I a_10146=((I)40UL);I a_10147=v_mn;(*(AI*)(a_10145+a_10146)=a_10147,(I)a_10147);});
-  native_count=({I a_10148=native_count;I a_10149=((I)1UL);(I)(a_10148+a_10149);});
-  v_na_h=({I a_10152=({I a_10150=v_name;I a_10151=v_nn;sov_id_hash(a_10150,a_10151);});I a_10153=((I)1023UL);(I)((U)a_10152&(U)a_10153);});
-  while(({I a_10160=({I a_10158=({I a_10154=arena;I a_10155=((I)851968UL);(I)(a_10154+a_10155);});I a_10159=({I a_10156=v_na_h;I a_10157=((I)4UL);(I)(a_10156*a_10157);});(I)*(AW*)(a_10158+a_10159);});I a_10161=((I)0UL);(I)(a_10160!=a_10161);})){
-    v_na_h=({I a_10164=({I a_10162=v_na_h;I a_10163=((I)1UL);(I)(a_10162+a_10163);});I a_10165=((I)1023UL);(I)((U)a_10164&(U)a_10165);});
+  v_na_row=({I a_9888=({I a_9884=arena;I a_9885=((I)806912UL);(I)(a_9884+a_9885);});I a_9889=({I a_9886=native_count;I a_9887=((I)48UL);(I)(a_9886*a_9887);});(I)(a_9888+a_9889);});
+  ({I a_9890=v_na_row;I a_9891=((I)0UL);I a_9892=v_name;(*(AI*)(a_9890+a_9891)=a_9892,(I)a_9892);});
+  ({I a_9893=v_na_row;I a_9894=((I)8UL);I a_9895=v_nn;(*(AI*)(a_9893+a_9894)=a_9895,(I)a_9895);});
+  ({I a_9896=v_na_row;I a_9897=((I)16UL);I a_9898=v_hex;(*(AI*)(a_9896+a_9897)=a_9898,(I)a_9898);});
+  ({I a_9899=v_na_row;I a_9900=((I)24UL);I a_9901=v_hn;(*(AI*)(a_9899+a_9900)=a_9901,(I)a_9901);});
+  ({I a_9902=v_na_row;I a_9903=((I)32UL);I a_9904=v_meta;(*(AI*)(a_9902+a_9903)=a_9904,(I)a_9904);});
+  ({I a_9905=v_na_row;I a_9906=((I)40UL);I a_9907=v_mn;(*(AI*)(a_9905+a_9906)=a_9907,(I)a_9907);});
+  native_count=({I a_9908=native_count;I a_9909=((I)1UL);(I)(a_9908+a_9909);});
+  v_na_h=({I a_9912=({I a_9910=v_name;I a_9911=v_nn;sov_id_hash(a_9910,a_9911);});I a_9913=((I)1023UL);(I)((U)a_9912&(U)a_9913);});
+  while(({I a_9920=({I a_9918=({I a_9914=arena;I a_9915=((I)851968UL);(I)(a_9914+a_9915);});I a_9919=({I a_9916=v_na_h;I a_9917=((I)4UL);(I)(a_9916*a_9917);});(I)*(AW*)(a_9918+a_9919);});I a_9921=((I)0UL);(I)(a_9920!=a_9921);})){
+    v_na_h=({I a_9924=({I a_9922=v_na_h;I a_9923=((I)1UL);(I)(a_9922+a_9923);});I a_9925=((I)1023UL);(I)((U)a_9924&(U)a_9925);});
 }
-  ({I a_10170=({I a_10166=arena;I a_10167=((I)851968UL);(I)(a_10166+a_10167);});I a_10171=({I a_10168=v_na_h;I a_10169=((I)4UL);(I)(a_10168*a_10169);});I a_10172=native_count;(*(AW*)(a_10170+a_10171)=(W)a_10172,(I)a_10172);});
+  ({I a_9930=({I a_9926=arena;I a_9927=((I)851968UL);(I)(a_9926+a_9927);});I a_9931=({I a_9928=v_na_h;I a_9929=((I)4UL);(I)(a_9928*a_9929);});I a_9932=native_count;(*(AW*)(a_9930+a_9931)=(W)a_9932,(I)a_9932);});
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_emit_compiler_native(void){
   I v_dummy=0,v_ne_i=0,v_ne_row=0;
-  if(({I a_10173=native_ready;I a_10174=((I)1UL);(I)(a_10173!=a_10174);})){
+  if(({I a_9933=native_ready;I a_9934=((I)1UL);(I)(a_9933!=a_9934);})){
     v_dummy=({sov_native_init();});
 }
   v_ne_i=((I)0UL);
-  while(({I a_10175=v_ne_i;I a_10176=native_count;(I)(a_10175<a_10176);})){
-    v_ne_row=({I a_10181=({I a_10177=arena;I a_10178=((I)806912UL);(I)(a_10177+a_10178);});I a_10182=({I a_10179=v_ne_i;I a_10180=((I)48UL);(I)(a_10179*a_10180);});(I)(a_10181+a_10182);});
-    if(({I a_10185=({I a_10183=v_ne_row;I a_10184=((I)24UL);*(AI*)(a_10183+a_10184);});I a_10186=((I)0UL);(I)(a_10185>a_10186);})){
-      v_dummy=({I a_10199=({I a_10187=v_ne_row;I a_10188=((I)0UL);*(AI*)(a_10187+a_10188);});I a_10200=({I a_10189=v_ne_row;I a_10190=((I)8UL);*(AI*)(a_10189+a_10190);});I a_10201=({I a_10191=v_ne_row;I a_10192=((I)16UL);*(AI*)(a_10191+a_10192);});I a_10202=({I a_10193=v_ne_row;I a_10194=((I)24UL);*(AI*)(a_10193+a_10194);});I a_10203=({I a_10195=v_ne_row;I a_10196=((I)32UL);*(AI*)(a_10195+a_10196);});I a_10204=({I a_10197=v_ne_row;I a_10198=((I)40UL);*(AI*)(a_10197+a_10198);});sov_native_one(a_10199,a_10200,a_10201,a_10202,a_10203,a_10204);});
+  while(({I a_9935=v_ne_i;I a_9936=native_count;(I)(a_9935<a_9936);})){
+    v_ne_row=({I a_9941=({I a_9937=arena;I a_9938=((I)806912UL);(I)(a_9937+a_9938);});I a_9942=({I a_9939=v_ne_i;I a_9940=((I)48UL);(I)(a_9939*a_9940);});(I)(a_9941+a_9942);});
+    if(({I a_9945=({I a_9943=v_ne_row;I a_9944=((I)24UL);*(AI*)(a_9943+a_9944);});I a_9946=((I)0UL);(I)(a_9945>a_9946);})){
+      v_dummy=({I a_9959=({I a_9947=v_ne_row;I a_9948=((I)0UL);*(AI*)(a_9947+a_9948);});I a_9960=({I a_9949=v_ne_row;I a_9950=((I)8UL);*(AI*)(a_9949+a_9950);});I a_9961=({I a_9951=v_ne_row;I a_9952=((I)16UL);*(AI*)(a_9951+a_9952);});I a_9962=({I a_9953=v_ne_row;I a_9954=((I)24UL);*(AI*)(a_9953+a_9954);});I a_9963=({I a_9955=v_ne_row;I a_9956=((I)32UL);*(AI*)(a_9955+a_9956);});I a_9964=({I a_9957=v_ne_row;I a_9958=((I)40UL);*(AI*)(a_9957+a_9958);});sov_native_one(a_9959,a_9960,a_9961,a_9962,a_9963,a_9964);});
   }
-    v_ne_i=({I a_10205=v_ne_i;I a_10206=((I)1UL);(I)(a_10205+a_10206);});
+    v_ne_i=({I a_9965=v_ne_i;I a_9966=((I)1UL);(I)(a_9965+a_9966);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_native_entryid(I v_p,I v_n){
-  return ({I a_10207=v_p;I a_10208=v_n;sov_sym_find(a_10207,a_10208);});
+  return ({I a_9967=v_p;I a_9968=v_n;sov_sym_find(a_9967,a_9968);});
   return 0;
 }
 I k_compiler_auto_native_ref(I v_index){
   I v_nr_id=0,v_nr_pool=0;
-  v_nr_pool=({I a_10213=({I a_10209=arena;I a_10210=((I)880640UL);(I)(a_10209+a_10210);});I a_10214=({I a_10211=v_index;I a_10212=((I)64UL);(I)(a_10211*a_10212);});(I)(a_10213+a_10214);});
-  v_nr_id=({I a_10215=v_nr_pool;I a_10216=((I)32UL);*(AI*)(a_10215+a_10216);});
-  if(({I a_10217=v_nr_id;I a_10218=((I)0UL);(I)(a_10217>a_10218);})){
+  v_nr_pool=({I a_9973=({I a_9969=arena;I a_9970=((I)880640UL);(I)(a_9969+a_9970);});I a_9974=({I a_9971=v_index;I a_9972=((I)64UL);(I)(a_9971*a_9972);});(I)(a_9973+a_9974);});
+  v_nr_id=({I a_9975=v_nr_pool;I a_9976=((I)32UL);*(AI*)(a_9975+a_9976);});
+  if(({I a_9977=v_nr_id;I a_9978=((I)0UL);(I)(a_9977>a_9978);})){
     return v_nr_id;
 }
-  v_nr_id=({I a_10223=({I a_10219=v_nr_pool;I a_10220=((I)0UL);*(AI*)(a_10219+a_10220);});I a_10224=({I a_10221=v_nr_pool;I a_10222=((I)8UL);*(AI*)(a_10221+a_10222);});sov_sym_find(a_10223,a_10224);});
-  if(({I a_10225=v_nr_id;I a_10226=((I)0UL);(I)(a_10225>a_10226);})){
-    ({I a_10227=v_nr_pool;I a_10228=((I)32UL);I a_10229=v_nr_id;(*(AI*)(a_10227+a_10228)=a_10229,(I)a_10229);});
+  v_nr_id=({I a_9983=({I a_9979=v_nr_pool;I a_9980=((I)0UL);*(AI*)(a_9979+a_9980);});I a_9984=({I a_9981=v_nr_pool;I a_9982=((I)8UL);*(AI*)(a_9981+a_9982);});sov_sym_find(a_9983,a_9984);});
+  if(({I a_9985=v_nr_id;I a_9986=((I)0UL);(I)(a_9985>a_9986);})){
+    ({I a_9987=v_nr_pool;I a_9988=((I)32UL);I a_9989=v_nr_id;(*(AI*)(a_9987+a_9988)=a_9989,(I)a_9989);});
 }
   return v_nr_id;
   return 0;
 }
 I k_compiler_auto_native_gslot(I v_index){
   I v_ng_pool=0,v_ng_slot=0;
-  v_ng_pool=({I a_10234=({I a_10230=arena;I a_10231=((I)880640UL);(I)(a_10230+a_10231);});I a_10235=({I a_10232=v_index;I a_10233=((I)64UL);(I)(a_10232*a_10233);});(I)(a_10234+a_10235);});
-  v_ng_slot=({I a_10236=v_ng_pool;I a_10237=((I)40UL);*(AI*)(a_10236+a_10237);});
-  if(({I a_10240=v_ng_slot;I a_10241=({I a_10238=((I)0UL);I a_10239=((I)2UL);(I)(a_10238-a_10239);});(I)(a_10240==a_10241);})){
-    v_ng_slot=({I a_10252=({I a_10246=({I a_10242=v_ng_pool;I a_10243=((I)0UL);*(AI*)(a_10242+a_10243);});I a_10247=({I a_10244=v_ng_pool;I a_10245=((I)8UL);*(AI*)(a_10244+a_10245);});sov_dce_slot(a_10246,a_10247);});I a_10253=({I a_10248=v_ng_pool;I a_10249=((I)0UL);*(AI*)(a_10248+a_10249);});I a_10254=({I a_10250=v_ng_pool;I a_10251=((I)8UL);*(AI*)(a_10250+a_10251);});sov_dce_findat(a_10252,a_10253,a_10254);});
-    ({I a_10255=v_ng_pool;I a_10256=((I)40UL);I a_10257=v_ng_slot;(*(AI*)(a_10255+a_10256)=a_10257,(I)a_10257);});
+  v_ng_pool=({I a_9994=({I a_9990=arena;I a_9991=((I)880640UL);(I)(a_9990+a_9991);});I a_9995=({I a_9992=v_index;I a_9993=((I)64UL);(I)(a_9992*a_9993);});(I)(a_9994+a_9995);});
+  v_ng_slot=({I a_9996=v_ng_pool;I a_9997=((I)40UL);*(AI*)(a_9996+a_9997);});
+  if(({I a_10000=v_ng_slot;I a_10001=({I a_9998=((I)0UL);I a_9999=((I)2UL);(I)(a_9998-a_9999);});(I)(a_10000==a_10001);})){
+    v_ng_slot=({I a_10012=({I a_10006=({I a_10002=v_ng_pool;I a_10003=((I)0UL);*(AI*)(a_10002+a_10003);});I a_10007=({I a_10004=v_ng_pool;I a_10005=((I)8UL);*(AI*)(a_10004+a_10005);});sov_dce_slot(a_10006,a_10007);});I a_10013=({I a_10008=v_ng_pool;I a_10009=((I)0UL);*(AI*)(a_10008+a_10009);});I a_10014=({I a_10010=v_ng_pool;I a_10011=((I)8UL);*(AI*)(a_10010+a_10011);});sov_dce_findat(a_10012,a_10013,a_10014);});
+    ({I a_10015=v_ng_pool;I a_10016=((I)40UL);I a_10017=v_ng_slot;(*(AI*)(a_10015+a_10016)=a_10017,(I)a_10017);});
 }
   return v_ng_slot;
   return 0;
 }
 I k_compiler_auto_native_dependency(I v_index,I v_dry){
   I v_nd_id=0,v_nd_lane=0,v_nd_ok=0,v_nd_pool=0,v_nd_row=0,v_nd_slot=0;
-  v_nd_pool=({I a_10262=({I a_10258=arena;I a_10259=((I)880640UL);(I)(a_10258+a_10259);});I a_10263=({I a_10260=v_index;I a_10261=((I)64UL);(I)(a_10260*a_10261);});(I)(a_10262+a_10263);});
+  v_nd_pool=({I a_10022=({I a_10018=arena;I a_10019=((I)880640UL);(I)(a_10018+a_10019);});I a_10023=({I a_10020=v_index;I a_10021=((I)64UL);(I)(a_10020*a_10021);});(I)(a_10022+a_10023);});
   v_nd_lane=((I)56UL);
-  if(({I a_10264=v_dry;I a_10265=((I)2UL);(I)(a_10264==a_10265);})){
+  if(({I a_10024=v_dry;I a_10025=((I)2UL);(I)(a_10024==a_10025);})){
     v_nd_lane=((I)48UL);
 }
-  v_nd_ok=({I a_10266=v_nd_pool;I a_10267=v_nd_lane;*(AI*)(a_10266+a_10267);});
-  if(({I a_10268=v_nd_ok;I a_10269=((I)0UL);(I)(a_10268>=a_10269);})){
+  v_nd_ok=({I a_10026=v_nd_pool;I a_10027=v_nd_lane;*(AI*)(a_10026+a_10027);});
+  if(({I a_10028=v_nd_ok;I a_10029=((I)0UL);(I)(a_10028>=a_10029);})){
     return v_nd_ok;
 }
   v_nd_ok=((I)0UL);
-  if(({I a_10270=v_dry;I a_10271=((I)2UL);(I)(a_10270==a_10271);})){
-    v_nd_slot=({I a_10272=v_index;sov_native_gslot(a_10272);});
-    if(({I a_10273=v_nd_slot;I a_10274=((I)0UL);(I)(a_10273>=a_10274);})){
-      v_nd_row=({I a_10279=({I a_10275=arena;I a_10276=DCE_HASH;(I)(a_10275+a_10276);});I a_10280=({I a_10277=v_nd_slot;I a_10278=((I)32UL);(I)(a_10277*a_10278);});(I)(a_10279+a_10280);});
-      if((({I a_10283=({I a_10281=v_nd_row;I a_10282=((I)25UL);(I)*(B*)(a_10281+a_10282);});I a_10284=((I)1UL);(I)(a_10283==a_10284);})&&({I a_10287=({I a_10285=v_nd_row;I a_10286=((I)27UL);(I)*(B*)(a_10285+a_10286);});I a_10288=((I)0UL);(I)(a_10287==a_10288);}))){
-        v_nd_ok=({I a_10295=({I a_10289=v_nd_row;I a_10290=((I)28UL);(I)*(AW*)(a_10289+a_10290);});I a_10296=({I a_10291=v_nd_pool;I a_10292=((I)16UL);*(AI*)(a_10291+a_10292);});I a_10297=({I a_10293=v_nd_pool;I a_10294=((I)24UL);*(AI*)(a_10293+a_10294);});sov_native_spanok(a_10295,a_10296,a_10297);});
+  if(({I a_10030=v_dry;I a_10031=((I)2UL);(I)(a_10030==a_10031);})){
+    v_nd_slot=({I a_10032=v_index;sov_native_gslot(a_10032);});
+    if(({I a_10033=v_nd_slot;I a_10034=((I)0UL);(I)(a_10033>=a_10034);})){
+      v_nd_row=({I a_10039=({I a_10035=arena;I a_10036=DCE_HASH;(I)(a_10035+a_10036);});I a_10040=({I a_10037=v_nd_slot;I a_10038=((I)32UL);(I)(a_10037*a_10038);});(I)(a_10039+a_10040);});
+      if((({I a_10043=({I a_10041=v_nd_row;I a_10042=((I)25UL);(I)*(B*)(a_10041+a_10042);});I a_10044=((I)1UL);(I)(a_10043==a_10044);})&&({I a_10047=({I a_10045=v_nd_row;I a_10046=((I)27UL);(I)*(B*)(a_10045+a_10046);});I a_10048=((I)0UL);(I)(a_10047==a_10048);}))){
+        v_nd_ok=({I a_10055=({I a_10049=v_nd_row;I a_10050=((I)28UL);(I)*(AW*)(a_10049+a_10050);});I a_10056=({I a_10051=v_nd_pool;I a_10052=((I)16UL);*(AI*)(a_10051+a_10052);});I a_10057=({I a_10053=v_nd_pool;I a_10054=((I)24UL);*(AI*)(a_10053+a_10054);});sov_native_spanok(a_10055,a_10056,a_10057);});
     }
   }
 }
   else {
-    v_nd_id=({I a_10298=v_index;sov_native_ref(a_10298);});
-    if(({I a_10299=v_nd_id;I a_10300=((I)0UL);(I)(a_10299>a_10300);})){
-      if(({I a_10302=({I a_10301=v_nd_id;compiler_inline_kind_of(a_10301);});I a_10303=((I)1UL);(I)(a_10302==a_10303);})){
-        v_nd_ok=({I a_10308=v_nd_id;I a_10309=({I a_10304=v_nd_pool;I a_10305=((I)16UL);*(AI*)(a_10304+a_10305);});I a_10310=({I a_10306=v_nd_pool;I a_10307=((I)24UL);*(AI*)(a_10306+a_10307);});sov_native_bodyok(a_10308,a_10309,a_10310);});
+    v_nd_id=({I a_10058=v_index;sov_native_ref(a_10058);});
+    if(({I a_10059=v_nd_id;I a_10060=((I)0UL);(I)(a_10059>a_10060);})){
+      if(({I a_10062=({I a_10061=v_nd_id;compiler_inline_kind_of(a_10061);});I a_10063=((I)1UL);(I)(a_10062==a_10063);})){
+        v_nd_ok=({I a_10068=v_nd_id;I a_10069=({I a_10064=v_nd_pool;I a_10065=((I)16UL);*(AI*)(a_10064+a_10065);});I a_10070=({I a_10066=v_nd_pool;I a_10067=((I)24UL);*(AI*)(a_10066+a_10067);});sov_native_bodyok(a_10068,a_10069,a_10070);});
     }
   }
 }
-  ({I a_10311=v_nd_pool;I a_10312=v_nd_lane;I a_10313=v_nd_ok;(*(AI*)(a_10311+a_10312)=a_10313,(I)a_10313);});
+  ({I a_10071=v_nd_pool;I a_10072=v_nd_lane;I a_10073=v_nd_ok;(*(AI*)(a_10071+a_10072)=a_10073,(I)a_10073);});
   return v_nd_ok;
   return 0;
 }
 I k_compiler_auto_native_span_reset(void){
   I v_ni_i=0;
   v_ni_i=((I)0UL);
-  while(({I a_10314=v_ni_i;I a_10315=((I)1024UL);(I)(a_10314<a_10315);})){
-    ({I a_10320=({I a_10316=arena;I a_10317=((I)856064UL);(I)(a_10316+a_10317);});I a_10321=({I a_10318=v_ni_i;I a_10319=((I)24UL);(I)(a_10318*a_10319);});I a_10322=((I)0UL);(*(AI*)(a_10320+a_10321)=a_10322,(I)a_10322);});
-    v_ni_i=({I a_10323=v_ni_i;I a_10324=((I)1UL);(I)(a_10323+a_10324);});
+  while(({I a_10074=v_ni_i;I a_10075=((I)1024UL);(I)(a_10074<a_10075);})){
+    ({I a_10080=({I a_10076=arena;I a_10077=((I)856064UL);(I)(a_10076+a_10077);});I a_10081=({I a_10078=v_ni_i;I a_10079=((I)24UL);(I)(a_10078*a_10079);});I a_10082=((I)0UL);(*(AI*)(a_10080+a_10081)=a_10082,(I)a_10082);});
+    v_ni_i=({I a_10083=v_ni_i;I a_10084=((I)1UL);(I)(a_10083+a_10084);});
 }
   return ((I)0UL);
   return 0;
 }
 I k_compiler_auto_native_spanok(I v_start,I v_count,I v_expected){
   I v_nb_c=0,v_nb_h=0,v_nb_i=0,v_nb_last=0,v_nb_p=0,v_nb_shift=0,v_nb_slot=0,v_nb_start=0;
-  v_nb_slot=({I a_10335=({I a_10325=arena;I a_10326=((I)856064UL);(I)(a_10325+a_10326);});I a_10336=({I a_10333=({I a_10331=({I a_10329=v_start;I a_10330=({I a_10327=v_start;I a_10328=((I)12UL);(I)((U)a_10327>>((U)a_10328&63));});(I)((U)a_10329^(U)a_10330);});I a_10332=((I)1023UL);(I)((U)a_10331&(U)a_10332);});I a_10334=((I)24UL);(I)(a_10333*a_10334);});(I)(a_10335+a_10336);});
-  if(({I a_10341=({I a_10337=v_nb_slot;I a_10338=((I)0UL);*(AI*)(a_10337+a_10338);});I a_10342=({I a_10339=v_start;I a_10340=((I)1UL);(I)(a_10339+a_10340);});(I)(a_10341==a_10342);})){
-    return (({I a_10345=({I a_10343=v_nb_slot;I a_10344=((I)8UL);*(AI*)(a_10343+a_10344);});I a_10346=v_count;(I)(a_10345==a_10346);})&&({I a_10349=({I a_10347=v_nb_slot;I a_10348=((I)16UL);*(AI*)(a_10347+a_10348);});I a_10350=v_expected;(I)(a_10349==a_10350);}));
+  v_nb_slot=({I a_10095=({I a_10085=arena;I a_10086=((I)856064UL);(I)(a_10085+a_10086);});I a_10096=({I a_10093=({I a_10091=({I a_10089=v_start;I a_10090=({I a_10087=v_start;I a_10088=((I)12UL);(I)((U)a_10087>>((U)a_10088&63));});(I)((U)a_10089^(U)a_10090);});I a_10092=((I)1023UL);(I)((U)a_10091&(U)a_10092);});I a_10094=((I)24UL);(I)(a_10093*a_10094);});(I)(a_10095+a_10096);});
+  if(({I a_10101=({I a_10097=v_nb_slot;I a_10098=((I)0UL);*(AI*)(a_10097+a_10098);});I a_10102=({I a_10099=v_start;I a_10100=((I)1UL);(I)(a_10099+a_10100);});(I)(a_10101==a_10102);})){
+    return (({I a_10105=({I a_10103=v_nb_slot;I a_10104=((I)8UL);*(AI*)(a_10103+a_10104);});I a_10106=v_count;(I)(a_10105==a_10106);})&&({I a_10109=({I a_10107=v_nb_slot;I a_10108=((I)16UL);*(AI*)(a_10107+a_10108);});I a_10110=v_expected;(I)(a_10109==a_10110);}));
 }
   v_nb_p=v_start;
   v_nb_start=v_nb_p;
-  while(({I a_10351=v_nb_p;I a_10352=slen;(I)(a_10351<a_10352);})){
-    v_nb_c=({I a_10353=src;I a_10354=v_nb_p;(I)*(B*)(a_10353+a_10354);});
-    if(((((({I a_10355=v_nb_c;I a_10356=((I)10UL);(I)(a_10355!=a_10356);})&&({I a_10357=v_nb_c;I a_10358=((I)13UL);(I)(a_10357!=a_10358);}))&&({I a_10359=v_nb_c;I a_10360=((I)35UL);(I)(a_10359!=a_10360);}))&&({I a_10361=v_nb_c;I a_10362=((I)32UL);(I)(a_10361!=a_10362);}))&&({I a_10363=v_nb_c;I a_10364=((I)9UL);(I)(a_10363!=a_10364);}))){
+  while(({I a_10111=v_nb_p;I a_10112=slen;(I)(a_10111<a_10112);})){
+    v_nb_c=({I a_10113=src;I a_10114=v_nb_p;(I)*(B*)(a_10113+a_10114);});
+    if(((((({I a_10115=v_nb_c;I a_10116=((I)10UL);(I)(a_10115!=a_10116);})&&({I a_10117=v_nb_c;I a_10118=((I)13UL);(I)(a_10117!=a_10118);}))&&({I a_10119=v_nb_c;I a_10120=((I)35UL);(I)(a_10119!=a_10120);}))&&({I a_10121=v_nb_c;I a_10122=((I)32UL);(I)(a_10121!=a_10122);}))&&({I a_10123=v_nb_c;I a_10124=((I)9UL);(I)(a_10123!=a_10124);}))){
       break;
   }
-    v_nb_p=({I a_10367=({I a_10365=v_nb_p;I a_10366=slen;compiler_inline_line_end(a_10365,a_10366);});I a_10368=((I)1UL);(I)(a_10367+a_10368);});
+    v_nb_p=({I a_10127=({I a_10125=v_nb_p;I a_10126=slen;compiler_inline_line_end(a_10125,a_10126);});I a_10128=((I)1UL);(I)(a_10127+a_10128);});
 }
-  if(({I a_10371=({I a_10369=v_nb_p;I a_10370=v_nb_start;(I)(a_10369-a_10370);});I a_10372=v_count;(I)(a_10371!=a_10372);})){
+  if(({I a_10131=({I a_10129=v_nb_p;I a_10130=v_nb_start;(I)(a_10129-a_10130);});I a_10132=v_count;(I)(a_10131!=a_10132);})){
     return ((I)0UL);
 }
   v_nb_h=((I)5381UL);
   v_nb_i=((I)0UL);
-  while(({I a_10375=({I a_10373=v_nb_i;I a_10374=((I)8UL);(I)(a_10373+a_10374);});I a_10376=v_count;(I)(a_10375<=a_10376);})){
-    v_nb_h=({I a_10383=({I a_10381=v_nb_h;I a_10382=({I a_10379=({I a_10377=src;I a_10378=v_nb_start;(I)(a_10377+a_10378);});I a_10380=v_nb_i;*(AI*)(a_10379+a_10380);});(I)((U)a_10381^(U)a_10382);});I a_10384=((I)1099511628211UL);(I)((U)a_10383*(U)a_10384);});
-    v_nb_i=({I a_10385=v_nb_i;I a_10386=((I)8UL);(I)(a_10385+a_10386);});
+  while(({I a_10135=({I a_10133=v_nb_i;I a_10134=((I)8UL);(I)(a_10133+a_10134);});I a_10136=v_count;(I)(a_10135<=a_10136);})){
+    v_nb_h=({I a_10143=({I a_10141=v_nb_h;I a_10142=({I a_10139=({I a_10137=src;I a_10138=v_nb_start;(I)(a_10137+a_10138);});I a_10140=v_nb_i;*(AI*)(a_10139+a_10140);});(I)((U)a_10141^(U)a_10142);});I a_10144=((I)1099511628211UL);(I)((U)a_10143*(U)a_10144);});
+    v_nb_i=({I a_10145=v_nb_i;I a_10146=((I)8UL);(I)(a_10145+a_10146);});
 }
-  if(({I a_10387=v_nb_i;I a_10388=v_count;(I)(a_10387<a_10388);})){
+  if(({I a_10147=v_nb_i;I a_10148=v_count;(I)(a_10147<a_10148);})){
     v_nb_last=((I)0UL);
     v_nb_shift=((I)0UL);
-    while(({I a_10389=v_nb_i;I a_10390=v_count;(I)(a_10389<a_10390);})){
-      v_nb_last=({I a_10397=v_nb_last;I a_10398=({I a_10395=({I a_10393=({I a_10391=src;I a_10392=v_nb_start;(I)(a_10391+a_10392);});I a_10394=v_nb_i;(I)*(B*)(a_10393+a_10394);});I a_10396=v_nb_shift;(I)((U)a_10395<<((U)a_10396&63));});(I)((U)a_10397|(U)a_10398);});
-      v_nb_shift=({I a_10399=v_nb_shift;I a_10400=((I)8UL);(I)(a_10399+a_10400);});
-      v_nb_i=({I a_10401=v_nb_i;I a_10402=((I)1UL);(I)(a_10401+a_10402);});
+    while(({I a_10149=v_nb_i;I a_10150=v_count;(I)(a_10149<a_10150);})){
+      v_nb_last=({I a_10157=v_nb_last;I a_10158=({I a_10155=({I a_10153=({I a_10151=src;I a_10152=v_nb_start;(I)(a_10151+a_10152);});I a_10154=v_nb_i;(I)*(B*)(a_10153+a_10154);});I a_10156=v_nb_shift;(I)((U)a_10155<<((U)a_10156&63));});(I)((U)a_10157|(U)a_10158);});
+      v_nb_shift=({I a_10159=v_nb_shift;I a_10160=((I)8UL);(I)(a_10159+a_10160);});
+      v_nb_i=({I a_10161=v_nb_i;I a_10162=((I)1UL);(I)(a_10161+a_10162);});
   }
-    v_nb_h=({I a_10405=({I a_10403=v_nb_h;I a_10404=v_nb_last;(I)((U)a_10403^(U)a_10404);});I a_10406=((I)1099511628211UL);(I)((U)a_10405*(U)a_10406);});
+    v_nb_h=({I a_10165=({I a_10163=v_nb_h;I a_10164=v_nb_last;(I)((U)a_10163^(U)a_10164);});I a_10166=((I)1099511628211UL);(I)((U)a_10165*(U)a_10166);});
 }
-  ({I a_10407=v_nb_slot;I a_10408=((I)8UL);I a_10409=v_count;(*(AI*)(a_10407+a_10408)=a_10409,(I)a_10409);});
-  ({I a_10410=v_nb_slot;I a_10411=((I)16UL);I a_10412=v_nb_h;(*(AI*)(a_10410+a_10411)=a_10412,(I)a_10412);});
-  ({I a_10415=v_nb_slot;I a_10416=((I)0UL);I a_10417=({I a_10413=v_start;I a_10414=((I)1UL);(I)(a_10413+a_10414);});(*(AI*)(a_10415+a_10416)=a_10417,(I)a_10417);});
-  return ({I a_10418=v_nb_h;I a_10419=v_expected;(I)(a_10418==a_10419);});
+  ({I a_10167=v_nb_slot;I a_10168=((I)8UL);I a_10169=v_count;(*(AI*)(a_10167+a_10168)=a_10169,(I)a_10169);});
+  ({I a_10170=v_nb_slot;I a_10171=((I)16UL);I a_10172=v_nb_h;(*(AI*)(a_10170+a_10171)=a_10172,(I)a_10172);});
+  ({I a_10175=v_nb_slot;I a_10176=((I)0UL);I a_10177=({I a_10173=v_start;I a_10174=((I)1UL);(I)(a_10173+a_10174);});(*(AI*)(a_10175+a_10176)=a_10177,(I)a_10177);});
+  return ({I a_10178=v_nb_h;I a_10179=v_expected;(I)(a_10178==a_10179);});
   return 0;
 }
 I k_compiler_auto_native_graphdata(I v_p,I v_n){
   I v_ng_b=0,v_ng_s=0;
-  v_ng_s=({I a_10422=({I a_10420=v_p;I a_10421=v_n;sov_dce_slot(a_10420,a_10421);});I a_10423=v_p;I a_10424=v_n;sov_dce_findat(a_10422,a_10423,a_10424);});
-  if(({I a_10425=v_ng_s;I a_10426=((I)0UL);(I)(a_10425<a_10426);})){
+  v_ng_s=({I a_10182=({I a_10180=v_p;I a_10181=v_n;sov_dce_slot(a_10180,a_10181);});I a_10183=v_p;I a_10184=v_n;sov_dce_findat(a_10182,a_10183,a_10184);});
+  if(({I a_10185=v_ng_s;I a_10186=((I)0UL);(I)(a_10185<a_10186);})){
     return ((I)0UL);
 }
-  v_ng_b=({I a_10431=({I a_10427=arena;I a_10428=DCE_HASH;(I)(a_10427+a_10428);});I a_10432=({I a_10429=v_ng_s;I a_10430=((I)32UL);(I)(a_10429*a_10430);});(I)(a_10431+a_10432);});
-  return ((({I a_10435=({I a_10433=v_ng_b;I a_10434=((I)25UL);(I)*(B*)(a_10433+a_10434);});I a_10436=((I)1UL);(I)(a_10435==a_10436);})&&({I a_10439=({I a_10437=v_ng_b;I a_10438=((I)27UL);(I)*(B*)(a_10437+a_10438);});I a_10440=((I)1UL);(I)(a_10439==a_10440);}))&&({I a_10443=({I a_10441=v_ng_b;I a_10442=((I)16UL);(I)*(B*)(a_10441+a_10442);});I a_10444=((I)1UL);(I)(a_10443==a_10444);}));
+  v_ng_b=({I a_10191=({I a_10187=arena;I a_10188=DCE_HASH;(I)(a_10187+a_10188);});I a_10192=({I a_10189=v_ng_s;I a_10190=((I)32UL);(I)(a_10189*a_10190);});(I)(a_10191+a_10192);});
+  return ((({I a_10195=({I a_10193=v_ng_b;I a_10194=((I)25UL);(I)*(B*)(a_10193+a_10194);});I a_10196=((I)1UL);(I)(a_10195==a_10196);})&&({I a_10199=({I a_10197=v_ng_b;I a_10198=((I)27UL);(I)*(B*)(a_10197+a_10198);});I a_10200=((I)1UL);(I)(a_10199==a_10200);}))&&({I a_10203=({I a_10201=v_ng_b;I a_10202=((I)16UL);(I)*(B*)(a_10201+a_10202);});I a_10204=((I)1UL);(I)(a_10203==a_10204);}));
   return 0;
 }
 I k_compiler_auto_emit_hex(I v_p,I v_n){
   I v_eh_a=0,v_eh_b=0,v_eh_i=0,v_eh_x=0;
   v_eh_i=((I)0UL);
-  while(({I a_10447=({I a_10445=v_eh_i;I a_10446=((I)4UL);(I)(a_10445+a_10446);});I a_10448=v_n;(I)(a_10447<=a_10448);})){
-    v_eh_x=({I a_10451=v_p;I a_10452=({I a_10449=v_eh_i;I a_10450=((I)2UL);(I)(a_10449*a_10450);});*(AI*)(a_10451+a_10452);});
-    v_eh_x=({I a_10461=({I a_10453=v_eh_x;I a_10454=((I)1085102592571150095UL);(I)((U)a_10453&(U)a_10454);});I a_10462=({I a_10459=({I a_10457=({I a_10455=v_eh_x;I a_10456=((I)4629771061636907072UL);(I)((U)a_10455&(U)a_10456);});I a_10458=((I)6UL);(I)((U)a_10457>>((U)a_10458&63));});I a_10460=((I)9UL);(I)(a_10459*a_10460);});(I)(a_10461+a_10462);});
-    v_eh_x=({I a_10469=({I a_10467=({I a_10463=v_eh_x;I a_10464=((I)4UL);(I)((U)a_10463<<((U)a_10464&63));});I a_10468=({I a_10465=v_eh_x;I a_10466=((I)8UL);(I)((U)a_10465>>((U)a_10466&63));});(I)((U)a_10467|(U)a_10468);});I a_10470=((I)71777214294589695UL);(I)((U)a_10469&(U)a_10470);});
-    v_eh_x=({I a_10475=({I a_10473=v_eh_x;I a_10474=({I a_10471=v_eh_x;I a_10472=((I)8UL);(I)((U)a_10471>>((U)a_10472&63));});(I)((U)a_10473|(U)a_10474);});I a_10476=((I)281470681808895UL);(I)((U)a_10475&(U)a_10476);});
-    v_eh_x=({I a_10481=({I a_10479=v_eh_x;I a_10480=({I a_10477=v_eh_x;I a_10478=((I)16UL);(I)((U)a_10477>>((U)a_10478&63));});(I)((U)a_10479|(U)a_10480);});I a_10482=((I)4294967295UL);(I)((U)a_10481&(U)a_10482);});
-    ({I a_10483=code;I a_10484=clen;I a_10485=v_eh_x;(*(AW*)(a_10483+a_10484)=(W)a_10485,(I)a_10485);});
-    clen=({I a_10486=clen;I a_10487=((I)4UL);(I)(a_10486+a_10487);});
-    v_eh_i=({I a_10488=v_eh_i;I a_10489=((I)4UL);(I)(a_10488+a_10489);});
+  while(({I a_10207=({I a_10205=v_eh_i;I a_10206=((I)4UL);(I)(a_10205+a_10206);});I a_10208=v_n;(I)(a_10207<=a_10208);})){
+    v_eh_x=({I a_10211=v_p;I a_10212=({I a_10209=v_eh_i;I a_10210=((I)2UL);(I)(a_10209*a_10210);});*(AI*)(a_10211+a_10212);});
+    v_eh_x=({I a_10221=({I a_10213=v_eh_x;I a_10214=((I)1085102592571150095UL);(I)((U)a_10213&(U)a_10214);});I a_10222=({I a_10219=({I a_10217=({I a_10215=v_eh_x;I a_10216=((I)4629771061636907072UL);(I)((U)a_10215&(U)a_10216);});I a_10218=((I)6UL);(I)((U)a_10217>>((U)a_10218&63));});I a_10220=((I)9UL);(I)(a_10219*a_10220);});(I)(a_10221+a_10222);});
+    v_eh_x=({I a_10229=({I a_10227=({I a_10223=v_eh_x;I a_10224=((I)4UL);(I)((U)a_10223<<((U)a_10224&63));});I a_10228=({I a_10225=v_eh_x;I a_10226=((I)8UL);(I)((U)a_10225>>((U)a_10226&63));});(I)((U)a_10227|(U)a_10228);});I a_10230=((I)71777214294589695UL);(I)((U)a_10229&(U)a_10230);});
+    v_eh_x=({I a_10235=({I a_10233=v_eh_x;I a_10234=({I a_10231=v_eh_x;I a_10232=((I)8UL);(I)((U)a_10231>>((U)a_10232&63));});(I)((U)a_10233|(U)a_10234);});I a_10236=((I)281470681808895UL);(I)((U)a_10235&(U)a_10236);});
+    v_eh_x=({I a_10241=({I a_10239=v_eh_x;I a_10240=({I a_10237=v_eh_x;I a_10238=((I)16UL);(I)((U)a_10237>>((U)a_10238&63));});(I)((U)a_10239|(U)a_10240);});I a_10242=((I)4294967295UL);(I)((U)a_10241&(U)a_10242);});
+    ({I a_10243=code;I a_10244=clen;I a_10245=v_eh_x;(*(AW*)(a_10243+a_10244)=(W)a_10245,(I)a_10245);});
+    clen=({I a_10246=clen;I a_10247=((I)4UL);(I)(a_10246+a_10247);});
+    v_eh_i=({I a_10248=v_eh_i;I a_10249=((I)4UL);(I)(a_10248+a_10249);});
 }
-  while(({I a_10490=v_eh_i;I a_10491=v_n;(I)(a_10490<a_10491);})){
-    v_eh_a=({I a_10494=v_p;I a_10495=({I a_10492=v_eh_i;I a_10493=((I)2UL);(I)(a_10492*a_10493);});(I)*(B*)(a_10494+a_10495);});
-    v_eh_b=({I a_10500=v_p;I a_10501=({I a_10498=({I a_10496=v_eh_i;I a_10497=((I)2UL);(I)(a_10496*a_10497);});I a_10499=((I)1UL);(I)(a_10498+a_10499);});(I)*(B*)(a_10500+a_10501);});
-    v_eh_a=({I a_10510=({I a_10502=v_eh_a;I a_10503=((I)15UL);(I)((U)a_10502&(U)a_10503);});I a_10511=({I a_10508=({I a_10506=({I a_10504=v_eh_a;I a_10505=((I)64UL);(I)((U)a_10504&(U)a_10505);});I a_10507=((I)6UL);(I)((U)a_10506>>((U)a_10507&63));});I a_10509=((I)9UL);(I)(a_10508*a_10509);});(I)(a_10510+a_10511);});
-    v_eh_b=({I a_10520=({I a_10512=v_eh_b;I a_10513=((I)15UL);(I)((U)a_10512&(U)a_10513);});I a_10521=({I a_10518=({I a_10516=({I a_10514=v_eh_b;I a_10515=((I)64UL);(I)((U)a_10514&(U)a_10515);});I a_10517=((I)6UL);(I)((U)a_10516>>((U)a_10517&63));});I a_10519=((I)9UL);(I)(a_10518*a_10519);});(I)(a_10520+a_10521);});
-    ({I a_10526=code;I a_10527=clen;I a_10528=({I a_10524=({I a_10522=v_eh_a;I a_10523=((I)16UL);(I)(a_10522*a_10523);});I a_10525=v_eh_b;(I)(a_10524+a_10525);});(*(B*)(a_10526+a_10527)=(B)a_10528,(I)a_10528);});
-    clen=({I a_10529=clen;I a_10530=((I)1UL);(I)(a_10529+a_10530);});
-    v_eh_i=({I a_10531=v_eh_i;I a_10532=((I)1UL);(I)(a_10531+a_10532);});
+  while(({I a_10250=v_eh_i;I a_10251=v_n;(I)(a_10250<a_10251);})){
+    v_eh_a=({I a_10254=v_p;I a_10255=({I a_10252=v_eh_i;I a_10253=((I)2UL);(I)(a_10252*a_10253);});(I)*(B*)(a_10254+a_10255);});
+    v_eh_b=({I a_10260=v_p;I a_10261=({I a_10258=({I a_10256=v_eh_i;I a_10257=((I)2UL);(I)(a_10256*a_10257);});I a_10259=((I)1UL);(I)(a_10258+a_10259);});(I)*(B*)(a_10260+a_10261);});
+    v_eh_a=({I a_10270=({I a_10262=v_eh_a;I a_10263=((I)15UL);(I)((U)a_10262&(U)a_10263);});I a_10271=({I a_10268=({I a_10266=({I a_10264=v_eh_a;I a_10265=((I)64UL);(I)((U)a_10264&(U)a_10265);});I a_10267=((I)6UL);(I)((U)a_10266>>((U)a_10267&63));});I a_10269=((I)9UL);(I)(a_10268*a_10269);});(I)(a_10270+a_10271);});
+    v_eh_b=({I a_10280=({I a_10272=v_eh_b;I a_10273=((I)15UL);(I)((U)a_10272&(U)a_10273);});I a_10281=({I a_10278=({I a_10276=({I a_10274=v_eh_b;I a_10275=((I)64UL);(I)((U)a_10274&(U)a_10275);});I a_10277=((I)6UL);(I)((U)a_10276>>((U)a_10277&63));});I a_10279=((I)9UL);(I)(a_10278*a_10279);});(I)(a_10280+a_10281);});
+    ({I a_10286=code;I a_10287=clen;I a_10288=({I a_10284=({I a_10282=v_eh_a;I a_10283=((I)16UL);(I)(a_10282*a_10283);});I a_10285=v_eh_b;(I)(a_10284+a_10285);});(*(B*)(a_10286+a_10287)=(B)a_10288,(I)a_10288);});
+    clen=({I a_10289=clen;I a_10290=((I)1UL);(I)(a_10289+a_10290);});
+    v_eh_i=({I a_10291=v_eh_i;I a_10292=((I)1UL);(I)(a_10291+a_10292);});
+}
+  return ((I)0UL);
+  return 0;
+}
+I k_compiler_auto_dce_runtime_roots(void){
+  I v_dummy=0;
+  if(({I a_10293=need_rt;I a_10294=((I)1UL);(I)(a_10293==a_10294);})){
+    v_dummy=({I a_10299=({I a_10297=({I a_10295=arena;I a_10296=NAME_AT;(I)(a_10295+a_10296);});I a_10298=((I)352UL);(I)(a_10297+a_10298);});I a_10300=((I)10UL);sov_dce_seed(a_10299,a_10300);});
+    v_dummy=({I a_10305=({I a_10303=({I a_10301=arena;I a_10302=NAME_AT;(I)(a_10301+a_10302);});I a_10304=((I)384UL);(I)(a_10303+a_10304);});I a_10306=((I)10UL);sov_dce_seed(a_10305,a_10306);});
+    v_dummy=({I a_10311=({I a_10309=({I a_10307=arena;I a_10308=NAME_AT;(I)(a_10307+a_10308);});I a_10310=((I)416UL);(I)(a_10309+a_10310);});I a_10312=((I)10UL);sov_dce_seed(a_10311,a_10312);});
+    v_dummy=({I a_10317=({I a_10315=({I a_10313=arena;I a_10314=NAME_AT;(I)(a_10313+a_10314);});I a_10316=((I)736UL);(I)(a_10315+a_10316);});I a_10318=((I)10UL);sov_dce_seed(a_10317,a_10318);});
+    v_dummy=({I a_10323=({I a_10321=({I a_10319=arena;I a_10320=NAME_AT;(I)(a_10319+a_10320);});I a_10322=((I)768UL);(I)(a_10321+a_10322);});I a_10324=((I)10UL);sov_dce_seed(a_10323,a_10324);});
+    v_dummy=({I a_10329=({I a_10327=({I a_10325=arena;I a_10326=NAME_AT;(I)(a_10325+a_10326);});I a_10328=((I)800UL);(I)(a_10327+a_10328);});I a_10330=((I)10UL);sov_dce_seed(a_10329,a_10330);});
+    v_dummy=({I a_10335=({I a_10333=({I a_10331=arena;I a_10332=NAME_AT;(I)(a_10331+a_10332);});I a_10334=((I)832UL);(I)(a_10333+a_10334);});I a_10336=((I)10UL);sov_dce_seed(a_10335,a_10336);});
+    v_dummy=({I a_10341=({I a_10339=({I a_10337=arena;I a_10338=NAME_AT;(I)(a_10337+a_10338);});I a_10340=((I)864UL);(I)(a_10339+a_10340);});I a_10342=((I)10UL);sov_dce_seed(a_10341,a_10342);});
+    v_dummy=({I a_10347=({I a_10345=({I a_10343=arena;I a_10344=NAME_AT;(I)(a_10343+a_10344);});I a_10346=((I)896UL);(I)(a_10345+a_10346);});I a_10348=((I)10UL);sov_dce_seed(a_10347,a_10348);});
+    v_dummy=({I a_10353=({I a_10351=({I a_10349=arena;I a_10350=NAME_AT;(I)(a_10349+a_10350);});I a_10352=((I)928UL);(I)(a_10351+a_10352);});I a_10354=((I)10UL);sov_dce_seed(a_10353,a_10354);});
+    v_dummy=({I a_10359=({I a_10357=({I a_10355=arena;I a_10356=NAME_AT;(I)(a_10355+a_10356);});I a_10358=((I)960UL);(I)(a_10357+a_10358);});I a_10360=((I)10UL);sov_dce_seed(a_10359,a_10360);});
+    v_dummy=({I a_10365=({I a_10363=({I a_10361=arena;I a_10362=NAME_AT;(I)(a_10361+a_10362);});I a_10364=((I)992UL);(I)(a_10363+a_10364);});I a_10366=((I)10UL);sov_dce_seed(a_10365,a_10366);});
+    v_dummy=({I a_10371=({I a_10369=({I a_10367=arena;I a_10368=NAME_AT;(I)(a_10367+a_10368);});I a_10370=((I)1024UL);(I)(a_10369+a_10370);});I a_10372=((I)10UL);sov_dce_seed(a_10371,a_10372);});
+    v_dummy=({I a_10377=({I a_10375=({I a_10373=arena;I a_10374=NAME_AT;(I)(a_10373+a_10374);});I a_10376=((I)1056UL);(I)(a_10375+a_10376);});I a_10378=((I)10UL);sov_dce_seed(a_10377,a_10378);});
+    v_dummy=({I a_10383=({I a_10381=({I a_10379=arena;I a_10380=NAME_AT;(I)(a_10379+a_10380);});I a_10382=((I)1088UL);(I)(a_10381+a_10382);});I a_10384=((I)10UL);sov_dce_seed(a_10383,a_10384);});
+    v_dummy=({I a_10389=({I a_10387=({I a_10385=arena;I a_10386=NAME_AT;(I)(a_10385+a_10386);});I a_10388=((I)1120UL);(I)(a_10387+a_10388);});I a_10390=((I)10UL);sov_dce_seed(a_10389,a_10390);});
+    v_dummy=({I a_10395=({I a_10393=({I a_10391=arena;I a_10392=NAME_AT;(I)(a_10391+a_10392);});I a_10394=((I)1152UL);(I)(a_10393+a_10394);});I a_10396=((I)10UL);sov_dce_seed(a_10395,a_10396);});
+    v_dummy=({I a_10401=({I a_10399=({I a_10397=arena;I a_10398=NAME_AT;(I)(a_10397+a_10398);});I a_10400=((I)1184UL);(I)(a_10399+a_10400);});I a_10402=((I)10UL);sov_dce_seed(a_10401,a_10402);});
+    v_dummy=({I a_10407=({I a_10405=({I a_10403=arena;I a_10404=NAME_AT;(I)(a_10403+a_10404);});I a_10406=((I)1216UL);(I)(a_10405+a_10406);});I a_10408=((I)10UL);sov_dce_seed(a_10407,a_10408);});
+    v_dummy=({I a_10413=({I a_10411=({I a_10409=arena;I a_10410=NAME_AT;(I)(a_10409+a_10410);});I a_10412=((I)1248UL);(I)(a_10411+a_10412);});I a_10414=((I)10UL);sov_dce_seed(a_10413,a_10414);});
+    v_dummy=({I a_10419=({I a_10417=({I a_10415=arena;I a_10416=NAME_AT;(I)(a_10415+a_10416);});I a_10418=((I)1280UL);(I)(a_10417+a_10418);});I a_10420=((I)10UL);sov_dce_seed(a_10419,a_10420);});
+    v_dummy=({I a_10425=({I a_10423=({I a_10421=arena;I a_10422=NAME_AT;(I)(a_10421+a_10422);});I a_10424=((I)448UL);(I)(a_10423+a_10424);});I a_10426=((I)10UL);sov_dce_seed(a_10425,a_10426);});
+    v_dummy=({I a_10431=({I a_10429=({I a_10427=arena;I a_10428=NAME_AT;(I)(a_10427+a_10428);});I a_10430=((I)480UL);(I)(a_10429+a_10430);});I a_10432=((I)10UL);sov_dce_seed(a_10431,a_10432);});
+    if(({I a_10433=ex_enabled;I a_10434=((I)1UL);(I)(a_10433==a_10434);})){
+      v_dummy=({I a_10439=({I a_10437=({I a_10435=arena;I a_10436=NAME_AT;(I)(a_10435+a_10436);});I a_10438=((I)512UL);(I)(a_10437+a_10438);});I a_10440=((I)10UL);sov_dce_seed(a_10439,a_10440);});
+      v_dummy=({I a_10445=({I a_10443=({I a_10441=arena;I a_10442=NAME_AT;(I)(a_10441+a_10442);});I a_10444=((I)544UL);(I)(a_10443+a_10444);});I a_10446=((I)10UL);sov_dce_seed(a_10445,a_10446);});
+  }
+    if(({I a_10447=nt_enabled;I a_10448=((I)1UL);(I)(a_10447==a_10448);})){
+      if(({I a_10449=nt_cabi;I a_10450=((I)1UL);(I)(a_10449==a_10450);})){
+        v_dummy=({I a_10455=({I a_10453=({I a_10451=arena;I a_10452=NAME_AT;(I)(a_10451+a_10452);});I a_10454=((I)1312UL);(I)(a_10453+a_10454);});I a_10456=((I)10UL);sov_dce_seed(a_10455,a_10456);});
+        v_dummy=({I a_10461=({I a_10459=({I a_10457=arena;I a_10458=NAME_AT;(I)(a_10457+a_10458);});I a_10460=((I)1344UL);(I)(a_10459+a_10460);});I a_10462=((I)10UL);sov_dce_seed(a_10461,a_10462);});
+    }
+      v_dummy=({I a_10471=({I a_10469=({I a_10465=({I a_10463=arena;I a_10464=NAME_AT;(I)(a_10463+a_10464);});I a_10466=((I)1376UL);(I)(a_10465+a_10466);});I a_10470=({I a_10467=nt_cabi;I a_10468=((I)32UL);(I)(a_10467*a_10468);});(I)(a_10469+a_10470);});I a_10472=((I)10UL);sov_dce_seed(a_10471,a_10472);});
+      v_dummy=({I a_10477=({I a_10475=({I a_10473=arena;I a_10474=NAME_AT;(I)(a_10473+a_10474);});I a_10476=((I)576UL);(I)(a_10475+a_10476);});I a_10478=((I)10UL);sov_dce_seed(a_10477,a_10478);});
+      v_dummy=({I a_10483=({I a_10481=({I a_10479=arena;I a_10480=NAME_AT;(I)(a_10479+a_10480);});I a_10482=((I)608UL);(I)(a_10481+a_10482);});I a_10484=((I)10UL);sov_dce_seed(a_10483,a_10484);});
+      v_dummy=({I a_10489=({I a_10487=({I a_10485=arena;I a_10486=NAME_AT;(I)(a_10485+a_10486);});I a_10488=((I)640UL);(I)(a_10487+a_10488);});I a_10490=((I)10UL);sov_dce_seed(a_10489,a_10490);});
+      v_dummy=({I a_10495=({I a_10493=({I a_10491=arena;I a_10492=NAME_AT;(I)(a_10491+a_10492);});I a_10494=((I)672UL);(I)(a_10493+a_10494);});I a_10496=((I)10UL);sov_dce_seed(a_10495,a_10496);});
+      v_dummy=({I a_10501=({I a_10499=({I a_10497=arena;I a_10498=NAME_AT;(I)(a_10497+a_10498);});I a_10500=((I)704UL);(I)(a_10499+a_10500);});I a_10502=((I)10UL);sov_dce_seed(a_10501,a_10502);});
+  }
+    v_dummy=({I a_10507=({I a_10505=({I a_10503=arena;I a_10504=NAME_AT;(I)(a_10503+a_10504);});I a_10506=((I)224UL);(I)(a_10505+a_10506);});I a_10508=((I)6UL);sov_dce_seed(a_10507,a_10508);});
+    v_dummy=({I a_10513=({I a_10511=({I a_10509=arena;I a_10510=NAME_AT;(I)(a_10509+a_10510);});I a_10512=((I)256UL);(I)(a_10511+a_10512);});I a_10514=((I)12UL);sov_dce_seed(a_10513,a_10514);});
+    v_dummy=({I a_10516=({I a_10515;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 95,115,111,118,95,101,120,105,116,0\n2:" : "=r"(a_10515));a_10515;});I a_10517=((I)9UL);sov_dce_seed(a_10516,a_10517);});
+    v_dummy=({I a_10519=({I a_10518;__asm__ volatile("lea 1f(%%rip),%0\n\tjmp 2f\n1:\n\t.byte 95,115,111,118,95,99,104,101,99,107,95,115,108,105,99,101,0\n2:" : "=r"(a_10518));a_10518;});I a_10520=((I)16UL);sov_dce_seed(a_10519,a_10520);});
+    v_dummy=({I a_10525=({I a_10523=({I a_10521=arena;I a_10522=NAME_AT;(I)(a_10521+a_10522);});I a_10524=((I)288UL);(I)(a_10523+a_10524);});I a_10526=((I)20UL);sov_dce_seed(a_10525,a_10526);});
+    v_dummy=({I a_10531=({I a_10529=({I a_10527=arena;I a_10528=NAME_AT;(I)(a_10527+a_10528);});I a_10530=((I)320UL);(I)(a_10529+a_10530);});I a_10532=((I)19UL);sov_dce_seed(a_10531,a_10532);});
+    v_dummy=({sov_dce_flood();});
 }
   return ((I)0UL);
   return 0;

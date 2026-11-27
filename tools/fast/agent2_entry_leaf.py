@@ -2,6 +2,7 @@
 """Frameless entry versions: exact four-lane bytes, effects, scopes and traps."""
 import argparse,hashlib,json,re,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s','bash','-c','"$@"; status=$?; exit "$status"','sov-entry-test',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def main():
@@ -24,9 +25,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-entry-leaf-') as td:
         t=Path(td);lanes={'native':cc}
         for lane,source in [('disabled',core.replace(key,'  dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
-            src=t/(lane+'.sov');src.write_text(source);out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
+            src=t/(lane+'.sov');src.write_text(unsafe_tasks(source));out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         def case(name,source,want,changed=None,trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={};codes={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={};codes={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr);images[lane]=out.read_bytes();p=run([out]);codes[lane]=p.returncode
                 assert p.stdout==want.encode(),(name,lane,p.returncode,p.stdout,p.stderr)

@@ -27,7 +27,7 @@ NAMES = ["expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op"
          "native_reloc", "native_graphref", "native_body", "native_one",
          "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_ref", "native_gslot", "native_dependency", "native_span_reset", "native_spanok", "native_graphdata", "emit_hex"]
 # Additional bounded integer pass drivers retain their source implementations.
-NAMES += ["cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
+NAMES += ["dce_runtime_roots", "cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
           "fx_init", "fx_insr", "fx_ist", "fx_short", "fx_set", "fx_site",
           "fx_build", "fx_widen", "fx_relax", "lir_x_getr", "lir_x_get",

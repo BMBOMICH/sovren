@@ -2,6 +2,7 @@
 """Spare-capacity fixed-width buffer append versus exact byte/store-order oracles."""
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -90,7 +91,7 @@ main:
 '''
         expected=b'abcdefghabcdefgh0123456789abcdefgh'+b'ijklmnop'*50
         want=(str(len(expected))+'\n'+''.join(str(x)+'\n' for x in expected)).encode()
-        src=t/'case.sov';src.write_text(source);images={}
+        src=t/'case.sov';src.write_text(unsafe_tasks(source));images={}
         for lane,builder in [('native',cc),('source-fallback',disabled)]:
             out=t/('case-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(lane,p.stderr);images[lane]=out.read_bytes();p=run([out]);assert p.returncode==0 and p.stdout==want,(lane,p.returncode,p.stdout[:100],p.stderr)
             rows.append(dict(name=lane+'-materialized-growth-and-aliases',passed=True))
@@ -108,7 +109,7 @@ main:
             # the source-disabled compiler independently determines semantics.
             cases.append(('global-'+symbol,'use buf\n'+symbol+': 19\nmain:\n    b: buf_new(32)\n    b: buf_add_n(b,"abcdefgh",8)\n    print '+symbol+'\n    print buf_len(b)\n',None))
         for name,source,expected in cases:
-            src.write_text(source);pair=[];outputs=[]
+            src.write_text(unsafe_tasks(source));pair=[];outputs=[]
             for lane,builder in [('native',cc),('source-fallback',disabled)]:
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,p.stderr);pair.append(out.read_bytes());p=run([out]);assert p.returncode==0,(name,lane,p.returncode,p.stderr);outputs.append(p.stdout)
             assert pair[0]==pair[1],(name,'unauthorized native rewrite')

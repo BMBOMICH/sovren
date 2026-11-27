@@ -5,6 +5,7 @@
  */
 I k_compiler_auto_dce_scan(I n){
   I forced=need_rt;
+  if(sov_tx_has_struct(n)==1){forced=1;need_rt=1;}
   pre_p=1;pre_v=3;pre_h=1;pre_r=1;pre_f=1;
   if(sov_has_sov(src,n)==1)need_rt=1;
   if(!need_rt&&compiler_inline_has_rt_word(src,n)==1)need_rt=1;
@@ -41,6 +42,7 @@ I k_compiler_auto_dce_scan(I n){
     if(fl==112&&p+7<n&&r32(src,p)==0x76697270U&&
        *(const unsigned short*)(src+p+4)==0x7461&&r8(src,p+6)==101&&
        r8(cls,r8(src,p+7))!=1)k=sov_skip_space(p+7,le);
+    if(compiler_inline_kw_at(src,k,(I)"async",5)==1)k=sov_skip_space(k+5,le);
     while(k<le){
       I c=r8(src,k);
       if(r8(cls,c)==1){
@@ -61,6 +63,11 @@ I k_compiler_auto_dce_scan(I n){
         if(pl==7&&r32(src,ps)==0x72646461U&&
            *(const unsigned short*)(src+ps+4)==0x6f5f&&
            r8(src,ps+6)==102)po=1;
+        if((pl==7&&r32(src,ps)==0x736f6c63U&&
+            *(const unsigned short*)(src+ps+4)==0x7275&&r8(src,ps+6)==101)||
+           (pl==2&&*(const unsigned short*)(src+ps)==0x6e66)||
+           (pl==3&&*(const unsigned short*)(src+ps)==0x6663&&r8(src,ps+2)==110)||
+           (pl==5&&r32(src,ps)==0x77617073U&&r8(src,ps+4)==110))po=1;
         if(fl==32&&((global_lengths[r8(src,ps)]>>(pl&63))&1)){
           ph=compiler_inline_dce_slot(src+ps,pl);
           I node=compiler_inline_dce_findat(ph,src+ps,pl);
@@ -77,6 +84,9 @@ I k_compiler_auto_dce_scan(I n){
           en=compiler_inline_dce_add(cur,node,en);
           if(en<0)return 0;
         }
+        /* A bare address/function operand is an edge before its delimiter,
+         * including addr_of(name), addr_of name, closures and spawn. */
+        if(po==1)op=1;
         if(pl>4&&r32(src,ps)==1987015519U&&r8(src,ps+4)==95){
           if(ph<0)ph=compiler_inline_dce_slot(src+ps,pl);
           I node=compiler_inline_dce_putat(ph,src+ps,pl);
@@ -146,6 +156,7 @@ I k_compiler_auto_dce_scan(I n){
     }
     p=le+1;
   }
+  sov_gp_dce(n);
   if(!roots)return 0;
   used=r32(arena+DCE_IDS,0);
   for(I i=0;i<used;++i){
@@ -181,13 +192,7 @@ I k_compiler_auto_dce_scan(I n){
     if(r64(base,slot*32+8)&&r8(base,slot*32+16)==1&&
        r8(base,slot*32+24)==1)need_rt=1;
   }
-  if(need_rt==1){
-    sov_dce_seed(arena+NAME_AT+224,6);
-    sov_dce_seed(arena+NAME_AT+256,12);
-    sov_dce_seed(arena+NAME_AT+288,20);
-    sov_dce_seed(arena+NAME_AT+320,10);
-    sov_dce_flood();
-  }
+  sov_dce_runtime_roots();
   sov_dce_live_scan(n);
   psc|=8;
   return 0;

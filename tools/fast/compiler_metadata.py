@@ -102,7 +102,8 @@ def main():
                 pos += 2
                 delta = 0
                 if tag in ("D", "K"):
-                    delta = -meta[pos]
+                    encoded = meta[pos]
+                    delta = -(encoded if encoded < 128 else encoded - 256)
                     pos += 1
                 assert off + 4 <= len(code), (name, off)
                 row.append((off, delta))

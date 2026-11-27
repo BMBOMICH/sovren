@@ -7,7 +7,7 @@ BEGIN='# BEGIN generated small runtime\n'
 END='# END generated small runtime\n'
 # Exact source is the semantic authorization for the public-name idiom.
 # Whitespace/body edits safely retain source until this proof is reviewed.
-BUF_BODY='buf_add_n p s m:\n    if m is 0\n        return p\n    n: peek_i64(p, 8)\n    if n + m > peek_i64(p, 0)\n        p: buf_reserve(p, n + m)\n    if m is 8\n        poke_i64(p, 16 + n, peek_i64(s, 0))\n    if not\n        mem_copy(p + 16 + n, s, m)\n    poke_i64(p, 8, n + m)\n    return p\n'
+BUF_BODY='buf_add_n p s m:\n    unsafe:\n        if m is 0\n            return p\n        n: peek_i64(p, 8)\n        if n + m > peek_i64(p, 0)\n            p: buf_reserve(p, n + m)\n        if m is 8\n            poke_i64(p, 16 + n, peek_i64(s, 0))\n        if not\n            mem_copy(p + 16 + n, s, m)\n        poke_i64(p, 8, n + m)\n        return p\n'
 def run(*a):
     return subprocess.check_output(['timeout','-k','2s','15s',*map(str,a)])
 def emit(data):
