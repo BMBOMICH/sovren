@@ -25,7 +25,7 @@ NAMES = ["do_call", "apply_op", "st_decl", "st_if", "st_return",
          "lir_x_vdef", "lir_x_lhom", "lir_x_xhom", "cfg_dom_walk",
          "source_maybe_sugar", "dbytes", "dstrz", "native_hex",
          "native_reloc", "native_graphref", "native_body", "native_one",
-         "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_spanok", "native_graphdata", "emit_hex"]
+         "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_ref", "native_gslot", "native_dependency", "native_span_reset", "native_spanok", "native_graphdata", "emit_hex"]
 # Additional bounded integer pass drivers retain their source implementations.
 NAMES += ["cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
@@ -144,15 +144,17 @@ INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind
 # Every inlined retained body remains part of the caller's transitive guards.
 EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
                 "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
-                "dce_slot", "dce_findat", "dce_putat", "dce_word", "dce_add", "is_sp")
+                "dce_slot", "dce_findat", "dce_putat", "dce_word", "dce_add", "is_sp",
+                "intrinsic_id")
 SPECIAL_INLINE = {
     "kw_at": ("str_eq",),
     "has_rt_word": ("kw_at",),
     "root_runtime_words": ("has_rt_word", "str_eq"),
     "sov_mark": ("str_eq",),
     "source_lines": ("source_maybe_sugar", "kw_at"),
-    "dce_fact": ("str_eq", "kw_at"),
-    "dce_scan": ("dce_fact", "dce_spaces", "kw_at", "dce_word",
+    "dce_fact": ("str_eq", "kw_at", "intrinsic_id"),
+    "do_call": ("intrinsic_id",),
+    "dce_scan": ("dce_fact", "dce_spaces", "kw_at", "has_rt_word", "dce_word",
                  "dce_findat", "dce_putat", "dce_slot", "dce_add"),
     "dce_spaces": ("is_sp",),
     "dce_findat": ("str_eq",),
@@ -216,6 +218,9 @@ class Lower:
         elif name == "syscall":
             assert len(args) == 7
             result="compiler_syscall("+",".join(names)+")"
+        elif name in ("source_lf", "quote_span", "source_maybe_sugar"):
+            self.deps.add(name)
+            result="compiler_"+name+"("+",".join(names)+")"
         elif name in INLINE or name in SPECIAL_INLINE.get(self.current, ()):
             self.deps.add(name)
             result="compiler_inline_"+name+"("+",".join(names)+")"
@@ -317,6 +322,12 @@ class Lower:
         result = "\n".join(out)
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
+        if name == "dce_scan":
+            # The maintained graph walk consumes validated line boundaries.
+            # Edited line/quote scanners conservatively retain the byte walker.
+            self.dependencies[name].update(("source_lines", "line_end", "source_lf",
+                                            "quote_span", "skip_space", "word_len", "num_at"))
+            result = (ROOT / "kernels_compiler_graph.inc").read_text()
         if name == "native_b64":
             # The retained scalar algorithm remains generated verbatim. A
             # maintained bounded bulk prefix never handles a partial group.

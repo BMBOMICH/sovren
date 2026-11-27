@@ -111,13 +111,15 @@ def compile_kernels():
     return result
 
 
-def guard_record(tag, body, name=""):
+def guard_record(tag, body, name="", symbols=None):
     """A body guard uses exact u32 length and u64 fingerprint fields."""
+    if tag == "B":
+        return b"B" + struct.pack("<HH", symbols[name], 0)
     return (tag.encode() + (bytes([len(name)]) + name.encode() if name else b"")
             + struct.pack("<IQH", len(body), fingerprint(body), 0))
 
 
-def metadata(relocs):
+def metadata(relocs, symbols):
     """Bounded binary relocation groups; names remain exact source bytes."""
     groups = {}
     for at, kind, value in relocs:
@@ -129,7 +131,7 @@ def metadata(relocs):
         if kind in ("data", "call"):
             name, argc = (symbol, 0) if kind == "data" else symbol
             assert len(name) < 256 and 0 <= argc < 256
-            result += bytes([len(name)]) + name.encode()
+            result += struct.pack("<H", symbols[name])
             if kind == "call": result += bytes([argc])
         result += struct.pack("<H", len(sites))
         for at, delta in sites:
@@ -184,6 +186,16 @@ def generate(kernels):
     core = (ROOT / "native_core.sov").read_text()
     _, dependencies = generate_with_dependencies()
     bodies = all_body_bytes(core)
+    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS
+    names = set(NAMES.values()) | set(PASS_NAMES.values()) | set(PASS_FIELDS)
+    guard_names = set().union(*dependencies.values())
+    for key, (_, relocs) in kernels.items():
+        names.update(dependencies.get(NAMES[key], ()))
+        for _, kind, value in relocs:
+            if kind == "data": names.add(value[0])
+            if kind == "call": names.add(value[0])
+    symbols = {name: i for i, name in enumerate(sorted(names))}
+    assert len(symbols) * 64 <= 1048576 - 880640, "bounded private identifier pool"
     rows = [BEGIN.rstrip(), """native_ready: 0
 native_count: 0
 native_print value:
@@ -249,7 +261,19 @@ native_bodyok id count expected:
     return 0
   nb_p: peek_i32(arena + LINE_AT,(nb_ln - 1) * 4) + 1
   return native_spanok(nb_p,count,expected)
+native_span_reset:
+  ni_i: 0
+  as long as ni_i < 1024
+    poke_i64(arena + 856064,ni_i * 24,0)
+    ni_i: ni_i + 1
+  return 0
 native_spanok start count expected:
+  # Source is immutable after expansion. A private direct-mapped span table
+  # shares the exact body verdict across dependency and emission walks.
+  # It is cleared by native_init, never retained across translations.
+  nb_slot: arena + 856064 + band(bxor(start,bshr(start,12)),1023) * 24
+  if peek_i64(nb_slot,0) is start + 1
+    return peek_i64(nb_slot,8) is count and peek_i64(nb_slot,16) is expected
   nb_p: start
   nb_start: nb_p
   as long as nb_p < slen
@@ -272,6 +296,9 @@ native_spanok start count expected:
       nb_shift: nb_shift + 8
       nb_i: nb_i + 1
     nb_h: wrap_mul(bxor(nb_h,nb_last),1099511628211)
+  poke_i64(nb_slot,8,count)
+  poke_i64(nb_slot,16,nb_h)
+  poke_i64(nb_slot,0,start + 1)
   return nb_h is expected
 native_hex p n:
   nh_v: 0
@@ -293,6 +320,44 @@ native_callfix pos id owner argc:
   if not
     bad: 31
   return 0
+native_ref index:
+  nr_pool: arena + 880640 + index * 64
+  nr_id: peek_i64(nr_pool,32)
+  if nr_id > 0
+    return nr_id
+  nr_id: sym_find(peek_i64(nr_pool,0),peek_i64(nr_pool,8))
+  if nr_id > 0
+    poke_i64(nr_pool,32,nr_id)
+  return nr_id
+native_gslot index:
+  ng_pool: arena + 880640 + index * 64
+  ng_slot: peek_i64(ng_pool,40)
+  if ng_slot is 0 - 2
+    ng_slot: dce_findat(dce_slot(peek_i64(ng_pool,0),peek_i64(ng_pool,8)),peek_i64(ng_pool,0),peek_i64(ng_pool,8))
+    poke_i64(ng_pool,40,ng_slot)
+  return ng_slot
+native_dependency index dry:
+  nd_pool: arena + 880640 + index * 64
+  nd_lane: 56
+  if dry is 2
+    nd_lane: 48
+  nd_ok: peek_i64(nd_pool,nd_lane)
+  if nd_ok >= 0
+    return nd_ok
+  nd_ok: 0
+  if dry is 2
+    nd_slot: native_gslot(index)
+    if nd_slot >= 0
+      nd_row: arena + DCE_HASH + nd_slot * 32
+      if peek_byte(nd_row,25) is 1 and peek_byte(nd_row,27) is 0
+        nd_ok: native_spanok(peek_i32(nd_row,28),peek_i64(nd_pool,16),peek_i64(nd_pool,24))
+  if not
+    nd_id: native_ref(index)
+    if nd_id > 0
+      if kind_of(nd_id) is 1
+        nd_ok: native_bodyok(nd_id,peek_i64(nd_pool,16),peek_i64(nd_pool,24))
+  poke_i64(nd_pool,nd_lane,nd_ok)
+  return nd_ok
 native_entryid p n:
   return sym_find(p,n)
 native_reloc m n start owner dry:
@@ -308,54 +373,40 @@ native_reloc m n start owner dry:
         if native_bodyok(owner,nr_len,nr_hash) is 0
           return 0
     if nr_tag is 66
-      nr_nn: peek_byte(m,nr_i)
-      nr_i: nr_i + 1
-      nr_name: m + nr_i
-      nr_i: nr_i + nr_nn
-      nr_len: peek_i32(m,nr_i)
-      nr_hash: peek_i64(m,nr_i + 4)
-      nr_i: nr_i + 12
-      if dry is 2
-        nr_slot: dce_findat(dce_slot(nr_name,nr_nn),nr_name,nr_nn)
-        if nr_slot < 0
-          return 0
-        nr_row: arena + DCE_HASH + nr_slot * 32
-        if peek_byte(nr_row,25) is not 1 or peek_byte(nr_row,27) is not 0
-          return 0
-        if native_spanok(peek_i32(nr_row,28),nr_len,nr_hash) is 0
-          return 0
-      if dry is 1
-        nr_dep: sym_find(nr_name,nr_nn)
-        if nr_dep < 1
-          return 0
-        if kind_of(nr_dep) is not 1
-          return 0
-        if native_bodyok(nr_dep,nr_len,nr_hash) is 0
+      nr_sym: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
+      nr_i: nr_i + 2
+      if dry is not 0
+        if native_dependency(nr_sym,dry) is 0
           return 0
     nr_ref: 0
     nr_argc: 0
     if nr_tag is 68 or nr_tag is 67
-      nr_len: peek_byte(m,nr_i)
-      nr_i: nr_i + 1
-      if nr_tag is 68
-        if dry is 2
-          if native_graphdata(m + nr_i,nr_len) is 0
+      nr_sym: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
+      nr_i: nr_i + 2
+      if dry is 2
+        nr_slot: native_gslot(nr_sym)
+        if nr_slot < 0
+          return 0
+        nr_row: arena + DCE_HASH + nr_slot * 32
+        if peek_byte(nr_row,25) is not 1 or peek_byte(nr_row,16) is not 1
+          return 0
+        if nr_tag is 68
+          if peek_byte(nr_row,27) is not 1
             return 0
         if not
-          nr_ref: hot_data(m + nr_i,nr_len)
-          if nr_ref < 0
+          if peek_byte(nr_row,27) is not 0
             return 0
       if not
-        if dry is 2
-          if native_graphref(m + nr_i,nr_len) is 0
+        nr_ref: native_ref(nr_sym)
+        if nr_ref < 1
+          return 0
+        if nr_tag is 68
+          if kind_of(nr_ref) is not 3
             return 0
+          nr_ref: val_of(nr_ref)
         if not
-          nr_ref: sym_find(m + nr_i,nr_len)
-          if nr_ref < 1
-            return 0
           if kind_of(nr_ref) is not 1
             return 0
-      nr_i: nr_i + nr_len
       if nr_tag is 67
         nr_argc: peek_byte(m,nr_i)
         nr_i: nr_i + 1
@@ -415,19 +466,20 @@ native_init:
   as long as ni_i < 4096
     poke_i64(arena + 851968,ni_i,0)
     ni_i: ni_i + 8
+  dummy: native_span_reset()
   if 0
     dummy: native_print(0)"""]
     entries = []
     for key, (data, relocs) in kernels.items():
         name = NAMES[key]
-        meta = metadata(relocs)
+        meta = metadata(relocs, symbols)
         if key != "bodyok":
             body = bodies[name]
             meta = guard_record("G", body) + meta
             if key.startswith("auto_"):
                 for dependency in sorted(dependencies.get(name,set())):
                     body = bodies[dependency]
-                    meta = guard_record("B", body, dependency) + meta
+                    meta = guard_record("B", body, dependency, symbols) + meta
         entries.append((name, data.hex(), len(data), meta))
     # Existing assembly implementations are still emitted by their audited
     # dispatcher. Exact source bodies can skip redundant source optimization;
@@ -441,27 +493,45 @@ native_init:
                   if (0x7f060000 + i).to_bytes(4, "little") in data]
         body = bodies[name]
         meta = guard_record("G", body)
-        meta += b"".join(b"D" + bytes([len(field)]) + field.encode() + bytes(2) for field in fields)
+        meta += b"".join(b"D" + struct.pack("<HH", symbols[field], 0) for field in fields)
         entries.append((name, "", 0, meta))
     # Linkable implementation bytes and relocation records remain source data.
     # One literal plus one ordinary loop avoids compiling hundreds of copies
     # of the same six-argument initialization call during every bootstrap.
-    blob = b"".join(bytes([len(name)]) + size.to_bytes(4, "little") +
-                    len(meta).to_bytes(4, "little") + name.encode() +
-                    bytes.fromhex(code) + meta
-                    for name, code, size, meta in entries)
+    pool = b"".join(bytes([len(name)]) + name.encode() +
+                    struct.pack("<IQ", len(bodies[name]) if name in guard_names else 0,
+                                fingerprint(bodies[name]) if name in guard_names else 0)
+                    for name in symbols)
+    blob = pool + b"".join(struct.pack("<HII", symbols[name], size, len(meta)) +
+                          bytes.fromhex(code) + meta
+                          for name, code, size, meta in entries)
     assert len(entries) < 1024, "bounded native implementation index"
     encoded = packed(blob)
     assert len(blob) <= 1048576, "bounded decoded native template slab"
     rows += [f'  ni_bytes: native_unpack("{encoded}",{len(encoded)},arena + 2097152,1048576)',
              f"  if ni_bytes is not {len(blob)}", "    native_ready: 0 - 1", "    return 0",
-             "  ni_blob: arena + 2097152", "  ni_at: 0",
-             f"  as long as ni_at < {len(blob)}",
+             "  ni_blob: arena + 2097152", "  ni_at: 0", "  ni_i: 0",
+             f"  as long as ni_i < {len(symbols)}",
+             "    ni_row: arena + 880640 + ni_i * 64",
              "    ni_nn: peek_byte(ni_blob,ni_at)",
-             "    ni_hn: peek_i32(ni_blob,ni_at + 1)",
-             "    ni_mn: peek_i32(ni_blob,ni_at + 5)",
-             "    ni_at: ni_at + 9", "    ni_name: ni_blob + ni_at",
-             "    ni_at: ni_at + ni_nn", "    ni_hex: ni_blob + ni_at",
+             "    ni_at: ni_at + 1",
+             "    poke_i64(ni_row,0,ni_blob + ni_at)",
+             "    poke_i64(ni_row,8,ni_nn)",
+             "    ni_at: ni_at + ni_nn",
+             "    poke_i64(ni_row,16,peek_i32(ni_blob,ni_at))",
+             "    poke_i64(ni_row,24,peek_i64(ni_blob,ni_at + 4))",
+             "    poke_i64(ni_row,32,0)",
+             "    poke_i64(ni_row,40,0 - 2)",
+             "    poke_i64(ni_row,48,0 - 1)",
+             "    poke_i64(ni_row,56,0 - 1)",
+             "    ni_at: ni_at + 12", "    ni_i: ni_i + 1",
+             f"  as long as ni_at < {len(blob)}",
+             "    ni_index: peek_byte(ni_blob,ni_at) + peek_byte(ni_blob,ni_at + 1) * 256",
+             "    ni_row: arena + 880640 + ni_index * 64",
+             "    ni_name: peek_i64(ni_row,0)", "    ni_nn: peek_i64(ni_row,8)",
+             "    ni_hn: peek_i32(ni_blob,ni_at + 2)",
+             "    ni_mn: peek_i32(ni_blob,ni_at + 6)",
+             "    ni_at: ni_at + 10", "    ni_hex: ni_blob + ni_at",
              "    ni_at: ni_at + ni_hn", "    ni_meta: ni_blob + ni_at",
              "    ni_at: ni_at + ni_mn",
              "    dummy: native_add(ni_name,ni_nn,ni_hex,ni_hn,ni_meta,ni_mn)",

@@ -7,18 +7,44 @@
 .global k_compiler_lf
 .type k_compiler_lf,@function
 k_compiler_lf:
-    /* rdi=source, rsi=lo, rdx=end offset, rax=AVX2/OS-state verdict */
+    /* rdi=source, rsi=lo, rdx=end offset, rax=AVX2/OS-state verdict.
+     * Ordinary source lines terminate in the first two SSE2 groups. Avoid
+     * setting YMM state or inspecting the following line for those calls.
+     */
     lea r8,[rdi+rsi]
     lea r9,[rdi+rdx]
-    cmp eax,1
-    jne .Llf_scalar
+    mov r10d,eax
     mov eax,10
-    vmovd xmm2,eax
+    movd xmm2,eax
+    punpcklbw xmm2,xmm2
+    pshuflw xmm2,xmm2,0
+    pshufd xmm2,xmm2,0
+    mov rcx,r9
+    sub rcx,r8
+    cmp rcx,16
+    jb .Llf_scalar
+    movdqu xmm0,[r8]
+    pcmpeqb xmm0,xmm2
+    pmovmskb eax,xmm0
+    test eax,eax
+    jnz .Llf_sse_hit
+    add r8,16
+    sub rcx,16
+    cmp rcx,16
+    jb .Llf_scalar
+    movdqu xmm0,[r8]
+    pcmpeqb xmm0,xmm2
+    pmovmskb eax,xmm0
+    test eax,eax
+    jnz .Llf_sse_hit
+    add r8,16
+    cmp r10d,1
+    jne .Llf_sse_loop
     vpbroadcastb ymm2,xmm2
 .Llf_64:
-    mov rax,r9
-    sub rax,r8
-    cmp rax,64
+    mov rcx,r9
+    sub rcx,r8
+    cmp rcx,64
     jb .Llf_32
     vpcmpeqb ymm0,ymm2,[r8]
     vpcmpeqb ymm1,ymm2,[r8+32]
@@ -30,7 +56,7 @@ k_compiler_lf:
     add r8,64
     jmp .Llf_64
 .Llf_32:
-    cmp rax,32
+    cmp rcx,32
     jb .Llf_tail
     vpcmpeqb ymm0,ymm2,[r8]
     vpmovmskb eax,ymm0
@@ -39,6 +65,18 @@ k_compiler_lf:
     add r8,32
 .Llf_tail:
     vzeroupper
+.Llf_sse_loop:
+    mov rcx,r9
+    sub rcx,r8
+    cmp rcx,16
+    jb .Llf_scalar
+    movdqu xmm0,[r8]
+    pcmpeqb xmm0,xmm2
+    pmovmskb eax,xmm0
+    test eax,eax
+    jnz .Llf_sse_hit
+    add r8,16
+    jmp .Llf_sse_loop
 .Llf_scalar:
     cmp r8,r9
     jae .Llf_done
@@ -47,9 +85,10 @@ k_compiler_lf:
     inc r8
     jmp .Llf_scalar
 .Llf_hit:
+    vzeroupper
+.Llf_sse_hit:
     bsf rax,rax
     add r8,rax
-    vzeroupper
 .Llf_done:
     mov rax,r8
     sub rax,rdi

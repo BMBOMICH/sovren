@@ -272,119 +272,2345 @@ k_sha256_sw:
     movl 20(%rbp), %r9d
     movl 24(%rbp), %r10d
     movl 28(%rbp), %r11d
-    xorl %edi, %edi
-    S_ROUND 0, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 4, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 8, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 12, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_ROUND 16, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 20, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 24, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 28, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_ROUND 32, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 36, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 40, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 44, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_ROUND 48, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 52, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 56, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 60, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm0,%xmm1,%xmm2,%xmm3
+    # BMI2/SSSE3 software path: schedule four words while the independent
+    # scalar state executes four rounds, sixteen rounds ahead of use.
+    # All input loads remain the exact original four bounded groups.
+    addl 0(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm1, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm0, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm0, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 4(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm0, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm3, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm2, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 8(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 12(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm0
     movdqa %xmm0, %xmm4
     paddd 64(%r15), %xmm4
     movdqu %xmm4, 64(%rsp)
-    S_ROUND 64, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 68, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 72, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 76, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm1,%xmm2,%xmm3,%xmm0
+    addl 16(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm2, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm1, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm1, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 20(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm1, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm0, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm3, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 24(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 28(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm1
     movdqa %xmm1, %xmm4
     paddd 80(%r15), %xmm4
     movdqu %xmm4, 80(%rsp)
-    S_ROUND 80, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 84, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 88, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 92, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm2,%xmm3,%xmm0,%xmm1
+    addl 32(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm3, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm2, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm2, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 36(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm2, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm1, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm0, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 40(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 44(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm2
     movdqa %xmm2, %xmm4
     paddd 96(%r15), %xmm4
     movdqu %xmm4, 96(%rsp)
-    S_ROUND 96, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 100, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 104, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 108, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm3,%xmm0,%xmm1,%xmm2
+    addl 48(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm0, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm3, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm3, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 52(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm3, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm2, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm1, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 56(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 60(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm3
     movdqa %xmm3, %xmm4
     paddd 112(%r15), %xmm4
     movdqu %xmm4, 112(%rsp)
-    S_ROUND 112, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 116, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 120, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 124, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm0,%xmm1,%xmm2,%xmm3
+    addl 64(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm1, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm0, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm0, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 68(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm0, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm3, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm2, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 72(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 76(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm0
     movdqa %xmm0, %xmm4
     paddd 128(%r15), %xmm4
     movdqu %xmm4, 128(%rsp)
-    S_ROUND 128, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 132, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 136, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 140, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm1,%xmm2,%xmm3,%xmm0
+    addl 80(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm2, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm1, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm1, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 84(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm1, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm0, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm3, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 88(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 92(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm1
     movdqa %xmm1, %xmm4
     paddd 144(%r15), %xmm4
     movdqu %xmm4, 144(%rsp)
-    S_ROUND 144, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 148, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 152, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 156, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm2,%xmm3,%xmm0,%xmm1
+    addl 96(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm3, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm2, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm2, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 100(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm2, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm1, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm0, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 104(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 108(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm2
     movdqa %xmm2, %xmm4
     paddd 160(%r15), %xmm4
     movdqu %xmm4, 160(%rsp)
-    S_ROUND 160, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 164, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 168, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 172, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm3,%xmm0,%xmm1,%xmm2
+    addl 112(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm0, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm3, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm3, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 116(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm3, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm2, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm1, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 120(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 124(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm3
     movdqa %xmm3, %xmm4
     paddd 176(%r15), %xmm4
     movdqu %xmm4, 176(%rsp)
-    S_ROUND 176, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 180, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 184, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 188, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm0,%xmm1,%xmm2,%xmm3
+    addl 128(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm1, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm0, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm0, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 132(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm0, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm3, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm2, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 136(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 140(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm0
     movdqa %xmm0, %xmm4
     paddd 192(%r15), %xmm4
     movdqu %xmm4, 192(%rsp)
-    S_ROUND 192, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 196, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 200, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 204, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm1,%xmm2,%xmm3,%xmm0
+    addl 144(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm2, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm1, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm1, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 148(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm1, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm0, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm3, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 152(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 156(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm1
     movdqa %xmm1, %xmm4
     paddd 208(%r15), %xmm4
     movdqu %xmm4, 208(%rsp)
-    S_ROUND 208, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 212, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 216, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 220, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
-    S_VECTOR_SCHEDULE %xmm2,%xmm3,%xmm0,%xmm1
+    addl 160(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    movdqa %xmm3, %xmm4
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm2, %xmm4
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    movdqa %xmm4, %xmm6
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    pslld $25, %xmm5
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    psrld $18, %xmm6
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm3, %xmm5
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    palignr $4, %xmm2, %xmm5
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    psrld $3, %xmm7
+    addl 164(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    paddd %xmm2, %xmm4
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    movdqa %xmm1, %xmm5
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    palignr $4, %xmm0, %xmm5
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm1, %xmm5
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movdqa %xmm5, %xmm6
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    movdqa %xmm5, %xmm7
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    psrld $17, %xmm5
+    addl 168(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    pslld $15, %xmm6
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    pxor %xmm7, %xmm5
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    pslld $13, %xmm8
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    psrld $10, %xmm6
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    paddd %xmm5, %xmm4
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    movdqa %xmm4, %xmm5
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    movdqa %xmm5, %xmm6
+    addl 172(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    pslld $15, %xmm6
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    pxor %xmm6, %xmm5
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    psrld $10, %xmm6
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    pxor %xmm8, %xmm5
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm2
     movdqa %xmm2, %xmm4
     paddd 224(%r15), %xmm4
     movdqu %xmm4, 224(%rsp)
-    S_ROUND 224, %eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d, 1, 1
-    S_ROUND 228, %r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d, 1, 1
-    S_ROUND 232, %r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d, 1, 1
-    S_ROUND 236, %r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d, 1, 1
-    S_VECTOR_SCHEDULE %xmm3,%xmm0,%xmm1,%xmm2
+    addl 176(%rsp), %edx
+    rorx $6, %eax, %r12d
+    movdqa %xmm0, %xmm4
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    palignr $4, %xmm3, %xmm4
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm4, %xmm5
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    movdqa %xmm4, %xmm6
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    psrld $7, %xmm4
+    addl %r13d, %edx
+    addl %r12d, %edx
+    pslld $25, %xmm5
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    psrld $18, %xmm6
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm0, %xmm5
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    palignr $4, %xmm3, %xmm5
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    pslld $14, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    psrld $3, %xmm7
+    addl 180(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    pxor %xmm6, %xmm4
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm5, %xmm4
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm7, %xmm4
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    paddd %xmm3, %xmm4
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    movdqa %xmm2, %xmm5
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    palignr $4, %xmm1, %xmm5
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    paddd %xmm5, %xmm4
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm2, %xmm5
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    psrldq $8, %xmm5
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movdqa %xmm5, %xmm6
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    movdqa %xmm5, %xmm7
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    movdqa %xmm5, %xmm8
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    psrld $17, %xmm5
+    addl 184(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    pslld $15, %xmm6
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    psrld $19, %xmm7
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    pxor %xmm7, %xmm5
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    movdqa %xmm8, %xmm6
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    pslld $13, %xmm8
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    psrld $10, %xmm6
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm8, %xmm5
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    pxor %xmm6, %xmm5
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    paddd %xmm5, %xmm4
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    movdqa %xmm4, %xmm5
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    pslldq $8, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    movdqa %xmm5, %xmm6
+    addl 188(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    movdqa %xmm5, %xmm7
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm5, %xmm8
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    psrld $17, %xmm5
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    pslld $15, %xmm6
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    psrld $19, %xmm7
+    addl %r13d, %eax
+    addl %r12d, %eax
+    pxor %xmm6, %xmm5
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    pxor %xmm7, %xmm5
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    movdqa %xmm8, %xmm6
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    pslld $13, %xmm8
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    psrld $10, %xmm6
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    pxor %xmm8, %xmm5
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    pxor %xmm6, %xmm5
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    paddd %xmm5, %xmm4
+    movdqa %xmm4, %xmm3
     movdqa %xmm3, %xmm4
     paddd 240(%r15), %xmm4
     movdqu %xmm4, 240(%rsp)
-    S_ROUND 240, %r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx, 1, 1
-    S_ROUND 244, %edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx, 1, 1
-    S_ROUND 248, %ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx, 1, 1
-    S_ROUND 252, %ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax, 1, 1
+    addl 192(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    addl 196(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    addl 200(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    addl 204(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    addl 208(%rsp), %edx
+    rorx $6, %eax, %r12d
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    addl %r13d, %edx
+    addl %r12d, %edx
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    addl 212(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    addl 216(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    addl 220(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    addl %r13d, %eax
+    addl %r12d, %eax
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %eax
+    addl 224(%rsp), %r11d
+    rorx $6, %r8d, %r12d
+    rorx $11, %r8d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r8d, %r13d
+    xorl %r13d, %r12d
+    movl %r9d, %r13d
+    xorl %r10d, %r13d
+    andl %r8d, %r13d
+    xorl %r10d, %r13d
+    addl %r13d, %r11d
+    addl %r12d, %r11d
+    addl %r11d, %edx
+    rorx $2, %eax, %r12d
+    rorx $13, %eax, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %eax, %r13d
+    xorl %r13d, %r12d
+    movl %eax, %r13d
+    andl %ebx, %r13d
+    movl %eax, %r14d
+    xorl %ebx, %r14d
+    andl %ecx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r11d
+    addl 228(%rsp), %r10d
+    rorx $6, %edx, %r12d
+    rorx $11, %edx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %edx, %r13d
+    xorl %r13d, %r12d
+    movl %r8d, %r13d
+    xorl %r9d, %r13d
+    andl %edx, %r13d
+    xorl %r9d, %r13d
+    addl %r13d, %r10d
+    addl %r12d, %r10d
+    addl %r10d, %ecx
+    rorx $2, %r11d, %r12d
+    rorx $13, %r11d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r11d, %r13d
+    xorl %r13d, %r12d
+    movl %r11d, %r13d
+    andl %eax, %r13d
+    movl %r11d, %r14d
+    xorl %eax, %r14d
+    andl %ebx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r10d
+    addl 232(%rsp), %r9d
+    rorx $6, %ecx, %r12d
+    rorx $11, %ecx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %ecx, %r13d
+    xorl %r13d, %r12d
+    movl %edx, %r13d
+    xorl %r8d, %r13d
+    andl %ecx, %r13d
+    xorl %r8d, %r13d
+    addl %r13d, %r9d
+    addl %r12d, %r9d
+    addl %r9d, %ebx
+    rorx $2, %r10d, %r12d
+    rorx $13, %r10d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r10d, %r13d
+    xorl %r13d, %r12d
+    movl %r10d, %r13d
+    andl %r11d, %r13d
+    movl %r10d, %r14d
+    xorl %r11d, %r14d
+    andl %eax, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r9d
+    addl 236(%rsp), %r8d
+    rorx $6, %ebx, %r12d
+    rorx $11, %ebx, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %ebx, %r13d
+    xorl %r13d, %r12d
+    movl %ecx, %r13d
+    xorl %edx, %r13d
+    andl %ebx, %r13d
+    xorl %edx, %r13d
+    addl %r13d, %r8d
+    addl %r12d, %r8d
+    addl %r8d, %eax
+    rorx $2, %r9d, %r12d
+    rorx $13, %r9d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r9d, %r13d
+    xorl %r13d, %r12d
+    movl %r9d, %r13d
+    andl %r10d, %r13d
+    movl %r9d, %r14d
+    xorl %r10d, %r14d
+    andl %r11d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %r8d
+    addl 240(%rsp), %edx
+    rorx $6, %eax, %r12d
+    rorx $11, %eax, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %eax, %r13d
+    xorl %r13d, %r12d
+    movl %ebx, %r13d
+    xorl %ecx, %r13d
+    andl %eax, %r13d
+    xorl %ecx, %r13d
+    addl %r13d, %edx
+    addl %r12d, %edx
+    addl %edx, %r11d
+    rorx $2, %r8d, %r12d
+    rorx $13, %r8d, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %r8d, %r13d
+    xorl %r13d, %r12d
+    movl %r8d, %r13d
+    andl %r9d, %r13d
+    movl %r8d, %r14d
+    xorl %r9d, %r14d
+    andl %r10d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %edx
+    addl 244(%rsp), %ecx
+    rorx $6, %r11d, %r12d
+    rorx $11, %r11d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r11d, %r13d
+    xorl %r13d, %r12d
+    movl %eax, %r13d
+    xorl %ebx, %r13d
+    andl %r11d, %r13d
+    xorl %ebx, %r13d
+    addl %r13d, %ecx
+    addl %r12d, %ecx
+    addl %ecx, %r10d
+    rorx $2, %edx, %r12d
+    rorx $13, %edx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %edx, %r13d
+    xorl %r13d, %r12d
+    movl %edx, %r13d
+    andl %r8d, %r13d
+    movl %edx, %r14d
+    xorl %r8d, %r14d
+    andl %r9d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %ecx
+    addl 248(%rsp), %ebx
+    rorx $6, %r10d, %r12d
+    rorx $11, %r10d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r10d, %r13d
+    xorl %r13d, %r12d
+    movl %r11d, %r13d
+    xorl %eax, %r13d
+    andl %r10d, %r13d
+    xorl %eax, %r13d
+    addl %r13d, %ebx
+    addl %r12d, %ebx
+    addl %ebx, %r9d
+    rorx $2, %ecx, %r12d
+    rorx $13, %ecx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %ecx, %r13d
+    xorl %r13d, %r12d
+    movl %ecx, %r13d
+    andl %edx, %r13d
+    movl %ecx, %r14d
+    xorl %edx, %r14d
+    andl %r8d, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %ebx
+    addl 252(%rsp), %eax
+    rorx $6, %r9d, %r12d
+    rorx $11, %r9d, %r13d
+    xorl %r13d, %r12d
+    rorx $25, %r9d, %r13d
+    xorl %r13d, %r12d
+    movl %r10d, %r13d
+    xorl %r11d, %r13d
+    andl %r9d, %r13d
+    xorl %r11d, %r13d
+    addl %r13d, %eax
+    addl %r12d, %eax
+    addl %eax, %r8d
+    rorx $2, %ebx, %r12d
+    rorx $13, %ebx, %r13d
+    xorl %r13d, %r12d
+    rorx $22, %ebx, %r13d
+    xorl %r13d, %r12d
+    movl %ebx, %r13d
+    andl %ecx, %r13d
+    movl %ebx, %r14d
+    xorl %ecx, %r14d
+    andl %edx, %r14d
+    xorl %r14d, %r13d
+    addl %r13d, %r12d
+    addl %r12d, %eax
     jmp .Lsha_feed
 .Lsha_feed:
     addl %eax, 0(%rbp)

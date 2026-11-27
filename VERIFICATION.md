@@ -1,5 +1,74 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 bounded frontend and interned native metadata
+
+**Task 2 remains open; no environmental blocker is established.** Every
+correctness gate passes, but both production latency targets are still missed.
+The hard sizes/CI thresholds, full production optimizations, single public mode
+and no-cache policy remain enforced.
+
+The x86 compiler is 795,731 bytes,
+`74f64ad0cec9438a588ef163c5d3480f8f7811b4962813787015c42ef79a580a`.
+The core is 1,065,369 bytes,
+`e211d41b90795e2530746edc2aa47a3bdba0724e56de1e5d176f26c2606a954e`.
+The ARM64 canary compiler, protected legacy compilers and assembler sources
+remain unchanged. Release pins and manifest hashes match these bytes.
+
+A bounded SSE2 short-line prefix avoids AVX transitions on short LF scans.
+Maintained frontend drivers inline bounded LF/quote/sugar scans while guarding
+the exact retained helper bodies. Demand-driven graph hashing first checks a
+first-byte/length filter for previously defined globals; calls, definitions
+and initializer edges retain exact rotate/XOR hashes. Graph owner stamps,
+runtime facts, source body positions and both complete floods are preserved.
+
+Native template metadata interns 1,236 exact names, body identities and stable
+symbol references in a translation-local 64-byte pool. Unknown symbol misses
+are not stored; kind and current address are still validated before emission.
+The independent metadata oracle reconstructs all 644 descriptors and 14,316
+audited relocation sites, then compares actual retained and native initialization
+byte for byte. The pool ends below base64 scratch. Only actual inline
+dependencies carry body fingerprints, avoiding a circular fingerprint of
+the template literal itself.
+
+A resettable body-span table shares validation across dependency and emission
+walks. Its oracle covers collisions, wrong lengths/hashes, eviction, empty
+spans, changed source views and exact EOF at guard pages. The graph oracle
+compares 58 sources in four index modes and four source/native/mutant lanes,
+including length-filter aliases and task/global redefinitions. CFG storage
+initialization is demand-driven; its consumers and independent CFG/IR gates
+pass. Bounded LZ4 copies add exact four-byte tails. The SSSE3/BMI2 SHA schedule
+interleaves message expansion with scalar rounds, preserving baseline paths,
+capability checks, exact digests, input bounds and scratch wiping.
+
+The [complete fresh sweep](tools/fast/evidence/agent1-demand-graph-full-2026-11-27.json)
+returns nonzero: **110/111 checks pass in 222.26 seconds**. Its only failed
+check is production speed. Both ISA bootstrap chains reproduce shipped ==
+gen1 == gen2 == gen3; conformance is 58/58 and Goose is 16/16.
+
+| Fresh full-sweep measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 18.387 ms | <= 3.4 ms | FAIL |
+| Default hello | 1.105 ms | <= 0.6 ms | FAIL |
+| Source throughput | 57.94 MB/s | >= 50 MB/s | PASS |
+
+A [separate fresh speed run](tools/fast/evidence/agent1-demand-graph-sizes-2026-11-27.json)
+also fails: 15.421 ms self-build, 0.698 ms hello and 69.09 MB/s. Earlier
+13.381/0.647 ms pooled-metadata samples and all slower/noisy observations are
+retained in evidence. These are misses, not acceptance passes.
+
+The [corrected private attribution](tools/fast/evidence/agent1-demand-graph-cost-2026-11-27.json)
+checks full target-byte equality and actual native-driver selection. Helpers
+whose wrapping would invalidate an inline dependency are timed in separate
+private builds. Inclusive clock rows overlap and must not be summed. Fresh
+production/private-noopt wall medians are 17.021/22.759 ms. The production
+sampled profile continues to identify SHA, reachability, source indexing,
+runtime marking and bounded template decoding as remaining costs.
+
+All compiler/test/benchmark invocations use the shared lock, 1 GiB
+address-space limit and bounded test children. Lock timeouts are retried;
+owned temporary directories are cleaned. Performance work continues after
+this verified checkpoint.
+
 ## 2026-11-27 Agent 1 packed dispatch and bounded frontend kernels
 
 **Task 2 remains open; no environmental blocker is established.** Production
