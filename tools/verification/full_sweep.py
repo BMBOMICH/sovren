@@ -24,6 +24,7 @@ def plan():
     add("bootstrap-1",["sh","bootstrap.sh"])
     add("bootstrap-2",["sh","bootstrap.sh"])
     add("environment-inventory",[PY,"tools/verification/environment.py"],json_output=True)
+    add("verification-coordinator",[PY,"tools/verification/coordinator.py"],json_output=True)
     for lane,compiler,runner,parts in [
         ("x86","compilers/linux/compiler","",233),
         ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",233)]:
@@ -193,7 +194,7 @@ def main():
                 try:
                     # Exit 200 is reserved for a lock conflict; the test never ran.
                     p=subprocess.run(["flock","-E","200","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
-                                     cwd=ROOT,capture_output=True,timeout=320)
+                                     cwd=ROOT,capture_output=True)
                     if p.returncode==200:
                         lock_retries+=1
                         print(f"WAIT {check['id']}: lock timed out; retry {lock_retries}",flush=True)
@@ -225,17 +226,32 @@ def main():
                 for line in row["tail"][-3:]:print("  "+line,flush=True)
             import shutil
             shutil.rmtree(scratch)
-            final=pins()
-            doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=final!=initial,
-                     complete_sweep=not a.only and len(rows)==len(checks),required_checks=all_ids,
+            input_error=None
+            try:
+                final=pins()
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                # A concurrent merge may temporarily make a manifest unreadable.
+                # Retain only checks that actually ran; no missing check is scored.
+                final=None
+                input_error=f"{type(exc).__name__}: {exc}"
+            drift=final!=initial
+            doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=drift,
+                     complete_sweep=not a.only and len(rows)==len(checks) and not drift,required_checks=all_ids,
                      passed=sum(r["passed"] for r in rows),total=len(rows),checks=rows,
                      pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
                      guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
                                      timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
                                      result_cache=False),git_commit=initial_commit)
-            if len(rows)%25==0 or len(rows)==len(checks):
+            if drift:
+                doc["aborted_reason"]=input_error or "verification inputs changed during the sweep"
+            if len(rows)%25==0 or len(rows)==len(checks) or drift:
                 a.output.parent.mkdir(parents=True,exist_ok=True)
-                a.output.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
+                writing=a.output.with_name(a.output.name+".writing")
+                writing.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
+                writing.replace(a.output)
+            if drift:
+                print("STOP: inputs changed; evidence is incomplete; restart from stable inputs.",flush=True)
+                break
     print(f"{doc['passed']}/{doc['total']} checks passed; complete={doc['complete_sweep']}; drift={doc['input_drift']}")
     return 0 if all(r["passed"] for r in rows) and not doc["input_drift"] else 1
 if __name__=="__main__":raise SystemExit(main())
