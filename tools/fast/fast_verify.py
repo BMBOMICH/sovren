@@ -32,6 +32,8 @@ CHECKS = [
      [SH, 'bootstrap.sh'], 300),
     ('conformance', 'native semantic corpus (58 cases)',
      [PY, 'tests/conformance/native.py'], 120),
+    ('p5_values', 'checked scalar/composite values, payload match, propagation, captures and UTF-8',
+     [PY, 'tools/fast/p5_values.py'], 15),
     ('language', '16-case full-language corpus (host-executable lanes)',
      [PY, 'tests/conformance/language_conformance.py'], 180),
     ('sugar', 'removed-syntax rejection with positioned diagnostics',

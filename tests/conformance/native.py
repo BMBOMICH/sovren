@@ -51,7 +51,8 @@ add('sugar-in-string-ok',"main:\n    print 'a -> b ;; c'\n",'a -> b ;; c\n')
 add('over-4KB','# padding\n'*600+'main:\n    print 42\n','42\n')
 add('over-100KB','# padding\n'*12000+'main:\n    print 42\n','42\n')
 add('long-single-line','main:\n    x: 0\n    x: x + '+' + '.join(['1']*1000)+'\n    print x\n','1000\n')
-add('many-functions',''.join(f'f{i} x:\n    return '+(f'f{i+1}(x + 1)' if i<511 else 'x + 1')+'\n' for i in range(512))+'main:\n    print f0(0)\n','512\n')
+# Scalar constructors f32/f64 are reserved native type names.
+add('many-functions',''.join(f'corpus_fn_{i} x:\n    return '+(f'corpus_fn_{i+1}(x + 1)' if i<511 else 'x + 1')+'\n' for i in range(512))+'main:\n    print corpus_fn_0(0)\n','512\n')
 # --unsafe explicitly disables arithmetic checks in the reference compiler.
 for case in list(cases):
  if case['name'] in ('wrap-add','wrap-sub','wrap-mul','intermediate-wrap'):

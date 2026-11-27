@@ -149,3 +149,17 @@ without a deprecation cycle).
 - Zero unlabelled bare numbers in compiler output.
 - `--error-format=json` round-trips through a real editor.
 - The full suite's expected output is unchanged apart from formatting.
+
+## Native value typing
+
+Code 66 reports `type mismatch or invalid typed operation`, at the source
+position. It covers incompatible scalar/aggregate types, invalid payload
+bindings, unsupported typed forward calls, invalid propagation schemas, and
+uses of a type constructor name as a declaration name. Slice/array construction
+failures use runtime exit 75; malformed UTF-8 and scalar-index failures use
+runtime exit 76. Bounds and checked narrowing failures trap with `ud2`.
+
+Code 49 rejects a deferred declaration, block header, control transfer, or
+postfix propagation. Native defers compile one simple statement at registration;
+their saved source span is used only for a late secrecy scan. Code 47 rejects
+trailing print tokens, including the retired print-times form.
