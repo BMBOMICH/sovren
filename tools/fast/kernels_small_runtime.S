@@ -790,3 +790,30 @@ dictreindex:
 .Lri_no:
     xor eax,eax
     ret
+
+# Spare-capacity eight-byte append. The source fallback owns every decline.
+.intel_syntax noprefix
+.section .text.bufappend,"ax",@progbits
+.global bufappend
+bufappend:
+    endbr64
+    test rdx,rdx
+    jz .Lbaret
+    cmp rdx,8
+    jne .Lbaslow
+    mov rcx,[rdi+8]
+    mov r8,rcx
+    add r8,8
+    jo .Lbaslow
+    cmp r8,[rdi]
+    jg .Lbaslow
+    mov r9,rcx
+    add r9,16
+    jo .Lbaslow
+    mov r10,[rsi]
+    mov [rdi+r9],r10
+    mov [rdi+8],r8
+.Lbaret:
+    mov rax,rdi
+    ret
+.Lbaslow:

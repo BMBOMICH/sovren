@@ -100,6 +100,8 @@ IR_CSE_AT: 334100000
 # P2.6 call forwarding: the resolved target of a wrapper whose whole body is
 # one call that passes its parameters straight through (0 = not a wrapper).
 IFW_T: 334260000
+# Guarded frameless entry versions, enabled only after exact arena elision.
+IR_LEAF_AT: 334300000
 # Source positions keyed by CALL result id (+1), not row or code offsets.
 # Row splicing, DCE and scheduling preserve these ids. Only CALL entries are
 # written/read, so a new task needs no table clear. The initial region shares
@@ -564,6 +566,7 @@ fwd_ok: 0
 task_def: 0
 task_ret_kind: 0 - 1
 task_body_at: 0
+buf_native_id: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
 vfd_addr: 0
@@ -9940,6 +9943,14 @@ arl_apply:
     if t is arl_e
       dummy: arl_nop(i)
     i: i + 1
+  i: 1
+  as long as i < 8192
+    leaf: peek_i32(arena + IR_LEAF_AT,i * 4)
+    if leaf > 0
+      if peek_byte(arena + ARL_MAY,i) is 0
+        poke_byte(code,leaf - 1,144)
+        poke_byte(code,leaf,144)
+    i: i + 1
   return 0
 # LIFO calls to already-compiled deferred statements. Source spans are
 # retained only for a conservative late secrecy check, never parsed again.
@@ -10440,6 +10451,9 @@ open_task q wl np_pos colon ln:
         leave
     tb0: tb0 + 1
   task_body_at: tb0
+  if wl is 9 and sub_at(q,"buf_add_n",9) is 1
+    if buf_append_source_ok(q) is 1
+      buf_native_id: id
   dummy: cfg_reset()
   rt_start: rt_n
   pr_pos: clen                 # push rbp / mov rbp,rsp (nop'd when frameless)
@@ -18894,6 +18908,212 @@ lir_x_checked_store w0 w1:
       lcs_x: lcs_x + 1
     dummy: emit_hex("4881c4c00000004883c408415b415a415941585e5f5a5958",24)
   return lir_x_strr(0,2,band(bshr(w0,8),255),0,1)
+# Version a pure, bounded entry test before creating the ordinary frame.
+# The fast return writes no stack or preserved register. Every slow entry and
+# self-tail edge retains the original body, frame, canary and fault order.
+lir_x_leaf_value v count:
+  lev_i: count
+  as long as lev_i > 0
+    lev_i: lev_i - 1
+    lev_p: arena + IPS_TMP + lev_i * 48
+    if peek_i64(lev_p,0) is v and v > 0
+      return lev_p
+  return 0
+lir_x_entry_leaf f n arb tid mark:
+  if loc_n > 64
+    return 0
+  lel_i: 0
+  as long as lel_i < 64
+    poke_i64(arena + IPS_TMP,lel_i * 48,0)
+    poke_i64(arena + IPS_TMP,4096 + lel_i * 8,0)
+    lel_i: lel_i + 1
+  lel_i: f
+  lel_branch: 0
+  lel_cond: 0
+  lel_bflag: 0
+  lel_target: 0
+  lel_mem: 0
+  lel_labels: 0
+  as long as lel_i < n and lel_i - f < 64
+    lel_p: ir_base + lel_i * 16
+    lel_w0: peek_i64(lel_p,0)
+    lel_w1: peek_i64(lel_p,8)
+    lel_op: band(lel_w0,255)
+    if lel_i is mark
+      lel_op: IROP_ENTER
+    lel_tw: band(bshr(lel_w0,8),255)
+    lel_fl: band(bshr(lel_w0,16),255)
+    lel_d: band(bshr(lel_w0,48),65535) + band(lel_w1,255) * 65536
+    lel_u0: band(bshr(lel_w1,8),16777215)
+    lel_u1: band(bshr(lel_w1,32),16777215)
+    lel_dst: arena + IPS_TMP + (lel_i - f) * 48
+    lel_from: 0
+    lel_ok: 0
+    if lel_op is IROP_ENTER
+      lel_ok: 1
+    if lel_op is IROP_LABEL
+      if lel_branch is 0
+        lel_labels: lel_labels + 1
+        if lel_labels > 1 and lel_cond is 0
+          return 0
+      if lel_branch is 1 and lel_u0 is lel_target
+        return 0
+      lel_ok: 1
+    if lel_op is IROP_PARAM
+      if lel_branch is 1 or lel_d < 1 or lel_d > 64 or lel_u0 < 1 or lel_u0 > 6
+        return 0
+      poke_i64(lel_dst,8,2)
+      poke_i64(lel_dst,16,lel_u0 - 1)
+      poke_i64(arena + IPS_TMP,4096 + (lel_d - 1) * 8,lel_dst)
+      lel_ok: 1
+    if lel_op is IROP_CONST_I
+      lel_v: lel_u0 - 1
+      if band(lel_fl,F_SIDE) is F_SIDE
+        lel_v: peek_i64(ir_side_base,(lel_u1 - 1) * 8)
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,1)
+      poke_i64(lel_dst,16,lel_v)
+      lel_ok: 1
+    if lel_op is IROP_LD_LOC
+      if lel_u0 < 1 or lel_u0 > 64
+        return 0
+      lel_from: peek_i64(arena + IPS_TMP,4096 + (lel_u0 - 1) * 8)
+    if lel_op is IROP_MOV
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+    if lel_op is IROP_LD_LOC or lel_op is IROP_MOV
+      if lel_from is 0
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      lel_k: 8
+      as long as lel_k < 48
+        poke_i64(lel_dst,lel_k,peek_i64(lel_from,lel_k))
+        lel_k: lel_k + 8
+      lel_ok: 1
+    if lel_op is IROP_NEG
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 1
+        return 0
+      lel_v: peek_i64(lel_from,16)
+      if lel_v is 0 - 9223372036854775807 - 1
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,1)
+      poke_i64(lel_dst,16,0 - lel_v)
+      lel_ok: 1
+    if lel_op is IROP_ST_LOC
+      if lel_d < 1 or lel_d > 64
+        return 0
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0
+        return 0
+      poke_i64(arena + IPS_TMP,4096 + (lel_d - 1) * 8,lel_from)
+      lel_ok: 1
+    if lel_op is IROP_MEM_LD
+      if lel_branch is 1 or lel_mem > 0 or band(lel_fl,F_CHK) is F_CHK
+        return 0
+      lel_pk: lel_u1 - 1
+      if band(lel_pk,15) is not 2
+        return 0
+      lel_ak: bshr(lel_pk,4)
+      if lel_ak < 0 or lel_ak >= 65536
+        return 0
+      lel_index: lir_x_leaf_value(peek_i32(arena + IR_ARG_AT,lel_ak * 4) + 1,lel_i - f)
+      lel_ak: peek_i32(arena + IR_ARG_PV,lel_ak * 4) - 1
+      if lel_index is 0 or lel_ak < 0 or lel_ak >= 65536
+        return 0
+      lel_base: lir_x_leaf_value(peek_i32(arena + IR_ARG_AT,lel_ak * 4) + 1,lel_i - f)
+      if lel_base is 0
+        return 0
+      if peek_i64(lel_index,8) is not 1 or peek_i64(lel_base,8) is not 2
+        return 0
+      lel_off: peek_i64(lel_index,16)
+      if lel_tw is TW_PTR
+        if lel_off > 268435455 or lel_off < 0 - 268435456
+          return 0
+        lel_off: lel_off * 8
+      if lel_off > 2147483647 or lel_off < 0 - 2147483648
+        return 0
+      if lel_tw is not MW_BYTE and lel_tw is not MW_I32 and lel_tw is not TW_I64 and lel_tw is not TW_PTR
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,3)
+      poke_i64(lel_dst,16,peek_i64(lel_base,16))
+      poke_i64(lel_dst,24,lel_off)
+      poke_i64(lel_dst,32,lel_tw)
+      lel_mem: 1
+      lel_ok: 1
+    if lel_op >= 3 and lel_op <= 10
+      if lel_branch is 1 or lel_cond is not 0
+        return 0
+      lel_left: lir_x_leaf_value(lel_u0,lel_i - f)
+      lel_right: lir_x_leaf_value(lel_u1,lel_i - f)
+      if lel_left is 0 or lel_right is 0
+        return 0
+      if peek_i64(lel_right,8) is not 1
+        return 0
+      lel_type: peek_i64(lel_left,8)
+      if lel_type is not 2 and lel_type is not 3
+        return 0
+      if lel_mem is 1 and lel_type is not 3
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,4)
+      poke_i64(lel_dst,16,lel_op)
+      poke_i64(lel_dst,32,lel_left)
+      poke_i64(lel_dst,40,lel_right)
+      lel_cond: lel_dst
+      lel_ok: 1
+    if lel_op is IROP_BR
+      if lel_branch is 1 or lel_cond is 0
+        return 0
+      lel_from: lir_x_leaf_value(lel_u1,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 4
+        return 0
+      lel_cond: lel_from
+      lel_target: lel_u0
+      lel_bflag: lel_fl
+      lel_branch: 1
+      lel_ok: 1
+    if lel_op is IROP_RET
+      if lel_branch is 0
+        return 0
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 1
+        return 0
+      lel_left: peek_i64(lel_cond,32)
+      lel_right: peek_i64(lel_cond,40)
+      lel_guard: clen
+      if arb is 2
+        poke_byte(code,clen,235)
+        clen: clen + 2
+      lel_reg: lir_x_abi(peek_i64(lel_left,16))
+      if peek_i64(lel_left,8) is 3
+        dummy: lir_x_memdisp(0,lel_reg,peek_i64(lel_left,32),peek_i64(lel_left,24),0)
+      if not
+        dummy: lir_x_movrr(0,lel_reg)
+      dummy: lir_x_immr(11,peek_i64(lel_right,16))
+      poke_i32(code,clen,14170444)
+      clen: clen + 3
+      lel_cc: lir_x_cc(peek_i64(lel_cond,16))
+      if band(lel_bflag,F_IFNZ) is 0
+        lel_cc: bxor(lel_cc,1)
+      poke_byte(code,clen,15)
+      poke_byte(code,clen + 1,128 + lel_cc)
+      lel_fix: clen + 2
+      clen: clen + 6
+      dummy: mov_imm(peek_i64(lel_from,16))
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_i32(code,lel_fix,clen - lel_fix - 4)
+      if arb is 2
+        poke_byte(code,lel_guard + 1,clen - lel_guard - 2)
+        poke_i32(arena + IR_LEAF_AT,tid * 4,lel_guard + 1)
+      return 1
+    if lel_ok is 0
+      return 0
+    lel_i: lel_i + 1
+  return 0
+
 lower_ir_x64:
   if NOOPT is 1
     return 0
@@ -19121,6 +19341,7 @@ lower_ir_x64:
   lir_ret_tid: lxo_tid
   lir_ret_arb: lxo_arb
   clen: ir_fn_clen
+  dummy: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)
   poke_i32(code,clen,3850979413)
   clen: clen + 4
   poke_i32(code,clen,15499592)
@@ -24071,6 +24292,22 @@ emit_compiler_passes:
 # END generated compiler scanners
 
 # BEGIN generated small runtime
+buf_append_source_ok q:
+  if q + 276 >= slen
+    return 0
+  if peek_byte(src,q + 276) is 32 or peek_byte(src,q + 276) is 9
+    return 0
+  return sub_at(q,'buf_add_n p s m:\n    if m is 0\n        return p\n    n: peek_i64(p, 8)\n    if n + m > peek_i64(p, 0)\n        p: buf_reserve(p, n + m)\n    if m is 8\n        poke_i64(p, 16 + n, peek_i64(s, 0))\n    if not\n        mem_copy(p + 16 + n, s, m)\n    poke_i64(p, 8, n + m)\n    return p\n',276)
+buf_append_globals_ok:
+  if kind_of(sym_find("p",1)) is 3
+    return 0
+  if kind_of(sym_find("s",1)) is 3
+    return 0
+  if kind_of(sym_find("m",1)) is 3
+    return 0
+  if kind_of(sym_find("n",1)) is 3
+    return 0
+  return 1
 emit_rt_small:
   if need_rt is 0
     return 0
@@ -24993,6 +25230,36 @@ emit_rt_small:
       poke_byte(code,clen,195)
       clen: clen + 1
       dummy: hot_jmp_task(es_dictreindex_slow,es_dictreindex,2)
+  es_bufappend: sym_find("buf_add_n",9)
+  es_bufappend_slow: sym_find("buf_add_n",9)
+  if es_bufappend > 0 and es_bufappend_slow > 0
+    if buf_native_id is not es_bufappend
+      es_bufappend: 0
+    if buf_append_globals_ok() is 0
+      es_bufappend: 0
+    if kind_of(es_bufappend) is 1 and kind_of(es_bufappend_slow) is 1
+      es_bufappend_old: val_of(es_bufappend)
+      es_bufappend_at: clen
+      dummy: set_val(es_bufappend,clen)
+      poke_i64(code,clen,8417937201989292019)
+      clen: clen + 8
+      poke_i64(code,clen,5200097401175754796)
+      clen: clen + 8
+      poke_i64(code,clen,9460312984229793675)
+      clen: clen + 8
+      poke_i64(code,clen,9153349965751257280)
+      clen: clen + 8
+      poke_i64(code,clen,1207390528049072408)
+      clen: clen + 8
+      poke_i64(code,clen,1479799811301183344)
+      clen: clen + 8
+      poke_i64(code,clen,17908924593612606479)
+      clen: clen + 8
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_byte(code,clen,233)
+      poke_i32(code,clen + 1,es_bufappend_old - clen - 5)
+      clen: clen + 5
   return 0
 # END generated small runtime
 emit_comp_hot:
