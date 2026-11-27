@@ -180,11 +180,9 @@ def main():
                 if lane == "x86-64" and name == "harden":
                     source = DENY + source.replace("    return 0\n", """    print deny_sys(149)
     print secret_noswap() > 0
-    print deny_sys(157)
-    print secret_lockdown()
     return 0
 """)
-                    want = [1, 1, 1, 0, 1, 1, 0, 1, 0]
+                    want = [1, 1, 1, 0, 1, 1, 0]
                 src.write_text(source)
                 p = run([*prefix, ROOT / compiler, src, "-o", out, "--unsafe"])
                 assert p.returncode == 0, (lane, name, p.stderr)
@@ -199,6 +197,15 @@ def main():
                     assert got == want, (lane, name, got, want)
                 row["checks"].append(dict(id=name, values=got, passed=True))
             if lane == "x86-64":
+                # A fresh process is required: once mlock is denied in secret
+                # mode even the next BPF-buffer allocation must fail closed.
+                src, out = tmp / "prctl-denied.sov", tmp / "prctl-denied"
+                src.write_text("use secret\n" + DENY + "main:\n    print deny_sys(157)\n    print secret_lockdown()\n    return 0\n")
+                p = run([ROOT / compiler, src, "-o", out, "--unsafe"])
+                assert p.returncode == 0, p.stderr
+                p = run([out])
+                assert (p.returncode, p.stdout, p.stderr) == (0, b"1\n0\n", b""), p
+                row["checks"].append(dict(id="lockdown-prctl-denied", passed=True))
                 src, out = tmp / "grow-denied.sov", tmp / "grow-denied"
                 src.write_text(fault_source(mremap))
                 p = run([ROOT / compiler, src, "-o", out, "--unsafe"])

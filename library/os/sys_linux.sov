@@ -21,11 +21,19 @@ sys_write fd buf n:
         return syscall(64, fd, buf, n, 0, 0, 0)
     return syscall(1, fd, buf, n, 0, 0, 0)
 sys_open path flags:
-    if cap_enforce(CAP_FS) is 0 
-         return 0 - 1
+    return sys_open_mode(path, flags, 420)
+sys_open_mode path flags mode:
+    if cap_enforce(CAP_FS) is 0
+        return 0 - 1
+    # All output opens refuse symlinks, including append and secret files.
+    if band(flags, 3) is not 0
+        return sys_open_native(path, bor(flags, 131072), mode)
+    return sys_open_native(path, flags, mode)
+private sys_open_native path flags mode:
     if arch_arm64() is 1
-        return syscall(56, 0 - 100, path, flags, 420, 0, 0)
-    return syscall(257, 0 - 100, path, flags, 420, 0, 0)
+        return syscall(56, 0 - 100, path, sys_arm_open_flags(flags), mode, 0, 0)
+    return syscall(257, 0 - 100, path, flags, mode, 0, 0)
+
 sys_close fd:
     if arch_arm64() is 1
         return syscall(57, fd, 0, 0, 0, 0, 0)
@@ -35,9 +43,8 @@ sys_seek fd off whence:
         return syscall(62, fd, off, whence, 0, 0, 0)
     return syscall(8, fd, off, whence, 0, 0, 0)
 sys_exit code:
-    if arch_arm64() is 1
-        syscall(93, code, 0, 0, 0, 0, 0)
-    syscall(60, code, 0, 0, 0, 0, 0)
+    return _sov_exit(code)
+
 sys_mkdir path:
     if cap_enforce(CAP_FS) is 0 
          return 0 - 1
@@ -208,3 +215,26 @@ write_out s:
     return write_str(1, s)
 write_err s:
     return write_str(2, s)
+
+sys_sync_fd fd:
+    if arch_arm64() is 1
+        return syscall(82, fd, 0, 0, 0, 0, 0)
+    return syscall(74, fd, 0, 0, 0, 0, 0)
+sys_truncate_fd fd n:
+    if arch_arm64() is 1
+        return syscall(46, fd, n, 0, 0, 0, 0)
+    return syscall(77, fd, n, 0, 0, 0, 0)
+sys_stat_fd fd p:
+    if arch_arm64() is 1
+        return syscall(80, fd, p, 0, 0, 0, 0)
+    return syscall(5, fd, p, 0, 0, 0, 0)
+sys_mode_fd fd mode:
+    if arch_arm64() is 1
+        return syscall(52, fd, mode, 0, 0, 0, 0)
+    return syscall(91, fd, mode, 0, 0, 0, 0)
+
+# The public facade accepts Linux x86 flag values used by the library.
+# AArch64 retains ARM's different DIRECTORY/NOFOLLOW/DIRECT/LARGEFILE bits.
+sys_arm_open_flags flags:
+    rest: band(flags, 0 - 245761)
+    return rest + band(flags, 131072) / 4 + band(flags, 65536) / 4 + band(flags, 16384) * 4 + band(flags, 32768) * 4
