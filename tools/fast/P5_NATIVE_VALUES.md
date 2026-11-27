@@ -41,9 +41,9 @@ assignment**. The following have no completion or performance claim:
 - Bounded generic IR monomorphization, traits/interfaces, generic Option/Result.
 - Nested aggregate payloads/fields, recursive ownership, aggregate captures,
   structural function signatures, general iterators, and a full lifetime model.
-- Typed exceptions and cross-task try/except/raise unwinding.
-- OS-thread spawn/clone/futex runtime, typed channels, per-thread arenas,
-  state-machine async, and linear scaling through eight threads.
+- Typed exceptions now pass the native effect gate described below.
+- State-machine async and a measured linear scaling target through eight threads;
+  clone/futex threads, scalar channels and per-thread arenas are now implemented.
 - Stable extern C ABI, dynamic shared-object linking, PT_GNU_RELRO and
   DF_BIND_NOW emission/verification.
 - ARM64 propagation or any other target rollout, float-to-integer conversion,
@@ -98,3 +98,26 @@ size or speed target claim.
 | `tools/fast/native_core.sov` | `e25a61d1a371a20801c9aafe5d407b3430e4f07a7fb63a7a8c282a13a1cd0c97` |
 | `tools/fast/rt.sov` | `79c38bec74bbe113d659c35e680ac6030e8bc05a0da9a287a1f11ad1fb1a109e` |
 | `tools/fast/p5_values.py` | `6dfa385198461ec20be07fd0c7881e14538c5196c211741653f41157b85add00` |
+
+## Native effects and thread follow-up (November 27, 2026)
+
+Native exceptions propagate through normal calls and returns, preserving the
+shadow stack, lexical defers and scope unwind. Typed handlers and scalar
+exceptions propagated from joined OS threads are supported. Deferred call
+obligations reject potentially throwing direct and indirect calls.
+
+The Linux x86-64 runtime now uses GS for allocator and exception state. Native
+clone threads have guarded stacks, private allocator windows and kernel
+CHILD_CLEARTID joins; the parent releases child stacks only after kernel exit.
+Bounded typed scalar channels use atomics and futex backpressure. Workers
+reject shared ordinary global-cell access and borrowed arena references.
+Small thread descriptors and channels have process lifetime. These are
+explicit bounds, not general shared ownership or async completion claims.
+
+Fresh reports at this stage: `wt7-values.json` (175/175),
+`wt7-effects.json` (25/25), `wt7-threads.json` (18/18),
+`wt7-native.json` (58/58), and `wt7-specialize.json` (32/32).
+Successive native self-host images compare byte-identically. The earlier
+artifact hashes above identify the earlier value commit only; current hashes
+are recorded in each report and in the release pins. This work does not
+change ARM64 language support.

@@ -8,7 +8,7 @@ BASE: 4194304
 # into DATA_AT (N34).  Code, raw input and the normalised stream each own a
 # separate window above the old arena end, so they can never overlap.  Only
 # touched pages cost RAM.
-ARENA_LEN: 404750336
+ARENA_LEN: 436207616
 CODE_AT: 134217728
 CODE_CAP: 67108864
 # P2.1-P2.3 substrate: per-function CFG and SSA scratch, then the linear IR and
@@ -435,6 +435,24 @@ tx_state: 0
 tx_fields: 0
 tx_type: 0
 tx_call_id: 0
+TX_TLS: 404320000
+EX_BLOCK: 404340000
+EX_JUMP: 404342048
+ex_enabled: 0
+ex_slot: 0
+ex_jumps: 0
+ex_defer: 0
+EX_MAY: 404474000
+EX_DCALL: 404491000
+ex_dcalls: 0
+EX_EDGE: 404560000
+ex_edges: 0
+nt_enabled: 0
+NT_ROOT: 404830000
+NT_EFFECT: 404847000
+NT_GLOBAL: 404864000
+NT_EDGE: 404881000
+nt_edges: 0
 #-- state --
 arena: 0
 code: 0
@@ -2103,6 +2121,10 @@ call_task id argc:
     tx_checks: tx_checks + 1
   if not
     dummy: tx_error()
+  if ex_defer is 1
+    dummy: ex_defer_call(id)
+  dummy: ex_edge(id)
+  dummy: nt_edge(id)
   dummy: ir_call_rec(id,argc)
   hc: 1
   pos: clen + 1
@@ -2577,6 +2599,10 @@ has_rt_word p n:
       return 1
     if kw_at(p,i,"closure",7) is 1
       return 1
+    if kw_at(p,i,"try",3) is 1 or kw_at(p,i,"raise",5) is 1
+      return 1
+    if kw_at(p,i,"spawn",5) is 1 or kw_at(p,i,"chan",4) is 1
+      return 1
     if peek_byte(p,i) is 115
       if kw_at(p, i, "scoped", 6) is 1 
            return 1
@@ -2640,6 +2666,17 @@ root_runtime_words p n:
 sov_mark p n:
   if sov_scan(p, n) is 1 
        psc: bor(psc,2)
+  # Explicit scoped statements request arena instrumentation. Token text in
+  # compiler string literals must not enable scopes for the compiler itself.
+  pos: 0
+  as long as pos < n
+    end: pos
+    as long as end < n and peek_byte(p,end) is not 10
+      end: end + 1
+    q: skip_at(p,pos,end)
+    if kw_at(p,q,"scoped",6) is 1
+      psc: bor(psc,2)
+    pos: end + 1
   i: 0
   as long as i + 6 <= n
     if band(peek_i64(p,i),281474976710655) is 127979059635571
@@ -3465,6 +3502,13 @@ close_block:
   dbase: peek_i64(arena + B_DFR,bi * 8)
   defer_emit(dbase)
   exp_seq: dbase
+  if k is 7
+    record: arena + EX_BLOCK + bi * 32
+    if peek_i64(record,0) is not 2
+      return tx_error()
+    dummy: patch_at(peek_i64(b_pend,bi * 8))
+    poke_i64(record,16,0)
+    return 0
   if k is 6
     return mx_finish(bi)
   if k is 5
@@ -5746,7 +5790,16 @@ addr_name wp wl:
   if id > 0
     if kind_of(id) is 3
       dat_mut: 1
-      lea_data(val_of(id))
+      dummy: nt_global(id)
+      tls: peek_i32(arena + TX_TLS,id * 4)
+      if tls > 0
+        dummy: ex_tls_load(0)
+        w3(72,5,0)
+        clen: clen - 1
+        poke_i32(code,clen,tls - 1)
+        clen: clen + 4
+      if not
+        lea_data(val_of(id))
       return 0
   if task_id > 0
     if bad_at is 0 
@@ -5783,7 +5836,12 @@ load_name wp wl:
         lea_data(peek_i64(dbuf,val_of(id)))
         ex_k: 0
         return 0
-      ld_abs(val_of(id))
+      dummy: nt_global(id)
+      tls: peek_i32(arena + TX_TLS,id * 4)
+      if tls > 0
+        dummy: ex_tls_load(tls - 1)
+      if not
+        ld_abs(val_of(id))
       tx_type: peek_i32(arena + TX_GLOBAL,id * 4)
       eb2: peek_byte(id_t,id)
       ex_k: band(bshr(eb2,1),1) + band(eb2,240)
@@ -6554,10 +6612,20 @@ do_call wp wl:
     return tx_fn()
   if kw_is(wp,"closure",7) is 1
     return tx_closure()
+  if kw_is(wp,"spawn",5) is 1
+    return nt_spawn()
+  if kw_is(wp,"join",4) is 1
+    return nt_join()
+  if kw_is(wp,"chan",4) is 1
+    return nt_chan()
+  if kw_is(wp,"send",4) is 1
+    return nt_send()
+  if kw_is(wp,"recv",4) is 1
+    return nt_recv()
   target_slot: loc_find(src + wp,wl)
   if target_slot >= 0
     callable: peek_i32(arena + TX_LOCAL,target_slot * 4)
-    if callable >= 8192
+    if callable >= 8192 and callable < 65536
       return tx_invoke(target_slot,callable)
   ti: sym_find(src + wp,wl)
   if ti > 0
@@ -6575,6 +6643,16 @@ do_call wp wl:
       tx_type: peek_i32(arena + TX_RESULT,ti * 4)
   return result
 legacy_do_call wp wl:
+  if kw_is(wp,"thread_start",12) is 1
+    return nt_start()
+  if kw_is(wp,"tls_base",8) is 1
+    if safe_checks() is 1
+      return tx_error()
+    ep: skip_space(ep + 1,eend)
+    if peek_byte(src,ep) is not 41
+      return tx_error()
+    ep: ep + 1
+    return ex_tls_load(0)
   kid: intrinsic_id(wp,wl)
   if kid is not 0
     c0: peek_byte(src,wp)
@@ -7046,6 +7124,7 @@ legacy_do_call wp wl:
       poke_i32(code,clen,147096392)
       clen: clen+4
   dummy: srestore()
+  dummy: ex_check()
   tx_type: peek_i32(arena + TX_RESULT,id * 4)
   ex_k: 0
   if tx_type is 9 or tx_type is 10
@@ -7648,6 +7727,8 @@ st_defer q lim:
     return lim
   # Deferred code is a simple statement, compiled once. Control transfer and
   # declarations cannot safely execute in the parent's out-of-line block.
+  if kw_is(a,"raise",5) is 1 or kw_is(a,"try",3) is 1 or kw_is(a,"except",6) is 1
+    bad: 49
   if kw_is(a,"return",6) is 1 or kw_is(a,"defer",5) is 1 or kw_is(a,"if",2) is 1
     bad: 49
   if kw_is(a,"as",2) is 1 or kw_is(a,"do",2) is 1 or kw_is(a,"scoped",6) is 1
@@ -7688,7 +7769,9 @@ st_defer q lim:
   w3(72,131,236)
   poke_byte(code,clen,8)
   clen: clen + 1
+  ex_defer: 1
   dummy: stmt_at(a,lim)
+  ex_defer: 0
   w3(72,131,196)
   poke_byte(code,clen,8)
   poke_byte(code,clen + 1,195)
@@ -8350,7 +8433,12 @@ st_decl q lim wl:
            cb: bor(cb,2)
       cb: bor(cb,bshl(eid,4))
       poke_byte(id_t,id,cb)
-      st_abs(val_of(id))
+      dummy: nt_global(id)
+      tls: peek_i32(arena + TX_TLS,id * 4)
+      if tls > 0
+        dummy: ex_tls_store(tls - 1)
+      if not
+        st_abs(val_of(id))
       return ep
   evaluate(v, lim)
   s2: loc_new(src + q, wl)
@@ -8654,6 +8742,10 @@ stmt_at q lim:
   wl: word_len(q, lim)
   if wl is 0 
        return q + 1
+  if kw_is(q,"try",3) is 1
+    return ex_try(q,lim)
+  if kw_is(q,"raise",5) is 1
+    return ex_raise(q,lim)
   kid: kw_id(q,wl)
   if kid is 1
     return st_if(q,lim)
@@ -8835,6 +8927,20 @@ init_names:
   poke_byte(arena + NAME_AT + 448,0,95)
   cpyn("@sov_utf8i",arena + NAME_AT + 480,32)
   poke_byte(arena + NAME_AT + 480,0,95)
+  cpyn("@sov_exkep",arena + NAME_AT + 512,32)
+  poke_byte(arena + NAME_AT + 512,0,95)
+  cpyn("@sov_exdie",arena + NAME_AT + 544,32)
+  poke_byte(arena + NAME_AT + 544,0,95)
+  cpyn("@sov_spawn",arena + NAME_AT + 576,32)
+  poke_byte(arena + NAME_AT + 576,0,95)
+  cpyn("@sov_joinx",arena + NAME_AT + 608,32)
+  poke_byte(arena + NAME_AT + 608,0,95)
+  cpyn("@sov_chnew",arena + NAME_AT + 640,32)
+  poke_byte(arena + NAME_AT + 640,0,95)
+  cpyn("@sov_chsnd",arena + NAME_AT + 672,32)
+  poke_byte(arena + NAME_AT + 672,0,95)
+  cpyn("@sov_chrcv",arena + NAME_AT + 704,32)
+  poke_byte(arena + NAME_AT + 704,0,95)
   cpyn("@sov_secret_release", arena + NAME_AT + 320, 32)
   poke_byte(arena + NAME_AT + 320, 0, 95)
   return 0
@@ -9552,6 +9658,15 @@ open_task q wl np_pos colon ln:
       if peek_byte(src,a) is 44 
            a: skip_space(a + 1,colon)
   poke_byte(params,id,i)
+  ex_jumps: 0
+  ex_defer: 0
+  if ex_enabled is 1
+    ex_slot: tx_hidden()
+    dummy: mov_imm(0)
+    dummy: st_lod(ex_slot)
+    hc: 1
+    hi: 1
+    lp_seen: 1
   sec_i: 0
   as long as sec_i < i
     if band(peek_byte(loc_t,sec_i),8) is 8
@@ -19258,6 +19373,8 @@ close_task:
   # scoped-arena epilogue (returns land here with their value in rax)
   if band(peek_byte(id_t,task_id),2) is 2
     arena_end_code()
+  if ex_enabled is 1
+    dummy: ex_epilogue()
   # P1.4b: frames with at least eight real slots get one extra canary slot.
   # Choosing it here avoids shifting locals, which broke a gen2 compiler frame.
   if frame_n >= 8
@@ -19587,6 +19704,7 @@ top_line q lim ln:
   set_kind(id, 3)
   off: dcell()
   set_val(id, off)
+  dummy: ex_tls_decl(id,q,wl)
   if is_text(after, lim) is 1
     poke_byte(id_t,id,1)
     poke_i64(dbuf,off,lit_off(after,lim))
@@ -20009,6 +20127,9 @@ dce_scan n:
             if pl is 2
               if str_eq(src + ps,"fn",2) is 1
                 po: 1
+            if pl is 5
+              if str_eq(src + ps,"spawn",5) is 1
+                po: 1
             if fl is 32
               gn: dce_findat(ph, src + ps, pl)
               if gn >= 0
@@ -20173,6 +20294,16 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 416,10)
     dummy: dce_seed(arena + NAME_AT + 448,10)
     dummy: dce_seed(arena + NAME_AT + 480,10)
+    if ex_enabled is 1
+      dummy: dce_seed(arena + NAME_AT + 512,10)
+      dummy: dce_seed(arena + NAME_AT + 544,10)
+    if nt_enabled is 1
+      dummy: dce_seed("_sov_entry",10)
+      dummy: dce_seed(arena + NAME_AT + 576,10)
+      dummy: dce_seed(arena + NAME_AT + 608,10)
+      dummy: dce_seed(arena + NAME_AT + 640,10)
+      dummy: dce_seed(arena + NAME_AT + 672,10)
+      dummy: dce_seed(arena + NAME_AT + 704,10)
     dummy: dce_seed(arena + NAME_AT + 224, 6)
     dummy: dce_seed(arena + NAME_AT + 256, 12)
     dummy: dce_seed("_sov_exit",9)
@@ -20241,6 +20372,9 @@ hot_patch hp:
   poke_i32(code,hp,clen - hp - 4)
   return 0
 hot_ld_rax off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,0,0)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,139)
   poke_byte(code,clen + 2,5)
@@ -20248,6 +20382,9 @@ hot_ld_rax off:
   rf_add(off)
   return 0
 hot_ld_rcx off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,1,0)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,139)
   poke_byte(code,clen + 2,13)
@@ -20255,6 +20392,9 @@ hot_ld_rcx off:
   rf_add(off)
   return 0
 hot_ld_rdx off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,2,0)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,139)
   poke_byte(code,clen + 2,21)
@@ -20262,6 +20402,9 @@ hot_ld_rdx off:
   rf_add(off)
   return 0
 hot_st_rax off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,0,1)
   dat_mut: 1
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
@@ -20270,6 +20413,9 @@ hot_st_rax off:
   rf_add(off)
   return 0
 hot_ld_r8 off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,8,0)
   poke_byte(code,clen,76)
   poke_byte(code,clen + 1,139)
   poke_byte(code,clen + 2,5)
@@ -20277,6 +20423,9 @@ hot_ld_r8 off:
   rf_add(off)
   return 0
 hot_st_rcx off:
+  tls: nt_hot_offset(off)
+  if tls >= 0
+    return nt_hot_tls(tls,1,1)
   dat_mut: 1
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
@@ -20921,6 +21070,8 @@ compile_src n:
   dummy: emit_comp_hot()
   resolve_calls()
   dummy: tx_verify_calls()
+  dummy: ex_verify()
+  dummy: nt_verify()
   dummy: arl_closure()
   dummy: arl_apply()
   return 0
@@ -20976,6 +21127,8 @@ body_line q lim:
   if peek_byte(src,q) is 35 
        return close_to(ind)
   close_deeper(ind)
+  if kw_is(q,"except",6) is 1
+    return ex_except(q,lim)
   if mx_arm(q) is 1
     return 0
   if else_head(q, lim) is 1 
@@ -26047,10 +26200,14 @@ main argc argv:
   # matter what main reached:  carried 68 tasks and ~19 KB of
   # code.  nlen is the normalised length of root plus tail (and of the expanded
   # modules on the  path), so unreachable helpers now cost nothing.
+  ex_enabled: ex_scan(nlen)
+  nt_enabled: nt_scan(nlen)
   dummy: dce_scan(nlen)
   dummy: sec_analyze(nlen)
   if bad is not 0
     return report(bad)
+  if nt_enabled is 1
+    buf_on: 0
   # C3a-2: the buffered print group keeps its buffer pointer in one 8-byte
   # cell; the fill level rides at cell+8192 inside the anonymous map, so the
   # image pays eight data bytes rather than eight KiB.  The write forces the
@@ -26097,6 +26254,17 @@ main argc argv:
   clen: clen+1
   main_fix: hole()
   entry_fix: main_fix
+  if ex_enabled is 1
+    dummy: tx_push()
+    dummy: ex_tls_load(104)
+    test_rax()
+    dummy: tx_pop(0)
+    okay: jz_f()
+    dummy: mov_imm(0)
+    dummy: ex_tls_store(104)
+    exdie: sym_intern(arena + NAME_AT + 544,10)
+    dummy: call_task(exdie,0)
+    dummy: patch_at(okay)
   if buf_on is 1
     # C3a-2: drain the print buffer before the exit syscall.  The sequence
     # that follows exits with main's value (`mov edi,eax`), so rax is kept
@@ -26548,6 +26716,15 @@ tx_read_type q lim:
     return 65 + t
   if kw_is(q,"fn",2) is 1
     return tx_fn_type(q,lim)
+  if kw_is(q,"chan",4) is 1
+    a: skip_space(q + 4,lim)
+    if peek_byte(src,a) is not 91
+      return 0
+    a: skip_space(a + 1,lim)
+    t: tx_scalar(a,word_len(a,lim))
+    if t < 0 or peek_byte(src,skip_space(a + word_len(a,lim),lim)) is not 93
+      return 0
+    return 131073 + t
   eo: 1
   as long as eo <= enum_n
     eb: arena + TX_ENUM + eo * 16
@@ -26570,6 +26747,11 @@ tx_read_type q lim:
       return 4097 + id
   return 0
 tx_type_end q lim:
+  if kw_is(q,"chan",4) is 1
+    q: skip_space(q + 4,lim)
+    q: skip_space(q + 1,lim)
+    q: skip_space(q + word_len(q,lim),lim)
+    return skip_space(q + 1,lim)
   if kw_is(q,"fn",2) is 1
     q: skip_space(q + 2,lim)
     q: skip_space(q + 1,lim)
@@ -27316,6 +27498,8 @@ tx_hidden:
   poke_byte(loc_t,slot,0)
   if frame_n < loc_n
     frame_n: loc_n
+  if loc_hi < loc_n
+    loc_hi: loc_n
   return slot
 tx_sum id owner:
   hi: 1
@@ -27357,6 +27541,12 @@ tx_scope_allowed slot:
   d: 0
   as long as d < mx_depth
     if peek_i32(arena + TX_EPOCH,d * 4) is scope
+      return 1
+    d: d + 1
+  d: 0
+  as long as d < b_top
+    record: arena + EX_BLOCK + d * 32
+    if peek_i64(record,0) is 2 and peek_i64(record,16) is scope
       return 1
     d: d + 1
   return 0
@@ -27622,6 +27812,10 @@ tx_invoke slot callable:
     id: band(callable - 16384,4095)
     captures: bshr(callable - 16384,12)
   arity: peek_byte(params,id)
+  dummy: ex_edge(id)
+  dummy: nt_edge(id)
+  if ex_defer is 1
+    dummy: ex_defer_call(id)
   if arity > 6 or captures > arity
     return tx_error()
   dummy: ssave()
@@ -27673,6 +27867,7 @@ tx_invoke slot callable:
     poke_byte(code,clen,8)
     clen: clen + 1
   dummy: srestore()
+  dummy: ex_check()
   tx_type: peek_i32(arena + TX_RESULT,id * 4)
   ex_k: 0
   if tx_type is 9 or tx_type is 10
@@ -27736,3 +27931,553 @@ tx_forever q lim:
   if peek_byte(src,r) is not 58 or skip_space(r + 1,lim) is not lim
     return tx_error()
   return st_forever(q,lim)
+
+# Linux native thread state is addressed through GS, independently of FS/C TLS.
+ex_tls_load offset:
+  hi: 1
+  w3(101,72,139)
+  poke_byte(code,clen,4)
+  poke_byte(code,clen + 1,37)
+  poke_i32(code,clen + 2,offset)
+  clen: clen + 6
+  ex_k: 0
+  return 0
+ex_tls_store offset:
+  hi: 1
+  w3(101,72,137)
+  poke_byte(code,clen,4)
+  poke_byte(code,clen + 1,37)
+  poke_i32(code,clen + 2,offset)
+  clen: clen + 6
+  return 0
+ex_tls_decl id q n:
+  offset: 0
+  if kw_is(q,"rt_base",7) is 1
+    offset: 8
+  if kw_is(q,"rt_off",6) is 1
+    offset: 16
+  if kw_is(q,"rt_marks",8) is 1
+    offset: 24
+  if kw_is(q,"rt_mtop",7) is 1
+    offset: 32
+  if kw_is(q,"rt_last",7) is 1
+    offset: 40
+  if kw_is(q,"rt_sdepth",9) is 1
+    offset: 48
+  if kw_is(q,"rt_tdepth",9) is 1
+    offset: 56
+  if kw_is(q,"heap_end",8) is 1
+    offset: 64
+  if kw_is(q,"heap_ptr",8) is 1
+    offset: 72
+  if kw_is(q,"rt_secret_last",14) is 1
+    offset: 80
+  if kw_is(q,"rt_sr",5) is 1
+    offset: 88
+  if kw_is(q,"rt_capacity",11) is 1
+    offset: 96
+  if kw_is(q,"rt_secret_word",14) is 1
+    offset: 128
+  if kw_is(q,"rt_secret_byte",14) is 1
+    offset: 136
+  if kw_is(q,"rt_secret_wipe_fail",19) is 1
+    offset: 144
+  if kw_is(q,"rt_secret_mode",14) is 1
+    offset: 152
+  if kw_is(q,"rt_mark_cap",11) is 1
+    offset: 160
+  if kw_is(q,"rt_free_span",12) is 1
+    offset: 168
+  if kw_is(q,"rt_secret_slots",15) is 1
+    offset: 176
+  if kw_is(q,"rt_secret_count",15) is 1
+    offset: 184
+  if kw_is(q,"rt_secret_capacity",18) is 1
+    offset: 192
+  if offset > 0
+    poke_i32(arena + TX_TLS,id * 4,offset + 1)
+  return 0
+
+# Exception values and tags are thread-local; stack unwinding is native return
+# propagation, preserving CET shadow-stack pairing and each frame's epilogue.
+ex_scan n:
+  p: 0
+  as long as p < n
+    e: line_end(p,n)
+    q: skip_space(p,e)
+    if kw_is(q,"try",3) is 1 or kw_is(q,"raise",5) is 1
+      return 1
+    p: e + 1
+  return 0
+ex_try q lim:
+  hi: 1
+  if skip_space(q + 3,lim) is not lim or ex_enabled is 0 or b_top >= 64
+    return tx_error()
+  dummy: push_block(7,ind,0)
+  record: arena + EX_BLOCK + (b_top - 1) * 32
+  poke_i64(record,0,1)
+  poke_i64(record,16,0)
+  return lim
+ex_target:
+  b: b_top - 1
+  as long as b >= 0
+    if peek_i64(b_kind,b * 8) is 7
+      if peek_i64(arena + EX_BLOCK + b * 32,0) is 1
+        return b
+    b: b - 1
+  return 0 - 1
+ex_jump block:
+  if ex_jumps >= 8192
+    return tx_error()
+  pos: jmp_f()
+  record: arena + EX_JUMP + ex_jumps * 16
+  poke_i64(record,0,pos)
+  poke_i64(record,8,block)
+  ex_jumps: ex_jumps + 1
+  return 0
+ex_route:
+  hi: 1
+  dummy: mov_imm(0)
+  dummy: ex_tls_store(104)
+  dummy: ex_tls_load(112)
+  w3(72,137,199)
+  dummy: tx_runtime(512,1)
+  target: ex_target()
+  base: 0
+  depth: 0
+  if target >= 0
+    base: peek_i64(arena + B_DFR,target * 8)
+    depth: peek_i64(arena + B_AR,target * 8)
+  dummy: defer_emit(base)
+  saved_depth: exp_sp
+  as long as exp_sp > depth
+    dummy: arena_restore_code()
+  exp_sp: saved_depth
+  if target >= 0
+    return ex_jump(target)
+  dummy: mov_imm(1)
+  dummy: st_lod(ex_slot)
+  dummy: ex_tls_load(112)
+  pos: jmp_f()
+  if rt_n >= 4000
+    return tx_error()
+  poke_i64(rt_list,rt_n * 8,pos)
+  rt_n: rt_n + 1
+  return 0
+ex_check:
+  if ex_enabled is 0 or ex_defer is 1
+    return 0
+  hi: 1
+  # Preserve both the value and the current expression while testing status.
+  dummy: tx_push()
+  dummy: ex_tls_load(104)
+  test_rax()
+  dummy: tx_pop(0)
+  okay: jz_f()
+  pending: edepth * 8 + tx_saved_bytes
+  saved_ed: edepth
+  saved_sd: sdepth
+  saved_sb: tx_saved_bytes
+  if pending > 0
+    w3(72,129,196)
+    poke_i32(code,clen,pending)
+    clen: clen + 4
+  edepth: 0
+  sdepth: 0
+  tx_saved_bytes: 0
+  dummy: ex_route()
+  edepth: saved_ed
+  sdepth: saved_sd
+  tx_saved_bytes: saved_sb
+  dummy: patch_at(okay)
+  return 0
+ex_raise q lim:
+  hi: 1
+  if ex_defer is 1 or secret_expr(q + 5,lim) is 1
+    return tx_error()
+  a: skip_space(q + 5,lim)
+  if a >= lim
+    return tx_error()
+  dummy: evaluate(a,lim)
+  if skip_space(ep,lim) is not lim
+    return tx_error()
+  t: tx_type
+  if nt_enabled is 1 and t >= 32
+    poke_byte(arena + NT_EFFECT,task_id,1)
+  dummy: ex_tls_store(112)
+  dummy: mov_imm(t)
+  dummy: ex_tls_store(120)
+  poke_byte(arena + EX_MAY,task_id,1)
+  dummy: ex_route()
+  return lim
+ex_except q lim:
+  hi: 1
+  b: b_top - 1
+  if b < 0
+    return tx_error()
+  record: arena + EX_BLOCK + b * 32
+  if peek_i64(b_kind,b * 8) is not 7 or peek_i64(b_ind,b * 8) is not ind
+    return tx_error()
+  if peek_i64(record,0) is not 1
+    return tx_error()
+  a: skip_space(q + 6,lim)
+  n: word_len(a,lim)
+  end: skip_space(a + n,lim)
+  t: 0
+  if end < lim
+    typed: tx_read_type(end,lim)
+    if typed < 1 or tx_type_end(end,lim) is not lim
+      return tx_error()
+    t: typed - 1
+  if n < 1 or loc_find(src + a,n) >= 0
+    return tx_error()
+  base: peek_i64(arena + B_DFR,b * 8)
+  dummy: defer_emit(base)
+  exp_seq: base
+  skip: jmp_f()
+  poke_i64(b_pend,b * 8,skip)
+  poke_i64(record,0,2)
+  i: 0
+  as long as i < ex_jumps
+    jump: arena + EX_JUMP + i * 16
+    if peek_i64(jump,8) is b
+      dummy: patch_at(peek_i64(jump,0))
+      poke_i64(jump,8,0 - 1)
+    i: i + 1
+  dummy: ex_tls_load(120)
+  w3(72,61,0)
+  clen: clen - 1
+  poke_i32(code,clen,t)
+  clen: clen + 4
+  matches: jz_f()
+  dummy: ex_route()
+  dummy: patch_at(matches)
+  slot: loc_new(src + a,n)
+  poke_i32(arena + TX_LOCAL,slot * 4,t)
+  if t is 9 or t is 10
+    poke_byte(loc_t,slot,2)
+  tx_epoch: tx_epoch + 1
+  poke_i64(record,16,tx_epoch)
+  poke_i32(arena + TX_SCOPE,slot * 4,tx_epoch)
+  dummy: ir_const_i(0)
+  dummy: ex_tls_load(112)
+  dummy: st_lod(slot)
+  return lim
+ex_epilogue:
+  dummy: tx_push()
+  dummy: ld_lod(ex_slot)
+  test_rax()
+  dummy: tx_pop(0)
+  okay: jz_f()
+  dummy: tx_push()
+  dummy: mov_imm(1)
+  dummy: ex_tls_store(104)
+  dummy: tx_pop(0)
+  dummy: patch_at(okay)
+  return 0
+ex_defer_call id:
+  if ex_dcalls >= 8192
+    return tx_error()
+  record: arena + EX_DCALL + ex_dcalls * 8
+  poke_i32(record,0,id)
+  poke_i32(record,4,epos)
+  ex_dcalls: ex_dcalls + 1
+  return 0
+ex_edge id:
+  if ex_enabled is 0 or task_id < 1
+    return 0
+  if ex_edges >= 32768
+    return tx_error()
+  record: arena + EX_EDGE + ex_edges * 8
+  poke_i32(record,0,task_id)
+  poke_i32(record,4,id)
+  ex_edges: ex_edges + 1
+  return 0
+ex_verify:
+  if ex_enabled is 0
+    return 0
+  changed: 1
+  as long as changed is 1
+    changed: 0
+    i: 0
+    as long as i < ex_edges
+      record: arena + EX_EDGE + i * 8
+      caller: peek_i32(record,0)
+      callee: peek_i32(record,4)
+      if caller > 0 and callee > 0
+        if peek_byte(arena + EX_MAY,callee) is 1 and peek_byte(arena + EX_MAY,caller) is 0
+          poke_byte(arena + EX_MAY,caller,1)
+          changed: 1
+      i: i + 1
+  i: 0
+  as long as i < ex_dcalls
+    record: arena + EX_DCALL + i * 8
+    if peek_byte(arena + EX_MAY,peek_i32(record,0)) is 1
+      epos: peek_i32(record,4)
+      dummy: tx_error()
+    i: i + 1
+  return 0
+
+# OS-thread operations own their parser and native lowering. Thread entry
+# parameters are scalar copies or shared typed channel handles; owned arena
+# references never cross the boundary.
+nt_scan n:
+  q: 0
+  as long as q < n
+    c: peek_byte(src,q)
+    if c is 35
+      q: line_end(q,n)
+    if c is 34 or c is 39
+      q: quote_end(q,n)
+    boundary: 1
+    if q > 0
+      if is_wordc(peek_byte(src,q - 1)) is 1
+        boundary: 0
+    if boundary is 1
+      if kw_is(q,"spawn",5) is 1 or kw_is(q,"chan",4) is 1
+        return 1
+    q: q + 1
+  return 0
+nt_edge id:
+  if nt_enabled is 0 or task_id < 1
+    return 0
+  if nt_edges >= 32768
+    return tx_error()
+  record: arena + NT_EDGE + nt_edges * 8
+  poke_i32(record,0,task_id)
+  poke_i32(record,4,id)
+  nt_edges: nt_edges + 1
+  return 0
+nt_global id:
+  if nt_enabled is 0 or task_id < 1
+    return 0
+  if peek_i32(arena + TX_TLS,id * 4) > 0
+    return 0
+  # Constant symbols have kind 2; all data-cell access from a worker is
+  # conservatively rejected, including an address passed to unsafe code.
+  if kind_of(id) is 3 and is_sov(src + task_src,word_len(task_src,slen)) is 0
+    poke_byte(arena + NT_EFFECT,task_id,1)
+  return 0
+nt_verify:
+  if nt_enabled is 0
+    return 0
+  changed: 1
+  as long as changed is 1
+    changed: 0
+    i: 0
+    as long as i < nt_edges
+      rec: arena + NT_EDGE + i * 8
+      caller: peek_i32(rec,0)
+      callee: peek_i32(rec,4)
+      if caller > 0 and callee > 0
+        if peek_byte(arena + NT_ROOT,caller) is 1 and peek_byte(arena + NT_ROOT,callee) is 0
+          poke_byte(arena + NT_ROOT,callee,1)
+          changed: 1
+      i: i + 1
+  i: 1
+  as long as i <= nsym
+    if peek_byte(arena + NT_ROOT,i) is 1
+      if peek_byte(arena + NT_EFFECT,i) is 1
+        return tx_error()
+      result: peek_i32(arena + TX_RESULT,i * 4)
+      if result >= 32
+        return tx_error()
+    i: i + 1
+  return 0
+nt_spawn:
+  hi: 1
+  id: tx_fn_target()
+  if id < 1 or peek_byte(params,id) > 6
+    return tx_error()
+  poke_byte(arena + NT_ROOT,id,1)
+  # A descriptor is an owned shared mapping, not a caller arena allocation.
+  dummy: mov_imm(0)
+  w3(72,137,199)
+  dummy: tx_runtime(576,1)
+  dummy: tx_push()
+  dummy: addr_task(id)
+  w3(72,139,20)
+  poke_byte(code,clen,36)
+  clen: clen + 1
+  w3(72,137,66)
+  poke_byte(code,clen,32)
+  clen: clen + 1
+  count: 0
+  as long as peek_byte(src,ep) is 44
+    ep: ep + 1
+    start: ep
+    expr_lvl(1)
+    if secret_expr(start,ep) is 1 or count >= peek_byte(params,id)
+      return tx_error()
+    if tx_type >= 32 and (tx_type < 131072 or tx_type > 131082)
+      return tx_error()
+    dummy: tx_argument(id,count,tx_type)
+    w3(72,139,20)
+    poke_byte(code,clen,36)
+    clen: clen + 1
+    w3(72,137,66)
+    poke_byte(code,clen,40 + count * 8)
+    clen: clen + 1
+    count: count + 1
+    eskip()
+  if peek_byte(src,ep) is not 41 or count is not peek_byte(params,id)
+    return tx_error()
+  ep: ep + 1
+  dummy: tx_pop(7)
+  dummy: tx_runtime(576,1)
+  tx_type: 65536 + id
+  ex_k: 0
+  return 0
+nt_join:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  t: tx_type
+  if t <= 65536 or t >= 69632
+    return tx_error()
+  eskip()
+  if peek_byte(src,ep) is not 41
+    return tx_error()
+  ep: ep + 1
+  w3(72,137,199)
+  dummy: tx_runtime(608,1)
+  dummy: ex_check()
+  tx_type: peek_i32(arena + TX_RESULT,(t - 65536) * 4)
+  ex_k: 0
+  if tx_type is 9 or tx_type is 10
+    ex_k: 1
+  return 0
+nt_chan:
+  hi: 1
+  ep: skip_space(ep + 1,eend)
+  a: ep
+  n: word_len(a,eend)
+  t: tx_scalar(a,n)
+  if t < 0
+    return tx_error()
+  ep: skip_space(a + n,eend)
+  if peek_byte(src,ep) is not 44
+    return tx_error()
+  ep: ep + 1
+  expr_lvl(1)
+  if tx_type is not 0
+    return tx_error()
+  eskip()
+  if peek_byte(src,ep) is not 41
+    return tx_error()
+  ep: ep + 1
+  w3(72,137,199)
+  dummy: tx_runtime(640,1)
+  tx_type: 131072 + t
+  ex_k: 0
+  return 0
+nt_send:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  t: tx_type
+  if t < 131072 or t > 131082
+    return tx_error()
+  dummy: tx_push()
+  eskip()
+  if peek_byte(src,ep) is not 44
+    return tx_error()
+  ep: ep + 1
+  start: ep
+  expr_lvl(1)
+  if secret_expr(start,ep) is 1 or tx_type is not t - 131072
+    return tx_error()
+  eskip()
+  if peek_byte(src,ep) is not 41
+    return tx_error()
+  ep: ep + 1
+  w3(72,137,198)
+  dummy: tx_pop(7)
+  dummy: tx_runtime(672,2)
+  tx_type: 0
+  ex_k: 0
+  return 0
+nt_recv:
+  hi: 1
+  ep: ep + 1
+  expr_lvl(1)
+  t: tx_type
+  if t < 131072 or t > 131082
+    return tx_error()
+  eskip()
+  if peek_byte(src,ep) is not 41
+    return tx_error()
+  ep: ep + 1
+  w3(72,137,199)
+  dummy: tx_runtime(704,1)
+  tx_type: t - 131072
+  ex_k: 0
+  if tx_type is 9 or tx_type is 10
+    ex_k: 1
+  return 0
+nt_start:
+  hi: 1
+  hc: 1
+  if safe_checks() is 1
+    return tx_error()
+  dummy: four_args()
+  w3(73,137,80)
+  poke_byte(code,clen,248)
+  clen: clen + 1
+  w3(73,137,72)
+  poke_byte(code,clen,240)
+  clen: clen + 1
+  w3(73,141,112)
+  poke_byte(code,clen,240)
+  clen: clen + 1
+  w3(72,137,194)
+  w3(73,137,194)
+  w3(69,49,192)
+  poke_byte(code,clen,191)
+  poke_i32(code,clen + 1,3477248)
+  clen: clen + 5
+  poke_byte(code,clen,184)
+  poke_i32(code,clen + 1,56)
+  clen: clen + 5
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,5)
+  clen: clen + 2
+  test_rax()
+  parent: hot_jcc(133)
+  poke_byte(code,clen,95)
+  poke_byte(code,clen + 1,88)
+  poke_byte(code,clen + 2,255)
+  poke_byte(code,clen + 3,208)
+  clen: clen + 4
+  w3(137,199,184)
+  poke_i32(code,clen,60)
+  clen: clen + 4
+  w3(15,5,15)
+  poke_byte(code,clen,11)
+  clen: clen + 1
+  dummy: hot_patch(parent)
+  tx_type: 0
+  return 0
+
+nt_hot_offset off:
+  i: 1
+  as long as i <= nsym
+    if kind_of(i) is 3 and val_of(i) is off
+      t: peek_i32(arena + TX_TLS,i * 4)
+      if t > 0
+        return t - 1
+    i: i + 1
+  return 0 - 1
+nt_hot_tls offset reg store:
+  rex: 72
+  if reg >= 8
+    rex: 76
+  opcode: 139
+  if store is 1
+    opcode: 137
+  w3(101,rex,opcode)
+  poke_byte(code,clen,4 + band(reg,7) * 8)
+  poke_byte(code,clen + 1,37)
+  poke_i32(code,clen + 2,offset)
+  clen: clen + 6
+  return 0

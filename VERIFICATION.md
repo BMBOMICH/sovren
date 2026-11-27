@@ -5125,3 +5125,27 @@ flock -w 300 /tmp/sovren_wsl.lock bash -lc 'set -e; cd /root/wt_2; ulimit -v 104
 
 The refresh command rebuilds each benchmark/test image in private scratch and regenerates the aggregate from hash-matched evidence; it does not silently reuse results. The full sweep is separate. The numeric ceilings and GCC parity outcomes above are observations from this run, not hardcoded success gates.
 Open optimizer work includes general profitability-driven inlining, arbitrary cross-module whole-program specialization, general CFG escape/stack/aggregate promotion, general vectorization/BCE and static branch layout beyond the existing guarded idioms. Open parity work includes the failed/missing comparison rows above and public crypto throughput. Broader regex, LZ4, HTTP transport, full TLS/PKIX throughput and multithread contention need actual pinned implementations and independent executable fixtures. No completion claim is made for those items.
+
+## Agent 7: native effects and OS-thread stage — November 27, 2026
+
+The x86-64 compiler directly parses typed try/except/raise, propagates through
+normal native returns and runs lexical defers/arena unwind. Runtime allocator
+and exception state is GS-relative per thread. Native spawn uses clone with
+CHILD_CLEARTID/futex join, guarded child stacks and private 32 MiB arenas.
+Typed scalar channels use lock-prefixed atomics and futex publication.
+Worker call graphs reject ordinary global data-cell access and cross-thread
+arena references. Join propagates scalar exceptions and rejects repeated join.
+Channels and small handle descriptors currently have process lifetime.
+
+Fresh-process checks under the shared lock, 1 GiB cap and per-command 15 s
+limits: 175/175 value cases; 25/25 effects; 18/18 thread/channel/isolation
+cases including eight simultaneously live workers; 58/58 retained native
+conformance; 32/32 specialization and match cases. Successive self-host images
+compare byte-identically using the repository bootstrap procedure. Reports
+are `tools/fast/evidence/wt7-{values,effects,threads,native,specialize}.json`.
+
+This stage does not verify linear eight-thread speedup, async state machines,
+generic/trait monomorphization, aggregate ownership/captures, C ABI/dynamic
+linking, or new feature propagation to ARM64. Those remain implementation and
+measurement work, not environment blockers. The native exceptions and OS-thread
+primitives are completed foundations, not completion of Agent 7's assignment.
