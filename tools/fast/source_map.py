@@ -61,9 +61,11 @@ def main():
             src.write_text("main argc argv:\n    a: 0\n"
                            + "    a: a + argc\n" * 28_000 + "    print a\n")
             p = run(*cc, src, "-o", img, "--unsafe")
-            assert p.returncode == 2 and b"ARM64 value limit (74000)" in p.stderr, p.stderr
-            assert not img.exists()
-            print("ARM64: oversized value region rejected before allocation")
+            assert p.returncode == 0 and img.is_file(), p.stderr
+            for count in (1, 2):
+                result = run(*runner, img, *(["arg"] * (count - 1)))
+                assert (result.returncode, result.stdout, result.stderr) == (0, f"{28000 * count}\n".encode(), b""), result
+            print("ARM64: value metadata grows past the former 74000-value ceiling")
         dep = t / "dep.sov"
         data = b"#" + b"x" * 3_300_000 + b"\nanswer:\n    return 42\n"
         dep.write_bytes(data)
