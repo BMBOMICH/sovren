@@ -4,6 +4,7 @@ use chacha20
 use chachapoly
 use rand
 use file
+use crypto/secret_file
 use mem
 use secret
 use sys
@@ -13,6 +14,8 @@ vault_save path data pass iters:
          return 0
     if iters > 10000000 
          return 0
+    if str_len(pass) > 16384
+        return 0
     n: _sov_strlen(data)
     if n > 16777216
         return 0
@@ -32,20 +35,18 @@ vault_save path data pass iters:
     _sov_mem_copy(buf + 36, tag, 16)
     _sov_free(tag)
     secret_wipe_bytes(key, 32)
-    return file_write_secret_bytes(path, buf, 52 + n)
+    return sf_replace(path, buf, 52 + n)
 vault_load path pass:
-    sz: file_size(path)
-    if sz < 52 or sz > 16777268
-         return 0
-    fd: file_open_read(path)
-    if fd < 0 
-         return 0
-    buf: _sov_heap_alloc(sz + 8)
-    defer _sov_free(buf)
-    got: sys_read(fd, buf, sz)
-    sys_close(fd)
-    if got is not sz 
-         return 0
+    if str_len(pass) > 16384
+        return 0
+    box: sf_read(path, 16777268)
+    if box is 0
+        return 0
+    defer _sov_free(box)
+    sz: peek_i64(box, 0)
+    if sz < 52
+        return 0
+    buf: box + 8
     iters: peek_i64(buf, 0)
     if iters < 100000 
          return 0
@@ -66,6 +67,9 @@ vault_load path pass:
     secret_wipe_bytes(key, 32)
     return out
 vault_delete path pass:
-    if vault_load(path, pass) is 0 
-         return 0
-    return file_shred(path)
+    plain: vault_load(path, pass)
+    if plain is 0
+        return 0
+    _sov_wipe(plain, str_len(plain))
+    _sov_free(plain)
+    return sf_remove(path) is 0

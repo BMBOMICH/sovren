@@ -1,3 +1,6 @@
+use crypto/native
+# Internal field/word arithmetic uses explicit wrapping intrinsics.
+# This prevents secret-dependent checked-overflow branches in emitted code.
 use bit32
 use mem
 # Wave 5 Part A: AES-128/192/256, constant-time software path, AES-NI fast path.
@@ -13,34 +16,34 @@ use mem
 # AES-256 exists at all; the round count used to be hardcoded to 10 in both
 # directions, which silently produced a wrong cipher for anything but AES-128.
 ae_xt a:
-    t: band(a * 2, 255)
-    m: 0 - band(a / 128, 1)
+    t: band(wrap_mul(a, 2), 255)
+    m: wrap_sub(0, band(bshr(a, 7), 1))
     return wxor(t, band(m, 27))
 ae_gmul a b:
     r: 0
     i: 0
     as long as i < 8
-        r: wxor(r, band(0 - band(b, 1), a))
+        r: wxor(r, band(wrap_sub(0, band(b, 1)), a))
         a: ae_xt(a)
-        b: b / 2
-        i: i + 1
+        b: bshr(b, 1)
+        i: (i + 1)
     return r
 ae_inv b:
     r: 1
     a: b
     e: 254
     as long as e > 0
-        if e % 2 is 1 
+        if e % 2 is 1
              r: ae_gmul(r, a)
         a: ae_gmul(a, a)
         e: e / 2
     return r
 ae_rotl8 b n:
-    if n is 0 
+    if n is 0
          return band(b, 255)
-    if n > 7 
+    if n > 7
          return band(b, 255)
-    return wxor(band(bshl(b, n), 255), bshr(b, 8 - n))
+    return wxor(band(bshl(b, n), 255), bshr(b, wrap_sub(8, n)))
 ae_aff b:
     r: b
     r: wxor(r, ae_rotl8(b, 1))
@@ -60,65 +63,75 @@ ae_build:
     return 0
 ae_sb b:
     return ae_s(b)
+# Four-byte SubWord through the same audited Boolean S-box circuit.
+# Plane packing and unpacking are fixed arithmetic, with no lookup table.
+ae_subword word q:
+    poke_i64(q, 0, band(bshr(wrap_mul(band(bshr(word, 0), 16843009), 16909320), 24), 15))
+    poke_i64(q, 8, band(bshr(wrap_mul(band(bshr(word, 1), 16843009), 16909320), 24), 15))
+    poke_i64(q, 16, band(bshr(wrap_mul(band(bshr(word, 2), 16843009), 16909320), 24), 15))
+    poke_i64(q, 24, band(bshr(wrap_mul(band(bshr(word, 3), 16843009), 16909320), 24), 15))
+    poke_i64(q, 32, band(bshr(wrap_mul(band(bshr(word, 4), 16843009), 16909320), 24), 15))
+    poke_i64(q, 40, band(bshr(wrap_mul(band(bshr(word, 5), 16843009), 16909320), 24), 15))
+    poke_i64(q, 48, band(bshr(wrap_mul(band(bshr(word, 6), 16843009), 16909320), 24), 15))
+    poke_i64(q, 56, band(bshr(wrap_mul(band(bshr(word, 7), 16843009), 16909320), 24), 15))
+    ae_bs_sbox(q)
+    result: 0
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 0), 15), 2113665), 16843009), 0))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 8), 15), 2113665), 16843009), 1))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 16), 15), 2113665), 16843009), 2))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 24), 15), 2113665), 16843009), 3))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 32), 15), 2113665), 16843009), 4))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 40), 15), 2113665), 16843009), 5))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 48), 15), 2113665), 16843009), 6))
+    result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 56), 15), 2113665), 16843009), 7))
+    return result
+
 ae_expand_k key klen rk:
     if klen is not 16 and klen is not 24 and klen is not 32
         return 0
-    nk: klen / 4
-    nr: nk + 6
-    i: 0
-    as long as i < klen
-        poke_byte(rk, i, peek_byte(key, i))
-        i: i + 1
-    tot: 16 * (nr + 1)
+    q: _sov_heap_alloc(64)
+    defer _sov_free(q)
+    defer _sov_wipe(q, 64)
+    nr: wrap_add((klen / 4), 6)
+    mem_copy(rk, key, klen)
+    tot: wrap_mul(16, wrap_add(nr, 1))
     rcon: 1
     i: klen
     as long as i < tot
-        t0: peek_byte(rk, i - 4)
-        t1: peek_byte(rk, i - 3)
-        t2: peek_byte(rk, i - 2)
-        t3: peek_byte(rk, i - 1)
+        word: peek_i32(rk, (i - 4))
         if i % klen is 0
-            tt: t0
-            t0: wxor(ae_s(t1), rcon)
-            t1: ae_s(t2)
-            t2: ae_s(t3)
-            t3: ae_s(tt)
+            word: ae_subword(word, q)
+            word: band(bor(bshr(word, 8), bshl(word, 24)), 4294967295)
+            word: bxor(word, rcon)
             rcon: ae_xt(rcon)
         if not
-            if klen is 32
-                if i % 32 is 16
-                    t0: ae_s(t0)
-                    t1: ae_s(t1)
-                    t2: ae_s(t2)
-                    t3: ae_s(t3)
-        poke_byte(rk, i, wxor(peek_byte(rk, i - klen), t0))
-        poke_byte(rk, i + 1, wxor(peek_byte(rk, i - klen + 1), t1))
-        poke_byte(rk, i + 2, wxor(peek_byte(rk, i - klen + 2), t2))
-        poke_byte(rk, i + 3, wxor(peek_byte(rk, i - klen + 3), t3))
-        i: i + 4
+            if klen is 32 and i % 32 is 16
+                word: ae_subword(word, q)
+        poke_i32(rk, i, bxor(peek_i32(rk, wrap_sub(i, klen)), word))
+        i: (i + 4)
     return nr
-# AES-128 compatibility wrapper: 176-byte schedule, 10 rounds
+
 ae_expand key rk:
     return ae_expand_k(key, 16, rk)
 ae_mix st c:
-    a0: peek_byte(st, c * 4)
-    a1: peek_byte(st, c * 4 + 1)
-    a2: peek_byte(st, c * 4 + 2)
-    a3: peek_byte(st, c * 4 + 3)
-    poke_byte(st, c * 4, wxor(wxor(wxor(ae_gmul(a0, 2), ae_gmul(a1, 3)), a2), a3))
-    poke_byte(st, c * 4 + 1, wxor(wxor(wxor(a0, ae_gmul(a1, 2)), ae_gmul(a2, 3)), a3))
-    poke_byte(st, c * 4 + 2, wxor(wxor(wxor(a0, a1), ae_gmul(a2, 2)), ae_gmul(a3, 3)))
-    poke_byte(st, c * 4 + 3, wxor(wxor(wxor(ae_gmul(a0, 3), a1), a2), ae_gmul(a3, 2)))
+    a0: peek_byte(st, wrap_mul(c, 4))
+    a1: peek_byte(st, wrap_add(wrap_mul(c, 4), 1))
+    a2: peek_byte(st, wrap_add(wrap_mul(c, 4), 2))
+    a3: peek_byte(st, wrap_add(wrap_mul(c, 4), 3))
+    poke_byte(st, wrap_mul(c, 4), wxor(wxor(wxor(ae_gmul(a0, 2), ae_gmul(a1, 3)), a2), a3))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 1), wxor(wxor(wxor(a0, ae_gmul(a1, 2)), ae_gmul(a2, 3)), a3))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 2), wxor(wxor(wxor(a0, a1), ae_gmul(a2, 2)), ae_gmul(a3, 3)))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 3), wxor(wxor(wxor(ae_gmul(a0, 3), a1), a2), ae_gmul(a3, 2)))
     return 0
 ae_imix st c:
-    a0: peek_byte(st, c * 4)
-    a1: peek_byte(st, c * 4 + 1)
-    a2: peek_byte(st, c * 4 + 2)
-    a3: peek_byte(st, c * 4 + 3)
-    poke_byte(st, c * 4, wxor(wxor(wxor(ae_gmul(a0, 14), ae_gmul(a1, 11)), ae_gmul(a2, 13)), ae_gmul(a3, 9)))
-    poke_byte(st, c * 4 + 1, wxor(wxor(wxor(ae_gmul(a0, 9), ae_gmul(a1, 14)), ae_gmul(a2, 11)), ae_gmul(a3, 13)))
-    poke_byte(st, c * 4 + 2, wxor(wxor(wxor(ae_gmul(a0, 13), ae_gmul(a1, 9)), ae_gmul(a2, 14)), ae_gmul(a3, 11)))
-    poke_byte(st, c * 4 + 3, wxor(wxor(wxor(ae_gmul(a0, 11), ae_gmul(a1, 13)), ae_gmul(a2, 9)), ae_gmul(a3, 14)))
+    a0: peek_byte(st, wrap_mul(c, 4))
+    a1: peek_byte(st, wrap_add(wrap_mul(c, 4), 1))
+    a2: peek_byte(st, wrap_add(wrap_mul(c, 4), 2))
+    a3: peek_byte(st, wrap_add(wrap_mul(c, 4), 3))
+    poke_byte(st, wrap_mul(c, 4), wxor(wxor(wxor(ae_gmul(a0, 14), ae_gmul(a1, 11)), ae_gmul(a2, 13)), ae_gmul(a3, 9)))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 1), wxor(wxor(wxor(ae_gmul(a0, 9), ae_gmul(a1, 14)), ae_gmul(a2, 11)), ae_gmul(a3, 13)))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 2), wxor(wxor(wxor(ae_gmul(a0, 13), ae_gmul(a1, 9)), ae_gmul(a2, 14)), ae_gmul(a3, 11)))
+    poke_byte(st, wrap_add(wrap_mul(c, 4), 3), wxor(wxor(wxor(ae_gmul(a0, 11), ae_gmul(a1, 13)), ae_gmul(a2, 9)), ae_gmul(a3, 14)))
     return 0
 ae_shift st:
     t: peek_byte(st, 1)
@@ -159,8 +172,8 @@ ae_ishift st:
 ae_addkey st rk r:
     i: 0
     as long as i < 16
-        poke_byte(st, i, wxor(peek_byte(st, i), peek_byte(rk, r * 16 + i)))
-        i: i + 1
+        poke_byte(st, i, wxor(peek_byte(st, i), peek_byte(rk, wrap_add(wrap_mul(r, 16), i))))
+        i: (i + 1)
     return 0
 # Portable eight-lane GF(2^8): each lane stays within its own byte.
 # Neither an address nor a condition depends on state/key bytes.
@@ -173,7 +186,7 @@ private ae_mul8 a b:
         high: bshr(band(a, 9259542123273814144), 7)
         a: bxor(band(bshl(a, 1), 18374403900871474942), wrap_mul(high, 27))
         b: band(bshr(b, 1), 9187201950435737471)
-        i: i + 1
+        i: (i + 1)
     return r
 # Squaring in the AES field is a linear map. Its basis images are fixed.
 private ae_square8 a:
@@ -195,8 +208,8 @@ private ae_inv8 a:
     a240: ae_square8(ae_square8(a60))
     return ae_mul8(ae_mul8(a240, a12), a2)
 private ae_rot8 a n:
-    low: wrap_mul(72340172838076673, bshl(1, n) - 1)
-    return bor(band(bshl(a, n), bxor(low, 0 - 1)), band(bshr(a, 8 - n), low))
+    low: wrap_mul(72340172838076673, wrap_sub(bshl(1, n), 1))
+    return bor(band(bshl(a, n), bxor(low, (0 - 1))), band(bshr(a, wrap_sub(8, n)), low))
 private ae_s8 b:
     a: ae_inv8(b)
     r: bxor(a, ae_rot8(a, 1))
@@ -232,9 +245,9 @@ ae_enc_block_n rk nr in out:
         c: 0
         as long as c < 4
             ae_mix(st, c)
-            c: c + 1
+            c: (c + 1)
         ae_addkey(st, rk, r)
-        r: r + 1
+        r: (r + 1)
     ae_sub(st)
     ae_shift(st)
     ae_addkey(st, rk, nr)
@@ -248,7 +261,7 @@ ae_dec_block_n rk nr in out:
     st: _sov_heap_alloc(16)
     mem_copy(st, in, 16)
     ae_addkey(st, rk, nr)
-    r: nr - 1
+    r: wrap_sub(nr, 1)
     as long as r > 0
         ae_ishift(st)
         ae_isub(st)
@@ -256,8 +269,8 @@ ae_dec_block_n rk nr in out:
         c: 0
         as long as c < 4
             ae_imix(st, c)
-            c: c + 1
-        r: r - 1
+            c: (c + 1)
+        r: (r - 1)
     ae_ishift(st)
     ae_isub(st)
     ae_addkey(st, rk, 0)
@@ -275,9 +288,9 @@ ae_dec_block rk in out:
 ae_hctx_mk rk nr dst:
     poke_byte(dst, 0, nr)
     i: 0
-    as long as i < 16 * (nr + 1)
-        poke_byte(dst, 16 + i, peek_byte(rk, i))
-        i: i + 1
+    as long as (i < wrap_mul(16, wrap_add(nr, 1)))
+        poke_byte(dst, wrap_add(16, i), peek_byte(rk, i))
+        i: wrap_add(i, 1)
     return dst
 ae_hctx_get rk nr:
     if ae_rounds_ok(nr) is 0
@@ -296,8 +309,8 @@ ae_ecb_enc rk nr in out n:
         return out
     i: 0
     as long as i < n
-        ae_enc_block_n(rk, nr, in + i * 16, out + i * 16)
-        i: i + 1
+        ae_enc_block_n(rk, nr, wrap_add(in, (i * 16)), wrap_add(out, (i * 16)))
+        i: (i + 1)
     return out
 ae_ecb_dec rk nr in out n:
     if ae_rounds_ok(nr) is 0 or n < 0 or n > 1048576
@@ -312,17 +325,17 @@ ae_ecb_dec rk nr in out n:
         return out
     i: 0
     as long as i < n
-        ae_dec_block_n(rk, nr, in + i * 16, out + i * 16)
-        i: i + 1
+        ae_dec_block_n(rk, nr, wrap_add(in, (i * 16)), wrap_add(out, (i * 16)))
+        i: (i + 1)
     return out
 ae_ctr_inc cb:
     i: 15
     carry: 1
     as long as i >= 0
-        x: peek_byte(cb, i) + carry
+        x: wrap_add(peek_byte(cb, i), carry)
         poke_byte(cb, i, band(x, 255))
         carry: bshr(x, 8)
-        i: i - 1
+        i: (i - 1)
     return 0
 ae_ctr_xor rk nr iv in out n:
     if ae_rounds_ok(nr) is 0 or n < 0 or n > 1048576
@@ -333,20 +346,20 @@ ae_ctr_xor rk nr iv in out n:
         # the verified AES-NI ECB kernel over them instead; same hardware pipe,
         # one XOR pass, and the KAT covers it.
         if n > 0
-            cbb: _sov_heap_alloc(n * 16)
-            ksb: _sov_heap_alloc(n * 16)
+            cbb: _sov_heap_alloc(wrap_mul(n, 16))
+            ksb: _sov_heap_alloc(wrap_mul(n, 16))
             mem_copy(cbb, iv, 16)
             i: 1
             as long as i < n
-                mem_copy(cbb + i * 16, cbb + (i - 1) * 16, 16)
-                ae_ctr_inc(cbb + i * 16)
-                i: i + 1
+                mem_copy(wrap_add(cbb, (i * 16)), wrap_add(cbb, wrap_mul((i - 1), 16)), 16)
+                ae_ctr_inc(wrap_add(cbb, (i * 16)))
+                i: (i + 1)
             ae_ecb_enc(rk, nr, cbb, ksb, n)
             i: 0
-            as long as i < n * 16
+            as long as (i < wrap_mul(n, 16))
                 poke_byte(out, i, wxor(peek_byte(in, i), peek_byte(ksb, i)))
-                i: i + 1
-            _sov_wipe(ksb, n * 16)
+                i: (i + 1)
+            _sov_wipe(ksb, wrap_mul(n, 16))
             _sov_free(ksb)
             _sov_free(cbb)
         return out
@@ -358,10 +371,10 @@ ae_ctr_xor rk nr iv in out n:
         ae_enc_block_n(rk, nr, cb, ks)
         j: 0
         as long as j < 16
-            poke_byte(out, i * 16 + j, wxor(peek_byte(in, i * 16 + j), peek_byte(ks, j)))
-            j: j + 1
+            poke_byte(out, wrap_add((i * 16), j), wxor(peek_byte(in, wrap_add((i * 16), j)), peek_byte(ks, j)))
+            j: (j + 1)
         ae_ctr_inc(cb)
-        i: i + 1
+        i: (i + 1)
     _sov_wipe(ks, 16)
     _sov_free(ks)
     _sov_free(cb)
@@ -513,14 +526,14 @@ private ae_bs_sbox q:
     t65: bxor(t61, t62)
     t66: bxor(z1, t63)
     s0: bxor(t59, t63)
-    s6: bxor(t56, bxor(t62, 0 - 1))
-    s7: bxor(t48, bxor(t60, 0 - 1))
+    s6: bxor(t56, bxor(t62, (0 - 1)))
+    s7: bxor(t48, bxor(t60, (0 - 1)))
     t67: bxor(t64, t65)
     s3: bxor(t53, t66)
     s4: bxor(t51, t66)
     s5: bxor(t47, t65)
-    s1: bxor(t64, bxor(s3, 0 - 1))
-    s2: bxor(t55, bxor(t67, 0 - 1))
+    s1: bxor(t64, bxor(s3, (0 - 1)))
+    s2: bxor(t55, bxor(t67, (0 - 1)))
     poke_i64(q, 56, s0)
     poke_i64(q, 48, s1)
     poke_i64(q, 40, s2)
@@ -539,19 +552,19 @@ private ae_bs_sub st:
         as long as lane < 16
             v: band(bshr(peek_byte(st, lane), bit), 1)
             plane: bor(plane, bshl(v, lane))
-            lane: lane + 1
-        poke_i64(q, bit * 8, plane)
-        bit: bit + 1
+            lane: (lane + 1)
+        poke_i64(q, (bit * 8), plane)
+        bit: (bit + 1)
     ae_bs_sbox(q)
     lane: 0
     as long as lane < 16
         v: 0
         bit: 0
         as long as bit < 8
-            v: bor(v, bshl(band(bshr(peek_i64(q, bit * 8), lane), 1), bit))
-            bit: bit + 1
+            v: bor(v, bshl(band(bshr(peek_i64(q, (bit * 8)), lane), 1), bit))
+            bit: (bit + 1)
         poke_byte(st, lane, v)
-        lane: lane + 1
+        lane: (lane + 1)
     _sov_wipe(q, 64)
     _sov_free(q)
     return 0

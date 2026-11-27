@@ -281,13 +281,13 @@ def assembly():
     source+='AUDIT_ANCHOR: "'+marker.decode()+'"\nmain argc argv:\n    if argc is 0\n'
     for name,arity in names:source+='        '+name+'('+', '.join(['0']*arity)+')\n'
     for name,_ in names:source+=f'    address: addr_of {name}\n    print address - AUDIT_ANCHOR\n'
-    source+='    return 0\n'
+    source+='    address: addr_of main\n    print address - AUDIT_ANCHOR\n    return 0\n'
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-asm-') as td:
         src=Path(td)/'ct.sov';out=Path(td)/'ct';src.write_text(source)
         runner=['qemu-aarch64'] if ARM else []
         cc=ROOT/('compilers/linux/arm64/compiler.arm64' if ARM else 'compilers/linux/compiler')
         run([*runner,cc,src,'-o',out]);deltas=list(map(int,run([*runner,out]).splitlines()))
-        assert len(deltas)==len(names)
+        assert len(deltas)==len(names)+1
         blob=out.read_bytes();phoff=struct.unpack_from('<Q',blob,32)[0];size,count=struct.unpack_from('<HH',blob,54)
         chunks=[];anchor=None;mark=blob.index(marker)
         for i in range(count):
@@ -298,13 +298,13 @@ def assembly():
         off,addr,length=chunks[0];raw=Path(td)/'text.bin';raw.write_bytes(blob[off:off+length])
         cmd=['aarch64-linux-gnu-objdump','-D','-b','binary','-m','aarch64'] if ARM else ['objdump','-D','-b','binary','-m','i386:x86-64']
         dis=run([*cmd,f'--adjust-vma={addr}',raw]).decode()
-        points=sorted((anchor+d,name) for d,(name,_) in zip(deltas,names));sections={name:[] for _,name in points}
+        points=sorted((anchor+d,name) for d,(name,_) in zip(deltas,names+[('main',2)]));sections={name:[] for _,name in points}
         for line in dis.splitlines():
             m=re.match(r'\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,8}\s+)+(.+)',line)
             if not m:continue
             pc=int(m[1],16)
             for i,(start,name) in enumerate(points):
-                end=points[i+1][0] if i+1<len(points) else start
+                end=points[i+1][0] if i+1<len(points) else addr+length
                 if start<=pc<end:sections[name].append(m[2])
         for name in ['x_cswap','ed_psel','p2_ct_sel','p2_ct_seln','x19','ed_pmul','p2_pt_mul']:
             inst=sections[name];assert inst,(name,'missing emitted body')
@@ -314,15 +314,15 @@ def assembly():
             if name in ['x_cswap','ed_psel','p2_ct_sel','p2_ct_seln']:
                 assert any(re.search(r'\b(?:and|eor|xor)\b',x) for x in inst)
         print(f'{"ARM64" if ARM else "x86-64"}: {len(names)} curve task entry ranges resolved; ELF sha256={hashlib.sha256(blob).hexdigest()}')
-        print('Branch inventory and selector checks are regression evidence; complete machine-code taint proof remains open.')
+        print('Branch inventory and selector checks are bounded audit evidence, not a whole-program constant-time proof.')
 def state():
     import re
-    files=list((ROOT/'library/crypto').glob('*.sov'))+[ROOT/'library/net/tls.sov']
+    files=sorted((ROOT/'library/crypto').glob('*.sov'))+sorted((ROOT/'library/net').glob('tls*.sov'))+[ROOT/'library/net/web.sov',ROOT/'library/rsa.sov']
     for p in files:
         text=p.read_text()
-        globals=re.findall(r'^(\w+):[^\n]+',text,re.M)
-        for g in globals:
-            assert not re.search(rf'^ +{re.escape(g)}:',text,re.M),(p,g)
+        # No module-level value cells: immutable constants are constructed
+        # inside private operation contexts or embedded as string literals.
+        assert not re.search(r'^\w+:[^\n]+',text,re.M),(p,'module-level value cell')
         for i,line in enumerate(text.splitlines(),1):
             if not line.lstrip().startswith('#'):assert ';;' not in line and '->' not in line and not line.startswith('use:') and line.strip()!='private',(p,i)
     print('crypto/TLS: no assigned shared globals; removed-sugar source check passed')
@@ -376,69 +376,9 @@ def dudect(full=False):
 
 def throughput():
     if ARM:raise SystemExit('Throughput requires native hardware; QEMU is not a valid performance comparison.')
-    with tempfile.TemporaryDirectory(prefix='sovren-wt5-throughput-') as td:
-        td=Path(td);src=td/'bench.c';exe=td/'bench'
-        src.write_text(r"""
-#include <dlfcn.h>
-typedef void EVP_CIPHER_CTX;
-typedef void EVP_CIPHER;
-#define EVP_CTRL_GCM_GET_TAG 0x10
-static EVP_CIPHER_CTX *(*EVP_CIPHER_CTX_new)(void);
-static const EVP_CIPHER *(*EVP_aes_128_gcm)(void);
-static int (*EVP_EncryptInit_ex)(EVP_CIPHER_CTX*,const EVP_CIPHER*,void*,const unsigned char*,const unsigned char*);
-static int (*EVP_EncryptUpdate)(EVP_CIPHER_CTX*,unsigned char*,int*,const unsigned char*,int);
-static int (*EVP_EncryptFinal_ex)(EVP_CIPHER_CTX*,unsigned char*,int*);
-static int (*EVP_CIPHER_CTX_ctrl)(EVP_CIPHER_CTX*,int,int,void*);
-static void (*EVP_CIPHER_CTX_free)(EVP_CIPHER_CTX*);
-#include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
-int main(void){
-  void *lib=dlopen("libcrypto.so.3",RTLD_NOW);if(!lib)return 2;
-  #define LOAD(name) *(void**)(&name)=dlsym(lib,#name);if(!name)return 3
-  LOAD(EVP_CIPHER_CTX_new);LOAD(EVP_aes_128_gcm);LOAD(EVP_EncryptInit_ex);
-  LOAD(EVP_EncryptUpdate);LOAD(EVP_EncryptFinal_ex);LOAD(EVP_CIPHER_CTX_ctrl);LOAD(EVP_CIPHER_CTX_free);
-  unsigned char key[16]={0},iv[12]={0},tag[16];int got;
-  unsigned char *in=calloc(65536,1),*out=calloc(65552,1);
-  EVP_CIPHER_CTX *ctx=EVP_CIPHER_CTX_new();struct timespec a,b;
-  clock_gettime(CLOCK_MONOTONIC_RAW,&a);
-  for(int i=0;i<16;i++){
-    EVP_EncryptInit_ex(ctx,EVP_aes_128_gcm(),0,key,iv);
-    EVP_EncryptUpdate(ctx,out,&got,in,65536);
-    EVP_EncryptFinal_ex(ctx,out+got,&got);
-    EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,16,tag);
-  }
-  clock_gettime(CLOCK_MONOTONIC_RAW,&b);
-  printf("%lld\n",(long long)(b.tv_sec-a.tv_sec)*1000000000LL+b.tv_nsec-a.tv_nsec);
-  EVP_CIPHER_CTX_free(ctx);free(in);free(out);return 0;
-}
-""")
-        run(['cc','-O2',src,'-ldl','-o',exe]);reference=int(run([exe]))
-        text='use crypto/gcm\n'+PRE+"""clock_ns ts:
-    syscall(228, 4, ts, 0, 0, 0, 0)
-    return peek_i64(ts, 0) * 1000000000 + peek_i64(ts, 8)
-main:
-    key: _sov_heap_alloc(16)
-    iv: _sov_heap_alloc(12)
-    pt: _sov_heap_alloc(65536)
-    ct: _sov_heap_alloc(65536)
-    ts: _sov_heap_alloc(16)
-    mem_zero(key, 16)
-    mem_zero(iv, 12)
-    mem_zero(pt, 65536)
-    i: 0
-    start: clock_ns(ts)
-    as long as i < 16
-        tag: gm_enc(key, iv, pt, 0, pt, 65536, ct)
-        _sov_free(tag)
-        i: i + 1
-    endtime: clock_ns(ts)
-    print endtime - start
-    return 0
-"""
-        elapsed=int(sov(text));ratio=elapsed/reference
-        print(f'AES-128-GCM 16 x 64KiB: Sovren={elapsed}ns OpenSSL-EVP={reference}ns ratio={ratio:.2f}x')
-        assert ratio<=2,('Throughput target <=2x not met',ratio)
+    # The canonical profile includes seven fresh interleaved processes and
+    # complete independent byte oracles, including ciphertext and GCM tag.
+    print(run(['python3','-B',ROOT/'tests/gates/crypto_performance_gate.py','gcm']).decode(),end='')
 
 
 def handshake():

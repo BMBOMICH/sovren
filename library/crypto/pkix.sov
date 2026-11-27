@@ -1,0 +1,790 @@
+# PKIX work participates in an enclosing TLS connection deadline.
+pk_deadline tc:
+    end: peek_i64(tc, 320)
+    return end is 0 or time_now() <= end
+# RFC 5280 path processing. All pointers refer to registered certificate spans.
+# Limits are acceptance/resource limits, never implicit trust decisions.
+pk_oid_eq tc p a q b:
+    if peek_byte(p, a) is not 6 or peek_byte(q, b) is not 6
+        return 0
+    return tl_der_same(tc, p, a, q, b)
+pk_value_eq tc p a q b:
+    ta: peek_byte(p, a)
+    tb: peek_byte(q, b)
+    if tl_len(tc, p, a) < 0
+        return 0
+    ap: p + peek_i64(tc, 0)
+    an: peek_i64(tc, 32) - peek_i64(tc, 0)
+    if tl_len(tc, q, b) < 0
+        return 0
+    bp: q + peek_i64(tc, 0)
+    bn: peek_i64(tc, 32) - peek_i64(tc, 0)
+    if (ta is 12 or ta is 19 or ta is 20 or ta is 22 or ta is 28 or ta is 30) and (tb is 12 or tb is 19 or tb is 20 or tb is 22 or tb is 28 or tb is 30)
+        return pk_directory_eq(ap, an, ta, bp, bn, tb)
+    return ta is tb and an is bn and ct_eq(ap, bp, an)
+pk_attr_eq tc p a q b:
+    if peek_byte(p, a) is not 48 or peek_byte(q, b) is not 48
+        return 0
+    ao: tl_child(tc, p, a, 0)
+    bo: tl_child(tc, q, b, 0)
+    if pk_oid_eq(tc, p, ao, q, bo) is 0
+        return 0
+    av: tl_child(tc, p, a, 1)
+    bv: tl_child(tc, q, b, 1)
+    if tl_len(tc, p, a) < 0
+        return 0
+    ae: peek_i64(tc, 32)
+    if tl_len(tc, p, av) < 0 or peek_i64(tc, 32) is not ae
+        return 0
+    if tl_len(tc, q, b) < 0
+        return 0
+    be: peek_i64(tc, 32)
+    if tl_len(tc, q, bv) < 0 or peek_i64(tc, 32) is not be
+        return 0
+    return pk_value_eq(tc, p, av, q, bv)
+pk_rdn_eq tc p a q b:
+    if peek_byte(p, a) is not 49 or peek_byte(q, b) is not 49 or tl_len(tc, p, a) < 0
+        return 0
+    ap: peek_i64(tc, 0)
+    ae: peek_i64(tc, 32)
+    if tl_len(tc, q, b) < 0
+        return 0
+    bp: peek_i64(tc, 0)
+    be: peek_i64(tc, 32)
+    used: 0
+    count: 0
+    as long as ap < ae
+        found: 0
+        at: bp
+        idx: 0
+        as long as at < be
+            if idx >= 16
+                return 0
+            mask: bshl(1, idx)
+            if band(used, mask) is 0 and found is 0
+                if pk_attr_eq(tc, p, ap, q, at) is 1
+                    used: bor(used, mask)
+                    found: 1
+            if tl_len(tc, q, at) < 0
+                return 0
+            at: peek_i64(tc, 32)
+            idx: idx + 1
+        if found is 0 or count >= 16
+            return 0
+        count: count + 1
+        if tl_len(tc, p, ap) < 0
+            return 0
+        ap: peek_i64(tc, 32)
+    return count > 0 and used is bshl(1, count) - 1
+pk_name_compare tc p a q b prefix:
+    if pk_deadline(tc) is 0
+        return 0
+    if peek_byte(p, a) is not 48 or peek_byte(q, b) is not 48 or tl_len(tc, p, a) < 0
+        return 0
+    ap: peek_i64(tc, 0)
+    ae: peek_i64(tc, 32)
+    if tl_len(tc, q, b) < 0
+        return 0
+    bp: peek_i64(tc, 0)
+    be: peek_i64(tc, 32)
+    count: 0
+    as long as bp < be
+        if ap >= ae or count >= 32 or pk_rdn_eq(tc, p, ap, q, bp) is 0
+            return 0
+        if tl_len(tc, p, ap) < 0
+            return 0
+        ap: peek_i64(tc, 32)
+        if tl_len(tc, q, bp) < 0
+            return 0
+        bp: peek_i64(tc, 32)
+        count: count + 1
+    return prefix is 1 or ap is ae
+pk_self tc cert:
+    tbs: tl_child(tc, cert, 0, 0)
+    issuer: tl_child(tc, cert, tbs, 3)
+    subject: tl_child(tc, cert, tbs, 5)
+    return pk_name_compare(tc, cert, issuer, cert, subject, 0)
+
+pk_dns_under name nn base bn:
+    if nn < 1 or nn > 253 or bn < 1 or bn > 254
+        return 0
+    sub: peek_byte(base, 0) is 46
+    if sub is 1
+        base: base + 1
+        bn: bn - 1
+    if tl_dns_valid(base, bn, 0) is 0 or nn < bn or sub is 1 and nn is bn
+        return 0
+    if tl_name_eq(name + nn - bn, bn, base, 0, bn) is 0
+        return 0
+    return nn is bn or peek_byte(name, nn - bn - 1) is 46
+pk_mail_under name nn base bn:
+    at: 0 - 1
+    j: 0
+    as long as j < nn
+        if peek_byte(name, j) is 64
+            if at >= 0
+                return 0
+            at: j
+        j: j + 1
+    if at <= 0 or at >= nn - 1
+        return 0
+    bat: 0 - 1
+    j: 0
+    as long as j < bn
+        if peek_byte(base, j) is 64
+            bat: j
+        j: j + 1
+    if bat >= 0
+        if at is not bat or ct_eq(name, base, at) is 0
+            return 0
+        return tl_name_eq(name + at + 1, nn - at - 1, base, bat + 1, bn - bat - 1)
+    if bn > 0 and peek_byte(base, 0) is 46
+        return pk_dns_under(name + at + 1, nn - at - 1, base, bn)
+    return tl_name_eq(name + at + 1, nn - at - 1, base, 0, bn)
+pk_uri_under name nn base bn:
+    # URI constraints apply to an authority DNS host, without userinfo/port.
+    at: 0
+    as long as at < nn and peek_byte(name, at) is not 58
+        at: at + 1
+    if at < 1 or nn - at < 4 or peek_byte(name, at + 1) is not 47 or peek_byte(name, at + 2) is not 47
+        return 0
+    start: at + 3
+    at: start
+    as long as at < nn and peek_byte(name, at) is not 47 and peek_byte(name, at) is not 63 and peek_byte(name, at) is not 35
+        if peek_byte(name, at) is 64
+            start: at + 1
+        at: at + 1
+    end: at
+    at: start
+    as long as at < end and peek_byte(name, at) is not 58
+        at: at + 1
+    if tl_dns_valid(name + start, at - start, 0) is 0
+        return 0
+    if bn > 0 and peek_byte(base, 0) is 46
+        return pk_dns_under(name + start, at - start, base, bn)
+    return tl_name_eq(name + start, at - start, base, 0, bn)
+pk_subtree_match tc tag name nn base bn:
+    if tag is 130
+        return pk_dns_under(name, nn, base, bn)
+    if tag is 129
+        return pk_mail_under(name, nn, base, bn)
+    if tag is 134
+        return pk_uri_under(name, nn, base, bn)
+    if tag is 164
+        return pk_name_compare(tc, name, 0, base, 0, 1)
+    if tag is 135
+        if (nn is not 4 and nn is not 16) or bn is not nn * 2
+            return 0
+        j: 0
+        as long as j < nn
+            mask: peek_byte(base, nn + j)
+            if band(peek_byte(name, j), mask) is not band(peek_byte(base, j), mask)
+                return 0
+            j: j + 1
+        return 1
+    # Other GeneralName forms must be supported before constrained use.
+    return 0
+pk_constraint_one tc ca tag name nn:
+    if pk_deadline(tc) is 0
+        return 0
+    if tl_ext_find(tc, ca, 85, 29, 30) is 0
+        return 1
+    p: peek_i64(tc, 104)
+    if tl_len(tc, p, 0) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    permitted: 0
+    matched: 0
+    as long as at < end
+        group: peek_byte(p, at)
+        if tl_len(tc, p, at) < 0
+            return 0
+        gp: peek_i64(tc, 0)
+        ge: peek_i64(tc, 32)
+        next: ge
+        as long as gp < ge
+            if tl_len(tc, p, gp) < 0
+                return 0
+            st: peek_i64(tc, 0)
+            sn: peek_i64(tc, 32)
+            kind: peek_byte(p, st)
+            if tl_len(tc, p, st) < 0
+                return 0
+            base: p + peek_i64(tc, 0)
+            bn: peek_i64(tc, 32) - peek_i64(tc, 0)
+            if kind is tag
+                if tag is not 129 and tag is not 130 and tag is not 134 and tag is not 135 and tag is not 164
+                    return 0
+                if group is 160
+                    permitted: 1
+                hit: pk_subtree_match(tc, tag, name, nn, base, bn)
+                if group is 161 and tag is 130 and nn > 2
+                    if peek_byte(name, 0) is 42 and peek_byte(name, 1) is 46
+                        if pk_dns_under(base, bn, name + 2, nn - 2) is 1
+                            hit: 1
+                if hit is 1
+                    if group is 161
+                        return 0
+                    matched: 1
+            gp: sn
+        at: next
+    return permitted is 0 or matched is 1
+pk_constraints_shape tc p n:
+    if peek_byte(p, 0) is not 48 or tl_der_size(p, n) is not n or tl_len(tc, p, 0) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    seen: 0
+    count: 0
+    if at is end
+        return 0
+    as long as at < end
+        tag: peek_byte(p, at)
+        if tag is not 160 and tag is not 161 or tag is 160 and seen is not 0 or tag is 161 and band(seen, 2) is not 0
+            return 0
+        if tag is 160
+            seen: bor(seen, 1)
+        if tag is 161
+            seen: bor(seen, 2)
+        if tl_len(tc, p, at) < 0
+            return 0
+        gp: peek_i64(tc, 0)
+        ge: peek_i64(tc, 32)
+        next: ge
+        if gp is ge
+            return 0
+        as long as gp < ge
+            count: count + 1
+            if count > 64 or peek_byte(p, gp) is not 48 or tl_len(tc, p, gp) < 0
+                return 0
+            st: peek_i64(tc, 0)
+            sn: peek_i64(tc, 32)
+            if st >= sn
+                return 0
+            kind: peek_byte(p, st)
+            if kind is not 160 and kind is not 129 and kind is not 130 and kind is not 163 and kind is not 164 and kind is not 165 and kind is not 134 and kind is not 135 and kind is not 136
+                return 0
+            if tl_len(tc, p, st) < 0
+                return 0
+            bs: peek_i64(tc, 0)
+            bn: peek_i64(tc, 32) - bs
+            tail: peek_i64(tc, 32)
+            if bn < 1
+                return 0
+            if kind is 130
+                if tl_dns_valid(p + bs, bn, 0) is 0
+                    return 0
+            if kind is 135
+                if bn is not 8 and bn is not 32
+                    return 0
+                i: bn / 2
+                zero: 0
+                as long as i < bn
+                    v: peek_byte(p, bs + i)
+                    bit: 7
+                    as long as bit >= 0
+                        one: band(bshr(v, bit), 1)
+                        if zero is 1 and one is 1
+                            return 0
+                        if one is 0
+                            zero: 1
+                        bit: bit - 1
+                    i: i + 1
+            if kind is 164
+                if peek_byte(p, bs) is not 48 or tl_der_size(p + bs, bn) is not bn
+                    return 0
+            if kind is 129 or kind is 130 or kind is 134
+                i: 0
+                as long as i < bn
+                    if peek_byte(p, bs + i) < 33 or peek_byte(p, bs + i) > 126
+                        return 0
+                    i: i + 1
+            if tail < sn
+                if peek_byte(p, tail) is not 128 or tl_len(tc, p, tail) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 1 or peek_byte(p, peek_i64(tc, 0)) is not 0 or peek_i64(tc, 32) is not sn
+                    return 0
+            gp: sn
+        at: next
+    return at is end
+pk_constraints_target tc ca cert:
+    if tl_ext_find(tc, ca, 85, 29, 30) is 0
+        return 1
+    tbs: tl_child(tc, cert, 0, 0)
+    subject: tl_child(tc, cert, tbs, 5)
+    if tl_len(tc, cert, subject) < 0
+        return 0
+    if pk_constraint_one(tc, ca, 164, cert + subject, peek_i64(tc, 32) - subject) is 0
+        return 0
+    if tl_ext_find(tc, cert, 85, 29, 17) is 1
+        p: peek_i64(tc, 104)
+        if tl_len(tc, p, 0) < 0
+            return 0
+        at: peek_i64(tc, 0)
+        end: peek_i64(tc, 32)
+        count: 0
+        as long as at < end
+            tag: peek_byte(p, at)
+            if tl_len(tc, p, at) < 0 or count >= 128
+                return 0
+            a: peek_i64(tc, 0)
+            e: peek_i64(tc, 32)
+            if pk_constraint_one(tc, ca, tag, p + a, e - a) is 0
+                return 0
+            at: e
+            count: count + 1
+    # RFC 5280 also constrains legacy subject emailAddress attributes.
+    if tl_len(tc, cert, subject) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    as long as at < end
+        if tl_len(tc, cert, at) < 0
+            return 0
+        ap: peek_i64(tc, 0)
+        ae: peek_i64(tc, 32)
+        next: ae
+        as long as ap < ae
+            oid: tl_child(tc, cert, ap, 0)
+            if tl_len(tc, cert, oid) < 0
+                return 0
+            a: peek_i64(tc, 0)
+            on: peek_i64(tc, 32) - a
+            if on is 9
+                if peek_byte(cert, a) is 42 and peek_byte(cert, a + 1) is 134 and peek_byte(cert, a + 2) is 72 and peek_byte(cert, a + 3) is 134 and peek_byte(cert, a + 4) is 247 and peek_byte(cert, a + 5) is 13 and peek_byte(cert, a + 6) is 1 and peek_byte(cert, a + 7) is 9 and peek_byte(cert, a + 8) is 1
+                    value: tl_child(tc, cert, ap, 1)
+                    if tl_len(tc, cert, value) < 0
+                        return 0
+                    a: peek_i64(tc, 0)
+                    if pk_constraint_one(tc, ca, 129, cert + a, peek_i64(tc, 32) - a) is 0
+                        return 0
+            if tl_len(tc, cert, ap) < 0
+                return 0
+            ap: peek_i64(tc, 32)
+        at: next
+    return 1
+
+# A trust anchor is an explicit certificate and its subject, key and constraints.
+# Equal keys alone never replace an issuer link or an anchor certificate.
+pk_anchor tc top:
+    key: _sov_heap_alloc(640)
+    defer _sov_free(key)
+    i: 0
+    as long as i < peek_i64(tc, 200)
+        ca: peek_i64(peek_i64(tc, 208), i * 8)
+        if tl_extensions_ok(tc, ca) is 1 and tl_trust_key(tc, ca, key) is 1
+            if tl_der_same(tc, top, 0, ca, 0) is 1
+                return ca
+            if tl_name_link(tc, top, ca) is 1 and tl_cert_signed(tc, top, key) is 1
+                return ca
+        i: i + 1
+    return 0
+pk_oid_valid p n:
+    if n < 1 or n > 32
+        return 0
+    start: 1
+    i: 0
+    as long as i < n
+        b: peek_byte(p, i)
+        if start is 1 and b is 128
+            return 0
+        start: b < 128
+        i: i + 1
+    return start
+pk_is_any tc oid:
+    if oid is 0
+        return 1
+    if tl_len(tc, oid, 0) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 4
+        return 0
+    p: oid + peek_i64(tc, 0)
+    return peek_byte(p, 0) is 85 and peek_byte(p, 1) is 29 and peek_byte(p, 2) is 32 and peek_byte(p, 3) is 0
+pk_policy_eq tc a b:
+    if a is 0 or b is 0
+        return pk_is_any(tc, a) and pk_is_any(tc, b)
+    return tl_der_same(tc, a, 0, b, 0)
+pk_state_add tc state count oid:
+    i: 0
+    as long as i < count
+        if pk_policy_eq(tc, peek_i64(state, i * 8), oid) is 1
+            return count
+        i: i + 1
+    if count >= 64
+        return 0 - 1
+    poke_i64(state, count * 8, oid)
+    return count + 1
+pk_state_has tc state count oid:
+    i: 0
+    as long as i < count
+        item: peek_i64(state, i * 8)
+        if pk_is_any(tc, item) is 1 or pk_policy_eq(tc, item, oid) is 1
+            return 1
+        i: i + 1
+    return 0
+pk_policies_shape tc p n critical:
+    if peek_byte(p, 0) is not 48 or tl_der_size(p, n) is not n or tl_len(tc, p, 0) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    first: at
+    count: 0
+    if at is end
+        return 0
+    as long as at < end
+        if peek_byte(p, at) is not 48 or tl_len(tc, p, at) < 0 or count >= 64
+            return 0
+        oid: peek_i64(tc, 0)
+        next: peek_i64(tc, 32)
+        if peek_byte(p, oid) is not 6 or tl_len(tc, p, oid) < 0
+            return 0
+        os: peek_i64(tc, 0)
+        oe: peek_i64(tc, 32)
+        if pk_oid_valid(p + os, oe - os) is 0
+            return 0
+        prev: first
+        as long as prev < at
+            poid: tl_child(tc, p, prev, 0)
+            if tl_der_same(tc, p, oid, p, poid) is 1
+                return 0
+            if tl_len(tc, p, prev) < 0
+                return 0
+            prev: peek_i64(tc, 32)
+        if oe < next
+            if peek_byte(p, oe) is not 48 or tl_len(tc, p, oe) < 0 or peek_i64(tc, 32) is not next
+                return 0
+            qa: peek_i64(tc, 0)
+            qe: peek_i64(tc, 32)
+            if qa is qe
+                return 0
+            qcount: 0
+            as long as qa < qe
+                if peek_byte(p, qa) is not 48 or tl_len(tc, p, qa) < 0 or qcount >= 16
+                    return 0
+                qend: peek_i64(tc, 32)
+                qo: peek_i64(tc, 0)
+                if peek_byte(p, qo) is not 6 or tl_len(tc, p, qo) < 0
+                    return 0
+                qs: peek_i64(tc, 0)
+                qn: peek_i64(tc, 32) - qs
+                qv: peek_i64(tc, 32)
+                known: 0
+                if qn is 8
+                    if peek_byte(p, qs) is 43 and peek_byte(p, qs + 1) is 6 and peek_byte(p, qs + 2) is 1 and peek_byte(p, qs + 3) is 5 and peek_byte(p, qs + 4) is 5 and peek_byte(p, qs + 5) is 7 and peek_byte(p, qs + 6) is 2
+                        id: peek_byte(p, qs + 7)
+                        if id is 1 and peek_byte(p, qv) is 22 or id is 2 and peek_byte(p, qv) is 48
+                            known: 1
+                if known is 0 and (critical is 1 or pk_is_any(tc, p + oid) is 1)
+                    return 0
+                if qv >= qend or tl_len(tc, p, qv) < 0 or peek_i64(tc, 32) is not qend
+                    return 0
+                qa: qend
+                qcount: qcount + 1
+        at: next
+        count: count + 1
+    return at is end
+pk_skip tc p at:
+    if tl_len(tc, p, at) < 0
+        return 0 - 1
+    a: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    if a >= end or end - a > 20 or peek_byte(p, a) >= 128
+        return 0 - 1
+    n: 0
+    as long as a < end
+        if n < 10
+            n: n * 256 + peek_byte(p, a)
+        a: a + 1
+    if n > 10
+        n: 10
+    return n
+pk_controls_shape tc p n mapping:
+    if peek_byte(p, 0) is not 48 or tl_der_size(p, n) is not n or tl_len(tc, p, 0) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    seen: 0
+    count: 0
+    if at is end
+        return 0
+    as long as at < end
+        if count >= 64 or tl_len(tc, p, at) < 0
+            return 0
+        next: peek_i64(tc, 32)
+        if mapping is 1
+            if peek_byte(p, at) is not 48
+                return 0
+            a: tl_child(tc, p, at, 0)
+            b: tl_child(tc, p, at, 1)
+            if peek_byte(p, a) is not 6 or peek_byte(p, b) is not 6 or pk_is_any(tc, p + a) is 1 or pk_is_any(tc, p + b) is 1
+                return 0
+            if tl_len(tc, p, a) < 0 or pk_oid_valid(p + peek_i64(tc, 0), peek_i64(tc, 32) - peek_i64(tc, 0)) is 0
+                return 0
+            if tl_len(tc, p, b) < 0 or peek_i64(tc, 32) is not next or pk_oid_valid(p + peek_i64(tc, 0), peek_i64(tc, 32) - peek_i64(tc, 0)) is 0
+                return 0
+        if not
+            tag: peek_byte(p, at)
+            if tag is not 128 and tag is not 129 or tag is 128 and seen is not 0 or tag is 129 and band(seen, 2) is not 0 or pk_skip(tc, p, at) < 0
+                return 0
+            if tag is 128
+                seen: bor(seen, 1)
+            if tag is 129
+                seen: bor(seen, 2)
+        at: next
+        count: count + 1
+    return at is end
+pk_policy_controls tc cert state:
+    if tl_ext_find(tc, cert, 85, 29, 36) is 1
+        p: peek_i64(tc, 104)
+        if tl_len(tc, p, 0) < 0
+            return 0
+        at: peek_i64(tc, 0)
+        end: peek_i64(tc, 32)
+        as long as at < end
+            tag: peek_byte(p, at)
+            n: pk_skip(tc, p, at)
+            if n < 0
+                return 0
+            slot: 0
+            if tag is 129
+                slot: 8
+            if n < peek_i64(state, slot)
+                poke_i64(state, slot, n)
+            if tl_len(tc, p, at) < 0
+                return 0
+            at: peek_i64(tc, 32)
+    if tl_ext_find(tc, cert, 85, 29, 54) is 1
+        n: pk_skip(tc, peek_i64(tc, 104), 0)
+        if n < 0
+            return 0
+        if n < peek_i64(state, 16)
+            poke_i64(state, 16, n)
+    return 1
+pk_policy_step tc cert old count next anyok:
+    if tl_ext_find(tc, cert, 85, 29, 32) is 0
+        return 0
+    p: peek_i64(tc, 104)
+    if tl_len(tc, p, 0) < 0
+        return 0 - 1
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    newcount: 0
+    any: 0
+    as long as at < end
+        oid: p + tl_child(tc, p, at, 0)
+        if pk_is_any(tc, oid) is 1
+            any: 1
+        if not
+            if pk_state_has(tc, old, count, oid) is 1
+                newcount: pk_state_add(tc, next, newcount, oid)
+                if newcount < 0
+                    return 0 - 1
+        if tl_len(tc, p, at) < 0
+            return 0 - 1
+        at: peek_i64(tc, 32)
+    if any is 1 and anyok is 1
+        i: 0
+        as long as i < count
+            newcount: pk_state_add(tc, next, newcount, peek_i64(old, i * 8))
+            if newcount < 0
+                return 0 - 1
+            i: i + 1
+    return newcount
+pk_policy_mapping tc cert old count next allowed:
+    if tl_ext_find(tc, cert, 85, 29, 33) is 0
+        mem_copy(next, old, count * 8)
+        return count
+    p: peek_i64(tc, 104)
+    if tl_len(tc, p, 0) < 0
+        return 0 - 1
+    first: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    result: 0
+    i: 0
+    as long as i < count
+        value: peek_i64(old, i * 8)
+        at: first
+        mapped: 0
+        as long as at < end
+            issuer: p + tl_child(tc, p, at, 0)
+            subject: p + tl_child(tc, p, at, 1)
+            if pk_policy_eq(tc, value, issuer) is 1 or pk_is_any(tc, value) is 1
+                mapped: 1
+                if allowed is 1
+                    result: pk_state_add(tc, next, result, subject)
+                    if result < 0
+                        return 0 - 1
+            if tl_len(tc, p, at) < 0
+                return 0 - 1
+            at: peek_i64(tc, 32)
+        if mapped is 0 or pk_is_any(tc, value) is 1
+            result: pk_state_add(tc, next, result, value)
+            if result < 0
+                return 0 - 1
+        i: i + 1
+    return result
+pk_policies tc path n:
+    state: _sov_heap_alloc(24)
+    old: _sov_heap_alloc(512)
+    next: _sov_heap_alloc(512)
+    defer _sov_free(state)
+    defer _sov_free(old)
+    defer _sov_free(next)
+    poke_i64(state, 0, n + 1)
+    poke_i64(state, 8, n + 1)
+    poke_i64(state, 16, n + 1)
+    poke_i64(old, 0, 0)
+    count: 1
+    if pk_policy_controls(tc, peek_i64(path, (n - 1) * 8), state) is 0
+        return 0
+    i: n - 2
+    as long as i >= 0
+        cert: peek_i64(path, i * 8)
+        self: pk_self(tc, cert)
+        anyok: peek_i64(state, 16) > 0 or self is 1 and i > 0
+        count: pk_policy_step(tc, cert, old, count, next, anyok)
+        if count < 0
+            return 0
+        mem_copy(old, next, count * 8)
+        if i > 0
+            count: pk_policy_mapping(tc, cert, old, count, next, peek_i64(state, 8) > 0)
+            if count < 0
+                return 0
+            mem_copy(old, next, count * 8)
+        if self is 0 or i is 0
+            j: 0
+            as long as j < 24
+                if peek_i64(state, j) > 0
+                    poke_i64(state, j, peek_i64(state, j) - 1)
+                j: j + 8
+        if pk_policy_controls(tc, cert, state) is 0
+            return 0
+        if peek_i64(state, 0) is 0 and count is 0
+            return 0
+        i: i - 1
+    return 1
+pk_path_ordered tc offs n:
+    if n < 1 or n > 8 or peek_i64(tc, 232) is not 0
+        return 0
+    path: _sov_heap_alloc(72)
+    key: _sov_heap_alloc(640)
+    defer _sov_free(path)
+    defer _sov_free(key)
+    i: 0
+    as long as i < n
+        cert: peek_i64(offs, i * 8)
+        if tl_cert_shape(tc, cert, tl_span(tc, cert)) is 0 or tl_cert_valid(tc, cert) is 0 or tl_extensions_ok(tc, cert) is 0
+            return 0
+        poke_i64(path, i * 8, cert)
+        i: i + 1
+    anchor: pk_anchor(tc, peek_i64(path, (n - 1) * 8))
+    if anchor is 0
+        return 0
+    if tl_der_same(tc, peek_i64(path, (n - 1) * 8), 0, anchor, 0) is 0
+        poke_i64(path, n * 8, anchor)
+        n: n + 1
+    below: 0
+    i: 0
+    as long as i < n
+        cert: peek_i64(path, i * 8)
+        if i is 0
+            target: 0
+            if peek_i64(tc, 408) > 0
+                target: 2
+            if tl_cert_ca_ok(tc, cert, target, 0) is 0
+                return 0
+            if peek_i64(tc, 176) is 0
+                if tl_ext_find(tc, cert, 85, 29, 30) is 1 or tl_ext_find(tc, cert, 85, 29, 33) is 1 or tl_ext_find(tc, cert, 85, 29, 36) is 1 or tl_ext_find(tc, cert, 85, 29, 54) is 1
+                    return 0
+        if i > 0
+            if tl_cert_ca_ok(tc, cert, 1, below) is 0
+                return 0
+            lower: peek_i64(path, (i - 1) * 8)
+            if tl_name_link(tc, lower, cert) is 0 or tl_key_of(tc, cert, key) is 0 or tl_cert_signed(tc, lower, key) is 0
+                return 0
+            j: 0
+            as long as j < i
+                target: peek_i64(path, j * 8)
+                if j is 0 or pk_self(tc, target) is 0
+                    if pk_constraints_target(tc, cert, target) is 0
+                        return 0
+                j: j + 1
+            if pk_self(tc, cert) is 0
+                below: below + 1
+        i: i + 1
+    if pk_policies(tc, path, n) is 0
+        return 0
+    if peek_i64(tc, 408) is 0
+        if tl_cert_host_ok(tc, peek_i64(path, 0), peek_i64(tc, 16)) is 0
+            return 0
+    return peek_i64(tc, 232) is 0
+
+# Explore a bounded certificate bag starting at its first (peer) certificate.
+# Each candidate owns its path; invalid alternatives cannot authenticate a path.
+pk_search tc pool n state depth used:
+    if pk_deadline(tc) is 0
+        return 0
+    if depth > 8 or peek_i64(state, 72) >= 64
+        return 0
+    poke_i64(state, 72, peek_i64(state, 72) + 1)
+    if pk_path_ordered(tc, state, depth) is 1
+        return 1
+    poke_i64(tc, 232, 0)
+    if depth is 8
+        return 0
+    top: peek_i64(state, (depth - 1) * 8)
+    i: 1
+    as long as i < n
+        bit: bshl(1, i)
+        if band(used, bit) is 0
+            candidate: peek_i64(pool, i * 8)
+            if tl_name_link(tc, top, candidate) is 1
+                poke_i64(state, depth * 8, candidate)
+                if pk_search(tc, pool, n, state, depth + 1, bor(used, bit)) is 1
+                    return 1
+            poke_i64(tc, 232, 0)
+        i: i + 1
+    return 0
+pk_path tc offs n:
+    if n < 1 or n > 8 or peek_i64(tc, 232) is not 0
+        return 0
+    state: _sov_heap_alloc(80)
+    defer _sov_free(state)
+    mem_zero(state, 80)
+    poke_i64(state, 0, peek_i64(offs, 0))
+    return pk_search(tc, offs, n, state, 1, 1)
+
+pk_san_shape tc p n critical:
+    if peek_byte(p, 0) is not 48 or tl_der_size(p, n) is not n or tl_len(tc, p, 0) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    count: 0
+    if at is end
+        return 0
+    as long as at < end
+        tag: peek_byte(p, at)
+        if tag < 128 or tag > 168 or tl_len(tc, p, at) < 0 or count >= 128
+            return 0
+        a: peek_i64(tc, 0)
+        e: peek_i64(tc, 32)
+        if tag is 130
+            if tl_dns_valid(p + a, e - a, 1) is 0
+                return 0
+        if tag is 135
+            if e - a is not 4 and e - a is not 16
+                return 0
+        if tag is 129 or tag is 134
+            if a is e
+                return 0
+            j: a
+            as long as j < e
+                if peek_byte(p, j) < 33 or peek_byte(p, j) > 126
+                    return 0
+                j: j + 1
+        if tag is 164
+            if peek_byte(p, a) is not 48 or tl_der_size(p + a, e - a) is not e - a
+                return 0
+        if tag is not 129 and tag is not 130 and tag is not 134 and tag is not 135 and tag is not 164
+            if critical is 1
+                return 0
+        at: e
+        count: count + 1
+    return at is end

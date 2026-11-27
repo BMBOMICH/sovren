@@ -42,9 +42,11 @@ int main(int argc,char **argv) {
     if(fread(&p,sizeof p,1,f)!=1)return 5;
     if(p.p_type!=PT_LOAD)continue;
     uintptr_t start=(loadbase+p.p_vaddr)&~4095UL;size_t sz=(loadbase+p.p_vaddr-start+p.p_memsz+4095)&~4095UL;
-    void *mem=mmap((void*)start,sz,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
+    void *mem=mmap((void*)start,sz,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     if(mem==MAP_FAILED){perror("map emitted ELF");return 6;}
     fseek(f,(long)p.p_offset,SEEK_SET);if(fread((void*)(loadbase+p.p_vaddr),1,p.p_filesz,f)!=p.p_filesz)return 7;
+    int prot=((p.p_flags&PF_R)?PROT_READ:0)|((p.p_flags&PF_W)?PROT_WRITE:0)|((p.p_flags&PF_X)?PROT_EXEC:0);
+    if((prot&(PROT_WRITE|PROT_EXEC))==(PROT_WRITE|PROT_EXEC)||mprotect(mem,sz,prot))return 11;
   }
   fclose(f);target=loadbase+strtoull(argv[2],NULL,0);
   uint8_t warm[16]={0};invoke(warm);
