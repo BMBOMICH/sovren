@@ -104,6 +104,7 @@ def main():
                 historical = build["rc"] == 2 and bool(build["stderr"])
             rows.append(dict(name=case["name"], source_sha256=sha(src.read_bytes()),
                              expectation=expectation, policy_change=reason,
+                             source_migration=case.get("source_migration"),
                              historical_oracle_agrees=historical, build=build, execute=execute,
                              passed=ok))
             if not ok:

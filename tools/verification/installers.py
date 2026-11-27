@@ -2,6 +2,7 @@
 """Cold release-package, alias, reproducibility and hostile-archive checks."""
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import zipfile
@@ -27,6 +28,17 @@ def main():
             standalone=d/"install.sh";standalone.write_bytes((ROOT/"install.sh").read_bytes())
             result=run(["sh",standalone,"--archive",archives[0],"--sha256",digest,"--prefix",prefix])
             rows.append(dict(name="pinned-archive-install",passed=result["rc"]==0,result=result))
+            result=run(["sh",standalone,"--archive",archives[0],"--sha256",digest,
+                        "--prefix",d/"root-cwd-prefix"],cwd=Path("/"))
+            rows.append(dict(name="standalone-root-cwd",passed=result["rc"]==0,result=result))
+            result=run(["sh",standalone,"--archive",archives[0],"--sha256",digest,
+                        "--prefix",d/"explicit-archive-prefix"],cwd=Path("/"),
+                       env=dict(os.environ,SOVREN_RELEASE_URL="http://invalid.example/no-network"))
+            rows.append(dict(name="explicit-archive-overrides-environment-url",passed=result["rc"]==0,result=result))
+            result=run(["sh",standalone],cwd=Path("/"),
+                       env={k:v for k,v in os.environ.items() if k!="SOVREN_RELEASE_URL"})
+            rows.append(dict(name="standalone-missing-source-diagnostic",passed=result["rc"]==2
+                             and "supply --url" in result["stderr"] and "Traceback" not in result["stderr"],result=result))
             for name in ("sov","sovren"):
                 result=run([prefix/"bin"/name,"check",ROOT/"tests/hello.sov"],cwd=d)
                 rows.append(dict(name=name+"-external-cwd",passed=result["rc"]==0,result=result))

@@ -55,3 +55,8 @@ It imposes a 1 GiB inherited process-memory job limit and 15-second child
 deadlines, installs a standalone ZIP into a fresh temporary directory, checks
 both aliases and natively compiles/runs PE hello. Pass its fresh output to
 render.py --windows-evidence FILE to include this narrowly scoped native result.
+
+The many-functions fixture retains 512 tasks and its 512 output oracle, with
+identifier-only renaming from fN to corpus_fn_N because f32/f64 are reserved
+primitive constructors. Its prior source hash is retained in the corpus.
+This is an explicit fixture migration, not a runtime source rewrite.

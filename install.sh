@@ -41,10 +41,14 @@ def extract(archive,dest):
     return dest/"sovren"
 def main():
     ap=argparse.ArgumentParser(description=__doc__);src=ap.add_mutually_exclusive_group()
-    src.add_argument("--url",default=os.environ.get("SOVREN_RELEASE_URL"));src.add_argument("--archive",type=Path)
+    src.add_argument("--url");src.add_argument("--archive",type=Path)
     ap.add_argument("--sha256",default=os.environ.get("SOVREN_RELEASE_SHA256"));ap.add_argument("--prefix",type=Path);a=ap.parse_args()
-    local=Path(__file__).resolve().parents[2] if "__file__" in globals() else None
     if not a.url and not a.archive:
+        a.url=os.environ.get("SOVREN_RELEASE_URL")
+    if not a.url and not a.archive:
+        script=globals().get("__file__")
+        path=Path(script).resolve() if script not in (None,"-","<stdin>") else None
+        local=path.parents[2] if path is not None and len(path.parents)>2 else None
         if not local or not (local/"tools/install_local.py").is_file():
             ap.error("supply --url HTTPS_URL --sha256 TRUSTED_ARCHIVE_SHA256")
         command=[sys.executable,"-B",str(local/"tools/install_local.py")]
