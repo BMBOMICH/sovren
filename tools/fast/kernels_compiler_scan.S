@@ -763,3 +763,87 @@ k_compiler_fmap:
     pop rbx
     ret
 .size k_compiler_fmap,.-k_compiler_fmap
+
+/* quote_span(p,a,end,stopline): quote/backslash/newline search. No speculative
+ * loads cross end, and the source_avx cell is the checked CPUID/XGETBV result.
+ * Only caller-saved registers are touched; escaped delimiters are rescanned.
+ */
+.global k_compiler_quotespan
+.type k_compiler_quotespan,@function
+k_compiler_quotespan:
+    mov r8,[rip+0x7f06001a]
+    movzx r9d,byte ptr [rdi+rsi]
+    lea rax,[rsi+1]
+    cmp r8,1
+    jne .Lqs_scalar
+    vmovd xmm1,r9d
+    vpbroadcastb ymm1,xmm1
+    mov r10d,92
+    vmovd xmm2,r10d
+    vpbroadcastb ymm2,xmm2
+    vmovdqa ymm3,ymm1
+    cmp rcx,1
+    jne .Lqs_vector
+    mov r10d,10
+    vmovd xmm3,r10d
+    vpbroadcastb ymm3,xmm3
+.Lqs_vector:
+    cmp rax,rdx
+    jge .Lqs_done
+    mov r11,rdx
+    sub r11,rax
+    cmp r11,32
+    jb .Lqs_scalar
+    vmovdqu ymm0,[rdi+rax]
+    vpcmpeqb ymm4,ymm0,ymm1
+    vpcmpeqb ymm5,ymm0,ymm2
+    vpor ymm4,ymm4,ymm5
+    vpcmpeqb ymm5,ymm0,ymm3
+    vpor ymm4,ymm4,ymm5
+    vpmovmskb r10d,ymm4
+    test r10d,r10d
+    jnz .Lqs_hit
+    add rax,32
+    jmp .Lqs_vector
+.Lqs_hit:
+    bsf r10d,r10d
+    add rax,r10
+.Lqs_scalar:
+    cmp rax,rdx
+    jge .Lqs_done
+    movzx r10d,byte ptr [rdi+rax]
+    cmp rcx,1
+    jne .Lqs_escape
+    cmp r10d,10
+    je .Lqs_done
+.Lqs_escape:
+    cmp r10d,92
+    jne .Lqs_quote
+    cmp rcx,1
+    jne .Lqs_escape_two
+    lea r11,[rax+1]
+    cmp r11,rdx
+    jge .Lqs_escape_one
+    cmp byte ptr [rdi+r11],10
+    je .Lqs_escape_one
+.Lqs_escape_two:
+    add rax,2
+    jmp .Lqs_next
+.Lqs_quote:
+    cmp r10d,r9d
+    je .Lqs_done
+.Lqs_advance:
+    inc rax
+.Lqs_next:
+    cmp r8,1
+    je .Lqs_vector
+    jmp .Lqs_scalar
+.Lqs_escape_one:
+    inc rax
+.Lqs_done:
+    cmp r8,1
+    jne .Lqs_return
+    vzeroupper
+.Lqs_return:
+    ret
+.size k_compiler_quotespan,.-k_compiler_quotespan

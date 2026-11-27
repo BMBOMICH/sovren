@@ -45,7 +45,97 @@ NAMES += ["cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "ips_target", "ips_plain", "ips_put", "ips_value", "ips_freads",
           "eskip", "kw_at", "stmt_at", "is_text", "cexpr", "close_block",
           "open_task", "print_one", "loc_bind", "ir_call_rec", "pop_reg"]
-INLINE = ("is_wordc", "kind_of", "val_of", "set_val", "set_kind",
+# Retained parser, IR, emitter and optimizer leaves use the same exact-body
+# validation as the selected drivers. Calls remain independently relocatable.
+NAMES += [
+    'ir_side_add', 'ir_left_save', 'ir_left_take', 'ir_rec_bin', 'ir_rec_un',
+    'ir_br_pend', 'ir_br_set', 'w3', 'rr_rex', 'rr_me',
+    'mov_rr', 'cmp_rr', 'imul_rax', 'imul_rr', 'imul_slo',
+    'hole', 'patch_at', 'bhole', 'fmap_lin', 'jmp_f',
+    'jz_f', 'jnz_f', 'jmp_b', 'jcc_b', 'build_classes',
+    'sym_intern', 'sym_find', 'sym_text', 'loc_grow', 'loc_new',
+    'dcell', 'data_addr', 'rf_add', 'rf_at', 'lea_data',
+    'lea_data_si', 'note_slot', 'st_lod', 'st_lod_nr', 'st_abs',
+    'ld_abs', 'addr_task', 'call_at', 'ir_arg_push', 'ir_arg_save',
+    'ir_arg_restore', 'ir_mem2', 'ir_mem3', 'ir_mem4', 'ir_arg_ok',
+    'call_task', 'streq', 'path_seen', 'path_add', 'cpyn',
+    'path_len', 'copy_str', 'dir_of', 'cat_lit', 'file_of',
+    'line_hdr', 'source_sugar', 'sov_hit', 'sov_scan', 'has_sov',
+    'has_rt_word', 'root_runtime_words', 'span_cp', 'mod_base', 'path_lt',
+    'mod_marker', 'stage_byte', 'stage_marker', 'stage_module', 'canonical_modules',
+    'fwd_chain', 'skip_at', 'indent_of', 'push_block',
+    'mx_patch', 'mx_finish', 'close_deeper', 'close_to', 'close_all',
+    'cur_loop', 'peek_op', 'setcc', 'ord_np_cl', 'ord_p_cl',
+    'cmp_ax', 'op_follows_tight', 'pow2_k', 'sdiv_pow2', 'dmg_l',
+    'dmg_m', 'dmg_imm', 'srem_pow2', 'dmg_ex', 'dmg_emit',
+    'fold_imm64', 'fold_imm', 'fold_mem_emit', 'fold_mem', 'mul_imm_sr',
+    'fold_emit', 'flt_conv_l', 'flt_conv_r', 'flt_op', 'bin_op',
+    'cmp_tail', 'bitcast_pair', 'sqrt_code', 'bit_hw_code', 'pow10',
+    'lit_big', 'int_bits', 'fbit', 'fround', 'frac_bits',
+    'fnum_at', 'safe_checks', 'div_guard', 'overflow_guard', 'bin_alu',
+    'boolize', 'sd_fix', 'bin_alu_r', 'bin_op_r', 'sd_reg',
+    'sd_push', 'sd_pop', 'ssave', 'srestore', 'sd_scan',
+    'sd_finish', 'rhs_rcx', 'test_rax', 'spill', 'addr_name',
+    'arg_list', 'mov_ax_reg', 'mem_byte', 'mem_u32', 'mem_i64',
+    'mem_ptr', 'st_byte', 'st_u32', 'st_i64', 'arg_loadable',
+    'one_args', 'two_args', 'three_args', 'four_args', 'bounds_guard',
+    'bounds_scale_i64', 'bounds_i64_intr', 'bounds_byte_intr', 'bounds_poke_intr', 'bounds_poke_byte_intr',
+    'bounds_lir_guard', 'bounds_lir_load', 'bounds_lir_store', 'pop_sys', 'intr_syscall',
+    'cfunc_pop', 'cfunc_intr', 'bin_call_imm', 'bin_call', 'evaluate',
+    'lit_off', 'skip_parens', 'text_tail', 'sov_txt', 'enum_of',
+    'rep_count', 'st_print', 'print_str_row', 'print_int_row', 'fwd_target',
+    'tco_shape', 'st_stop', 'st_leave', 'st_defer', 'st_scoped',
+    'st_unsafe', 'st_match', 'mx_arm', 'secret_expr', 'secret_lock_slot',
+    'st_secret', 'cmp_branch', 'scv_same', 'scv_try', 'st_loop',
+    'st_forever', 'st_wipe', 'scv_put', 'scv_lit', 'scv_nl',
+    'scv_emit', 'nops', 'mnop', 'init_names', 'arena_begin_code',
+    'arena_end_code', 'arena_end_keep_code', 'arena_save_code', 'arena_restore_code', 'keep_if_heap_code',
+    'arl_seed', 'arl_skip', 'arl_closure', 'arl_nop', 'arl_apply',
+    'defer_emit', 'append_rt', 'body_publishes', 'sub_at', 'st_slot',
+    'ssa_linear', 'ssa_build', 'lir_fix_add', 'lir_lab_set', 'lir_lab_clear',
+    'lir_x_licm_v', 'lir_x_licm_ok', 'lir_x_licm_one', 'lir_x_licm', 'lcn_known',
+    'lir_x_ivforward', 'lir_x_rf_keep', 'lir_fix_resolve', 'lir_x_jmp', 'lir_x_jcc',
+    'lir_x_jcc_cc', 'lir_x_argscan', 'lir_x_cc', 'lir_x_dimm_ok', 'lir_x_fcdef',
+    'lir_x_fcdata', 'lir_x_cse_bar', 'lir_x_cse_pure', 'lir_x_cse_h', 'lir_x_cse_same',
+    'lir_x_sr_mul', 'lir_x_sr1', 'lir_x_bc_init', 'lir_x_bc_len', 'lir_x_bc_mem',
+    'lir_x_rng_put', 'lir_x_rng_loop', 'lir_x_bc_prove', 'lir_x_uconst', 'lir_x_uchain',
+    'lir_x_unroll_one', 'lir_x_unroll', 'lir_x_copyval', 'lir_x_spill', 'lir_x_ld_w',
+    'lir_x_st_w', 'lir_x_load_slot', 'lir_x_store_slot', 'lir_x_arg', 'lxs_mask_push',
+    'lxs_mask_pop', 'canary_data', 'lir_x_cmprr', 'lir_x_srx', 'lir_x_strr',
+    'rr_slo', 'lir_x_binm', 'lir_x_dalu', 'lir_x_dmagic', 'lir_x_muli',
+    'lir_x_dimm', 'lir_x_cmpfold', 'lir_x_cmpem', 'lir_x_xlds', 'lir_x_xld',
+    'lir_x_xst', 'lir_x_xldrr', 'lir_x_xsync', 'lir_x_gsync', 'lir_x_fglob',
+    'lir_x_farith', 'lir_x_fmem', 'lir_x_fbin', 'lir_x_fcls', 'lir_x_fid',
+    'lir_x_vec_task', 'lir_x_vec_put', 'lir_x_vec_save', 'lir_x_vec_setup', 'lir_x_vec_restore',
+    'lir_x_vec_code1', 'lir_x_vec_code2', 'lir_x_vec_code3', 'lir_x_vec_code4', 'lir_x_vec_code5',
+    'lir_x_vec_code6', 'lir_x_vec_code7', 'lir_x_vec_code8', 'lir_x_vec_code9', 'lir_x_vec_code10',
+    'lir_x_vec_code11', 'lir_x_vec_emit', 'lir_x_stencil_def', 'lir_x_stencil_local', 'lir_x_stencil_operand',
+    'lir_x_stencil_label', 'lir_x_stencil_base', 'lir_x_stencil_match', 'lir_x_stencil_task', 'lir_x_stencil_emit',
+    'lir_x_stencil_cap', 'lir_x_stencil_code', 'lir_x_slp_mark', 'lir_x_slp_code5', 'lir_x_slp_code6',
+    'lir_x_slp_code7', 'lir_x_slp_code8', 'lir_x_slp_code9', 'lir_x_slp_code10', 'lir_x_slp_code11',
+    'lir_x_slp_emit', 'lir_x_mhex', 'lir_x_matrix', 'lir_x_memit', 'lir_x_gemm_emit',
+    'optimize_task', 'cs', 'cmat', 'cunary', 'cprimary',
+    'ceval', 'dce_mix', 'dce_spaces', 'dce_seed', 'dce_dead',
+    'dce_live_words', 'dce_live_scan', 'dce_flood', 'mark_reach', 'hot_jcc',
+    'hot_patch', 'hot_ld_rax', 'hot_ld_rcx', 'hot_ld_rdx', 'hot_st_rax',
+    'hot_ld_r8', 'hot_st_rcx', 'hot_jmp_task', 'hot_data', 'hot_endbr',
+    'else_head', 'stmts_run', 'resolve_calls', 'simd2', 'simd3',
+    'hw_emit_cap', 'hw_emit_sha_cap', 'hw_emit_avx2_safe', 'hw_emit_avx2_cap', 'hw_pa',
+    'hw_call4', 'hw_pop3', 'hw_call5', 'hw_call6', 'hw_emit_fma_cap',
+    'bid_k', 'bid_kinit', 'bid_of', 'gpr_note', 'bid_note',
+    'elf_header', 'phdr', 's_len', 's_eq', 'u_dec',
+    'dloc', 'report_sugar', 'cli_err', 'cli_err_arg', 'cli_flag',
+    'f64_p2b', 'f64_push', 'f64_p2', 'f64_p2r', 'f64_p1',
+    'f64_back', 'f64_sd', 'f64_sd_r', 'f64_hw_sqrt', 'f64_hw_from_i64',
+    'f64_to_i64_bytes', 'f64_hw_to_i64', 'f64_hw_cmp', 'f64_cmp_bytes', 'f64_hw_lt',
+    'f64_lt_bytes', 'f64_hw_eq', 'f64_eq_bytes',
+]
+# Handwritten output emitters benefit from sequenced store combining as well.
+NAMES += ['emit_mod', 'emit_canary_check', 'emit_rt_hot', 'emit_compiler_passes', 'emit_comp_hot', 'emit_print_str', 'emit_simd', 'emit_coresec', 'emit_prelude']
+NAMES += ["native_b64", "native_unpack", "native_copy"]
+# Instruction writers retain the same bounded exact-source guards.
+NAMES += ['emit_print_int', 'emit_print_bytes', 'emit_print_text', 'emit_compiler_cnst', 'emit_compiler_copies', 'emit_compiler_cse', 'emit_compiler_dce', 'emit_compiler_dcefind', 'emit_compiler_dceput', 'emit_compiler_dceslot', 'emit_compiler_dceword', 'emit_compiler_deadstores', 'emit_compiler_features', 'emit_compiler_fmap', 'emit_compiler_fnumlen', 'emit_compiler_idhash', 'emit_compiler_intrinsicid', 'emit_compiler_irrow', 'emit_compiler_ivforward', 'emit_compiler_kw', 'emit_compiler_lf', 'emit_compiler_locfind', 'emit_compiler_lochash', 'emit_compiler_numat', 'emit_compiler_numlen', 'emit_compiler_numscan', 'emit_compiler_quotespan', 'emit_compiler_stmtid', 'emit_compiler_symprobe', 'emit_compiler_word', 'emit_hw', 'emit_reduce', 'emit_find', 'emit_text_find', 'emit_text_find_scalar', 'emit_blen', 'emit_bfind', 'emit_bcopy', 'emit_strlen', 'emit_vset', 'emit_copy', 'emit_veq', 'emit_fma_kernel', 'emit_fma_cap_kernel', 'emit_exp_fma_kernel', 'emit_sin_fma_kernel', 'emit_gemm_i64_kernel', 'emit_gemm_f64_kernel', 'emit_canary_seed']
+INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind",
           "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
           "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom")
 
@@ -67,11 +157,11 @@ class Lower:
             return name
         return "v_"+name
     def call(self,name,args):
-        builtin = dict(peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(W*)({0}+{1})",
-                       peek_i64="*(I*)({0}+{1})",peek_ptr="*(I*)({0}+{1}*8)",
+        builtin = dict(peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(AW*)({0}+{1})",
+                       peek_i64="*(AI*)({0}+{1})",peek_ptr="*(AI*)({0}+{1}*8)",
                        poke_byte="(*(B*)({0}+{1})=(B){2},(I){2})",
-                       poke_i32="(*(W*)({0}+{1})=(W){2},(I){2})",
-                       poke_i64="(*(I*)({0}+{1})={2},(I){2})",
+                       poke_i32="(*(AW*)({0}+{1})=(W){2},(I){2})",
+                       poke_i64="(*(AI*)({0}+{1})={2},(I){2})",
                        bor="(I)((U){0}|(U){1})",band="(I)((U){0}&(U){1})",
                        bxor="(I)((U){0}^(U){1})",bnot="(I)~(U){0}",
                        bshl="(I)((U){0}<<((U){1}&63))",bshr="(I)((U){0}>>((U){1}&63))",
@@ -175,7 +265,21 @@ class Lower:
         while levels:levels.pop();out.append("  "*len(levels)+"}")
         out.append("  return 0;\n}")
         self.dependencies[name]=set(self.deps)
-        return "\n".join(out)
+        result = "\n".join(out)
+        if name == "native_b64":
+            # The retained scalar algorithm remains generated verbatim. A
+            # maintained bounded bulk prefix never handles a partial group.
+            scalar = result.replace("I k_compiler_auto_native_b64(",
+                "static inline __attribute__((always_inline)) I compiler_scalar_b64(", 1)
+            result = scalar + "\n" + """I k_compiler_auto_native_b64(I p,I n,I out,I cap){
+  if(n<0 || cap<0)return -1;
+  I consumed=compiler_b64_bulk(p,n,out,cap);
+  if(consumed<0)return -1;
+  I written=consumed/4*3;
+  I tail=compiler_scalar_b64(p+consumed,n-consumed,out+written,cap-written);
+  return tail<0?tail:written+tail;
+}"""
+        return result
 
 def generate_with_dependencies():
     source=(ROOT/"native_core.sov").read_text()
@@ -183,9 +287,11 @@ def generate_with_dependencies():
     signatures={m.group(1):len((m.group(2) or "").split()) for m in re.finditer(r"^([A-Za-z_]\w*)(?: ([A-Za-z_0-9 ]+))?:$",source,re.M)}
     signatures["native_print"] = 1
     lower=Lower(globals,signatures)
+    text_globals=set(re.findall(r'^([A-Za-z_]\w*): [\"\']',source,re.M))
     helpers=[lower.task(source,name).replace("I k_compiler_auto_"+name+"(",
              "static inline __attribute__((always_inline)) I compiler_inline_"+name+"(",1) for name in INLINE]
     bodies=[lower.task(source,name) for name in NAMES]
+    assert not lower.fields & text_globals, "native data loads cannot reinterpret text-global offsets"
     dependencies={name:set(values) for name,values in lower.dependencies.items()}
     changed=True
     while changed:

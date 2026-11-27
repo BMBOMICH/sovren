@@ -18,6 +18,48 @@ def run(command):
                           cwd=ROOT, capture_output=True, timeout=18)
 
 
+def stamp_oracle(core, directory, compiler):
+    from keyword_ids import function
+    # Force an owner stamp to equal a real definition position. Sharing the
+    # fields would silently omit the edge and invalidate forward body guards.
+    source = "arena: 0\nDCE_HASH: 0\nDCE_IDS: 524288\nDCE_EDGE: 600000\nDCE_QUEUE: 800000\n"
+    source += function(core, 'dce_add')
+    source += """main:
+  arena: syscall(9,0,1048576,3,34,0 - 1,0)
+  if arena < 0
+    return 3
+  target: 3
+  position: 42
+  as long as target < 259
+    poke_i32(arena,target * 32 + 28,position)
+    count: dce_add(41,target,0)
+    print count
+    count: dce_add(41,target,count)
+    print count
+    count: dce_add(42,target,count)
+    print count
+    print peek_i32(arena,target * 32 + 28)
+    print peek_i64(arena + DCE_EDGE,0)
+    print peek_i64(arena + DCE_EDGE,8)
+    print peek_i64(arena + DCE_EDGE,16)
+    print peek_i64(arena + DCE_EDGE,24)
+    target: target + 1
+    position: position + 997
+  return 0
+"""
+    src, image = directory/'stamp.sov', directory/'stamp'
+    src.write_text(source)
+    result = run([compiler, src, '-o', image, '--unsafe', '--allow-fs'])
+    assert result.returncode == 0, result.stderr
+    result = run([image])
+    expected = []
+    for target in range(3, 259):
+        position = 42 + (target - 3) * 997
+        expected += [1, 1, 2, position, 41, target, 42, target]
+    assert result.returncode == 0 and list(map(int, result.stdout.split())) == expected, ('DCE body/stamp slabs', result)
+    return dict(name='disjoint-body-and-owner-stamps', passed=True, cases=256, colliding_position=42)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--compiler", type=Path, default=CC)
@@ -87,6 +129,7 @@ def main():
                 result = run([out])
                 assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), result
             rows.append(dict(name="actual-undefined-" + place, passed=True))
+        rows.append(stamp_oracle(CORE.read_text(), t, a.compiler))
     result = dict(passed=True, cases=rows,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest())

@@ -32,12 +32,29 @@ FS_ALLOW = frozenset([2, 4, 6, 21, 59, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 8
 NET_ALLOW = frozenset([41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307])
 
 def bpf_result(program, number):
-    accumulator, pc = 0, 0
+    accumulator, index, pc, scratch = 0, 0, 0, [0] * 16
     for _ in range(len(program) + 1):
         code, jt, jf, k = program[pc]
         if code == 32:
             assert k == 0
             accumulator = number & 0xffffffff
+        elif code == 0:
+            accumulator = k
+        elif code == 2:
+            scratch[k] = accumulator
+        elif code == 96:
+            accumulator = scratch[k]
+        elif code == 84:
+            accumulator &= k
+        elif code == 116:
+            accumulator >>= k
+        elif code == 124:
+            assert 0 <= index < 32
+            accumulator >>= index
+        elif code == 7:
+            index = accumulator
+        elif code == 5:
+            pc += k
         elif code in (21, 37, 53):
             take = accumulator == k if code == 21 else accumulator > k if code == 37 else accumulator >= k
             pc += jt if take else jf
@@ -52,7 +69,7 @@ def bpf_result(program, number):
 def filter_oracle(t):
     runtime=(ROOT/'tools/fast/rt.sov').read_text()
     text='rt_allow_net: 0\nrt_allow_fs: 0\n'
-    text+=''.join(function(runtime,n) for n in ('_sov_bpf_ins','_sov_bpf_allow','_sov_bpf_range','_sov_seccomp'))
+    text+=''.join(function(runtime,n) for n in ('_sov_bpf_ins','_sov_bpf_allow','_sov_bpf_range','_sov_bpf_mask','_sov_seccomp'))
     text=text.replace('_sov_seccomp','filter_build').replace('_sov_','filter_')
     text+="""
 filter_prctl op a b c d:

@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src", "ep", "cls", "DCE_HASH", "DCE_IDS")
-PASS_NAMES = {"features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id", "numat": "num_at", "numlen": "num_len", "fnumlen": "fnum_len", "numscan": "num_scan", "dceword": "dce_word", "dceslot": "dce_slot", "dcefind": "dce_findat", "dceput": "dce_putat"}
+PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src", "ep", "cls", "DCE_HASH", "DCE_IDS", "source_avx")
+PASS_NAMES = {"quotespan": "quote_span", "features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id", "numat": "num_at", "numlen": "num_len", "fnumlen": "fnum_len", "numscan": "num_scan", "dceword": "dce_word", "dceslot": "dce_slot", "dcefind": "dce_findat", "dceput": "dce_putat"}
 BEGIN = "# BEGIN generated compiler scanners\n"
 END = "# END generated compiler scanners\n"
 
@@ -64,10 +64,16 @@ def main():
                 site = data.index(magic)
                 rows.append(f"  poke_i32(code,ecs_at + {site},old - ecs_at - {site + 4})")
             emitters.append("\n".join([*rows, "  return 0", ""]))
+    from gen_compiler_native import body_bytes, fingerprint
+    core_source = (ROOT / "native_core.sov").read_text()
     dispatch = ["emit_compiler_passes:"]
     for key, name in PASS_NAMES.items():
         dispatch += [f'  ec_pass: sym_find("{name}",{len(name)})',
                      "  if ec_pass > 0", "    ec_passok: 1"]
+        if key == "quotespan":
+            body = body_bytes(core_source, name)
+            dispatch += [f"    if native_bodyok(ec_pass,{len(body)},{fingerprint(body)}) is 0",
+                         "      ec_passok: 0"]
         for field in PASS_FIELDS:
             magic = (0x7f060000 + PASS_FIELDS.index(field) + 1).to_bytes(4, "little")
             # Each kernel is independently guarded by exactly its own cells.
