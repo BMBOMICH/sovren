@@ -1,5 +1,66 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 streamed build IDs and bounded native leaves
+
+This is another verified increment, with the hard translation targets still
+open. The x86 compiler is 549,200 bytes,
+`4fe50f4ea68768f17265d4a6f1ab71d9693f1cad894f289b777be21f6d711b91`; the canonical core is
+662,792 bytes, `a6b9cb470eb0c5ed847b8e65f7947cd45a5262a3d15a89c0c91432c45c930306`.
+ARM64 and both protected legacy compiler images retain their previous hashes.
+
+Build-ID hashing compresses full blocks directly from the mapped source and
+copies only the final padding block. Its state, constants and tail occupy a
+private low slab disjoint from value metadata; it creates no source/result
+cache. The [hashlib oracle](tools/fast/evidence/agent1-buildid-leaves-2026-11-27.json)
+compares 280 guarded lengths in each hardware-selection/portable lane, including
+1 MiB, and 13 actual ELF build IDs. The ELF oracle includes source_lines' exact
+extra LF normalization and the separately tagged hash.
+
+Native exact local probing has a 512-probe bound and never reads beyond a
+name. The source short-name path uses bounded equality too. Its
+[oracle](tools/fast/evidence/agent1-locals-leaves-2026-11-27.json)
+checks 31,362 answers per source/native lane, capacities 64..65,536,
+generation tags, stale slots, full tables and guarded names. The native IR-row
+common path preserves all seven ABI arguments and falls back to the retained
+source function before any mutation when metadata must grow. Its
+[oracle](tools/fast/evidence/agent1-rows-leaves-2026-11-27.json)
+checks 214,272 row/state answers per lane including growth success/failure and
+overflow. The native relaxation-map search retains the nonmonotone deletion
+sum; its [oracle](tools/fast/evidence/agent1-fixups-leaves-2026-11-27.json)
+checks 53,635 answers per lane, every boundary and guarded ends. Each fixture
+asserts that native replacement actually occurred only in the native lane.
+Instruction-template compaction now packs valid runs on either side of an
+intentional overlapping store, while preserving the overlapping store itself.
+
+The [full sweep](tools/fast/evidence/agent1-fast-leaves-2026-11-27.json)
+returned nonzero: 91/93 checks passed in 210.19 seconds. Sizes missed its
+hard targets. The three-width stencil process reached its 15-second deadline
+after two widths; it was not counted as passed. The gate now runs all widths
+as separate processes with the same 15-second deadline. No case or structural
+negative was removed; each shard repeats the negatives. The
+[targeted rerun](tools/fast/evidence/agent1-stencil-leaves-2026-11-27.json)
+passed 3/3 shards (3.51/4.78/4.19 seconds). Both ISA bootstrap chains,
+58/58 conformance and 16/16 Goose passed in the full sweep. Goose images
+also matched the preceding compiler before promotion.
+
+[Pass attribution](tools/fast/evidence/agent1-pass-cost-leaves-2026-11-27.json)
+verifies exact complete target-byte equality. Inclusive optimize_task is
+30.103 ms, lower_ir_x64 8.907 ms and build-ID hashing 2.164 ms; nested costs
+overlap. Paired production/private noopt wall medians were 63.288/30.242 ms.
+Private timing and control binaries remain temporary and are never shipped.
+The full-sweep fresh-process production acceptance remains **FAIL**:
+
+| Measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 72.789 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.988 ms | <= 0.6 ms | FAIL |
+| Source throughput | 9.11 MB/s | >= 50 MB/s | FAIL |
+
+No unavailable-resource blocker has been established; speed work continues.
+All invoked compiler/test/benchmark processes ran under the shared flock,
+1 GiB address-space cap and individual 15-second deadlines. No production
+mode, persisted translation cache, slow REP arena loop or syntax was added.
+
 ## 2026-11-27 Agent 1 compact emitters and dense native intervals
 
 This is a verified intermediate increment on wt-1, not completion of task 2.

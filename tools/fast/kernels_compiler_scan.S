@@ -533,3 +533,233 @@ k_compiler_ivforward:
     pop rbx
     ret
 .size k_compiler_ivforward,.-k_compiler_ivforward
+
+/* Local lookup shares the original generation-tagged 32-byte bucket layout.
+ * Bounded equality never reads beyond either name; all counters are loaded
+ * from current cells so local-table growth needs no special dispatch. */
+.global k_compiler_locfind
+.type k_compiler_locfind,@function
+k_compiler_locfind:
+    mov rax,[rip+0x7f030001] /* loc_n */
+    test rax,rax
+    je .Llocal_absent
+    mov rcx,[rip+0x7f030002] /* lmsk */
+    mov rdx,[rip+0x7f030003] /* loc_gen */
+    mov r8,[rip+0x7f030004] /* lhash */
+    xor eax,eax
+    xor r9d,r9d
+.Llocal_hash:
+    cmp r9,rsi
+    jge .Llocal_start
+    imul rax,rax,131
+    movzx r10d,byte ptr [rdi+r9]
+    add rax,r10
+    and rax,rcx
+    inc r9
+    jmp .Llocal_hash
+.Llocal_start:
+    xor r9d,r9d
+.Llocal_probe:
+    mov r10,rax
+    shl r10,5
+    add r10,r8
+    cmp [r10],rdx
+    jne .Llocal_absent
+    cmp [r10+16],rsi
+    jne .Llocal_next
+    mov r11,[r10+8]
+    cmp r11,rdi
+    je .Llocal_hit
+    /* Preserve the bucket number while rax compares exact chunks. */
+    movq xmm0,rax
+    xor eax,eax
+.Llocal_eq8:
+    add rax,8
+    cmp rax,rsi
+    ja .Llocal_tail_start
+    mov r10,[r11+rax-8]
+    cmp r10,[rdi+rax-8]
+    jne .Llocal_miss
+    jmp .Llocal_eq8
+.Llocal_tail_start:
+    sub rax,8
+.Llocal_tail:
+    cmp rax,rsi
+    jae .Llocal_equal
+    movzx r10d,byte ptr [r11+rax]
+    cmp r10b,[rdi+rax]
+    jne .Llocal_miss
+    inc rax
+    jmp .Llocal_tail
+.Llocal_equal:
+    movq rax,xmm0
+    mov r10,rax
+    shl r10,5
+    add r10,r8
+.Llocal_hit:
+    mov rax,[r10+24]
+    ret
+.Llocal_miss:
+    movq rax,xmm0
+.Llocal_next:
+    inc r9
+    cmp r9,512
+    jae .Llocal_absent
+    inc rax
+    and rax,rcx
+    jmp .Llocal_probe
+.Llocal_absent:
+    mov rax,-1
+    ret
+.size k_compiler_locfind,.-k_compiler_locfind
+
+/* Fast row construction. The only uncommon operation is metadata growth:
+ * tail-jump to the retained source body with all seven original arguments
+ * intact before changing state. This leaf never allocates a native frame. */
+.global k_compiler_irrow
+.type k_compiler_irrow,@function
+k_compiler_irrow:
+    mov rax,[rip+0x7f040001] /* task_id */
+    test rax,rax
+    jz .Lrow_zero
+    mov r10,[rip+0x7f040002] /* ir_n */
+    cmp r10,[rip+0x7f040003] /* IR_MAX */
+    jge .Lrow_over
+    cmp rcx,-2
+    jne .Lrow_pack
+    mov rax,[rip+0x7f040004] /* ir_vn */
+    inc rax
+    cmp rax,16777214
+    jge .Lrow_value_over
+    lea r11,[rax+1]
+    cmp r11,[rip+0x7f040005] /* IR_VMAX */
+    jg .Lrow_fallback
+    mov [rip+0x7f040004],rax
+    mov [rip+0x7f040006],rax /* ir_cur */
+    mov rcx,rax
+    mov rax,[rip+0x7f040007] /* arena */
+    mov r11,[rip+0x7f040008] /* IR_KNOWN_AT */
+    add r11,rax
+    mov qword ptr [r11+rcx*8+8],-1
+.Lrow_pack:
+    and edi,255
+    and esi,255
+    shl rsi,8
+    or rdi,rsi
+    and edx,255
+    shl rdx,16
+    or rdi,rdx
+    mov rax,[rsp+8] /* seventh SysV argument: block */
+    and eax,0xffffff
+    shl rax,24
+    or rdi,rax
+    inc rcx
+    movzx eax,cx
+    shl rax,48
+    or rdi,rax
+    mov rax,rcx
+    shr rax,16
+    and eax,255
+    inc r8
+    and r8d,0xffffff
+    shl r8,8
+    or rax,r8
+    inc r9
+    and r9d,0xffffff
+    shl r9,32
+    or rax,r9
+    mov r11,[rip+0x7f040009] /* ir_base */
+    mov rdx,r10
+    shl rdx,4
+    add r11,rdx
+    mov [r11],rdi
+    mov [r11+8],rax
+    inc r10
+    mov [rip+0x7f040002],r10
+    lea rax,[rcx-1]
+    ret
+.Lrow_value_over:
+    mov [rip+0x7f040004],rax /* source increments before rejecting */
+.Lrow_over:
+    mov r11,1
+    mov [rip+0x7f04000a],r11 /* ir_over */
+.Lrow_zero:
+    xor eax,eax
+    ret
+.Lrow_fallback:
+    .byte 0xe9
+    .long 0x7f04ffff /* retained source implementation */
+.size k_compiler_irrow,.-k_compiler_irrow
+
+/* Prefix mapping for relaxed branches. The monotone lane is a lower-bound
+ * search; nonmonotone tables retain the exact bounded deletion sum. */
+.global k_compiler_fmap
+.type k_compiler_fmap,@function
+k_compiler_fmap:
+    mov rsi,[rip+0x7f050001] /* fx_n */
+    mov rax,[rip+0x7f050002] /* fx_mono */
+    test rax,rax
+    jz .Lmap_linear
+    mov r8,[rip+0x7f050003] /* fx_e */
+    mov r9,[rip+0x7f050004] /* fx_p */
+    xor edx,edx
+    dec rsi
+    mov r10,-1
+.Lmap_binary:
+    cmp rdx,rsi
+    jg .Lmap_found
+    lea rcx,[rdx+rsi]
+    shr rcx,1
+    cmp [r8+rcx*8],rdi
+    jg .Lmap_left
+    mov r10,rcx
+    lea rdx,[rcx+1]
+    jmp .Lmap_binary
+.Lmap_left:
+    lea rsi,[rcx-1]
+    jmp .Lmap_binary
+.Lmap_found:
+    mov rax,rdi
+    test r10,r10
+    js .Lmap_return
+    sub rax,[r9+r10*8]
+.Lmap_return:
+    ret
+.Lmap_linear:
+    push rbx
+    mov r8,[rip+0x7f050005] /* fx_k */
+    mov r9,[rip+0x7f050006] /* fx_s */
+    mov r10,[rip+0x7f050007] /* fx_z */
+    mov r11,[rip+0x7f050008] /* fx_u */
+    xor edx,edx
+    mov rax,rdi
+.Lmap_linear_row:
+    cmp rdx,rsi
+    jge .Lmap_linear_done
+    mov rcx,[r9+rdx*8]
+    mov rbx,[r8+rdx*8]
+    cmp rbx,1
+    je .Lmap_minus1
+    cmp rbx,3
+    je .Lmap_minus1
+    cmp rbx,2
+    je .Lmap_minus2
+    cmp rbx,7
+    jne .Lmap_end
+.Lmap_minus2:
+    dec rcx
+.Lmap_minus1:
+    dec rcx
+.Lmap_end:
+    add rcx,[r10+rdx*8]
+    cmp rcx,rdi
+    jg .Lmap_linear_next
+    sub rax,[r10+rdx*8]
+    add rax,[r11+rdx*8]
+.Lmap_linear_next:
+    inc rdx
+    jmp .Lmap_linear_row
+.Lmap_linear_done:
+    pop rbx
+    ret
+.size k_compiler_fmap,.-k_compiler_fmap

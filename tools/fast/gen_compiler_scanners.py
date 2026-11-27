@@ -35,6 +35,9 @@ def main():
                     for byte in chunk:
                         rows += [f"  poke_byte(code,clen,{byte})", "  clen: clen + 1"]
             relocations = {
+                "k_compiler_irrow": (0x7f040000, ("task_id", "ir_n", "IR_MAX", "ir_vn", "IR_VMAX", "ir_cur", "arena", "IR_KNOWN_AT", "ir_base", "ir_over")),
+                "k_compiler_fmap": (0x7f050000, ("fx_n", "fx_mono", "fx_e", "fx_p", "fx_k", "fx_s", "fx_z", "fx_u")),
+                "k_compiler_locfind": (0x7f030000, ("loc_n", "lmsk", "loc_gen", "lhash")),
                 "k_compiler_symprobe": (0x7f010000, ("syms", "nsym", "id_sov", "bad", "epos", "bad_at")),
                 "k_compiler_ivforward": (0x7f020000, ("arena", "ir_base", "IR_VDEF_AT", "IR_VLU_AT", "IR_LROW_AT", "ir_lab_base", "cfg_n", "IR_VMAX", "IR_ARG_AT", "IR_ARG_PV")),
             }
@@ -47,6 +50,12 @@ def main():
                     while (site := data.find(magic, start)) >= 0:
                         rows.append(f'  dummy: rf_at(ecs_at + {site},hot_data("{field}",{len(field)}))')
                         start = site + 4
+            if name == "k_compiler_irrow":
+                rows[0] = "emit_compiler_irrow old:"
+                magic = (0x7f04ffff).to_bytes(4, "little")
+                assert data.count(magic) == 1
+                site = data.index(magic)
+                rows.append(f"  poke_i32(code,ecs_at + {site},old - ecs_at - {site + 4})")
             emitters.append("\n".join([*rows, "  return 0", ""]))
     core = ROOT / "native_core.sov"
     source = core.read_text()

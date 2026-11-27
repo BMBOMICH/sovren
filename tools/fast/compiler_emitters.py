@@ -76,6 +76,15 @@ main:
         packed = compact(original)
         assert instruction_bytes(original) == instruction_bytes(packed) == data, n
         assert compact(packed) == packed, "packing is not idempotent"
+    # Overlapping stores and deliberate gaps stay exact between packed runs.
+    prefix = "  poke_i64(code,clen,123456789)\n  clen: clen + 8\n" * 8
+    for kind, advance, value in (("i64", 4, 1234567890123), ("byte", 8, 37), ("i32", 1, 65535)):
+        middle = f"  poke_{kind}(code,clen,{value})\n  clen: clen + {advance}\n"
+        original = prefix + middle + prefix
+        packed = compact(original)
+        assert middle in packed and packed.count("emit_hex(") == 2
+        assert instruction_bytes(original) == instruction_bytes(packed)
+        assert compact(packed) == packed
     source += "  return 0\n"
     with tempfile.TemporaryDirectory(prefix="sov-compiler-emitters-") as td:
         tmp = Path(td)
