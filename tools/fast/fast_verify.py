@@ -38,6 +38,8 @@ CHECKS = [
      [PY, 'tools/fast/p5_effects.py'], 15),
     ('p5_threads', 'clone/futex threads, bounded channels and worker isolation',
      [PY, 'tools/fast/p5_threads.py'], 15),
+    ('p5_ffi', 'SysV scalar C ABI, dynamic linking and enforced RELRO/NOW',
+     [PY, 'tools/fast/p5_ffi.py'], 15),
     ('language', '16-case full-language corpus (host-executable lanes)',
      [PY, 'tests/conformance/language_conformance.py'], 180),
     ('sugar', 'removed-syntax rejection with positioned diagnostics',
