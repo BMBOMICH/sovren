@@ -5025,3 +5025,33 @@ Fresh numeric ceilings: **10/10**. The current integer audit is reproduced below
 Software parity and broader optimization work continue after this commit. No missing historical fixture or absent native ARM64 machine is treated as a successful measurement. All benchmark images were rebuilt and executed in fresh bounded processes under the shared WSL lock. No public flags, persisted caches, locked old-cport or assembler changes were introduced.
 
 Compiler SHA-256: x86-64 1015ddf5b0f70f546e0e9319196a2ed512f00b307fef6d4ab6f5032235d452e2; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. Exact samples and additional proof are pinned in agent2-roofline-inventory.json, agent2-local-liveness.json and agent2-call-arguments.json.
+
+## 2026-11-27 — Agent 2 parallel AES, constant addressing and decimal pairs
+
+Fresh full default sweep: **103/103**, with both self-host compiler generations reproduced and every protected math, blur, matrix, memory and find gate passing. All **10/10** currently auditable numeric roofline ceilings pass. This is a verified implementation batch; the broader assignment remains in progress.
+
+The hardware AES encrypt path now interleaves eight independent blocks, or six aligned AES-128 blocks with register-resident round keys. Forward destructive input overlap and destination/context overlap retain the original sequential scalar path. An independent original-scalar comparison exercises 89,928 ABI, alignment, tail, guard-page and overlap cases. Another 51 complete outputs match OpenSSL for all three key sizes and block boundaries. Assembly generation is reproducible and refuses relocations.
+
+Constant byte/i32/i64 indices now lower to x86 memory displacements instead of materialized index registers. Binutils independently agrees on 15,360 register, width, displacement and load/store encodings. Single-use spilled call results can write directly to the immediately assigned frame local; a separately disabled lane proves this transform executes in recursive joins. Positive short decimal conversion uses base-100 digit pairs. Its independent gate checks every integer from 1 through 100,001 plus wide, negative, allocator-header, wipe and guard cases.
+
+| Current fixture | Sovren ms | GCC ms | Sovren/GCC |
+| --- | ---: | ---: | ---: |
+| lcg | 112.576 | 199.815 | 0.563 |
+| fnv | 21.828 | 30.415 | 0.718 |
+| fib | 2.636 | 13.015 | 0.202 |
+| tak | 2.856 | 4.692 | 0.609 |
+| bintrees18 | 395.874 | 159.120 | 2.488 |
+| sortqs | 68.124 | 111.890 | 0.609 |
+| findscan | 31.337 | 211.116 | 0.148 |
+| dict100k | 23.673 | 10.735 | 2.205 |
+| divbench | 181.077 | 389.844 | 0.464 |
+| loopsum | 7.839 | 38.661 | 0.203 |
+| alloc | 26.986 | 45.731 | 0.590 |
+| strcat | 88.958 | 498.742 | 0.178 |
+| io | 38.413 | 32.950 | 1.166 |
+
+The current tree, dictionary and I/O fixtures still miss GCC parity. Missing November 17 originals remain unverified; substitutes never close those rows. Fresh public-operation ratios include buffer 1.133, warm AES 1.049, warm ChaCha20 1.357, cold SHA-256 1.099 and warm SHA-256 1.615 versus their GCC/OpenSSL twins. These are measured misses, not environmental blockers. General optimizer breadth remains open in the aggregate inventory.
+
+The domain benchmark audit was rebuilt and executed again: regex, standard LZ4 interoperability, authenticated TLS records/HKDF, verified loopback HTTP/TLS and actual pthread contention. Its performance gaps remain visible. Native ARM64 performance and original missing fixtures remain unavailable here; QEMU correctness is not native throughput.
+
+Compiler SHA-256: x86-64 502f6a3d286318eea940849a5d88d85f8cc11ef122a91f778accc565fafc606e; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. All evidence is pinned to these compiler/source hashes and checked by tools/fast/agent2_report.py. Runs use the shared WSL lock, 1 GiB address-space cap, fresh bounded children and no persisted translation cache or public optimization mode. Locked old-cport and the assembler remain untouched.

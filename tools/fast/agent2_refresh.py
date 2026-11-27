@@ -10,6 +10,8 @@ import os,resource,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 JOBS=[
+ ('agent2_addressing.py','addressing',[]),
+ ('agent2_aes_parallel.py','aes-parallel',[]),
  ('agent2_div_width.py','div-width',[]),
  ('agent2_frame_stores.py','frame-stores',[]),
  ('agent2_collections.py','collections',[]),

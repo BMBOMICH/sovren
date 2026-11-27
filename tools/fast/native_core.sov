@@ -11807,6 +11807,33 @@ lir_x_fcdata row:
   poke_i64(dbuf,lfd_off,lfd_bits)
   return lfd_off
 
+# A memory index with a small nonnegative constant is an x86 displacement.
+# Its SSA producer remains intact for any other consumer. Pointer indices
+# scale by eight; the explicit SIB scale applies only to raw memory rows.
+lir_x_mdisp w0 w1:
+  lmd_op: band(w0,255)
+  if lmd_op is not IROP_MEM_LD and lmd_op is not IROP_MEM_ST
+    return 0 - 1
+  lmd_pk: band(bshr(w1,32),16777215) - 1
+  lmd_k: bshr(lmd_pk,4)
+  if lmd_op is IROP_MEM_ST
+    lmd_k: peek_i32(arena + IR_ARG_PV,lmd_k * 4) - 1
+  if lmd_k < 0 or lmd_k >= 65536
+    return 0 - 1
+  lmd_ix: peek_i32(arena + IR_ARG_AT,lmd_k * 4) + 1
+  lmd_v: lir_x_uconst(lmd_ix)
+  if lmd_v < 0
+    return 0 - 1
+  lmd_scale: 0
+  if band(bshr(w0,8),255) is TW_PTR
+    lmd_scale: 3
+  if not
+    if band(bshr(w1,56),255) >= 16
+      lmd_scale: band(bshr(w1,56),3)
+  if lmd_v > bshr(2147483647,lmd_scale)
+    return 0 - 1
+  return bshl(lmd_v,lmd_scale)
+
 # Take every use that will fold out of the counts before the first row is
 # emitted, because a constant's own row comes first and its emission has to
 # know whether anything will still read the register it writes.
@@ -11832,6 +11859,14 @@ lir_x_immprep f n:
         lip_c: peek_i32(arena + IR_VUSE_AT,lip_u1 * 4)
         if lip_c > 0
           poke_i32(arena + IR_VUSE_AT,lip_u1 * 4,lip_c - 1)
+    if lir_x_mdisp(lip_w0,lip_w1) >= 0
+      lip_k: bshr(band(bshr(lip_w1,32),16777215) - 1,4)
+      if lip_op is IROP_MEM_ST
+        lip_k: peek_i32(arena + IR_ARG_PV,lip_k * 4) - 1
+      lip_ix: peek_i32(arena + IR_ARG_AT,lip_k * 4) + 1
+      lip_c: peek_i32(arena + IR_VUSE_AT,lip_ix * 4)
+      if lip_c > 0
+        poke_i32(arena + IR_VUSE_AT,lip_ix * 4,lip_c - 1)
     lip_i: lip_i + 1
   return 0
 #-- C3b-2a: value numbering over one task's rows ------------------------------
@@ -13840,6 +13875,48 @@ lir_x_notr r:
 # (pointer widths scale the index by eight, the rest by one); a base whose low
 # three bits are rbp needs mod=01 with a zero disp byte, or mod=00 would mean
 # disp32 with no base at all.
+# Emit one exact load/store with a signed-32-bit displacement. The no-index
+# SIB for rsp/r12 and the mandatory displacement for rbp/r13 are explicit.
+lir_x_memdisp r b tw off store:
+  lmm_rex: 64
+  if tw is not MW_BYTE and tw is not MW_I32
+    lmm_rex: 72
+  if r >= 8
+    lmm_rex: lmm_rex + 4
+  if b >= 8
+    lmm_rex: lmm_rex + 1
+  poke_byte(code,clen,lmm_rex)
+  clen: clen + 1
+  lmm_op: 139
+  if store is 1
+    lmm_op: 137
+    if tw is MW_BYTE
+      lmm_op: 136
+  if not
+    if tw is MW_BYTE
+      poke_byte(code,clen,15)
+      clen: clen + 1
+      lmm_op: 182
+  poke_byte(code,clen,lmm_op)
+  clen: clen + 1
+  lmm_mod: 0
+  if off is not 0 or band(b,7) is 5
+    lmm_mod: 64
+    if off > 127 or off < 0 - 128
+      lmm_mod: 128
+  poke_byte(code,clen,lmm_mod + band(r,7) * 8 + band(b,7))
+  clen: clen + 1
+  if band(b,7) is 4
+    poke_byte(code,clen,36)
+    clen: clen + 1
+  if lmm_mod is 64
+    poke_byte(code,clen,band(off,255))
+    clen: clen + 1
+  if lmm_mod is 128
+    poke_i32(code,clen,off)
+    clen: clen + 4
+  return 0
+
 lir_x_ldrr d b tw scl x:
   llr_sib: scl * 64 + band(x,7) * 8 + band(b,7)
   llr_mod: 4
@@ -17604,6 +17681,32 @@ lir_x_callargs count tail:
         lca_j: lca_j + 1
   return 0
 
+# An immediately stored, single-use scalar call result may be written
+# directly to its local destination. There is no intervening instruction or
+# control edge; all alias, secret and promoted-home behavior stays at ST_LOC.
+lir_x_callstores f n:
+  lcs_i: f
+  as long as lcs_i + 1 < n
+    lcs_p: ir_base + lcs_i * 16
+    lcs_w0: peek_i64(lcs_p,0)
+    lcs_w1: peek_i64(lcs_p,8)
+    if band(lcs_w0,255) is IROP_CALL
+      lcs_d: band(bshr(lcs_w0,48),65535) + band(lcs_w1,255) * 65536
+      if lcs_d > 0 and lcs_d <= IR_VMAX
+        if lir_x_vreg(lcs_d) is 0 and lir_x_xhom(lcs_d) is 0
+          if peek_i64(arena + IR_VLU_AT,lcs_d * 8) is lcs_i + 1
+            lcs_q0: peek_i64(lcs_p,16)
+            lcs_q1: peek_i64(lcs_p,24)
+            if band(lcs_q0,255) is IROP_ST_LOC
+              if band(bshr(lcs_q0,24),16777215) is band(bshr(lcs_w0,24),16777215)
+                if band(bshr(lcs_q1,8),16777215) is lcs_d
+                  lcs_s: band(bshr(lcs_q0,48),65535) + band(lcs_q1,255) * 65536 - 1
+                  if lcs_s >= 0 and lcs_s < loc_n
+                    if lir_x_lhom(lcs_s) is 0
+                      poke_i32(arena + IR_VSPILL_AT,lcs_d * 4,lcs_s + 1)
+    lcs_i: lcs_i + 1
+  return 0
+
 lower_ir_x64:
   stencil_cpu: 0 - 1
   if LIR_SKIP > 0
@@ -17831,6 +17934,7 @@ lower_ir_x64:
         if lir_x_vec_task(ir_fn_start,ir_body_n) is 0
           if lxo_stencil is 0
             return 0
+  dummy: lir_x_callstores(ir_fn_start,ir_body_n)
   lxo_tid: task_id
   # C3b-2: bit 2 of the task's flag byte records that the parser emitted the
   # arena begin and end markers, and the poke below clears it because the
@@ -18273,77 +18377,114 @@ lower_ir_x64:
         if not
           dummy: lir_x_jcc(lxe_u0 - 1 - ir_lab_base,0)
     if lxe_op is IROP_MEM_LD
-      # the chain holds [base, index]: index first, then the base loads last so
-      # it can use rax while the index waits in rcx.  u1 packs the tail node in
-      # its high bits and the operand count in its low four, as a CALL row does.
-      # A base already living in a pool register addresses the load directly;
-      # a result in a pool register receives it directly; each elision drops a
-      # move through rax that the old form paid on every memory row.
-      lxe_pk: bshr(lxe_u1 - 1,4)
-      lxe_ix: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
-      lxe_kb: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
-      lxe_bs: peek_i32(arena + IR_ARG_AT,lxe_kb * 4)
-      lxe_sc: 0
-      lxe_sp: band(bshr(lxe_w1,56),255)
-      if lxe_sp >= 16
-        lxe_sc: band(lxe_sp,3)
-      lxe_bb: lir_x_vreg((lxe_bs + 1))
-      if lxe_bb <= 0
-        lxe_bb: 0
-      lxe_x: lir_x_srx((lxe_ix + 1),lxe_bb,0,band(bshr(lxe_w0,8),255))
-      if lxe_x is 1
-        lir_x_getr(1,(lxe_ix + 1))
-      lxe_xh: lir_x_xhom(lxe_d)
-      if lxe_bb > 0
-        if lxe_xh > 0
-          lir_x_xldrr(lxe_xh,lxe_bb,lxe_sc,lxe_x)
-        if not
-          if lir_x_vreg((lxe_d)) > 0
-            lir_x_ldrr(lir_x_vreg((lxe_d)),lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+      lxe_md: lir_x_mdisp(lxe_w0,lxe_w1)
+      if lxe_md >= 0
+        lxe_k: bshr(lxe_u1 - 1,4)
+        lxe_k: peek_i32(arena + IR_ARG_PV,lxe_k * 4) - 1
+        lxe_base: peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1
+        lxe_bb: lir_x_vreg(lxe_base)
+        if lxe_bb <= 0
+          dummy: lir_x_getr(0,lxe_base)
+          lxe_bb: 0
+        lxe_dr: lir_x_vreg(lxe_d)
+        if lxe_dr <= 0
+          lxe_dr: 0
+        dummy: lir_x_memdisp(lxe_dr,lxe_bb,band(bshr(lxe_w0,8),255),lxe_md,0)
+        if lxe_dr is 0
+          lxe_xh: lir_x_xhom(lxe_d)
+          if lxe_xh > 0
+            dummy: lir_x_r2x(lxe_xh,0)
           if not
-            lir_x_ldrr(0,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
-            lir_x_put((lxe_d))
+            dummy: lir_x_put(lxe_d)
       if not
-        lir_x_getr(0,(lxe_bs + 1))
-        if lxe_xh > 0
-          lir_x_xldrr(lxe_xh,0,lxe_sc,lxe_x)
-        if not
-          if lir_x_vreg((lxe_d)) > 0
-            lir_x_ldrr(lir_x_vreg((lxe_d)),0,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+        # the chain holds [base, index]: index first, then the base loads last so
+        # it can use rax while the index waits in rcx.  u1 packs the tail node in
+        # its high bits and the operand count in its low four, as a CALL row does.
+        # A base already living in a pool register addresses the load directly;
+        # a result in a pool register receives it directly; each elision drops a
+        # move through rax that the old form paid on every memory row.
+        lxe_pk: bshr(lxe_u1 - 1,4)
+        lxe_ix: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
+        lxe_kb: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
+        lxe_bs: peek_i32(arena + IR_ARG_AT,lxe_kb * 4)
+        lxe_sc: 0
+        lxe_sp: band(bshr(lxe_w1,56),255)
+        if lxe_sp >= 16
+          lxe_sc: band(lxe_sp,3)
+        lxe_bb: lir_x_vreg((lxe_bs + 1))
+        if lxe_bb <= 0
+          lxe_bb: 0
+        lxe_x: lir_x_srx((lxe_ix + 1),lxe_bb,0,band(bshr(lxe_w0,8),255))
+        if lxe_x is 1
+          lir_x_getr(1,(lxe_ix + 1))
+        lxe_xh: lir_x_xhom(lxe_d)
+        if lxe_bb > 0
+          if lxe_xh > 0
+            lir_x_xldrr(lxe_xh,lxe_bb,lxe_sc,lxe_x)
           if not
-            lir_x_ldrr(0,0,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
-            lir_x_put((lxe_d))
+            if lir_x_vreg((lxe_d)) > 0
+              lir_x_ldrr(lir_x_vreg((lxe_d)),lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+            if not
+              lir_x_ldrr(0,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+              lir_x_put((lxe_d))
+        if not
+          lir_x_getr(0,(lxe_bs + 1))
+          if lxe_xh > 0
+            lir_x_xldrr(lxe_xh,0,lxe_sc,lxe_x)
+          if not
+            if lir_x_vreg((lxe_d)) > 0
+              lir_x_ldrr(lir_x_vreg((lxe_d)),0,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+            if not
+              lir_x_ldrr(0,0,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+              lir_x_put((lxe_d))
     if lxe_op is IROP_MEM_ST
-      # the chain holds [base, index, value]: fill rcx and the base register
-      # from the tail back to the base, then store straight from the value's
-      # home; a spilled value parks in r10 (reserved scratch) instead of the
-      # push/pop pair the old form paid for
-      lxe_pk: bshr(lxe_u1 - 1,4)
-      lxe_v0: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
-      lxe_k1: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
-      lxe_i1: peek_i32(arena + IR_ARG_AT,lxe_k1 * 4)
-      lxe_k2: peek_i32(arena + IR_ARG_PV,lxe_k1 * 4) - 1
-      lxe_b1: peek_i32(arena + IR_ARG_AT,lxe_k2 * 4)
-      lxe_sc: 0
-      lxe_sp: band(bshr(lxe_w1,56),255)
-      if lxe_sp >= 16
-        lxe_sc: band(lxe_sp,3)
-      lxe_vh: lir_x_vreg((lxe_v0 + 1))
-      if lxe_vh <= 0
-        lxe_vh: 10
-      lxe_bb: lir_x_vreg((lxe_b1 + 1))
-      if lxe_bb <= 0
-        lxe_bb: 2
-      lxe_x: lir_x_srx((lxe_i1 + 1),lxe_bb,lxe_vh,band(bshr(lxe_w0,8),255))
-      if lxe_x is 1
-        lir_x_getr(1,(lxe_i1 + 1))
-      if lxe_bb is 2
-        lir_x_getr(2,(lxe_b1 + 1))
-      if lxe_vh is not 10
-        lir_x_strr(lxe_vh,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+      lxe_md: lir_x_mdisp(lxe_w0,lxe_w1)
+      if lxe_md >= 0
+        lxe_k: bshr(lxe_u1 - 1,4)
+        lxe_val: peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1
+        lxe_k: peek_i32(arena + IR_ARG_PV,lxe_k * 4) - 1
+        lxe_k: peek_i32(arena + IR_ARG_PV,lxe_k * 4) - 1
+        lxe_base: peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1
+        lxe_bb: lir_x_vreg(lxe_base)
+        if lxe_bb <= 0
+          dummy: lir_x_getr(2,lxe_base)
+          lxe_bb: 2
+        lxe_vh: lir_x_vreg(lxe_val)
+        if lxe_vh <= 0
+          dummy: lir_x_getr(10,lxe_val)
+          lxe_vh: 10
+        dummy: lir_x_memdisp(lxe_vh,lxe_bb,band(bshr(lxe_w0,8),255),lxe_md,1)
       if not
-        lir_x_getr(10,(lxe_v0 + 1))
-        lir_x_strr(10,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+        # the chain holds [base, index, value]: fill rcx and the base register
+        # from the tail back to the base, then store straight from the value's
+        # home; a spilled value parks in r10 (reserved scratch) instead of the
+        # push/pop pair the old form paid for
+        lxe_pk: bshr(lxe_u1 - 1,4)
+        lxe_v0: peek_i32(arena + IR_ARG_AT,lxe_pk * 4)
+        lxe_k1: peek_i32(arena + IR_ARG_PV,lxe_pk * 4) - 1
+        lxe_i1: peek_i32(arena + IR_ARG_AT,lxe_k1 * 4)
+        lxe_k2: peek_i32(arena + IR_ARG_PV,lxe_k1 * 4) - 1
+        lxe_b1: peek_i32(arena + IR_ARG_AT,lxe_k2 * 4)
+        lxe_sc: 0
+        lxe_sp: band(bshr(lxe_w1,56),255)
+        if lxe_sp >= 16
+          lxe_sc: band(lxe_sp,3)
+        lxe_vh: lir_x_vreg((lxe_v0 + 1))
+        if lxe_vh <= 0
+          lxe_vh: 10
+        lxe_bb: lir_x_vreg((lxe_b1 + 1))
+        if lxe_bb <= 0
+          lxe_bb: 2
+        lxe_x: lir_x_srx((lxe_i1 + 1),lxe_bb,lxe_vh,band(bshr(lxe_w0,8),255))
+        if lxe_x is 1
+          lir_x_getr(1,(lxe_i1 + 1))
+        if lxe_bb is 2
+          lir_x_getr(2,(lxe_b1 + 1))
+        if lxe_vh is not 10
+          lir_x_strr(lxe_vh,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
+        if not
+          lir_x_getr(10,(lxe_v0 + 1))
+          lir_x_strr(10,lxe_bb,band(bshr(lxe_w0,8),255),lxe_sc,lxe_x)
     if lxe_op is IROP_LD_GLOB
       lxe_xh: lir_x_xhom(lxe_d)
       if lxe_xh > 0
@@ -21479,64 +21620,166 @@ emit_rt_small:
       dummy: set_val(es_num,clen)
       poke_i64(code,clen,1152786578110550003)
       clen: clen + 8
-      poke_i64(code,clen,6071225032137299086)
+      poke_i64(code,clen,6071225032137392526)
       clen: clen + 8
-      poke_i64(code,clen,5258103507972293448)
+      poke_i64(code,clen,11601133312053904200)
       clen: clen + 8
-      poke_i64(code,clen,14757395258967641529)
+      poke_i64(code,clen,387590985351558)
       clen: clen + 8
-      poke_i64(code,clen,9892473396771245260)
+      poke_i64(code,clen,488466555684864)
       clen: clen + 8
-      poke_i64(code,clen,282250445436963008)
+      poke_i64(code,clen,4693157678258782208)
       clen: clen + 8
-      poke_i64(code,clen,5314248971496230216)
+      poke_i64(code,clen,4690906264992204031)
       clen: clen + 8
-      poke_i64(code,clen,18395287756365479977)
+      poke_i64(code,clen,4299253990655)
       clen: clen + 8
-      poke_i64(code,clen,5246844508242986441)
+      poke_i64(code,clen,1224840306764090994)
       clen: clen + 8
-      poke_i64(code,clen,2622376244258652293)
+      poke_i64(code,clen,14195136033548402727)
       clen: clen + 8
-      poke_i64(code,clen,5317494747976781088)
+      poke_i64(code,clen,255091604753729)
       clen: clen + 8
-      poke_i64(code,clen,996451581069)
+      poke_i64(code,clen,3786765082550599680)
       clen: clen + 8
-      poke_i64(code,clen,5323968676960487680)
+      poke_i64(code,clen,5626558667026777632)
       clen: clen + 8
-      poke_i64(code,clen,14048488395706582153)
+      poke_i64(code,clen,7275710164051689472)
       clen: clen + 8
-      poke_i64(code,clen,103318092378174480)
+      poke_i64(code,clen,2293010921507333746)
       clen: clen + 8
-      poke_i64(code,clen,13944069150634623475)
+      poke_i64(code,clen,7720835252059499397)
       clen: clen + 8
-      poke_i64(code,clen,14048487627884284176)
+      poke_i64(code,clen,916217824398632138)
       clen: clen + 8
-      poke_i64(code,clen,9892439754233771016)
+      poke_i64(code,clen,17186660860052465218)
       clen: clen + 8
-      poke_i64(code,clen,14088184361300216067)
+      poke_i64(code,clen,15741036141116164354)
       clen: clen + 8
-      poke_i64(code,clen,4687811825938874632)
+      poke_i64(code,clen,13190833351005239427)
       clen: clen + 8
-      poke_i64(code,clen,13944069150805655947)
+      poke_i64(code,clen,498771797020656140)
       clen: clen + 8
-      poke_i64(code,clen,14048487576344676612)
+      poke_i64(code,clen,9892437259916984451)
       clen: clen + 8
-      poke_i64(code,clen,7350309179846849538)
+      poke_i64(code,clen,6583208398660258040)
       clen: clen + 8
-      poke_i64(code,clen,5260980084332005697)
+      poke_i64(code,clen,3472891250476069059)
       clen: clen + 8
-      poke_i64(code,clen,8359176746284794755)
+      poke_i64(code,clen,3474017167563042867)
       clen: clen + 8
-      poke_i64(code,clen,5261198602478960905)
+      poke_i64(code,clen,3544387028432465975)
       clen: clen + 8
-      poke_i64(code,clen,9893282497637237759)
+      poke_i64(code,clen,3545512902585889073)
       clen: clen + 8
-      poke_i64(code,clen,6583208398660258016)
+      poke_i64(code,clen,3546638819672863029)
       clen: clen + 8
+      poke_i64(code,clen,3617008637608735289)
+      clen: clen + 8
+      poke_i64(code,clen,3618134554695709235)
+      clen: clen + 8
+      poke_i64(code,clen,3688504415565132343)
+      clen: clen + 8
+      poke_i64(code,clen,3689630289718555441)
+      clen: clen + 8
+      poke_i64(code,clen,3690756206805529397)
+      clen: clen + 8
+      poke_i64(code,clen,3761126024741401657)
+      clen: clen + 8
+      poke_i64(code,clen,3762251941828375603)
+      clen: clen + 8
+      poke_i64(code,clen,3832621802697798711)
+      clen: clen + 8
+      poke_i64(code,clen,3833747676851221809)
+      clen: clen + 8
+      poke_i64(code,clen,3834873593938195765)
+      clen: clen + 8
+      poke_i64(code,clen,3905243411874068025)
+      clen: clen + 8
+      poke_i64(code,clen,3906369328961041971)
+      clen: clen + 8
+      poke_i64(code,clen,3976739189830465079)
+      clen: clen + 8
+      poke_i64(code,clen,3977865063983888177)
+      clen: clen + 8
+      poke_i64(code,clen,3978990981070862133)
+      clen: clen + 8
+      poke_i64(code,clen,4049360799006734393)
+      clen: clen + 8
+      poke_i64(code,clen,4050486716093708339)
+      clen: clen + 8
+      poke_i64(code,clen,4120856576963131447)
+      clen: clen + 8
+      poke_i64(code,clen,4121982451116554545)
+      clen: clen + 8
+      poke_i64(code,clen,4123108368203528501)
+      clen: clen + 8
+      poke_i64(code,clen,14757655277021513785)
+      clen: clen + 8
+      poke_i64(code,clen,10181738037559217356)
+      clen: clen + 8
+      poke_i64(code,clen,17818703621561263180)
+      clen: clen + 8
+      poke_i64(code,clen,327997529528551649)
+      clen: clen + 8
+      poke_i64(code,clen,4737832204724422802)
+      clen: clen + 8
+      poke_i64(code,clen,9819476660833009795)
+      clen: clen + 8
+      poke_i64(code,clen,8484928245748811777)
+      clen: clen + 8
+      poke_i64(code,clen,2976070269439659226)
+      clen: clen + 8
+      poke_i64(code,clen,2629131630564429004)
+      clen: clen + 8
+      poke_i64(code,clen,9892438056496064513)
+      clen: clen + 8
+      poke_i64(code,clen,5315524410630295001)
+      clen: clen + 8
+      poke_i64(code,clen,1329706219522343817)
+      clen: clen + 8
+      poke_i64(code,clen,1099426971538899443)
+      clen: clen + 8
+      poke_i64(code,clen,9460110915585770367)
+      clen: clen + 8
+      poke_i64(code,clen,1041467047277564099)
+      clen: clen + 8
+      poke_i64(code,clen,9460096380438678345)
+      clen: clen + 8
+      poke_i64(code,clen,17744473642630711489)
+      clen: clen + 8
+      poke_i64(code,clen,4684178198973646018)
+      clen: clen + 8
+      poke_i64(code,clen,9460097721446237065)
+      clen: clen + 8
+      poke_i64(code,clen,1185575638283650243)
+      clen: clen + 8
+      poke_i64(code,clen,254806760291516774)
+      clen: clen + 8
+      poke_i64(code,clen,199147158136521545)
+      clen: clen + 8
+      poke_i64(code,clen,9962254244570658369)
+      clen: clen + 8
+      poke_i64(code,clen,4738911921980850433)
+      clen: clen + 8
+      poke_i64(code,clen,9460057897581937606)
+      clen: clen + 8
+      poke_byte(code,clen,196)
+      clen: clen + 1
+      poke_byte(code,clen,40)
+      clen: clen + 1
+      poke_byte(code,clen,65)
+      clen: clen + 1
+      poke_byte(code,clen,92)
+      clen: clen + 1
+      poke_byte(code,clen,91)
+      clen: clen + 1
       poke_byte(code,clen,195)
       clen: clen + 1
       es_link: sym_intern("_sov_class_alloc",16)
-      dummy: hot_fix_task(es_num_at + 93,es_link,es_num,1)
+      dummy: hot_fix_task(es_num_at + 86,es_link,es_num,1)
+      es_link: sym_intern("_sov_class_alloc",16)
+      dummy: hot_fix_task(es_num_at + 458,es_link,es_num,1)
       dummy: hot_jmp_task(es_num_slow,es_num,1)
   es_dictset: sym_find("_sov_dict_set_fast",18)
   es_dictset_slow: sym_find("_sov_dict_set_fast_slow",23)
@@ -22656,6 +22899,262 @@ emit_hw:
   poke_byte(code,clen,195)
   clen: clen+1
   hw_aes_enc_addr: clen
+  # BEGIN generated parallel AES
+  poke_i64(code,clen,646692370961534963)
+  clen: clen + 8
+  poke_i64(code,clen,1100004209047735311)
+  clen: clen + 8
+  poke_i64(code,clen,1185584664375527350)
+  clen: clen + 8
+  poke_i64(code,clen,9457852186004849473)
+  clen: clen + 8
+  poke_i64(code,clen,3983667039992)
+  clen: clen + 8
+  poke_i64(code,clen,15098679573685090632)
+  clen: clen + 8
+  poke_i64(code,clen,5261587281054083401)
+  clen: clen + 8
+  poke_i64(code,clen,3880537540921)
+  clen: clen + 8
+  poke_i64(code,clen,15098679582208440648)
+  clen: clen + 8
+  poke_i64(code,clen,72331927725091145)
+  clen: clen + 8
+  poke_i64(code,clen,3777458274304)
+  clen: clen + 8
+  poke_i64(code,clen,15071658964071027691)
+  clen: clen + 8
+  poke_i64(code,clen,1137503366665584969)
+  clen: clen + 8
+  poke_i64(code,clen,17907228011611249282)
+  clen: clen + 8
+  poke_i64(code,clen,8435180487538734346)
+  clen: clen + 8
+  poke_i64(code,clen,10405003989105371399)
+  clen: clen + 8
+  poke_i64(code,clen,1149280228901602547)
+  clen: clen + 8
+  poke_i64(code,clen,17564301395545687663)
+  clen: clen + 8
+  poke_i64(code,clen,17226059006331481871)
+  clen: clen + 8
+  poke_i64(code,clen,4712489615692395464)
+  clen: clen + 8
+  poke_i64(code,clen,3485345275937091343)
+  clen: clen + 8
+  poke_i64(code,clen,8002883175909900646)
+  clen: clen + 8
+  poke_i64(code,clen,17573308594800443494)
+  clen: clen + 8
+  poke_i64(code,clen,17226059007407320847)
+  clen: clen + 8
+  poke_i64(code,clen,4712560121875526632)
+  clen: clen + 8
+  poke_i64(code,clen,8106038493621317391)
+  clen: clen + 8
+  poke_i64(code,clen,6308783285062287718)
+  clen: clen + 8
+  poke_i64(code,clen,10405284676158973728)
+  clen: clen + 8
+  poke_i64(code,clen,1099271944694351347)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060611148856)
+  clen: clen + 8
+  poke_i64(code,clen,7408663520356689608)
+  clen: clen + 8
+  poke_i64(code,clen,1099272865648742209)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060613246008)
+  clen: clen + 8
+  poke_i64(code,clen,7417670719611430632)
+  clen: clen + 8
+  poke_i64(code,clen,14016127798502494017)
+  clen: clen + 8
+  poke_i64(code,clen,5040586219113627920)
+  clen: clen + 8
+  poke_i64(code,clen,15940507654636597007)
+  clen: clen + 8
+  poke_i64(code,clen,1099271944962831296)
+  clen: clen + 8
+  poke_i64(code,clen,1173890359374699832)
+  clen: clen + 8
+  poke_i64(code,clen,1149491978456482150)
+  clen: clen + 8
+  poke_i64(code,clen,15940507654638555775)
+  clen: clen + 8
+  poke_i64(code,clen,4712507225326744536)
+  clen: clen + 8
+  poke_i64(code,clen,7097409077883254799)
+  clen: clen + 8
+  poke_i64(code,clen,17575540778657211968)
+  clen: clen + 8
+  poke_i64(code,clen,4039519298466250511)
+  clen: clen + 8
+  poke_i64(code,clen,7377022079686930653)
+  clen: clen + 8
+  poke_i64(code,clen,9155804817656385345)
+  clen: clen + 8
+  poke_i64(code,clen,141590060888186)
+  clen: clen + 8
+  poke_i64(code,clen,553019066368)
+  clen: clen + 8
+  poke_i64(code,clen,646692366914782024)
+  clen: clen + 8
+  poke_i64(code,clen,9604207680326107919)
+  clen: clen + 8
+  poke_i64(code,clen,5476377156152266697)
+  clen: clen + 8
+  poke_i64(code,clen,2339460645747150985)
+  clen: clen + 8
+  poke_i64(code,clen,1100271598607208435)
+  clen: clen + 8
+  poke_i64(code,clen,5723810440224458607)
+  clen: clen + 8
+  poke_i64(code,clen,17537113083489874768)
+  clen: clen + 8
+  poke_i64(code,clen,1100271872948244292)
+  clen: clen + 8
+  poke_i64(code,clen,4968314813928220527)
+  clen: clen + 8
+  poke_i64(code,clen,17509995353643904783)
+  clen: clen + 8
+  poke_i64(code,clen,690272276292)
+  clen: clen + 8
+  poke_i64(code,clen,194336248513779)
+  clen: clen + 8
+  poke_i64(code,clen,2149519104)
+  clen: clen + 8
+  poke_i64(code,clen,5183378626995752947)
+  clen: clen + 8
+  poke_i64(code,clen,1109592287250215696)
+  clen: clen + 8
+  poke_i64(code,clen,2330171971503935471)
+  clen: clen + 8
+  poke_i64(code,clen,8002882314380971878)
+  clen: clen + 8
+  poke_i64(code,clen,17514604431204036702)
+  clen: clen + 8
+  poke_i64(code,clen,7489221637181959951)
+  clen: clen + 8
+  poke_i64(code,clen,1109662793433346832)
+  clen: clen + 8
+  poke_i64(code,clen,14329389753174093807)
+  clen: clen + 8
+  poke_i64(code,clen,4039560429418581862)
+  clen: clen + 8
+  poke_i64(code,clen,7412604170033092316)
+  clen: clen + 8
+  poke_i64(code,clen,15868450221674215439)
+  clen: clen + 8
+  poke_i64(code,clen,1109794106840671982)
+  clen: clen + 8
+  poke_i64(code,clen,15554368851831413816)
+  clen: clen + 8
+  poke_i64(code,clen,4039560502433025894)
+  clen: clen + 8
+  poke_i64(code,clen,7417389244637177820)
+  clen: clen + 8
+  poke_i64(code,clen,1099272762569527105)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060611673144)
+  clen: clen + 8
+  poke_i64(code,clen,7410915320170374864)
+  clen: clen + 8
+  poke_i64(code,clen,1099272900008480577)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060613770296)
+  clen: clen + 8
+  poke_i64(code,clen,7406693195519715009)
+  clen: clen + 8
+  poke_i64(code,clen,1099272835583971137)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060612787256)
+  clen: clen + 8
+  poke_i64(code,clen,7415700394774456033)
+  clen: clen + 8
+  poke_i64(code,clen,1099272771159461697)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060611804216)
+  clen: clen + 8
+  poke_i64(code,clen,7411478270123796178)
+  clen: clen + 8
+  poke_i64(code,clen,1099272908598415169)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060613901368)
+  clen: clen + 8
+  poke_i64(code,clen,7407256145473136323)
+  clen: clen + 8
+  poke_i64(code,clen,1099272844173905729)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060612918328)
+  clen: clen + 8
+  poke_i64(code,clen,7416263344727877347)
+  clen: clen + 8
+  poke_i64(code,clen,1099272779749396289)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060611935288)
+  clen: clen + 8
+  poke_i64(code,clen,7412041220077217492)
+  clen: clen + 8
+  poke_i64(code,clen,1099272917188349761)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060614032440)
+  clen: clen + 8
+  poke_i64(code,clen,7407819095426557637)
+  clen: clen + 8
+  poke_i64(code,clen,1099272852763840321)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060613049400)
+  clen: clen + 8
+  poke_i64(code,clen,7416826294681298661)
+  clen: clen + 8
+  poke_i64(code,clen,1099272788339330881)
+  clen: clen + 8
+  poke_i64(code,clen,15868450060612066360)
+  clen: clen + 8
+  poke_i64(code,clen,7412604170030638806)
+  clen: clen + 8
+  poke_i64(code,clen,1099272925778284353)
+  clen: clen + 8
+  poke_i64(code,clen,15940507654652091448)
+  clen: clen + 8
+  poke_i64(code,clen,1099271944962831303)
+  clen: clen + 8
+  poke_i64(code,clen,1173890359375158584)
+  clen: clen + 8
+  poke_i64(code,clen,1149499675037876582)
+  clen: clen + 8
+  poke_i64(code,clen,15940507654638555775)
+  clen: clen + 8
+  poke_i64(code,clen,4712507225326744543)
+  clen: clen + 8
+  poke_i64(code,clen,7097409078000695311)
+  clen: clen + 8
+  poke_i64(code,clen,17577511103494186560)
+  clen: clen + 8
+  poke_i64(code,clen,6973405419639832335)
+  clen: clen + 8
+  poke_i64(code,clen,498073580685394760)
+  clen: clen + 8
+  poke_i64(code,clen,18317972634940834632)
+  clen: clen + 8
+  poke_i64(code,clen,5190528078929526783)
+  clen: clen + 8
+  poke_byte(code,clen,141)
+  clen: clen + 1
+  poke_byte(code,clen,135)
+  clen: clen + 1
+  poke_byte(code,clen,176)
+  clen: clen + 1
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,0)
+  clen: clen + 1
+  poke_byte(code,clen,195)
+  clen: clen + 1
+  # END generated parallel AES
   poke_i32(code,clen,264865096)
   clen: clen+4
   poke_i32(code,clen,35460)
