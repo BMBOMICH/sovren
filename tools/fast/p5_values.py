@@ -18,6 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = []
+GATE_SOURCE = Path(__file__)
+GATE_SCOPE = "Linux x86-64 P5 scalar and composite value cases"
 
 def case(name, source, output='', *, reject=False, trap=False, rc=0):
     CASES.append((name, source, output.encode(), reject, trap, rc))
@@ -248,11 +250,11 @@ def main():
                 failures.append(name)
                 print('FAIL',name, error or ('rc '+str(result.returncode)+' stdout '+repr(result.stdout[:250])+' stderr '+repr(result.stderr[:400])),flush=True)
     if args.output:
-        report={'schema':1,'scope':'Linux x86-64 P5 value stage; no generic, exceptions, concurrency or C ABI certification',
+        report={'schema':1,'scope':GATE_SCOPE,
                 'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
-                'gate_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                'gate_sha256':hashlib.sha256(GATE_SOURCE.read_bytes()).hexdigest(),
                 'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-                                         for name in ['tools/fast/native_core.sov','tools/fast/rt.sov','SYNTAX.md']},
+                                         for name in ['tools/fast/native_core.sov','tools/fast/rt.sov','SYNTAX.md','tools/fast/p5_values.py']},
                 'shard':args.shard,'pass_all':not failures,'cases':rows}
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(report,indent=2)+'\n')

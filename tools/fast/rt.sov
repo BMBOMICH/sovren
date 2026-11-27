@@ -13,6 +13,7 @@ g_argv: 0
 rt_allow_net: 0
 rt_allow_fs: 0
 rt_secret_last: 0
+rt_capacity: 0
 
 # ---- P0.2: block identity -------------------------------------------------
 # Every payload is preceded by a 32-byte header.  p-32 capacity, p-24 class,
@@ -39,7 +40,7 @@ SOV_OOM: 3
 #   freshly mapped (zero) and are wiped again before any reuse.
 _sov_heap:
     if rt_base is 0
-        b: syscall(9, 0, 268435456, 3, 16418, 0 - 1, 0)
+        b: syscall(9, 0, rt_capacity, 3, 16418, 0 - 1, 0)
         if b < 0 
              return 0
         rt_base: b
@@ -58,7 +59,7 @@ rt_heap:
     if hb is 0 
          return 0
     if heap_end is 0
-        heap_end: hb + 268435456
+        heap_end: hb + rt_capacity
         heap_ptr: hb + rt_off
     if heap_ptr < hb 
          heap_ptr: hb + rt_off
@@ -286,7 +287,25 @@ _sov_seccomp:
         return 0 - 1
     return 0
 
+_sov_tls_start capacity:
+    p: syscall(9, 0, 4096, 3, 34, 0 - 1, 0)
+    if p < 0
+        syscall(231, 78, 0, 0, 0, 0, 0)
+        return 0
+    poke_i64(p, 0, p)
+    poke_i64(p, 96, capacity)
+    if syscall(158, 4097, p, 0, 0, 0, 0) is not 0
+        syscall(231, 78, 0, 0, 0, 0, 0)
+    rt_capacity: capacity
+    return p
+
+_sov_tls_base:
+    unsafe:
+        p: tls_base()
+    return p
+
 _sov_startup argc argv:
+    dummy: _sov_tls_start(268435456)
     g_argc: argc
     g_argv: argv
     # P1.6: the compile-time capability bits are data-initialised (the compiler
@@ -624,11 +643,11 @@ _sov_bump_alloc n:
     # P0.3: both directions are bounded.  `n` larger than the whole window
     # would wrap sz + 32 before the limit test; the arena cursor is checked
     # against the 256 MiB window so the block never runs past the mapping.
-    if n > 268435456 
+    if n > rt_capacity
          return _sov_oom(n)
     sz: band(n + 15, 0 - 16)
     tot: sz + 32
-    if rt_off + tot > 268435456 
+    if rt_off + tot > rt_capacity
          return _sov_oom(n)
     p: rt_base + rt_off + 32
     poke_i64(p, -32, sz)
@@ -1407,3 +1426,154 @@ _sov_utf8i text index:
         at: at + bshr(_sov_utf8_decode(p, n, at), 32)
         i: i + 1
     return _sov_utf8_decode(p, n, at) & 4294967295
+
+# Preserve a thrown reference across every lexical arena unwind.
+_sov_exkep value:
+    if value >= rt_base and value < rt_base + rt_off
+        i: 0
+        as long as i < rt_mtop
+            if peek_i64(rt_marks, i * 8) >= 0
+                poke_i64(rt_marks, i * 8, rt_off)
+            i: i + 1
+    return value
+
+_sov_exdie:
+    message: "sovren: uncaught exception\n"
+    syscall(1, 2, message, 27, 0, 0, 0)
+    syscall(231, 79, 0, 0, 0, 0, 0)
+    return 79
+
+# Native thread descriptors and channels are independent shared anonymous
+# mappings. No child borrows a stack frame or an arena-owned capture.
+_sov_ntdie:
+    syscall(231, 80, 0, 0, 0, 0, 0)
+    return 0
+_sov_ntmem n:
+    p: syscall(9, 0, n, 3, 16418, 0 - 1, 0)
+    if p < 0
+        return _sov_oom(n)
+    return p
+_sov_ntlock p:
+    as long as atomic_cas(p, 0, 1) is not 0
+        dummy: syscall(202, p, 128, 1, 0, 0, 0)
+    return 0
+_sov_ntunlock p:
+    dummy: atomic_store(p, 0)
+    dummy: syscall(202, p, 129, 1, 0, 0, 0)
+    return 0
+_sov_ntfree:
+    # The child owns all allocator mappings in this GS record. Unmap each
+    # registered slab/large allocation, then its registry, marks, and arena.
+    if rt_sr > 0
+        n: peek_i64(rt_sr, 0)
+        i: 0
+        as long as i < n
+            dummy: syscall(11, peek_i64(rt_sr, 16 + i * 16), peek_i64(rt_sr, 24 + i * 16), 0, 0, 0, 0)
+            i: i + 1
+        dummy: syscall(11, rt_sr, 16 + peek_i64(rt_sr, 8) * 16, 0, 0, 0, 0)
+    if rt_marks > 0
+        dummy: syscall(11, rt_marks, 32768, 0, 0, 0, 0)
+    if rt_base > 0
+        dummy: syscall(11, rt_base, rt_capacity, 0, 0, 0, 0)
+    return 0
+_sov_entry d:
+    tls: _sov_tls_start(33554432)
+    unsafe:
+        value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
+    poke_i64(d, 16, value)
+    poke_i64(d, 24, peek_i64(tls, 104))
+    poke_i64(d, 88, peek_i64(tls, 112))
+    poke_i64(d, 96, peek_i64(tls, 120))
+    poke_i64(tls, 104, 0)
+    dummy: _sov_ntfree()
+    dummy: syscall(11, tls, 4096, 0, 0, 0, 0)
+    # clone's CHILD_CLEARTID performs the release and futex wake only after
+    # the last user instruction. The parent cannot unmap a live child stack.
+    syscall(60, 0, 0, 0, 0, 0, 0)
+    return 0
+_sov_spawn d:
+    if d is 0
+        d: _sov_ntmem(4096)
+        poke_i64(d, 104, 8245933069871837011)
+        return d
+    if peek_i64(d, 104) is not 8245933069871837011
+        return _sov_ntdie()
+    stack: syscall(9, 0, 1056768, 0, 16418, 0 - 1, 0)
+    if stack < 0
+        return _sov_oom(1056768)
+    if syscall(10, stack + 4096, 1048576, 3, 0, 0, 0) is not 0
+        return _sov_ntdie()
+    poke_i64(d, 8, stack)
+    poke_i64(d, 0, 0)
+    unsafe:
+        tid: thread_start(addr_of _sov_entry, d, stack + 1052672, d)
+    if tid < 0
+        return _sov_ntdie()
+    return d
+_sov_joinx d:
+    if peek_i64(d, 104) is not 8245933069871837011
+        return _sov_ntdie()
+    # Exactly one join owns stack reclamation. Retaining the small descriptor
+    # permits deterministic double-join rejection even through copied handles.
+    if atomic_cas(d + 112, 0, 1) is not 0
+        return _sov_ntdie()
+    tid: atomic_load(d)
+    as long as tid is not 0
+        dummy: syscall(202, d, 0, tid, 0, 0, 0)
+        tid: atomic_load(d)
+    value: peek_i64(d, 16)
+    dummy: syscall(11, peek_i64(d, 8), 1056768, 0, 0, 0, 0)
+    tls: _sov_tls_base()
+    if peek_i64(d, 24) is not 0
+        poke_i64(tls, 112, peek_i64(d, 88))
+        poke_i64(tls, 120, peek_i64(d, 96))
+        poke_i64(tls, 104, 1)
+    poke_i64(d, 104, 0)
+    return value
+_sov_chnew capacity:
+    if capacity < 1 or capacity > 1048576
+        return _sov_ntdie()
+    c: _sov_ntmem(4096 + capacity * 8)
+    poke_i64(c, 32, capacity)
+    poke_i64(c, 56, 8245933069871836995)
+    return c
+_sov_chsnd c value:
+    if peek_i64(c, 56) is not 8245933069871836995
+        return _sov_ntdie()
+    as long as 1
+        dummy: _sov_ntlock(c)
+        count: peek_i64(c, 8)
+        capacity: peek_i64(c, 32)
+        if count < capacity
+            tail: peek_i64(c, 24)
+            poke_i64(c, 4096 + tail * 8, value)
+            poke_i64(c, 24, (tail + 1) % capacity)
+            poke_i64(c, 8, count + 1)
+            dummy: atomic_add(c + 40, 1)
+            dummy: _sov_ntunlock(c)
+            dummy: syscall(202, c + 40, 129, 2147483647, 0, 0, 0)
+            return 1
+        sequence: atomic_load(c + 48)
+        dummy: _sov_ntunlock(c)
+        dummy: syscall(202, c + 48, 128, band(sequence, 4294967295), 0, 0, 0)
+    return 0
+_sov_chrcv c:
+    if peek_i64(c, 56) is not 8245933069871836995
+        return _sov_ntdie()
+    as long as 1
+        dummy: _sov_ntlock(c)
+        count: peek_i64(c, 8)
+        if count > 0
+            head: peek_i64(c, 16)
+            value: peek_i64(c, 4096 + head * 8)
+            poke_i64(c, 4096 + head * 8, 0)
+            poke_i64(c, 16, (head + 1) % peek_i64(c, 32))
+            poke_i64(c, 8, count - 1)
+            dummy: atomic_add(c + 48, 1)
+            dummy: _sov_ntunlock(c)
+            dummy: syscall(202, c + 48, 129, 2147483647, 0, 0, 0)
+            return value
+        sequence: atomic_load(c + 40)
+        dummy: _sov_ntunlock(c)
+        dummy: syscall(202, c + 40, 128, band(sequence, 4294967295), 0, 0, 0)
+    return 0

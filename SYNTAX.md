@@ -401,3 +401,65 @@ wiping are implemented. Legacy raw-pointer operations do not constitute a
 borrow checker. This value stage does not certify a complete ownership or
 information-flow system. See `tools/fast/P5_NATIVE_VALUES.md` for the remaining
 roadmap work and validation scope.
+
+
+### Native exceptions
+
+```sov
+fail value:
+    raise value
+    return 0
+
+main:
+    try
+        fail(42)
+    except value
+        print value
+```
+
+`try` and `except name [type]` occupy complete lines without a colon. The
+handler defaults to i64; an explicit type catches exactly that type. An
+unmatched typed exception propagates to the enclosing handler or caller.
+The handler binding exists only in its handler. `raise expression` evaluates
+once. Defers and explicit scoped arenas unwind through normal native function
+returns; uncaught exceptions terminate the process with exit 79. A handler can
+raise a new value explicitly. Secret-derived values cannot be raised. Deferred
+statements must be nonthrowing; a conservative direct/indirect call graph
+rejects calls that can raise, even if a callee catches its own exception.
+
+### OS threads and typed channels (Linux x86-64)
+
+```sov
+worker request chan[i64] reply chan[i64]:
+    send(reply, recv(request) + 1)
+    return 0
+
+main:
+    request: chan(i64, 1)
+    reply: chan(i64, 1)
+    thread: spawn(worker, request, reply)
+    send(request, 41)
+    print recv(reply)
+    print join(thread)
+```
+
+`spawn(task, arguments...)` starts a clone/futex OS thread with a private
+32 MiB arena and guarded 1 MiB stack. The target must already be declared and
+has at most six parameters. Arguments are exact scalar copies or typed channel
+handles; arena references and secrets cannot cross this boundary. A worker
+returns a scalar. `join(handle)` waits for kernel thread exit, reclaims the
+stack and child allocator mappings, and returns the typed result. Scalar
+exceptions propagate at join. A handle may be joined once; copied handles
+share that restriction and a repeat join terminates with exit 80.
+
+`chan(type, capacity)` creates a bounded shared FIFO for an exact scalar type;
+capacity is 1..1048576. `send(channel, value)` blocks until it publishes the
+message and returns i64 1; `recv(channel)` blocks and returns a scalar of the
+channel's element type. Lock-prefixed atomics and futex waits provide release
+and acquire synchronization. Channels and small thread descriptors remain
+owned by the process until exit. Worker call graphs cannot access mutable
+ordinary global cells or return/raise borrowed aggregate values. Runtime
+allocator cells are addressed through per-thread GS storage. Thread programs
+use direct output syscalls rather than a shared print buffer. `thread_start`
+and `tls_base` are implementation intrinsics requiring explicit `unsafe:`.
+No async completion or scaling target is claimed by these primitives alone.
