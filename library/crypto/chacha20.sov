@@ -1,30 +1,32 @@
+# Internal field/word arithmetic uses explicit wrapping intrinsics.
+# This prevents secret-dependent checked-overflow branches in emitted code.
 use bit32
 use mem
 cc_le32 p off:
     unsafe:
-        return peek_byte(p, off) + peek_byte(p, off + 1) * 256 + peek_byte(p, off + 2) * 65536 + peek_byte(p, off + 3) * 16777216
+        return wrap_add(wrap_add(wrap_add(peek_byte(p, off), wrap_mul(peek_byte(p, wrap_add(off, 1)), 256)), wrap_mul(peek_byte(p, wrap_add(off, 2)), 65536)), wrap_mul(peek_byte(p, wrap_add(off, 3)), 16777216))
 cc_qr st a b c d:
     unsafe:
-        va: peek_i64(st, a * 8)
-        vb: peek_i64(st, b * 8)
-        vc: peek_i64(st, c * 8)
-        vd: peek_i64(st, d * 8)
-        va: wadd(va, vb)
+        va: peek_i64(st, wrap_mul(a, 8))
+        vb: peek_i64(st, wrap_mul(b, 8))
+        vc: peek_i64(st, wrap_mul(c, 8))
+        vd: peek_i64(st, wrap_mul(d, 8))
+        va: cc_wadd(va, vb)
         vd: wxor(vd, va)
         vd: rotr(vd, 16)
-        vc: wadd(vc, vd)
+        vc: cc_wadd(vc, vd)
         vb: wxor(vb, vc)
         vb: rotr(vb, 20)
-        va: wadd(va, vb)
+        va: cc_wadd(va, vb)
         vd: wxor(vd, va)
         vd: rotr(vd, 24)
-        vc: wadd(vc, vd)
+        vc: cc_wadd(vc, vd)
         vb: wxor(vb, vc)
         vb: rotr(vb, 25)
-        poke_i64(st, a * 8, va)
-        poke_i64(st, b * 8, vb)
-        poke_i64(st, c * 8, vc)
-        poke_i64(st, d * 8, vd)
+        poke_i64(st, wrap_mul(a, 8), va)
+        poke_i64(st, wrap_mul(b, 8), vb)
+        poke_i64(st, wrap_mul(c, 8), vc)
+        poke_i64(st, wrap_mul(d, 8), vd)
 chacha_block key counter nonce out:
     unsafe:
         st: _sov_heap_alloc(128)
@@ -34,8 +36,8 @@ chacha_block key counter nonce out:
         poke_i64(st, 24, 1797285236)
         i: 0
         as long as i < 8
-            poke_i64(st, 32 + i * 8, cc_le32(key, i * 4))
-            i: i + 1
+            poke_i64(st, wrap_add(32, (i * 8)), cc_le32(key, (i * 4)))
+            i: (i + 1)
         poke_i64(st, 96, counter)
         poke_i64(st, 104, cc_le32(nonce, 0))
         poke_i64(st, 112, cc_le32(nonce, 4))
@@ -43,8 +45,8 @@ chacha_block key counter nonce out:
         init: _sov_heap_alloc(128)
         i: 0
         as long as i < 16
-            poke_i64(init, i * 8, peek_i64(st, i * 8))
-            i: i + 1
+            poke_i64(init, (i * 8), peek_i64(st, (i * 8)))
+            i: (i + 1)
         r: 0
         as long as r < 10
             cc_qr(st, 0, 4, 8, 12)
@@ -55,15 +57,15 @@ chacha_block key counter nonce out:
             cc_qr(st, 1, 6, 11, 12)
             cc_qr(st, 2, 7, 8, 13)
             cc_qr(st, 3, 4, 9, 14)
-            r: r + 1
+            r: (r + 1)
         i: 0
         as long as i < 16
-            v: wadd(peek_i64(st, i * 8), peek_i64(init, i * 8))
-            poke_byte(out, i * 4, wand(v, 255))
-            poke_byte(out, i * 4 + 1, wand(shr(v, 8), 255))
-            poke_byte(out, i * 4 + 2, wand(shr(v, 16), 255))
-            poke_byte(out, i * 4 + 3, wand(shr(v, 24), 255))
-            i: i + 1
+            v: cc_wadd(peek_i64(st, (i * 8)), peek_i64(init, (i * 8)))
+            poke_byte(out, (i * 4), wand(v, 255))
+            poke_byte(out, wrap_add((i * 4), 1), wand(shr(v, 8), 255))
+            poke_byte(out, wrap_add((i * 4), 2), wand(shr(v, 16), 255))
+            poke_byte(out, wrap_add((i * 4), 3), wand(shr(v, 24), 255))
+            i: (i + 1)
         _sov_wipe(init, 128)
         _sov_wipe(st, 128)
         _sov_free(init)
@@ -75,9 +77,9 @@ cc_core key nonce counter pt n ct:
         j: 0
         as long as j < n
             if j % 64 is 0
-                 chacha_block(key, counter + j / 64, nonce, ks)
+                 chacha_block(key, wrap_add(counter, (j / 64)), nonce, ks)
             poke_byte(ct, j, wxor(peek_byte(pt, j), peek_byte(ks, j % 64)))
-            j: j + 1
+            j: (j + 1)
         _sov_wipe(ks, 64)
         _sov_free(ks)
         return ct
@@ -100,10 +102,31 @@ cc_state key nonce counter st:
         poke_i32(st, 56, cc_le32(nonce, 4))
         poke_i32(st, 60, cc_le32(nonce, 8))
         return st
-    # Both compiler targets must resolve this module. ARM64 currently has no
-    # hw_avx2_have/hw_chacha20 intrinsic, so use the audited portable core.
+    # These source fallbacks are used only by targets without the x86 builtins.
+    # x86 resolves the intrinsic before a task; ARM64 calls these safe fallbacks.
+hw_avx2_have:
+    unsafe:
+        return 0
+hw_chacha20 st pt ct n unused:
+    unsafe:
+        return 0
 cc_crypt key nonce counter pt n ct:
     unsafe:
-        if n < 0 or n > 16777216 or counter < 0 or counter > 4294705151
+        if n < 0 or n > 16777216 or counter < 0 or counter > 4294967295
             return 0
+        if ((wrap_add(n, 63) / 64) > wrap_sub(4294967296, counter))
+            return 0
+        if hw_avx2_have() is 1
+            st: _sov_heap_alloc(64)
+            defer _sov_free(st)
+            defer _sov_wipe(st, 64)
+            cc_state(key, nonce, counter, st)
+            bulk: wrap_mul((n / 128), 128)
+            hw_chacha20(st, pt, ct, bulk, 0)
+            cc_core(key, nonce, wrap_add(counter, (bulk / 64)), wrap_add(pt, bulk), wrap_sub(n, bulk), wrap_add(ct, bulk))
+            return ct
         return cc_core(key, nonce, counter, pt, n, ct)
+
+cc_wadd a b:
+    unsafe:
+        return band(wrap_add(a, b), 4294967295)

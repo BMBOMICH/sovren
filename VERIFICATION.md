@@ -5808,3 +5808,104 @@ claimed: this compiler exceeds 100 KB, and the fresh retained size gate reports
 116 ms self-translation (7.0 MB/s), versus the recorded 2.5–3.3 ms / 90–150 MB/s
 target. A retained gate's zero exit status is not a claim that those reported
 performance targets were met.
+
+## 2026-11-27 — Agent 5 crypto, TLS and PKIX closeout
+
+Worktree `/root/wt_5`, branch `wt-5`, base `43018ab`; first hardening commit
+`6cd2aa5`. This entry supersedes the earlier Agent 5 audit snapshot. The detailed
+API, ownership, source attribution, limits and reproduction ledger is
+`library/crypto/AUDIT_STATUS.md`. Changes are confined to crypto, TLS, web socket
+limits, the RSA forwarding API, their fixtures/gates/CI workflow and this entry.
+No other agent worktree or compiler/runtime source was changed.
+
+The final acceptance manifest contains **367 gates, all executed successfully**
+in fresh bounded gate processes. Coverage was completed in serial shards;
+interrupted work was resumed from the first uncompleted gate. After the final
+IP/SNI changes, all **138 TLS/PKIX gates** were executed again successfully.
+The run envelope for every WSL compile/test was the shared flock (300-second
+wait with retry), 1 GiB virtual-memory limit, no core dumps or Python bytecode,
+and `timeout -k 2s 15s`. Lock expiration did not count as an execution or result.
+No quick master gate, product optimization flags, threshold relaxation,
+persisted build/result cache or result replay was used.
+
+| Area | Completed implementation and fresh evidence |
+| --- | --- |
+| P1.2 / N20 / N50 | Boolean bitsliced AES fallback, bitsliced key SubWord, AES-NI/ARM public dispatch; FIPS AES-128/192/256 encrypt/decrypt, 197 Wycheproof GCM cases through dispatched and forced portable AES/GHASH on each ISA; pinned upstream dudect on exact emitted portable code |
+| P1.3 | Mask-based fixed-work P-256, complete exceptional-point selection, strict DER/scalar/point checks; all 474 Wycheproof ECDSA cases and 16 native/portable scalar differentials on each ISA |
+| Curves | All 518 X25519 and 150 Ed25519 cases, RFC 7748/8032 answers, portable X25519 corpus on both ISAs; 75 emitted Sovren helper ranges per ISA, complete native-kernel branch/divide inventories, 12 x86 emitted-call-graph secret-taint profiles |
+| AEAD / N49 | Correct ChaChaPoly padding and Poly1305 sentinel; atomic full-tag GCM/ChaChaPoly open; 197 GCM, 316 ChaChaPoly cases per ISA, 13 in-place boundary sizes with every tag-byte/key/nonce/AAD/ciphertext/length negative, 12 SHA-256 endian/padding boundaries |
+| vault/auth/secret / N31 | Private contexts, tags and scratch, no module-level value cells across crypto/TLS/web; 100,000-iteration KDF floor retained, bounded parsing/passwords, prepared private HMAC states, persisted roundtrips/tamper/wrong-credential checks; private no-follow/single-link/mode checks, pinned parent, atomic rename and file/directory fsync |
+| P1.9 | Actual `use rsa` module and matching README; public RSA/SHA-256 PKCS#1 v1.5/PSS positives and malformed/range/length negatives on both ISAs |
+| TLS / N19 | Bounded DER/certificate/record/handshake parsing, correct signed-certificate slice, 32-byte TLS 1.2 X25519 premaster, DNS-only SNI, legacy protocols disabled, strict 1.3 authentication order, fragmented/coalesced handshake streams, authenticated closure, KeyUpdate |
+| PKIX / identity | Explicit certificate anchors, path search/signatures/validity/KU/EKU/pathLen/critical extensions, RFC 4518 Unicode issuer/subject normalization, DNS/IP SAN identity, name constraints and policy/mapping controls; 43 generated path cases, 12 Unicode comparisons, 64 pinned external x509-limbo cases per ISA, plus ClientHello/IP boundaries |
+| Network/resource gates | Live OpenSSL TLS 1.2/1.3 GET with 512-byte record fragmentation, wrong-host and untrusted-root negatives on both ISAs; measured send/receive timeout, expired deadline, transcript/response caps |
+| Source/lifecycle/CI | Native and Unicode source bytes reproduce on both ISAs; strace/QEMU-strace show fresh RW→RX mappings and complete unmapping; canonical source/state checks and no-cache policy pass; full crypto acceptance wired into its own CI workflow |
+
+The acceptance group totals are source **6**, vectors **138**, portable **46**,
+storage **16**, PKIX **110**, TLS **28**, constant-time **18**, performance **5**.
+Fixtures are immutable source inputs with pinned hashes and original licenses.
+The x509-limbo selection is 56 name-constraint/policy-control and eight applicable
+path-length cases at `b12423782a88abead01141fa6582254e3eb49e74`; all selected
+expected results are enforced without result-based skips. It is not the entire
+upstream corpus. Hosted CI has been configured; a hosted CI run is not claimed
+as a local result.
+
+On x86, the final fixed/random AES timing smoke had Welch t=1.593; the
+2,000-sample first/last bad-tag checks had t=0.671 (GCM) and -0.471 (ChaChaPoly).
+Upstream dudect completed 160,000 S-box invocation attempts and 32,000 complete
+key-expansion/portable-encryption attempts, with the first batch used as
+warm-up. No leakage evidence was detected in these bounded runs. Exact-emitted
+x86 taint found no secret-dependent branch or address in its exercised call
+graphs. Source/disassembly review distinguishes public loop/feature/decoder
+branches from secret selection; this evidence is not a universal formal proof.
+
+Seven fresh interleaved processes per lane, pinned to one allowed x86 CPU,
+compared complete output bytes with the independent OpenSSL C implementation.
+The table records repeated-operation medians for the final implementation:
+
+| Profile | Timed work | Sovren ns | OpenSSL ns | Ratio | Target |
+| --- | --- | ---: | ---: | ---: | --- |
+| SHA-256 | 8 × 1 MiB | 25,336,281 | 15,626,682 | 1.621 | <=2x PASS |
+| AES-128 ECB | 8 × 1,600,000 B | 2,787,686 | 1,956,160 | 1.425 | <=2x PASS |
+| ChaCha20 | 8 × 1 MiB | 3,347,603 | 2,440,875 | 1.371 | <=2x PASS |
+| X25519 | 128 derivations | 6,760,508 | 3,718,415 | 1.818 | <=2x PASS |
+| AES-GCM | 16 × 64 KiB | 2,380,273 | 1,476,845 | 1.612 | <=2x PASS |
+
+Cold single-operation ratios were respectively 1.087 / 0.370 / 0.320 / 0.065 for
+SHA/AES/ChaCha/X25519. These include first-call setup and are distinct from
+repeated throughput. The repeated C lanes reuse key/provider context setup;
+Sovren X25519/GCM still map, seal and unmap their private native code on each
+timed operation. Complete byte oracles passed before timing results were
+accepted. No disk cache is used by these paths.
+
+Historical misses remain failures in this evidence: GCM **38.02x**
+(54,613,500 / 1,436,600 ns), then **9.98x**; X25519 **2.704x, 2.127x, 2.005x**
+and the subsequently discarded fully inlined image's **2.281x**. Native GHASH
+and the compact X25519 inversion/mapping implementation remedied these in the
+fresh final runs above. Future measured misses still fail the unchanged <=2x
+gate.
+
+Toolchain: WSL2 Linux x86-64, GCC 13.3.0, cross-GCC 13.3.0, OpenSSL 3.0.13,
+QEMU 8.2.2. Shipped compiler hashes remained unchanged:
+
+```
+x86-64 294853ffa4aaa01385e32c84334bd4a76c4e95654de4c4161b96354fcb2e0bdd
+ARM64  34d9ceff8d9ca577175b6b2dfcecddca59aa8ad5be422cc4c7521e7f21f0c992
+```
+
+The implemented TLS profile is X25519/AES-128-GCM/SHA-256 with RSA-PSS handshake
+authentication; certificate signatures support RSA-SHA256, ECDSA-P256-SHA256
+and Ed25519. Unsupported algorithm/critical-extension/protocol profiles fail
+closed. Resumption/PSK/HRR/client-auth negotiation, CRL/OCSP retrieval, OS trust
+discovery and the pre-existing high-level web/DNS placeholder APIs are not
+advertised as implemented. Explicit trust, supported PKIX paths, real TLS
+requests and web socket bounds are the verified API surface.
+
+**UNVERIFIED — native ARM64 timing and throughput.** `uname` identifies the
+available host and CPU as x86-64. ARM64 binaries execute through QEMU user-mode;
+there is no native ARM64 execution host available here. Emulation provides
+functional bytes and disassembly, not native instruction latency or leakage
+measurements. Actual ARM64 dudect/timing and the native <=2x throughput target
+require ARM64 hardware. All feasible local correctness, emitted-assembly,
+interop, storage, resource and x86 timing/performance checks above completed;
+QEMU timing is never substituted for hardware qualification.

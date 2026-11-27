@@ -12,3 +12,13 @@ Upstream dudect header: oreparaz/dudect commit `dc269651fb2567e46755cfb2a13d3875
 The adjacent dudect.LICENSE is the original license. These are source fixtures.
 
 P256 JSON SHA-256: `96b1007d5fc3ae7338bd7cb242401f03a919adde95be60864619f0a64e2c3575`.
+
+The selected x509-limbo source corpus is pinned to commit
+`b12423782a88abead01141fa6582254e3eb49e74`. `x509_limbo.json` contains all 56
+name-constraint and policy-control cases and eight path-length cases that do
+not request an application-specific maximum chain depth (64 total). Every
+selected case is executed with its upstream expected result, peer identity,
+trust certificates, intermediate bag and validation time. The source corpus
+SHA-256, selection rule and original descriptions accompany the fixtures;
+`X509_LIMBO_LICENSE` is the upstream Apache-2.0 license. This is checked-in
+test input, never a persisted network or test-result cache.

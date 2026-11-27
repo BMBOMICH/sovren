@@ -1,58 +1,152 @@
+# PBKDF2-HMAC-SHA256 with private, reusable HMAC prefix states.
+# Each operation computes the ipad/opad compression once, then reuses bounded
+# scratch. Dispatch depends only on public CPU features, never password bytes.
 use hmac
 use mem
 use bit32
-pbkdf2_sha256 pw pw_n salt salt_n iters n out:
+pb_init st:
     unsafe:
-        if out is 0
+        poke_i32(st, 0, 1779033703)
+        poke_i32(st, 4, 3144134277)
+        poke_i32(st, 8, 1013904242)
+        poke_i32(st, 12, 2773480762)
+        poke_i32(st, 16, 1359893119)
+        poke_i32(st, 20, 2600822924)
+        poke_i32(st, 24, 528734635)
+        poke_i32(st, 28, 1541459225)
+        return 0
+pb_blocks cx data n:
+    unsafe:
+        if peek_i64(cx, 512) is 1
+            hw_sha256(cx + 320, data, n / 64, cx + 64)
+        if not
+            sw_sha256(cx + 320, data, n / 64, cx + 64)
+        return 0
+pb_digest st out:
+    unsafe:
+        i: 0
+        as long as i < 8
+            w: peek_i32(st, i * 4)
+            poke_byte(out, i * 4, band(bshr(w, 24), 255))
+            poke_byte(out, i * 4 + 1, band(bshr(w, 16), 255))
+            poke_byte(out, i * 4 + 2, band(bshr(w, 8), 255))
+            poke_byte(out, i * 4 + 3, band(w, 255))
+            i: i + 1
+        return 0
+pb_hmac cx msg n out:
+    unsafe:
+        st: cx + 320
+        tail: cx + 352
+        mem_copy(st, cx, 32)
+        full: n / 64 * 64
+        if full > 0
+            pb_blocks(cx, msg, full)
+        rem: n - full
+        total: 64
+        if rem >= 56
+            total: 128
+        mem_zero(tail, 128)
+        mem_copy(tail, msg + full, rem)
+        poke_byte(tail, rem, 128)
+        bits: bshl(n + 64, 3)
+        i: 0
+        as long as i < 8
+            poke_byte(tail, total - 1 - i, band(bshr(bits, i * 8), 255))
+            i: i + 1
+        pb_blocks(cx, tail, total)
+        pb_digest(st, tail)
+        mem_zero(tail + 32, 32)
+        poke_byte(tail, 32, 128)
+        # The outer message is the 64-byte opad and 32-byte inner digest.
+        poke_byte(tail, 62, 3)
+        mem_copy(st, cx + 32, 32)
+        pb_blocks(cx, tail, 64)
+        pb_digest(st, out)
+        return out
+pbkdf2_core cfg pw salt out hardware:
+    unsafe:
+        pw_n: peek_i64(cfg, 0)
+        salt_n: peek_i64(cfg, 8)
+        iters: peek_i64(cfg, 16)
+        n: peek_i64(cfg, 24)
+        if out is 0 or pw_n < 0 or salt_n < 0 or iters < 1 or n < 1
             return 0
-        if pw_n < 0
+        if pw_n > 2305843009213693951 or salt_n > 2305843009213693883
             return 0
-        if salt_n < 0
+        if pw_n > 0 and pw is 0
             return 0
-        if salt_n > 9223372036854775803
+        if salt_n > 0 and salt is 0
             return 0
-        if iters < 1
-            return 0
-        if n < 1
-            return 0
-        # The four-byte block index must never wrap back to block zero.
+        # RFC 8018's four-byte block counter must never wrap to block zero.
         if n > 137438953440
             return 0
+        cx: _sov_heap_alloc(520)
+        kb: _sov_heap_alloc(65)
         sb: _sov_heap_alloc(salt_n + 4)
-        j: salt_n
-        mem_copy(sb, salt, salt_n)
         u: _sov_heap_alloc(32)
         t: _sov_heap_alloc(32)
+        poke_i64(cx, 512, hardware)
+        i: 0
+        as long as i < 64
+            poke_i32(cx, 64 + i * 4, sha_k(i))
+            i: i + 1
+        hmac_block(pw, pw_n, kb)
+        i: 0
+        as long as i < 64
+            poke_byte(cx + 352, i, wxor(peek_byte(kb, i), 54))
+            i: i + 1
+        pb_init(cx + 320)
+        pb_blocks(cx, cx + 352, 64)
+        mem_copy(cx, cx + 320, 32)
+        i: 0
+        as long as i < 64
+            poke_byte(cx + 352, i, wxor(peek_byte(kb, i), 92))
+            i: i + 1
+        pb_init(cx + 320)
+        pb_blocks(cx, cx + 352, 64)
+        mem_copy(cx + 32, cx + 320, 32)
+        _sov_wipe(kb, 65)
+        _sov_free(kb)
+        mem_copy(sb, salt, salt_n)
         done: 0
-        i: 1
+        block: 1
         as long as done < n
-            poke_byte(sb, salt_n, wand(shr(i, 24), 255))
-            poke_byte(sb, salt_n + 1, wand(shr(i, 16), 255))
-            poke_byte(sb, salt_n + 2, wand(shr(i, 8), 255))
-            poke_byte(sb, salt_n + 3, wand(i, 255))
-            hmac_raw(pw, pw_n, sb, salt_n + 4, u)
-            j: 32
+            poke_byte(sb, salt_n, band(bshr(block, 24), 255))
+            poke_byte(sb, salt_n + 1, band(bshr(block, 16), 255))
+            poke_byte(sb, salt_n + 2, band(bshr(block, 8), 255))
+            poke_byte(sb, salt_n + 3, band(block, 255))
+            pb_hmac(cx, sb, salt_n + 4, u)
             mem_copy(t, u, 32)
             c: 1
             as long as c < iters
-                hmac_raw(pw, pw_n, u, 32, u)
+                pb_hmac(cx, u, 32, u)
                 j: 0
                 as long as j < 32
                     poke_byte(t, j, wxor(peek_byte(t, j), peek_byte(u, j)))
                     j: j + 1
                 c: c + 1
             take: 32
-            if n - done < 32
-                 take: n - done
-            j: 0
-            as long as j < take
-                poke_byte(out, done + j, peek_byte(t, j))
-                j: j + 1
+            if n - done < take
+                take: n - done
+            mem_copy(out + done, t, take)
             done: done + take
-            i: i + 1
+            block: block + 1
+        _sov_wipe(cx, 520)
         _sov_wipe(u, 32)
         _sov_wipe(t, 32)
+        _sov_wipe(sb, salt_n + 4)
+        _sov_free(cx)
         _sov_free(u)
         _sov_free(t)
         _sov_free(sb)
         return 1
+pbkdf2_sha256 pw pw_n salt salt_n iters n out:
+    unsafe:
+        cfg: _sov_heap_alloc(32)
+        poke_i64(cfg, 0, pw_n)
+        poke_i64(cfg, 8, salt_n)
+        poke_i64(cfg, 16, iters)
+        poke_i64(cfg, 24, n)
+        ok: pbkdf2_core(cfg, pw, salt, out, hw_sha_have())
+        _sov_free(cfg)
+        return ok

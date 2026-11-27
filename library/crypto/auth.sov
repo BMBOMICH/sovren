@@ -4,11 +4,23 @@ use pbkdf2
 use hex
 use constant
 use token
-use store
+use crypto/secret_file
 use mem
 use secret
 use num
 use bit32
+auth_name_ok name:
+    unsafe:
+        n: str_len(name)
+        if n < 1 or n > 256
+            return 0
+        i: 0
+        as long as i < n
+            c: peek_byte(name, i)
+            if c < 33 or c > 126 or c is 124
+                return 0
+            i: i + 1
+        return 1
 auth_num s:
     unsafe:
         v: 0
@@ -53,8 +65,10 @@ auth_add_iters path name pass iters:
              return 0
         if iters > 10000000
              return 0
+        if auth_name_ok(name) is 0 or str_len(pass) > 16384
+            return 0
         x: str_cat(auth_line(name, pass, iters), "\n")
-        return file_append_secret(path, x)
+        return sf_append(path, x, str_len(x))
 auth_add path name pass:
     unsafe:
         return auth_add_iters(path, name, pass, 100000)
@@ -76,9 +90,13 @@ auth_find text name:
         return blank
 auth_check path name pass:
     unsafe:
-        text: file_read_all(path)
-        if text is 0
-             return 0
+        if auth_name_ok(name) is 0 or str_len(pass) > 16384
+            return 0
+        box: sf_read(path, 16777216)
+        if box is 0
+            return 0
+        defer _sov_free(box)
+        text: as text box + 8
         line: auth_find(text, name)
         if str_empty(line) is 1
              return 0

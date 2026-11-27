@@ -1,117 +1,262 @@
+# Internal field/word arithmetic uses explicit wrapping intrinsics.
+# This prevents secret-dependent checked-overflow branches in emitted code.
+use crypto/native
 # unsafe-module
 use mem
 
 fe_zero out:
     unsafe:
-        i: 0
-        as long as i < 10
-            poke_i64(out, i * 8, 0)
-            i: i + 1
+        poke_i64(out, 0, 0)
+        poke_i64(out, 8, 0)
+        poke_i64(out, 16, 0)
+        poke_i64(out, 24, 0)
+        poke_i64(out, 32, 0)
+        poke_i64(out, 40, 0)
+        poke_i64(out, 48, 0)
+        poke_i64(out, 56, 0)
+        poke_i64(out, 64, 0)
+        poke_i64(out, 72, 0)
         return 0
 
 fe_copy out a:
     unsafe:
-        i: 0
-        as long as i < 10
-            poke_i64(out, i * 8, peek_i64(a, i * 8))
-            i: i + 1
+        poke_i64(out, 0, peek_i64(a, 0))
+        poke_i64(out, 8, peek_i64(a, 8))
+        poke_i64(out, 16, peek_i64(a, 16))
+        poke_i64(out, 24, peek_i64(a, 24))
+        poke_i64(out, 32, peek_i64(a, 32))
+        poke_i64(out, 40, peek_i64(a, 40))
+        poke_i64(out, 48, peek_i64(a, 48))
+        poke_i64(out, 56, peek_i64(a, 56))
+        poke_i64(out, 64, peek_i64(a, 64))
+        poke_i64(out, 72, peek_i64(a, 72))
         return 0
 
-    # Fixed carry propagation followed by a masked subtraction of 2^255-19.
-    # Limbs are radix 2^26, except the top limb (21 bits). Arithmetic shifts
-    # implement floor division for negative limbs without a secret sign branch.
 fe_reduce f:
     unsafe:
-        k: 0
-        as long as k < 3
-            i: 0
-            as long as i < 9
-                v: peek_i64(f, i * 8)
-                c: bsar(v, 26)
-                poke_i64(f, i * 8, band(v, 67108863))
-                poke_i64(f, (i + 1) * 8, peek_i64(f, (i + 1) * 8) + c)
-                i: i + 1
-            v: peek_i64(f, 72)
-            c: bsar(v, 21)
-            poke_i64(f, 72, band(v, 2097151))
-            poke_i64(f, 0, peek_i64(f, 0) + 19 * c)
-            k: k + 1
-        # After the bounded carries, adding 19 detects the canonical subtraction.
-        carry: bshr(peek_i64(f, 0) + 19, 26)
-        i: 1
-        as long as i < 9
-            carry: bshr(peek_i64(f, i * 8) + carry, 26)
-            i: i + 1
-        carry: bshr(peek_i64(f, 72) + carry, 21)
-        v: peek_i64(f, 0) + 19 * carry
-        poke_i64(f, 0, band(v, 67108863))
-        carry: bshr(v, 26)
-        i: 1
-        as long as i < 9
-            v: peek_i64(f, i * 8) + carry
-            poke_i64(f, i * 8, band(v, 67108863))
-            carry: bshr(v, 26)
-            i: i + 1
-        poke_i64(f, 72, band(peek_i64(f, 72) + carry, 2097151))
+        v0: peek_i64(f, 0)
+        v1: peek_i64(f, 8)
+        v2: peek_i64(f, 16)
+        v3: peek_i64(f, 24)
+        v4: peek_i64(f, 32)
+        v5: peek_i64(f, 40)
+        v6: peek_i64(f, 48)
+        v7: peek_i64(f, 56)
+        v8: peek_i64(f, 64)
+        v9: peek_i64(f, 72)
+        v1: wrap_add(v1, bsar(v0, 26))
+        v0: band(v0, 67108863)
+        v2: wrap_add(v2, bsar(v1, 26))
+        v1: band(v1, 67108863)
+        v3: wrap_add(v3, bsar(v2, 26))
+        v2: band(v2, 67108863)
+        v4: wrap_add(v4, bsar(v3, 26))
+        v3: band(v3, 67108863)
+        v5: wrap_add(v5, bsar(v4, 26))
+        v4: band(v4, 67108863)
+        v6: wrap_add(v6, bsar(v5, 26))
+        v5: band(v5, 67108863)
+        v7: wrap_add(v7, bsar(v6, 26))
+        v6: band(v6, 67108863)
+        v8: wrap_add(v8, bsar(v7, 26))
+        v7: band(v7, 67108863)
+        v9: wrap_add(v9, bsar(v8, 26))
+        v8: band(v8, 67108863)
+        v0: wrap_add(v0, wrap_mul(19, bsar(v9, 21)))
+        v9: band(v9, 2097151)
+        v1: wrap_add(v1, bsar(v0, 26))
+        v0: band(v0, 67108863)
+        v2: wrap_add(v2, bsar(v1, 26))
+        v1: band(v1, 67108863)
+        v3: wrap_add(v3, bsar(v2, 26))
+        v2: band(v2, 67108863)
+        v4: wrap_add(v4, bsar(v3, 26))
+        v3: band(v3, 67108863)
+        v5: wrap_add(v5, bsar(v4, 26))
+        v4: band(v4, 67108863)
+        v6: wrap_add(v6, bsar(v5, 26))
+        v5: band(v5, 67108863)
+        v7: wrap_add(v7, bsar(v6, 26))
+        v6: band(v6, 67108863)
+        v8: wrap_add(v8, bsar(v7, 26))
+        v7: band(v7, 67108863)
+        v9: wrap_add(v9, bsar(v8, 26))
+        v8: band(v8, 67108863)
+        v0: wrap_add(v0, wrap_mul(19, bsar(v9, 21)))
+        v9: band(v9, 2097151)
+        v1: wrap_add(v1, bsar(v0, 26))
+        v0: band(v0, 67108863)
+        v2: wrap_add(v2, bsar(v1, 26))
+        v1: band(v1, 67108863)
+        v3: wrap_add(v3, bsar(v2, 26))
+        v2: band(v2, 67108863)
+        v4: wrap_add(v4, bsar(v3, 26))
+        v3: band(v3, 67108863)
+        v5: wrap_add(v5, bsar(v4, 26))
+        v4: band(v4, 67108863)
+        v6: wrap_add(v6, bsar(v5, 26))
+        v5: band(v5, 67108863)
+        v7: wrap_add(v7, bsar(v6, 26))
+        v6: band(v6, 67108863)
+        v8: wrap_add(v8, bsar(v7, 26))
+        v7: band(v7, 67108863)
+        v9: wrap_add(v9, bsar(v8, 26))
+        v8: band(v8, 67108863)
+        v0: wrap_add(v0, wrap_mul(19, bsar(v9, 21)))
+        v9: band(v9, 2097151)
+        carry: bshr(wrap_add(v0, 19), 26)
+        carry: bshr(wrap_add(v1, carry), 26)
+        carry: bshr(wrap_add(v2, carry), 26)
+        carry: bshr(wrap_add(v3, carry), 26)
+        carry: bshr(wrap_add(v4, carry), 26)
+        carry: bshr(wrap_add(v5, carry), 26)
+        carry: bshr(wrap_add(v6, carry), 26)
+        carry: bshr(wrap_add(v7, carry), 26)
+        carry: bshr(wrap_add(v8, carry), 26)
+        carry: bshr(wrap_add(v9, carry), 21)
+        v0: wrap_add(v0, wrap_mul(19, carry))
+        v1: wrap_add(v1, bshr(v0, 26))
+        poke_i64(f, 0, band(v0, 67108863))
+        v2: wrap_add(v2, bshr(v1, 26))
+        poke_i64(f, 8, band(v1, 67108863))
+        v3: wrap_add(v3, bshr(v2, 26))
+        poke_i64(f, 16, band(v2, 67108863))
+        v4: wrap_add(v4, bshr(v3, 26))
+        poke_i64(f, 24, band(v3, 67108863))
+        v5: wrap_add(v5, bshr(v4, 26))
+        poke_i64(f, 32, band(v4, 67108863))
+        v6: wrap_add(v6, bshr(v5, 26))
+        poke_i64(f, 40, band(v5, 67108863))
+        v7: wrap_add(v7, bshr(v6, 26))
+        poke_i64(f, 48, band(v6, 67108863))
+        v8: wrap_add(v8, bshr(v7, 26))
+        poke_i64(f, 56, band(v7, 67108863))
+        v9: wrap_add(v9, bshr(v8, 26))
+        poke_i64(f, 64, band(v8, 67108863))
+        poke_i64(f, 72, band(v9, 2097151))
         return 0
+
 fe_add out a b:
     unsafe:
-        i: 0
-        as long as i < 10
-            poke_i64(out, i * 8, peek_i64(a, i * 8) + peek_i64(b, i * 8))
-            i: i + 1
+        poke_i64(out, 0, wrap_add(peek_i64(a, 0), peek_i64(b, 0)))
+        poke_i64(out, 8, wrap_add(peek_i64(a, 8), peek_i64(b, 8)))
+        poke_i64(out, 16, wrap_add(peek_i64(a, 16), peek_i64(b, 16)))
+        poke_i64(out, 24, wrap_add(peek_i64(a, 24), peek_i64(b, 24)))
+        poke_i64(out, 32, wrap_add(peek_i64(a, 32), peek_i64(b, 32)))
+        poke_i64(out, 40, wrap_add(peek_i64(a, 40), peek_i64(b, 40)))
+        poke_i64(out, 48, wrap_add(peek_i64(a, 48), peek_i64(b, 48)))
+        poke_i64(out, 56, wrap_add(peek_i64(a, 56), peek_i64(b, 56)))
+        poke_i64(out, 64, wrap_add(peek_i64(a, 64), peek_i64(b, 64)))
+        poke_i64(out, 72, wrap_add(peek_i64(a, 72), peek_i64(b, 72)))
         fe_reduce(out)
         return 0
 
 fe_sub out a b:
     unsafe:
-        i: 0
-        as long as i < 10
-            w: 134217726
-            if i is 0
-                w: 134217690
-            if i is 9
-                w: 4194302
-            poke_i64(out, i * 8, peek_i64(a, i * 8) + w - peek_i64(b, i * 8))
-            i: i + 1
+        poke_i64(out, 0, wrap_sub(wrap_add(peek_i64(a, 0), 134217690), peek_i64(b, 0)))
+        poke_i64(out, 8, wrap_sub(wrap_add(peek_i64(a, 8), 134217726), peek_i64(b, 8)))
+        poke_i64(out, 16, wrap_sub(wrap_add(peek_i64(a, 16), 134217726), peek_i64(b, 16)))
+        poke_i64(out, 24, wrap_sub(wrap_add(peek_i64(a, 24), 134217726), peek_i64(b, 24)))
+        poke_i64(out, 32, wrap_sub(wrap_add(peek_i64(a, 32), 134217726), peek_i64(b, 32)))
+        poke_i64(out, 40, wrap_sub(wrap_add(peek_i64(a, 40), 134217726), peek_i64(b, 40)))
+        poke_i64(out, 48, wrap_sub(wrap_add(peek_i64(a, 48), 134217726), peek_i64(b, 48)))
+        poke_i64(out, 56, wrap_sub(wrap_add(peek_i64(a, 56), 134217726), peek_i64(b, 56)))
+        poke_i64(out, 64, wrap_sub(wrap_add(peek_i64(a, 64), 134217726), peek_i64(b, 64)))
+        poke_i64(out, 72, wrap_sub(wrap_add(peek_i64(a, 72), 4194302), peek_i64(b, 72)))
         fe_reduce(out)
         return 0
 
 fe_mul out a b:
     unsafe:
-        t: _sov_heap_alloc(160)
-        i: 0
-        as long as i < 20
-            poke_i64(t, i * 8, 0)
-            i: i + 1
-        i: 0
-        as long as i < 10
-            ai: peek_i64(a, i * 8)
-            j: 0
-            as long as j < 10
-                idx: (i + j) * 8
-                poke_i64(t, idx, peek_i64(t, idx) + ai * peek_i64(b, j * 8))
-                j: j + 1
-            i: i + 1
-        k: 0
-        as long as k < 19
-            vk: peek_i64(t, k * 8)
-            ck: bshr(vk, 26)
-            poke_i64(t, k * 8, band(vk, 67108863))
-            poke_i64(t, (k + 1) * 8, peek_i64(t, (k + 1) * 8) + ck)
-            k: k + 1
-        i: 10
-        as long as i < 20
-            m: (i - 10) * 8
-            poke_i64(t, m, peek_i64(t, m) + 608 * peek_i64(t, i * 8))
-            i: i + 1
-        i: 0
-        as long as i < 10
-            poke_i64(out, i * 8, peek_i64(t, i * 8))
-            i: i + 1
+        a0: peek_i64(a, 0)
+        a1: peek_i64(a, 8)
+        a2: peek_i64(a, 16)
+        a3: peek_i64(a, 24)
+        a4: peek_i64(a, 32)
+        a5: peek_i64(a, 40)
+        a6: peek_i64(a, 48)
+        a7: peek_i64(a, 56)
+        a8: peek_i64(a, 64)
+        a9: peek_i64(a, 72)
+        b0: peek_i64(b, 0)
+        b1: peek_i64(b, 8)
+        b2: peek_i64(b, 16)
+        b3: peek_i64(b, 24)
+        b4: peek_i64(b, 32)
+        b5: peek_i64(b, 40)
+        b6: peek_i64(b, 48)
+        b7: peek_i64(b, 56)
+        b8: peek_i64(b, 64)
+        b9: peek_i64(b, 72)
+        h0: wrap_mul(a0, b0)
+        h1: wrap_add(wrap_mul(a0, b1), wrap_mul(a1, b0))
+        h2: wrap_add(wrap_add(wrap_mul(a0, b2), wrap_mul(a1, b1)), wrap_mul(a2, b0))
+        h3: wrap_add(wrap_add(wrap_add(wrap_mul(a0, b3), wrap_mul(a1, b2)), wrap_mul(a2, b1)), wrap_mul(a3, b0))
+        h4: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b4), wrap_mul(a1, b3)), wrap_mul(a2, b2)), wrap_mul(a3, b1)), wrap_mul(a4, b0))
+        h5: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b5), wrap_mul(a1, b4)), wrap_mul(a2, b3)), wrap_mul(a3, b2)), wrap_mul(a4, b1)), wrap_mul(a5, b0))
+        h6: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b6), wrap_mul(a1, b5)), wrap_mul(a2, b4)), wrap_mul(a3, b3)), wrap_mul(a4, b2)), wrap_mul(a5, b1)), wrap_mul(a6, b0))
+        h7: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b7), wrap_mul(a1, b6)), wrap_mul(a2, b5)), wrap_mul(a3, b4)), wrap_mul(a4, b3)), wrap_mul(a5, b2)), wrap_mul(a6, b1)), wrap_mul(a7, b0))
+        h8: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b8), wrap_mul(a1, b7)), wrap_mul(a2, b6)), wrap_mul(a3, b5)), wrap_mul(a4, b4)), wrap_mul(a5, b3)), wrap_mul(a6, b2)), wrap_mul(a7, b1)), wrap_mul(a8, b0))
+        h9: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a0, b9), wrap_mul(a1, b8)), wrap_mul(a2, b7)), wrap_mul(a3, b6)), wrap_mul(a4, b5)), wrap_mul(a5, b4)), wrap_mul(a6, b3)), wrap_mul(a7, b2)), wrap_mul(a8, b1)), wrap_mul(a9, b0))
+        h10: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a1, b9), wrap_mul(a2, b8)), wrap_mul(a3, b7)), wrap_mul(a4, b6)), wrap_mul(a5, b5)), wrap_mul(a6, b4)), wrap_mul(a7, b3)), wrap_mul(a8, b2)), wrap_mul(a9, b1))
+        h11: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a2, b9), wrap_mul(a3, b8)), wrap_mul(a4, b7)), wrap_mul(a5, b6)), wrap_mul(a6, b5)), wrap_mul(a7, b4)), wrap_mul(a8, b3)), wrap_mul(a9, b2))
+        h12: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a3, b9), wrap_mul(a4, b8)), wrap_mul(a5, b7)), wrap_mul(a6, b6)), wrap_mul(a7, b5)), wrap_mul(a8, b4)), wrap_mul(a9, b3))
+        h13: wrap_add(wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a4, b9), wrap_mul(a5, b8)), wrap_mul(a6, b7)), wrap_mul(a7, b6)), wrap_mul(a8, b5)), wrap_mul(a9, b4))
+        h14: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(a5, b9), wrap_mul(a6, b8)), wrap_mul(a7, b7)), wrap_mul(a8, b6)), wrap_mul(a9, b5))
+        h15: wrap_add(wrap_add(wrap_add(wrap_mul(a6, b9), wrap_mul(a7, b8)), wrap_mul(a8, b7)), wrap_mul(a9, b6))
+        h16: wrap_add(wrap_add(wrap_mul(a7, b9), wrap_mul(a8, b8)), wrap_mul(a9, b7))
+        h17: wrap_add(wrap_mul(a8, b9), wrap_mul(a9, b8))
+        h18: wrap_mul(a9, b9)
+        h19: 0
+        h1: wrap_add(h1, bshr(h0, 26))
+        h0: band(h0, 67108863)
+        h2: wrap_add(h2, bshr(h1, 26))
+        h1: band(h1, 67108863)
+        h3: wrap_add(h3, bshr(h2, 26))
+        h2: band(h2, 67108863)
+        h4: wrap_add(h4, bshr(h3, 26))
+        h3: band(h3, 67108863)
+        h5: wrap_add(h5, bshr(h4, 26))
+        h4: band(h4, 67108863)
+        h6: wrap_add(h6, bshr(h5, 26))
+        h5: band(h5, 67108863)
+        h7: wrap_add(h7, bshr(h6, 26))
+        h6: band(h6, 67108863)
+        h8: wrap_add(h8, bshr(h7, 26))
+        h7: band(h7, 67108863)
+        h9: wrap_add(h9, bshr(h8, 26))
+        h8: band(h8, 67108863)
+        h10: wrap_add(h10, bshr(h9, 26))
+        h9: band(h9, 67108863)
+        h11: wrap_add(h11, bshr(h10, 26))
+        h10: band(h10, 67108863)
+        h12: wrap_add(h12, bshr(h11, 26))
+        h11: band(h11, 67108863)
+        h13: wrap_add(h13, bshr(h12, 26))
+        h12: band(h12, 67108863)
+        h14: wrap_add(h14, bshr(h13, 26))
+        h13: band(h13, 67108863)
+        h15: wrap_add(h15, bshr(h14, 26))
+        h14: band(h14, 67108863)
+        h16: wrap_add(h16, bshr(h15, 26))
+        h15: band(h15, 67108863)
+        h17: wrap_add(h17, bshr(h16, 26))
+        h16: band(h16, 67108863)
+        h18: wrap_add(h18, bshr(h17, 26))
+        h17: band(h17, 67108863)
+        h19: wrap_add(h19, bshr(h18, 26))
+        h18: band(h18, 67108863)
+        poke_i64(out, 0, wrap_add(h0, wrap_mul(608, h10)))
+        poke_i64(out, 8, wrap_add(h1, wrap_mul(608, h11)))
+        poke_i64(out, 16, wrap_add(h2, wrap_mul(608, h12)))
+        poke_i64(out, 24, wrap_add(h3, wrap_mul(608, h13)))
+        poke_i64(out, 32, wrap_add(h4, wrap_mul(608, h14)))
+        poke_i64(out, 40, wrap_add(h5, wrap_mul(608, h15)))
+        poke_i64(out, 48, wrap_add(h6, wrap_mul(608, h16)))
+        poke_i64(out, 56, wrap_add(h7, wrap_mul(608, h17)))
+        poke_i64(out, 64, wrap_add(h8, wrap_mul(608, h18)))
+        poke_i64(out, 72, wrap_add(h9, wrap_mul(608, h19)))
         fe_reduce(out)
-        _sov_wipe(t, 160)
-        _sov_free(t)
         return 0
 
 fe_sqr out a:
@@ -126,8 +271,8 @@ x_decode out b:
             bv: band(bshr(peek_byte(b, bit / 8), bit % 8), 1)
             lmb: bit / 26
             sh: bit % 26
-            poke_i64(out, lmb * 8, bor(peek_i64(out, lmb * 8), bshl(bv, sh)))
-            bit: bit + 1
+            poke_i64(out, wrap_mul(lmb, 8), bor(peek_i64(out, wrap_mul(lmb, 8)), bshl(bv, sh)))
+            bit: (bit + 1)
         fe_reduce(out)
         return 0
 x_encode f out:
@@ -138,57 +283,141 @@ x_encode f out:
         mem_zero(out, 32)
         bit: 0
         as long as bit < 255
-            bv: band(bshr(peek_i64(q, (bit / 26) * 8), bit % 26), 1)
+            bv: band(bshr(peek_i64(q, wrap_mul((bit / 26), 8)), (bit % 26)), 1)
             bi: bit / 8
             poke_byte(out, bi, bor(peek_byte(out, bi), bshl(bv, bit % 8)))
-            bit: bit + 1
+            bit: (bit + 1)
         _sov_wipe(q, 80)
         _sov_free(q)
         return 0
 x_invert out z:
     unsafe:
-        r: _sov_heap_alloc(80)
-        fe_zero(r)
-        poke_i64(r, 0, 1)
-        i: 254
-        as long as i >= 0
-            fe_sqr(r, r)
-            bit: 1
-            if i is 2
-                 bit: 0
-            if i is 4
-                 bit: 0
-            if bit is 1
-                 fe_mul(r, r, z)
-            i: i - 1
-        fe_copy(out, r)
-        _sov_wipe(r, 80)
-        _sov_free(r)
+        tmp: _sov_heap_alloc(320)
+        defer _sov_free(tmp)
+        defer _sov_wipe(tmp, 320)
+        t0: tmp
+        t1: (tmp + 80)
+        t2: (tmp + 160)
+        t3: (tmp + 240)
+        fe_sqr(t0, z)
+        fe_sqr(t1, t0)
+        fe_sqr(t1, t1)
+        fe_mul(t1, z, t1)
+        fe_mul(t0, t0, t1)
+        fe_sqr(t2, t0)
+        fe_mul(t1, t1, t2)
+        fe_sqr(t2, t1)
+        i: 1
+        as long as i < 5
+            fe_sqr(t2, t2)
+            i: (i + 1)
+        fe_mul(t1, t2, t1)
+        fe_sqr(t2, t1)
+        i: 1
+        as long as i < 10
+            fe_sqr(t2, t2)
+            i: (i + 1)
+        fe_mul(t2, t2, t1)
+        fe_sqr(t3, t2)
+        i: 1
+        as long as i < 20
+            fe_sqr(t3, t3)
+            i: (i + 1)
+        fe_mul(t2, t3, t2)
+        fe_sqr(t2, t2)
+        i: 1
+        as long as i < 10
+            fe_sqr(t2, t2)
+            i: (i + 1)
+        fe_mul(t1, t2, t1)
+        fe_sqr(t2, t1)
+        i: 1
+        as long as i < 50
+            fe_sqr(t2, t2)
+            i: (i + 1)
+        fe_mul(t2, t2, t1)
+        fe_sqr(t3, t2)
+        i: 1
+        as long as i < 100
+            fe_sqr(t3, t3)
+            i: (i + 1)
+        fe_mul(t2, t3, t2)
+        fe_sqr(t2, t2)
+        i: 1
+        as long as i < 50
+            fe_sqr(t2, t2)
+            i: (i + 1)
+        fe_mul(t1, t2, t1)
+        fe_sqr(t1, t1)
+        i: 1
+        as long as i < 5
+            fe_sqr(t1, t1)
+            i: (i + 1)
+        fe_mul(out, t1, t0)
         return 0
 
 x_cswap swap a b:
     unsafe:
-        # Constant-time conditional swap: `swap` derives from secret
-        # scalar bits, so it must never branch.  Masked XOR exchange
-        # always touches both elements in the same sequence.
-        m: 0 - swap
-        i: 0
-        as long as i < 10
-            va: peek_i64(a, i * 8)
-            vb: peek_i64(b, i * 8)
-            t: band(m, bxor(va, vb))
-            poke_i64(a, i * 8, bxor(va, t))
-            poke_i64(b, i * 8, bxor(vb, t))
-            i: i + 1
+        m: wrap_sub(0, swap)
+        va: peek_i64(a, 0)
+        vb: peek_i64(b, 0)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 0, bxor(va, t))
+        poke_i64(b, 0, bxor(vb, t))
+        va: peek_i64(a, 8)
+        vb: peek_i64(b, 8)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 8, bxor(va, t))
+        poke_i64(b, 8, bxor(vb, t))
+        va: peek_i64(a, 16)
+        vb: peek_i64(b, 16)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 16, bxor(va, t))
+        poke_i64(b, 16, bxor(vb, t))
+        va: peek_i64(a, 24)
+        vb: peek_i64(b, 24)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 24, bxor(va, t))
+        poke_i64(b, 24, bxor(vb, t))
+        va: peek_i64(a, 32)
+        vb: peek_i64(b, 32)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 32, bxor(va, t))
+        poke_i64(b, 32, bxor(vb, t))
+        va: peek_i64(a, 40)
+        vb: peek_i64(b, 40)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 40, bxor(va, t))
+        poke_i64(b, 40, bxor(vb, t))
+        va: peek_i64(a, 48)
+        vb: peek_i64(b, 48)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 48, bxor(va, t))
+        poke_i64(b, 48, bxor(vb, t))
+        va: peek_i64(a, 56)
+        vb: peek_i64(b, 56)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 56, bxor(va, t))
+        poke_i64(b, 56, bxor(vb, t))
+        va: peek_i64(a, 64)
+        vb: peek_i64(b, 64)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 64, bxor(va, t))
+        poke_i64(b, 64, bxor(vb, t))
+        va: peek_i64(a, 72)
+        vb: peek_i64(b, 72)
+        t: band(m, bxor(va, vb))
+        poke_i64(a, 72, bxor(va, t))
+        poke_i64(b, 72, bxor(vb, t))
         return 0
 
-x19 out scalar u_in:
+x19_portable out scalar u_in:
     unsafe:
         e: _sov_heap_alloc(32)
         i: 0
         as long as i < 32
             poke_byte(e, i, peek_byte(scalar, i))
-            i: i + 1
+            i: (i + 1)
         poke_byte(e, 0, band(peek_byte(e, 0), 248))
         poke_byte(e, 31, bor(band(peek_byte(e, 31), 127), 64))
         x1: _sov_heap_alloc(80)
@@ -234,7 +463,7 @@ x19 out scalar u_in:
             fe_add(tmp0, tmp0, z3)
             fe_mul(z3, x1, z2)
             fe_mul(z2, tmp1, tmp0)
-            pos: pos - 1
+            pos: (pos - 1)
         x_cswap(swap, x2, x3)
         x_cswap(swap, z2, z3)
         x_invert(z2, z2)
@@ -266,5 +495,17 @@ x19_shared out scalar peer:
         i: 0
         as long as i < 32
             v: bor(v, peek_byte(out, i))
-            i: i + 1
-        return band(bshr(bor(v, 0 - v), 63), 1)
+            i: (i + 1)
+        return band(bshr(bor(v, wrap_sub(0, v)), 63), 1)
+
+    # The operation owns and releases its executable mapping. Secret-dependent
+    # work is identical in the native 5x51 and portable 10x26 ladders.
+x19 out scalar u_in:
+    unsafe:
+        code: cn_open_x()
+        if code is not 0
+            ok: cfunc(code, 1, out, scalar, u_in, 0, 0)
+            cn_close(code)
+            if ok is 1
+                return 0
+        return x19_portable(out, scalar, u_in)

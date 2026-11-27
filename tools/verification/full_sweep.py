@@ -122,6 +122,11 @@ def plan():
             add(f"crypto-{lane}-{profile}",[PY,"tests/gates/crypto_tls_gate.py",profile,*arm])
     for profile in ("interop","dudect","dudectfull","throughput"):
         add("crypto-native-"+profile,[PY,"tests/gates/crypto_tls_gate.py",profile])
+    crypto_spec=importlib.util.spec_from_file_location("crypto_acceptance_inventory",ROOT/"tests/gates/crypto_acceptance_gate.py")
+    crypto_mod=importlib.util.module_from_spec(crypto_spec);crypto_spec.loader.exec_module(crypto_mod)
+    for group,jobs in crypto_mod.jobs().items():
+        for index,job in enumerate(jobs,1):
+            add(f"crypto-closeout-{group}-{index:03}",[PY,ROOT/"tests/gates"/job[0],*job[1:]])
     for section in ("lsp","fmt","project","debug","upgrade","upgrade_tls"):
         add("tooling-"+section,[PY,"tools/fast/agent8_tooling_gate.py","--section",section],json_output=True)
     for section in ("core","arm","shared","pe","bridge-abi"):
