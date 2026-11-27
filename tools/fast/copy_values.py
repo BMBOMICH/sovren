@@ -14,7 +14,7 @@ ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name
 MASK=(1<<64)-1
 
 def run(cmd):
-    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+    return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 
 def reference_trace(output):
     nums=iter(map(int,output.split()));aliases={};rows=0;changes=0;arguments=0;seen_ops=set()
@@ -77,6 +77,12 @@ def main():
         for old,new in edits:
             assert diag.count(old)==1,old
             diag=diag.replace(old,new)
+        # The native dispatcher intentionally replaces lir_x_copies. Give the
+        # source trace its own entry so those statements execute. Normal still
+        # runs the native pass, with exact complete image equality below; the
+        # separate compiler_passes oracle also compares every native state byte.
+        diag=diag.replace('lir_x_copies f n:', 'trace_x_copies f n:')
+        diag=diag.replace('lir_x_copies(', 'trace_x_copies(')
         compilers={'normal':cc}
         for label,source in [('trace',diag),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',off)]:
             src=t/(label+'.sov');src.write_text(source);out=t/label

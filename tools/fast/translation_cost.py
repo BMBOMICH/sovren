@@ -23,7 +23,9 @@ PASSES = ["source_lines", "dce_scan", "compile_src", "cfg_dominators", "ir_verif
           "lir_x_deadstores", "lir_x_dce", "lir_x_unroll", "lir_x_licm",
           "lir_x_ivals", "lir_x_argscan", "lir_x_lprom", "lir_x_fvals",
           "lir_x_iprom", "lir_x_alloc", "lir_x_jhome", "lower_ir_x64",
-          "emit_prelude", "write_image_fd", "bid_bytes", "flush_image"]
+          "emit_prelude", "write_image_fd", "bid_bytes", "flush_image",
+          "emit_hex", "top_line", "stmt_at", "expr_lvl", "primary", "do_call",
+          "load_name", "mov_imm", "ir_row", "dce_live_scan", "dce_live_words"]
 
 
 def instrument(source):
@@ -41,6 +43,19 @@ def instrument(source):
                         "  pt_result: pt_body_" + name + "(" + ",".join(args) + ")\n"
                         "  dummy: pt_add(" + str(index) + ",pt_clock() - pt_begin)\n"
                         "  return pt_result\n")
+    # Keep timers around actual native kernels too. In this private compiler,
+    # redirect pt_body_NAME when it exists in the compilation's symbol table;
+    # compiling the uninstrumented production core takes the ordinary target.
+    # This affects only private instrumentation, never production source.
+    for name in PASSES:
+        target = "pt_body_" + name
+        pat = re.compile(r'^( +)([A-Za-z_][A-Za-z_0-9]*): sym_find\("' + re.escape(name) + r'",[0-9]+\)$', re.M)
+        def redirect(m):
+            indent, var = m.group(1, 2)
+            return (f'{indent}{var}: sym_find("{target}",{len(target)})\n'
+                    f'{indent}if {var} < 1\n'
+                    f'{indent}  {var}: sym_find("{name}",{len(name)})')
+        source = pat.sub(redirect, source)
     # This gap is disjoint from all production arenas/tables, including DCE.
     helpers = """pt_clock:
   pt_buf: arena + 41104096
@@ -88,7 +103,11 @@ def main():
         tmp = Path(td)
         src, spy = tmp / "instrumented.sov", tmp / "compiler.timing"
         src.write_text(instrument(source))
-        run([SEED, src, "-o", spy, "--unsafe", "--allow-fs"])
+        stage = tmp / "compiler.timing-stage"
+        run([SEED, src, "-o", stage, "--unsafe", "--allow-fs"])
+        # The first generation's old hot dispatcher still redirects the
+        # wrapper. The private dispatcher in stage targets the timed body.
+        run([stage, src, "-o", spy, "--unsafe", "--allow-fs"])
         target = tmp / "target"
         run([SEED, CORE, "-o", target, "--unsafe", "--allow-fs"])
         expected = target.read_bytes()
@@ -103,6 +122,8 @@ def main():
                 assert values[i * 3] == i
                 counts[name] = values[i * 3 + 1]
                 samples[name].append(values[i * 3 + 2])
+        for name in ("lir_x_cnst", "lir_x_features", "lir_x_cse", "lir_x_copies", "lir_x_dce", "lir_x_deadstores", "ir_row"):
+            assert counts[name] > 0, (name, "native dispatch bypassed the timer")
         control = build_control(tmp)
         rows = {tag: measure([cc, CORE, "-o", target, "--unsafe", "--allow-fs"], a.repeat)
                 for tag, cc in [("production", SEED), ("noopt", control)]}

@@ -66,6 +66,8 @@ CHECKS = [
      [PY, 'tools/fast/compiler_buildid.py'], 15),
     ('compiler_intervals', 'dense native/source interval arrays, packed uses, moving descriptors and guards',
      [PY, 'tools/fast/compiler_intervals.py'], 15),
+    ('compiler_passes', 'exact native/source constant, CSE, copy, dead-row, store and feature state',
+     [PY, 'tools/fast/compiler_passes.py'], 15),
     ('compilerscannergen', 'bounded compiler scanner assembly matches embedded bytes',
      [PY, 'tools/fast/gen_compiler_scanners.py'], 15),
     ('f64', 'IEEE-754 binary64 differential KAT (1805 op results)',
