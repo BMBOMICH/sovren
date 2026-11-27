@@ -194,6 +194,10 @@ def trace_rows(output):
 def build_compiler(tmp, name, core, seed):
     src = tmp / (name + '-compiler.sov')
     out = tmp / (name + '-compiler')
+    if name in ('trace', 'missing-xor-row'):
+        # Execute the modified retained implementation, including recursive
+        # calls, while keeping the native dispatch string independent.
+        core = core.replace('unary_expr:', 'source_unary_expr:').replace('unary_expr(', 'source_unary_expr(')
     src.write_text(core)
     result = run([seed, src, '-o', out, '--unsafe', '--allow-fs'])
     assert result.returncode == 0, (name, 'compiler build', result.returncode,

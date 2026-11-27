@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Generate exact native pass templates with ordinary audited ELF fixups.
+
+The C file is a maintained implementation of the algorithms, not a source/result
+cache. Every translation still parses, optimizes, allocates and emits every
+reachable program task. Native and retained source entries have independent
+state oracles. Developer-only GCC switches never enter the production CLI.
+"""
+import argparse
+from pathlib import Path
+from gen_compiler_algorithms import NAMES as AUTO_NAMES
+import re
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+BEGIN = "# BEGIN generated native compiler passes\n"
+END = "# END generated native compiler passes\n"
+NAMES = dict(sforward="lir_x_sforward", bforward="lir_x_bforward",
+             sr="lir_x_sr", alloc="lir_x_alloc",
+             exprevel="expr_lvl", primary="primary", unary="unary_expr",
+             loadname="load_name", movimm="mov_imm", consti="ir_const_i",
+             constf="ir_const_f", recbin="ir_rec_bin2", ldlod="ld_lod")
+
+NAMES.update({"auto_" + name: name for name in AUTO_NAMES})
+NAMES["bodyok"] = "native_bodyok"
+
+
+def run(*command):
+    return subprocess.check_output(["timeout", "-k", "2s", "15s", *map(str, command)])
+
+
+def sections(data):
+    offset = struct.unpack_from("<Q", data, 40)[0]
+    width, count, strings = struct.unpack_from("<HHH", data, 58)
+    rows = [struct.unpack_from("<IIQQQQIIQQ", data, offset + i * width)
+            for i in range(count)]
+    names = data[rows[strings][4]:rows[strings][4] + rows[strings][5]]
+    def cstr(buf, at):
+        return buf[at:buf.index(0, at)].decode()
+    result = []
+    for i, row in enumerate(rows):
+        result.append(dict(index=i, name=cstr(names,row[0]), type=row[1],
+                           data=data[row[4]:row[4]+row[5]], link=row[6],
+                           info=row[7], alignment=row[8], entsize=row[9]))
+    for sec in result:
+        if sec["type"] == 2:
+            strings = result[sec["link"]]["data"]
+            sec["symbols"] = []
+            for off in range(0,len(sec["data"]),sec["entsize"]):
+                name,info,other,ndx,value,size=struct.unpack_from("<IBBHQQ",sec["data"],off)
+                sec["symbols"].append(dict(name=cstr(strings,name),section=ndx,
+                                           value=value,size=size))
+    return result
+
+
+def compile_kernels():
+    source = (ROOT / "kernels_compiler_native.c").read_text() + (ROOT / "kernels_compiler_algorithms.inc").read_text()
+    arities = {name: len(args.split(",")) if args.strip() not in ("","void") else 0
+               for name,args in re.findall(r"extern I sov_(\w+)\(([^)]*)\);",source)}
+    with tempfile.TemporaryDirectory(prefix="sov-compiler-native-") as td:
+        obj=Path(td)/"native.o"
+        run("gcc","-c","-O3","-fno-pic","-fno-pie","-fno-semantic-interposition",
+            "-fvisibility=hidden","-fno-strict-aliasing","-fwrapv","-fno-builtin",
+            "-fno-jump-tables","-fno-tree-switch-conversion",
+            "-fno-asynchronous-unwind-tables","-fno-unwind-tables",
+            "-ffunction-sections","-fdata-sections",
+            "-fstack-protector-all","-mstack-protector-guard=global",
+            "-fcf-protection=branch","-o",obj,ROOT/"kernels_compiler_native.c")
+        ss=sections(obj.read_bytes())
+        result={}
+        for key in NAMES:
+            section=next(s for s in ss if s["name"]==".text.k_compiler_"+key)
+            data=bytearray(section["data"]);relocs=[];constants={}
+            for rel in ss:
+                if rel["type"]!=4 or rel["info"]!=section["index"]:
+                    continue
+                symbols=ss[rel["link"]]["symbols"]
+                for off in range(0,len(rel["data"]),24):
+                    at,info,addend=struct.unpack_from("<QQq",rel["data"],off)
+                    typ=info&0xffffffff;sym=symbols[info>>32]
+                    assert -8 <= addend <= -4,(key,at,addend,sym)
+                    if sym["section"] != 0:
+                        constant = ss[sym["section"]]
+                        assert typ == 2 and constant["name"].startswith(".rodata"), (key, typ, sym)
+                        assert constant["alignment"] <= 16, (key, constant["alignment"])
+                        if constant["index"] not in constants:
+                            data += bytes((-len(data)) % 16)
+                            constants[constant["index"]] = len(data)
+                            data += constant["data"]
+                        target = constants[constant["index"]] + sym["value"]
+                        struct.pack_into("<i", data, at, target + addend - at)
+                        continue
+                    name=sym["name"]
+                    if name.startswith("sov_"):
+                        assert typ==4,(key,name,typ)
+                        kind,value="call",(name[4:],arities[name[4:]])
+                    elif name=="__stack_chk_fail":
+                        assert typ==4
+                        kind,value="trap",None
+                    else:
+                        assert typ==2,(key,name,typ)
+                        kind,value=("cookie",addend+4) if name=="__stack_chk_guard" else ("data",(name,addend+4))
+                    data[at:at+4]=bytes(4)
+                    relocs.append((at,kind,value))
+            assert data[:4]==b"\xf3\x0f\x1e\xfa",key
+            assert b"\xf3\xa4" not in data and b"\xf3\xab" not in data,key
+            result[key]=(bytes(data),relocs)
+    return result
+
+
+def metadata(relocs):
+    groups = {}
+    for at, kind, value in relocs:
+        key = (kind, value[0] if kind == "data" else value if kind == "call" else None)
+        groups.setdefault(key, []).append((at, value[1] if kind == "data" else value if kind == "cookie" else 0))
+    result = ""
+    for (kind, symbol), sites in groups.items():
+        result += dict(data="D", call="C", cookie="K", trap="T")[kind]
+        if kind in ("data", "call"):
+            name, argc = (symbol, 0) if kind == "data" else symbol
+            result += f"{len(name):02x}" + name
+            if kind == "call": result += f"{argc:02x}"
+        result += f"{len(sites):04x}"
+        for at, delta in sites:
+            assert 0 <= at < 65536 and -4 <= delta <= 0
+            result += f"{at:04x}"
+            if kind in ("data", "cookie"): result += f"{-delta:02x}"
+    return result
+
+
+def body_bytes(source, name):
+    rows = source.splitlines(keepends=True)
+    start = next(i + 1 for i, line in enumerate(rows) if re.fullmatch(re.escape(name) + r"(?: [A-Za-z_0-9 ]+)?:\n", line))
+    end = start
+    while end < len(rows):
+        line = rows[end]
+        if line.strip() and not line[0].isspace() and not line.startswith("#"): break
+        end += 1
+    return "".join(rows[start:end]).encode()
+
+
+def fingerprint(data):
+    h = 5381
+    mask = (1 << 64) - 1
+    for i in range(0, len(data), 8):
+        h = ((h ^ int.from_bytes(data[i:i+8], "little")) * 1099511628211) & mask
+    return h
+
+
+def generate(kernels):
+    # One bounded metadata walker replaces thousands of repeated symbol lookups
+    # and emitter statements. Each distinct symbol is resolved once per kernel.
+    core = (ROOT / "native_core.sov").read_text()
+    rows = [BEGIN.rstrip(), """native_ready: 0
+native_count: 0
+native_print value:
+  print value
+  return 0
+native_graphref p n:
+  ng_s: dce_findat(dce_slot(p,n),p,n)
+  if ng_s < 0
+    return 0
+  ng_b: arena + DCE_HASH + ng_s * 32
+  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0
+native_body q nn:
+  if band(psc,8) is 0 or native_ready < 0
+    return 0
+  if native_ready is 0
+    if native_graphref("core_init",9) is 0 or native_graphref("compile_src",11) is 0 or native_graphref("is_wordc",8) is 0 or native_graphref("skip_space",10) is 0 or native_graphref("word_len",8) is 0 or native_graphref("kw_is",5) is 0
+      native_ready: 0 - 1
+      return 0
+    dummy: native_init()
+  nb_i: 0
+  as long as nb_i < native_count
+    nb_row: arena + 806912 + nb_i * 48
+    if peek_i64(nb_row,8) is nn
+      if str_eq(peek_i64(nb_row,0),src + q,nn) is 1
+        if nn is 13 and str_eq(src + q,"native_bodyok",13) is 1
+          return 0
+        return native_reloc(peek_i64(nb_row,32),peek_i64(nb_row,40),0,task_id,2)
+    nb_i: nb_i + 1
+  return 0
+native_add name nn hex hn meta mn:
+  na_row: arena + 806912 + native_count * 48
+  poke_i64(na_row,0,name)
+  poke_i64(na_row,8,nn)
+  poke_i64(na_row,16,hex)
+  poke_i64(na_row,24,hn)
+  poke_i64(na_row,32,meta)
+  poke_i64(na_row,40,mn)
+  native_count: native_count + 1
+  return 0
+native_bodyok id count expected:
+  nb_ln: peek_i32(n_dpos,id * 4)
+  if nb_ln < 1 or nb_ln >= LINE_MAX
+    return 0
+  nb_p: peek_i32(arena + LINE_AT,(nb_ln - 1) * 4) + 1
+  nb_start: nb_p
+  as long as nb_p < slen
+    nb_c: peek_byte(src,nb_p)
+    if nb_c is not 10 and nb_c is not 13 and nb_c is not 35 and nb_c is not 32 and nb_c is not 9
+      leave
+    nb_p: line_end(nb_p,slen) + 1
+  if nb_p - nb_start is not count
+    return 0
+  nb_h: 5381
+  nb_i: 0
+  as long as nb_i + 8 <= count
+    nb_h: wrap_mul(bxor(nb_h,peek_i64(src + nb_start,nb_i)),1099511628211)
+    nb_i: nb_i + 8
+  if nb_i < count
+    nb_last: 0
+    nb_shift: 0
+    as long as nb_i < count
+      nb_last: bor(nb_last,bshl(peek_byte(src + nb_start,nb_i),nb_shift))
+      nb_shift: nb_shift + 8
+      nb_i: nb_i + 1
+    nb_h: wrap_mul(bxor(nb_h,nb_last),1099511628211)
+  return nb_h is expected
+native_hex p n:
+  nh_v: 0
+  nh_i: 0
+  as long as nh_i < n
+    nh_b: peek_byte(p,nh_i)
+    nh_b: band(nh_b,15) + bshr(band(nh_b,64),6) * 9
+    nh_v: nh_v * 16 + nh_b
+    nh_i: nh_i + 1
+  return nh_v
+native_callfix pos id owner argc:
+  if cf_n < 8192
+    poke_i64(cf_pos,cf_n * 8,pos)
+    poke_i64(cf_id,cf_n * 8,id)
+    poke_i64(cf_argc,cf_n * 8,argc)
+    poke_i64(cf_from,cf_n * 8,owner)
+    poke_i64(cf_src,cf_n * 8,0)
+    cf_n: cf_n + 1
+  if not
+    bad: 31
+  return 0
+native_entryid p n:
+  return sym_find(p,n)
+native_reloc m n start owner dry:
+  nr_i: 0
+  as long as nr_i < n
+    nr_tag: peek_byte(m,nr_i)
+    nr_i: nr_i + 1
+    if nr_tag is 71
+      nr_len: native_hex(m + nr_i,8)
+      nr_hash: native_hex(m + nr_i + 8,16)
+      nr_i: nr_i + 24
+      if dry is not 0
+        if native_bodyok(owner,nr_len,nr_hash) is 0
+          return 0
+    nr_ref: 0
+    nr_argc: 0
+    if nr_tag is 68 or nr_tag is 67
+      nr_len: native_hex(m + nr_i,2)
+      nr_i: nr_i + 2
+      if nr_tag is 68
+        nr_ref: hot_data(m + nr_i,nr_len)
+        if nr_ref < 0
+          return 0
+      if not
+        if dry is 2
+          if native_graphref(m + nr_i,nr_len) is 0
+            return 0
+        if not
+          nr_ref: sym_find(m + nr_i,nr_len)
+          if nr_ref < 1
+            return 0
+          if kind_of(nr_ref) is not 1
+            return 0
+      nr_i: nr_i + nr_len
+      if nr_tag is 67
+        nr_argc: native_hex(m + nr_i,2)
+        nr_i: nr_i + 2
+    if nr_tag is 75
+      if dry is 0
+        nr_ref: canary_data()
+    nr_count: native_hex(m + nr_i,4)
+    nr_i: nr_i + 4
+    as long as nr_count > 0
+      nr_at: native_hex(m + nr_i,4)
+      nr_i: nr_i + 4
+      if nr_tag is 68 or nr_tag is 75
+        nr_delta: native_hex(m + nr_i,2)
+        nr_i: nr_i + 2
+        if dry is 0
+          dummy: rf_at(start + nr_at,nr_ref - nr_delta)
+      if nr_tag is 67
+        if dry is 0
+          dummy: native_callfix(start + nr_at,nr_ref,owner,nr_argc)
+      if nr_tag is 84
+        if dry is 0
+          poke_i32(code,start + nr_at,0 - nr_at - 6)
+      nr_count: nr_count - 1
+  return 1
+native_one name nn hex hn meta mn:
+  no_id: native_entryid(name,nn)
+  if no_id < 1
+    return 0
+  if kind_of(no_id) is not 1
+    return 0
+  if native_reloc(meta,mn,0,no_id,1) is 0
+    return 0
+  as long as band(clen + 2,15) is not 0
+    poke_byte(code,clen,144)
+    clen: clen + 1
+  dummy: emit_hex("0f0b",2)
+  no_start: clen
+  dummy: set_val(no_id,no_start)
+  dummy: emit_hex(hex,hn)
+  return native_reloc(meta,mn,no_start,no_id,0)
+emit_compiler_native:
+  if native_ready is not 1
+    dummy: native_init()
+  ne_i: 0
+  as long as ne_i < native_count
+    ne_row: arena + 806912 + ne_i * 48
+    dummy: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40))
+    ne_i: ne_i + 1
+  return 0
+native_init:
+  if native_ready is 1
+    return 0
+  native_count: 0
+  native_ready: 1
+  if 0
+    dummy: native_print(0)"""]
+    for key, (data, relocs) in kernels.items():
+        name = NAMES[key]
+        meta = metadata(relocs)
+        if key != "bodyok":
+            body = body_bytes(core, name)
+            meta = f"G{len(body):08x}{fingerprint(body):016x}0000" + meta
+        rows += [f'  dummy: native_add("{name}",{len(name)},"{data.hex()}",{len(data)},"{meta}",{len(meta)})']
+    rows += ["  return 0", END.rstrip(), ""]
+    return "\n".join(rows)
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--write",action="store_true")
+    a=ap.parse_args()
+    kernels=compile_kernels();text=generate(kernels)
+    path=ROOT/"native_core.sov";source=path.read_text()
+    if BEGIN in source:
+        lo=source.index(BEGIN);hi=source.index(END,lo)+len(END)
+    else:
+        assert a.write,"missing generated native passes"
+        lo=hi=source.index("# BEGIN generated compiler scanners\n")
+    if a.write:
+        path.write_text(source[:lo]+text+source[hi:])
+    else:
+        assert source[lo:hi]==text,"stale generated native compiler passes"
+    print(sum(len(d) for d,_ in kernels.values()),"native pass bytes, all external relocations audited")
+
+if __name__=="__main__":
+    main()

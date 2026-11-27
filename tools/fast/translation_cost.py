@@ -56,6 +56,20 @@ def instrument(source):
                     f'{indent}if {var} < 1\n'
                     f'{indent}  {var}: sym_find("{name}",{len(name)})')
         source = pat.sub(redirect, source)
+    # Compact native templates resolve their selected entry through one helper.
+    # Keep callbacks at the original wrapper so nested pass time is measured.
+    source = source.replace("native_entryid p n:\n  return sym_find(p,n)\n", """native_entryid p n:
+  pt_name: arena + 41105000
+  poke_i64(pt_name,0,6879640335339713648)
+  pt_j: 0
+  as long as pt_j < n
+    poke_byte(pt_name,8 + pt_j,peek_byte(p,pt_j))
+    pt_j: pt_j + 1
+  pt_id: sym_find(pt_name,n + 8)
+  if pt_id > 0
+    return pt_id
+  return sym_find(p,n)
+""")
     # This gap is disjoint from all production arenas/tables, including DCE.
     helpers = """pt_clock:
   pt_buf: arena + 41104096
