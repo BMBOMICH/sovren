@@ -73,6 +73,46 @@ caches. The prohibited master-gate quick mode was not run.
 
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 packed IDs and complete reachability graph
+
+The x86 compiler is 566,162 bytes, `71962032debde6659212125efbbcd29da48c2e0334a6b0b5f16afd3ce892b04d`;
+the core is 684,548 bytes, `59894b2f4966007ff82b1bfc8713910faa0741d6a10fc36f1ef15b61d908c9b6`.
+The ARM64 canary image and both protected legacy images retain their recorded
+hashes. No compiler mode, persisted translation cache or syntax was added.
+
+Statement and intrinsic dispatch now use bounded packed native IDs. The
+[source/native guard-page oracle](tools/fast/evidence/agent1-keyword-native-2026-11-27.json)
+checks 12,832 keyword and exact-boundary answers in each lane, and asserts
+actual native replacement. The graph scanner skips quoted literals and
+comments. Its edge storage doubles anonymously and deduplicates owner/target
+pairs rather than silently losing edges beyond 8,192. The
+[reachability oracle](tools/fast/evidence/agent1-reachability-2026-11-27.json)
+checks 11 cases, including 9,901 distinct graph edges and the existing reachable
+unknown-runtime rejection contract. The 480-case dense optimizer oracle also
+passes in each source/native lane.
+
+The [complete fresh sweep](tools/fast/evidence/agent1-fast-keyword-2026-11-27.json)
+returns nonzero: **97/98 checks pass** in 189.15 seconds. Both ISA chains verify
+shipped == gen1 == gen2 == gen3; native conformance is 58/58; Goose is 16/16.
+Every correctness, security, generator and resource check passes, including
+the repaired 18-fixture immutable-copy trace. The sole failed check is sizes,
+which retains all three hard speed thresholds:
+
+| Measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 72.341 ms | <= 3.4 ms | FAIL |
+| Default hello | 1.259 ms | <= 0.6 ms | FAIL |
+| Source throughput | 9.46 MB/s | >= 50 MB/s | FAIL |
+
+[Private timing](tools/fast/evidence/agent1-keyword-pass-cost-2026-11-27.json)
+verifies complete target-byte equality. Correct reachability now triggers two
+live-source rescans (22.829 ms inclusive); graph collection is 28.657 ms
+inclusive. This identifies repeated source work to remove next. Nested rows
+overlap; they must not be summed. The measured process floor does not prove
+an environmental blocker. Task 2 remains open and work continues immediately.
+All compiler/test/benchmark children used the shared flock, 1 GiB address-space
+cap and individual 15-second watchdogs. Lock timeouts were retried.
+
 ## 2026-11-27 Agent 1 dense optimizer row kernels
 
 The x86 compiler is 567,129 bytes,

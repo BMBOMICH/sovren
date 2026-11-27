@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK")
-PASS_NAMES = {"features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse"}
+PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src")
+PASS_NAMES = {"features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id"}
 BEGIN = "# BEGIN generated compiler scanners\n"
 END = "# END generated compiler scanners\n"
 
@@ -21,7 +21,7 @@ def main():
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="sov-compiler-scanners-") as td:
         obj = Path(td) / "scanner.o"
-        run("as", "--64", "-o", obj, ROOT / "kernels_compiler_scan.S", ROOT / "kernels_compiler_pass.S")
+        run("as", "--64", "-o", obj, ROOT / "kernels_compiler_scan.S", ROOT / "kernels_compiler_pass.S", ROOT / "kernels_compiler_keywords.S")
         assert b"There are no relocations" in run("readelf", "-r", obj)
         blob = run("objcopy", "-O", "binary", "--only-section=.text", obj, "/dev/stdout")
         emitters = []
