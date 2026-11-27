@@ -15,7 +15,7 @@ from intervals import TRACE, reference
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 ALU = {11, 12, 13, 16, 17, 18, 22, 23, 24}
-CALLS = {41, 58, 59, 60}
+CALLS = {28, 41, 58, 59, 60}
 
 
 def run(cmd):

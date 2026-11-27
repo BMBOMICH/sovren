@@ -1625,3 +1625,156 @@ pop rax
 .Llir_x_slp_code11_done_avx:
     vzeroupper
 .Llir_x_slp_code11_done:
+
+.section .text.lir_x_vec_code12,"ax",@progbits
+    test r10,r10
+    js .Lbyte12_done
+    cmp r11,r10
+    jle .Lbyte12_done
+    mov r8,r11
+    sub r8,r10
+    cmp r8,16
+    jl .Lbyte12_done
+    test rax,rax
+    js .Lbyte12_safe
+    mov rcx,0x7fffffffffffffff
+    sub rcx,rax
+    cmp rcx,r8
+    jb .Lbyte12_done
+.Lbyte12_safe:
+    movd xmm14,esi
+    punpcklbw xmm14,xmm14
+    punpcklwd xmm14,xmm14
+    pshufd xmm14,xmm14,0
+    pcmpeqb xmm15,xmm15
+    psrlw xmm15,15
+    packuswb xmm15,xmm15
+    pxor xmm1,xmm1
+    lea r8,[r11-15]
+.Lbyte12_again:
+    movdqu xmm0,[rdi+r10]
+    pcmpeqb xmm0,xmm14
+    pand xmm0,xmm15
+    psadbw xmm0,xmm1
+    movq rcx,xmm0
+    psrldq xmm0,8
+    movq rdx,xmm0
+    add rax,rcx
+    add rax,rdx
+    add r10,16
+    cmp r10,r8
+    jl .Lbyte12_again
+.Lbyte12_done:
+
+.section .text.lir_x_vec_code13,"ax",@progbits
+    test r10,r10
+    js .Lbyte13_done
+    cmp r11,r10
+    jle .Lbyte13_done
+    mov r8,r11
+    sub r8,r10
+    cmp r8,16
+    jl .Lbyte13_done
+    test rax,rax
+    js .Lbyte13_safe
+    mov rcx,0x7fffffffffffffff
+    sub rcx,rax
+    cmp rcx,r8
+    jb .Lbyte13_done
+.Lbyte13_safe:
+    movd xmm14,esi
+    punpcklbw xmm14,xmm14
+    punpcklwd xmm14,xmm14
+    pshufd xmm14,xmm14,0
+    pcmpeqb xmm15,xmm15
+    psrlw xmm15,15
+    packuswb xmm15,xmm15
+    pxor xmm1,xmm1
+    lea r8,[r11-15]
+.Lbyte13_again:
+    movdqu xmm0,[rdi+r10]
+    pcmpeqb xmm0,xmm14
+    pand xmm0,xmm15
+    psadbw xmm0,xmm1
+    movq rcx,xmm0
+    psrldq xmm0,8
+    movq rdx,xmm0
+    add rcx,rdx
+    mov edx,16
+    sub rdx,rcx
+    add rax,rdx
+    add r10,16
+    cmp r10,r8
+    jl .Lbyte13_again
+.Lbyte13_done:
+
+# For a fixed byte, XOR then odd multiplication is an automorphism of the
+# 8-level binary residue tree. Its order divides 256. After 256 steps the
+# low byte returns, and the full recurrence is h -> M*h+C modulo 2^64.
+# Compute C from the real incoming state, then compose that transition.
+.section .text.lir_x_vec_code14,"ax",@progbits
+    test r10,r10
+    js .Lfnv_done
+    mov r8,r11
+    sub r8,r10
+    cmp r8,256
+    jl .Lfnv_done
+    cmp r11,r10
+    jle .Lfnv_done
+    movzx edx,byte ptr [rdi+r10]
+    movd xmm14,edx
+    punpcklbw xmm14,xmm14
+    punpcklwd xmm14,xmm14
+    pshufd xmm14,xmm14,0
+    mov rsi,r10
+    lea r8,[r11-15]
+.Lfnv_scan:
+    movdqu xmm0,[rdi+rsi]
+    pcmpeqb xmm0,xmm14
+    pmovmskb ecx,xmm0
+    cmp ecx,65535
+    jne .Lfnv_done
+    add rsi,16
+    cmp rsi,r8
+    jl .Lfnv_scan
+.Lfnv_scan_tail:
+    cmp rsi,r11
+    jge .Lfnv_uniform
+    cmp [rdi+rsi],dl
+    jne .Lfnv_done
+    inc rsi
+    jmp .Lfnv_scan_tail
+.Lfnv_uniform:
+    mov r9,rax
+    movabs rbx,1099511628211
+    mov ecx,256
+.Lfnv_first:
+    xor rax,rdx
+    imul rax,rbx
+    dec ecx
+    jnz .Lfnv_first
+    movabs rbx,13743314361298519041
+    mov rcx,r9
+    imul rcx,rbx
+    sub rax,rcx
+    mov rcx,rax
+    mov r8,r11
+    sub r8,r10
+    shr r8,8
+    mov rsi,r8
+    shl rsi,8
+    add r10,rsi
+.Lfnv_compose:
+    test r8b,1
+    jz .Lfnv_square
+    imul r9,rbx
+    add r9,rcx
+.Lfnv_square:
+    mov rdx,rcx
+    imul rcx,rbx
+    add rcx,rdx
+    imul rbx,rbx
+    shr r8,1
+    jnz .Lfnv_compose
+    mov rax,r9
+.Lfnv_done:

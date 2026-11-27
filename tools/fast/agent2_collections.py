@@ -6,9 +6,9 @@ ROOT=Path(__file__).resolve().parents[2]
 def run(cmd,data=b''):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],input=data,cwd=ROOT,capture_output=True,timeout=18)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--arm64',action='store_true');ap.add_argument('--output');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--arm64',action='store_true');ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    prefix=['qemu-aarch64'] if a.arm64 else [];cc=ROOT/('compilers/linux/arm64/compiler.arm64' if a.arm64 else 'compilers/linux/compiler')
+    prefix=['qemu-aarch64'] if a.arm64 else [];cc=ROOT/('compilers/linux/arm64/compiler.arm64' if a.arm64 else a.compiler)
     readno,writeno=(63,64) if a.arm64 else (0,1);rows=[];rng=random.Random(208241)
     with tempfile.TemporaryDirectory(prefix='sov-collections-') as td:
         t=Path(td)

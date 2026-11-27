@@ -51,9 +51,9 @@ _sov_heap:
             rt_off: 256
         return rt_base
 
-    # P1.1: mirror of the x86-64 heap window so library/secret.sov has the same
-    # names on both ISAs, with the AArch64 syscall numbers (madvise 233, mlock 228,
-    # prctl 167, exit 93) kept in the twin runtime instead of the library.
+# P1.1: mirror of the x86-64 heap window so library/secret.sov has the same
+# names on both ISAs, with the AArch64 syscall numbers (madvise 233, mlock 228,
+# prctl 167, exit 93) kept in the twin runtime instead of the library.
 heap_end: 0
 heap_ptr: 0
 rt_heap:
@@ -321,10 +321,10 @@ _sov_fs_allowed:
     unsafe:
         return rt_allow_fs
 
-    # P1.1b: every slab and large allocation has a registry entry before it
-    # can escape to the caller. This independent mapping survives bump rewinds
-    # and secret_die wiping the heap. Layout: [count][capacity][base,len]...
-    # Grow whole pages with mremap; never silently omit an owned mapping.
+# P1.1b: every slab and large allocation has a registry entry before it
+# can escape to the caller. This independent mapping survives bump rewinds
+# and secret_die wiping the heap. Layout: [count][capacity][base,len]...
+# Grow whole pages with mremap; never silently omit an owned mapping.
 rt_sr: 0
 _sov_span_reg:
     unsafe:
@@ -364,8 +364,8 @@ _sov_span_add p n:
         poke_i64(rt_sr, 0, k + 1)
         return k + 1
 
-    # Large mappings leave the registry before munmap. Swap the final entry into
-    # the hole so walks stay dense and allocation/free churn does not grow it.
+# Large mappings leave the registry before munmap. Swap the final entry into
+# the hole so walks stay dense and allocation/free churn does not grow it.
 _sov_span_drop p n:
     unsafe:
         if rt_sr is 0
@@ -429,11 +429,11 @@ _sov_wipe p n:
             i: i + 1
         return 0
 
-    # N02/P0.3: allocator failure policy - one line on stderr, then a fixed exit
-    # code, instead of handing back a null that the caller dereferences (D2).  The
-    # decimal argument is built in the 64 bytes at rt_base + 192; the class
-    # free-list heads own 0..159, so the allocator never claims that area.  AArch64
-    # numbers: write 64, exit 93.
+# N02/P0.3: allocator failure policy - one line on stderr, then a fixed exit
+# code, instead of handing back a null that the caller dereferences (D2).  The
+# decimal argument is built in the 64 bytes at rt_base + 192; the class
+# free-list heads own 0..159, so the allocator never claims that area.  AArch64
+# numbers: write 64, exit 93.
 _sov_msglen p:
     unsafe:
         i: 0
@@ -485,7 +485,7 @@ _sov_hdr p c k x:
         poke_i64(p, 24, RT_MAGIC)
         return 0
 
-    # P0.2: stamp a live block's magic on every path that returns a payload.
+# P0.2: stamp a live block's magic on every path that returns a payload.
 _sov_mark p:
     unsafe:
         poke_i64(p, 0 - 8, RT_MAGIC)
@@ -576,10 +576,10 @@ _sov_class_alloc n:
         rt_last: h
         return h
 
-    # Bump overflow keeps earlier addresses stable. Marks encode both the first
-    # reservation cursor and the number of overflow mappings (28 low offset bits).
-    # Overflow payloads have ordinary owned headers and are tracked until a mark
-    # releases them or keep() raises every containing owner. No slab is lost.
+# Bump overflow keeps earlier addresses stable. Marks encode both the first
+# reservation cursor and the number of overflow mappings (28 low offset bits).
+# Overflow payloads have ordinary owned headers and are tracked until a mark
+# releases them or keep() raises every containing owner. No slab is lost.
 rt_overflow: 0
 rt_over_count: 0
 rt_over_cap: 0
@@ -681,8 +681,8 @@ _sov_heap_alloc n:
     unsafe:
         return _sov_class_alloc(n)
 
-    # Validate ownership without dereferencing the supplied address. Bump
-    # blocks are walked by their checked capacities; slab blocks have fixed slots.
+# Validate ownership without dereferencing the supplied address. Bump
+# blocks are walked by their checked capacities; slab blocks have fixed slots.
 _sov_address_owned p:
     unsafe:
         if rt_base > 0 and p >= rt_base + 256 and p < rt_base + rt_off
@@ -699,9 +699,9 @@ _sov_address_owned p:
             i: i + 1
         return 0
 
-    # Checked raw slices accept only a live allocator payload (or subrange).
-    # All metadata is read through owned mappings, never through an arbitrary p.
-    # The declared byte extent is proven before index scaling/address arithmetic.
+# Checked raw slices accept only a live allocator payload (or subrange).
+# All metadata is read through owned mappings, never through an arbitrary p.
+# The declared byte extent is proven before index scaling/address arithmetic.
 _sov_region_left p:
     unsafe:
         if p <= 0
@@ -746,11 +746,11 @@ _sov_region_left p:
             i: i + 1
         return 0 - 1
 
-    # Opaque checked slices. Handles are monotonically issued descriptor IDs;
-    # they contain no address, and released IDs are never recycled. Sub-slices
-    # retain their root ID, so freeing a root invalidates every alias, even if the
-    # allocator later reuses its address. All slice payloads are initialized heap
-    # allocations, independent of automatic bump-scope reclamation.
+# Opaque checked slices. Handles are monotonically issued descriptor IDs;
+# they contain no address, and released IDs are never recycled. Sub-slices
+# retain their root ID, so freeing a root invalidates every alias, even if the
+# allocator later reuses its address. All slice payloads are initialized heap
+# allocations, independent of automatic bump-scope reclamation.
 rt_slices: 0
 rt_slice_count: 0
 rt_slice_cap: 0
@@ -951,11 +951,11 @@ _sov_free p:
              rt_last: 0
         return 0
 
-    # -- automatic scoped arenas --------------------------------------------
-    # A per-task/per-scope mark stack.  Task entry pushes (rt_off, sentinel),
-    # scoped blocks push rt_off, and exits restore with a single cursor store.
-    # No collector, no background thread, no object headers.
-    # Grow before pushing: a missing mark must never desynchronise scope exits.
+# -- automatic scoped arenas --------------------------------------------
+# A per-task/per-scope mark stack.  Task entry pushes (rt_off, sentinel),
+# scoped blocks push rt_off, and exits restore with a single cursor store.
+# No collector, no background thread, no object headers.
+# Grow before pushing: a missing mark must never desynchronise scope exits.
 _sov_arena_marks:
     unsafe:
         if rt_marks is 0
@@ -1045,8 +1045,8 @@ _sov_arena_task_end rv:
             rt_tdepth: rt_tdepth - 1
         return rv
 
-    # Each mark carries both cursors. An escaped allocation promotes every owner
-    # that could otherwise release its bytes, across reservation rollovers too.
+# Each mark carries both cursors. An escaped allocation promotes every owner
+# that could otherwise release its bytes, across reservation rollovers too.
 _sov_task_keep v:
     unsafe:
         owned: 0
@@ -1071,6 +1071,10 @@ _sov_task_keep v:
         return 0
 
 _sov_keep_if_heap v:
+    unsafe:
+        return _sov_keep_if_heap_slow(v)
+
+_sov_keep_if_heap_slow v:
     unsafe:
         o: 0 - 1
         overflow_index: 0 - 1
@@ -1151,10 +1155,10 @@ _sov_memcpy d s n:
     unsafe:
         return _sov_mem_copy(d, s, n)
 
-    # P2.8: 16 bytes per step (two page-guarded 64-bit words).  A 16-byte load
-    # is issued only when the pointer has a full 16 bytes left in its 4 KiB page,
-    # so the scan never touches a byte the string does not own; the byte loop
-    # finishes the last partial block and any stretch that would cross a page.
+# P2.8: 16 bytes per step (two page-guarded 64-bit words).  A 16-byte load
+# is issued only when the pointer has a full 16 bytes left in its 4 KiB page,
+# so the scan never touches a byte the string does not own; the byte loop
+# finishes the last partial block and any stretch that would cross a page.
 _sov_strlen s:
     unsafe:
         if s is 0
@@ -1234,7 +1238,7 @@ _sov_starts_with s p:
             i: i + 1
         return 0
 
-    # Bounded byte-exact compare: n is known, so no page guard and no over-read.
+# Bounded byte-exact compare: n is known, so no page guard and no over-read.
 _sov_mem_eq a b n:
     unsafe:
         if a is b
@@ -1504,17 +1508,17 @@ _sov_print p:
     unsafe:
         return p
 
-    # ---- secret lockdown: mlock the range, then make the process non-dumpable --
-    # Fail closed before a secret is published. A locked slot also activates
-    # dynamic heap protection; failures terminate through the wiping exit path.
-    # A protected process converts catchable fatal signals into a wiping exit.
-    # This entry takes no language arguments: Linux's signal-register ABI is
-    # compatible with a zero-argument task on both emitted targets. It never
-    # returns, so no libc signal trampoline or ambient process discovery is used.
-    # Bootstrap compatibility definition. Current compilers lower this spelling
-    # as a stack-independent wipe+exit intrinsic; the regression gate inspects
-    # that behavior. Pre-change seed compilers use this only to build the compiler
-    # (which does not execute a secret declaration).
+# ---- secret lockdown: mlock the range, then make the process non-dumpable --
+# Fail closed before a secret is published. A locked slot also activates
+# dynamic heap protection; failures terminate through the wiping exit path.
+# A protected process converts catchable fatal signals into a wiping exit.
+# This entry takes no language arguments: Linux's signal-register ABI is
+# compatible with a zero-argument task on both emitted targets. It never
+# returns, so no libc signal trampoline or ambient process discovery is used.
+# Bootstrap compatibility definition. Current compilers lower this spelling
+# as a stack-independent wipe+exit intrinsic; the regression gate inspects
+# that behavior. Pre-change seed compilers use this only to build the compiler
+# (which does not execute a secret declaration).
 rt_fault_exit p n:
     unsafe:
         syscall(94,78,0,0,0,0,0)
@@ -1584,7 +1588,7 @@ _sov_secret_lockdown p n:
             return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
         return 3
 
-    # Observe at the wipe barrier, before a returned frame may be reused.
+# Observe at the wipe barrier, before a returned frame may be reused.
 _sov_secret_last_word:
     unsafe:
         return rt_secret_word
@@ -1627,8 +1631,8 @@ _sov_heap_lockdown:
             i: i + 1
         return 1
 
-    # The independent span registry survives wiping the main heap and each slab.
-    # Stores go through the runtime wipe barrier before unlock + MADV_DONTNEED.
+# The independent span registry survives wiping the main heap and each slab.
+# Stores go through the runtime wipe barrier before unlock + MADV_DONTNEED.
 _sov_secret_clear:
     unsafe:
         if rt_secret_mode is 0
@@ -1666,8 +1670,8 @@ _sov_secret_clear:
             dummy: _sov_wipe(rt_secret_stack,65536)
         return 0
 
-    # Active stack slots are retired at the shared epilogue. Early sys_exit/stop
-    # wipes the remaining callers' slots before discarding any heap pages.
+# Active stack slots are retired at the shared epilogue. Early sys_exit/stop
+# wipes the remaining callers' slots before discarding any heap pages.
 _sov_secret_register p n:
     unsafe:
         i: 0
@@ -1743,3 +1747,91 @@ _sov_secret_finish code:
     unsafe:
         rt_secret_mode: 1
         return _sov_exit(code)
+
+# Dictionary ABI keeps its public list/index representation. The native
+# short-key probes use identical hashing, bounds traps and equality; larger
+# or guarded-page keys use these complete source bodies.
+_sov_dict_hash k:
+    unsafe:
+        h: 1469598103934665603
+        i: 0
+        b: peek_byte(k, 0)
+        as long as b is not 0
+            h: wrap_mul(bxor(h, b), 1099511628211)
+            i: i + 1
+            b: peek_byte(k, i)
+        return band(h, 9223372036854775807)
+_sov_dict_probe idx ks k:
+    unsafe:
+        return _sov_dict_probe_slow(idx,ks,k)
+_sov_dict_slot idx ks k:
+    unsafe:
+        return _sov_dict_slot_slow(idx,ks,k)
+_sov_dict_probe_slow idx ks k:
+    unsafe:
+        cap: peek_i64(idx, 0)
+        msk: peek_i64(idx, 8)
+        h: band(_sov_dict_hash(k), msk)
+        v: peek_i64(idx, 16 + h * 8)
+        as long as v is not 0
+            if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+                 return v - 1
+            h: band(h + 1, msk)
+            v: peek_i64(idx, 16 + h * 8)
+        return 0 - 1
+_sov_dict_slot_slow idx ks k:
+    unsafe:
+        msk: peek_i64(idx, 8)
+        h: band(_sov_dict_hash(k), msk)
+        v: peek_i64(idx, 16 + h * 8)
+        as long as v is not 0
+            if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+                 return h
+            h: band(h + 1, msk)
+            v: peek_i64(idx, 16 + h * 8)
+        return h
+
+# General decimal formatting: all signed values, one class-owned text block.
+# A short native positive lane is selected automatically on x86.
+_sov_num_text n:
+    unsafe:
+        return _sov_num_text_slow(n)
+_sov_num_text_slow n:
+    unsafe:
+        if n is 0
+            return "0"
+        if n is 0 - 9223372036854775807 - 1
+            return "-9223372036854775808"
+        neg: 0
+        x: n
+        if x < 0
+            neg: 1
+            x: 0 - x
+        out: _sov_heap_alloc(24)
+        i: 0
+        as long as x > 0
+            poke_byte(out,i,(x % 10) + 48)
+            i: i + 1
+            x: x / 10
+        if neg is 1
+            poke_byte(out,i,45)
+            i: i + 1
+        poke_byte(out,i,0)
+        j: 0
+        k: i - 1
+        as long as j < k
+            digit: peek_byte(out,j)
+            poke_byte(out,j,peek_byte(out,k))
+            poke_byte(out,k,digit)
+            j: j + 1
+            k: k - 1
+        return out
+
+
+# Zero asks the public dictionary body to execute its full slow path.
+_sov_dict_set_fast d k v:
+    unsafe:
+        return _sov_dict_set_fast_slow(d,k,v)
+_sov_dict_set_fast_slow d k v:
+    unsafe:
+        return 0

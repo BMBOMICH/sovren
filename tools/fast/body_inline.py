@@ -181,6 +181,76 @@ main argc argv:
 main argc argv:
     print fact(argc + 5)
 """,'720\n',inline=False)
+        case('ordered-global-and-memory-writes',"""total: 0
+put p x:
+    old: peek_i64(p,0)
+    total: total + x
+    poke_i64(p,0,old + x)
+    return old
+main argc argv:
+    p: _sov_alloc(8)
+    poke_i64(p,0,7)
+    print put(p,argc)
+    print put(p,argc + 1)
+    print peek_i64(p,0)
+    print total
+""",'7\n8\n10\n3\n')
+        case('conditional-effects-keep-order',"""state: 0
+put p x:
+    if x < 2
+        state: state + 1
+        poke_byte(p,x,17)
+        return state
+    poke_byte(p,0,9)
+    state: state + 3
+    return peek_byte(p,0)
+main argc argv:
+    p: _sov_alloc(8)
+    print put(p,argc)
+    print peek_byte(p,1)
+    print put(p,argc + 2)
+    print state
+""",'1\n17\n9\n4\n')
+        case('checked-store-keeps-trap-and-prior-effects',"""put p i n:
+    poke_i64(p,0,13)
+    return bounds_poke(p,i,n,77)
+main argc argv:
+    p: _sov_alloc(8)
+    print put(p,argc,argc)
+""",'',trap=True)
+        case('write-result-and-repeated-alias',"""put p x:
+    poke_i64(p,0,x)
+    result: peek_i64(p,0)
+    return result + x
+main argc argv:
+    p: _sov_alloc(8)
+    print put(p,argc + 6)
+    print put(p,peek_i64(p,0) + 3)
+""",'14\n20\n')
+        case('recursive-pool-writes',"""used: 0
+make pool depth:
+    off: used
+    used: used + 16
+    p: pool + off
+    left: 0
+    right: 0
+    if depth > 0
+        left: make(pool,depth - 1)
+        right: make(pool,depth - 1)
+    poke_i64(p,0,left)
+    poke_i64(p,8,right)
+    return p
+size p:
+    left: peek_i64(p,0)
+    if left is 0
+        return 1
+    return 1 + size(left) + size(peek_i64(p,8))
+main argc argv:
+    p: _sov_alloc(65536)
+    root: make(p,argc + 6)
+    print size(root)
+    print used
+""",'255\n4080\n')
         with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'library',prefix='body_',suffix='.sov') as module:
             module.write(choose[:choose.index('main argc')]);module.flush()
             case('cross-module-unknown-branch','use '+Path(module.name).stem+'\nmain argc argv:\n    print choose(argc,4)\n','8\n')

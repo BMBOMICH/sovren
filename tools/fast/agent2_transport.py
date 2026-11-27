@@ -42,7 +42,7 @@ SOV='use tls\n'+IO+'''main:
             return 2
         cert: _sov_alloc(cn + 1)
         readn(cert,cn)
-        tc: tl_new()
+        tc: tl_context_new()
         if mode > 0
             if tl_trust_add(tc,cert,cn) is not 1
                 return 3
@@ -71,6 +71,7 @@ SOV='use tls\n'+IO+'''main:
         if mode is 2
             n: tl13_client_ctx(tc,fd,"localhost",req,out,cap)
         sock_close(fd)
+        tl_context_free(tc)
         elapsed: now(ts) - start
         poke_i64(h,0,elapsed)
         poke_i64(h,8,n)

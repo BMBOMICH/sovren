@@ -46,7 +46,59 @@ def main():
         case('byte-alias-retains-heap',base.replace('    print peek_i64','    poke_byte(p,0,9)\n    print peek_i64',1),'41\n',False)
         case('wide-allocation-retains-heap',base.replace('_sov_alloc(32)','_sov_alloc(264)'),'33\n',False)
         case('checked-trap-retains-allocation',base[:base.index('    print')]+ '    print bounds_i64(p,4,4)\n','',False,True)
-        case('branch-retains-allocation',base.replace('    print peek_i64','    if argc > 0\n        print peek_i64',1),'33\n',False)
+        case('initialized-record-crosses-branch',base.replace('    print peek_i64','    if argc > 0\n        print peek_i64',1),'33\n',True)
+        case('both-arms-initialize',"""main argc argv:
+    p: _sov_alloc(16)
+    if argc > 1
+        poke_i64(p,0,3)
+    if not
+        poke_i64(p,0,7)
+    print peek_i64(p,0)
+""",'7\n',True)
+        case('one-arm-does-not-initialize',"""main argc argv:
+    p: _sov_alloc(16)
+    if argc > 1
+        poke_i64(p,0,3)
+    print peek_i64(p,0)
+""",'0\n',False)
+        case('initialized-loop-carried-field',"""main argc argv:
+    p: _sov_alloc(16)
+    poke_i64(p,0,1)
+    i: 0
+    as long as i < argc + 4
+        poke_i64(p,0,peek_i64(p,0) + i)
+        i: i + 1
+    print peek_i64(p,0)
+""",'11\n',True)
+        case('zero-trip-does-not-initialize',"""main argc argv:
+    p: _sov_alloc(16)
+    i: 0
+    as long as i < argc - 1
+        poke_i64(p,0,7)
+        i: i + 1
+    print peek_i64(p,0)
+""",'0\n',False)
+        case('loop-allocation-starts-new-object',"""main argc argv:
+    i: 0
+    total: 0
+    as long as i < argc + 2
+        p: _sov_alloc(16)
+        poke_i64(p,0,i)
+        total: total + peek_i64(p,0)
+        i: i + 1
+    print total
+""",'3\n',True)
+        case('new-loop-object-does-not-inherit-field',"""main argc argv:
+    i: 0
+    total: 0
+    as long as i < argc + 2
+        p: _sov_alloc(16)
+        if i > 0
+            poke_i64(p,0,i)
+        total: total + peek_i64(p,0)
+        i: i + 1
+    print total
+""",'3\n',False)
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),cases=rows,lanes=4,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(result,indent=2)+'\n')
     print(len(rows),'record cases x four compiler lanes')

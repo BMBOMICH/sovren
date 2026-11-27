@@ -2,37 +2,7 @@ use core/base
 # pad line so main is not first
 num_text n:
     unsafe:
-        if n is 0
-            return "0"
-        if n is 0 - 9223372036854775807 - 1
-            return "-9223372036854775808"
-        neg: 0
-        x: n
-        if x < 0
-            neg: 1
-            x: 0 - x
-        # One live heap block owns the complete decimal representation. Build
-        # digits backwards in that block, then reverse them in place; callers
-        # still receive the allocation base and may release it normally.
-        out: _sov_heap_alloc(24)
-        i: 0
-        as long as x > 0
-            poke_byte(out, i, (x % 10) + 48)
-            i: i + 1
-            x: x / 10
-        if neg is 1
-            poke_byte(out, i, 45)
-            i: i + 1
-        poke_byte(out, i, 0)
-        j: 0
-        k: i - 1
-        as long as j < k
-            digit: peek_byte(out, j)
-            poke_byte(out, j, peek_byte(out, k))
-            poke_byte(out, k, digit)
-            j: j + 1
-            k: k - 1
-        return out
+        return as text _sov_num_text(n)
 u16_at p off:
     unsafe:
         a: peek_byte(p, off)
