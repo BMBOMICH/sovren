@@ -13,9 +13,13 @@ import tempfile
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 def input_pins(root):
+    # Cover every archive member as well as the verifier itself. Generated
+    # documents are real package inputs too; their absence from this identity
+    # would silently qualify a different archive after release rendering.
     names = {"release-files.json", "sovren-libraries.lock", "install.ps1", "install.sh",
              "tools/install_local.py", "tools/release/archive.py", "tools/release/install.py",
-             "tools/verification/native_windows.py"}
+             "tools/verification/native_windows.py", "LICENSE", "README.md", "TARGETS.md",
+             "FINAL_VERIFICATION_MATRIX.md", "THREAT_MODEL.md"}
     release = json.loads((root / "release-files.json").read_bytes())
     names.update(release["common"])
     names.update(release["profiles"]["windows-x64"])

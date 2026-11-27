@@ -57,6 +57,35 @@ def main():
         rows.append(dict(name="python-cancellation-cleans-owned-module",
                          passed=result["rc"]==124 and not marker.exists() and not unreachable.exists(),
                          result=result))
+    # Exercise metadata-only archive edits as independent synthetic fixtures.
+    # The native smoke must invalidate when any distributed document changes.
+    from native_windows import input_pins
+    documents = ("LICENSE", "README.md", "TARGETS.md", "FINAL_VERIFICATION_MATRIX.md", "THREAT_MODEL.md")
+    release = json.loads((ROOT / "release-files.json").read_bytes())
+    libraries = json.loads((ROOT / "sovren-libraries.lock").read_bytes())
+    actual = input_pins(ROOT)
+    expected = set(release["common"]) | set(release["profiles"]["windows-x64"]) | set(libraries["files"])
+    expected.update(("tools/install_local.py", "release-files.json", "install.sh", "install.ps1", *documents))
+    rows.append(dict(name="native-windows-complete-archive-inputs", passed=expected <= set(actual),
+                     missing=sorted(expected - set(actual)), packaged_inputs=len(expected)))
+    with tempfile.TemporaryDirectory(prefix="sov-package-identity-") as td:
+        root = Path(td)
+        for name in actual:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"synthetic package input\n")
+        (root / "release-files.json").write_text(json.dumps(release))
+        (root / "sovren-libraries.lock").write_text(json.dumps(libraries))
+        baseline = input_pins(root)
+        for name in documents:
+            path = root / name
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed archive member\n")
+            changed = input_pins(root)
+            affected = sorted(key for key in baseline if baseline[key] != changed[key])
+            rows.append(dict(name="native-windows-document-mutation-" + name,
+                             passed=affected == [name], changed_inputs=affected, synthetic_fixture=True))
+            path.write_bytes(original)
     return report('verification-coordinator-accounting',rows,args.output,before,
-                  scope='simulated scheduler accounting and real Python cancellation cleanup; no compiler or runtime qualification')
+                  scope='simulated scheduler and package accounting plus real Python cancellation cleanup; no compiler or runtime qualification')
 if __name__=='__main__':raise SystemExit(main())

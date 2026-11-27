@@ -93,7 +93,9 @@ def main():
                     "This is PE hello and installer coverage; it does not certify the complete language.",
                     "", "| Native Windows fixture | Result |", "| --- | --- |"]
         details.extend(f"| {r['name']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in native["rows"])
-        details += ["", "Package SHA-256: " + str(native["archive_sha256"]) + "."]
+        # The report retains the tested archive digest. Embedding that digest
+        # inside an archive member would create a non-converging self-hash.
+        details += ["", "The independent native Windows report retains the tested archive SHA-256."]
     output("FINAL_VERIFICATION_MATRIX.md","# Final verification matrix\n\n"+"\n".join(details),a.check)
     fleet=[]
     for r in rows:
