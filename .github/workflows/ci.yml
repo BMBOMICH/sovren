@@ -6,33 +6,78 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: full-gates-${{ github.ref }}
+  group: full-gates-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
-  verify:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - name: Install verification dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user gcc clang binutils python3 python3-mpmath strace util-linux nodejs libssl-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libmpfr6 wabt
-          chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
-      - name: Complete sequential cold verification
-        run: sh tools/verification/verify.sh
+      - uses: ./.github/actions/linux-deps
+      - id: matrix
+        name: Partition every gate, retaining statistical dependencies
+        run: /usr/bin/python3 -B tools/verification/ci_sweep.py matrix --count 20 >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/linux-deps
+      - name: Fresh cold gates in an isolated runner
+        run: /usr/bin/python3 -B tools/verification/ci_sweep.py run --index '${{ matrix.index }}' --count '${{ matrix.count }}'
+      - name: Retain every result and failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: complete-sweep-${{ matrix.index }}
+          path: ci-evidence/
+          compression-level: 1
+          if-no-files-found: error
+
+  certify:
+    needs: [plan, verify]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: complete-sweep-*
+          merge-multiple: true
+          path: ci-evidence
+      - uses: ./.github/actions/linux-deps
+      - name: Require every gate exactly once from this commit and run
+        run: /usr/bin/python3 -B tools/verification/ci_sweep.py combine --count 20 --output tools/fast/evidence/final-suite.json
       - name: Require reproducible generated release documents
         run: |
-          python3 -B tools/verification/render.py --evidence tools/fast/evidence/final-suite.json --check
+          /usr/bin/python3 -B tools/verification/render.py --evidence tools/fast/evidence/final-suite.json --check
           git diff --exit-code -- SYNTAX.md TARGETS.md FINAL_VERIFICATION_MATRIX.md MULTI_TARGET_ROLLOUT.md FINAL_SHA256_MANIFEST.md THREAT_MODEL.md README.md VERIFICATION.md release-files.json sovren-libraries.lock sovren-libraries/registry.json
-      - name: Retain actual verification evidence
+      - name: Retain complete actual evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: full-verification-evidence
           path: tools/fast/evidence/final-suite.json
+          compression-level: 1
           if-no-files-found: error
 
   windows-package:
@@ -43,7 +88,8 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
+          persist-credentials: false
+          fetch-depth: 1
       - name: Native PowerShell installation and PE execution
         run: python -B tools/verification/native_windows.py --output native-windows.json
       - name: Retain native Windows evidence
@@ -52,4 +98,5 @@ jobs:
         with:
           name: native-windows-package-evidence
           path: native-windows.json
+          compression-level: 1
           if-no-files-found: error

@@ -10,9 +10,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--output",required=True,type=Path);a=p.parse_args()
     constrain();before=pins();rows=[]
     workflow=(ROOT/".github/workflows/ci.yml").read_text()
-    rows.append(dict(name="ci-full-sweep",passed="tools/verification/verify.sh" in workflow
+    rows.append(dict(name="ci-full-sweep",passed="tools/verification/ci_sweep.py" in workflow
                      and "master_gate.py --quick" not in workflow and "continue-on-error" not in workflow))
-    rows.append(dict(name="no-actions-disk-cache",passed="actions/cache" not in workflow))
+    cache_policy=(ROOT/".github/actions/linux-deps/action.yml").read_text()
+    dependency_cache=(ROOT/"tools/verification/ci_dependencies.sh").read_text()
+    rows.append(dict(name="dependency-cache-only",passed="actions/cache@" in cache_policy
+                     and "sovren-apt" in cache_policy and "*.deb" in dependency_cache
+                     and "compiler" not in cache_policy.lower() and "evidence" not in cache_policy.lower()))
     registry=json.loads((ROOT/"compilers/registry.json").read_bytes())
     rows.append(dict(name="no-retired-target",passed=all("qnx" not in e["id"].lower() for e in registry["entries"])))
     violations=[]

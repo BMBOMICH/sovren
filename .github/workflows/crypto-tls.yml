@@ -1,27 +1,70 @@
 name: crypto and TLS acceptance
-
+# Automatic full-release-gates includes this exact 367-gate inventory.
+# Manual focused reruns use isolated shards without duplicate automatic work.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: crypto-tls-${{ github.ref_name }}
+  cancel-in-progress: true
 jobs:
-  crypto-tls:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - name: Check out the tree
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      - name: Install fresh gate dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc gcc-aarch64-linux-gnu binutils binutils-aarch64-linux-gnu qemu-user openssl libssl-dev python3 python3-cryptography strace valgrind util-linux
-
-      - name: Wycheproof, dudect, emitted assembly, PKIX and live TLS
-        run: /usr/bin/python3 -B tests/gates/crypto_acceptance_gate.py
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/linux-deps
+      - id: matrix
+        run: /usr/bin/python3 -B tools/verification/ci_sweep.py matrix --scope crypto --count 16 >> "$GITHUB_OUTPUT"
+  crypto-tls:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/linux-deps
+      - run: /usr/bin/python3 -B tools/verification/ci_sweep.py run --scope crypto --count '${{ matrix.count }}' --index '${{ matrix.index }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: crypto-sweep-${{ matrix.index }}
+          path: ci-evidence/
+          compression-level: 1
+          if-no-files-found: error
+  certify:
+    needs: [plan, crypto-tls]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: crypto-sweep-*
+          merge-multiple: true
+          path: ci-evidence
+      - uses: ./.github/actions/linux-deps
+      - run: /usr/bin/python3 -B tools/verification/ci_sweep.py combine --scope crypto --count 16
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: crypto-acceptance-evidence
+          path: ci-evidence/final-suite.json
+          compression-level: 1
+          if-no-files-found: error

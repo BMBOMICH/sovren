@@ -74,7 +74,7 @@ def pins(paths=INPUTS):
     for p in sorted((ROOT / "tools").glob("native_*")):
         if p.is_file() and p.suffix in (".c", ".S", ".h"):
             audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
-    for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    for workflow in sorted((ROOT / ".github").rglob("*.yml")):
         audit.append(workflow.relative_to(ROOT).as_posix() + ":" + sha(workflow.read_bytes()))
     for name in ("bootstrap.sh", "tools/install_local.py", "tools/release_pins.py",
                  "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):

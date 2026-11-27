@@ -56,7 +56,8 @@ def main():
             raise SystemExit("native Windows evidence does not match current package inputs")
     rows=doc["checks"];failed=[r["id"] for r in rows if not r["passed"]]
     summary=f"Observed gates: **{doc['passed']}/{doc['total']} passed**."
-    scope=("This is a complete sequential sweep." if doc["complete_sweep"] else
+    scope=(("This is a complete sweep distributed across isolated CI runners." if doc.get("distributed_sweep") else
+            "This is a complete sequential sweep.") if doc["complete_sweep"] else
            "This is partial preparation evidence and does not qualify a release.")
     observation=next(((row.get("evidence") or {}).get("observation", {})
                       for row in rows if row["id"] == "environment-inventory"), {})
