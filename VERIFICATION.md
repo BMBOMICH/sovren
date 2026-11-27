@@ -27,10 +27,22 @@ input hashes and does not substitute for the full sweep. Historical reports
 are never reused as test or translation caches. No new complete full-suite
 pass is claimed. Release qualification remains **UNVERIFIED**.
 
-The `.github/workflows/verify-fleet.yml` jobs are CI-ready configuration;
-no completed remote native CI run is claimed. macOS/iOS, foreign BSD kernels,
-native ARM64 and adequate eight-core hardware remain externally unverified.
-Windows evidence establishes the installer and hello PE smoke scope only.
+## External qualification: pending CI run
+
+No remote hardware or guest result is claimed. The workflows and provisioning
+instructions are in [CI_HARDWARE.md](tools/verification/CI_HARDWARE.md).
+
+| Check | Workflow and execution scope | Status |
+| --- | --- | --- |
+| ARM64 native timing and guarded-page BTI | verify-hardware.yml, ubuntu-24.04-arm | pending CI run |
+| ARM64 native bootstrap, conformance, dudect and sealed execveat | verify-fleet.yml, ubuntu-24.04-arm, no QEMU in the tested process | pending CI run |
+| macOS x86-64 and ARM64 | verify-fleet.yml, macos-15-intel and macos-15; native-kernel hello plus separate native-compiler lanes | pending CI run |
+| FreeBSD, OpenBSD and NetBSD | verify-fleet.yml, actual booted BSD kernels in VM actions | pending CI run |
+| DragonFly BSD, Haiku, Redox 0.9.0, and illumos | verify-guest-os.yml, freshly emitted hello in guest VM actions | pending CI run |
+| SerenityOS | verify-guest-os.yml, QEMU system with pinned provisioned boot disk | pending CI run |
+| SovrenOS | verify-guest-os.yml, QEMU system; scalar, protected-frame and extended ABI cases | pending CI run |
+| Eight physical cores | verify-hardware.yml, dedicated bare-metal Linux runner | pending CI run |
+| Intel CET | verify-hardware.yml, dedicated Linux runner with userspace IBT enforcement | pending CI run |
 
 All WSL checks run sequentially under `timeout -k 2s 15s` with
 `ulimit -v 1048576`. Native Windows children use a 15-second timeout and an

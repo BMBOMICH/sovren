@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install native verification tools
         run: |
           sudo apt-get update
@@ -59,6 +60,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -74,6 +76,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
         with:
           usesh: true
@@ -92,6 +95,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3
         with:
           usesh: true
@@ -110,6 +114,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           usesh: true
@@ -120,4 +125,65 @@ jobs:
         with:
           name: native-netbsd
           path: native-fleet.json
+          if-no-files-found: error
+
+  macos-emit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Cross-compile hello for both macOS ISAs
+        run: |
+          set -euo pipefail
+          ulimit -v 1048576
+          ulimit -c 0
+          mkdir darwin
+          source=tools/verification/fixtures/ci-hello.sov
+          for pair in macos:x86_64 macos-arm64:arm64; do
+            target=${pair%:*}
+            arch=${pair#*:}
+            driver="compilers/apple/$target/compiler"
+            sha256sum "$driver" "$source" > "darwin/$arch-inputs.txt"
+            timeout -k 2s 15s "$driver" "$source" -o "darwin/$arch"
+            sha256sum "darwin/$arch" | cut -d ' ' -f 1 > "darwin/$arch.sha256"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fresh-macos-images
+          path: darwin/
+          if-no-files-found: error
+
+  macos-execution:
+    needs: macos-emit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: fresh-macos-images
+          path: darwin
+      - name: Verify architecture, load and execute the Mach-O
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 -B tools/verification/macos_guest.py --arch "$ARCH" --artifact "darwin/$ARCH" --output macos-guest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: macos-execution-${{ matrix.arch }}
+          path: |
+            macos-guest.json
+            darwin/*inputs.txt
           if-no-files-found: error

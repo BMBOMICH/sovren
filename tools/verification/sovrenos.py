@@ -26,6 +26,7 @@ def package(app,path):
             f.seek(at*512);f.write(data);at+=cap//512
         f.seek(0);f.write(struct.pack("<4Q",1398165070,1,2097152,at).ljust(512,b"\0"));f.write(records);f.truncate(1073741824)
 def check(osroot, case="smoke"):
+    osroot = osroot.resolve()
     inventory=json.loads((FIXTURES/"inputs.json").read_bytes())
     absent=[n for n in inventory["files"] if not (osroot/n).is_file()]
     if absent:return dict(id="local-os-dependencies",passed=False,unverified=True,missing=absent,reason="Local SovrenOS source/toolchain unavailable")

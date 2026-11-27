@@ -74,7 +74,9 @@ def pins(paths=INPUTS):
     for p in sorted((ROOT / "tools").glob("native_*")):
         if p.is_file() and p.suffix in (".c", ".S", ".h"):
             audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
-    for name in ("bootstrap.sh", ".github/workflows/ci.yml", ".github/workflows/verify-fleet.yml", "tools/install_local.py", "tools/release_pins.py",
+    for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        audit.append(workflow.relative_to(ROOT).as_posix() + ":" + sha(workflow.read_bytes()))
+    for name in ("bootstrap.sh", "tools/install_local.py", "tools/release_pins.py",
                  "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = sha("\\n".join(audit).encode())
@@ -109,15 +111,16 @@ def run(command, cwd=ROOT, env=None):
         return {"rc": 125, "stdout": "", "stderr": str(exc),
                 "seconds": round(time.monotonic() - start, 6)}
 
-def report(kind, rows, output, before, **extra):
+def report(kind, rows, output, before, *,
+           execution_scope="x86-64 WSL/Linux; ARM64 only where an explicit QEMU runner is recorded",
+           **extra):
     after = pins()
     drift = before != after
     result = dict(schema=1, kind=kind, input_sha256=before, input_drift=drift,
                   rows=rows, total=len(rows), passed=sum(bool(r["passed"]) for r in rows),
                   pass_all=bool(rows) and all(r["passed"] for r in rows) and not drift,
                   memory_limit_bytes=LIMIT, process_timeout_seconds=15,
-                  execution_scope="x86-64 WSL/Linux; ARM64 only where an explicit QEMU runner is recorded",
-                  **extra)
+                  execution_scope=execution_scope, **extra)
     if output:
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)

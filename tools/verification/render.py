@@ -211,6 +211,10 @@ def main():
         "","## Recorded scope","",*grouped,"",
         "## Environmental limits",""]
     verification.extend("- "+text for text in blockers)
+    ci = (ROOT / "tools/verification/CI_HARDWARE.md").read_text()
+    ci_table = ci[ci.index("| Check |"):].split("\n\n", 1)[0]
+    verification += ["", "## External qualification: pending CI run", "", ci_table,
+        "", "See tools/verification/CI_HARDWARE.md for runner and guest input prerequisites."]
     if native:
         verification += ["",f"Native Windows package smoke: {sum(r['passed'] for r in native['rows'])}/{len(native['rows'])} fixtures passed.",
             "This establishes standalone installation, both aliases and PE hello only."]

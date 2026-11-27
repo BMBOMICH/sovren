@@ -1,0 +1,86 @@
+name: hardware qualification
+on:
+  workflow_dispatch:
+    inputs:
+      dedicated_hardware:
+        description: Run registered bare-metal CET and eight-physical-core lanes
+        type: boolean
+        default: false
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [timing, bti]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install native C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc binutils
+      - name: Measure on native Linux ARM64
+        env:
+          PROBE: ${{ matrix.case }}
+        run: |
+          ulimit -v 1048576
+          ulimit -c 0
+          timeout -k 2s 15s python3 -B tools/verification/arm64_host.py --case "$PROBE" --output "arm64-$PROBE.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-arm64-${{ matrix.case }}
+          path: arm64-${{ matrix.case }}.json
+          if-no-files-found: error
+
+  eight-physical-cores:
+    if: github.event_name == 'workflow_dispatch' && inputs.dedicated_hardware && github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, linux, x64, sovren-eight-physical-cores]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Qualify available cores and measure 1, 2, 4 and 8 workers
+        run: |
+          set -euo pipefail
+          ulimit -v 1048576
+          ulimit -c 0
+          timeout -k 2s 15s python3 -B tools/verification/physical_cores.py --output physical-cores.json
+          timeout -k 2s 15s python3 -B tools/fast/p5_scaling.py --output eight-core-scaling.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: eight-physical-cores
+          path: |
+            physical-cores.json
+            eight-core-scaling.json
+          if-no-files-found: error
+
+  cet:
+    if: github.event_name == 'workflow_dispatch' && inputs.dedicated_hardware && github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, linux, x64, sovren-cet]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require actual control-protection enforcement
+        run: |
+          ulimit -v 1048576
+          ulimit -c 0
+          timeout -k 2s 15s python3 -B tools/verification/strict_metrics.py --profile cfi-hardware --output intel-cet.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: intel-cet
+          path: intel-cet.json
+          if-no-files-found: error

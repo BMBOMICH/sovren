@@ -21,7 +21,32 @@ def main():
                 assert re.fullmatch(r"[^@]+@[0-9a-f]{40}",step["uses"]),step
     assert {"freebsd","openbsd","netbsd"}.issubset(jobs)
     text=(ROOT/".github/workflows/verify-fleet.yml").read_text()
-    assert text.count("if-no-files-found: error")==5
+    assert text.count("if-no-files-found: error")==7
+    assert jobs["macos-execution"]["needs"] == "macos-emit"
+    assert {x["runner"] for x in jobs["macos-execution"]["strategy"]["matrix"]["include"]} == {
+        "macos-15", "macos-15-intel"}
+    hw = yaml.safe_load((ROOT/".github/workflows/verify-hardware.yml").read_text())["jobs"]
+    guest = yaml.safe_load((ROOT/".github/workflows/verify-guest-os.yml").read_text())["jobs"]
+    assert hw["arm64"]["runs-on"] == "ubuntu-24.04-arm"
+    assert set(hw["arm64"]["strategy"]["matrix"]["case"]) == {"timing", "bti"}
+    for job in ("cet", "eight-physical-cores"):
+        assert "self-hosted" in hw[job]["runs-on"] and "workflow_dispatch" in hw[job]["if"]
+        assert "default_branch" in hw[job]["if"]
+    for job in ("dragonfly", "haiku", "redox", "illumos"):
+        steps = guest[job]["steps"]
+        assert any(step.get("uses", "").startswith("vmactions/") and
+                   step["with"]["disable-cache"] in (True, "true") for step in steps)
+        assert any("guest_fixture.sh check" in step.get("run", "") for step in steps)
+    for job in ("serenity", "sovrenos"):
+        assert "workflow_dispatch" in guest[job]["if"]
+        assert {"IMAGE_URL", "IMAGE_SHA256"} <= guest[job]["env"].keys()
+    for job in (*hw.values(), *guest.values()):
+        assert not job.get("continue-on-error")
+        for step in job["steps"]:
+            if "uses" in step:
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step
+    rows.append(dict(name="external-hardware-and-guest-workflows", passed=True,
+        scope="Configuration checks only; all external qualification is pending CI run"))
     rows.append(dict(name="complete-native-fleet-ready",passed=True,
         scope="Workflow structure only; no remote execution is claimed",runners=sorted(runners),
         bsd_scope="Actual BSD guest kernels in VM actions; not physical bare-metal hardware"))
