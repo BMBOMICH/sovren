@@ -385,6 +385,54 @@ I k_compiler_bodyok(I id,I count,I expected){
   if(line<1||line>=LINE_MAX)return 0;
   return sov_native_spanok(r32(arena+LINE_AT,(line-1)*4)+1,count,expected);
 }
+/* Bounded baseline-SSE2 scans inline into maintained frontend walks.
+ * Exact retained scanner bodies remain transitive dependency guards. */
+typedef char V16 __attribute__((vector_size(16),aligned(1),may_alias));
+static inline __attribute__((always_inline)) I compiler_source_maybe_sugar(I p,I q,I z){
+  const V16 semi={59,59,59,59,59,59,59,59,59,59,59,59,59,59,59,59};
+  const V16 arrow={62,62,62,62,62,62,62,62,62,62,62,62,62,62,62,62};
+  for(;q+16<=z;q+=16){
+    V16 v=*(const V16*)(p+q);
+    if(__builtin_ia32_pmovmskb128((v==semi)|(v==arrow)))return 1;
+  }
+  for(;q<z;++q)if(r8(p,q)==59||r8(p,q)==62)return 1;
+  return 0;
+}
+static inline __attribute__((always_inline)) I compiler_source_lf(I p,I lo,I n){
+  const V16 lf={10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10};
+  for(;lo+16<=n;lo+=16){
+    unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(*(const V16*)(p+lo)==lf);
+    if(bits)return lo+__builtin_ctz(bits);
+  }
+  for(;lo<n;++lo)if(r8(p,lo)==10)return lo;
+  return n;
+}
+static inline __attribute__((always_inline)) I compiler_quote_span(I p,I a,I n,I stopline){
+  B quote=r8(p,a);
+  I i=a+1;
+  const V16 q={quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote,quote};
+  const V16 slash={92,92,92,92,92,92,92,92,92,92,92,92,92,92,92,92};
+  const V16 lf={10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10};
+  while(i<n){
+    if(i+16<=n){
+      V16 v=*(const V16*)(p+i),hit=(v==q)|(v==slash);
+      if(stopline==1)hit|=(v==lf);
+      unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
+      if(!bits){i+=16;continue;}
+      i+=__builtin_ctz(bits);
+    }
+    B c=r8(p,i);
+    if(stopline==1&&c==10)return i;
+    if(c==92){
+      if(stopline==1&&(i+1>=n||r8(p,i+1)==10))return i+1;
+      i+=2;
+    }else{
+      if(c==quote)return i;
+      ++i;
+    }
+  }
+  return i;
+}
 /* Decode only complete, guarded AVX2 groups. The generated scalar tail
  * retains exact invalid-alphabet, short-capacity and canonical-tail behavior. */
 extern I source_avx;
@@ -443,8 +491,7 @@ static inline __attribute__((always_inline)) I compiler_syscall(I nr,I a,I b,I c
 /* Candidate scanning needs only baseline SSE2, including on the scalar/AVX-off
  * lane. Extra candidates are harmless; exact word boundaries and retained
  * predicates make the final decision. Every load stays within the input. */
-typedef char V16 __attribute__((vector_size(16),aligned(1),may_alias));
-G(psc); G(cls);
+G(psc); G(cls); G(lno); G(LINE_MAX);
 extern I sov_source_lf(I,I,I),sov_quote_span(I,I,I,I),sov_intrinsic_id(I,I);
 static inline __attribute__((always_inline)) I compiler_mark_next(I p,I i,I n){
   const V16 mask={-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85};
@@ -468,9 +515,9 @@ static inline __attribute__((always_inline)) I compiler_sov_mark(I p,I n){
   I i=0;
   while((i=compiler_mark_next(p,i,n))<n){
     B c=r8(p,i);
-    if(c==35){i=sov_source_lf(p,i,n);continue;}
+    if(c==35){i=compiler_source_lf(p,i,n);continue;}
     if(c==34||c==39){
-      I q=c;i=sov_quote_span(p,i,n,1);
+      I q=c;i=compiler_quote_span(p,i,n,1);
       if(i<n&&r8(p,i)==q)++i;
       continue;
     }
@@ -492,7 +539,10 @@ static inline __attribute__((always_inline)) I compiler_sov_mark(I p,I n){
       }
       if(keep){psc|=2;return 0;}
       i=k;
-    }else ++i;
+    }else{
+      ++i;
+      if(r8(cls,c)==1)while(i<n&&r8(cls,r8(p,i))==1)++i;
+    }
   }
   return 0;
 }
