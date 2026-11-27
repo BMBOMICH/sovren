@@ -1,13 +1,5 @@
 use mem
 use sha256
-P2_READY: 0
-P2_P: 0
-P2_N: 0
-P2_B: 0
-P2_GX: 0
-P2_GY: 0
-P2_G: 0
-P2_DER_NEXT: 0
 p2_put a i v:
     poke_i64(a, i * 8, v)
 p2_zero a n:
@@ -20,9 +12,9 @@ p2_copy a b n:
     as long as i < n
         poke_i64(b, i * 8, peek_i64(a, i * 8))
         i: i + 1
-# P1.3b: comparisons and borrows are arithmetic.  p2_cmp used to return at
-# the first differing limb and p2_sub/p2_shape branched on the borrow, so a
-# secret limb value changed both the branch trace and the timing.
+    # P1.3b: comparisons and borrows are arithmetic.  p2_cmp used to return at
+    # the first differing limb and p2_sub/p2_shape branched on the borrow, so a
+    # secret limb value changed both the branch trace and the timing.
 p2_cmp a b n:
     gt: 0
     lt: 0
@@ -45,7 +37,7 @@ p2_iszero a n:
         z: bor(z, peek_i64(a, i * 8))
         i: i + 1
     return 1 - band(bsar(bor(z, 0 - z), 63), 1)
-# 1 when a == b, 0 otherwise; no early exit on the first mismatch.
+    # 1 when a == b, 0 otherwise; no early exit on the first mismatch.
 p2_ct_eq a b n:
     d: 0
     i: 0
@@ -76,6 +68,8 @@ p2_addmod a b m out n:
     dummy: p2_sub(out, m, t, n)
     ge: 1 - band(bsar(p2_cmp(out, m, n), 63), 1)
     dummy: p2_ct_sel(out, t, out, bor(c, ge))
+    _sov_wipe(t, 64)
+    _sov_free(t)
 p2_submod a b m out n:
     d: _sov_heap_alloc(64)
     t: _sov_heap_alloc(64)
@@ -83,6 +77,10 @@ p2_submod a b m out n:
     dummy: p2_sub(b, a, t, n)
     dummy: p2_sub(m, t, out, n)
     dummy: p2_ct_sel(out, d, out, 1 - br)
+    _sov_wipe(t, 64)
+    _sov_free(t)
+    _sov_wipe(d, 64)
+    _sov_free(d)
 p2_reduce t tn m out:
     r: _sov_heap_alloc(72)
     tmp: _sov_heap_alloc(64)
@@ -106,6 +104,10 @@ p2_reduce t tn m out:
         poke_i64(r, 64, band(c, 1 - cond))
         bit: bit - 1
     p2_copy(r, out, 8)
+    _sov_wipe(tmp, 64)
+    _sov_free(tmp)
+    _sov_wipe(r, 72)
+    _sov_free(r)
 p2_mul a b m out:
     t: _sov_heap_alloc(144)
     p2_zero(t, 17)
@@ -130,8 +132,10 @@ p2_mul a b m out:
             j2: j2 + 1
         i: i + 1
     p2_reduce(t, 16, m, out)
-# P1.3: d = bit ? x : y, limb by limb, without a branch on bit.  The mask is
-# 0 - bit, so the choice is arithmetic and the timing is the same either way.
+    # P1.3: d = bit ? x : y, limb by limb, without a branch on bit.  The mask is
+    # 0 - bit, so the choice is arithmetic and the timing is the same either way.
+    _sov_wipe(t, 144)
+    _sov_free(t)
 p2_ct_sel d x y bit:
     mask: 0 - band(bit, 1)
     nm: bxor(mask, 0 - 1)
@@ -142,7 +146,7 @@ p2_ct_sel d x y bit:
         poke_i64(d, i * 8, bor(band(xv, mask), band(yv, nm)))
         i: i + 1
     return 0
-# Same select over n limbs, for 192-byte points.
+    # Same select over n limbs, for 192-byte points.
 p2_ct_seln d x y bit n:
     mask: 0 - band(bit, 1)
     nm: bxor(mask, 0 - 1)
@@ -154,9 +158,9 @@ p2_ct_seln d x y bit n:
         i: i + 1
     return 0
 
-# P1.3: the exponent ladder used to branch on each exponent bit, which leaks
-# the scalar to any observer of timing or branch prediction.  Both candidates
-# are now always computed and selected arithmetically.
+    # P1.3: the exponent ladder used to branch on each exponent bit, which leaks
+    # the scalar to any observer of timing or branch prediction.  Both candidates
+    # are now always computed and selected arithmetically.
 p2_pow a e m out:
     base: _sov_heap_alloc(64)
     acc: _sov_heap_alloc(64)
@@ -173,6 +177,14 @@ p2_pow a e m out:
         p2_ct_sel(acc, t2, tmp, bv)
         bit: bit - 1
     p2_copy(acc, out, 8)
+    _sov_wipe(t2, 128)
+    _sov_free(t2)
+    _sov_wipe(tmp, 128)
+    _sov_free(tmp)
+    _sov_wipe(acc, 64)
+    _sov_free(acc)
+    _sov_wipe(base, 64)
+    _sov_free(base)
 p2_inv a m out:
     e: _sov_heap_alloc(64)
     p2_copy(m, e, 8)
@@ -186,7 +198,11 @@ p2_inv a m out:
         poke_i64(e, i * 8, band(v, 4294967295))
         i: i + 1
     p2_pow(a, e, m, out)
+    _sov_wipe(e, 64)
+    _sov_free(e)
 p2_from_be p n out:
+    if n < 0 or n > 32
+        return 0
     p2_zero(out, 8)
     i: 0
     as long as i < n
@@ -207,7 +223,7 @@ p2_pt_set p x y:
     poke_i64(p + 128, 0, 1)
 p2_pt_copy a b:
     p2_copy(a, b, 24)
-p2_pt_double p out:
+p2_pt_double p2c p out:
     # P1.3b: infinity / y=0 used to return early.  The generic Jacobian
     # formula always runs and the infinity mask is applied arithmetically.
     inf: bor(p2_pt_isinf(p), p2_iszero(p + 64, 8))
@@ -218,41 +234,41 @@ p2_pt_double p out:
     p2_copy(p + 64, y1, 8)
     p2_copy(p + 128, z1, 8)
     y2: _sov_heap_alloc(64)
-    p2_mul(y1, y1, P2_P, y2)
+    p2_mul(y1, y1, (p2c + 0), y2)
     s: _sov_heap_alloc(64)
-    p2_mul(x1, y2, P2_P, s)
-    p2_addmod(s, s, P2_P, s, 8)
-    p2_addmod(s, s, P2_P, s, 8)
+    p2_mul(x1, y2, (p2c + 0), s)
+    p2_addmod(s, s, (p2c + 0), s, 8)
+    p2_addmod(s, s, (p2c + 0), s, 8)
     z2: _sov_heap_alloc(64)
-    p2_mul(z1, z1, P2_P, z2)
+    p2_mul(z1, z1, (p2c + 0), z2)
     m1: _sov_heap_alloc(64)
     m2: _sov_heap_alloc(64)
-    p2_submod(x1, z2, P2_P, m1, 8)
-    p2_addmod(x1, z2, P2_P, m2, 8)
+    p2_submod(x1, z2, (p2c + 0), m1, 8)
+    p2_addmod(x1, z2, (p2c + 0), m2, 8)
     mm: _sov_heap_alloc(64)
-    p2_mul(m1, m2, P2_P, mm)
+    p2_mul(m1, m2, (p2c + 0), mm)
     m3: _sov_heap_alloc(64)
-    p2_addmod(mm, mm, P2_P, m3, 8)
-    p2_addmod(m3, mm, P2_P, mm, 8)
+    p2_addmod(mm, mm, (p2c + 0), m3, 8)
+    p2_addmod(m3, mm, (p2c + 0), mm, 8)
     x3: _sov_heap_alloc(64)
-    p2_mul(mm, mm, P2_P, x3)
+    p2_mul(mm, mm, (p2c + 0), x3)
     ss: _sov_heap_alloc(64)
-    p2_addmod(s, s, P2_P, ss, 8)
-    p2_submod(x3, ss, P2_P, x3, 8)
+    p2_addmod(s, s, (p2c + 0), ss, 8)
+    p2_submod(x3, ss, (p2c + 0), x3, 8)
     y4: _sov_heap_alloc(64)
-    p2_mul(y2, y2, P2_P, y4)
+    p2_mul(y2, y2, (p2c + 0), y4)
     y8: _sov_heap_alloc(64)
-    p2_addmod(y4, y4, P2_P, y8, 8)
-    p2_addmod(y8, y8, P2_P, y8, 8)
-    p2_addmod(y8, y8, P2_P, y8, 8)
+    p2_addmod(y4, y4, (p2c + 0), y8, 8)
+    p2_addmod(y8, y8, (p2c + 0), y8, 8)
+    p2_addmod(y8, y8, (p2c + 0), y8, 8)
     t: _sov_heap_alloc(64)
     yy: _sov_heap_alloc(64)
-    p2_submod(s, x3, P2_P, t, 8)
-    p2_mul(mm, t, P2_P, yy)
-    p2_submod(yy, y8, P2_P, yy, 8)
+    p2_submod(s, x3, (p2c + 0), t, 8)
+    p2_mul(mm, t, (p2c + 0), yy)
+    p2_submod(yy, y8, (p2c + 0), yy, 8)
     z3: _sov_heap_alloc(64)
-    p2_mul(y1, z1, P2_P, z3)
-    p2_addmod(z3, z3, P2_P, z3, 8)
+    p2_mul(y1, z1, (p2c + 0), z3)
+    p2_addmod(z3, z3, (p2c + 0), z3, 8)
     p2_copy(x3, out, 8)
     p2_copy(yy, out + 64, 8)
     p2_copy(z3, out + 128, 8)
@@ -261,7 +277,41 @@ p2_pt_double p out:
     as long as i < 24
         poke_i64(out, i * 8, band(peek_i64(out, i * 8), bnot(mask)))
         i: i + 1
-p2_pt_add p q out:
+    _sov_wipe(z3, 64)
+    _sov_free(z3)
+    _sov_wipe(yy, 64)
+    _sov_free(yy)
+    _sov_wipe(t, 64)
+    _sov_free(t)
+    _sov_wipe(y8, 64)
+    _sov_free(y8)
+    _sov_wipe(y4, 64)
+    _sov_free(y4)
+    _sov_wipe(ss, 64)
+    _sov_free(ss)
+    _sov_wipe(x3, 64)
+    _sov_free(x3)
+    _sov_wipe(m3, 64)
+    _sov_free(m3)
+    _sov_wipe(mm, 64)
+    _sov_free(mm)
+    _sov_wipe(m2, 64)
+    _sov_free(m2)
+    _sov_wipe(m1, 64)
+    _sov_free(m1)
+    _sov_wipe(z2, 64)
+    _sov_free(z2)
+    _sov_wipe(s, 64)
+    _sov_free(s)
+    _sov_wipe(y2, 64)
+    _sov_free(y2)
+    _sov_wipe(z1, 64)
+    _sov_free(z1)
+    _sov_wipe(y1, 64)
+    _sov_free(y1)
+    _sov_wipe(x1, 64)
+    _sov_free(x1)
+p2_pt_add p2c p q out:
     # P1.3b: complete addition without a single branch on point values.  The
     # generic Jacobian formula is always evaluated; the four exceptional cases
     # (p inf, q inf, p == q, p == -q) are selected with p2_ct_seln and masks.
@@ -271,19 +321,19 @@ p2_pt_add p q out:
     p2_copy(q + 128, z2, 8)
     z1z1: _sov_heap_alloc(64)
     z2z2: _sov_heap_alloc(64)
-    p2_mul(z1, z1, P2_P, z1z1)
-    p2_mul(z2, z2, P2_P, z2z2)
+    p2_mul(z1, z1, (p2c + 0), z1z1)
+    p2_mul(z2, z2, (p2c + 0), z2z2)
     u1: _sov_heap_alloc(64)
     u2: _sov_heap_alloc(64)
-    p2_mul(p, z2z2, P2_P, u1)
-    p2_mul(q, z1z1, P2_P, u2)
+    p2_mul(p, z2z2, (p2c + 0), u1)
+    p2_mul(q, z1z1, (p2c + 0), u2)
     s1: _sov_heap_alloc(64)
     s2: _sov_heap_alloc(64)
     t: _sov_heap_alloc(64)
-    p2_mul(p + 64, z2, P2_P, t)
-    p2_mul(t, z2z2, P2_P, s1)
-    p2_mul(q + 64, z1, P2_P, t)
-    p2_mul(t, z1z1, P2_P, s2)
+    p2_mul(p + 64, z2, (p2c + 0), t)
+    p2_mul(t, z2z2, (p2c + 0), s1)
+    p2_mul(q + 64, z1, (p2c + 0), t)
+    p2_mul(t, z1z1, (p2c + 0), s2)
     eq_u: p2_ct_eq(u1, u2, 8)
     eq_s: p2_ct_eq(s1, s2, 8)
     same: band(eq_u, eq_s)
@@ -292,178 +342,264 @@ p2_pt_add p q out:
     qinf: p2_pt_isinf(q)
     h: _sov_heap_alloc(64)
     r: _sov_heap_alloc(64)
-    p2_submod(u2, u1, P2_P, h, 8)
-    p2_submod(s2, s1, P2_P, r, 8)
+    p2_submod(u2, u1, (p2c + 0), h, 8)
+    p2_submod(s2, s1, (p2c + 0), r, 8)
     h2: _sov_heap_alloc(64)
     h3: _sov_heap_alloc(64)
-    p2_mul(h, h, P2_P, h2)
-    p2_mul(h2, h, P2_P, h3)
+    p2_mul(h, h, (p2c + 0), h2)
+    p2_mul(h2, h, (p2c + 0), h3)
     u1h2: _sov_heap_alloc(64)
-    p2_mul(u1, h2, P2_P, u1h2)
+    p2_mul(u1, h2, (p2c + 0), u1h2)
     x3: _sov_heap_alloc(64)
-    p2_mul(r, r, P2_P, x3)
-    p2_submod(x3, h3, P2_P, x3, 8)
+    p2_mul(r, r, (p2c + 0), x3)
+    p2_submod(x3, h3, (p2c + 0), x3, 8)
     tt: _sov_heap_alloc(64)
-    p2_addmod(u1h2, u1h2, P2_P, tt, 8)
-    p2_submod(x3, tt, P2_P, x3, 8)
+    p2_addmod(u1h2, u1h2, (p2c + 0), tt, 8)
+    p2_submod(x3, tt, (p2c + 0), x3, 8)
     y3: _sov_heap_alloc(64)
-    p2_submod(u1h2, x3, P2_P, y3, 8)
-    p2_mul(r, y3, P2_P, y3)
-    t: _sov_heap_alloc(64)
-    p2_mul(s1, h3, P2_P, t)
-    p2_submod(y3, t, P2_P, y3, 8)
+    p2_submod(u1h2, x3, (p2c + 0), y3, 8)
+    p2_mul(r, y3, (p2c + 0), y3)
+    p2_mul(s1, h3, (p2c + 0), t)
+    p2_submod(y3, t, (p2c + 0), y3, 8)
     z3: _sov_heap_alloc(64)
-    p2_mul(h, z1, P2_P, z3)
-    p2_mul(z3, z2, P2_P, z3)
+    p2_mul(h, z1, (p2c + 0), z3)
+    p2_mul(z3, z2, (p2c + 0), z3)
     p2_copy(x3, out, 8)
     p2_copy(y3, out + 64, 8)
     p2_copy(z3, out + 128, 8)
     dbl: _sov_heap_alloc(192)
     ifp: _sov_heap_alloc(192)
-    dummy: p2_pt_double(p, dbl)
+    dummy: p2_pt_double(p2c, p, dbl)
     dummy: p2_pt_inf(ifp)
     dummy: p2_ct_seln(out, ifp, out, opp, 24)
     dummy: p2_ct_seln(out, dbl, out, same, 24)
     dummy: p2_ct_seln(out, p, out, qinf, 24)
     dummy: p2_ct_seln(out, q, out, pinf, 24)
-p2_pt_mul out base k:
+    _sov_wipe(ifp, 192)
+    _sov_free(ifp)
+    _sov_wipe(dbl, 192)
+    _sov_free(dbl)
+    _sov_wipe(z3, 64)
+    _sov_free(z3)
+    _sov_wipe(t, 64)
+    _sov_free(t)
+    _sov_wipe(y3, 64)
+    _sov_free(y3)
+    _sov_wipe(tt, 64)
+    _sov_free(tt)
+    _sov_wipe(x3, 64)
+    _sov_free(x3)
+    _sov_wipe(u1h2, 64)
+    _sov_free(u1h2)
+    _sov_wipe(h3, 64)
+    _sov_free(h3)
+    _sov_wipe(h2, 64)
+    _sov_free(h2)
+    _sov_wipe(r, 64)
+    _sov_free(r)
+    _sov_wipe(h, 64)
+    _sov_free(h)
+    _sov_wipe(s2, 64)
+    _sov_free(s2)
+    _sov_wipe(s1, 64)
+    _sov_free(s1)
+    _sov_wipe(u2, 64)
+    _sov_free(u2)
+    _sov_wipe(u1, 64)
+    _sov_free(u1)
+    _sov_wipe(z2z2, 64)
+    _sov_free(z2z2)
+    _sov_wipe(z1z1, 64)
+    _sov_free(z1z1)
+    _sov_wipe(z2, 64)
+    _sov_free(z2)
+    _sov_wipe(z1, 64)
+    _sov_free(z1)
+p2_pt_mul p2c out base k:
     acc: _sov_heap_alloc(192)
     tmp: _sov_heap_alloc(192)
     tmp2: _sov_heap_alloc(192)
     p2_pt_inf(acc)
     bit: 255
     as long as bit >= 0
-        p2_pt_double(acc, tmp)
-        p2_pt_add(tmp, base, tmp2)
+        p2_pt_double(p2c, acc, tmp)
+        p2_pt_add(p2c, tmp, base, tmp2)
         bv: band(bshr(peek_i64(k, (bit / 32) * 8), bit % 32), 1)
         p2_ct_seln(acc, tmp2, tmp, bv, 24)
         bit: bit - 1
     p2_pt_copy(acc, out)
-p2_der_int p off out:
-    l: peek_byte(p, off + 1)
+    _sov_wipe(tmp2, 192)
+    _sov_free(tmp2)
+    _sov_wipe(tmp, 192)
+    _sov_free(tmp)
+    _sov_wipe(acc, 192)
+    _sov_free(acc)
+p2_der_int p off end out:
+    if off < 0 or end - off < 3
+        return 0
+    if peek_byte(p, off) is not 2
+        return 0
+    n: peek_byte(p, off + 1)
+    if n < 1 or n > 33 or n > end - off - 2
+        return 0
     st: off + 2
-    if l >= 128
-        nb: l - 128
-        l: 0
-        j: 0
-        as long as j < nb
-            l: l * 256 + peek_byte(p, off + 2 + j)
-            j: j + 1
-        st: off + 2 + nb
-    en: st + l
-    while st < en
-        if peek_byte(p, st) is not 0 
-             leave
+    first: peek_byte(p, st)
+    if first >= 128
+        return 0
+    if first is 0
+        if n is 1
+            return 0
+        if peek_byte(p, st + 1) < 128
+            return 0
         st: st + 1
-    P2_DER_NEXT: en
-    p2_from_be(p + st, en - st, out)
+        n: n - 1
+    if n > 32
+        return 0
+    p2_from_be(p + st, n, out)
+    return st + n
 p2_sig_parse sig sl r s:
+    if sl < 8 or sl > 72
+        return 0
     if peek_byte(sig, 0) is not 48 
-         return 0
-    l: peek_byte(sig, 1)
-    off: 2
-    if l >= 128 
-         off: 4
-    p2_der_int(sig, off, r)
-    p2_der_int(sig, P2_DER_NEXT, s)
-    return 1
-p2_init:
-    if P2_READY is 1 
-         return 0
-    P2_READY: 1
-    P2_P: _sov_heap_alloc(64)
-    P2_N: _sov_heap_alloc(64)
-    P2_B: _sov_heap_alloc(64)
-    P2_GX: _sov_heap_alloc(64)
-    P2_GY: _sov_heap_alloc(64)
-    P2_G: _sov_heap_alloc(192)
-    p2_put(P2_P,0,4294967295)
-    p2_put(P2_P,1,4294967295)
-    p2_put(P2_P,2,4294967295)
-    p2_put(P2_P,3,0)
-    p2_put(P2_P,4,0)
-    p2_put(P2_P,5,0)
-    p2_put(P2_P,6,1)
-    p2_put(P2_P,7,4294967295)
-    p2_put(P2_N,0,4234356049)
-    p2_put(P2_N,1,4089039554)
-    p2_put(P2_N,2,2803342980)
-    p2_put(P2_N,3,3169254061)
-    p2_put(P2_N,4,4294967295)
-    p2_put(P2_N,5,4294967295)
-    p2_put(P2_N,6,0)
-    p2_put(P2_N,7,4294967295)
-    p2_put(P2_B,0,668098635)
-    p2_put(P2_B,1,1003371582)
-    p2_put(P2_B,2,3428036854)
-    p2_put(P2_B,3,1696401072)
-    p2_put(P2_B,4,1989707452)
-    p2_put(P2_B,5,3018571093)
-    p2_put(P2_B,6,2855965671)
-    p2_put(P2_B,7,1522939352)
-    p2_put(P2_GX,0,3633889942)
-    p2_put(P2_GX,1,4104206661)
-    p2_put(P2_GX,2,770388896)
-    p2_put(P2_GX,3,1996717441)
-    p2_put(P2_GX,4,1671708914)
-    p2_put(P2_GX,5,4173129445)
-    p2_put(P2_GX,6,3777774151)
-    p2_put(P2_GX,7,1796723186)
-    p2_put(P2_GY,0,935285237)
-    p2_put(P2_GY,1,3417718888)
-    p2_put(P2_GY,2,1798397646)
-    p2_put(P2_GY,3,734933847)
-    p2_put(P2_GY,4,2081398294)
-    p2_put(P2_GY,5,2397563722)
-    p2_put(P2_GY,6,4263149467)
-    p2_put(P2_GY,7,1340293858)
-    p2_pt_set(P2_G, P2_GX, P2_GY)
-p2_check pub rb sb dg:
-    p2_init()
+        return 0
+    if peek_byte(sig, 1) is not sl - 2
+        return 0
+    next: p2_der_int(sig, 2, sl, r)
+    if next is 0
+        return 0
+    next: p2_der_int(sig, next, sl, s)
+    return next is sl
+p2_check_ctx p2c pub rb sb dg:
     if peek_byte(pub, 0) is not 4 
          return 0
     qx: _sov_heap_alloc(64)
+    defer _sov_free(qx)
     qy: _sov_heap_alloc(64)
+    defer _sov_free(qy)
     p2_from_be(pub + 1, 32, qx)
     p2_from_be(pub + 33, 32, qy)
+    if p2_cmp(qx, (p2c + 0), 8) >= 0 or p2_cmp(qy, (p2c + 0), 8) >= 0
+        return 0
+    lhs: _sov_heap_alloc(64)
+    defer _sov_free(lhs)
+    rhs: _sov_heap_alloc(64)
+    defer _sov_free(rhs)
+    three: _sov_heap_alloc(64)
+    defer _sov_free(three)
+    p2_mul(qy, qy, (p2c + 0), lhs)
+    p2_mul(qx, qx, (p2c + 0), rhs)
+    p2_mul(rhs, qx, (p2c + 0), rhs)
+    p2_addmod(qx, qx, (p2c + 0), three, 8)
+    p2_addmod(three, qx, (p2c + 0), three, 8)
+    p2_submod(rhs, three, (p2c + 0), rhs, 8)
+    p2_addmod(rhs, (p2c + 128), (p2c + 0), rhs, 8)
+    good: p2_ct_eq(lhs, rhs, 8)
+    if good is 0
+        return 0
     q: _sov_heap_alloc(192)
+    defer _sov_free(q)
     p2_pt_set(q, qx, qy)
     r: _sov_heap_alloc(64)
+    defer _sov_free(r)
     s: _sov_heap_alloc(64)
+    defer _sov_free(s)
     p2_from_be(rb, 32, r)
     p2_from_be(sb, 32, s)
     if p2_iszero(r, 8) is 1 
          return 0
     if p2_iszero(s, 8) is 1 
          return 0
-    if p2_cmp(r, P2_N, 8) >= 0 
+    if p2_cmp(r, (p2c + 64), 8) >= 0
          return 0
-    if p2_cmp(s, P2_N, 8) >= 0 
+    if p2_cmp(s, (p2c + 64), 8) >= 0
          return 0
     e: _sov_heap_alloc(64)
+    defer _sov_free(e)
     p2_from_be(dg, 32, e)
     w: _sov_heap_alloc(64)
-    p2_inv(s, P2_N, w)
+    defer _sov_free(w)
+    p2_inv(s, (p2c + 64), w)
     u1: _sov_heap_alloc(64)
+    defer _sov_free(u1)
     u2: _sov_heap_alloc(64)
-    p2_mul(e, w, P2_N, u1)
-    p2_mul(r, w, P2_N, u2)
+    defer _sov_free(u2)
+    p2_mul(e, w, (p2c + 64), u1)
+    p2_mul(r, w, (p2c + 64), u2)
     a: _sov_heap_alloc(192)
+    defer _sov_free(a)
     b: _sov_heap_alloc(192)
+    defer _sov_free(b)
     z: _sov_heap_alloc(192)
-    p2_pt_mul(a, P2_G, u1)
-    p2_pt_mul(b, q, u2)
-    p2_pt_add(a, b, z)
+    defer _sov_free(z)
+    p2_pt_mul(p2c, a, (p2c + 320), u1)
+    p2_pt_mul(p2c, b, q, u2)
+    p2_pt_add(p2c, a, b, z)
     if p2_pt_isinf(z) is 1 
          return 0
     zi: _sov_heap_alloc(64)
-    p2_inv(z + 128, P2_P, zi)
+    defer _sov_free(zi)
+    p2_inv(z + 128, (p2c + 0), zi)
     z2: _sov_heap_alloc(64)
-    p2_mul(zi, zi, P2_P, z2)
+    defer _sov_free(z2)
+    p2_mul(zi, zi, (p2c + 0), z2)
     x: _sov_heap_alloc(64)
-    p2_mul(z, z2, P2_P, x)
+    defer _sov_free(x)
+    p2_mul(z, z2, (p2c + 0), x)
     xm: _sov_heap_alloc(64)
-    p2_reduce(x, 8, P2_N, xm)
+    defer _sov_free(xm)
+    p2_reduce(x, 8, (p2c + 64), xm)
     if p2_cmp(xm, r, 8) is 0 
          return 1
     return 0
+
+p2_init:
+    p2c: _sov_heap_alloc(512)
+    p2_put((p2c + 0),0,4294967295)
+    p2_put((p2c + 0),1,4294967295)
+    p2_put((p2c + 0),2,4294967295)
+    p2_put((p2c + 0),3,0)
+    p2_put((p2c + 0),4,0)
+    p2_put((p2c + 0),5,0)
+    p2_put((p2c + 0),6,1)
+    p2_put((p2c + 0),7,4294967295)
+    p2_put((p2c + 64),0,4234356049)
+    p2_put((p2c + 64),1,4089039554)
+    p2_put((p2c + 64),2,2803342980)
+    p2_put((p2c + 64),3,3169254061)
+    p2_put((p2c + 64),4,4294967295)
+    p2_put((p2c + 64),5,4294967295)
+    p2_put((p2c + 64),6,0)
+    p2_put((p2c + 64),7,4294967295)
+    p2_put((p2c + 128),0,668098635)
+    p2_put((p2c + 128),1,1003371582)
+    p2_put((p2c + 128),2,3428036854)
+    p2_put((p2c + 128),3,1696401072)
+    p2_put((p2c + 128),4,1989707452)
+    p2_put((p2c + 128),5,3018571093)
+    p2_put((p2c + 128),6,2855965671)
+    p2_put((p2c + 128),7,1522939352)
+    p2_put((p2c + 192),0,3633889942)
+    p2_put((p2c + 192),1,4104206661)
+    p2_put((p2c + 192),2,770388896)
+    p2_put((p2c + 192),3,1996717441)
+    p2_put((p2c + 192),4,1671708914)
+    p2_put((p2c + 192),5,4173129445)
+    p2_put((p2c + 192),6,3777774151)
+    p2_put((p2c + 192),7,1796723186)
+    p2_put((p2c + 256),0,935285237)
+    p2_put((p2c + 256),1,3417718888)
+    p2_put((p2c + 256),2,1798397646)
+    p2_put((p2c + 256),3,734933847)
+    p2_put((p2c + 256),4,2081398294)
+    p2_put((p2c + 256),5,2397563722)
+    p2_put((p2c + 256),6,4263149467)
+    p2_put((p2c + 256),7,1340293858)
+    p2_pt_set((p2c + 320), (p2c + 192), (p2c + 256))
+    return p2c
+
+p2_check pub rb sb dg:
+    p2c: p2_init()
+    result: p2_check_ctx(p2c, pub, rb, sb, dg)
+    _sov_wipe(p2c, 512)
+    _sov_free(p2c)
+    return result

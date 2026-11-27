@@ -3,7 +3,6 @@ use poly1305
 use constant
 use secret
 use mem
-cp_tag: 0
 # RFC 8439 2.8: pad each part up to a 16-byte boundary.  `n + 16 - n % 16`
 # adds a whole block when n is already a multiple of 16, which shifted every
 # subsequent field and produced a wrong tag for aligned AAD/ciphertext.  The
@@ -13,6 +12,8 @@ cp_pad n:
 cp_mac_len aad_n ct_n:
     return aad_n + cp_pad(aad_n) + ct_n + cp_pad(ct_n) + 16
 cp_seal key nonce aad aad_n pt pt_n ct:
+    if aad_n < 0 or aad_n > 16777216 or pt_n < 0 or pt_n > 16777216
+        return 0
     b0: _sov_heap_alloc(64)
     chacha_block(key, 0, nonce, b0)
     otk: _sov_heap_alloc(32)
@@ -53,8 +54,13 @@ cp_seal key nonce aad aad_n pt pt_n ct:
     cp_tag: _sov_heap_alloc(16)
     p1305(otk, md, ml, cp_tag)
     secret_wipe_bytes(otk, 32)
+    _sov_free(otk)
+    _sov_free(b0)
+    _sov_free(md)
     return cp_tag
 cp_verify key nonce aad aad_n ct ct_n tag:
+    if aad_n < 0 or aad_n > 16777216 or ct_n < 0 or ct_n > 16777216
+        return 0
     b0: _sov_heap_alloc(64)
     chacha_block(key, 0, nonce, b0)
     otk: _sov_heap_alloc(32)
@@ -94,4 +100,19 @@ cp_verify key nonce aad aad_n ct ct_n tag:
     want: _sov_heap_alloc(16)
     p1305(otk, md, ml, want)
     secret_wipe_bytes(otk, 32)
-    return ct_eq(want, tag, 16)
+    ok: ct_eq(want, tag, 16)
+    secret_wipe_bytes(want, 16)
+    _sov_free(want)
+    _sov_free(otk)
+    _sov_free(b0)
+    _sov_free(md)
+    return ok
+# ct holds ct_n ciphertext bytes followed by the complete 16-byte tag.
+# On failure the destination is untouched, including for in-place opens.
+cp_open key nonce aad aad_n ct ct_n out:
+    if aad_n < 0 or aad_n > 16777216 or ct_n < 0 or ct_n > 16777216
+        return 0
+    if cp_verify(key, nonce, aad, aad_n, ct, ct_n, ct + ct_n) is 0
+        return 0
+    cc_crypt(key, nonce, 1, ct, ct_n, out)
+    return 1
