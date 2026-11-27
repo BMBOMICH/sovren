@@ -89,13 +89,13 @@ main:
     _sov_free(copied)
     poke_byte(box, 16 + 65, bxor(peek_byte(box, 16 + 65), 1))
     rt: secret_open(box, 65, key)
-    print zeroed(rt, 66)
+    print rt is 0
     print zeroed(copied, 32)
     copied: _sov_heap_alloc(32)
     _sov_free(copied)
     poke_byte(key, 0, bxor(peek_byte(key, 0), 2))
     rt: secret_open(box, 65, key)
-    print zeroed(rt, 66)
+    print rt is 0
     print zeroed(copied, 32)
     return 0
 """

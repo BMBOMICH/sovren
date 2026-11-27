@@ -108,7 +108,97 @@ p2_reduce t tn m out:
     _sov_free(tmp)
     _sov_wipe(r, 72)
     _sov_free(r)
+# Both P-256 moduli are public, odd, 256-bit values. Fixed 8x8 limb
+# Montgomery products replace the 512-step bit reducer for these moduli.
+# Arbitrary caller-supplied moduli retain the original generic reducer.
+p2_mont a b m out inverse:
+    t: _sov_heap_alloc(144)
+    sub: _sov_heap_alloc(64)
+    p2_zero(t, 18)
+    i: 0
+    as long as i < 8
+        carry: 0
+        j: 0
+        as long as j < 8
+            product: wrap_mul(peek_i64(a, i * 8), peek_i64(b, j * 8))
+            low: band(product, 4294967295) + peek_i64(t, (i + j) * 8) + carry
+            poke_i64(t, (i + j) * 8, band(low, 4294967295))
+            carry: bshr(product, 32) + bshr(low, 32)
+            j: j + 1
+        j: i + 8
+        as long as j < 18
+            low: peek_i64(t, j * 8) + carry
+            poke_i64(t, j * 8, band(low, 4294967295))
+            carry: bshr(low, 32)
+            j: j + 1
+        i: i + 1
+    i: 0
+    as long as i < 8
+        digit: band(wrap_mul(peek_i64(t, i * 8), inverse), 4294967295)
+        carry: 0
+        j: 0
+        as long as j < 8
+            product: wrap_mul(digit, peek_i64(m, j * 8))
+            low: band(product, 4294967295) + peek_i64(t, (i + j) * 8) + carry
+            poke_i64(t, (i + j) * 8, band(low, 4294967295))
+            carry: bshr(product, 32) + bshr(low, 32)
+            j: j + 1
+        j: i + 8
+        as long as j < 18
+            low: peek_i64(t, j * 8) + carry
+            poke_i64(t, j * 8, band(low, 4294967295))
+            carry: bshr(low, 32)
+            j: j + 1
+        i: i + 1
+    borrow: p2_sub(t + 64, m, sub, 8)
+    choose: bor(peek_i64(t, 128), 1 - borrow)
+    p2_ct_sel(out, sub, t + 64, choose)
+    _sov_wipe(sub, 64)
+    _sov_free(sub)
+    _sov_wipe(t, 144)
+    _sov_free(t)
+    return 0
+p2_mod_kind m:
+    if peek_i64(m, 0) is 4294967295 and peek_i64(m, 8) is 4294967295 and peek_i64(m, 16) is 4294967295 and peek_i64(m, 24) is 0 and peek_i64(m, 32) is 0 and peek_i64(m, 40) is 0 and peek_i64(m, 48) is 1 and peek_i64(m, 56) is 4294967295
+        return 1
+    if peek_i64(m, 0) is 4234356049 and peek_i64(m, 8) is 4089039554 and peek_i64(m, 16) is 2803342980 and peek_i64(m, 24) is 3169254061 and peek_i64(m, 32) is 4294967295 and peek_i64(m, 40) is 4294967295 and peek_i64(m, 48) is 0 and peek_i64(m, 56) is 4294967295
+        return 2
+    return 0
 p2_mul a b m out:
+    kind: p2_mod_kind(m)
+    if kind is 0
+        return p2_mul_generic(a, b, m, out)
+    r2: _sov_heap_alloc(64)
+    mid: _sov_heap_alloc(64)
+    inverse: 0
+    if kind is 1
+        inverse: 1
+        poke_i64(r2, 0, 3)
+        poke_i64(r2, 8, 0)
+        poke_i64(r2, 16, 4294967295)
+        poke_i64(r2, 24, 4294967291)
+        poke_i64(r2, 32, 4294967294)
+        poke_i64(r2, 40, 4294967295)
+        poke_i64(r2, 48, 4294967293)
+        poke_i64(r2, 56, 4)
+    if kind is 2
+        inverse: 3993025615
+        poke_i64(r2, 0, 3195661986)
+        poke_i64(r2, 8, 2200194197)
+        poke_i64(r2, 16, 1237151654)
+        poke_i64(r2, 24, 1184463260)
+        poke_i64(r2, 32, 728493145)
+        poke_i64(r2, 40, 675656249)
+        poke_i64(r2, 48, 4091106848)
+        poke_i64(r2, 56, 1726033300)
+    p2_mont(a, b, m, mid, inverse)
+    p2_mont(mid, r2, m, out, inverse)
+    _sov_wipe(mid, 64)
+    _sov_free(mid)
+    _sov_wipe(r2, 64)
+    _sov_free(r2)
+    return 0
+p2_mul_generic a b m out:
     t: _sov_heap_alloc(144)
     p2_zero(t, 17)
     i: 0

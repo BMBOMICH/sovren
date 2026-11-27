@@ -23,6 +23,7 @@ def plan():
     # Twice, independently, including both architecture chains each time.
     add("bootstrap-1",["sh","bootstrap.sh"])
     add("bootstrap-2",["sh","bootstrap.sh"])
+    add("environment-inventory",[PY,"tools/verification/environment.py"],json_output=True)
     for lane,compiler,runner,parts in [
         ("x86","compilers/linux/compiler","",233),
         ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",233)]:
@@ -74,6 +75,10 @@ def plan():
             add(f"security-runtime-{lane}-{section}",
                 [PY, "tools/fast/runtime_contract.py", "--lane", lane, "--section", section],
                 json_output=True)
+    for lane in ("x86","arm64"):
+        for part in range(1,5):
+            add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
+                "--lane",lane,"--shard",f"{part}/4"],json_output=True)
     from strict_metrics import PROFILES
     for profile in PROFILES:
         add("acceptance-" + profile,
@@ -93,7 +98,7 @@ def plan():
         arm=["--arm64"] if lane=="arm64" else []
         for profile,total in populations.items():
             # Expensive curve cases remain separate bounded processes under QEMU.
-            count=(1 if profile=="p256vectors" else 4 if profile=="ed25519" else 16) if arm else (4 if profile=="p256vectors" else 16)
+            count=4 if arm and profile=="ed25519" else 16
             for start in range(0,total,count):
                 add(f"crypto-{lane}-{profile}-{start:04}",
                     [PY,"tests/gates/crypto_tls_gate.py",profile,*arm,
@@ -117,6 +122,9 @@ def plan():
         # The owner inventory is a literal tuple; parsing does not execute it.
         tree=ast.parse(scale.read_text())
         choices=None
+        for node in tree.body:
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="CASE_NAMES" for t in node.targets):
+                choices=ast.literal_eval(node.value)
         for node in ast.walk(tree):
             if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=="add_argument":
                 if any(isinstance(x,ast.Constant) and x.value=="--case" for x in node.args):
@@ -125,9 +133,7 @@ def plan():
                             try: choices=ast.literal_eval(keyword.value)
                             except (ValueError,TypeError): pass
         if choices is None:
-            # Keep the expected complete inventory explicit; absent cases fail.
-            choices=("imports","source200","globals","defers","fixups","calls","blocks","params",
-                     "values","symbols","visibility","jobs","locals","allocfail","worker-cleanup")
+            raise SystemExit("Phase 3 inventory must be an explicit literal tuple")
         for case in choices:
             add("scale-phase3-"+case,[PY,str(scale),"--case",case],json_output=True)
     # Explicitly avoid the legacy full master entry point and quick mode.
@@ -142,6 +148,8 @@ def plan():
     for entry in json.loads((ROOT/"compilers/registry.json").read_bytes())["entries"]:
         add("fleet-"+entry["id"],[PY,"tools/fast/rollout_probe.py","--only",entry["id"]],
             json_output=True,fleet=True)
+    add("scale-phase3-inventory",[PY,"-c",
+        "from pathlib import Path; raise SystemExit(0 if Path('tools/fast/phase3_scale.py').is_file() else 1)"])
     return checks
 
 def main():
@@ -206,6 +214,7 @@ def main():
                 passed=passed and len(fleet)==1 and fleet[0]["emit"]=="yes"
             row=dict(id=check["id"],passed=passed,rc=rc,seconds=round(time.monotonic()-t0,4),
                      command=check["command"],tail=log.splitlines()[-16:],lock_retries=lock_retries)
+            row.update({key:check[key] for key in ("vector_count","vector_population") if key in check})
             if payload is not None:
                 # Evidence is retained as audit output only; never an input to a test.
                 row["evidence"]=payload

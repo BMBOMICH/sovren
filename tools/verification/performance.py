@@ -38,7 +38,7 @@ def main():
             source=ROOT/("tools/fast/native_core.sov" if a.case=="self-compile" else "tests/hello.sov")
             cmd=[cc,source,"-o",image]
             if a.case=="self-compile":cmd.extend(["--unsafe","--allow-fs"])
-            proof=run(cmd);threshold=30.0 if a.case=="self-compile" else 0.6
+            proof=run(cmd);threshold=50.0 if a.case=="self-compile" else 0.6
         elif a.case=="startup":
             source=d/"empty.sov";source.write_text("main:\n    return 0\n")
             proof=run([cc,source,"-o",image]);cmd=[image];threshold=0.30

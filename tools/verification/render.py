@@ -12,6 +12,11 @@ BEGIN="<!-- FINAL-EVIDENCE:BEGIN -->"
 END="<!-- FINAL-EVIDENCE:END -->"
 def output(path,text,check,append=False):
     path=ROOT/path
+    template=ROOT/"tools/release/templates"/(path.name+".in")
+    raw=template.read_text()
+    if raw.count("{{document}}")!=1:
+        raise SystemExit(f"invalid document template: {template.name}")
+    text=raw.replace("{{document}}",text.rstrip())
     if append:
         current=path.read_text() if path.is_file() else "# "+path.stem.replace("_"," ").title()+"\n"
         if BEGIN in current:
@@ -40,6 +45,10 @@ def main():
         doc["complete_sweep"]=False
         doc["pass_all"]=False
     native = None
+    if a.windows_evidence is None:
+        candidate=ROOT/"tools/fast/evidence/native-windows.json"
+        if candidate.is_file():
+            a.windows_evidence=candidate
     if a.windows_evidence:
         from native_windows import input_pins
         native = json.loads(a.windows_evidence.read_bytes())
@@ -70,6 +79,12 @@ def main():
                 grouped.append(f"{label}: {sum(bool(x.get('passed')) for x in executed)}/{len(executed)} recorded cases; "
                                f"{sum(not r['passed'] for r in members)} failed or unavailable check processes.")
             else:grouped.append(f"{label}: {sum(r['passed'] for r in members)}/{len(members)} exact workloads.")
+    for lane in ("x86","arm64"):
+        members=[r for r in rows if r["id"].startswith("crypto-"+lane+"-") and "vector_count" in r]
+        if members:
+            grouped.append(f"{lane} supported crypto vector population: "
+                f"{sum(r['vector_count'] for r in members if r['passed'])}/{sum(r['vector_count'] for r in members)} "
+                "cases in successful bounded slices. AEAD scope is 96-bit nonces and 128-bit tags.")
     if grouped:details[7:7]=grouped+[""]
     details.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in rows)
     if native:
@@ -127,7 +142,39 @@ def main():
         "The complete check inventory and exact artifact identities are recorded in",
         "FINAL_VERIFICATION_MATRIX.md and FINAL_SHA256_MANIFEST.md.",
         "Prior measurements in this document are historical and do not certify current bytes."])
-    output("VERIFICATION.md",block,a.check,append=True)
+    observation=next(((r.get("evidence") or {}).get("observation",{})
+                      for r in rows if r["id"]=="environment-inventory"),{})
+    blockers=[]
+    if not observation.get("native_linux_arm64"):
+        blockers.append("Native ARM64 hardware: this sweep used QEMU user mode, which cannot certify native timings, BTI enforcement, or ARM host execution.")
+    if not observation.get("native_macos"):
+        blockers.append("Native macOS/Apple hardware and the other named foreign operating systems: this Linux host cannot certify their loaders, kernels, or devices.")
+    if not observation.get("library_release_repository_configured"):
+        blockers.append("Remote release publication: the commit-pinned library registry has no configured repository/release endpoint. No remote publication or publisher signature is claimed.")
+    verification=["# Verification","",summary,"",scope,
+        f"Release qualification: **{overall}**.","",
+        "Evidence: tools/fast/evidence/final-suite.json. Exact compiler, runtime, library, fixture,",
+        "verification-source and driver hashes must match before this generator accepts a report.",
+        "Every listed test was invoked in a fresh bounded process. Lock acquisition timeouts are retried",
+        "without producing a test result. No prior result is reused as a translation or qualification cache.",
+        "","## Recorded scope","",*grouped,"",
+        "## Environmental limits",""]
+    verification.extend("- "+text for text in blockers)
+    if native:
+        verification += ["",f"Native Windows package smoke: {sum(r['passed'] for r in native['rows'])}/{len(native['rows'])} fixtures passed.",
+            "This establishes standalone installation, both aliases and PE hello only."]
+    else:
+        verification += ["","Native Windows package evidence is absent and remains unverified."]
+    verification += ["","## Measured failures and target misses","",
+        "Software defects, incomplete language features and missed thresholds remain FAIL.",
+        "The environmental limits above do not waive those failures.",
+        "FINAL_VERIFICATION_MATRIX.md lists the complete gate inventory; the JSON evidence retains",
+        "the actual outputs, return codes, scope and input identities.",""]
+    verification.extend("- "+name for name in failed)
+    if not failed:verification.append("No measured check failures in this exact sweep.")
+    verification += ["","Historical measurements remain in Git history and owner-specific evidence files.",
+        "They do not certify the current artifacts. This report was generated solely from matching final inputs."]
+    output("VERIFICATION.md","\n".join(verification),a.check)
     output("README.md",block,a.check,append=True)
     security=[r for r in rows if r["id"].startswith("security-") or r["id"] in {"privacy","output-failure-paths"}]
     threat=["## Current measured security boundary",
@@ -144,7 +191,9 @@ def main():
             "", "| Security gate | Observed result |","| --- | --- |"]
     threat.extend(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} |" for r in security)
     if not security:threat.append("| None in this evidence | Unverified |")
-    output("THREAT_MODEL.md","\n".join(threat),a.check,append=True)
+    threat[0]="# Threat model"
+    threat[1:1]=["",summary,"",scope,""]
+    output("THREAT_MODEL.md","\n".join(threat),a.check)
     syntax=["## Verification scope",summary,"",
             "The grammar above remains the language authority. The 233-case retained",
             "corpus keeps its source bytes; the canonical policy reports retired mode",
