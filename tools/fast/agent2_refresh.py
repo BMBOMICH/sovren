@@ -10,6 +10,9 @@ import os,resource,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 JOBS=[
+ ('agent2_buf_append.py','buf-append',[]),
+ ('agent2_chacha8.py','chacha8',[]),
+ ('agent2_entry_leaf.py','entry-leaf',[]),
  ('agent2_call_hoist.py','call-hoist',[]),
  ('agent2_frame_compact.py','frame-compact',[]),
  ('agent2_dict_reindex.py','dict-reindex',[]),

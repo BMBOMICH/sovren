@@ -5093,3 +5093,36 @@ Tree, dictionary and I/O GCC parity remain measured software misses. Fresh publi
 The broader domain audit is complete for its declared fixtures: regex, standard LZ4 cross-decoding, authenticated TLS records/HKDF, verified HTTP/TLS loopback and actual 1/2/4/8-worker contention. Its measured throughput gaps remain recorded. Missing original November 17 external fixtures and native ARM64 performance remain unverified; substitutes and QEMU do not close those historical/hardware rows. General optimizer breadth beyond the proved bounded summaries, record shapes and vector idioms remains open in the inventory.
 
 Compiler SHA-256: x86-64 af02baf2781a147128311308418e62ae60652cdeac6f12f31a79e46331978f54; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 798509 bytes. Evidence is pinned in tools/fast/evidence/agent2-roofline-inventory.json and its referenced reports. All measured images were freshly compiled and executed serially under the shared lock. No public mode, persisted translation cache, old-cport edit or assembler edit was introduced.
+
+
+## 2026-11-27 — Agent 2 guarded buffer append, eight-lane ChaCha and frameless entry returns
+
+Fresh complete default sweep: **112/112**. The entire evidence refresh and aggregate source/hash inventory passed. Both compiler generations reproduce; math, blur, integer/floating matmul, memory set/copy and find remain green. All **10/10** auditable numeric roofline ceilings pass. The assignment remains in progress: measured software misses are not environmental blockers.
+
+The x86 buffer entry has a spare-capacity eight-byte fast path. An exact source-body comparison and nonconflicting global bindings authorize the public-name idiom; an unrelated function with the same name cannot select it. Every decline jumps to the retained original compiled entry. Growth, other widths, zero-length invalid pointers, overlapping source/metadata, signed overflow and source-disabled materialized output remain covered. The gate checks 30,042 independent append/alias/boundary/decline cases, rejects three mutants, and checks six authorization counterexamples. Library source and the ARM64 path remain unchanged. The fresh cold buffer median is **0.194400 ms versus GCC 0.211800 ms (0.918x)** for the unchanged 240,000-byte fixture.
+
+ChaCha20 now processes eight independent blocks in word lanes on AVX2. Exact in-place and disjoint ranges use the new kernel; partial overlap and state/output overlap retain the original four-block store order. The kernel uses bounded wiped stack scratch and clears the vector bank. It passes 5,532 independent arbitrary-state, counter, alignment, guard-page and original-overlap-order cases plus two rejected mutants. The public native/portable byte oracle and emulated CPU-state checks pass. The warm median improves to **2.566101 ms for eight MiB messages versus OpenSSL 2.354601 ms (1.090x)**. This remains a parity miss.
+
+Bounded pure entry predicates can return before creating a stack frame. Argument registers, checked memory width/displacement, constants and branch direction are proved from IR; global effects, independent reads, secrets and unknown paths retain the ordinary entry. Automatic arena scopes authorize the fast version only after the existing whole-call-graph allocation verdict has removed both original scope markers. The slow entry, self-tail labels and original frame/canary eligibility remain present. Seventeen cases pass in native, source-disabled, SSA and diagnostic lanes. The tree fixture improves to **340.261344 ms versus GCC 150.852765 ms (2.256x)**, still a measured miss.
+
+| Current fixture | Sovren ms | GCC ms | Sovren/GCC |
+| --- | ---: | ---: | ---: |
+| lcg | 111.707 | 198.535 | 0.563 |
+| fnv | 20.370 | 29.764 | 0.684 |
+| fib | 2.428 | 12.445 | 0.195 |
+| tak | 2.586 | 3.805 | 0.680 |
+| bintrees18 | 340.261 | 150.853 | 2.256 |
+| sortqs | 66.235 | 110.254 | 0.601 |
+| findscan | 29.724 | 205.938 | 0.144 |
+| dict100k | 30.048 | 20.888 | 1.439 |
+| divbench | 173.191 | 387.488 | 0.447 |
+| loopsum | 5.042 | 22.273 | 0.226 |
+| alloc | 26.211 | 44.989 | 0.583 |
+| strcat | 86.884 | 501.536 | 0.173 |
+| io | 35.238 | 29.729 | 1.185 |
+
+The current dictionary and I/O ratios remain 1.439x and 1.185x. Fresh warm AES is 1.070x and warm SHA-256 is 1.188x; those samples remain measured misses alongside warm ChaCha. No earlier favorable sample replaces fresh evidence. All public-output bytes and per-sample timings remain in the referenced JSON reports.
+
+The declared regex/LZ4/HTTP/TLS/contention audit is complete for its named fixtures, with its throughput gaps retained. General optimizer breadth remains open. Missing original November 17 fixtures and native ARM64 throughput remain unverified because the originals and native hardware are unavailable; substitutes and QEMU do not close those rows.
+
+Compiler SHA-256: x86-64 8885454bf2371c9cdfabedd6705aebc3df31fca0a3be662ca5d01ada9155d81a; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 826356 bytes. Evidence is pinned in tools/fast/evidence/agent2-roofline-inventory.json and its referenced reports. All compiled/tested/benchmark children ran with bounded fresh processes, the shared WSL lock and the 1 GiB address-space cap. No public optimization mode, disk translation cache, syntax change, protected old-cport change or assembler change was introduced.

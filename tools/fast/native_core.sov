@@ -100,6 +100,8 @@ IR_CSE_AT: 334100000
 # P2.6 call forwarding: the resolved target of a wrapper whose whole body is
 # one call that passes its parameters straight through (0 = not a wrapper).
 IFW_T: 334260000
+# Guarded frameless entry versions, enabled only after exact arena elision.
+IR_LEAF_AT: 334300000
 # Source positions keyed by CALL result id (+1), not row or code offsets.
 # Row splicing, DCE and scheduling preserve these ids. Only CALL entries are
 # written/read, so a new task needs no table clear. 74,001 x 4 B ends below
@@ -469,6 +471,7 @@ fwd_last: 0
 fwd_ok: 0
 task_def: 0
 task_body_at: 0
+buf_native_id: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
 vfd_addr: 0
@@ -8149,6 +8152,14 @@ arl_apply:
     if t is arl_e
       dummy: arl_nop(i)
     i: i + 1
+  i: 1
+  as long as i < 8192
+    leaf: peek_i32(arena + IR_LEAF_AT,i * 4)
+    if leaf > 0
+      if peek_byte(arena + ARL_MAY,i) is 0
+        poke_byte(code,leaf - 1,144)
+        poke_byte(code,leaf,144)
+    i: i + 1
   return 0
 # LIFO replay of the statements registered in [base, exp_seq).
 defer_emit base:
@@ -8636,6 +8647,9 @@ open_task q wl np_pos colon ln:
         leave
     tb0: tb0 + 1
   task_body_at: tb0
+  if wl is 9 and sub_at(q,"buf_add_n",9) is 1
+    if buf_append_source_ok(q) is 1
+      buf_native_id: id
   dummy: cfg_reset()
   rt_start: rt_n
   pr_pos: clen                 # push rbp / mov rbp,rsp (nop'd when frameless)
@@ -18053,6 +18067,212 @@ lir_x_frame_compact f n spills:
   loc_n: lfc_count
   return lfc_mem
 
+# Version a pure, bounded entry test before creating the ordinary frame.
+# The fast return writes no stack or preserved register. Every slow entry and
+# self-tail edge retains the original body, frame, canary and fault order.
+lir_x_leaf_value v count:
+  lev_i: count
+  as long as lev_i > 0
+    lev_i: lev_i - 1
+    lev_p: arena + IPS_TMP + lev_i * 48
+    if peek_i64(lev_p,0) is v and v > 0
+      return lev_p
+  return 0
+lir_x_entry_leaf f n arb tid mark:
+  if loc_n > 64
+    return 0
+  lel_i: 0
+  as long as lel_i < 64
+    poke_i64(arena + IPS_TMP,lel_i * 48,0)
+    poke_i64(arena + IPS_TMP,4096 + lel_i * 8,0)
+    lel_i: lel_i + 1
+  lel_i: f
+  lel_branch: 0
+  lel_cond: 0
+  lel_bflag: 0
+  lel_target: 0
+  lel_mem: 0
+  lel_labels: 0
+  as long as lel_i < n and lel_i - f < 64
+    lel_p: ir_base + lel_i * 16
+    lel_w0: peek_i64(lel_p,0)
+    lel_w1: peek_i64(lel_p,8)
+    lel_op: band(lel_w0,255)
+    if lel_i is mark
+      lel_op: IROP_ENTER
+    lel_tw: band(bshr(lel_w0,8),255)
+    lel_fl: band(bshr(lel_w0,16),255)
+    lel_d: band(bshr(lel_w0,48),65535) + band(lel_w1,255) * 65536
+    lel_u0: band(bshr(lel_w1,8),16777215)
+    lel_u1: band(bshr(lel_w1,32),16777215)
+    lel_dst: arena + IPS_TMP + (lel_i - f) * 48
+    lel_from: 0
+    lel_ok: 0
+    if lel_op is IROP_ENTER
+      lel_ok: 1
+    if lel_op is IROP_LABEL
+      if lel_branch is 0
+        lel_labels: lel_labels + 1
+        if lel_labels > 1 and lel_cond is 0
+          return 0
+      if lel_branch is 1 and lel_u0 is lel_target
+        return 0
+      lel_ok: 1
+    if lel_op is IROP_PARAM
+      if lel_branch is 1 or lel_d < 1 or lel_d > 64 or lel_u0 < 1 or lel_u0 > 6
+        return 0
+      poke_i64(lel_dst,8,2)
+      poke_i64(lel_dst,16,lel_u0 - 1)
+      poke_i64(arena + IPS_TMP,4096 + (lel_d - 1) * 8,lel_dst)
+      lel_ok: 1
+    if lel_op is IROP_CONST_I
+      lel_v: lel_u0 - 1
+      if band(lel_fl,F_SIDE) is F_SIDE
+        lel_v: peek_i64(ir_side_base,(lel_u1 - 1) * 8)
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,1)
+      poke_i64(lel_dst,16,lel_v)
+      lel_ok: 1
+    if lel_op is IROP_LD_LOC
+      if lel_u0 < 1 or lel_u0 > 64
+        return 0
+      lel_from: peek_i64(arena + IPS_TMP,4096 + (lel_u0 - 1) * 8)
+    if lel_op is IROP_MOV
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+    if lel_op is IROP_LD_LOC or lel_op is IROP_MOV
+      if lel_from is 0
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      lel_k: 8
+      as long as lel_k < 48
+        poke_i64(lel_dst,lel_k,peek_i64(lel_from,lel_k))
+        lel_k: lel_k + 8
+      lel_ok: 1
+    if lel_op is IROP_NEG
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 1
+        return 0
+      lel_v: peek_i64(lel_from,16)
+      if lel_v is 0 - 9223372036854775807 - 1
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,1)
+      poke_i64(lel_dst,16,0 - lel_v)
+      lel_ok: 1
+    if lel_op is IROP_ST_LOC
+      if lel_d < 1 or lel_d > 64
+        return 0
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0
+        return 0
+      poke_i64(arena + IPS_TMP,4096 + (lel_d - 1) * 8,lel_from)
+      lel_ok: 1
+    if lel_op is IROP_MEM_LD
+      if lel_branch is 1 or lel_mem > 0 or band(lel_fl,F_CHK) is F_CHK
+        return 0
+      lel_pk: lel_u1 - 1
+      if band(lel_pk,15) is not 2
+        return 0
+      lel_ak: bshr(lel_pk,4)
+      if lel_ak < 0 or lel_ak >= 65536
+        return 0
+      lel_index: lir_x_leaf_value(peek_i32(arena + IR_ARG_AT,lel_ak * 4) + 1,lel_i - f)
+      lel_ak: peek_i32(arena + IR_ARG_PV,lel_ak * 4) - 1
+      if lel_index is 0 or lel_ak < 0 or lel_ak >= 65536
+        return 0
+      lel_base: lir_x_leaf_value(peek_i32(arena + IR_ARG_AT,lel_ak * 4) + 1,lel_i - f)
+      if lel_base is 0
+        return 0
+      if peek_i64(lel_index,8) is not 1 or peek_i64(lel_base,8) is not 2
+        return 0
+      lel_off: peek_i64(lel_index,16)
+      if lel_tw is TW_PTR
+        if lel_off > 268435455 or lel_off < 0 - 268435456
+          return 0
+        lel_off: lel_off * 8
+      if lel_off > 2147483647 or lel_off < 0 - 2147483648
+        return 0
+      if lel_tw is not MW_BYTE and lel_tw is not MW_I32 and lel_tw is not TW_I64 and lel_tw is not TW_PTR
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,3)
+      poke_i64(lel_dst,16,peek_i64(lel_base,16))
+      poke_i64(lel_dst,24,lel_off)
+      poke_i64(lel_dst,32,lel_tw)
+      lel_mem: 1
+      lel_ok: 1
+    if lel_op >= 3 and lel_op <= 10
+      if lel_branch is 1 or lel_cond is not 0
+        return 0
+      lel_left: lir_x_leaf_value(lel_u0,lel_i - f)
+      lel_right: lir_x_leaf_value(lel_u1,lel_i - f)
+      if lel_left is 0 or lel_right is 0
+        return 0
+      if peek_i64(lel_right,8) is not 1
+        return 0
+      lel_type: peek_i64(lel_left,8)
+      if lel_type is not 2 and lel_type is not 3
+        return 0
+      if lel_mem is 1 and lel_type is not 3
+        return 0
+      poke_i64(lel_dst,0,lel_d)
+      poke_i64(lel_dst,8,4)
+      poke_i64(lel_dst,16,lel_op)
+      poke_i64(lel_dst,32,lel_left)
+      poke_i64(lel_dst,40,lel_right)
+      lel_cond: lel_dst
+      lel_ok: 1
+    if lel_op is IROP_BR
+      if lel_branch is 1 or lel_cond is 0
+        return 0
+      lel_from: lir_x_leaf_value(lel_u1,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 4
+        return 0
+      lel_cond: lel_from
+      lel_target: lel_u0
+      lel_bflag: lel_fl
+      lel_branch: 1
+      lel_ok: 1
+    if lel_op is IROP_RET
+      if lel_branch is 0
+        return 0
+      lel_from: lir_x_leaf_value(lel_u0,lel_i - f)
+      if lel_from is 0 or peek_i64(lel_from,8) is not 1
+        return 0
+      lel_left: peek_i64(lel_cond,32)
+      lel_right: peek_i64(lel_cond,40)
+      lel_guard: clen
+      if arb is 2
+        poke_byte(code,clen,235)
+        clen: clen + 2
+      lel_reg: lir_x_abi(peek_i64(lel_left,16))
+      if peek_i64(lel_left,8) is 3
+        dummy: lir_x_memdisp(0,lel_reg,peek_i64(lel_left,32),peek_i64(lel_left,24),0)
+      if not
+        dummy: lir_x_movrr(0,lel_reg)
+      dummy: lir_x_immr(11,peek_i64(lel_right,16))
+      poke_i32(code,clen,14170444)
+      clen: clen + 3
+      lel_cc: lir_x_cc(peek_i64(lel_cond,16))
+      if band(lel_bflag,F_IFNZ) is 0
+        lel_cc: bxor(lel_cc,1)
+      poke_byte(code,clen,15)
+      poke_byte(code,clen + 1,128 + lel_cc)
+      lel_fix: clen + 2
+      clen: clen + 6
+      dummy: mov_imm(peek_i64(lel_from,16))
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_i32(code,lel_fix,clen - lel_fix - 4)
+      if arb is 2
+        poke_byte(code,lel_guard + 1,clen - lel_guard - 2)
+        poke_i32(arena + IR_LEAF_AT,tid * 4,lel_guard + 1)
+      return 1
+    if lel_ok is 0
+      return 0
+    lel_i: lel_i + 1
+  return 0
+
 lower_ir_x64:
   stencil_cpu: 0 - 1
   if LIR_SKIP > 0
@@ -18331,6 +18551,7 @@ lower_ir_x64:
   lir_ret_tid: lxo_tid
   lir_ret_arb: lxo_arb
   clen: ir_fn_clen
+  dummy: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)
   poke_i32(code,clen,3850979413)
   clen: clen + 4
   poke_i32(code,clen,15499592)
@@ -21697,6 +21918,22 @@ emit_rt_hot:
   clen: clen + 3
   return 0
 # BEGIN generated small runtime
+buf_append_source_ok q:
+  if q + 276 >= slen
+    return 0
+  if peek_byte(src,q + 276) is 32 or peek_byte(src,q + 276) is 9
+    return 0
+  return sub_at(q,'buf_add_n p s m:\n    if m is 0\n        return p\n    n: peek_i64(p, 8)\n    if n + m > peek_i64(p, 0)\n        p: buf_reserve(p, n + m)\n    if m is 8\n        poke_i64(p, 16 + n, peek_i64(s, 0))\n    if not\n        mem_copy(p + 16 + n, s, m)\n    poke_i64(p, 8, n + m)\n    return p\n',276)
+buf_append_globals_ok:
+  if kind_of(sym_find("p",1)) is 3
+    return 0
+  if kind_of(sym_find("s",1)) is 3
+    return 0
+  if kind_of(sym_find("m",1)) is 3
+    return 0
+  if kind_of(sym_find("n",1)) is 3
+    return 0
+  return 1
 emit_rt_small:
   if need_rt is 0
     return 0
@@ -22617,6 +22854,36 @@ emit_rt_small:
       poke_byte(code,clen,195)
       clen: clen + 1
       dummy: hot_jmp_task(es_dictreindex_slow,es_dictreindex,2)
+  es_bufappend: sym_find("buf_add_n",9)
+  es_bufappend_slow: sym_find("buf_add_n",9)
+  if es_bufappend > 0 and es_bufappend_slow > 0
+    if buf_native_id is not es_bufappend
+      es_bufappend: 0
+    if buf_append_globals_ok() is 0
+      es_bufappend: 0
+    if kind_of(es_bufappend) is 1 and kind_of(es_bufappend_slow) is 1
+      es_bufappend_old: val_of(es_bufappend)
+      es_bufappend_at: clen
+      dummy: set_val(es_bufappend,clen)
+      poke_i64(code,clen,8417937201989292019)
+      clen: clen + 8
+      poke_i64(code,clen,5200097401175754796)
+      clen: clen + 8
+      poke_i64(code,clen,9460312984229793675)
+      clen: clen + 8
+      poke_i64(code,clen,9153349965751257280)
+      clen: clen + 8
+      poke_i64(code,clen,1207390528049072408)
+      clen: clen + 8
+      poke_i64(code,clen,1479799811301183344)
+      clen: clen + 8
+      poke_i64(code,clen,17908924593612606479)
+      clen: clen + 8
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_byte(code,clen,233)
+      poke_i32(code,clen + 1,es_bufappend_old - clen - 5)
+      clen: clen + 5
   return 0
 # END generated small runtime
 emit_comp_hot:
@@ -25139,37 +25406,637 @@ emit_hw:
   poke_byte(code,clen,195)
   clen: clen+1
   hw_cha_addr: clen
-  poke_i64(code,clen,9293601456489631731)
+  poke_i64(code,clen,70229419634855923)
   clen: clen+8
-  poke_i64(code,clen,1255101364699136)
+  poke_i64(code,clen,2627291876163586)
   clen: clen+8
-  poke_i64(code,clen,7116821396384302080)
+  poke_i64(code,clen,1148419321388157184)
   clen: clen+8
-  poke_i64(code,clen,6520476429729094269)
+  poke_i64(code,clen,17454060995688876418)
   clen: clen+8
-  poke_i64(code,clen,3485604131182485591)
+  poke_i64(code,clen,5266242617301801588)
   clen: clen+8
-  poke_i64(code,clen,4974075323845)
+  poke_i64(code,clen,3711546428955936905)
   clen: clen+8
-  poke_i64(code,clen,1228349279920836)
+  poke_i64(code,clen,9732261448599470089)
   clen: clen+8
-  poke_i64(code,clen,316436536589730816)
+  poke_i64(code,clen,5316650306736490794)
   clen: clen+8
-  poke_i64(code,clen,282546592546816)
+  poke_i64(code,clen,10026635743233)
   clen: clen+8
-  poke_i64(code,clen,14195346037895466752)
+  poke_i64(code,clen,5732321521373231436)
   clen: clen+8
-  poke_i64(code,clen,14252062673956011901)
+  poke_i64(code,clen,652039050390752320)
   clen: clen+8
-  poke_i64(code,clen,14257129223537983357)
+  poke_i64(code,clen,9460063395078537216)
   clen: clen+8
-  poke_i64(code,clen,14253188573863116669)
+  poke_i64(code,clen,704703223095524)
   clen: clen+8
-  poke_i64(code,clen,7144395822079573885)
+  poke_i64(code,clen,8070104218028918016)
   clen: clen+8
-  poke_i64(code,clen,13323758200751652868)
+  poke_i64(code,clen,4621964802842239055)
   clen: clen+8
-  poke_i64(code,clen,2238058555447967754)
+  poke_i64(code,clen,2633620610013462530)
+  clen: clen+8
+  poke_i64(code,clen,6376501978867958368)
+  clen: clen+8
+  poke_i64(code,clen,18286021862045525124)
+  clen: clen+8
+  poke_i64(code,clen,10112971376167224447)
+  clen: clen+8
+  poke_i64(code,clen,9222744215715464228)
+  clen: clen+8
+  poke_i64(code,clen,10689432128470393932)
+  clen: clen+8
+  poke_i64(code,clen,9222744215715465252)
+  clen: clen+8
+  poke_i64(code,clen,11265892880775914580)
+  clen: clen+8
+  poke_i64(code,clen,9222744215715466276)
+  clen: clen+8
+  poke_i64(code,clen,11842353633081435228)
+  clen: clen+8
+  poke_i64(code,clen,9222744215715467300)
+  clen: clen+8
+  poke_i64(code,clen,16340185348015400100)
+  clen: clen+8
+  poke_i64(code,clen,2560415783037)
+  clen: clen+8
+  poke_i64(code,clen,176079373336005)
+  clen: clen+8
+  poke_i64(code,clen,6351399666661377024)
+  clen: clen+8
+  poke_i64(code,clen,2644879609081888770)
+  clen: clen+8
+  poke_i64(code,clen,6376501978867957952)
+  clen: clen+8
+  poke_i64(code,clen,18286021862047360188)
+  clen: clen+8
+  poke_i64(code,clen,14123288435194379391)
+  clen: clen+8
+  poke_i64(code,clen,668659908902242)
+  clen: clen+8
+  poke_i64(code,clen,72097745531159808)
+  clen: clen+8
+  poke_i64(code,clen,2633577177656066048)
+  clen: clen+8
+  poke_i64(code,clen,10123948772414194276)
+  clen: clen+8
+  poke_i64(code,clen,9034999306737754148)
+  clen: clen+8
+  poke_i64(code,clen,14195346035808965720)
+  clen: clen+8
+  poke_i64(code,clen,1375003246461)
+  clen: clen+8
+  poke_i64(code,clen,174554739478717124)
+  clen: clen+8
+  poke_i64(code,clen,6927834198187507712)
+  clen: clen+8
+  poke_i64(code,clen,11842353083319320577)
+  clen: clen+8
+  poke_i64(code,clen,18311008263749136420)
+  clen: clen+8
+  poke_i64(code,clen,9186715418696849701)
+  clen: clen+8
+  poke_i64(code,clen,7116813311177401508)
+  clen: clen+8
+  poke_i64(code,clen,2697854736509)
+  clen: clen+8
+  poke_i64(code,clen,457554350013893)
+  clen: clen+8
+  poke_i64(code,clen,8657242675866682368)
+  clen: clen+8
+  poke_i64(code,clen,2644879059326074882)
+  clen: clen+8
+  poke_i64(code,clen,6376361241379602880)
+  clen: clen+8
+  poke_i64(code,clen,9062649825194681532)
+  clen: clen+8
+  poke_i64(code,clen,14195346033527274623)
+  clen: clen+8
+  poke_i64(code,clen,2199638540157)
+  clen: clen+8
+  poke_i64(code,clen,18374058658532166328)
+  clen: clen+8
+  poke_i64(code,clen,2117471245180978628)
+  clen: clen+8
+  poke_i64(code,clen,4738912708023821568)
+  clen: clen+8
+  poke_i64(code,clen,16208276670741020221)
+  clen: clen+8
+  poke_i64(code,clen,8276988349608269253)
+  clen: clen+8
+  poke_i64(code,clen,14260062583053882580)
+  clen: clen+8
+  poke_i64(code,clen,14186601737368174333)
+  clen: clen+8
+  poke_i64(code,clen,8032209608034)
+  clen: clen+8
+  poke_i64(code,clen,6755897266390516164)
+  clen: clen+8
+  poke_i64(code,clen,14197585123285000431)
+  clen: clen+8
+  poke_i64(code,clen,16959924819738260189)
+  clen: clen+8
+  poke_i64(code,clen,153162538832217573)
+  clen: clen+8
+  poke_i64(code,clen,10278715695366144)
+  clen: clen+8
+  poke_i64(code,clen,14253328727223042050)
+  clen: clen+8
+  poke_i64(code,clen,360426383106764797)
+  clen: clen+8
+  poke_i64(code,clen,14483072571894925042)
+  clen: clen+8
+  poke_i64(code,clen,8256723100387099076)
+  clen: clen+8
+  poke_i64(code,clen,14129152620157537525)
+  clen: clen+8
+  poke_i64(code,clen,14843571652308719041)
+  clen: clen+8
+  poke_i64(code,clen,35433706784030149)
+  clen: clen+8
+  poke_i64(code,clen,18317763663190485253)
+  clen: clen+8
+  poke_i64(code,clen,10792289296208479432)
+  clen: clen+8
+  poke_i64(code,clen,1861520283446801778)
+  clen: clen+8
+  poke_i64(code,clen,9222745237570830788)
+  clen: clen+8
+  poke_i64(code,clen,18286021862041330820)
+  clen: clen+8
+  poke_i64(code,clen,14195346034601002095)
+  clen: clen+8
+  poke_i64(code,clen,14191668218230669037)
+  clen: clen+8
+  poke_i64(code,clen,7207844318562)
+  clen: clen+8
+  poke_i64(code,clen,5602975839092031940)
+  clen: clen+8
+  poke_i64(code,clen,14198994697191813871)
+  clen: clen+8
+  poke_i64(code,clen,16955421220027134669)
+  clen: clen+8
+  poke_i64(code,clen,17225641676952684021)
+  clen: clen+8
+  poke_i64(code,clen,469558535494223090)
+  clen: clen+8
+  poke_i64(code,clen,14183803546780303360)
+  clen: clen+8
+  poke_i64(code,clen,17758420958092152257)
+  clen: clen+8
+  poke_i64(code,clen,13962313153595163911)
+  clen: clen+8
+  poke_i64(code,clen,14258395208100473677)
+  clen: clen+8
+  poke_i64(code,clen,4395519158083383045)
+  clen: clen+8
+  poke_i64(code,clen,18313115769841387066)
+  clen: clen+8
+  poke_i64(code,clen,10792309087149343967)
+  clen: clen+8
+  poke_i64(code,clen,1501795194491434866)
+  clen: clen+8
+  poke_i64(code,clen,18367304349665051076)
+  clen: clen+8
+  poke_i64(code,clen,388089104233252319)
+  clen: clen+8
+  poke_i64(code,clen,4738912708004429056)
+  clen: clen+8
+  poke_i64(code,clen,18153805321487777317)
+  clen: clen+8
+  poke_i64(code,clen,8270232928742708677)
+  clen: clen+8
+  poke_i64(code,clen,14266817879415724503)
+  clen: clen+8
+  poke_i64(code,clen,14193357033730080509)
+  clen: clen+8
+  poke_i64(code,clen,6486424028514)
+  clen: clen+8
+  poke_i64(code,clen,6179436595690422724)
+  clen: clen+8
+  poke_i64(code,clen,14198993597680184047)
+  clen: clen+8
+  poke_i64(code,clen,16957673019840754389)
+  clen: clen+8
+  poke_i64(code,clen,17223389804125603309)
+  clen: clen+8
+  poke_i64(code,clen,422279535365637368)
+  clen: clen+8
+  poke_i64(code,clen,14184085021757014016)
+  clen: clen+8
+  poke_i64(code,clen,17686363363920008641)
+  clen: clen+8
+  poke_i64(code,clen,13962313149300720903)
+  clen: clen+8
+  poke_i64(code,clen,14253610202215344981)
+  clen: clen+8
+  poke_i64(code,clen,2666163289450475293)
+  clen: clen+8
+  poke_i64(code,clen,18313115769841386898)
+  clen: clen+8
+  poke_i64(code,clen,10792300291190539484)
+  clen: clen+8
+  poke_i64(code,clen,1501513753874462322)
+  clen: clen+8
+  poke_i64(code,clen,18371807914933207492)
+  clen: clen+8
+  poke_i64(code,clen,2117471249475945934)
+  clen: clen+8
+  poke_i64(code,clen,4738912707993412864)
+  clen: clen+8
+  poke_i64(code,clen,17577353365277179429)
+  clen: clen+8
+  poke_i64(code,clen,8272484728539616709)
+  clen: clen+8
+  poke_i64(code,clen,14264566113961777622)
+  clen: clen+8
+  poke_i64(code,clen,2337074872317)
+  clen: clen+8
+  poke_i64(code,clen,563106794175941)
+  clen: clen+8
+  poke_i64(code,clen,17293195675658208512)
+  clen: clen+8
+  poke_i64(code,clen,372678368835060930)
+  clen: clen+8
+  poke_i64(code,clen,13962496942945927168)
+  clen: clen+8
+  poke_i64(code,clen,934341435299786565)
+  clen: clen+8
+  poke_i64(code,clen,5026514252915197381)
+  clen: clen+8
+  poke_i64(code,clen,18286259351918607851)
+  clen: clen+8
+  poke_i64(code,clen,2523423706886488815)
+  clen: clen+8
+  poke_i64(code,clen,14177611168213893125)
+  clen: clen+8
+  poke_i64(code,clen,17830478552230741441)
+  clen: clen+8
+  poke_i64(code,clen,13962313157889606919)
+  clen: clen+8
+  poke_i64(code,clen,2631368810216418117)
+  clen: clen+8
+  poke_i64(code,clen,9543125157971755520)
+  clen: clen+8
+  poke_i64(code,clen,18367303259091247140)
+  clen: clen+8
+  poke_i64(code,clen,964549822177461724)
+  clen: clen+8
+  poke_i64(code,clen,4738912707980834048)
+  clen: clen+8
+  poke_i64(code,clen,16280334264779603509)
+  clen: clen+8
+  poke_i64(code,clen,8276988349608269253)
+  clen: clen+8
+  poke_i64(code,clen,14260062583053882580)
+  clen: clen+8
+  poke_i64(code,clen,14191949693207772901)
+  clen: clen+8
+  poke_i64(code,clen,5214979493218)
+  clen: clen+8
+  poke_i64(code,clen,6755897309339664836)
+  clen: clen+8
+  poke_i64(code,clen,14197585123285000687)
+  clen: clen+8
+  poke_i64(code,clen,16959924819738260189)
+  clen: clen+8
+  poke_i64(code,clen,18236065615656289253)
+  clen: clen+8
+  poke_i64(code,clen,10322694013059071)
+  clen: clen+8
+  poke_i64(code,clen,2595479651157540866)
+  clen: clen+8
+  poke_i64(code,clen,18371807013412797893)
+  clen: clen+8
+  poke_i64(code,clen,2615606211506086988)
+  clen: clen+8
+  poke_i64(code,clen,14213400371454133536)
+  clen: clen+8
+  poke_i64(code,clen,18367303534578532349)
+  clen: clen+8
+  poke_i64(code,clen,2620109811137651804)
+  clen: clen+8
+  poke_i64(code,clen,36069088088147296)
+  clen: clen+8
+  poke_i64(code,clen,9233686005641707520)
+  clen: clen+8
+  poke_i64(code,clen,2642767275446239232)
+  clen: clen+8
+  poke_i64(code,clen,12429932519116243104)
+  clen: clen+8
+  poke_i64(code,clen,18360547859650093092)
+  clen: clen+8
+  poke_i64(code,clen,18286021862020359348)
+  clen: clen+8
+  poke_i64(code,clen,14195346028695434367)
+  clen: clen+8
+  poke_i64(code,clen,962689040069)
+  clen: clen+8
+  poke_i64(code,clen,246448385949125)
+  clen: clen+8
+  poke_i64(code,clen,72097747657671936)
+  clen: clen+8
+  poke_i64(code,clen,10278782267359232)
+  clen: clen+8
+  poke_i64(code,clen,2633759388996730881)
+  clen: clen+8
+  poke_i64(code,clen,10123948772414193952)
+  clen: clen+8
+  poke_i64(code,clen,18315511863376420900)
+  clen: clen+8
+  poke_i64(code,clen,9062649825173972116)
+  clen: clen+8
+  poke_i64(code,clen,14195346030842909823)
+  clen: clen+8
+  poke_i64(code,clen,1512442756645)
+  clen: clen+8
+  poke_i64(code,clen,387185337400773)
+  clen: clen+8
+  poke_i64(code,clen,108126682113492224)
+  clen: clen+8
+  poke_i64(code,clen,9233686003494223872)
+  clen: clen+8
+  poke_i64(code,clen,2642766450812518401)
+  clen: clen+8
+  poke_i64(code,clen,12429791781627888032)
+  clen: clen+8
+  poke_i64(code,clen,18306504664121712676)
+  clen: clen+8
+  poke_i64(code,clen,9062649825182360756)
+  clen: clen+8
+  poke_i64(code,clen,14195346032990401663)
+  clen: clen+8
+  poke_i64(code,clen,2062200667653)
+  clen: clen+8
+  poke_i64(code,clen,527923362627013)
+  clen: clen+8
+  poke_i64(code,clen,18286061463485138176)
+  clen: clen+8
+  poke_i64(code,clen,6084360644690463855)
+  clen: clen+8
+  poke_i64(code,clen,6927763762871353380)
+  clen: clen+8
+  poke_i64(code,clen,140894865980869)
+  clen: clen+8
+  poke_i64(code,clen,45076319305581824)
+  clen: clen+8
+  poke_i64(code,clen,13845389547535663104)
+  clen: clen+8
+  poke_i64(code,clen,2647113816709529600)
+  clen: clen+8
+  poke_i64(code,clen,13934838482099765472)
+  clen: clen+8
+  poke_i64(code,clen,15231857585975623109)
+  clen: clen+8
+  poke_i64(code,clen,16528876686774267333)
+  clen: clen+8
+  poke_i64(code,clen,17825895787572911557)
+  clen: clen+8
+  poke_i64(code,clen,7799603181518474693)
+  clen: clen+8
+  poke_i64(code,clen,13962507315291735234)
+  clen: clen+8
+  poke_i64(code,clen,15811352973114829877)
+  clen: clen+8
+  poke_i64(code,clen,2144211391540478404)
+  clen: clen+8
+  poke_i64(code,clen,14192931591382429293)
+  clen: clen+8
+  poke_i64(code,clen,5079325652493866433)
+  clen: clen+8
+  poke_i64(code,clen,9134715043794198724)
+  clen: clen+8
+  poke_i64(code,clen,3586068707652403839)
+  clen: clen+8
+  poke_i64(code,clen,1101775453637)
+  clen: clen+8
+  poke_i64(code,clen,1101701021381)
+  clen: clen+8
+  poke_i64(code,clen,4450999838388347844)
+  clen: clen+8
+  poke_i64(code,clen,4630403549342222063)
+  clen: clen+8
+  poke_i64(code,clen,4451018530086020036)
+  clen: clen+8
+  poke_i64(code,clen,9134707419211925231)
+  clen: clen+8
+  poke_i64(code,clen,7188870905211159167)
+  clen: clen+8
+  poke_i64(code,clen,9723058037383906925)
+  clen: clen+8
+  poke_i64(code,clen,9403373931546542208)
+  clen: clen+8
+  poke_i64(code,clen,5074822048581156992)
+  clen: clen+8
+  poke_i64(code,clen,108234753148531142)
+  clen: clen+8
+  poke_i64(code,clen,108229875156189184)
+  clen: clen+8
+  poke_i64(code,clen,2361933930858545152)
+  clen: clen+8
+  poke_i64(code,clen,826897546693)
+  clen: clen+8
+  poke_i64(code,clen,826823114437)
+  clen: clen+8
+  poke_i64(code,clen,4451018538674906052)
+  clen: clen+8
+  poke_i64(code,clen,9134707419220313839)
+  clen: clen+8
+  poke_i64(code,clen,18286021862037160575)
+  clen: clen+8
+  poke_i64(code,clen,14195346029769163887)
+  clen: clen+8
+  poke_i64(code,clen,1237563764733)
+  clen: clen+8
+  poke_i64(code,clen,352000830078405)
+  clen: clen+8
+  poke_i64(code,clen,99119446114551040)
+  clen: clen+8
+  poke_i64(code,clen,9233685936922230784)
+  clen: clen+8
+  poke_i64(code,clen,2642610217082159105)
+  clen: clen+8
+  poke_i64(code,clen,13001889671792296352)
+  clen: clen+8
+  poke_i64(code,clen,8069822711108583460)
+  clen: clen+8
+  poke_i64(code,clen,9062649825184457916)
+  clen: clen+8
+  poke_i64(code,clen,7909949779759972706)
+  clen: clen+8
+  poke_i64(code,clen,6757048066093994850)
+  clen: clen+8
+  poke_i64(code,clen,5604146352428016994)
+  clen: clen+8
+  poke_i64(code,clen,13962565576791816034)
+  clen: clen+8
+  poke_i64(code,clen,14586382670561963069)
+  clen: clen+8
+  poke_i64(code,clen,3873593566847943108)
+  clen: clen+8
+  poke_i64(code,clen,14188146551138081645)
+  clen: clen+8
+  poke_i64(code,clen,7788344182165020097)
+  clen: clen+8
+  poke_i64(code,clen,7189151749171692791)
+  clen: clen+8
+  poke_i64(code,clen,5111372018956387965)
+  clen: clen+8
+  poke_i64(code,clen,7188906375169099040)
+  clen: clen+8
+  poke_i64(code,clen,9723058037668988541)
+  clen: clen+8
+  poke_i64(code,clen,9403373931546542368)
+  clen: clen+8
+  poke_i64(code,clen,5077073848394842400)
+  clen: clen+8
+  poke_i64(code,clen,14222445616583483589)
+  clen: clen+8
+  poke_i64(code,clen,5077073850009812862)
+  clen: clen+8
+  poke_i64(code,clen,99227553893790149)
+  clen: clen+8
+  poke_i64(code,clen,99222675901448192)
+  clen: clen+8
+  poke_i64(code,clen,2361652490241572864)
+  clen: clen+8
+  poke_i64(code,clen,689458593221)
+  clen: clen+8
+  poke_i64(code,clen,689384160965)
+  clen: clen+8
+  poke_i64(code,clen,4451018534380463044)
+  clen: clen+8
+  poke_i64(code,clen,9134707419218216687)
+  clen: clen+8
+  poke_i64(code,clen,7188870905217450623)
+  clen: clen+8
+  poke_i64(code,clen,9723058037383972453)
+  clen: clen+8
+  poke_i64(code,clen,9403373931546542304)
+  clen: clen+8
+  poke_i64(code,clen,5072570248767471840)
+  clen: clen+8
+  poke_i64(code,clen,135256350912754119)
+  clen: clen+8
+  poke_i64(code,clen,135251472920412160)
+  clen: clen+8
+  poke_i64(code,clen,686252097732608)
+  clen: clen+8
+  poke_i64(code,clen,563802525927424)
+  clen: clen+8
+  poke_i64(code,clen,2202286508032)
+  clen: clen+8
+  poke_i64(code,clen,5188146779336048968)
+  clen: clen+8
+  poke_i64(code,clen,9443766943652837761)
+  clen: clen+8
+  poke_i64(code,clen,9293601456588322888)
+  clen: clen+8
+  poke_i64(code,clen,13586594873431031808)
+  clen: clen+8
+  poke_i64(code,clen,77942180269932580)
+  clen: clen+8
+  poke_i64(code,clen,18286233998995030016)
+  clen: clen+8
+  poke_i64(code,clen,2613354411692655743)
+  clen: clen+8
+  poke_i64(code,clen,14213400300604998944)
+  clen: clen+8
+  poke_i64(code,clen,9222744628640645117)
+  clen: clen+8
+  poke_i64(code,clen,18286021862016164996)
+  clen: clen+8
+  poke_i64(code,clen,14195346028158551167)
+  clen: clen+8
+  poke_i64(code,clen,825246384125)
+  clen: clen+8
+  poke_i64(code,clen,246447446425029)
+  clen: clen+8
+  poke_i64(code,clen,72097745539548416)
+  clen: clen+8
+  poke_i64(code,clen,2316121793628536832)
+  clen: clen+8
+  poke_i64(code,clen,2631368810199777281)
+  clen: clen+8
+  poke_i64(code,clen,9547628757599125824)
+  clen: clen+8
+  poke_i64(code,clen,9222744215715405860)
+  clen: clen+8
+  poke_i64(code,clen,18286021862032942212)
+  clen: clen+8
+  poke_i64(code,clen,14195346032453518463)
+  clen: clen+8
+  poke_i64(code,clen,1924758011901)
+  clen: clen+8
+  poke_i64(code,clen,527922423135685)
+  clen: clen+8
+  poke_i64(code,clen,144155339577476352)
+  clen: clen+8
+  poke_i64(code,clen,2316121793628536832)
+  clen: clen+8
+  poke_i64(code,clen,2631368810199777282)
+  clen: clen+8
+  poke_i64(code,clen,9547628757599126080)
+  clen: clen+8
+  poke_i64(code,clen,8646001988435337252)
+  clen: clen+8
+  poke_i64(code,clen,159168768805192)
+  clen: clen+8
+  poke_i64(code,clen,562949953486848)
+  clen: clen+8
+  poke_i64(code,clen,1125899907039232)
+  clen: clen+8
+  poke_i64(code,clen,1688849860591616)
+  clen: clen+8
+  poke_i64(code,clen,216735732067663872)
+  clen: clen+8
+  poke_i64(code,clen,795453799040155904)
+  clen: clen+8
+  poke_i64(code,clen,216750077510551816)
+  clen: clen+8
+  poke_i64(code,clen,795453799040155904)
+  clen: clen+8
+  poke_i64(code,clen,858770373478664)
+  clen: clen+8
+  poke_i64(code,clen,579563595659411969)
+  clen: clen+8
+  poke_i64(code,clen,859874129807881)
+  clen: clen+8
+  poke_i64(code,clen,579563595659411969)
+  clen: clen+8
+  poke_i64(code,clen,9315711278415546889)
+  clen: clen+8
+  poke_i64(code,clen,8323231554008547577)
+  clen: clen+8
+  poke_i64(code,clen,529873769318055940)
+  clen: clen+8
+  poke_i64(code,clen,7116831244158853828)
+  clen: clen+8
+  poke_i64(code,clen,6520476429998054013)
+  clen: clen+8
+  poke_i64(code,clen,325418050470096991)
+  clen: clen+8
+  poke_i64(code,clen,6570006925977845760)
+  clen: clen+8
+  poke_i64(code,clen,3844523095062740996)
+  clen: clen+8
+  poke_i64(code,clen,70229415438582882)
+  clen: clen+8
+  poke_i64(code,clen,811998178705409)
+  clen: clen+8
+  poke_i64(code,clen,9186716245469021440)
+  clen: clen+8
+  poke_i64(code,clen,9186716322778432969)
+  clen: clen+8
+  poke_i64(code,clen,9186716262648890843)
+  clen: clen+8
+  poke_i64(code,clen,18313260984824612301)
+  clen: clen+8
+  poke_i64(code,clen,9186715418696638757)
+  clen: clen+8
+  poke_i64(code,clen,2238007539827128551)
   clen: clen+8
   poke_i64(code,clen,18286021862007767172)
   clen: clen+8
@@ -25341,7 +26208,7 @@ emit_hw:
   clen: clen+8
   poke_i64(code,clen,5188146775038525768)
   clen: clen+8
-  poke_i64(code,clen,1146447580159338881)
+  poke_i64(code,clen,1290562768235194753)
   clen: clen+8
   poke_i64(code,clen,36303130689798141)
   clen: clen+8
