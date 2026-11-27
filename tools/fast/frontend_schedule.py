@@ -58,9 +58,10 @@ def traits(tmp, core):
 def eager_features(source):
     """Trace every applicability bailout, including the paths now skipped."""
     call = '  ot_bits: lir_x_features(ir_fn_start,ir_body_n)\n'
-    assert source.count(call) == 1
-    # All presence bits set, LEA_LOC clear: every pipeline call executes.
-    return source.replace(call, '  ot_bits: 9223372019674906623\n', 1)
+    assert source.count(call) == 2
+    # Force both the initial walk and the post-transformation refresh. All
+    # presence bits are set and LEA_LOC is clear, so every call executes.
+    return source.replace(call, '  ot_bits: 9223372019674906623\n')
 
 
 def main():

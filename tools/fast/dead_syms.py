@@ -101,7 +101,7 @@ def analyse(path, verbose):
                 if ident in tasks or ident in defined or ident in KEYWORDS:
                     continue
                 used.add(ident)
-        refs[name], calls[name] = used, called
+        refs[name], calls[name] = used - set(t['params']), called
 
     roots = [n for n in order if n in ("main", "start", "_start")]
     seen, stack = set(), list(roots)

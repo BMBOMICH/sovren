@@ -6280,6 +6280,65 @@ st_loop q lim:
   poke_i64(b_jz,(b_top - 1) * 8,jz)
   poke_i64(arena + B_IRR,(b_top - 1) * 8,ir_br_pend(F_IFZ))
   return lim
+# Native counted blocks keep one unnamed frame slot; source is never rewritten.
+st_repeat q lim:
+  hi: 1
+  a: skip_space(q + 6,lim)
+  end: lim
+  as long as end > a and is_sp(peek_byte(src,end - 1)) is 1
+    end: end - 1
+  if end <= a or peek_byte(src,end - 1) is not 58
+    bad_at: q
+    bad: 1
+    return lim
+  dummy: evaluate(a,end - 1)
+  if skip_space(ep,end - 1) is not end - 1 or band(ex_k,1) is 1 or is_text(a,end - 1) is 1
+    bad_at: a
+    bad: 1
+    return lim
+  dummy: a64_cmp_imm(0,0)
+  nonnegative: clen
+  dummy: emit4(a64_bcond(10))
+  dummy: emit4(3558866944)
+  dummy: a64_patch19(nonnegative,clen)
+  if loc_n >= 65535
+    loc_op: 1
+    return lim
+  slot: loc_n
+  poke_i64(loc_ptr,slot * 8,0)
+  poke_i64(loc_len,slot * 8,0)
+  poke_byte(loc_t,slot,0)
+  loc_n: loc_n + 1
+  if frame_n < loc_n
+    frame_n: loc_n
+  if loc_hi < loc_n
+    loc_hi: loc_n
+  dummy: st_lod(slot)
+  start: clen
+  head: cfg_new()
+  dummy: cfg_edge(cfg_cur,head)
+  cfg_cur: head
+  dummy: ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + head,0 - 1,head)
+  dummy: ld_lod(slot)
+  value: ir_cur
+  dummy: test_rax()
+  exit: jz_f()
+  branch: ir_br_pend(F_IFZ)
+  dummy: push_block(2,ind,start)
+  poke_i64(b_jz,(b_top - 1) * 8,exit)
+  poke_i64(arena + B_IRR,(b_top - 1) * 8,branch)
+  one: ir_const_i(1)
+  dummy: ir_rec_bin2(17,0,0,value,one)
+  dummy: a64_sub_imm(0,0,1)
+  dummy: st_lod(slot)
+  return lim
+st_forever_native q lim:
+  a: skip_space(q + 7,lim)
+  if a >= lim or peek_byte(src,a) is not 58 or skip_space(a + 1,lim) is not lim
+    bad_at: q
+    bad: 1
+    return lim
+  return st_forever(q,lim)
 st_forever q lim:
   start: clen
   # same as st_loop: the head is a block, so the back edge names its label
@@ -6325,15 +6384,18 @@ stmt_at q lim:
     r: skip_space(q + 2, lim)
     if kw_is(r, "long", 4) is 1 
          return st_loop(q, lim)
+  if c is 102
+    if kw_is(q, "forever", 7) is 1
+         return st_forever_native(q, lim)
   if c is 100
-    if kw_is(q, "do", 2) is 1 
-         return st_forever(q, lim)
     if kw_is(q, "defer", 5) is 1 
          return st_defer(q, lim)
   if c is 108
     if kw_is(q, "leave", 5) is 1 
          return st_leave(q, lim)
   if c is 114
+    if kw_is(q, "repeat", 6) is 1
+         return st_repeat(q, lim)
     if kw_is(q, "return", 6) is 1 
          return st_return(q, lim)
   if c is 115
