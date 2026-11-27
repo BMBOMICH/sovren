@@ -720,54 +720,12 @@ _sov_bzero p n:
     return 0
 
 _sov_mem_set p v n:
-    # P0.7: 16 bytes per step (two 8-byte word stores) with an aligned head and
-    # a byte tail.  The byte value is splatted with wrap_mul so 255 * 2^56+...
-    # cannot trip the checked multiply.
-    if n <= 0 
-         return 0
-    w: wrap_mul(band(v, 255), 72340172838076673)
-    i: 0
-    as long as i < n
-        if band(p + i, 7) is 0
-             leave
-        dummy: poke_byte(p, i, v)
-        i: i + 1
-    as long as i + 16 <= n
-        dummy: poke_i64(p, i, w)
-        dummy: poke_i64(p, i + 8, w)
-        i: i + 16
-    as long as i < n
-        dummy: poke_byte(p, i, v)
-        i: i + 1
-    return 0
+    # Native NEON bulk operation, exact byte tail and overlap semantics.
+    return neon_set(p, v, n)
 
 _sov_mem_copy d s n:
-    # P0.7: overlap-safe.  Forward when d < s (byte-exact, may overlap), the
-    # wide path only when both pointers are 8-aligned; the backward case copies
-    # from the end so a leading overlap cannot clobber the source.
-    if n <= 0 
-         return 0
-    if d > s
-        i: n
-        as long as i > 0
-            i: i - 1
-            dummy: poke_byte(d, i, peek_byte(s, i))
-        return 0
-    i: 0
-    as long as i < n
-        if band(d + i, 7) is 0
-             if band(s + i, 7) is 0
-                  leave
-        dummy: poke_byte(d, i, peek_byte(s, i))
-        i: i + 1
-    as long as i + 16 <= n
-        dummy: poke_i64(d, i, peek_i64(s, i))
-        dummy: poke_i64(d, i + 8, peek_i64(s, i + 8))
-        i: i + 16
-    as long as i < n
-        dummy: poke_byte(d, i, peek_byte(s, i))
-        i: i + 1
-    return 0
+    # Native NEON bulk operation, exact byte tail and overlap semantics.
+    return neon_copy(d, s, n)
 
 _sov_memcpy d s n:
     return _sov_mem_copy(d, s, n)

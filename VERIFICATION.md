@@ -1,5 +1,79 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 — ARM64 optimizing backend and QEMU acceptance
+
+The ARM64 compiler is now **581,228 bytes**, SHA-256
+`ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7`. The
+[ARM64 acceptance index](tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
+pins every new report to this compiler, core, runtime and gate. This section
+supersedes older ARM64 optimizer/instruction status below; older measurements
+still describe their named artifacts.
+
+The optimizing IR pipeline now includes constant propagation, local GVN/CSE,
+LICM, copy and dominating-store/reload forwarding, unread local-store and
+dead-row elimination, scaled addressing, counted induction/range/bounds proofs,
+bounded pure-body inlining and whole-program call specialization, and x2/x4
+unrolling. These operate on IR; no source syntax is rewritten. Call-aware
+allocation uses x3–x8 and x19–x28, extends loop lifetimes, colors reusable spill
+slots and grows value metadata through anonymous mappings with
+`MADV_NOHUGEPAGE = 15`. Disabled interval diagnostics return before their
+quadratic statistics scan.
+
+Native A64 FP instructions handle binary64 arithmetic, comparisons, negation,
+square root and integer conversions with the existing bit-pattern ABI. f32
+memory operations perform exact hardware narrowing/widening and four-byte
+accesses. Runtime set/copy now use overlap-safe NEON blocks and exact byte
+tails; integer and binary64 NEON reductions were executed. Linux AT_HWCAP
+selects AES, SHA2 and CRC32 capabilities without optional ID-register reads
+or filesystem probes. SHA-256/IEEE CRC32 dispatch have software fallbacks;
+AES retains its guarded portable path. The separately assembled kernel source
+is checked byte for byte against the embedded instruction words.
+
+Canonical indented enum/integer `match` now emits ARM64 dispatch: up to 64
+arms and 16 nested matches, signed 32-bit named constants, relative O(1)
+tables for spans at most 256, sparse compares, and BTI JC indirect targets.
+Exhaustiveness, duplicate/inline rejection, invalid-enum traps, nested arms
+and defer/leave behavior passed. Eligible self tail calls reuse their frame
+after staging all arguments, including cyclic argument permutations.
+
+| Fresh ARM64 check | Result |
+| --- | --- |
+| Shipped/gen1/gen2/gen3 | All four images byte-identical |
+| Retained conformance corpus | **58/58**, six bounded shards |
+| Goose vs independent C twins | **16/16**, four bounded shards |
+| Backend acceptance sections | **10/10**, 42 recorded checks |
+| Binary64 matrix | **1,805** independent operation results |
+| FP edge coverage | Ordered/NaN comparisons, mixed types, calls/globals, signed zero, f32 ties/subnormals/infinities and byte guards |
+| NEON memory | 16,254 overlap/length combinations, exact tails and protected page boundaries |
+| Crypto | 139 SHA lengths; AES-128/192/256; 136 CRC lengths; dispatched and forced-software byte equality |
+| Tail calls | sumto(3,000,000) = 4,500,001,500,000; 3,000,001 cyclic argument rotations |
+| Large function/value growth | 50,000 statements; six runtime-input cases; 32-byte normal / 48-byte no-GPR frames |
+| Resolved CFI entries | **549** task entries, ELF entry and three entry-selection routes |
+| Existing ARM source-map gate | 12 mapped/pipe pairs, exact sugar diagnostics, grown values and 3.3 MB/streamed imports |
+
+All **13/13** registered ARM64 checks passed through `fast_verify.py`.
+This change ran the ARM64 acceptance sections and shards; it does not claim
+a new complete x86/fleet sweep. Each compiler, oracle and QEMU test ran under
+the shared `flock -w 300 /tmp/sovren_wsl.lock` guard, with 15-second timeouts, a 1 GiB
+virtual-memory ceiling, disabled core dumps and no persisted build/result
+cache. The legacy `compilers/linux/arm64/compiler` is unchanged
+(`830c1b6db13dd02187205db2027f9f0084502d587c019a6c0634c1b4d402ccd4`).
+
+**Hardware status: QEMU only on an x86-64 WSL2 host. Native Verified remains
+Unverified.** No real ARM64 hardware was available. In the fresh sealed-run
+trace, memfd creation, chmod and all four seals succeeded; emulated
+`execveat(AT_EMPTY_PATH)` returned `ENOENT` and failure cleanup completed. An
+explicitly emitted image printed its expected output and exited 37 under
+QEMU. **Native ARM64 sealed-memory run/execveat was not tested.**
+
+The proof boundaries remain explicit: induction/SCEV support is the accepted
+canonical affine/unit-step range/scale analysis, not arbitrary polynomial
+closed forms. NEON coverage is for supported memory/reduction kernels, not
+blanket auto-vectorization or SVE. Tail-call elimination is for eligible
+self calls; opaque, deferred and arena-instrumented bodies retain their
+guarded paths. No ARM64 hardware speed or roofline target is certified.
+
+
 ## 2026-11-27 resolved CFI landing pads
 
 Task symbols and all three entry-selection routes on both backends now point

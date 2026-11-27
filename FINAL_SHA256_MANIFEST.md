@@ -24,7 +24,7 @@ checkout differences. Release installs also verify
 | `compilers/apple/watchos/compiler` | 540344 | `0d7553244fe7d6e5a25cee37d628d40a0559a93e08f7d96805771d773b1dcd12` |
 | `compilers/linux/arm64-shared-object/compiler` | 531000 | `da933cd3164a33f4adf71000b973182a4235e82654766e0245cce547b91e49ae` |
 | `compilers/linux/arm64/compiler` | 539592 | `830c1b6db13dd02187205db2027f9f0084502d587c019a6c0634c1b4d402ccd4` |
-| `compilers/linux/arm64/compiler.arm64` | 427932 | `fbca2a383e68b33e53635d4b60b3f8dc80ee3cdcc58e11e0933720ff3a8d4dfb` |
+| `compilers/linux/arm64/compiler.arm64` | 581228 | `ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7` |
 | `compilers/linux/compiler` | 626359 | `fe3b44eb497a5fe46a0beb063c474528e4b91517ae2bf93986ec55b7e6ee7434` |
 | `compilers/linux/compiler.old-cport` | 320304 | `4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7` |
 | `compilers/operating-systems/dragonfly/compiler` | 263495 | `fe25804416bbab0fa3c835296569de68961a5e7795b4ac81b266d14a81ab06ad` |
@@ -52,9 +52,9 @@ checkout differences. Release installs also verify
 | `compilers/windows/store/compiler` | 1425952 | `fc1b0bbd7f91c72d5c1c50b48d36f64154c87a145e2074c940ed4a702c4f18fd` |
 | `install.ps1` | 287 | `bc1f529d13a44cfc36798322935dfed00bc3122acd97a3ff4aedf65f364c04db` |
 | `install.sh` | 117 | `f58736a381a05f4ef812c82fa20496c49b246e21b6caee0afbee4cc80cab4a4c` |
-| `release-files.json` | 2022 | `0b00b27cc4ac9f7836c25bb8d5f7267c4b680fb71ed08780d448184bc88e07f2` |
+| `release-files.json` | 2022 | `618d95955a08da81b9c769fa741cf1cc3b75d55ea46ffb5d4fa8669c641e9fe0` |
 | `sovren-libraries.lock` | 46224 | `b19d7a2201ced13ff8cc0b5ca6297abe840be9d48a14c6a433b19b668a72be3c` |
 | `tools/fast/native_core.sov` | 728063 | `71e9bc252ae45c2e73349e447b4e59a87177d4c25ce580ccc9db31fb281b6ac3` |
-| `tools/fast/native_core_arm64.sov` | 271919 | `644fc54bb7550325990904a3e6ad91b8f26e8eac5398d26e8835349ddb676625` |
+| `tools/fast/native_core_arm64.sov` | 384919 | `adfc85abd8d6f93652e338d935c6ed7873d1560dbfaf5ab0166808669c8d0d96` |
 | `tools/fast/rt.sov` | 35957 | `88ab1b90cf0d42cb76a2f3b836634c2d312cbfa04f5391382256bb221f42221f` |
-| `tools/fast/rt_arm64.sov` | 28289 | `b41eda519c6e17ec71c59b8d75f6a058726d67ed924f3511a3aacdb3d565b1ed` |
+| `tools/fast/rt_arm64.sov` | 28983 | `0dad9776841d57fefda1c3164a014c2e4ca553077b7a52e34ba9ef9d3c593222` |

@@ -58,3 +58,29 @@ Fixture SHA-256: `14b5a393ebc3a00dd09c6f7109e4cdc68b2405ba8bea39c73991da1a9e604e
 Raw [fleet evidence](tools/fast/evidence/rollout-2026-11-27.json),
 [fast sweep](tools/fast/evidence/final-fast-2026-11-27.json), and
 [Windows package probe](tools/fast/evidence/rollout-windows-native.json).
+
+## ARM64 backend qualification update — November 27, 2026
+
+The linux/arm64 row above remains **Native Verified: Unverified**. The current
+compiler is `ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7`
+(581,228 bytes). The
+[ARM64 acceptance index](tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
+records fresh shipped == gen1 == gen2 == gen3, conformance **58/58**, and
+Goose **16/16** against independent C twins, all under qemu-aarch64 on an
+x86-64 WSL2 host. All **13/13** registered ARM64 gates passed. Its ten
+backend sections cover register/spill allocation, bounded IR optimizations,
+native FP/f32, NEON, SHA/AES/CRC dispatch, dense match and deep self tail
+calls. These results extend the
+ARM64 emulation row and do not change other target rows or qualify native
+ARM64 hardware/performance.
+
+| ARM64 execution path | Observed status |
+| --- | --- |
+| Explicit ELF image | Executes correctly under QEMU user mode |
+| Anonymous sealed run under QEMU | memfd/chmod/F_ADD_SEALS(0x0f) succeed; execveat(AT_EMPTY_PATH) returns ENOENT; cleanup executes |
+| Real ARM64 hardware | Unavailable; not tested |
+| Native ARM64 sealed-memory run / execveat | **Not tested — no real ARM64 hardware available** |
+| Native Verified | **Unverified** |
+
+The legacy ARM64 compiler is unchanged. The earlier 71-check fleet snapshot
+remains historical; no new whole-fleet certification is implied.

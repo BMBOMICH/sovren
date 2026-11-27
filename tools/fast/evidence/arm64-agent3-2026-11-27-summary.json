@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "date": "2026-11-27",
+  "branch": "wt-3",
+  "base_commit": "43018ab",
+  "host_architecture": "x86_64",
+  "host_kernel": "6.18.54.1-microsoft-standard-WSL2",
+  "execution_runner": "qemu-aarch64 user mode",
+  "native_arm64_hardware_available": false,
+  "native_verified": false,
+  "native_execveat": "NOT TESTED: no real ARM64 hardware available",
+  "sealed_run_qemu": {
+    "name": "sealed-run-emulation-boundary",
+    "returncode": 2,
+    "created_disk_image": false,
+    "all_four_seals": true,
+    "closed_after_exec_failure": true,
+    "trace_events": [
+      "95162 close(3) = 0",
+      "95162 close(3) = 0",
+      "95162 memfd_create(132914352587985,19,0,0,0,0) = 3",
+      "95162 fchmod(3,0500) = 0",
+      "95162 fcntl(3,F_ADD_SEALS,0x000000000000000f) = 0",
+      "95162 execveat(3,\"\",{\"/tmp/sov-arm64-lxa3qmfl/run-source.sov\",NULL},AT_EMPTY_PATH) = -1 errno=2 (No such file or directory)",
+      "95162 close(3) = 0"
+    ],
+    "status": "QEMU cannot execute the sealed ARM64 memfd; native execveat NOT TESTED",
+    "passed": true
+  },
+  "compiler": {
+    "path": "compilers/linux/arm64/compiler.arm64",
+    "bytes": 581228,
+    "sha256": "ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7"
+  },
+  "core_sha256": "adfc85abd8d6f93652e338d935c6ed7873d1560dbfaf5ab0166808669c8d0d96",
+  "runtime_sha256": "0dad9776841d57fefda1c3164a014c2e4ca553077b7a52e34ba9ef9d3c593222",
+  "gate_sha256": "e8612c29003d8281b9b34250e03463cac9c9776cc36d48d7ce6f511337d0c711",
+  "legacy_compiler": {
+    "unchanged": true,
+    "sha256": "830c1b6db13dd02187205db2027f9f0084502d587c019a6c0634c1b4d402ccd4"
+  },
+  "bootstrap_hashes": [
+    "ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7",
+    "ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7",
+    "ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7",
+    "ce9f169842735b7c4f3f460e10949a512cf2872a0d8d1a811caa4bb37b343de7"
+  ],
+  "conformance": {
+    "passed": 58,
+    "total": 58,
+    "shards": 6
+  },
+  "goose": {
+    "passed": 16,
+    "total": 16,
+    "shards": 4,
+    "independent_C_twins": true
+  },
+  "backend_sections": {
+    "bootstrap": {
+      "passed": true,
+      "checks": 1
+    },
+    "control": {
+      "passed": true,
+      "checks": 11
+    },
+    "optimizer": {
+      "passed": true,
+      "checks": 5
+    },
+    "float": {
+      "passed": true,
+      "checks": 5
+    },
+    "neon": {
+      "passed": true,
+      "checks": 4
+    },
+    "crypto": {
+      "passed": true,
+      "checks": 7
+    },
+    "kernels": {
+      "passed": true,
+      "checks": 1
+    },
+    "cfi": {
+      "passed": true,
+      "checks": 4
+    },
+    "sealed": {
+      "passed": true,
+      "checks": 2
+    },
+    "values": {
+      "passed": true,
+      "checks": 2
+    }
+  },
+  "binary64_operation_oracles": 1805,
+  "large_function_frames": [
+    {
+      "name": "normal",
+      "statements": 50000,
+      "runtime_cases": 3,
+      "frame_bytes": [
+        16,
+        32
+      ],
+      "max_frame_bytes": 32,
+      "image_bytes": 1206548,
+      "passed": true
+    },
+    {
+      "name": "small-values-no-GPR",
+      "statements": 50000,
+      "runtime_cases": 3,
+      "frame_bytes": [
+        48,
+        32
+      ],
+      "max_frame_bytes": 48,
+      "image_bytes": 2063712,
+      "passed": true
+    }
+  ],
+  "cfi_task_entries": 549,
+  "source_map": {
+    "passed": true,
+    "stdout": [
+      "ARM64: value metadata grows past the former 74000-value ceiling",
+      "3.3 MB mapped module and streamed module both ran",
+      "12 page/EOF mapped-vs-pipe pairs and both exact sugar diagnostics passed"
+    ]
+  },
+  "timeout_seconds": 15,
+  "virtual_memory_limit_bytes": 1073741824,
+  "command_guard": "flock -w 300 /tmp/sovren_wsl.lock bash -lc ...",
+  "scope_limits": [
+    "QEMU semantics and byte identity are not native hardware or performance qualification.",
+    "SCEV/range proofs cover accepted canonical affine/unit-step loops, not arbitrary polynomial closed forms.",
+    "NEON covers native memory/reduction kernels; arbitrary loop vectorization and SVE are not certified.",
+    "Tail-call elimination is for eligible self tail calls; opaque/deferred/arena-instrumented bodies keep their guarded paths."
+  ],
+  "evidence": {
+    "arm64-agent3-2026-11-27-bootstrap.json": "0c517634dcc7a65a8fa259b35eedafa7ae5e394f46bcee309f6e701f444541ad",
+    "arm64-agent3-2026-11-27-cfi.json": "09c53d9182e3c95425d4e128b4d809b0ced7fd210a4c5c08cfd44f78f4ea562e",
+    "arm64-agent3-2026-11-27-conformance-1.json": "0ad77b2c24183fcf46b2dc2d2a09b3f0e980ce655c47ad361ecc3f597ba6a654",
+    "arm64-agent3-2026-11-27-conformance-2.json": "c5299e6d381de65cac30e15d345e17680385b35a5e957f36241ddf0539efd821",
+    "arm64-agent3-2026-11-27-conformance-3.json": "ef97c50f1c1d4aef4b1bc7b931d17fadc935b54f5974da112351b6f0a2bfdc1a",
+    "arm64-agent3-2026-11-27-conformance-4.json": "68f3d6520c388c9d81eb64f0597e5cce8917a50dbcc238d7b16649567e2f7a7b",
+    "arm64-agent3-2026-11-27-conformance-5.json": "876d1366acebb0d27782a1da615255f2e36d972d3b2784dc8b8c37ca629ca7d4",
+    "arm64-agent3-2026-11-27-conformance-6.json": "85d02c94da09999e1829da0664085424608a5d76101cb9d1cec2ae0cfbb217d1",
+    "arm64-agent3-2026-11-27-control.json": "94284d0c909c31938ca877c0a5a6b6340122c3fa28c2c0f5b019375c8c842d69",
+    "arm64-agent3-2026-11-27-crypto.json": "704eebb747d53a18e296b2b638f4c073c05cb61bf755daf74d6b68775bce0294",
+    "arm64-agent3-2026-11-27-float.json": "708cd0b40856f3a62dafd0ed0bb36b6a4ec159049ff59a41be5d5148dbf81b08",
+    "arm64-agent3-2026-11-27-goose-1.json": "54409f891a362c991b22224b7401de45d54ea6ebcb90adfedd36f3171100f24d",
+    "arm64-agent3-2026-11-27-goose-2.json": "bcb443afe9224acbe62824dabba67d9eb5423052d9431ab7ace31097a0e9794e",
+    "arm64-agent3-2026-11-27-goose-3.json": "9215f4abaf87938dbc7e5eae63d792b266bf50914705e886da866c8a4e60dda0",
+    "arm64-agent3-2026-11-27-goose-4.json": "fb42a689295e217cd5b299792ded76f7332a1e02f043b4d6309b4da334eb9775",
+    "arm64-agent3-2026-11-27-kernels.json": "c01467e4738302a4efc9dd93fb9c0233166fc04395d4b88841513dd9d2fa7a2a",
+    "arm64-agent3-2026-11-27-neon.json": "d37c9e14cf57b2482d02ac173adf46df10ede4280568438fc43aa6822b53673b",
+    "arm64-agent3-2026-11-27-optimizer.json": "5a42d749e7bb43530c5233795d620b24bf82e3f3ee69969c8b27c46cd3953797",
+    "arm64-agent3-2026-11-27-registration.json": "8aa0e1c426f7f8545bc6215d63eccfe83397a2881538b631be9c9ce8955a79fe",
+    "arm64-agent3-2026-11-27-sealed.json": "2e452e842be1e81a76e82e5dee4cf1684e8d99b5910edb37952b386a34dc751d",
+    "arm64-agent3-2026-11-27-values.json": "e35cc8aaab391ab011ac721d6bc7d12ffdad48e5873970b9f8e4048e21b70f4b"
+  },
+  "registered_arm_gates": {
+    "passed": 13,
+    "total": 13
+  }
+}

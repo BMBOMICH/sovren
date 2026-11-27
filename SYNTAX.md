@@ -118,10 +118,12 @@ arms and variants belonging to another enum are errors. An integer match
 requires `_:`. A corrupted enum value outside its declared variants traps
 when there is no catch-all. Inline arm bodies are rejected.
 
-The current x86-64 implementation accepts up to 64 arms and 16 nested matches.
+The current x86-64 and ARM64 implementations accept up to 64 arms and 16 nested
+matches.
 Numeric spans of at most 256 values use a bounds-checked O(1) relative jump
 table; wider spans use a compare chain. This grammar is parsed directly and
-does not rewrite source text. ARM64 implementation is pending the sync stage.
+does not rewrite source text. ARM64 execution coverage is under QEMU; see
+[VERIFICATION.md](VERIFICATION.md) for the hardware qualification limits.
 
 ## Casts
 
