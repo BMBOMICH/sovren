@@ -2,6 +2,7 @@
 """Effectful frameless paths: four compiler lanes and independent mark oracle."""
 import argparse,hashlib,json,random,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s','bash','-c','"$@"; s=$?; exit "$s"','sov-entry-path',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -48,7 +49,7 @@ def main():
         for lane,source in [('disabled',core.replace(key,'    dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
             p=t/(lane+'.sov');p.write_text(source);out=t/lane;r=run([cc,p,'-o',out,'--unsafe','--allow-fs']);assert r.returncode==0,(lane,r.returncode,r.stderr);lanes[lane]=out
         def case(name,source,want,changed=None,trap=0):
-            p=t/(name+'.sov');p.write_text(source);images={};codes={}
+            p=t/(name+'.sov');p.write_text(unsafe_tasks(source));images={};codes={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);r=run([builder,p,'-o',out]);assert r.returncode==0,(name,lane,'compile',r.returncode,r.stderr);images[lane]=out.read_bytes();r=run([out]);codes[lane]=r.returncode
                 assert r.stdout==want.encode() and r.returncode==trap,(name,lane,r.returncode,r.stdout,r.stderr)
@@ -172,6 +173,7 @@ main argc argv:
         case('opaque-publication-call-retains-original-entry','''saved: 0
 store p:
     saved: p
+    _sov_keep_if_heap(p)
     return 0
 publish p n:
     unused: store(p)
