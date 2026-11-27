@@ -123,6 +123,7 @@ def diagnostic_core(core):
     anchor='lir_x_bforward f n:\n';assert core.count(anchor)==1
     diag=eager_features(core).replace(anchor,anchor+TRACE)
     anchor='                lbf_count: lbf_count + 1\n';assert diag.count(anchor)==1
+    diag=diag.replace("lir_x_bforward f n:","source_bforward f n:").replace("lir_x_bforward(","source_bforward(")
     return diag.replace(anchor,'                print 947\n                print lbf_i\n                print lbf_value\n'+anchor)
 
 

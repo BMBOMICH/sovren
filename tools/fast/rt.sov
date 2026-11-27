@@ -186,8 +186,10 @@ _sov_bpf_allow p i n:
 
 _sov_seccomp:
     unsafe:
-        f: _sov_alloc(4096)
-        if f is 0
+        # The kernel copies this public filter during prctl. A single temporary
+        # page avoids initializing the program heap before the program allocates.
+        f: syscall(9, 0, 4096, 3, 34, 0 - 1, 0)
+        if f < 0
             return 0 - 1
         i: 0
         i: _sov_bpf_ins(f, i, 32, 0, 0, 0)
@@ -319,14 +321,18 @@ _sov_seccomp:
             i: _sov_bpf_allow(f, i, 437)
         # Anything outside the explicit capability-shaped list fails closed.
         i: _sov_bpf_ins(f, i, 6, 0, 0, 327681)
-        prog: _sov_alloc(16)
-        if prog is 0
+        prog: f + 4080
+        if i * 8 > 4080
+            dummy: syscall(11, f, 4096, 0, 0, 0, 0)
             return 0 - 1
         poke_i64(prog, 0, i)
         poke_i64(prog, 8, f)
         if _sov_prctl(38, 1, 0, 0, 0) is not 0
+            dummy: syscall(11, f, 4096, 0, 0, 0, 0)
             return 0 - 1
-        if _sov_prctl(22, 2, prog, 0, 0) is not 0
+        result: _sov_prctl(22, 2, prog, 0, 0)
+        dummy: syscall(11, f, 4096, 0, 0, 0, 0)
+        if result is not 0
             return 0 - 1
         return 0
 

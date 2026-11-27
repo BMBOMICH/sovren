@@ -44,6 +44,7 @@ def main():
         anchor = '  if lsf_count > 0\n    lir_iv_ok: 0'
         assert core.count(anchor) == 1
         core = core.replace(anchor, '  if lsf_count > 0\n    print 941\n    print lsf_count\n    lir_iv_ok: 0', 1)
+        core=core.replace('lir_x_sforward f n:','source_sforward f n:').replace('lir_x_sforward(','source_sforward(')
         ss = t/'trace.sov'; ss.write_text(core)
         trace = t/'trace'
         p = run([compiler, ss, '-o', trace, '--unsafe', '--allow-fs'])

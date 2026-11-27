@@ -104,6 +104,7 @@ def reference(kind, a, f, n, top, locals, iv, state):
                 if op == 27 and 0 < u0 <= 4096 and qget(a, FACT + u0 * 16) == gen:
                     kn = qget(a, FACT + u0 * 16 + 8)
             if kn < 1 << 63 and op in (36, 27):
+                iv = 0
                 qput(a, ROW + row * 16, w0 - op + 31)
                 qput(a, ROW + row * 16 + 8, ((kn + 1) * 256) + (w1 & 255))
             if op == 31 and fl == 0:
@@ -113,13 +114,14 @@ def reference(kind, a, f, n, top, locals, iv, state):
                 if x < 1 << 63 and y < 1 << 63:
                     result = fold(op, x, y)
                     if 0 <= result < 16777214:
+                        iv = 0
                         qput(a, ROW + row * 16, w0 - op - fl * 65536 + 31)
                         qput(a, ROW + row * 16 + 8, ((result + 1) * 256) + (w1 & 255))
                         kn = result
             if 0 < d <= top and op < 64 and (DEFS >> op) & 1:
                 qput(a, KNOWN + d * 8, kn)
         state[0] = gen
-        return 0, 0
+        return 0, iv
     if kind == "cse":
         if n <= f: return 0, iv
         gen = state[1]
@@ -144,13 +146,14 @@ def reference(kind, a, f, n, top, locals, iv, state):
                     elif vacant < 0:
                         vacant = at
                 if hit >= 0:
+                    iv = 0
                     hd = fields(a, hit)[3]
                     qput(a, ROW + row * 16, (w0 & ~0xff00ff) | 36)
                     qput(a, ROW + row * 16 + 8, (d >> 16) | (hd << 8))
                 elif vacant >= 0:
                     qput(a, CSE + vacant * 8, (gen << 32) | (row & 0xffffffff))
         state[1] = gen
-        return 0, 0
+        return 0, iv
     if kind == "features":
         bits, label = 0, -1
         for row in range(f, n):

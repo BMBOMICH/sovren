@@ -73,6 +73,82 @@ caches. The prohibited master-gate quick mode was not run.
 
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 compact native passes and allocation worklist
+
+**Task 2 remains open. No environmental blocker has been established.** The
+production speed gate still returns nonzero; no target is claimed as met.
+The x86 compiler is 676,960 bytes,
+`942dc34a222c5c9281036d07bcd1095dfea2063329478146a3557cb53e96a224`. The canonical core is 854,804 bytes,
+`17cbc69ad58375a10bee9c32ae33197644212e3a4a378013ca6973e7c6e01220`. The ARM64 canary image,
+legacy ARM image and `compiler.old-cport` retain their protected hashes.
+
+The maintained native implementation now includes 55 selected retained integer
+algorithms and 13 handwritten parser/allocation entries. Relocations are
+explicitly audited, individual source bodies are fingerprinted before native
+replacement, and the retained implementations remain available to independent
+oracles. This adds no persisted input/output cache or production mode.
+Decimal primary parsing computes the integer extent and value together;
+packed reachability names avoid repeated scans. Initial value descriptors
+occupy a dense low slab and grow anonymously with their existing bounds.
+Constant propagation and CSE retain valid intervals on a no-op walk and
+invalidate them on actual row mutation.
+
+The allocation closure uses reverse emitted-call edges and a unique-task
+worklist in disjoint scratch slabs. It resolves existing names without
+interning reused temporary strings, clears only live symbol ids, and reaches
+chains beyond the former 64-round limit. The
+[independent BFS oracle](tools/fast/evidence/agent1-resume-arena_worklist-2026-11-27.json)
+passes 106 graphs including 4,085-deep chains, cycles, skipped runtime roots,
+invalid ids and 8,192 edges. The
+[dense pass oracle](tools/fast/evidence/agent1-resume-compiler_passes-2026-11-27.json)
+passes 480 cases per source/native lane. The
+[complete-state oracle](tools/fast/evidence/agent1-resume-compiler_native-2026-11-27.json)
+passes 256 forwarding/allocation cases, comparing 18 MiB in each lane and
+ordered callback arguments.
+
+Seccomp installation uses one temporary 4 KiB mapping, places `sock_fprog` at
+its end, and unmaps it after the synchronous kernel copy. It no longer starts
+the program heap just to install a filter. The
+[startup oracle](tools/fast/evidence/agent1-resume-startup_filter-2026-11-27.json)
+checks all four filesystem/network combinations, repeat installation, both
+page releases and heap laziness using actual syscall traces. It also checks
+buffered output in every combination. That new fixture exposed an existing
+buffered literal-print crash, reproduced with committed compiler `7b5e04f`:
+its direct pump call lacked a function relocation record, so frame deletion
+moved the call without retargeting it. `emit_print_bytes` now records the call
+with the existing fixup mechanism; both the minimal and startup reproducers
+produce the expected output.
+
+The [fresh complete sweep](tools/fast/evidence/agent1-resume-full-2026-11-27.json)
+returns nonzero: **102/104** checks pass in 167.32 seconds. Both ISA chains verify
+shipped == gen1 == gen2 == gen3, conformance is 58/58 and Goose is 16/16. Sizes
+fails its hard speed conditions. The unchanged ARM64 cookie shard 4 reached
+its 15-second watchdog and is not counted as passed; a separate bounded rerun
+is pending. All other correctness, generator, resource, no-cache and security
+gates pass. Earlier GEMM timeout evidence remains intact; its
+[bounded rerun](tools/fast/evidence/agent1-gemm-retry-2026-11-27.json) passes all
+35 cases.
+
+[Fresh standalone speed evidence](tools/fast/evidence/agent1-resume-sizes-2026-11-27.json):
+
+| Measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 37.996 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.949 ms | <= 0.6 ms | FAIL |
+| Source throughput | 22.50 MB/s | >= 50 MB/s | FAIL |
+
+The full sweep independently measures self-build 38.705 ms, hello 0.948 ms and
+22.09 MB/s, also failing. Sizes and CI retain all thresholds.
+[Private timing](tools/fast/evidence/agent1-resume-cost-2026-11-27.json) verifies
+complete target-byte equality and reports production/private-noopt wall
+medians 42.275/24.050 ms. Instrumented inclusive rows overlap and include timer
+overhead; they must not be summed. The
+[sampling profiler](tools/fast/evidence/agent1-resume-perf-2026-11-27.json)
+uses exact final task addresses, verifies target-byte equality, and disables
+perf build-id caching. All compiler/test/benchmark runs use the shared flock,
+1 GiB address-space cap and individual 15-second child watchdogs; lock timeouts
+are retried. Further translation-speed work continues after this increment.
+
 ## 2026-11-27 Agent 1 packed IDs and complete reachability graph
 
 The x86 compiler is 566,162 bytes, `71962032debde6659212125efbbcd29da48c2e0334a6b0b5f16afd3ce892b04d`;
@@ -5949,3 +6025,15 @@ fixed points and all 41/41 native semantics cases on each ISA (ARM64 via QEMU).
 The x86 package is 152989 bytes, SHA-256
 47ed2062d28dd0fd5f2eec6705f0f3e61e9607bb98e80e4de2b971fb2c5ece83;
 the 100 KB target remains missed. Full acceptance is pending subsequent integration.
+
+## Agent 9 wt-1 integration checkpoint — 2026-11-27
+
+Integrated f7ab1e3 and retained the canonical parser and language extensions.
+Native parser bodies are generated from the merged retained algorithms, rather
+than stamping changed source fingerprints onto older handwritten parser code.
+The live graph fact pass now retains runtime constructs including exceptions.
+Reverse allocation edges use fresh anonymous scratch for the complete emitted
+call population; the short publication helper falls back for overflow owners.
+Relocations encode signed intra-global offsets. Both fixed points and dual-ISA
+native semantics passed fresh under the shared lock and original process caps:
+41/41 x86-64 and 41/41 QEMU ARM64. Full release acceptance remains pending.

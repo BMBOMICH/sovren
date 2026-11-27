@@ -98,7 +98,7 @@ def analyse(path, verbose):
                 else:
                     used.add(ident)
             for ident in IDENT.findall(line):
-                if ident in tasks or ident in defined or ident in KEYWORDS:
+                if ident in tasks or ident in defined or ident in KEYWORDS or ident in t["params"]:
                     continue
                 used.add(ident)
         refs[name], calls[name] = used - set(t['params']), called

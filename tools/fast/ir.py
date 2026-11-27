@@ -127,6 +127,11 @@ def main() -> int:
               f'byte-identical with IR + SSA verification on '
               f'(including the self-compile)')
 
+        # A guaranteed straight-line frame alias keeps a real LD_LOC after
+        # forwarding, independently of which runtime helpers happen to be live.
+        linear_probe = tmp / 'linear-alias.sov'
+        linear_probe.write_text('main argc argv:\n    x: argc\n    p: addr_of x\n    poke_i64(p,0,7)\n    print x\n')
+        live_probes = [*MUTANT_PROBES, linear_probe]
         live = 0
         for i, (desc, old, new) in enumerate(MUTANTS):
             exe, err = build_mutant(bc, tmp, str(i), old, new)
@@ -135,7 +140,7 @@ def main() -> int:
                 bad += 1
                 continue
             caught, wrong = 0, ''
-            for probe in MUTANT_PROBES:
+            for probe in live_probes:
                 if not (ROOT / probe).is_file():
                     continue
                 r = subprocess.run([str(exe), probe, '-o', str(tmp / 'm.bin'), '--unsafe'],

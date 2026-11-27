@@ -617,6 +617,8 @@ dictget:
 .global smallkeep
 smallkeep:
     endbr64
+    cmp qword ptr [rip+rt_over_count],0
+    jne .Lkeepslow
     cmp rdi,[rip+rt_base]
     jl .Lkeepzero
     mov rax,[rip+rt_base]

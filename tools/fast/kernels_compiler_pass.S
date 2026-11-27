@@ -534,8 +534,6 @@ k_compiler_cnst:
     push r14
     push r15
     sub rsp,48
-    xor eax,eax
-    mov [rip+0x7f060005],rax
     mov rbp,[rip+0x7f06000e] /* lir_cnst_gen */
     inc rbp
     mov rax,[rip+0x7f060001]
@@ -646,6 +644,8 @@ k_compiler_cnst:
     cmp r10d,27
     jne .Lcn_literal
 .Lcn_rewrite_copy:
+    xor eax,eax
+    mov [rip+0x7f060005],rax
     mov rax,[rsp+8]
     sub rax,r10
     add rax,31
@@ -687,6 +687,8 @@ k_compiler_cnst:
     cmp rax,16777214
     jae .Lcn_write_fact
     mov r8,rax
+    xor ecx,ecx
+    mov [rip+0x7f060005],rcx
     mov rdx,[rsp+8]
     and rdx,-16711681 /* clear flags, preserve all other row bits */
     sub rdx,r10
@@ -867,7 +869,6 @@ k_compiler_cse:
     xor eax,eax
     cmp rsi,rdi
     jle .Lcv_empty
-    mov [rip+0x7f060005],rax
     push rbx
     push rbp
     push r12
@@ -977,6 +978,8 @@ k_compiler_cse:
     mov [r15+r10*8],rax
     jmp .Lcv_next
 .Lcv_hit:
+    xor eax,eax
+    mov [rip+0x7f060005],rax
     mov rax,[rcx]
     shr rax,48
     movzx edx,byte ptr [rcx+8]
