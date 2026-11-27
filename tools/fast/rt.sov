@@ -1181,10 +1181,7 @@ _sov_strcat a b:
         if k >= 0
             cap: peek_i64(a, -32)
             if cap >= need
-                j: 0
-                as long as j < lb
-                    poke_byte(a, la + j, peek_byte(b, j))
-                    j: j + 1
+                dummy: _sov_mem_copy(a + la, b, lb)
                 poke_byte(a, la + lb, 0)
                 return a
     was: 0
@@ -1197,14 +1194,10 @@ _sov_strcat a b:
     o: _sov_class_alloc(need)
     if o is 0 
          return a
-    i: 0
-    as long as i < la
-        poke_byte(o, i, peek_byte(a, i))
-        i: i + 1
-    j: 0
-    as long as j < lb
-        poke_byte(o, la + j, peek_byte(b, j))
-        j: j + 1
+    # Reuse the runtime's verified wide copy, preserving the allocation,
+    # terminating byte and release order (including self-concatenation).
+    dummy: _sov_mem_copy(o, a, la)
+    dummy: _sov_mem_copy(o + la, b, lb)
     poke_byte(o, la + lb, 0)
     if was is 1
         dummy: _sov_free(a)

@@ -167,7 +167,7 @@ def main():
         t=Path(td);diag=diagnostic_core(core)
         call='dummy: lir_x_bforward(ir_fn_start,ir_body_n)'
         sites=[line for line in core.splitlines(keepends=True) if line.strip()==call]
-        assert len(sites)==2, sites
+        assert len(sites)==3, sites
         off=core
         for line in sites:
             off=off.replace('\n'+line,'\n')

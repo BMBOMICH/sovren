@@ -128,6 +128,52 @@ main argc argv:
     print choose(4607182418800017408,argc)
     print choose(4613937818241073152,argc + 3)
 """,'4611686018427387904\n4618441417868443648\n')
+        case('readonly-memory-branches-and-call-site-mutation',"""read p i n:
+    if i < 2
+        return bounds_i64(p,i,n)
+    return peek_i64(p,16)
+main:
+    p: _sov_alloc(32)
+    poke_i64(p,0,11)
+    poke_i64(p,8,22)
+    poke_i64(p,16,33)
+    print read(p,0,3)
+    poke_i64(p,0,44)
+    print read(p,0,3)
+    print read(p,2,3)
+""",'11\n44\n33\n')
+        case('readonly-summaries-own-memory-arguments',"""left p:
+    return peek_i64(p,0)
+right p:
+    return peek_byte(p,8)
+pair p:
+    return left(p) + right(p)
+main:
+    p: _sov_alloc(16)
+    poke_i64(p,0,900)
+    poke_byte(p,8,17)
+    print pair(p)
+""",'917\n')
+        case('dead-checked-load-still-traps',"""read p i n:
+    ignored: bounds_i64(p,i,n)
+    return 7
+main:
+    p: _sov_alloc(16)
+    print read(p,0,2)
+    print read(p,2,2)
+""",'',trap=True)
+        case('mutable-global-at-each-call',"""value: 11
+read x:
+    if x > 0
+        return value + x
+    return value
+main argc argv:
+    print read(argc)
+    value: 20
+    print read(argc)
+""",'12\n21\n')
+        large='wide x:\n'+''.join('    a'+str(i)+': '+('x' if i==0 else 'a'+str(i-1))+' + 1\n' for i in range(24))+'    if x < 2\n        return a23\n    return a22\nmain argc argv:\n    print wide(argc)\n'
+        case('more-than-sixteen-locals-and-sixty-four-values',large,'25\n')
         case('recursion-still-a-real-call',"""fact n:
     if n < 2
         return 1

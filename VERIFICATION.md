@@ -4925,3 +4925,130 @@ emulated runs are kept distinct in FINAL_VERIFICATION_MATRIX.md.
 The locked old-cport and assembler digests remained unchanged. Evidence
 files in tools/fast/evidence/ carry the final 2026-11-27 date. This closes
 the listed changes and gates, while the remaining roadmap is open.
+
+## 2026-11-27 — Agent 2 bounded optimizer extensions and parity audit
+
+Worktree `/root/wt_2`, branch `wt-2`, base `43018aba277767207a3325104260f010d1b1ac5a`.
+This entry qualifies the changes and measurements below. It does **not** close the full P2.8, GCC/old-cport parity, or domain benchmark roadmap. The machine-readable inventory explicitly records `complete: false`.
+
+### Implemented scope
+
+- Read-only body summaries now admit up to 120 rows, 120 values and 32 locals. Memory-argument chains are saved independently of the per-task scratch chain. Loads and mutable globals retain call-site ordering; checked/faulting loads cannot be constant-evaluated away. Stores, escaped local addresses, secret locals, opaque effects and unresolved calls remain excluded. Bottom-up cross-task/module composition remains bounded.
+- Counted-loop unrolling now handles odd constant counts and immutable runtime counts using an x4 chunk prefix and the original scalar tail. `n & -factor` avoids a speculative checked subtraction, including for `INT64_MIN`. Zero/negative trips, overlapping ordered stores, floating-point order and checked traps are retained. LICM runs before expansion so matrix/stencil idioms still see canonical preheaders. Runtime-bound acceptance is restricted to unrolling; it does not widen BCE without a range proof.
+- Wrapping affine contraction combines two to eight same-block explicit modulo-2^64 multiply/add stages. Checked and floating-point operations are excluded, and shared intermediate observers survive DCE. Private nonsecret local stores overwritten within one block can be removed after unrolling; address-taken locals, memory/global stores and control/call boundaries retain their effects.
+- Scalar replacement promotes one initialized, aligned, 8–256-byte i64 record in a small straight-line **actual named process entry** into local fields. The entry address is checked against `main_addr`; the normal entry resolver gives named `main` precedence over `#~`/first-task fallbacks. Other allocations, arbitrary calls anywhere in the task, opaque intrinsics/syscalls, global/address aliases, unrelated raw memory, pointer observations/escapes, variable offsets, byte aliases and checked accesses retain heap allocation. General functions keep the heap because their callers could observe allocator state.
+- Both runtimes use the existing wide `_sov_mem_copy` in string concatenation. Allocation, termination and release ordering are preserved for in-place/reallocation, self/suffix/ahead aliases and materialized doubling workloads.
+- Option B remains one public mode. `AFFINE_PASS` and `ESCAPE_PASS` are internal differential-test constants, with no new CLI flags. The existing native `sov` and `bin/sov` launchers are recorded executable so the Linux entry points can run.
+
+### Fresh correctness and artifact qualification
+
+The final sequential sweep passed **79/79** in 170.09 s. It includes shipped/gen1/gen2/gen3 fixed points on both ISAs, x86 conformance 58/58, Goose 16/16, matrix/GEMM, blur/stencil, memory set/copy, find, CFG/SSA/lowering, atomics, crypto, secret memory, install/CLI and no-cache checks. ARM64 execution here is QEMU emulation.
+Focused evidence additionally records 18 body-inline cases × four lanes, 40 unroll cases × three lanes, 13 affine cases × three lanes × 32 runtime i64 inputs (with a trapping checked lane), 16 record cases × four lanes, and six whole-byte concatenation cases on each ISA. Native doubling emits and checks 16 MiB; the ARM64 emulated fixture emits and checks 1 MiB and is explicitly distinguished.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Linux x86-64 compiler | 666,027 | `7d3ebb2238db599f1205c71dd0b004a59e5648553e52153b913fbcfb4400e38b` |
+| Linux ARM64 compiler | 434,680 | `3a771b0b86ed9fa4a680c78f80ef6916f81760499b9ed93976750877d57deee1` |
+| Locked old-cport, untouched | 320,304 | `4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7` |
+
+The x86 compiler grows from 625,420 to 666,027 bytes; minimum-image and translation-speed targets are not qualified by these execution results. Release file pins were regenerated. No assembler source/artifact or compiler arena advice/copy path is changed.
+
+### Fresh GCC and old-cport comparisons
+
+All times below are median milliseconds for full fresh processes, including setup, output and GNU timeout. Each row has three serial, alternating, CPU-pinned samples. GCC uses `-O3 -march=native -flto`. An original baseline compiler is copied into private scratch before use; its tracked artifact is never modified. Every successful lane must match both a pinned independent output oracle and its C twin.
+
+| Workload | Sovren ms | GCC ms | old-cport ms | Sovren/GCC |
+| --- | ---: | ---: | ---: | ---: |
+| lcg | 131.660 | 200.570 | 300.282 | 0.656 |
+| fnv | 46.189 | 31.214 | 107.303 | 1.480 |
+| fib | 49.181 | 12.600 | 37.980 | 3.903 |
+| tak | 9.375 | 4.219 | 7.756 | 2.222 |
+| bintrees18 | 664.097 | 192.689 | unavailable | 3.446 |
+| sortqs | 192.362 | 113.870 | 181.158 | 1.689 |
+| findscan | 30.001 | 211.849 | 3460.238 | 0.142 |
+| dict100k | 86.480 | 12.051 | 137.405 | 7.176 |
+| divbench | 555.728 | 393.823 | 445.007 | 1.411 |
+| loopsum | 78.948 | 22.617 | 58.809 | 3.491 |
+| alloc | 152.866 | 45.017 | 341.333 | 3.396 |
+| strcat | 87.735 | 530.664 | unavailable | 0.165 |
+| io | 85.946 | 36.420 | unavailable | 2.360 |
+
+LCG, find and the current value-semantic string-append fixture meet GCC parity in this audit; the other ten rows do not. Relative to the earlier 111.199 ms full-process FNV entry, the current 46.189 ms is an improvement, while GCC parity remains open. Fib/tak, trees, sort, dictionary, division, loop sum, allocation and file I/O retain the measured gaps above. `bintrees18` and `dict100k` are newly pinned workloads, not recovered November 17 originals.
+Old-cport did not compile the new tree fixture, failed the current concatenation execution, and did not compile the I/O fixture with `--allow-fs`. Those comparisons remain unavailable; errors are preserved in `agent2-integer-audit.json`. Surviving I/O source produces **16 MiB and 524,288 newlines**, not the historical table label of 20 MiB. The allocation source is 2M public string-concatenate/length/release iterations, not a substituted raw 32-byte allocator loop. Division and loop-sum pins use independent quotient-block and square-sum formulas.
+
+### Section 4A.4 hardware/work-rate inventory
+
+Each row retains its exact source/twin/output hashes and timing scope in `tools/fast/evidence/agent2-*.json`. Work rates are logical units divided by elapsed time, not hardware-counter traffic. Cycles use nominal 3.6 GHz; no measured cycle-counter claim is made. Timing scopes differ by row: LCG/find use full processes; FNV, reduction, memory and matrix exclude construction/output; AES/SHA use cold public operations. The lower endpoint of a target range is a model, not a minimum runtime. A faster result does not fail the ceiling.
+
+| Measured fixture | Sovren ms | Target ms | Logical work/s | Nominal cycles/unit | Ceiling |
+| --- | ---: | ---: | ---: | ---: | --- |
+| lcg | 131.660 | 170–200 | 1.52e+09 steps/s | 2.370 | met |
+| findscan | 30.001 | 50–150 | 1.64e+10 logical bytes/s | 0.220 | met |
+| fnv | 19.984 | 14–25 | 8.4e+08 bytes/s | 4.288 | met |
+| array_sum100M | 71.890 | 9–15 | 1.39e+09 i64 elements/s | 2.588 | MISSED |
+| memory64-set | 3.640 | 5–10 | 1.84e+10 bytes/s | 0.195 | met |
+| memory64-copy | 9.061 | 5–10 | 7.41e+09 bytes/s | 0.486 | met |
+| matmul256 | 1.438 | 3–10 | 1.17e+10 i64 multiply-accumulates/s | 0.308 | met |
+| aes128ecb | 0.797 | 1–5 | 2.01e+09 bytes/s | 1.793 | met |
+| sha256 | 3.227 | 2–8 | 3.25e+08 bytes/s | 11.079 | met |
+| crc32-16MiB | 3.004 | 0–6 | 5.58e+09 bytes/s | 0.645 | met |
+
+Nine of ten measured numeric ceilings are met. Splitting the 64 MiB memory model into set/copy and adding the supplementary CRC ceiling produces ten measurements; this is **not** ten closed historical rows. Checked array reduction still misses 15 ms. The aggregate JSON includes the floor model for each row: LCG/FNV ~3 cycles/unit, reduction AVX2/memory limits, memory 10–20 GB/s, SIMD search, blocked matrix arithmetic, and AES/SHA instruction models. Affine contraction changes LCG's dependence graph, explaining throughput faster than the untransformed 3-cycle recurrence model. This host has no SHA instruction flag.
+FNV hash-only timing retains the same 24 materialized doublings outside the timer and meets 25 ms; it does not close the full-process parity row. New exact-byte 64 MiB memory fixtures do not restore the combined historical str/mem source. Checked reduction and the existing `--unsafe` full-process reduction runner use different flags and scopes and cannot be interchanged.
+
+### Other protected kernels and public operations
+
+| Fixture / scope | Sovren | Reference | Ratio |
+| --- | ---: | ---: | ---: |
+| Binary64 math, 1,000 kernel steps | 38.406 us | 37.206 us GCC | 1.032 |
+| Blur, original three passes/copies | 297.943 us | 378.454 us GCC -O2 | 0.787 |
+| F64 GEMM 256, ordered explicit FMA | 1.053 ms | 1.202 ms blocked GCC | 0.877 |
+| Memory set, 8 MiB × 32 | 15.160 ms | 16.159 ms glibc | 0.938 |
+| Memory copy, 8 MiB × 32 | 31.176 ms | 37.419 ms glibc | 0.833 |
+| Fpdot, existing unsafe full-process runner | 4.985 ms | 4.407 ms GCC -O2 | 1.131 |
+| print, cold | 4.509 ms | 12.689 ms GCC/OpenSSL | 0.355 |
+| buf, cold | 0.306 ms | 0.321 ms GCC/OpenSSL | 0.955 |
+| aes128ecb, cold | 0.797 ms | 2.323 ms GCC/OpenSSL | 0.343 |
+| aes128ecb, 8 warm operations, total | 2.892 ms | 1.980 ms GCC/OpenSSL | 1.461 |
+| chacha20, cold | 0.720 ms | 1.987 ms GCC/OpenSSL | 0.362 |
+| chacha20, 8 warm operations, total | 3.300 ms | 2.370 ms GCC/OpenSSL | 1.392 |
+| sha256, cold | 3.227 ms | 3.118 ms GCC/OpenSSL | 1.035 |
+| sha256, 8 warm operations, total | 25.609 ms | 15.813 ms GCC/OpenSSL | 1.619 |
+
+CRC and all print/buffer/crypto timing rows use default checked compilation, recorded explicitly as `sov_flags: []`. The separate existing FP-dot and unsafe reduction runners retain their stated flags.
+
+All 65,536 matrix/blur cells and complete memory/crypto buffers were independently checked. Warm public crypto includes each API's allocations/copies and message resets after context/key warm-up. Cold AES/ChaCha include provider/context setup in the OpenSSL lane, so their wins do not imply steady-state parity; warm AES, SHA and ChaCha remain slower. The FP dot fixture remains slower. Buffer construction's three-sample median is near GCC (0.955×), while its minimum sample is still 1.343× GCC; these noisy samples do not establish a general buffer-performance closeout. Native ARM64 throughput is not measured.
+
+### Canonical provenance and domain coverage
+
+Commit `3e03df8fab8705bb4ed4e91a01d4eb61f8d989d8` is present locally and dated November 23, 2026. Its commit message records a snapshot restart after the earlier `.git` history was lost. Current LCG/FNV/fib/tak/sort/find/div/loop/alloc/string/I/O source hashes match that snapshot; matching it does not establish November 17 provenance. Fpdot changed after that snapshot and is identified as such.
+`/root/speedwork/exec` is absent. The original external math, matrix, depth-18 trees, dict100k and combined str/mem64MiB fixtures are not restored. Canonical math/matrix and the new tree/dictionary fixtures remain separately named. Newly timed copies and scaled substitutes never close missing original rows. `agent2-provenance.json` retains this distinction. The benchmark manifest now pins present FNV/sort twins, new div/loop/string/alloc/I/O oracles, and actual verified Goose sources rather than incorrectly calling those sources absent.
+
+| Supplementary domain fixture | Sovren ms | GCC ms | Ratio | Scope |
+| --- | ---: | ---: | ---: | --- |
+| lz-repetitive | 0.152 | 0.036 | 4.281 | Custom 1024-byte-window Sovren LZ pack+unpack; initial size prepass outside timer; pack internal size pass included; not LZ4 |
+| lz-random | 64.100 | 9.697 | 6.610 | Custom 1024-byte-window Sovren LZ pack+unpack; initial size prepass outside timer; pack internal size pass included; not LZ4 |
+| http-serialize | 0.888 | 0.119 | 7.457 | HTTP/1.0 POST request serialization and result copy; allocations included; no sockets, TLS handshake or transport |
+
+Custom compression rows use 16 KiB repetitive/random inputs, emit the complete packed stream and round-trip output, and match independent C/Python oracles. The format is the existing custom 1 KiB-window codec, **not LZ4**. HTTP construction emits and checks 1,000 complete POST requests; it measures serialization without sockets.
+
+The following required domain rows remain **unverified**, with explicit reasons and source candidates in `agent2-domain-audit.json`:
+
+- `broader-regex`: No named regex engine/fixture under library; string search and match_score are not regex.
+- `lz4-block-throughput`: library/core/lz*.sov implement a distinct custom window/token format; supplementary custom-codec rows cannot close LZ4.
+- `http-transport-throughput`: Request serialization is measured separately. End-to-end socket throughput has no pinned independent transport fixture.
+- `tls-handshake-and-transport`: Full TLS 1.3/PKIX protocol correctness and independent throughput fixture remain open; AES/SHA or HTTP construction cannot close this row.
+- `multithread-contention`: Atomic instruction semantics have a separate gate, but no named thread/spawn/channel library API or pinned 1/2/4/8-thread contention fixture is present. Process contention is not substituted.
+
+### Reproduction and remaining work
+
+All WSL compiler/test/benchmark activity for this work runs under `/tmp/sovren_wsl.lock`, with a 1 GiB virtual-memory cap, core dumps disabled, no persisted translation/result caches, and `PYTHONDONTWRITEBYTECODE=1`. Individual tested child processes use GNU `timeout -k 2s 15s`; the sequential suite orchestrates many such bounded children. `master_gate.py --quick` was not run.
+
+```sh
+flock -w 300 /tmp/sovren_wsl.lock bash -lc 'set -e; cd /root/wt_2; ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; timeout -k 2s 15s python3 tools/fast/rebuild.py; timeout -k 2s 15s python3 tools/release_pins.py'
+flock -w 300 /tmp/sovren_wsl.lock bash -lc 'set -e; cd /root/wt_2; ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; python3 tools/fast/fast_verify.py --output tools/fast/evidence/agent2-fast-verify.json'
+flock -w 300 /tmp/sovren_wsl.lock bash -lc 'set -e; cd /root/wt_2; ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; python3 tools/fast/agent2_refresh.py'
+```
+
+The refresh command rebuilds each benchmark/test image in private scratch and regenerates the aggregate from hash-matched evidence; it does not silently reuse results. The full sweep is separate. The numeric ceilings and GCC parity outcomes above are observations from this run, not hardcoded success gates.
+Open optimizer work includes general profitability-driven inlining, arbitrary cross-module whole-program specialization, general CFG escape/stack/aggregate promotion, general vectorization/BCE and static branch layout beyond the existing guarded idioms. Open parity work includes the failed/missing comparison rows above and public crypto throughput. Broader regex, LZ4, HTTP transport, full TLS/PKIX throughput and multithread contention need actual pinned implementations and independent executable fixtures. No completion claim is made for those items.
