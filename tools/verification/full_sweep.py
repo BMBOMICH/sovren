@@ -78,6 +78,7 @@ def plan():
                 json_output=True)
     for lane in ("x86","arm64"):
         add("native-loops-"+lane,[PY,"tools/verification/native_loops.py","--lane",lane],json_output=True)
+        add("native-semantics-"+lane,[PY,"tools/verification/native_semantics.py","--lane",lane],json_output=True)
         for part in range(1,5):
             add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
                 "--lane",lane,"--shard",f"{part}/4"],json_output=True)

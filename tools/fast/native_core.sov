@@ -3609,61 +3609,63 @@ eskip:
   if peek_byte(cls,peek_byte(src,ep)) is 3 
        ep: skip_space(ep, eend)
   return 0
-# operator probe: packed op|prec<<5|len<<8; 0 = none. Precedence
+# operator probe: packed op|prec<<5|len<<9; 0 = none. Precedence
 # climbing: one probe per token, not the 7-level descent.
 peek_op:
   c: peek_byte(src,ep)
   if c is 43 
-       return 432
+       return 784
   if c is 45
     if peek_byte(src,ep + 1) is 62 
          return 0
-    return 433
+    return 785
   if c is 42 
-       return 498
+       return 818
   if c is 47 
-       return 499
+       return 819
   if c is 37 
-       return 500
+       return 820
   if c is 38 
-       return 461
+       return 717
   if c is 124 
-       return 395
+       return 651
   if c is 94 
-       return 396
+       return 684
   if c is 60
     if peek_byte(src,ep + 1) is 61 
-         return 615
+         return 1127
     if peek_byte(src,ep + 1) is 60 
-         return 750
-    return 361
+         return 1262
+    return 617
   if c is 62
     if peek_byte(src,ep + 1) is 61 
-         return 616
-    if peek_byte(src,ep + 1) is 62 
-         return 751
-    return 362
+         return 1128
+    if peek_byte(src,ep + 1) is 62
+      if peek_byte(src,ep + 2) is 62
+        return 1781
+      return 1263
+    return 618
   if c is 61
     if peek_byte(src,ep + 1) is 61 
-         return 614
-    return 356
+         return 1126
+    return 612
   if c is 33
     if peek_byte(src,ep + 1) is 61 
-         return 613
+         return 1125
     return 0
   if c is 111
     if kw_is(ep, "or", 2) is 1 
-         return 545
+         return 1057
     return 0
   if c is 97
     if kw_is(ep, "and", 3) is 1 
-         return 834
+         return 1602
     return 0
   if c is 105
     if kw_is(ep, "is", 2) is 1
       if kw_is(ep + 3, "not", 3) is 1 
-           return 1635
-      return 612
+           return 3171
+      return 1124
   return 0
 setcc op:
   poke_i64(code,clen,bor(bshl(band(op,255),8),211888180822031))
@@ -3706,7 +3708,7 @@ op_follows_tight lvl q:
   ep: sv
   if v is 0 
        return 0
-  if band(bshr(v,5),7) > lvl 
+  if band(bshr(v,5),15) > lvl
        return 1
   return 0
 # Wave 4B: 64-bit immediate right operands.  fold_imm keeps the short imm32
@@ -5634,7 +5636,7 @@ rhs_rcx:
   edepth: edepth - 1
   return 0
 expr_lvl lvl:
-  if lvl > 7 
+  if lvl > 9
        return unary_expr()
   eskip()
   epos: ep
@@ -5646,10 +5648,10 @@ expr_lvl lvl:
     v: peek_op()
     if v is 0 
          return 0
-    if band(bshr(v,5),7) < lvl 
+    if band(bshr(v,5),15) < lvl
          return 0
-    ep: ep + band(bshr(v,8),7)
-    apply_op(band(v,31), band(bshr(v,5),7))
+    ep: ep + band(bshr(v,9),7)
+    apply_op(band(v,31), band(bshr(v,5),15))
   return 0
 test_rax:
   poke_i32(code,clen,12617032)
@@ -6611,6 +6613,18 @@ intrinsic_id q n:
     return 0
   return 0
 do_call wp wl:
+  if kw_is(wp,"iabs",4) is 1
+    hi: 1
+    dummy: one_args()
+    dummy: emit_hex("4885c0790748f7d871020f0b",12)
+    ex_k: 0
+    return 0
+  if kw_is(wp,"bswap64",7) is 1
+    hi: 1
+    dummy: one_args()
+    dummy: emit_hex("480fc8",3)
+    ex_k: 0
+    return 0
   tt: tx_scalar(wp,wl)
   if tt >= 0
     return tx_convert(tt)
@@ -8412,6 +8426,22 @@ sec_local q n:
     return 0
   return sec_value(task_def + 1,q,n) * 8
 
+# The immutable bit shares the unused low type nibble. It is checked before
+# evaluating a replacement, so rejected writes have no emitted side effects.
+st_immutable q lim:
+  a: skip_space(q + 9,lim)
+  n: word_len(a,lim)
+  r: skip_space(a + n,lim)
+  if n < 1 or r >= lim or peek_byte(src,r) is not 58 or loc_find(src + a,n) >= 0 or sym_find(src + a,n) > 0
+    bad: 1
+    bad_at: a
+    return lim
+  dummy: st_decl(a,lim,n)
+  slot: loc_find(src + a,n)
+  if slot >= 0
+    poke_byte(loc_t,slot,bor(peek_byte(loc_t,slot),4))
+  return ep
+
 st_decl q lim wl:
   r: skip_space(q + wl, lim)
   v: skip_space(r + 1, lim)
@@ -8419,6 +8449,10 @@ st_decl q lim wl:
   tx_secrecy: secret_expr(v,lim) * 8
   s: loc_find(src + q, wl)
   if s >= 0
+    if band(peek_byte(loc_t,s),4) is 4
+      bad: 1
+      bad_at: q
+      return lim
     if tx_scope_allowed(s) is 0
       return tx_error()
     tx_secrecy: bor(tx_secrecy,band(peek_byte(loc_t,s),8))
@@ -8756,6 +8790,8 @@ stmt_at q lim:
   wl: word_len(q, lim)
   if wl is 0 
        return q + 1
+  if kw_is(q,"immutable",9) is 1
+    return st_immutable(q,lim)
   if kw_is(q,"try",3) is 1
     return ex_try(q,lim)
   if kw_is(q,"raise",5) is 1
@@ -9576,7 +9612,7 @@ open_task q wl np_pos colon ln:
   poke_byte(params,id,0)
   task_id: id
   lir_cf_from: id
-  poke_byte(id_t,id,0)
+  poke_byte(id_t,id,band(peek_byte(id_t,id),1))
   tx_state: 0
   tx_saved_bytes: 0
   exp_seq: 0
@@ -9711,7 +9747,7 @@ open_task q wl np_pos colon ln:
       # computed before any live local must survive a call
       task_publ: body_publishes(colon)
       if task_publ is 0
-        poke_byte(id_t,id,2)
+        poke_byte(id_t,id,bor(peek_byte(id_t,id),2))
         arena_begin_code()
   return 0
 # every parameter lands in its slot here.
@@ -20164,6 +20200,7 @@ resolve_calls:
 # print_str: rax = NUL-terminated text, writes +newline
 emit_print_str:
   ps_addr: clen
+  dummy: emit_hex("483d0010000073020f0b",10)
   poke_i64(code,clen,3586705099428808789)
   clen: clen+8
   poke_i32(code,clen,210)
@@ -21950,6 +21987,7 @@ main argc argv:
   # modules on the  path), so unreachable helpers now cost nothing.
   ex_enabled: ex_scan(nlen)
   nt_enabled: nt_scan(nlen)
+  dummy: text_prescan(nlen)
   dummy: dce_scan(nlen)
   dummy: sec_analyze(nlen)
   if bad is not 0
@@ -24541,4 +24579,57 @@ ff_header img csz dsz:
   poke_i64(img,ph + 48,8)
   dummy: copy_str("/lib64/ld-linux-x86-64.so.2",27,img + 1152)
   poke_byte(img,1179,0)
+  return 0
+
+
+# Predeclare text result bits before emitting a call. The monotone pass also
+# handles chains of forward calls. It emits no code and defines no symbols;
+# duplicate definitions remain the normal declaration checker's responsibility.
+text_prescan n:
+  changed: 1
+  rounds: 0
+  as long as changed is 1
+    changed: 0
+    rounds: rounds + 1
+    if rounds > 4096
+      bad: 1
+      return 0
+    p: 0
+    owner: 0
+    as long as p < n
+      e: line_end(p,n)
+      q: skip_space(p,e)
+      if q < e and peek_byte(src,q) is not 35
+        if indent_of(p) is 0
+          owner: 0
+          if kw_is(q,"private",7) is 1
+            q: skip_space(q + 7,e)
+          w: word_len(q,e)
+          if w > 0
+            if kw_is(q,"enum",4) is 0 and kw_is(q,"struct",6) is 0 and kw_is(q,"extern",6) is 0
+              c: q + w
+              as long as c < e and peek_byte(src,c) is not 58 and peek_byte(src,c) is not 35
+                c: c + 1
+              if c < e and peek_byte(src,c) is 58
+                end: skip_space(c + 1,e)
+                if end is e or peek_byte(src,end) is 35
+                  owner: sym_intern(src + q,w)
+        if not
+          if owner > 0 and kw_is(q,"return",6) is 1
+            a: skip_space(q + 6,e)
+            value: 0
+            first: peek_byte(src,a)
+            if first is 34 or first is 39 or kw_is(a,"blank",5) is 1 or kw_is(a,"as",2) is 1
+              value: 1
+            if value is 0
+              w: word_len(a,e)
+              c: skip_space(a + w,e)
+              if w > 0 and c < e and peek_byte(src,c) is 40
+                id: sym_find(src + a,w)
+                if id > 0
+                  value: band(peek_byte(id_t,id),1)
+            if value is 1 and band(peek_byte(id_t,owner),1) is 0
+              poke_byte(id_t,owner,bor(peek_byte(id_t,owner),1))
+              changed: 1
+      p: e + 1
   return 0

@@ -99,7 +99,7 @@ index        values[i], record.field
 raw memory   peek_byte(p, i), peek_i64(p, i * 8), bounds_i64(p, i, len)
 cast         v as text, v as ptr        (reinterpret; the value is unchanged)
 unary        - x, not x
-binary       + - * / % & | ^ << >> = is != <= >= < > and or
+binary       + - * / % & | ^ << >> >>> = is != <= >= < > and or
 ```
 
 ## Native match
@@ -184,7 +184,7 @@ installs a seccomp allow-list before `main`. The opt-ins are explicit:
 The flags are recorded in the image at build time and can also be granted on the
 program's own command line (`./prog --allow-fs`).
 
-Precedence, tightest first: unary; `* / %`; `+ -`; `<< >>`; `&`; `^`; `|`;
+Precedence, tightest first: unary; `* / %`; `+ -`; `<< >> >>>`; `&`; `^`; `|`;
 comparisons (`= is != <= >= < >`); `and`; `or`. `and`/`or` short-circuit and
 evaluate left to right. Parenthesise whenever the intent is not obvious — the
 bitwise operators bind looser than comparisons, so write `(c & 1) is 1`.
@@ -498,3 +498,28 @@ loads. Unused extern declarations do not introduce a dynamic dependency.
 Native integer task addresses may be passed as explicitly unsafe matching C
 callbacks. Native float task values use the native ABI and require an explicit
 C-compatible adapter when crossing a callback boundary.
+
+
+### Full retained corpus contracts
+
+`immutable name: expression` creates a local binding that cannot be assigned
+again. Redeclaration is rejected before evaluating the replacement expression.
+`>>>` is the unsigned right shift; `>>` preserves the sign bit. `iabs` traps
+on the minimum signed 64-bit value, whose positive magnitude is not representable.
+`bswap64` reverses the eight bytes of an integer.
+
+Text return bits are inferred before emission, including chains of forward
+calls returning text. Explicit typed non-i64 signatures still follow the
+ordering rule above. A text reinterpretation never formats a number; printing
+an address in the unmapped low page takes a checked trap before dereferencing.
+This guard does not make arbitrary raw pointers safe.
+
+Native ARM64 supports untyped integer `try`, `raise`, and `except` using normal
+return propagation. It runs each frame's deferred statements, scoped arena
+cleanup, and canary checks. A catch binding ends with its handler's scope, and
+a deferred callee that may raise is rejected. Uncaught exceptions on both ISAs
+exit with status 79 and the fixed diagnostic `sovren: uncaught exception` on
+stderr. Exception payloads are not printed on this path. ARM64 typed exception
+payloads and native OS-thread exception isolation require separate qualification.
+The retained historical oracles remain recorded alongside these explicit
+canonical contracts in the conformance evidence.

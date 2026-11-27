@@ -10,6 +10,20 @@ arm_set_addr: 0
 arm_crc_addr: 0
 arm_sha_addr: 0
 
+# Native return propagation keeps each frame's canary and arena epilogue.
+# The target currently has no OS-thread frontend; these cells are per process.
+ARM_EX_BLOCK: 403000000
+ARM_EX_JUMP: 403004096
+ARM_EX_SCOPE: 403200000
+ARM_EX_MAY: 403470000
+ARM_EX_DEFER: 403480000
+arm_ex_enabled: 0
+arm_ex_status: 0
+arm_ex_value: 0
+arm_ex_slot: 0
+arm_ex_jumps: 0
+arm_ex_defer: 0
+
 IROP_F2I: 54
 
 MX_STATE: 401000000
@@ -1121,6 +1135,7 @@ loc_new p n:
   poke_i64(loc_len,slot * 8,n)
   sf: sec_local(p - src,n)
   poke_byte(loc_t,slot,sf)
+  poke_byte(arena + ARM_EX_SCOPE,slot,0)
   if sf is 8
     if slot is 0
       dm0: 1
@@ -1363,6 +1378,7 @@ call_task id argc:
     poke_i64(cf_argc,cf_n * 8,argc)
     poke_i64(cf_from,cf_n * 8,task_id)
     poke_i64(cf_src,cf_n * 8,epos)
+    poke_byte(arena + ARM_EX_DEFER,cf_n,arm_ex_defer)
     cf_n: cf_n + 1
   if not 
        bad: 31
@@ -1391,6 +1407,7 @@ addr_task id:
     poke_i64(cf_argc,cf_n * 8,255)
     poke_i64(cf_from,cf_n * 8,task_id)
     poke_i64(cf_src,cf_n * 8,epos)
+    poke_byte(arena + ARM_EX_DEFER,cf_n,arm_ex_defer)
     cf_n: cf_n + 1
   if not 
        bad: 31
@@ -3203,6 +3220,18 @@ close_block:
   bi: b_top - 1
   b_top: b_top - 1
   k: peek_i64(b_kind,bi * 8)
+  if k is 7
+    if peek_i64(arena + ARM_EX_BLOCK,bi * 32) is 1
+      bad: 1
+      bad_at: epos
+      return 0
+    binding: peek_i64(arena + ARM_EX_BLOCK,bi * 32 + 16)
+    if binding > 0
+      poke_byte(arena + ARM_EX_SCOPE,binding - 1,1)
+    dummy: defer_emit(peek_i64(arena + B_DFR,bi * 8))
+    exp_seq: peek_i64(arena + B_DFR,bi * 8)
+    dummy: patch_at(peek_i64(b_pend,bi * 8))
+    return 0
   # deferred statements registered inside this lexical block run LIFO on
   # every ordinary scope exit.
   dbase: peek_i64(arena + B_DFR,bi * 8)
@@ -3297,61 +3326,63 @@ eskip:
   if peek_byte(cls,peek_byte(src,ep)) is 3 
        ep: skip_space(ep, eend)
   return 0
-# operator probe: packed op|prec<<5|len<<8; 0 = none. Precedence
+# operator probe: packed op|prec<<5|len<<9; 0 = none. Precedence
 # climbing: one probe per token, not the 7-level descent.
 peek_op:
   c: peek_byte(src,ep)
   if c is 43 
-       return 432
+       return 784
   if c is 45
     if peek_byte(src,ep + 1) is 62 
          return 0
-    return 433
+    return 785
   if c is 42 
-       return 498
+       return 818
   if c is 47 
-       return 499
+       return 819
   if c is 37 
-       return 500
+       return 820
   if c is 38 
-       return 461
+       return 717
   if c is 124 
-       return 395
+       return 651
   if c is 94 
-       return 396
+       return 684
   if c is 60
     if peek_byte(src,ep + 1) is 61 
-         return 615
+         return 1127
     if peek_byte(src,ep + 1) is 60 
-         return 750
-    return 361
+         return 1262
+    return 617
   if c is 62
     if peek_byte(src,ep + 1) is 61 
-         return 616
-    if peek_byte(src,ep + 1) is 62 
-         return 751
-    return 362
+         return 1128
+    if peek_byte(src,ep + 1) is 62
+      if peek_byte(src,ep + 2) is 62
+        return 1781
+      return 1263
+    return 618
   if c is 61
     if peek_byte(src,ep + 1) is 61 
-         return 614
-    return 356
+         return 1126
+    return 612
   if c is 33
     if peek_byte(src,ep + 1) is 61 
-         return 613
+         return 1125
     return 0
   if c is 111
     if kw_is(ep, "or", 2) is 1 
-         return 545
+         return 1057
     return 0
   if c is 97
     if kw_is(ep, "and", 3) is 1 
-         return 834
+         return 1602
     return 0
   if c is 105
     if kw_is(ep, "is", 2) is 1
       if kw_is(ep + 3, "not", 3) is 1 
-           return 1635
-      return 612
+           return 3171
+      return 1124
   return 0
 setcc op:
   a64_cset(0,a64_cond_x86(op))
@@ -3373,7 +3404,7 @@ op_follows_tight lvl q:
   ep: sv
   if v is 0 
        return 0
-  if band(bshr(v,5),7) > lvl 
+  if band(bshr(v,5),15) > lvl
        return 1
   return 0
 # Wave 4B: literal right operands go straight into x1 and reuse the register
@@ -4374,7 +4405,7 @@ rhs_rcx:
   edepth: edepth - 1
   return 0
 expr_lvl lvl:
-  if lvl > 7 
+  if lvl > 9
        return unary_expr()
   eskip()
   epos: ep
@@ -4386,10 +4417,10 @@ expr_lvl lvl:
     v: peek_op()
     if v is 0 
          return 0
-    if band(bshr(v,5),7) < lvl 
+    if band(bshr(v,5),15) < lvl
          return 0
-    ep: ep + band(bshr(v,8),7)
-    apply_op(band(v,31), band(bshr(v,5),7))
+    ep: ep + band(bshr(v,9),7)
+    apply_op(band(v,31), band(bshr(v,5),15))
   return 0
 test_rax:
   a64_cmp_imm(0,0)
@@ -4514,6 +4545,10 @@ addr_name wp wl:
 load_name wp wl:
   s: loc_find(src + wp, wl)
   if s >= 0
+    if peek_byte(arena + ARM_EX_SCOPE,s) is 1
+      bad: 1
+      bad_at: wp
+      return 0
     ld_lod(s)
     eb: peek_byte(loc_t,s)
     ex_k: band(bshr(eb,1),1) + band(eb,240)
@@ -4877,12 +4912,32 @@ cfunc_intr:
         if i <= 6 
              a64_ldr_x(i - 1,31,(n - 1 - i) * 16)
         i: i + 1
+      # Keep a stack argument view for Sovren address-taken tasks as well as
+      # the scalar register view used by an external AAPCS64 callee.
+      a64_reverse_args(n - 1)
+      emit4(3594453248)
       a64_add_imm(31,31,n * 16)
       edepth: edepth - n
-      emit4(3594453248)
       return 0
   return 0
 do_call wp wl:
+  if kw_is(wp,"iabs",4) is 1
+    hi: 1
+    dummy: one_args()
+    dummy: a64_cmp_imm(0,0)
+    done: clen
+    dummy: emit4(a64_bcond(10))
+    dummy: emit4(3942646752) # negs x0,x0
+    dummy: overflow_guard()
+    dummy: a64_patch19(done,clen)
+    ex_k: 0
+    return 0
+  if kw_is(wp,"bswap64",7) is 1
+    hi: 1
+    dummy: one_args()
+    dummy: emit4(3670019072) # rev x0,x0
+    ex_k: 0
+    return 0
   if kw_is(wp, "neon_copy", 9) is 1
     return simd_call3(arm_copy_addr)
   if kw_is(wp, "neon_set", 8) is 1
@@ -5281,6 +5336,7 @@ do_call wp wl:
   if n > 0 
        a64_add_imm(31,31,n * 16)
   edepth: edepth - n
+  dummy: arm_ex_check()
   ex_k: 0
   return 0
 
@@ -5518,25 +5574,22 @@ rep_count a lim:
        bad: 47
   return rep_n
 st_print q lim:
-  a: skip_space(q + 5, lim)
-  if a >= lim 
-       return lim
-  if secret_expr(a, lim) is 1
+  a: skip_space(q + 5,lim)
+  if a >= lim
+    return lim
+  if secret_expr(a,lim) is 1
     bad_at: a
     bad: 61
     return lim
-  cnt: rep_count(a, lim)
-  vl: rep_lim
-  if cnt > 1
-    if is_text(a, vl) is 0 
-         bad: 47
-  if cnt > 0 
-       print_one(a, vl)
-  k: 1
-  as long as k < cnt
-    print_one(a, vl)
-    k: k + 1
+  end: print_one(a,lim)
+  end: skip_space(end,lim)
+  if peek_byte(src,a) is 40 and end < lim and peek_byte(src,end) is 41
+    end: skip_space(end + 1,lim)
+  if end < lim and peek_byte(src,end) is not 35
+    bad: 1
+    bad_at: end
   return lim
+
 print_one a lim:
   if peek_byte(src,a) is 40
     a2: skip_space(a + 1, lim)
@@ -5549,34 +5602,10 @@ print_one a lim:
        return emit_print_text(a, lim)
   if c is 34 
        return emit_print_text(a, lim)
-  if is_text(a, lim) is 1
-    evaluate(a, lim)
-    ep: skip_space(ep, lim)
-    cnt: 1
-    vlim: ep
-    if ep < lim
-      if peek_byte(src,ep) > 47
-        if peek_byte(src,ep) < 58
-          cnt: num_at(ep, lim)
-          tl: skip_space(ep + num_len(ep, lim), lim)
-          if kw_is(tl, "times", 5) is 1
-            ep: skip_space(tl + 5, lim)
-            if cnt < 1 
-                 cnt: 1
-            if cnt > 4096 
-                 bad: 47
-          if not 
-               cnt: 1
-        if not 
-             cnt: 1
+  if is_text(a,lim) is 1
+    dummy: evaluate(a,lim)
     dummy: ir_call_at(ps_addr,ir_cur)
-    call_at_ir(ps_addr)
-    k: 1
-    as long as k < cnt
-      evaluate(a, vlim)
-      dummy: ir_call_at(ps_addr,ir_cur)
-      call_at_ir(ps_addr)
-      k: k + 1
+    dummy: call_at_ir(ps_addr)
     return ep
   evaluate(a, lim)
   ep: skip_space(ep, lim)
@@ -6188,12 +6217,32 @@ sec_local q n:
     return 0
   return sec_value(task_src + 1,q,n) * 8
 
+# The immutable bit shares the unused low type nibble. It is checked before
+# evaluating a replacement, so rejected writes have no emitted side effects.
+st_immutable q lim:
+  a: skip_space(q + 9,lim)
+  n: word_len(a,lim)
+  r: skip_space(a + n,lim)
+  if n < 1 or r >= lim or peek_byte(src,r) is not 58 or loc_find(src + a,n) >= 0 or sym_find(src + a,n) > 0
+    bad: 1
+    bad_at: a
+    return lim
+  dummy: st_decl(a,lim,n)
+  slot: loc_find(src + a,n)
+  if slot >= 0
+    poke_byte(loc_t,slot,bor(peek_byte(loc_t,slot),4))
+  return ep
+
 st_decl q lim wl:
   r: skip_space(q + wl, lim)
   v: skip_space(r + 1, lim)
   tf: is_text(v, lim)
   s: loc_find(src + q, wl)
   if s >= 0
+    if band(peek_byte(loc_t,s),4) is 4
+      bad: 1
+      bad_at: q
+      return lim
     evaluate(v, lim)
     ff: band(ex_k,1)
     eid: enum_of(v,lim)
@@ -6386,6 +6435,12 @@ stmt_at q lim:
   wl: word_len(q, lim)
   if wl is 0 
        return q + 1
+  if kw_is(q,"try",3) is 1
+    return arm_ex_try(q,lim)
+  if kw_is(q,"raise",5) is 1
+    return arm_ex_raise(q,lim)
+  if kw_is(q,"immutable",9) is 1
+    return st_immutable(q,lim)
   # first-byte dispatch: most statements are assignments,
   # skipping six keyword probes per statement.
   if c is 105
@@ -6521,12 +6576,35 @@ keep_if_heap_code:
   return 0
 # LIFO replay of the statements registered in [base, exp_seq).
 defer_emit base:
+  saved_ep: ep
+  saved_end: eend
+  saved_kind: ex_k
+  saved_pos: epos
+  saved_ed: edepth
+  saved_sd: sdepth
+  saved_cur: ir_cur
+  saved_head: ir_arg_head
+  saved_h: ir_arg_h
+  saved_svp: ir_arg_svp
   i: exp_seq - 1
   as long as i >= base
     sp: peek_i64(arena + DEF_TAB + i * 24, 0)
     en: peek_i64(arena + DEF_TAB + i * 24 + 8, 0)
+    saved_defer: arm_ex_defer
+    arm_ex_defer: 1
     stmts_run(sp, en)
+    arm_ex_defer: saved_defer
     i: i - 1
+  ep: saved_ep
+  eend: saved_end
+  ex_k: saved_kind
+  epos: saved_pos
+  edepth: saved_ed
+  sdepth: saved_sd
+  ir_cur: saved_cur
+  ir_arg_head: saved_head
+  ir_arg_h: saved_h
+  ir_arg_svp: saved_svp
   return 0
 append_rt p n:
   if band(psc,2) is 0 
@@ -6631,7 +6709,7 @@ open_task q wl np_pos colon ln:
        main_addr: clen - 4
   poke_byte(params,id,0)
   task_id: id
-  poke_byte(id_t,id,0)
+  poke_byte(id_t,id,band(peek_byte(id_t,id),1))
   exp_seq: 0
   exp_sp: 0
   loc_n: 0
@@ -6646,7 +6724,7 @@ open_task q wl np_pos colon ln:
   sdr: 0
   hc: 0
   hc_at: 0
-  hi: 0
+  hi: arm_ex_enabled
   hmark: 0
   stop_seen: 0
   loc_hi: 0
@@ -6682,6 +6760,17 @@ open_task q wl np_pos colon ln:
     if band(peek_byte(loc_t,sec_i),8) is 8
       secret_lock_slot(sec_i)
     sec_i: sec_i + 1
+  arm_ex_jumps: 0
+  if arm_ex_enabled is 1
+    arm_ex_slot: loc_n
+    poke_i64(loc_ptr,loc_n * 8,0)
+    poke_i64(loc_len,loc_n * 8,0)
+    poke_byte(loc_t,loc_n,0)
+    loc_n: loc_n + 1
+    frame_n: loc_n
+    loc_hi: loc_n
+    a64_num_x(0,0)
+    a64_local_store(0,arm_ex_slot)
   # P1.4b: the prologue NOP becomes a BL to an out-of-line store only for a
   # completed frame with at least eight real slots.
   can_pos: clen
@@ -6691,7 +6780,7 @@ open_task q wl np_pos colon ln:
       # computed before any live local must survive a call
       task_publ: body_publishes(colon)
       if task_publ is 0
-        poke_byte(id_t,id,2)
+        poke_byte(id_t,id,bor(peek_byte(id_t,id),2))
         arena_begin_code()
   return 0
 # every parameter lands in its slot here.
@@ -8345,6 +8434,11 @@ close_task:
     a64_mov_reg(1,29)
     call_at(canary_addr)
     a64_pop(0)
+  if arm_ex_enabled is 1
+    a64_push(0)
+    a64_local_load(0,arm_ex_slot)
+    dummy: arm_ex_store(arm_ex_status)
+    a64_pop(0)
   f: (frame_n * 8 + 15) / 16 * 16
   a64_patch_movz(frame_patch,f)
   a64_patch_movk(frame_patch + 4,bshr(f,16))
@@ -8942,6 +9036,8 @@ body_line q lim:
   if peek_byte(src,q) is 35 
        return close_to(ind)
   close_deeper(ind)
+  if kw_is(q,"except",6) is 1
+    return arm_ex_except(q,lim)
   if mx_arm(q) is 1
     return 0
   if else_head(q, lim) is 1 
@@ -9296,6 +9392,10 @@ canary_data:
   return canary_off
 emit_prelude:
   ps_addr: clen
+  a64_num_x(9,4096)
+  a64_cmp_reg(0,9)
+  emit4(1409286210) # b.hs +8
+  emit4(3558866944) # checked invalid-text trap
   emit4(2852127721)
   emit4(3531603970)
   emit4(945973539)
@@ -9348,7 +9448,7 @@ emit_prelude:
   emit4(3556769793)
   emit4(2432762879)
   emit4(3596551104)
-  pi_addr: ps_addr + 80
+  pi_addr: ps_addr + 96
   sw_sha_addr: clen
   emit4(3019903170)
   emit4(2846784509)
@@ -10527,6 +10627,27 @@ emit_start:
   p: clen
   emit4(2483027968)
   emit4(2432730111)
+  if arm_ex_enabled is 1
+    a64_push(0)
+    dummy: arm_ex_load(arm_ex_status)
+    test_rax()
+    a64_pop(0)
+    okay: jz_f()
+    msg: arm_ex_data("sovren: uncaught exception",26)
+    dummy: rf_emit(1,msg)
+    a64_num_x(0,2)
+    a64_num_x(2,26)
+    a64_num_x(8,64)
+    emit4(3556769793)
+    # The newline is emitted separately so data strings retain NUL layout.
+    nl: arm_ex_data("\n",1)
+    dummy: rf_emit(1,nl)
+    a64_num_x(0,2)
+    a64_num_x(2,1)
+    a64_num_x(8,64)
+    emit4(3556769793)
+    a64_num_x(0,79)
+    patch_at(okay)
   a64_push(0)
   call_name("_sov_exit",9,1)
   a64_add_imm(31,31,16)
@@ -10652,6 +10773,10 @@ main argc argv:
   arm_auxv_used: arm_hw_scan(nlen)
   if arm_auxv_used is 1
     arm_auxv_off: dcell()
+  arm_ex_enabled: arm_ex_scan(nlen)
+  if arm_ex_enabled is 1
+    arm_ex_status: dcell()
+    arm_ex_value: dcell()
   # AArch64 _start: argc/argv are passed on the caller stack.
   main_fix: emit_start()
   entry_fix: main_fix
@@ -10672,12 +10797,14 @@ main argc argv:
   # P4.1: reachability covers the whole stream, runtime tail included (see the
   # x86-64 core).  Building it over slen left rt.sov unanalysed, so every
   # runtime task was emitted regardless of what main reached.
+  dummy: text_prescan(nlen)
   dummy: dce_scan(nlen)
   dummy: sec_analyze(nlen)
   if bad is not 0
     return report(bad)
   emit_prelude()
   compile_src(nlen)
+  dummy: arm_ex_verify()
   a64_patch26(can_seed_fix,clen)
   dummy: emit_canary_seed()
   if bad is 65 or bad is 66
@@ -13900,4 +14027,231 @@ emit_arm_kernels:
   emit4(335544320)
   a64_patch26(ak_sha_hw,ak_base + 316)
   a64_patch_cbz(ak_sha_soft,sw_sha_addr)
+  return 0
+
+
+arm_ex_data p n:
+  off: dlen
+  if dlen + n + 16 > DATA_CAP
+    bad: 55
+    return 0
+  dummy: copy_str(p,n,dbuf + off)
+  dlen: dlen + n
+  return off
+# Exception rows use bounded fixups and native return propagation. A handler
+# intercepts after all inner deferred statements and scoped marks have unwound.
+arm_ex_scan n:
+  p: 0
+  as long as p < n
+    e: line_end(p,n)
+    q: skip_space(p,e)
+    if kw_is(q,"try",3) is 1 or kw_is(q,"raise",5) is 1
+      return 1
+    p: e + 1
+  return 0
+arm_ex_load off:
+  dummy: rf_emit(9,off)
+  a64_ldr_x(0,9,0)
+  return 0
+arm_ex_store off:
+  dummy: rf_emit(9,off)
+  a64_str_x(0,9,0)
+  return 0
+arm_ex_try q lim:
+  if skip_space(q + 3,lim) is not lim or arm_ex_enabled is 0 or b_top >= 64
+    bad: 1
+    bad_at: q
+    return lim
+  hi: 1
+  dummy: push_block(7,ind,0)
+  poke_i64(arena + ARM_EX_BLOCK,(b_top - 1) * 32,1)
+  poke_i64(arena + ARM_EX_BLOCK,(b_top - 1) * 32 + 16,0)
+  return lim
+arm_ex_target:
+  b: b_top - 1
+  as long as b >= 0
+    if peek_i64(b_kind,b * 8) is 7
+      if peek_i64(arena + ARM_EX_BLOCK,b * 32) is 1
+        return b
+    b: b - 1
+  return 0 - 1
+arm_ex_route:
+  hi: 1
+  a64_num_x(0,0)
+  dummy: arm_ex_store(arm_ex_status)
+  target: arm_ex_target()
+  base: 0
+  depth: 0
+  if target >= 0
+    base: peek_i64(arena + B_DFR,target * 8)
+    depth: peek_i64(arena + B_AR,target * 8)
+  dummy: defer_emit(base)
+  saved_depth: exp_sp
+  as long as exp_sp > depth
+    dummy: arena_restore_code()
+  exp_sp: saved_depth
+  if target >= 0
+    if arm_ex_jumps >= 8192
+      bad: 1
+      return 0
+    pos: jmp_f()
+    poke_i64(arena + ARM_EX_JUMP,arm_ex_jumps * 16,pos)
+    poke_i64(arena + ARM_EX_JUMP,arm_ex_jumps * 16 + 8,target)
+    arm_ex_jumps: arm_ex_jumps + 1
+    return 0
+  a64_num_x(0,1)
+  a64_local_store(0,arm_ex_slot)
+  dummy: arm_ex_load(arm_ex_value)
+  if rt_n >= 4000
+    bad: 32
+    return 0
+  pos: jmp_f()
+  poke_i64(rt_list,rt_n * 8,pos)
+  rt_n: rt_n + 1
+  return 0
+arm_ex_check:
+  if arm_ex_enabled is 0 or arm_ex_defer is 1
+    return 0
+  hi: 1
+  a64_push(0)
+  dummy: arm_ex_load(arm_ex_status)
+  test_rax()
+  a64_pop(0)
+  okay: jz_f()
+  saved_ed: edepth
+  saved_sd: sdepth
+  if edepth > 0
+    a64_add_imm(31,31,edepth * 16)
+  edepth: 0
+  sdepth: 0
+  dummy: arm_ex_route()
+  edepth: saved_ed
+  sdepth: saved_sd
+  patch_at(okay)
+  return 0
+arm_ex_raise q lim:
+  if arm_ex_defer is 1 or secret_expr(q + 5,lim) is 1
+    bad: 1
+    bad_at: q
+    return lim
+  a: skip_space(q + 5,lim)
+  if a >= lim
+    bad: 1
+    bad_at: q
+    return lim
+  dummy: evaluate(a,lim)
+  if skip_space(ep,lim) is not lim or is_text(a,lim) is 1 or band(ex_k,1) is 1
+    bad: 1
+    bad_at: q
+    return lim
+  dummy: arm_ex_store(arm_ex_value)
+  poke_byte(arena + ARM_EX_MAY,task_id,1)
+  dummy: arm_ex_route()
+  return lim
+arm_ex_except q lim:
+  b: b_top - 1
+  if b < 0
+    bad: 1
+    return lim
+  if peek_i64(b_kind,b * 8) is not 7 or peek_i64(b_ind,b * 8) is not ind or peek_i64(arena + ARM_EX_BLOCK,b * 32) is not 1
+    bad: 1
+    return lim
+  a: skip_space(q + 6,lim)
+  n: word_len(a,lim)
+  if n < 1 or skip_space(a + n,lim) is not lim or loc_find(src + a,n) >= 0
+    bad: 1
+    return lim
+  base: peek_i64(arena + B_DFR,b * 8)
+  dummy: defer_emit(base)
+  exp_seq: base
+  skip: jmp_f()
+  poke_i64(b_pend,b * 8,skip)
+  poke_i64(arena + ARM_EX_BLOCK,b * 32,2)
+  i: 0
+  as long as i < arm_ex_jumps
+    if peek_i64(arena + ARM_EX_JUMP,i * 16 + 8) is b
+      dummy: patch_at(peek_i64(arena + ARM_EX_JUMP,i * 16))
+      poke_i64(arena + ARM_EX_JUMP,i * 16 + 8,0 - 1)
+    i: i + 1
+  slot: loc_new(src + a,n)
+  poke_i64(arena + ARM_EX_BLOCK,b * 32 + 16,slot + 1)
+  dummy: arm_ex_load(arm_ex_value)
+  dummy: st_lod(slot)
+  return lim
+arm_ex_verify:
+  if arm_ex_enabled is 0
+    return 0
+  changed: 1
+  as long as changed is 1
+    changed: 0
+    i: 0
+    as long as i < cf_n
+      caller: peek_i64(cf_from,i * 8)
+      callee: peek_i64(cf_id,i * 8)
+      if caller > 0 and callee > 0 and callee < 4096
+        if peek_byte(arena + ARM_EX_MAY,callee) is 1 and peek_byte(arena + ARM_EX_MAY,caller) is 0
+          poke_byte(arena + ARM_EX_MAY,caller,1)
+          changed: 1
+      i: i + 1
+  i: 0
+  as long as i < cf_n
+    id: peek_i64(cf_id,i * 8)
+    if id > 0 and id < 4096 and peek_byte(arena + ARM_EX_DEFER,i) is 1
+      if peek_byte(arena + ARM_EX_MAY,id) is 1
+        bad: 1
+        bad_at: peek_i64(cf_src,i * 8)
+    i: i + 1
+  return 0
+
+
+# Predeclare text result bits before emitting a call. The monotone pass also
+# handles chains of forward calls. It emits no code and defines no symbols;
+# duplicate definitions remain the normal declaration checker's responsibility.
+text_prescan n:
+  changed: 1
+  rounds: 0
+  as long as changed is 1
+    changed: 0
+    rounds: rounds + 1
+    if rounds > 4096
+      bad: 1
+      return 0
+    p: 0
+    owner: 0
+    as long as p < n
+      e: line_end(p,n)
+      q: skip_space(p,e)
+      if q < e and peek_byte(src,q) is not 35
+        if indent_of(p) is 0
+          owner: 0
+          if kw_is(q,"private",7) is 1
+            q: skip_space(q + 7,e)
+          w: word_len(q,e)
+          if w > 0
+            if kw_is(q,"enum",4) is 0 and kw_is(q,"struct",6) is 0 and kw_is(q,"extern",6) is 0
+              c: q + w
+              as long as c < e and peek_byte(src,c) is not 58 and peek_byte(src,c) is not 35
+                c: c + 1
+              if c < e and peek_byte(src,c) is 58
+                end: skip_space(c + 1,e)
+                if end is e or peek_byte(src,end) is 35
+                  owner: sym_intern(src + q,w)
+        if not
+          if owner > 0 and kw_is(q,"return",6) is 1
+            a: skip_space(q + 6,e)
+            value: 0
+            first: peek_byte(src,a)
+            if first is 34 or first is 39 or kw_is(a,"blank",5) is 1 or kw_is(a,"as",2) is 1
+              value: 1
+            if value is 0
+              w: word_len(a,e)
+              c: skip_space(a + w,e)
+              if w > 0 and c < e and peek_byte(src,c) is 40
+                id: sym_find(src + a,w)
+                if id > 0
+                  value: band(peek_byte(id_t,id),1)
+            if value is 1 and band(peek_byte(id_t,owner),1) is 0
+              poke_byte(id_t,owner,bor(peek_byte(id_t,owner),1))
+              changed: 1
+      p: e + 1
   return 0

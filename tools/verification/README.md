@@ -14,8 +14,11 @@ Historical known defects are fatal in the release checks.
 
 The retained full_language_cases.json contains exactly 233 unique source
 cases. It is not silently replaced by the smaller native.py corpus. Canonical
-policy changes the expectation only for retired CLI modes and removed syntax;
-source bytes are never rewritten. Reports distinguish accepted programs,
+policy changes retired CLI modes and removed syntax into rejection cases.
+Explicit per-fixture canonical oracles reconcile the historical numeric
+text-cast and uncaught-exception expectations with the documented pointer
+cast and private exception contracts; both historical and canonical results
+are reported. Source bytes are never rewritten. Reports distinguish accepted programs,
 expected rejections and checked runtime traps. --policy historical preserves
 the earlier oracle and exposes its conflict with the zero-sugar contract.
 
@@ -60,3 +63,10 @@ The many-functions fixture retains 512 tasks and its 512 output oracle, with
 identifier-only renaming from fN to corpus_fn_N because f32/f64 are reserved
 primitive constructors. Its prior source hash is retained in the corpus.
 This is an explicit fixture migration, not a runtime source rewrite.
+
+
+The added native-semantics gate executes the same 34 fixtures on both ISAs.
+It covers primitive precedence and shifts, immutable bindings, forward text
+results, pointer calls, invalid low-page text traps, recursive/nested exception
+unwinding, deferred effects, catch scope, and canonical syntax refusals. This
+extends the retained corpus and does not replace any of its 233 entries.

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Execute every retained 233-case oracle without rewriting its source.
 
-Canonical policy changes ONLY removed syntax and retired CLI modes into
-explicit rejection cases. Historical policy keeps the old acceptance oracle.
+Canonical policy makes removed syntax and retired CLI modes explicit rejection
+cases, and applies individually documented canonical contract oracles.
+Historical policy keeps the old acceptance oracle.
 Both totals are reported; rejection is never counted as successful execution.
 """
 import argparse
 import json
+import re
 from pathlib import Path
 import shlex
 import signal
@@ -39,7 +41,16 @@ def removed(source):
                 clean.append(ch)
         code.append("".join(clean))
     text = "\n".join(code)
-    return next((t for t in ("->", ";;", "use:") if t in text), None)
+    token = next((t for t in ("->", ";;", "use:", "&&", "||") if t in text), None)
+    if token:
+        return token
+    for pattern, label in ((r"(?m)^\s*do\b", "do block alias"),
+                           (r"(?m)^\s*repeat[^\n]*\btimes\b", "repeat times alias"),
+                           (r"(?m)^\s*print[^\n]*\b[0-9]+\s+times\b", "print times alias"),
+                           (r"[+*/%&|^\-]=|:=", "compound assignment alias")):
+        if re.search(pattern, text):
+            return label
+    return None
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -84,9 +95,26 @@ def main():
                 elif token:
                     reason = "removed syntax " + repr(token)
             if reason:
-                diagnostic = ("unknown option" if retired else "removed syntax")
-                ok = build["rc"] == 2 and diagnostic in build["stderr"] and not image.exists()
+                if retired:
+                    diagnostic = "unknown option" in build["stderr"]
+                elif token in ("->", ";;", "use:"):
+                    diagnostic = "removed syntax" in build["stderr"]
+                else:
+                    diagnostic = bool(re.search(r":\d+:\d+: error: ", build["stderr"]))
+                ok = build["rc"] == 2 and diagnostic and not image.exists()
                 expectation = "reject"
+            elif a.policy == "canonical" and case.get("canonical_oracle"):
+                oracle = case["canonical_oracle"]
+                reason = oracle["reason"]
+                expectation = oracle["kind"]
+                if expectation == "checked trap":
+                    allowed = {-signal.SIGILL, -signal.SIGTRAP, 128+signal.SIGILL, 128+signal.SIGTRAP}
+                    ok = bool(execute and execute["rc"] in allowed and execute["stdout"] == "")
+                elif expectation == "execute":
+                    ok = bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) ==
+                              (oracle["rc"], oracle["stdout"], oracle["stderr"]))
+                else:
+                    raise ValueError("unknown canonical oracle kind")
             elif case.get("reject"):
                 ok = build["rc"] == 2 and bool(build["stderr"]) and not image.exists()
                 expectation = "reject"
