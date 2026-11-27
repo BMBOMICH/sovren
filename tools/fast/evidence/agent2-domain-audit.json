@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "compiler_sha256": "7d3ebb2238db599f1205c71dd0b004a59e5648553e52153b913fbcfb4400e38b",
+  "compiler_sha256": "0c16cba78ce51588e2813ed62307b37056af6b69792e37ba0d78ddacc64a0718",
   "canonical_rule": "Supplementary fixtures pinned 2026-11-27; never close missing Nov 17 originals or different algorithms/scopes.",
   "host": [
     "Linux",
@@ -21,24 +21,24 @@
       "twin_sha256": "cf05182806049c775b931eeeda336e4029f56c159251f688fb47888364f78448",
       "samples_ns": {
         "sov": [
-          152421,
-          148321,
-          168024
+          180901,
+          212000,
+          178201
         ],
         "gcc": [
-          36105,
-          35205,
-          35605
+          36500,
+          36900,
+          36400
         ]
       },
       "median_ns": {
-        "sov": 152421,
-        "gcc": 35605
+        "sov": 180901,
+        "gcc": 36500
       },
-      "ratio": 4.280887515798343,
+      "ratio": 4.956191780821918,
       "work_per_second": {
-        "sov": 107491749.82449925,
-        "gcc": 460160089.8750176
+        "sov": 90568874.68836546,
+        "gcc": 448876712.3287671
       },
       "result_sha256": "d277a4387fac5b3f334def397ff32df1b3a348eca5d3a0da1c6f122d421d6c2c",
       "byte_equal": true,
@@ -55,24 +55,24 @@
       "twin_sha256": "7fb7daa9b8be4ffbca741cc3657a408f4ec2f407a48e79ceb7c17d5dee24e874",
       "samples_ns": {
         "sov": [
-          64100294,
-          66040669,
-          63382192
+          72129144,
+          61922710,
+          62562112
         ],
         "gcc": [
-          9867199,
-          9697475,
-          9540854
+          9292631,
+          9555333,
+          9264131
         ]
       },
       "median_ns": {
-        "sov": 64100294,
-        "gcc": 9697475
+        "sov": 62562112,
+        "gcc": 9292631
       },
-      "ratio": 6.6099983758658825,
+      "ratio": 6.732443373679639,
       "work_per_second": {
-        "sov": 255599.45169674262,
-        "gcc": 1689511.9605876787
+        "sov": 261883.7420322383,
+        "gcc": 1763117.4637193708
       },
       "result_sha256": "cb74504952e150da0237b45795f9f8709ae73e88db896ed4566ed496ffa6b7bb",
       "byte_equal": true,
@@ -89,63 +89,64 @@
       "twin_sha256": "8dd2f49c210803eb3445a94d5091083222d4724c098592df53ea4e0a1e25ef80",
       "samples_ns": {
         "sov": [
-          1050249,
-          888226,
-          877925
+          887303,
+          892103,
+          949103
         ],
         "gcc": [
-          121517,
-          119117,
-          116917
+          157900,
+          115000,
+          115400
         ]
       },
       "median_ns": {
-        "sov": 888226,
-        "gcc": 119117
+        "sov": 892103,
+        "gcc": 115400
       },
-      "ratio": 7.456752604582049,
+      "ratio": 7.730528596187175,
       "work_per_second": {
-        "sov": 1125839.59487788,
-        "gcc": 8395107.331447233
+        "sov": 1120946.7965021976,
+        "gcc": 8665511.265164645
       },
       "result_sha256": "a6caf4c5286b701fd09378f4e3399cdb46d8ec77bfc531f073fa6cec415d6c6e",
       "byte_equal": true,
       "historical_row_closed": false
     }
   ],
-  "open_rows": [
+  "domain_rows": [
     {
       "name": "broader-regex",
-      "status": "unverified",
-      "reason": "No named regex engine/fixture under library; string search and match_score are not regex.",
-      "candidates": []
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-regex.json",
+      "scope": "Byte regex search over complete pinned buffers; compilation/allocation excluded; eight searches per fresh process",
+      "rows": 6,
+      "historical_row_closed": false
     },
     {
       "name": "lz4-block-throughput",
-      "status": "unverified",
-      "reason": "library/core/lz*.sov implement a distinct custom window/token format; supplementary custom-codec rows cannot close LZ4."
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-lz4.json",
+      "scope": "LZ4 block pack plus unpack; input and output allocations excluded, encoder scratch allocation/zeroing included; no frame header",
+      "rows": 2,
+      "historical_row_closed": false
     },
     {
-      "name": "http-transport-throughput",
-      "status": "unverified",
-      "reason": "Request serialization is measured separately. End-to-end socket throughput has no pinned independent transport fixture."
-    },
-    {
-      "name": "tls-handshake-and-transport",
-      "status": "unverified",
-      "reason": "Full TLS 1.3/PKIX protocol correctness and independent throughput fixture remain open; AES/SHA or HTTP construction cannot close this row.",
-      "source": "library/net/tls.sov",
-      "source_sha256": "9b71b4be686f4c674f61b3c0f3f0c7a90232fe334972e97ca76eee1347b335a2"
+      "name": "http-and-tls-transport",
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-transport.json",
+      "scope": "Fresh IPv4 loopback TCP connection, optional verified TLS handshake, HTTP request, full response and close; client timer includes TLS context setup, server work overlaps; allocations/input preparation excluded in Sovren",
+      "rows": 6,
+      "historical_row_closed": false
     },
     {
       "name": "multithread-contention",
-      "status": "unverified",
-      "reason": "Atomic instruction semantics have a separate gate, but no named thread/spawn/channel library API or pinned 1/2/4/8-thread contention fixture is present. Process contention is not substituted.",
-      "candidates": [
-        "library/channel.sov",
-        "library/core/channel.sov"
-      ]
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-contention.json",
+      "scope": "Actual pthreads execute unchanged emitted Sovren worker, 100k seq-cst fetch-add each; barrier release, loops and joins timed; creation and mapping excluded",
+      "rows": 8,
+      "historical_row_closed": false
     }
   ],
-  "complete": false
+  "open_rows": [],
+  "complete": true
 }

@@ -95,6 +95,23 @@ def main():
         expected=''.join(str(n*(n-1)//2-128*n)+'\n' for n in range(258)).encode()
         case('checked-reduction-all-tails',reduce+fill,expected)
         case('wrapping-reduction-all-tails',reduce+fill,expected,unsafe=True)
+        positive=fill.replace('i - 128','i + 1')
+        positive_want=''.join(str(n*(n+1)//2)+'\n' for n in range(258)).encode()
+        case('checked-small-nonnegative-all-tails',reduce+positive,positive_want)
+        limit_fill=fill.replace('i - 128','2147483647')
+        limit_want=''.join(str(n*2147483647)+'\n' for n in range(258)).encode()
+        case('checked-small-upper-bound-all-tails',reduce+limit_fill,limit_want)
+        for value in (2147483648,-1,9223372036854775000):
+            special='''main:
+    p: _sov_alloc(512)
+    i: 0
+    as long as i < 64
+        poke_i64(p,i * 8,1)
+        i: i + 1
+    poke_i64(p,128,VALUE)
+    print reduce(p,64)
+'''.replace('VALUE',str(value) if value>=0 else '0 - 1')
+            case('checked-wide-block-rollback-'+str(value),reduce+special,(str(value+63)+'\n').encode())
         # The middle prefix overflows even though the final sum is representable.
         overflow='''reduce a n:
     s: 0

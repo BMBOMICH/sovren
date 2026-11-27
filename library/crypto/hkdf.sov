@@ -11,12 +11,16 @@ hkdf_extract salt salt_n ikm ikm_n prk:
     hmac_raw(salt, salt_n, ikm, ikm_n, prk)
     return 1
 hkdf_expand prk info info_n n okm:
+    # RFC 5869 limits expansion to 255 SHA-256 output blocks.
+    if n < 0 or n > 8160 or info_n < 0
+        return 0
+    if n is 0
+        return 1
     blk: _sov_heap_alloc(33 + info_n)
     t: _sov_heap_alloc(32)
     have_t: 0
     done: 0
     i: 1
-    private
     as long as done < n
         blen: 0
         if have_t is 1

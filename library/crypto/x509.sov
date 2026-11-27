@@ -805,6 +805,11 @@ tl_recv fd:
         got: got + n
     tl_rtype: peek_byte(hdr, 0)
     l: peek_byte(hdr, 3) * 256 + peek_byte(hdr, 4)
+    # Bound the record before copying into the fixed 20,000-byte buffer.
+    if l > 18432
+        return 0 - 1
+    if peek_byte(hdr, 1) is not 3
+        return 0 - 1
     tl_rlen: l
     if tl_rb is 0 
          tl_rb: _sov_alloc(20000)

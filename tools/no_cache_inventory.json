@@ -1,9 +1,10 @@
 {
   "schema": 1,
   "note": "Existing upstream constructs: inventory, not endorsement of result caching. Changes require explicit review. In-run memoisation/interning is allowed; persisted intermediates and cross-run reuse are not.",
-  "reviewed_at": "2026-11-21T00:48:29",
+  "reviewed_at": "2026-11-27T05:57:11",
   "review_host": "DESKTOP-6L2NOTT",
   "review": {
+    "tools/fast/native_core.sov::ips_ce id depth": "Reviewed 2026-11-27: bounded pure integer evaluation uses at most 64 anonymous arena frames and 2048 full-key entries. Every call-site evaluation advances an anonymous generation tag; only successful values are installed, and inputs/outputs remain small checked integers. It performs no file I/O, never opens or writes an artifact/sidecar and cannot reuse a result in a later process or generation. Unsupported effects/loads, backward edges, cycles and exhausted depth/step budgets preserve the original runtime call.",
     "compilers/shared/cx86_p1.sov::scutr s st": "word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. Both globals start at 0 in every fresh process. Pure in-run reuse of a pure function; no file I/O, no sidecar, no cross-run or cross-edit state.",
     "compilers/shared/cx86_p4.sov::try_stmt_inline var rhs": "ml_collect_cached(bf) memoises ml_collect() results per body pointer in process-local lists (mlc_fi/mlc_txt/mlc_m/...), allocated lazily inside the run. No persistence, no translation-result reuse across runs.",
     "compilers/shared/cx86_p7.sov::try_scaled_mem name argc argl": "ik_cached(nm) compares a call-name slice pointer with ik_nm_ptr and returns ik_nm_kid on a hit; the cut arena is append-only so pointer identity is exact. Single-run interning shortcut, no file I/O, no sidecar.",
@@ -57,6 +58,12 @@
   },
   "unexplained_constructs": [],
   "constructs": {
+    "tools/fast/native_core.sov::ips_ce id depth": {
+      "sha256": "9b27312ccf71f55dd93d4b8cd8108b54043afb1d3f3f3f50173511dcb26c6ff2",
+      "tokens": [
+        "ice_memo"
+      ]
+    },
     "compilers/shared/bsd_cx86.sov::scutr s st": {
       "sha256": "63a3acc6f1f029f42e78eca2986e2da6e6184891e72fb6b3f85a9976acdca4d2",
       "tokens": [

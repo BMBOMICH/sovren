@@ -27,31 +27,31 @@ buf_add p b:
     poke_byte(p, 16 + n, b)
     poke_i64(p, 8, n + 1)
     return p
+# Capacity changes are cold. Keeping their temporary pointers in a separate
+# task leaves the ordinary append with a small frame and one data copy.
+buf_reserve p need:
+    cap: peek_i64(p, 0)
+    if need <= cap
+        return p
+    nc: cap * 2
+    if nc < need
+        nc: need + 16
+    q: mem_new(16 + nc)
+    n: peek_i64(p, 8)
+    poke_i64(q, 0, nc)
+    poke_i64(q, 8, n)
+    mem_copy(q + 16, p + 16, n)
+    return q
 buf_add_n p s m:
     if m is 0
         return p
-    cap: peek_i64(p, 0)
     n: peek_i64(p, 8)
-    if n + m > cap
-        nc: cap * 2
-        if nc < n + m 
-             nc: n + m + 16
-        q: mem_new(16 + nc)
-        poke_i64(q, 0, nc)
-        poke_i64(q, 8, n)
-        mem_copy(q + 16, p + 16, n)
-        p: q
-    d: p + 16
-    d: d + n
-    if m > 7
-        poke_i64(d, 0, peek_i64(s, 0))
-        if m > 8
-            d2: d + 8
-            s2: s + 8
-            m2: m - 8
-            mem_copy(d2, s2, m2)
-    if m < 8
-        mem_copy(d, s, m)
+    if n + m > peek_i64(p, 0)
+        p: buf_reserve(p, n + m)
+    if m is 8
+        poke_i64(p, 16 + n, peek_i64(s, 0))
+    if not
+        mem_copy(p + 16 + n, s, m)
     poke_i64(p, 8, n + m)
     return p
 buf_add_str p s:

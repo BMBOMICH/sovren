@@ -118,9 +118,16 @@ IPS_ARGS: 400725248
 IPS_FACT: 400725504
 # Exact local type bytes for bounded read-only summaries, 32 per symbol.
 IPS_TYPES: 402000000
-# Four saved argument ids per summary row, independent of per-task chains.
+# Seven saved i32 argument ids and one source position per summary row.
 # 65536 * 32 bytes ends at 404359296, below ARENA_LEN.
 IPS_MEM: 402262144
+# Bounded recursive integer evaluation; per-invocation anonymous scratch only.
+IPS_CE_FR: 404360000
+IPS_CE_TAB: 404460000
+IPS_CE_CTL: 404656640
+IPS_CE_N: 2048
+IPS_CE_DEPTH: 64
+IPS_CE_LIMIT: 100000
 IPS_VMAX: 120
 IPS_LMAX: 32
 IPS_RMAX: 120
@@ -1906,6 +1913,10 @@ st_lod_nr slot:
       poke_i32(code,clen,13011273)
       clen: clen+3
       return 0
+  # A store-only local still addresses the frame even if it is never
+  # loaded. The parser fallback retains these stores; frame omission must
+  # account for them as well as loads and spilled parameters.
+  dummy: note_slot(slot)
   if slot < 16
     poke_i64(code,clen,bor(4557128,bshl(band(d,255),24)))
     clen: clen+4
@@ -5026,9 +5037,7 @@ bin_alu op:
     clen: clen+4
     return overflow_guard()
   if op is 19
-    poke_i64(code,clen,1073595586888)
-    clen: clen+5
-    return 0
+    return div_auto(op)
   if op is 21
     poke_i32(code,clen,15258440)
     clen: clen+3
@@ -5048,8 +5057,38 @@ bin_alu op:
     clen: clen+4
     return 0
   # 20: remainder
-  poke_i64(code,clen,15026621870131157320)
-  clen: clen+8
+  return div_auto(op)
+# Select the shorter-latency unsigned dword divide only when BOTH complete
+# operands fit u32 at runtime. Negative/wide i64 operands retain signed idiv.
+# div_guard has already checked zero and INT64_MIN/-1 in checked programs.
+# Only rax/rcx/rdx are touched: these are the existing divide scratch bank.
+DIV32_PASS: 1
+div_auto op:
+  if DIV32_PASS is 1
+    if op is 19
+      poke_i64(code,clen,13927603988867483976)
+      clen: clen + 8
+      poke_i64(code,clen,17435635590391734506)
+      clen: clen + 8
+      poke_i64(code,clen,70359160382293483)
+      clen: clen + 7
+      return 0
+    if op is 20
+      poke_i64(code,clen,13927603988867483976)
+      clen: clen + 8
+      poke_i64(code,clen,17435635590425288938)
+      clen: clen + 8
+      poke_i64(code,clen,17818660460357734537)
+      clen: clen + 8
+      poke_i64(code,clen,3498658041)
+      clen: clen + 4
+      return 0
+  if op is 19
+    poke_i64(code,clen,1073595586888)
+    clen: clen + 5
+  if not
+    poke_i64(code,clen,15026621870131157320)
+    clen: clen + 8
   return 0
 boolize:
   test_rax()
@@ -9388,6 +9427,250 @@ lir_x_licm f n:
   if lic_mv > 0
     lir_iv_ok: 0
   return 0
+# An invariant inner integer loop can execute once before a definitely
+# entered outer loop. Move its complete initialization, header, body and exit
+# together: checked arithmetic and the zero-trip result keep their order.
+# No escaped locals, calls, memory writes, globals or opaque effects are accepted.
+# Written locals belong exclusively to the region, every external value and
+# input local is invariant, and external branches cannot enter its labels.
+LOOP_HOIST: 1
+lir_x_hread v outer beg end:
+  if v < 1 or v > IR_VMAX
+    return 0
+  lhr_row: peek_i64(arena + IR_VDEF_AT,v * 8)
+  if lhr_row >= beg and lhr_row < end
+    return 1
+  if lhr_row < ir_fn_start or lhr_row >= outer
+    return 0
+  lhr_b: band(bshr(peek_i64(ir_base + lhr_row * 16,0),24),16777215)
+  lhr_h: band(bshr(peek_i64(ir_base + outer * 16,0),24),16777215)
+  return lir_x_dominates(lhr_b,lhr_h)
+lir_x_hregion f n outer back head edge:
+  lhr_proof: lir_x_bc_prove(f,n,outer,back,0)
+  if lhr_proof is 0
+    return 0
+  lhr_br: band(lhr_proof,4194303) - 1
+  lhr_cv: band(bshr(peek_i64(ir_base + lhr_br * 16,8),32),16777215)
+  lhr_cmp: peek_i64(arena + IR_VDEF_AT,lhr_cv * 8)
+  lhr_bound: band(bshr(peek_i64(ir_base + lhr_cmp * 16,8),32),16777215)
+  if lir_x_uconst(lhr_bound) <= 0
+    return 0
+  if edge + 1 >= back
+    return 0
+  if band(peek_i64(ir_base + (edge + 1) * 16,0),255) is not IROP_LABEL
+    return 0
+  lhr_end: edge + 2
+  lhr_j: 0
+  as long as lhr_j < loc_n
+    poke_byte(arena + IPS_TMP,lhr_j,0)
+    poke_byte(arena + IPS_TMP,4096 + lhr_j,0)
+    lhr_j: lhr_j + 1
+  lhr_j: head
+  as long as lhr_j < edge
+    lhr_p: ir_base + lhr_j * 16
+    lhr_w0: peek_i64(lhr_p,0)
+    lhr_w1: peek_i64(lhr_p,8)
+    lhr_op: band(lhr_w0,255)
+    if lhr_op is IROP_ST_LOC
+      lhr_s: band(bshr(lhr_w0,48),65535) + band(lhr_w1,255) * 65536 - 1
+      if lhr_s < 0 or lhr_s >= loc_n
+        return 0
+      poke_byte(arena + IPS_TMP,lhr_s,1)
+    lhr_j: lhr_j + 1
+  lhr_beg: head
+  lhr_j: head - 1
+  as long as lhr_j > lhr_br
+    lhr_p: ir_base + lhr_j * 16
+    lhr_w0: peek_i64(lhr_p,0)
+    lhr_w1: peek_i64(lhr_p,8)
+    lhr_op: band(lhr_w0,255)
+    if lhr_op is IROP_LABEL or lhr_op is IROP_BR or lhr_op is IROP_JMP
+      leave
+    if lhr_op is IROP_ST_LOC
+      lhr_s: band(bshr(lhr_w0,48),65535) + band(lhr_w1,255) * 65536 - 1
+      if lhr_s < 0 or lhr_s >= loc_n
+        return 0
+      if peek_byte(arena + IPS_TMP,lhr_s) is 0
+        leave
+    lhr_beg: lhr_j
+    lhr_j: lhr_j - 1
+  lhr_j: lhr_beg
+  lhr_cond: 0
+  as long as lhr_j < lhr_end
+    lhr_p: ir_base + lhr_j * 16
+    lhr_w0: peek_i64(lhr_p,0)
+    lhr_w1: peek_i64(lhr_p,8)
+    lhr_op: band(lhr_w0,255)
+    lhr_a: band(bshr(lhr_w1,8),16777215)
+    lhr_b: band(bshr(lhr_w1,32),16777215)
+    lhr_ok: 0
+    if lhr_op >= 3 and lhr_op <= 24
+      lhr_ok: 1
+    if lhr_op is IROP_CONST_I or lhr_op is IROP_MOV or lhr_op is IROP_NEG or lhr_op is IROP_NOT
+      lhr_ok: 1
+    if lhr_op is IROP_LABEL or lhr_op is IROP_ST_LOC or lhr_op is IROP_LD_LOC
+      lhr_ok: 1
+    # Ordinary reads can repeat only the first execution's observations:
+    # every outer write/call/syscall/atomic is rejected below, all addresses
+    # are invariant, and the outer loop is definitely entered. Move the whole
+    # checked loop rather than speculating a load across its own zero trip.
+    if lhr_op is IROP_MEM_LD
+      lhr_pk: band(bshr(lhr_w1,32),16777215) - 1
+      lhr_argn: band(lhr_pk,15)
+      lhr_tail: bshr(lhr_pk,4)
+      if lhr_argn < 2 or lhr_argn > 4
+        return 0
+      lhr_ai: 0
+      as long as lhr_ai < lhr_argn
+        if lhr_tail < 0 or lhr_tail >= ir_arg_n
+          return 0
+        lhr_av: peek_i32(arena + IR_ARG_AT,lhr_tail * 4) + 1
+        if lir_x_hread(lhr_av,outer,lhr_beg,lhr_end) is 0
+          return 0
+        lhr_tail: peek_i32(arena + IR_ARG_PV,lhr_tail * 4) - 1
+        lhr_ai: lhr_ai + 1
+      if lhr_tail is not 0 - 1
+        return 0
+      lhr_ok: 1
+    if lhr_op is IROP_BR
+      lhr_cond: lhr_cond + 1
+      if lhr_cond > 1 or lhr_j >= edge
+        return 0
+      if lhr_a is not band(bshr(peek_i64(ir_base + (edge + 1) * 16,8),8),16777215)
+        return 0
+      lhr_ok: 1
+    if lhr_op is IROP_JMP
+      if lhr_j is not edge
+        return 0
+      lhr_ok: 1
+    if lhr_ok is 0
+      return 0
+    if lhr_op is IROP_ST_LOC
+      lhr_s: band(bshr(lhr_w0,48),65535) + band(lhr_w1,255) * 65536 - 1
+      if lhr_s < 0 or lhr_s >= loc_n
+        return 0
+      if lhr_j < head
+        poke_byte(arena + IPS_TMP,4096 + lhr_s,1)
+    if lhr_op is IROP_LD_LOC
+      lhr_s: lhr_a - 1
+      if lhr_s < 0 or lhr_s >= loc_n
+        return 0
+      if peek_byte(arena + IPS_TMP,lhr_s) is 1
+        if peek_byte(arena + IPS_TMP,4096 + lhr_s) is 0
+          return 0
+    lhr_reads: lir_x_reads(lhr_op)
+    if band(lhr_reads,1) is 1
+      if lir_x_hread(lhr_a,outer,lhr_beg,lhr_end) is 0
+        return 0
+    if band(lhr_reads,2) is 2
+      if lir_x_hread(lhr_b,outer,lhr_beg,lhr_end) is 0
+        return 0
+    lhr_j: lhr_j + 1
+  lhr_j: 0
+  as long as lhr_j < loc_n
+    if peek_byte(arena + IPS_TMP,lhr_j) is 1
+      if peek_byte(arena + IPS_TMP,4096 + lhr_j) is 0
+        return 0
+    lhr_j: lhr_j + 1
+  lhr_j: f
+  as long as lhr_j < n
+    lhr_p: ir_base + lhr_j * 16
+    lhr_w0: peek_i64(lhr_p,0)
+    lhr_w1: peek_i64(lhr_p,8)
+    lhr_op: band(lhr_w0,255)
+    if lhr_op is IROP_LEA_LOC
+      return 0
+    if lhr_j < lhr_beg or lhr_j >= lhr_end
+      if lhr_j >= outer and lhr_j < back
+        if lhr_j <= lhr_br
+          lhr_header: 0
+          if lhr_op is IROP_LABEL or lhr_op is IROP_CONST_I or lhr_op is IROP_MOV or lhr_op is IROP_LD_LOC
+            lhr_header: 1
+          if lhr_op >= 3 and lhr_op <= 10
+            lhr_header: 1
+          if lhr_j is lhr_br and lhr_op is IROP_BR
+            lhr_header: 1
+          if lhr_header is 0
+            return 0
+        if lhr_op is IROP_CALL or lhr_op is IROP_MEM_LD or lhr_op is IROP_MEM_ST or lhr_op is IROP_ST_GLOB
+          return 0
+        if lhr_op is IROP_SYSCALL or lhr_op is IROP_INTR or lhr_op is IROP_RET
+          return 0
+        if lhr_op is IROP_ST_LOC
+          lhr_s: band(bshr(lhr_w0,48),65535) + band(lhr_w1,255) * 65536 - 1
+          if lhr_s < 0 or lhr_s >= loc_n
+            return 0
+          if peek_byte(arena + IPS_TMP,lhr_s) is 1
+            return 0
+          lhr_k: lhr_beg
+          as long as lhr_k < lhr_end
+            lhr_q: ir_base + lhr_k * 16
+            if band(peek_i64(lhr_q,0),255) is IROP_LD_LOC
+              if band(bshr(peek_i64(lhr_q,8),8),16777215) is lhr_s + 1
+                return 0
+            lhr_k: lhr_k + 1
+        # Only nontrapping scalar preparation can precede the first inner
+        # execution. Later outer arithmetic keeps its original checked order.
+        if lhr_j > lhr_br and lhr_j < lhr_beg
+          if lhr_op is not IROP_CONST_I and lhr_op is not IROP_MOV and lhr_op is not IROP_LD_LOC and lhr_op is not IROP_ST_LOC and lhr_op is not IROP_LABEL
+            return 0
+      if lhr_op is IROP_BR or lhr_op is IROP_JMP
+        lhr_t: band(bshr(lhr_w1,8),16777215) - ir_lab_base
+        if lhr_t >= 1 and lhr_t <= cfg_n
+          lhr_tr: peek_i64(arena + IR_LROW_AT,lhr_t * 8)
+          if lhr_tr >= lhr_beg and lhr_tr < lhr_end
+            return 0
+    lhr_j: lhr_j + 1
+  # The splice scratch is separate from the small proof tables above.
+  lhr_j: lhr_beg
+  as long as lhr_j < lhr_end
+    poke_i64(arena + IPS_TMP,1048576 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * 16,0))
+    poke_i64(arena + IPS_TMP,1048584 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * 16,8))
+    lhr_j: lhr_j + 1
+  lhr_size: lhr_end - lhr_beg
+  lhr_j: lhr_beg - 1
+  as long as lhr_j >= outer
+    poke_i64(ir_base + (lhr_j + lhr_size) * 16,0,peek_i64(ir_base + lhr_j * 16,0))
+    poke_i64(ir_base + (lhr_j + lhr_size) * 16,8,peek_i64(ir_base + lhr_j * 16,8))
+    lhr_j: lhr_j - 1
+  lhr_j: 0
+  as long as lhr_j < lhr_size
+    poke_i64(ir_base + (outer + lhr_j) * 16,0,peek_i64(arena + IPS_TMP,1048576 + lhr_j * 16))
+    poke_i64(ir_base + (outer + lhr_j) * 16,8,peek_i64(arena + IPS_TMP,1048584 + lhr_j * 16))
+    lhr_j: lhr_j + 1
+  dummy: ips_recfg(f,n)
+  return 1
+lir_x_hoist f n:
+  if n - f > 600 or loc_n > 128
+    return 0
+  lho_s: 0
+  as long as lho_s < loc_n
+    if band(peek_byte(loc_t,lho_s),8) is not 0
+      return 0
+    lho_s: lho_s + 1
+  dummy: lir_x_ivals(f,n)
+  lho_i: f
+  as long as lho_i < n
+    lho_p: ir_base + lho_i * 16
+    if band(peek_i64(lho_p,0),255) is IROP_JMP
+      lho_t: band(bshr(peek_i64(lho_p,8),8),16777215) - ir_lab_base
+      if lho_t >= 1 and lho_t <= cfg_n
+        lho_head: peek_i64(arena + IR_LROW_AT,lho_t * 8)
+        if lho_head >= f and lho_head < lho_i
+          lho_j: lho_i + 1
+          as long as lho_j < n
+            lho_q: ir_base + lho_j * 16
+            if band(peek_i64(lho_q,0),255) is IROP_JMP
+              lho_ot: band(bshr(peek_i64(lho_q,8),8),16777215) - ir_lab_base
+              if lho_ot >= 1 and lho_ot <= cfg_n
+                lho_outer: peek_i64(arena + IR_LROW_AT,lho_ot * 8)
+                if lho_outer >= f and lho_outer < lho_head
+                  if lir_x_hregion(f,n,lho_outer,lho_j,lho_head,lho_i) is 1
+                    return 1
+            lho_j: lho_j + 1
+    lho_i: lho_i + 1
+  return 0
+
 # P2.5 -- reaching-constant propagation and folding over one task's rows.
 #
 # The fact table is written where a value id is created: ir_row clears the slot
@@ -9572,8 +9855,8 @@ lir_x_cnst2 op a b:
 #-- C3b-2b-2: pure-task IR summaries, specialization and body inlining --------
 # A summary contains at most 120 rows / 120 values / 32 locals. Read-only
 # memory/global rows retain their exact call-site ordering and checked traps.
-# Stores, addresses of locals, user calls, opaque intrinsics and resource
-# effects are rejected. Pure binary64 rows are cloned without integer evaluation.  Parameters are raw local slots, never value ids.
+# Stores, addresses of locals, opaque intrinsics and resource effects are
+# rejected. Calls may target this task or an already validated pure summary. Pure binary64 rows are cloned without integer evaluation.  Parameters are raw local slots, never value ids.
 # Forward-only control flow may be evaluated for known arguments. A branch
 # may be cloned away only when its condition is known after substituting the
 # call arguments. Other small pure bodies retain their original control flow
@@ -9585,6 +9868,8 @@ ips_inline: 0
 ips_const: 0
 IPS_DUMP: 0
 IPS_BODY: 1
+IPS_RECUR: 1
+IPS_PEEL: 1
 ips_changed: 0
 ips_value v:
   if v > 0
@@ -9690,10 +9975,22 @@ ips_save f n:
       ipss_ok: 1
     if ipss_op is IROP_LD_GLOB
       ipss_ok: 1
-    if ipss_op is IROP_MEM_LD
+    if ipss_op is IROP_CALL and ipss_i is not ipss_mark
+      if IPS_RECUR is 0
+        return 0
+      ipss_target: band(bshr(ipss_w1,8),16777215) - 1
+      if ipss_target <= 0 or ipss_target >= 8192
+        return 0
+      if ipss_target is not task_id
+        if peek_i64(arena + IPS_TAB,ipss_target * 16) is 0
+          return 0
+    if ipss_op is IROP_MEM_LD or ipss_op is IROP_CALL
       ipss_pk: band(bshr(ipss_w1,32),16777215) - 1
       ipss_an: band(ipss_pk,15)
-      if ipss_an < 2 or ipss_an > 4
+      if ipss_op is IROP_MEM_LD
+        if ipss_an < 2 or ipss_an > 4
+          return 0
+      if ipss_an > 7
         return 0
       ipss_ak: bshr(ipss_pk,4)
       ipss_aj: 0
@@ -9705,8 +10002,9 @@ ips_save f n:
           return 0
         ipss_ak: peek_i32(arena + IR_ARG_PV,ipss_ak * 4) - 1
         ipss_aj: ipss_aj + 1
-      if ipss_ak is not 0 - 1
-        return 0
+      if ipss_an > 0
+        if ipss_ak is not 0 - 1
+          return 0
       ipss_ok: 1
     if ipss_op is IROP_MOV
       ipss_ok: 1
@@ -9752,14 +10050,17 @@ ips_save f n:
     if ipss_op is IROP_JMP
       ipss_w1: ipss_w1 - ir_lab_base * 256
     if ipss_i is not ipss_mark
-      if ipss_op is IROP_MEM_LD
+      if ipss_op is IROP_MEM_LD or ipss_op is IROP_CALL
         ipss_pk: band(bshr(ipss_w1,32),16777215) - 1
         ipss_aj: band(ipss_pk,15)
         ipss_ak: bshr(ipss_pk,4)
         as long as ipss_aj > 0
           ipss_aj: ipss_aj - 1
-          poke_i64(arena + IPS_MEM,ips_used * 32 + ipss_aj * 8,peek_i32(arena + IR_ARG_AT,ipss_ak * 4) + 1)
+          poke_i32(arena + IPS_MEM,ips_used * 32 + ipss_aj * 4,peek_i32(arena + IR_ARG_AT,ipss_ak * 4) + 1)
           ipss_ak: peek_i32(arena + IR_ARG_PV,ipss_ak * 4) - 1
+        if ipss_op is IROP_CALL
+          ipss_cd: band(bshr(ipss_w0,48),65535) + band(ipss_w1,255) * 65536
+          poke_i32(arena + IPS_MEM,ips_used * 32 + 28,peek_i32(arena + IR_VSRC_AT,ipss_cd * 4))
       ips_used: ips_put(arena + IPS_ROWS,ips_used,ipss_w0,ipss_w1)
     ipss_i: ipss_i + 1
   poke_i64(arena + IPS_TAB,task_id * 16,ipss_at + 1)
@@ -9806,7 +10107,9 @@ ips_eval at count mode block out:
     ipse_op: band(ipse_w0,255)
     # A load may fault or observe a call-site mutation. Never evaluate or
     # discard it while specializing even when its result is dead.
-    if ipse_op is IROP_MEM_LD or ipse_op is IROP_LD_GLOB
+    if ipse_op is IROP_MEM_LD or ipse_op is IROP_LD_GLOB or ipse_op is IROP_CALL
+      return 0 - 1
+    if ipse_op is IROP_MEM_ST or ipse_op is IROP_ST_GLOB
       return 0 - 1
     ipse_d: band(bshr(ipse_w0,48),65535) + band(ipse_w1,255) * 65536
     ipse_a: band(bshr(ipse_w1,8),16777215)
@@ -9968,6 +10271,184 @@ ips_eval at count mode block out:
     ips_result: 0
     return out
   return 0 - 1
+# Evaluate only bounded pure integer summaries. Every intermediate must fit
+# the ordinary small-constant representation, so checked arithmetic cannot
+# overflow the compiler and no runtime trap is hidden. A recursive cycle,
+# unsupported row, backward edge or exhausted budget keeps the original call.
+# Per-frame maps prevent nested calls from overwriting their caller's state.
+# Successful results may be reused within this one invocation; generation
+# tags prevent facts surviving a later summary or call-site evaluation.
+ips_ce id depth:
+  if depth >= IPS_CE_DEPTH or peek_i64(arena + IPS_CE_CTL,8) >= IPS_CE_LIMIT
+    return 0 - 1
+  if id <= 0 or id >= 8192
+    return 0 - 1
+  ice_gen: peek_i64(arena + IPS_CE_CTL,0)
+  ice_at: peek_i64(arena + IPS_TAB,id * 16) - 1
+  if ice_at < 0
+    return 0 - 1
+  ice_desc: peek_i64(arena + IPS_TAB,id * 16 + 8)
+  ice_count: band(ice_desc,255)
+  ice_arity: band(bshr(ice_desc,8),15)
+  if ice_arity > 7
+    return 0 - 1
+  ice_frame: arena + IPS_CE_FR + depth * 1536
+  ice_hash: id
+  ice_j: 0
+  as long as ice_j < ice_arity
+    ice_arg: peek_i64(ice_frame,1280 + ice_j * 8)
+    if ice_arg < 0 or ice_arg >= 16777214
+      return 0 - 1
+    ice_hash: band(bxor(wrap_mul(ice_hash,16777619),ice_arg),2147483647)
+    ice_j: ice_j + 1
+  ice_probe: 0
+  ice_memo: 0
+  as long as ice_probe < 8
+    ice_entry: arena + IPS_CE_TAB + band(ice_hash + ice_probe,IPS_CE_N - 1) * 96
+    if peek_i64(ice_entry,0) is not ice_gen
+      ice_memo: ice_entry
+      leave
+    ice_same: 0
+    if peek_i64(ice_entry,8) is id
+      if peek_i64(ice_entry,16) is ice_arity
+        ice_same: 1
+    ice_j: 0
+    as long as ice_j < ice_arity and ice_same is 1
+      if peek_i64(ice_entry,24 + ice_j * 8) is not peek_i64(ice_frame,1280 + ice_j * 8)
+        ice_same: 0
+      ice_j: ice_j + 1
+    if ice_same is 1
+      return peek_i64(ice_entry,80)
+    ice_probe: ice_probe + 1
+  ice_j: 0
+  as long as ice_j <= IPS_VMAX
+    poke_i64(ice_frame,ice_j * 8,0 - 1)
+    ice_j: ice_j + 1
+  ice_j: 0
+  as long as ice_j < IPS_LMAX
+    poke_i64(ice_frame,1024 + ice_j * 8,0 - 1)
+    ice_j: ice_j + 1
+  ice_i: 0
+  ice_result: 0
+  as long as ice_i < ice_count
+    poke_i64(arena + IPS_CE_CTL,8,peek_i64(arena + IPS_CE_CTL,8) + 1)
+    if peek_i64(arena + IPS_CE_CTL,8) >= IPS_CE_LIMIT
+      return 0 - 1
+    ice_p: arena + IPS_ROWS + (ice_at + ice_i) * 16
+    ice_w0: peek_i64(ice_p,0)
+    ice_w1: peek_i64(ice_p,8)
+    ice_op: band(ice_w0,255)
+    if ice_op is IROP_MEM_ST or ice_op is IROP_ST_GLOB
+      return 0 - 1
+    ice_d: band(bshr(ice_w0,48),65535) + band(ice_w1,255) * 65536
+    ice_a: band(bshr(ice_w1,8),16777215)
+    ice_b: band(bshr(ice_w1,32),16777215)
+    ice_value: 0 - 1
+    ice_known: 0
+    if ice_op is IROP_ENTER or ice_op is IROP_LABEL
+      ice_known: 1
+    if ice_op is IROP_PARAM
+      if ice_d < 1 or ice_d > IPS_LMAX or ice_a < 1 or ice_a > ice_arity
+        return 0 - 1
+      poke_i64(ice_frame,1024 + (ice_d - 1) * 8,peek_i64(ice_frame,1280 + (ice_a - 1) * 8))
+      ice_known: 1
+    if ice_op is IROP_ST_LOC
+      if ice_d < 1 or ice_d > IPS_LMAX or ice_a < 1 or ice_a > IPS_VMAX
+        return 0 - 1
+      ice_value: peek_i64(ice_frame,ice_a * 8)
+      if ice_value < 0
+        return 0 - 1
+      poke_i64(ice_frame,1024 + (ice_d - 1) * 8,ice_value)
+      ice_value: 0 - 1
+      ice_known: 1
+    if ice_op is IROP_LD_LOC
+      if ice_a < 1 or ice_a > IPS_LMAX
+        return 0 - 1
+      ice_value: peek_i64(ice_frame,1024 + (ice_a - 1) * 8)
+    if ice_op is IROP_MOV
+      if ice_a < 1 or ice_a > IPS_VMAX
+        return 0 - 1
+      ice_value: peek_i64(ice_frame,ice_a * 8)
+    if ice_op is IROP_CONST_I
+      ice_value: ice_a - 1
+      if band(bshr(ice_w0,16),F_SIDE) is F_SIDE
+        ice_value: peek_i64(ir_side_base,(ice_b - 1) * 8)
+    if ice_op >= 3 and ice_op <= 24
+      if ice_a < 1 or ice_a > IPS_VMAX or ice_b < 1 or ice_b > IPS_VMAX
+        return 0 - 1
+      ice_x: peek_i64(ice_frame,ice_a * 8)
+      ice_y: peek_i64(ice_frame,ice_b * 8)
+      if ice_x < 0 or ice_y < 0
+        return 0 - 1
+      ice_value: lir_x_cnst2(ice_op,ice_x,ice_y)
+    if ice_op is IROP_CALL
+      ice_callee: ice_a - 1
+      if ice_callee <= 0 or ice_callee >= 8192
+        return 0 - 1
+      ice_args: band(ice_b - 1,15)
+      if ice_args is not band(bshr(peek_i64(arena + IPS_TAB,ice_callee * 16 + 8),8),15)
+        return 0 - 1
+      if depth + 1 >= IPS_CE_DEPTH
+        return 0 - 1
+      ice_j: 0
+      as long as ice_j < ice_args
+        ice_av: peek_i32(arena + IPS_MEM,(ice_at + ice_i) * 32 + ice_j * 4)
+        if ice_av < 1 or ice_av > IPS_VMAX
+          return 0 - 1
+        ice_arg: peek_i64(ice_frame,ice_av * 8)
+        if ice_arg < 0
+          return 0 - 1
+        poke_i64(ice_frame + 1536,1280 + ice_j * 8,ice_arg)
+        ice_j: ice_j + 1
+      ice_value: ips_ce(ice_callee,depth + 1)
+    if ice_op is IROP_BR
+      if ice_b < 1 or ice_b > IPS_VMAX
+        return 0 - 1
+      ice_test: peek_i64(ice_frame,ice_b * 8)
+      if ice_test < 0
+        return 0 - 1
+      ice_take: 0
+      if band(bshr(ice_w0,16),F_IFZ) is F_IFZ and ice_test is 0
+        ice_take: 1
+      if band(bshr(ice_w0,16),F_IFNZ) is F_IFNZ and ice_test is not 0
+        ice_take: 1
+      if ice_take is 1
+        ice_target: ips_target(ice_at,ice_count,ice_a,ice_i)
+        if ice_target < 0
+          return 0 - 1
+        ice_i: ice_target
+      ice_known: 1
+    if ice_op is IROP_JMP
+      ice_target: ips_target(ice_at,ice_count,ice_a,ice_i)
+      if ice_target < 0
+        return 0 - 1
+      ice_i: ice_target
+      ice_known: 1
+    if ice_op is IROP_RET
+      if ice_a < 1 or ice_a > IPS_VMAX
+        return 0 - 1
+      ice_result: peek_i64(ice_frame,ice_a * 8)
+      if ice_result < 0
+        return 0 - 1
+      leave
+    if ice_known is 0
+      if ice_value < 0 or ice_value >= 16777214 or ice_d < 1 or ice_d > IPS_VMAX
+        return 0 - 1
+      poke_i64(ice_frame,ice_d * 8,ice_value)
+    ice_i: ice_i + 1
+  if ice_memo > 0
+    # A child can use the same empty slot. Replacing a successful entry is
+    # safe: the full key is compared, and no in-progress result is installed.
+    poke_i64(ice_memo,0,ice_gen)
+    poke_i64(ice_memo,8,id)
+    poke_i64(ice_memo,16,ice_arity)
+    ice_j: 0
+    as long as ice_j < ice_arity
+      poke_i64(ice_memo,24 + ice_j * 8,peek_i64(ice_frame,1280 + ice_j * 8))
+      ice_j: ice_j + 1
+    poke_i64(ice_memo,80,ice_result)
+  return ice_result
+
 # Emit a structural/local row into the bounded splice window, with raw
 # (id+1) fields. Arithmetic rows keep their original types/flags below.
 ips_plain out op block d a b:
@@ -10055,17 +10536,19 @@ ips_clone id at count block out:
             if ipc_op is IROP_LD_LOC
               ipc_a: ipc_a + ipc_slots
             if not
-              if ipc_op is IROP_MEM_LD
+              if ipc_op is IROP_MEM_LD or ipc_op is IROP_CALL
                 ipc_an: band(ipc_b - 1,15)
                 ipc_saved: ir_arg_head
                 ir_arg_head: 0 - 1
                 ipc_aj: 0
                 as long as ipc_aj < ipc_an
-                  ipc_av: peek_i64(arena + IPS_MEM,(at + ipc_i) * 32 + ipc_aj * 8)
+                  ipc_av: peek_i32(arena + IPS_MEM,(at + ipc_i) * 32 + ipc_aj * 4)
                   dummy: ir_arg_push(ipc_base + ipc_av - 1)
                   ipc_aj: ipc_aj + 1
                 ipc_b: ir_arg_head * 16 + ipc_an + 1
                 ir_arg_head: ipc_saved
+                if ipc_op is IROP_CALL
+                  poke_i32(arena + IR_VSRC_AT,ipc_d * 4,peek_i32(arena + IPS_MEM,(at + ipc_i) * 32 + 28))
               if not
                 if ipc_op is not IROP_LD_GLOB
                   if ipc_op is not IROP_CONST_I and ipc_op is not IROP_CONST_F
@@ -10199,8 +10682,16 @@ ips_run f n:
           ipsr_mode: 0 - 1
           ipsr_end: 0 - 1
           if ipsr_known is 1
-            ipsr_end: ips_eval(ipsr_at,ipsr_count,1,ipsr_blk,ipsr_out)
-            if ipsr_end >= 0
+            poke_i64(arena + IPS_CE_CTL,0,peek_i64(arena + IPS_CE_CTL,0) + 1)
+            poke_i64(arena + IPS_CE_CTL,8,0)
+            ipsr_arg: 0
+            as long as ipsr_arg < ipsr_arity
+              poke_i64(arena + IPS_CE_FR,1280 + ipsr_arg * 8,peek_i64(arena + IPS_ARGS,ipsr_arg * 8))
+              ipsr_arg: ipsr_arg + 1
+            ipsr_cv: ips_ce(ipsr_id,0)
+            if ipsr_cv >= 0
+              ips_result: ipsr_cv
+              ipsr_end: ipsr_out
               ipsr_mode: 1
           if ipsr_mode < 0
             if ipsr_count <= IPS_RMAX
@@ -14611,17 +15102,17 @@ lir_x_vec_code1:
   clen: clen + 6
   return 0
 lir_x_vec_code2:
-  poke_i64(code,clen,212790125167949)
+  poke_i64(code,clen,429393915839821)
   clen: clen + 8
   poke_i64(code,clen,18446744073704851712)
   clen: clen + 8
   poke_i64(code,clen,9732211970644377599)
   clen: clen + 8
-  poke_i64(code,clen,5609384299695440046)
+  poke_i64(code,clen,5609384299695440243)
   clen: clen + 8
   poke_i64(code,clen,10092303949501157417)
   clen: clen + 8
-  poke_i64(code,clen,5931613787286143134)
+  poke_i64(code,clen,5931613787286143331)
   clen: clen + 8
   poke_i64(code,clen,8216809289404104753)
   clen: clen + 8
@@ -14639,30 +15130,78 @@ lir_x_vec_code2:
   clen: clen + 8
   poke_i64(code,clen,6366780741408522240)
   clen: clen + 8
-  poke_i64(code,clen,5974966480001435371)
+  poke_i64(code,clen,1506832699696482795)
   clen: clen + 8
-  poke_i64(code,clen,8034036652710268237)
+  poke_i64(code,clen,9804266592480002049)
   clen: clen + 8
-  poke_i64(code,clen,5242611052935698180)
+  poke_i64(code,clen,18446666317621625012)
   clen: clen + 8
-  poke_i64(code,clen,15597075763888703489)
+  poke_i64(code,clen,4127584242857148415)
   clen: clen + 8
-  poke_i64(code,clen,92545339556480008)
+  poke_i64(code,clen,5476377149592506312)
   clen: clen + 8
-  poke_i64(code,clen,13851240546156835016)
+  poke_i64(code,clen,17978731250617997705)
   clen: clen + 8
-  poke_i64(code,clen,92536543463457793)
+  poke_i64(code,clen,40117946260914176)
   clen: clen + 8
-  poke_i64(code,clen,637386829504082120)
+  poke_i64(code,clen,5617940425408249856)
   clen: clen + 8
-  poke_i64(code,clen,14411880312818229700)
+  poke_i64(code,clen,319613331825574797)
   clen: clen + 8
-  poke_i64(code,clen,4128961666841381744)
+  poke_i64(code,clen,2366444170956096727)
   clen: clen + 8
-  poke_i64(code,clen,14198458755434773698)
+  poke_i64(code,clen,13967067371126095301)
   clen: clen + 8
-  poke_i64(code,clen,30712)
-  clen: clen + 2
+  poke_i64(code,clen,8034036652501634501)
+  clen: clen + 8
+  poke_i64(code,clen,5507760102544824132)
+  clen: clen + 8
+  poke_i64(code,clen,416012228899463383)
+  clen: clen + 8
+  poke_i64(code,clen,992412413439900139)
+  clen: clen + 8
+  poke_i64(code,clen,2294429003731497172)
+  clen: clen + 8
+  poke_i64(code,clen,5263430327983751876)
+  clen: clen + 8
+  poke_i64(code,clen,12933425781263090307)
+  clen: clen + 8
+  poke_i64(code,clen,15507295450763107307)
+  clen: clen + 8
+  poke_i64(code,clen,14132532528116736452)
+  clen: clen + 8
+  poke_i64(code,clen,2433140992811666721)
+  clen: clen + 8
+  poke_i64(code,clen,9035281197646019341)
+  clen: clen + 8
+  poke_i64(code,clen,14249904384157806905)
+  clen: clen + 8
+  poke_i64(code,clen,13967062969035027441)
+  clen: clen + 8
+  poke_i64(code,clen,14411880278458491332)
+  clen: clen + 8
+  poke_i64(code,clen,9061868407347187021)
+  clen: clen + 8
+  poke_i64(code,clen,14183810428339078219)
+  clen: clen + 8
+  poke_i64(code,clen,8126746939585657313)
+  clen: clen + 8
+  poke_i64(code,clen,16268137479720256825)
+  clen: clen + 8
+  poke_i64(code,clen,3058164054826254073)
+  clen: clen + 8
+  poke_i64(code,clen,16268129679078974404)
+  clen: clen + 8
+  poke_i64(code,clen,1905242550218882809)
+  clen: clen + 8
+  poke_i64(code,clen,18005888327474213317)
+  clen: clen + 8
+  poke_i64(code,clen,5263424593829874046)
+  clen: clen + 8
+  poke_i64(code,clen,13365771345489871491)
+  clen: clen + 8
+  poke_i64(code,clen,33769047406346987)
+  clen: clen + 7
   return 0
 lir_x_vec_code3:
   poke_i64(code,clen,195197939123533)
@@ -18116,12 +18655,24 @@ optimize_task:
       return 0
   if CONST_PASS is 1
     dummy: lir_x_cnst(ir_fn_start,ir_body_n)
+  # Publishing the original bounded summary permits exactly one recursive
+  # peel in this function. Keep it if the expanded body exceeds the summary
+  # budget: it remains a semantically equivalent body for later callers.
+  opt_summary: 0
+  opt_desc: 0
+  if IPS_PEEL is 1
+    if ips_save(ir_fn_start,ir_body_n) is 1
+      opt_summary: peek_i64(arena + IPS_TAB,task_id * 16)
+      opt_desc: peek_i64(arena + IPS_TAB,task_id * 16 + 8)
   ir_n: ips_run(ir_fn_start,ir_body_n)
   ir_body_n: ir_n
   if ips_changed is 1
     if CONST_PASS is 1
       dummy: lir_x_cnst(ir_fn_start,ir_body_n)
-  dummy: ips_save(ir_fn_start,ir_body_n)
+  if ips_save(ir_fn_start,ir_body_n) is 0
+    if opt_summary > 0
+      poke_i64(arena + IPS_TAB,task_id * 16,opt_summary)
+      poke_i64(arena + IPS_TAB,task_id * 16 + 8,opt_desc)
   dummy: lir_x_sforward(ir_fn_start,ir_body_n)
   dummy: lir_x_bforward(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
@@ -18152,6 +18703,8 @@ optimize_task:
   # canonical preheaders. Expansion invalidates liveness for allocation.
   if LICM_PASS is 1
     dummy: lir_x_licm(ir_fn_start,ir_body_n)
+  if LOOP_HOIST is 1
+    dummy: lir_x_hoist(ir_fn_start,ir_body_n)
   if UNROLL_PASS is 1
     lun_end: lir_x_unroll(ir_fn_start,ir_body_n)
     if lun_end is not ir_body_n

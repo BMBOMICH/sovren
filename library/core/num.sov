@@ -10,22 +10,27 @@ num_text n:
     if x < 0
         neg: 1
         x: 0 - x
-    tmp: _sov_alloc(24)
+    # One live heap block owns the complete decimal representation. Build
+    # digits backwards in that block, then reverse them in place; callers
+    # still receive the allocation base and may release it normally.
+    out: _sov_heap_alloc(24)
     i: 0
     as long as x > 0
-        poke_byte(tmp, i, (x % 10) + 48)
+        poke_byte(out, i, (x % 10) + 48)
         i: i + 1
         x: x / 10
     if neg is 1
-        poke_byte(tmp, i, 45)
+        poke_byte(out, i, 45)
         i: i + 1
-    out: _sov_heap_alloc(i + 1)
+    poke_byte(out, i, 0)
     j: 0
-    as long as i > 0
-        i: i - 1
-        poke_byte(out, j, peek_byte(tmp, i))
+    k: i - 1
+    as long as j < k
+        digit: peek_byte(out, j)
+        poke_byte(out, j, peek_byte(out, k))
+        poke_byte(out, k, digit)
         j: j + 1
-    poke_byte(out, j, 0)
+        k: k - 1
     return out
 u16_at p off:
     a: peek_byte(p, off)

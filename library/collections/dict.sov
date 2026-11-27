@@ -15,26 +15,28 @@ dictx_hash k:
         b: peek_byte(k, i)
     return band(h, 9223372036854775807)
 dict_new:
-    l: list_new()
-    l: list_add(l, list_new())
-    l: list_add(l, list_new())
-    l: list_add(l, 0)
-    return l
+    d: _sov_alloc(40)
+    poke_i64(d, 0, 3)
+    poke_i64(d, 8, 3)
+    poke_i64(d, 16, list_new())
+    poke_i64(d, 24, list_new())
+    poke_i64(d, 32, 0)
+    return d
 dict_keys d:
-    return list_get(d, 0)
+    return bounds_i64(d + 16, 0, peek_i64(d, 8))
 dict_vals d:
-    return list_get(d, 1)
+    return bounds_i64(d + 16, 1, peek_i64(d, 8))
 dictx_idx d:
-    if list_len(d) < 3
+    if peek_i64(d, 8) < 3
         return 0
-    return list_get(d, 2)
+    return bounds_i64(d + 16, 2, peek_i64(d, 8))
 dictx_probe idx ks k:
     cap: peek_i64(idx, 0)
     msk: peek_i64(idx, 8)
     h: band(dictx_hash(k), msk)
     v: peek_i64(idx, 16 + h * 8)
     as long as v is not 0
-        if str_eq(list_get(ks, v - 1), k) is 1 
+        if str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
              return v - 1
         h: band(h + 1, msk)
         v: peek_i64(idx, 16 + h * 8)
@@ -44,7 +46,7 @@ dictx_slot idx ks k:
     h: band(dictx_hash(k), msk)
     v: peek_i64(idx, 16 + h * 8)
     as long as v is not 0
-        if str_eq(list_get(ks, v - 1), k) is 1 
+        if str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
              return h
         h: band(h + 1, msk)
         v: peek_i64(idx, 16 + h * 8)
@@ -55,10 +57,10 @@ dictx_rebuild d ncap:
     dummy: _sov_bzero(p, 16 + ncap * 8)
     dummy: poke_i64(p, 0, ncap)
     dummy: poke_i64(p, 8, ncap - 1)
-    n: list_len(ks)
+    n: peek_i64(ks, 8)
     i: 0
     as long as i < n
-        h: dictx_slot(p, ks, list_get(ks, i))
+        h: dictx_slot(p, ks, bounds_i64(ks + 16, i, peek_i64(ks, 8)))
         dummy: poke_i64(p, 16 + h * 8, i + 1)
         i: i + 1
     if list_len(d) < 3
@@ -74,41 +76,47 @@ dict_find d k:
     if idx is not 0
         return dictx_probe(idx, ks, k)
     i: 0
-    as long as i < list_len(ks)
-        if str_eq(list_get(ks, i), k) is 1 
+    as long as i < peek_i64(ks, 8)
+        if str_eq(bounds_i64(ks + 16, i, peek_i64(ks, 8)), k) is 1
              return i
         i: i + 1
     return 0 - 1
 dict_set d k v:
-    i: dict_find(d, k)
-    if i > 0 - 1
-        vs: dict_vals(d)
-        dummy: list_set(vs, i, v)
-        return d
     ks: dict_keys(d)
     vs: dict_vals(d)
+    idx: dictx_idx(d)
+    h: 0
+    i: 0 - 1
+    if idx is 0
+        i: dict_find(d, k)
+    if not
+        # One probe locates either the existing key or its insertion slot.
+        # Keep the slot across list growth; the independent index is stable.
+        h: dictx_slot(idx, ks, k)
+        i: peek_i64(idx, 16 + h * 8) - 1
+    if i >= 0
+        list_set(vs, i, v)
+        return d
     ks: list_add(ks, k)
     vs: list_add(vs, v)
-    dummy: list_set(d, 0, ks)
-    dummy: list_set(d, 1, vs)
-    cnt: list_len(ks)
-    idx: dictx_idx(d)
+    list_set(d, 0, ks)
+    list_set(d, 1, vs)
+    cnt: peek_i64(ks, 8)
     if idx is 0
         if cnt > 15
-            d: dictx_rebuild(d, 64)
+            return dictx_rebuild(d, 64)
         return d
     cap: peek_i64(idx, 0)
     if cnt * 4 > cap * 3
-        d: dictx_rebuild(d, cap * 2)
-        return d
-    h: dictx_slot(idx, ks, k)
-    dummy: poke_i64(idx, 16 + h * 8, cnt)
+        return dictx_rebuild(d, cap * 2)
+    poke_i64(idx, 16 + h * 8, cnt)
     return d
 dict_get d k:
     i: dict_find(d, k)
     if i < 0 
          return 0
-    return list_get(dict_vals(d), i)
+    vs: dict_vals(d)
+    return bounds_i64(vs + 16, i, peek_i64(vs, 8))
 dict_has d k:
     if dict_find(d, k) > 0 - 1 
          return 1

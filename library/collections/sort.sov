@@ -211,8 +211,59 @@ sx_qs v lo hi:
     if lo < hi
         sx_ins(v, lo, hi)
     return v
+# Stable byte-radix distribution bounds the work on large integer vectors.
+# Uniform digits are skipped; the highest digit flips its sign bit so the
+# result has the same signed-i64 order as sx_qs. Scratch never escapes.
+sx_radix v n:
+    scratch: _sov_alloc(n * 8)
+    counts: _sov_alloc(2048)
+    src: v + 16
+    dst: scratch
+    first: peek_i64(src, 0)
+    varied: 0
+    i: 0
+    as long as i < n
+        varied: bor(varied, bxor(first, peek_i64(src, i * 8)))
+        i: i + 1
+    shift: 0
+    as long as shift < 64
+        if band(bshr(varied, shift), 255) is not 0
+            _sov_bzero(counts, 2048)
+            flip: 0
+            if shift is 56
+                flip: 128
+            i: 0
+            as long as i < n
+                digit: bxor(band(bshr(peek_i64(src, i * 8), shift), 255), flip)
+                poke_i64(counts, digit * 8, peek_i64(counts, digit * 8) + 1)
+                i: i + 1
+            sum: 0
+            digit: 0
+            as long as digit < 256
+                count: peek_i64(counts, digit * 8)
+                poke_i64(counts, digit * 8, sum)
+                sum: sum + count
+                digit: digit + 1
+            i: 0
+            as long as i < n
+                value: peek_i64(src, i * 8)
+                digit: bxor(band(bshr(value, shift), 255), flip)
+                pos: peek_i64(counts, digit * 8)
+                poke_i64(dst, pos * 8, value)
+                poke_i64(counts, digit * 8, pos + 1)
+                i: i + 1
+            old: src
+            src: dst
+            dst: old
+        shift: shift + 8
+    if src is not v + 16
+        _sov_mem_copy(v + 16, src, n * 8)
+    return v
 sx_sort v:
-    return sx_qs(v, 0, vec_len(v) - 1)
+    n: vec_len(v)
+    if n >= 2048
+        return sx_radix(v, n)
+    return sx_qs(v, 0, n - 1)
 sx_search v x:
     lo: 0
     hi: vec_len(v) - 1
