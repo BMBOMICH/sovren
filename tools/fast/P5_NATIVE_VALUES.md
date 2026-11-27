@@ -44,8 +44,8 @@ assignment**. The following have no completion or performance claim:
 - Typed exceptions now pass the native effect gate described below.
 - State-machine async and a measured linear scaling target through eight threads;
   clone/futex threads, scalar channels and per-thread arenas are now implemented.
-- Stable extern C ABI, dynamic shared-object linking, PT_GNU_RELRO and
-  DF_BIND_NOW emission/verification.
+- Scalar extern C ABI, .so linking and loader-enforced RELRO/NOW now pass
+  the 20-case native FFI gate; variadic/aggregate C signatures remain excluded.
 - ARM64 propagation or any other target rollout, float-to-integer conversion,
   whole-object secret locking/wiping, and complete control-flow return typing.
 - Translation/execution speed promotion, a compiler-size target, or a fresh
@@ -121,3 +121,13 @@ Successive native self-host images compare byte-identically. The earlier
 artifact hashes above identify the earlier value commit only; current hashes
 are recorded in each report and in the release pins. This work does not
 change ARM64 language support.
+
+## Scalar C ABI follow-up
+
+`wt7-ffi.json` records 20/20 fresh shared-library interop, rejection and actual
+loader protection cases. The dynamic ELF emitter supplies RELRO/NOW and uses
+native GOT calls; it does not invoke a host compiler for Sovren output.
+The host C compiler is used only as an independent gate fixture. Current
+release pins and evidence identify the promoted image. Generic IR/traits,
+state-machine async, richer composites/lifetimes and measured scaling remain
+open work after this stage.

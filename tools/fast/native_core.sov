@@ -453,6 +453,20 @@ NT_EFFECT: 404847000
 NT_GLOBAL: 404864000
 NT_EDGE: 404881000
 nt_edges: 0
+FF_DECL: 406000000
+FF_LIB: 406400000
+ff_libs: 0
+ff_used: 0
+ff_str: 0
+ff_strsz: 0
+ff_sym: 0
+ff_hash: 0
+ff_rela: 0
+ff_got: 0
+ff_dyn: 0
+ff_dynsz: 0
+ff_ro: 0
+ff_done: 0
 #-- state --
 arena: 0
 code: 0
@@ -5788,6 +5802,8 @@ addr_name wp wl:
     return 0
   id: sym_find(src + wp, wl)
   if id > 0
+    if peek_byte(n_priv,id) is 1 and peek_byte(n_mod,id) is not cur_mod
+      return tx_error()
     if kind_of(id) is 3
       dat_mut: 1
       dummy: nt_global(id)
@@ -6629,6 +6645,8 @@ do_call wp wl:
       return tx_invoke(target_slot,callable)
   ti: sym_find(src + wp,wl)
   if ti > 0
+    if kind_of(ti) is 5
+      return ff_call(ti)
     if kind_of(ti) is 4
       return tx_construct(ti)
     if kind_of(ti) is 3
@@ -19607,6 +19625,9 @@ top_line q lim ln:
   if kw_is(q, "private", 7) is 1
     task_private: 1
     q: skip_space(q + 7, lim)
+  if kw_is(q,"extern",6) is 1
+    dummy: close_task()
+    return ff_decl(q,lim)
   wl: word_len(q, lim)
   if wl is 0 
        return 0
@@ -20156,6 +20177,11 @@ dce_scan n:
                 # it, but NOT automatically reachable: that blanket mark made
                 # every runtime task live and defeated the pass entirely.
                 poke_byte(base, sn * 32 + 24, 1)
+            # addr_of has a bare name operand, so its edge must survive
+            # whitespace before that operand, not only an opening paren.
+            if pl is 7
+              if str_eq(src + ps,"addr_of",7) is 1
+                op: 1
           if c is not 32
             if c is not 9
               if pend is 1
@@ -25558,6 +25584,8 @@ bid_note img:
   return 0
 #-- ELF64 --
 elf_header img csz dsz ro:
+  if ff_used > 0
+    return ff_header(img,csz,dsz)
   # N02/P4.2: never RWX, and no dedicated header page.  Two shapes:
   #   ro = 1: ONE read-only+x PT_LOAD [0, DAT_AT + dsz + csz) holding the
   #           headers, the notes, the literals and the code.  A stream that
@@ -25636,6 +25664,7 @@ phdr img ph typ fl off va fsz:
   poke_i64(img,ph + 48,al)
   return 0
 write_image_fd fd csz dsz:
+  dummy: ff_finish()
   hdr: arena + 15732736
   # P4.2: every reachable global or literal read is a PC-relative site in
   # RF_POS, so a stream that recorded no site needs no data page at all.  The
@@ -25644,6 +25673,10 @@ write_image_fd fd csz dsz:
   dd: dsz
   if rf_n is 0
     dd: 0
+  db: DAT_AT
+  if ff_used > 0
+    db: 4096
+    dd: dlen
   # P4.2: read-only data rides in the same load as the headers and the code.
   # Only a reachable data write forces the writable page, so hello and every
   # other zero-mutable-global image is one RX mapping with no padded page.
@@ -25652,26 +25685,31 @@ write_image_fd fd csz dsz:
     if dat_mut is 0
       ro: 1
   elf_header(hdr, csz, dd, ro)
-  co: DAT_AT
+  co: db
   if dd > 0
     if ro is 1
-      co: DAT_AT + dd
+      co: db + dd
     if ro is 0
-      co: band(DAT_AT + dd + 4095,0 - 4096)
+      co: band(db + dd + 4095,0 - 4096)
+  if ff_used > 0
+    co: db + dd
   # N02: disp = data_va - next_insn_va, both relative to the same load base.
   k: 0
   as long as k < rf_n
     rpos: peek_i64(arena + RF_POS,k * 8)
     roff: peek_i64(arena + RF_OFF,k * 8)
-    poke_i32(code,rpos,DAT_AT + roff - co - rpos - 4)
+    if roff < 0
+      record: arena + FF_DECL + (0 - roff - 1) * 96
+      roff: ff_got + (peek_i32(record,36) - 1) * 8
+    poke_i32(code,rpos,db + roff - co - rpos - 4)
     k: k + 1
   iov: arena + SCRATCH_AT + 2048
   poke_i64(iov,0,hdr)
-  poke_i64(iov,8,DAT_AT)
+  poke_i64(iov,8,db)
   poke_i64(iov,16,dbuf)
   poke_i64(iov,24,dd)
   poke_i64(iov,32,arena + ZPAD_AT)
-  poke_i64(iov,40,co - DAT_AT - dd)
+  poke_i64(iov,40,co - db - dd)
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
   w: syscall(20, fd, iov, 4, 0, 0, 0)
@@ -28480,4 +28518,317 @@ nt_hot_tls offset reg store:
   poke_byte(code,clen + 1,37)
   poke_i32(code,clen + 2,offset)
   clen: clen + 6
+  return 0
+
+# Canonical foreign declarations carry an exact SysV scalar signature. The
+# loader owns relocation; calls target a GOT slot sealed by GNU_RELRO.
+ff_decl q lim:
+  q: skip_space(q + 6,lim)
+  if peek_byte(src,q) is not 34
+    return tx_error()
+  end: quote_end(q,lim)
+  if end >= lim or end - q < 2 or end - q > 256
+    return tx_error()
+  lib: 0
+  i: 0
+  as long as i < ff_libs
+    rec: arena + FF_LIB + i * 32
+    if peek_i32(rec,8) is end - q - 1
+      if str_eq(peek_i64(rec,0),src + q + 1,end - q - 1) is 1
+        lib: i + 1
+    i: i + 1
+  if lib is 0
+    if ff_libs >= 128
+      return tx_error()
+    rec: arena + FF_LIB + ff_libs * 32
+    poke_i64(rec,0,src + q + 1)
+    poke_i32(rec,8,end - q - 1)
+    ff_libs: ff_libs + 1
+    lib: ff_libs
+  q: skip_space(end + 1,lim)
+  n: word_len(q,lim)
+  if n < 1 or tx_scalar(q,n) >= 0
+    return tx_error()
+  id: sym_intern(src + q,n)
+  if kind_of(id) is not 0
+    return tx_error()
+  set_kind(id,5)
+  poke_byte(n_priv,id,task_private)
+  poke_byte(n_mod,id,cur_mod)
+  rec: arena + FF_DECL + id * 96
+  poke_i32(rec,0,id)
+  poke_i32(rec,8,lib - 1)
+  poke_i64(rec,16,src + q)
+  poke_i32(rec,24,n)
+  q: skip_space(q + n,lim)
+  count: 0
+  as long as q < lim
+    if kw_is(q,"returns",7) is 1
+      leave
+    pn: word_len(q,lim)
+    q: skip_space(q + pn,lim)
+    t: tx_scalar(q,word_len(q,lim))
+    if pn < 1 or t < 0 or count >= 6
+      return tx_error()
+    poke_i32(rec,40 + count * 4,t)
+    count: count + 1
+    q: skip_space(q + word_len(q,lim),lim)
+  if kw_is(q,"returns",7) is not 1
+    return tx_error()
+  q: skip_space(q + 7,lim)
+  t: tx_scalar(q,word_len(q,lim))
+  if t < 0 or skip_space(q + word_len(q,lim),lim) is not lim
+    return tx_error()
+  poke_i32(rec,28,t)
+  poke_i32(rec,32,count)
+  return 0
+ff_xmm reg t:
+  # Internal FP values have binary64 bits in rax. C f32 arguments are
+  # rounded into the low binary32 lane; this is representation lowering.
+  w3(102,72,15)
+  poke_byte(code,clen,110)
+  poke_byte(code,clen + 1,192 + reg * 8)
+  clen: clen + 2
+  if t is 9
+    w3(242,15,90)
+    poke_byte(code,clen,192 + reg * 9)
+    clen: clen + 1
+  return 0
+ff_call id:
+  hi: 1
+  hc: 1
+  if safe_checks() is 1
+    return tx_error()
+  if peek_byte(n_priv,id) is 1 and peek_byte(n_mod,id) is not cur_mod
+    return tx_error()
+  if nt_enabled is 1
+    poke_byte(arena + NT_EFFECT,task_id,1)
+  rec: arena + FF_DECL + id * 96
+  count: peek_i32(rec,32)
+  if peek_i32(rec,36) is 0
+    ff_used: ff_used + 1
+    poke_i32(rec,36,ff_used)
+    lib: arena + FF_LIB + peek_i32(rec,8) * 32
+    poke_i32(lib,24,1)
+  dummy: ssave()
+  ep: skip_space(ep + 1,eend)
+  i: 0
+  ints: 0
+  floats: 0
+  as long as i < count
+    start: ep
+    expr_lvl(1)
+    t: peek_i32(rec,40 + i * 4)
+    if tx_type is not t or secret_expr(start,ep) is 1
+      return tx_error()
+    dummy: tx_push()
+    if t is 9 or t is 10
+      floats: floats + 1
+    if not
+      ints: ints + 1
+    eskip()
+    if i + 1 < count
+      if peek_byte(src,ep) is not 44
+        return tx_error()
+      ep: ep + 1
+    i: i + 1
+  if peek_byte(src,ep) is not 41
+    return tx_error()
+  ep: ep + 1
+  i: count - 1
+  as long as i >= 0
+    t: peek_i32(rec,40 + i * 4)
+    if t is 9 or t is 10
+      floats: floats - 1
+      dummy: tx_pop(0)
+      dummy: ff_xmm(floats,t)
+    if not
+      ints: ints - 1
+      dummy: cfunc_pop(ints)
+      edepth: edepth - 1
+    i: i - 1
+  pad: band(edepth,1)
+  if pad is 1
+    w3(72,131,236)
+    poke_byte(code,clen,8)
+    clen: clen + 1
+  # Non-variadic SysV calls do not consume al; zeroing it also gives a
+  # deterministic state without changing any argument register.
+  poke_byte(code,clen,49)
+  poke_byte(code,clen + 1,192)
+  poke_byte(code,clen + 2,255)
+  poke_byte(code,clen + 3,21)
+  clen: clen + 4
+  dummy: rf_add(0 - id - 1)
+  if pad is 1
+    w3(72,131,196)
+    poke_byte(code,clen,8)
+    clen: clen + 1
+  dummy: srestore()
+  t: peek_i32(rec,28)
+  if t is 9
+    w3(243,15,90)
+    poke_byte(code,clen,192)
+    clen: clen + 1
+  if t is 9 or t is 10
+    w3(102,72,15)
+    poke_byte(code,clen,126)
+    poke_byte(code,clen + 1,192)
+    clen: clen + 2
+  if t is 1 or t is 2
+    w3(72,15,182)
+    if t is 2
+      poke_byte(code,clen - 1,183)
+    poke_byte(code,clen,192)
+    clen: clen + 1
+  if t is 3
+    poke_byte(code,clen,137)
+    poke_byte(code,clen + 1,192)
+    clen: clen + 2
+  if t is 5 or t is 6
+    w3(72,15,190)
+    if t is 6
+      poke_byte(code,clen - 1,191)
+    poke_byte(code,clen,192)
+    clen: clen + 1
+  if t is 7
+    w3(72,99,192)
+  dummy: ex_check()
+  tx_type: t
+  ex_k: 0
+  if t is 9 or t is 10
+    ex_k: 1
+  return 0
+ff_space n:
+  out: dlen
+  as long as dlen < out + n
+    poke_byte(dbuf,dlen,0)
+    dlen: dlen + 1
+  return out
+ff_string ptr n:
+  out: dlen - ff_str
+  i: 0
+  as long as i < n
+    poke_byte(dbuf,dlen,peek_byte(ptr,i))
+    dlen: dlen + 1
+    i: i + 1
+  poke_byte(dbuf,dlen,0)
+  dlen: dlen + 1
+  return out
+ff_tag tag value:
+  poke_i64(dbuf,dlen,tag)
+  poke_i64(dbuf,dlen + 8,value)
+  dlen: dlen + 16
+  return 0
+ff_finish:
+  if ff_used is 0 or ff_done is 1
+    return 0
+  ff_done: 1
+  dummy: ff_space(band(dlen + 4095,0 - 4096) - dlen)
+  ff_ro: dlen
+  ff_str: dlen
+  dummy: ff_space(1)
+  i: 0
+  as long as i < ff_libs
+    rec: arena + FF_LIB + i * 32
+    if peek_i32(rec,24) is 1
+      off: ff_string(peek_i64(rec,0),peek_i32(rec,8))
+      poke_i32(rec,16,off)
+    i: i + 1
+  i: 1
+  as long as i <= nsym
+    rec: arena + FF_DECL + i * 96
+    if peek_i32(rec,36) > 0
+      off: ff_string(peek_i64(rec,16),peek_i32(rec,24))
+      poke_i32(rec,64,off)
+    i: i + 1
+  ff_strsz: dlen - ff_str
+  dummy: ff_space(band(dlen + 7,0 - 8) - dlen)
+  ff_sym: ff_space((ff_used + 1) * 24)
+  ff_hash: ff_space(12 + (ff_used + 1) * 4)
+  poke_i32(dbuf,ff_hash,1)
+  poke_i32(dbuf,ff_hash + 4,ff_used + 1)
+  poke_i32(dbuf,ff_hash + 8,1)
+  dummy: ff_space(band(dlen + 7,0 - 8) - dlen)
+  ff_rela: ff_space(ff_used * 24)
+  ff_got: ff_space(ff_used * 8)
+  i: 1
+  as long as i <= nsym
+    rec: arena + FF_DECL + i * 96
+    slot: peek_i32(rec,36)
+    if slot > 0
+      sym: ff_sym + slot * 24
+      poke_i32(dbuf,sym,peek_i32(rec,64))
+      poke_byte(dbuf,sym + 4,18)
+      if slot < ff_used
+        poke_i32(dbuf,ff_hash + 12 + slot * 4,slot + 1)
+      rela: ff_rela + (slot - 1) * 24
+      poke_i64(dbuf,rela,4096 + ff_got + (slot - 1) * 8)
+      poke_i64(dbuf,rela + 8,bshl(slot,32) + 6)
+    i: i + 1
+  ff_dyn: dlen
+  i: 0
+  as long as i < ff_libs
+    rec: arena + FF_LIB + i * 32
+    if peek_i32(rec,24) is 1
+      dummy: ff_tag(1,peek_i32(rec,16))
+    i: i + 1
+  dummy: ff_tag(4,4096 + ff_hash)
+  dummy: ff_tag(5,4096 + ff_str)
+  dummy: ff_tag(6,4096 + ff_sym)
+  dummy: ff_tag(10,ff_strsz)
+  dummy: ff_tag(11,24)
+  dummy: ff_tag(7,4096 + ff_rela)
+  dummy: ff_tag(8,ff_used * 24)
+  dummy: ff_tag(9,24)
+  dummy: ff_tag(30,8)
+  dummy: ff_tag(1879048187,134217729)
+  dummy: ff_tag(24,0)
+  dummy: ff_tag(0,0)
+  ff_dynsz: dlen - ff_dyn
+  dummy: ff_space(band(dlen + 4095,0 - 4096) - dlen)
+  return 0
+ff_header img csz dsz:
+  co: 4096 + dsz
+  poke_i32(img,0,1179403647)
+  poke_i32(img,4,65794)
+  poke_i32(img,16,4063235)
+  poke_i32(img,20,1)
+  poke_i64(img,24,co)
+  poke_i64(img,32,64)
+  poke_i64(img,40,0)
+  poke_i32(img,48,0)
+  poke_i32(img,52,3670080)
+  poke_i32(img,56,4194314)
+  poke_i32(img,60,0)
+  ph: 64
+  dummy: phdr(img,ph,6,4,64,64,560)
+  poke_i64(img,ph + 48,8)
+  ph: ph + 56
+  dummy: phdr(img,ph,3,4,1152,1152,28)
+  poke_i64(img,ph + 48,1)
+  ph: ph + 56
+  dummy: phdr(img,ph,1,4,0,0,4096)
+  ph: ph + 56
+  dummy: phdr(img,ph,1,6,4096,4096,dsz)
+  ph: ph + 56
+  dummy: phdr(img,ph,1,5,co,co,csz)
+  ph: ph + 56
+  dummy: phdr(img,ph,2,6,4096 + ff_dyn,4096 + ff_dyn,ff_dynsz)
+  poke_i64(img,ph + 48,8)
+  ph: ph + 56
+  dummy: phdr(img,ph,1685382482,4,4096 + ff_ro,4096 + ff_ro,dsz - ff_ro)
+  poke_i64(img,ph + 48,1)
+  ph: ph + 56
+  dummy: phdr(img,ph,1685382481,6,0,0,0)
+  ph: ph + 56
+  dummy: bid_note(img + 512)
+  dummy: gpr_note(img + 512)
+  dummy: phdr(img,ph,4,4,1024,1024,80)
+  poke_i64(img,ph + 48,4)
+  ph: ph + 56
+  dummy: phdr(img,ph,1685382483,4,1072,1072,32)
+  poke_i64(img,ph + 48,8)
+  dummy: copy_str("/lib64/ld-linux-x86-64.so.2",27,img + 1152)
+  poke_byte(img,1179,0)
   return 0

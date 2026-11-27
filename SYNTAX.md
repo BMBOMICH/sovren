@@ -465,3 +465,36 @@ allocator cells are addressed through per-thread GS storage. Thread programs
 use direct output syscalls rather than a shared print buffer. `thread_start`
 and `tls_base` are implementation intrinsics requiring explicit `unsafe:`.
 No async completion or scaling target is claimed by these primitives alone.
+
+
+### Extern C ABI and dynamic shared libraries (Linux x86-64)
+
+```sov
+extern "libc.so.6" abs value i32 returns i32
+
+main:
+    unsafe:
+        print abs(i32(-42))
+```
+
+`extern "library.so" name [parameter type]... returns type` is a top-level
+native declaration with no body or trailing colon. A library is an ELF loader
+name or path, and the symbol name is exactly the declared name. There are no
+symbol aliases or implicit argument conversions. Up to six fixed scalar
+parameters and one scalar result use the System V AMD64 C ABI, including
+separate integer/XMM register allocation, C signed/unsigned result extension,
+and binary32/binary64 argument/result representations. Calls require an
+explicit `unsafe:` scope and reject secret-derived arguments. C pointer
+parameters/results use explicit unsafe machine-word addresses; this interface
+does not infer lifetimes. Variadic calls and by-value aggregate C signatures
+are not accepted by this bounded declaration grammar.
+
+The compiler emits PT_INTERP, DT_NEEDED, a dynamic symbol/string/hash table,
+GLOB_DAT relocations, and direct GOT calls. It does not generate source or
+invoke a C compiler/linker to compile a Sovren program. The generated dynamic
+image carries PT_GNU_RELRO covering its GOT and dynamic metadata, DT_BIND_NOW,
+DF_BIND_NOW and DF_1_NOW. It preserves non-executable stack and separate W/X
+loads. Unused extern declarations do not introduce a dynamic dependency.
+Native integer task addresses may be passed as explicitly unsafe matching C
+callbacks. Native float task values use the native ABI and require an explicit
+C-compatible adapter when crossing a callback boundary.

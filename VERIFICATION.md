@@ -5149,3 +5149,30 @@ generic/trait monomorphization, aggregate ownership/captures, C ABI/dynamic
 linking, or new feature propagation to ARM64. Those remain implementation and
 measurement work, not environment blockers. The native exceptions and OS-thread
 primitives are completed foundations, not completion of Agent 7's assignment.
+
+
+## Agent 7: scalar C ABI and ELF dynamic linking — November 27, 2026
+
+Canonical top-level extern declarations directly produce System V AMD64
+scalar call lowering and ELF dynamic metadata. No source translation, external
+link step, optimization flag or persisted cache is used for Sovren builds.
+The ABI covers exact fixed-width signed/unsigned integers, binary32/binary64,
+mixed integer/XMM arguments, up to six parameters, scalar results and explicit
+unsafe raw addresses. This bounded grammar rejects variadic and by-value
+aggregate signatures. Native integer callbacks require a matching unsafe C
+signature; native float callbacks need an explicit ABI adapter.
+
+Fresh C-compiled shared-library interop: **20/20** cases, including all integer
+widths, both float widths, mixed register classes, six arguments in a nested
+expression, a mutation through a spilled local address, and a native callback.
+The ELF structural check requires PT_INTERP, PT_GNU_RELRO covering GOT/dynamic
+metadata, DT_BIND_NOW, DF_BIND_NOW, DF_1_NOW, non-executable stack and W^X loads.
+A fresh C helper forks and attempts to modify the loaded main image's RELRO
+page; the child faults with SIGSEGV as required. Unsafe/type/arity/secret
+rejection checks also pass. Evidence: `tools/fast/evidence/wt7-ffi.json`.
+
+After this stage, 175/175 values, 25/25 effects, 18/18 native thread cases and
+58/58 retained native conformance pass again. The shipped x86-64 compiler
+matches three fresh self-host generations; independent seed builds match.
+The unchanged ARM64 self-host chain and launcher build pass. This certifies
+no new language behavior on ARM64 and no eight-thread performance target.
