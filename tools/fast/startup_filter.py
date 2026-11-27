@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 import resource
+import struct
+from keyword_ids import function
 import tempfile
 from build_noopt import run, ROOT, SEED
 
@@ -24,12 +26,76 @@ SOURCE='''_sov_probe:
     return 0
 '''
 
+# Freeze the preceding exact sets independently of the compacted emitter.
+CORE_ALLOW = frozenset([0, 1, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 32, 33, 35, 36, 38, 39, 56, 57, 58, 60, 61, 62, 63, 72, 73, 74, 75, 77, 91, 93, 96, 97, 98, 99, 102, 104, 107, 108, 110, 111, 112, 131, 149, 150, 157, 158, 186, 200, 202, 218, 228, 229, 230, 231, 232, 233, 234, 270, 271, 273, 281, 283, 286, 289, 290, 291, 292, 293, 302, 317, 318, 319, 334, 435, 436])
+FS_ALLOW = frozenset([2, 4, 6, 21, 59, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 92, 94, 95, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 316, 322, 332, 437])
+NET_ALLOW = frozenset([41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307])
+
+def bpf_result(program, number):
+    accumulator, pc = 0, 0
+    for _ in range(len(program) + 1):
+        code, jt, jf, k = program[pc]
+        if code == 32:
+            assert k == 0
+            accumulator = number & 0xffffffff
+        elif code in (21, 37, 53):
+            take = accumulator == k if code == 21 else accumulator > k if code == 37 else accumulator >= k
+            pc += jt if take else jf
+        elif code == 6:
+            return k
+        else:
+            raise AssertionError(('unsupported BPF instruction', code))
+        pc += 1
+        assert 0 <= pc < len(program)
+    raise AssertionError('filter did not terminate')
+
+def filter_oracle(t):
+    runtime=(ROOT/'tools/fast/rt.sov').read_text()
+    text='rt_allow_net: 0\nrt_allow_fs: 0\n'
+    text+=''.join(function(runtime,n) for n in ('_sov_bpf_ins','_sov_bpf_allow','_sov_bpf_range','_sov_seccomp'))
+    text=text.replace('_sov_seccomp','filter_build').replace('_sov_','filter_')
+    text+="""
+filter_prctl op a b c d:
+    if op is 22
+        length: peek_i64(b,0)
+        data: peek_i64(b,8)
+        dummy: syscall(1,1,b,8,0,0,0)
+        dummy: syscall(1,1,data,length * 8,0,0,0)
+    return 0
+main:
+    fs: 0
+    as long as fs < 2
+        net: 0
+        as long as net < 2
+            rt_allow_fs: fs
+            rt_allow_net: net
+            if filter_build() is not 0
+                return 3
+            net: net + 1
+        fs: fs + 1
+    return 0
+"""
+    src,image=t/'filter.sov',t/'filter';src.write_text(text.replace('rt_allow_','filter_allow_'))
+    run([SEED,src,'-o',image,'--unsafe'])
+    raw=run([image]).stdout;at=0;rows=[]
+    numbers=[*range(65536),0x3fffffff,0x40000000,0x40000001,0x400001b5,0x7fffffff,0x80000000,0xfffffffe,0xffffffff]
+    for fs in (False,True):
+        for net in (False,True):
+            count=struct.unpack_from('<Q',raw,at)[0];at+=8
+            program=list(struct.iter_unpack('<HBBI',raw[at:at+count*8]));at+=count*8
+            allowed=CORE_ALLOW | (FS_ALLOW if fs else frozenset()) | (NET_ALLOW if net else frozenset())
+            for number in numbers:
+                assert bpf_result(program,number)==(0x7fff0000 if number in allowed else 0x50001),(fs,net,number)
+            rows.append(dict(filesystem=fs,network=net,instructions=count,checked_syscall_numbers=len(numbers),allowed_ids=sorted(allowed)))
+    assert at==len(raw)
+    return rows
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--output',type=Path);a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-start-filter-') as td:
-        t=Path(td);src=t/'probe.sov';src.write_text(SOURCE)
+        t=Path(td);filters=filter_oracle(t);src=t/'probe.sov';src.write_text(SOURCE)
         for fs,net in [(0,0),(1,0),(0,1),(1,1)]:
             image=t/f'{fs}-{net}'
             flags=(['--allow-fs'] if fs else [])+(['--allow-net'] if net else [])
@@ -54,8 +120,8 @@ def main():
             for page in pages[:2]:assert f'munmap({page}, 4096)' in log,log
             assert log.count('PR_SET_SECCOMP, SECCOMP_MODE_FILTER')==2,log
             rows.append(dict(filesystem=bool(fs),network=bool(net),heap_lazy_before_program_allocation=True,repeat_install_passed=True,buffered_print_relocation_passed=True,temporary_pages_unmapped=2))
-    report=dict(passed=True,compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),runtime_sha256=hashlib.sha256((ROOT/'tools/fast/rt.sov').read_bytes()).hexdigest(),checks=rows)
+    report=dict(passed=True,compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),runtime_sha256=hashlib.sha256((ROOT/'tools/fast/rt.sov').read_bytes()).hexdigest(),checks=rows,filter_oracle=filters)
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
-    print('4 capability combinations; two copied filters, lazy heap and temporary-page cleanup each')
+    print('4 exact BPF allow sets over 65,545 syscall numbers each; two installs, lazy heap and temporary-page cleanup')
 
 if __name__=='__main__':main()
