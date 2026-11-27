@@ -1,3 +1,49 @@
+# Final closeout verification
+
+2026-11-27: the final closeout was deliberately limited at the user request.
+The x86-64 bootstrap passed: shipped compiler == generation 1 == generation 2
+== generation 3, two seed builds were identical, and the launcher compiled.
+Native Windows evidence is recorded in `tools/fast/evidence/native-windows.json`:
+archive creation, standalone PowerShell installation, `sov`/`sovren` aliases,
+hello PE compilation with the shipped `compiler.exe`, and execution printing 42.
+`tools/fast/evidence/closeout-fast.json` retains the x86-64 bootstrap output.
+
+The following were **not rerun in this final closeout after committing the final fixes**:
+
+- The complete sequential `tools/verification/full_sweep.py`.
+- QEMU ARM64 bootstrap and all slow ARM64 suites.
+- The full 233-case conformance corpus on either ISA.
+- The complete library audit and public library surface suites.
+- All 16 Goose workloads on either ISA.
+- The complete crypto/TLS acceptance gates and vector populations.
+- Phase 5 language, concurrency, async and FFI suites on either ISA.
+- Scale, worker and eight-core performance qualification.
+- SovrenOS QEMU checks.
+- The complete 39-target emission sweep and Wasm validation inventory.
+
+The preceding focused 20-check report is retained at
+`tools/fast/evidence/agent9-trailing-closeout.json`; it records its own exact
+input hashes and does not substitute for the full sweep. Historical reports
+are never reused as test or translation caches. No new complete full-suite
+pass is claimed. Release qualification remains **UNVERIFIED**.
+
+The `.github/workflows/verify-fleet.yml` jobs are CI-ready configuration;
+no completed remote native CI run is claimed. macOS/iOS, foreign BSD kernels,
+native ARM64 and adequate eight-core hardware remain externally unverified.
+Windows evidence establishes the installer and hello PE smoke scope only.
+
+All WSL checks run sequentially under `timeout -k 2s 15s` with
+`ulimit -v 1048576`. Native Windows children use a 15-second timeout and an
+inherited 1 GiB process job. No compiler modes or disk caches were added.
+The integration `master` and all `/root/wt_1` through `/root/wt_9` worktrees
+are retained. Desktop is synchronized on `wt-9` for review.
+
+---
+
+## Historical verification record
+
+The following predates the final closeout and retains its original scope.
+
 # Agent 4 — verified runtime hardening (2026-11-27)
 
 This section supersedes the Agent 4 software blockers recorded at commit
