@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import resource
 import signal
+import shlex
 import subprocess
 import tempfile
 
@@ -206,11 +207,15 @@ case('exported-function-capability','use WT7_MODULE\n'+main_body('f: exposed_fn(
 
 case('secret-function-reference','get_secret:\n    secret value: 42\n    return value\n'+main_body('f: fn(get_secret)\nprint f()'),reject=True)
 case('array-iterator-type-domain',main_body('it: iter(array(u8,1))\na: array(iter[u8],1,it)\nprint a[0].more'),reject=True)
+case('typed-float-parameter-conversion','add a f32 b f64:\n    return f64(a) + b\n'+main_body('print f64_to_bits(add(f32(20.5),f64(21.5)))'),'4631107791820423168\n')
+
 
 def main():
     signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(SystemExit(124)))
     parser=argparse.ArgumentParser()
     parser.add_argument('--compiler',default='compilers/linux/compiler')
+    parser.add_argument('--runner',default='')
+    parser.add_argument('--compiler-runner',default='')
     parser.add_argument('--shard',default='1/1')
     parser.add_argument('--case',action='append',dest='names')
     parser.add_argument('--output',type=Path)
@@ -220,6 +225,8 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     compiler=(ROOT/args.compiler).resolve()
+    runner=shlex.split(args.runner)
+    compiler_runner=shlex.split(args.compiler_runner)
     selected=[row for i,row in enumerate(CASES) if i % total == part-1 and (not args.names or row[0] in args.names)]
     if not selected or (args.names and set(args.names)-{row[0] for row in CASES}):
         parser.error('no selected cases or unknown --case name')
@@ -238,16 +245,16 @@ def main():
             result=None
             error=None
             try:
-                build=subprocess.run([str(compiler),str(path),'-o',str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
+                build=subprocess.run([*compiler_runner,str(compiler),str(path),'-o',str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
                 if reject:
                     ok=build.returncode==2 and b'error:' in build.stderr and not binary.exists()
                     result=build
                 elif build.returncode:
                     ok=False; result=build
                 else:
-                    result=subprocess.run([str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
+                    result=subprocess.run([*runner,str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
                     if trap:
-                        ok=result.returncode in (-signal.SIGILL,-signal.SIGABRT)
+                        ok=result.returncode in ((-signal.SIGILL,-signal.SIGABRT,-signal.SIGTRAP) if runner else (-signal.SIGILL,-signal.SIGABRT))
                     elif rc:
                         ok=result.returncode==rc
                     else:
@@ -265,11 +272,12 @@ def main():
                 failures.append(name)
                 print('FAIL',name, error or ('rc '+str(result.returncode)+' stdout '+repr(result.stdout[:250])+' stderr '+repr(result.stderr[:400])),flush=True)
     if args.output:
-        report={'schema':1,'scope':GATE_SCOPE,
+        report={'schema':1,'scope':GATE_SCOPE.replace('Linux x86-64','Linux ARM64 under QEMU' if runner else 'Linux x86-64'),
+                'runner':runner,'compiler_runner':compiler_runner,
                 'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 'gate_sha256':hashlib.sha256(GATE_SOURCE.read_bytes()).hexdigest(),
                 'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-                                         for name in ['tools/fast/native_core.sov','tools/fast/rt.sov','SYNTAX.md','tools/fast/p5_values.py']},
+                                         for name in (['tools/fast/native_core_arm64.sov','tools/fast/rt_arm64.sov'] if runner else ['tools/fast/native_core.sov','tools/fast/rt.sov'])+['SYNTAX.md','tools/fast/p5_values.py']},
                 'shard':args.shard,'pass_all':not failures,'cases':rows}
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(report,indent=2)+'\n')

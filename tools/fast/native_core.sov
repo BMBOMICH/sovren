@@ -20967,6 +20967,21 @@ lir_x_path_try f n arb tid mark taken:
     poke_i32(arena + IR_LEAF_AT,tid * 4,lpt_guard + 1073741825)
   return 1
 lir_x_entry_path f n arb tid mark:
+  if arb is 2
+    # A direct allocator keeps its original arena entry and frame. The final
+    # call-graph pass still owns every transitive allocation decision.
+    epa: sym_find("_sov_alloc",10)
+    epb: sym_find("_sov_bump_alloc",15)
+    epc: sym_find("_sov_class_alloc",16)
+    epd: sym_find("_sov_arena_alloc",16)
+    epi: f
+    as long as epi < n
+      epw0: peek_i64(ir_base,epi * 16)
+      if band(epw0,255) is IROP_CALL
+        epcallee: band(bshr(peek_i64(ir_base,epi * 16 + 8),8),16777215) - 1
+        if epcallee is epa or epcallee is epb or epcallee is epc or epcallee is epd
+          return 0
+      epi: epi + 1
   if lir_x_path_try(f,n,arb,tid,mark,1) is 1
     return 1
   return lir_x_path_try(f,n,arb,tid,mark,0)
@@ -24933,7 +24948,8 @@ p3_mod_refs from q lim:
               p3mr_flags: bor(p3mr_flags,1048576)
             p3mr_i: p3mr_i + 1
         if not
-          if is_wordc(p3mr_c) is 1
+          # A member separator is punctuation, not an empty qualified name.
+          if is_wordc(p3mr_c) is 1 and p3mr_c is not 46
             p3mr_w: p3_value_len(p3mr_i,lim)
             if p3mr_factdone is 0
               if p3_prelude_word(src + p3mr_i,p3mr_w) is 1
@@ -28423,6 +28439,8 @@ compile_src n:
     p3_job_link()
     return 0
   close_all()
+  # Final name-based linker hooks resolve the root import environment.
+  cur_mod: p3_mod_root
   dummy: emit_rt_hot()
   dummy: emit_rt_small()
   dummy: emit_comp_hot()
@@ -29496,6 +29514,8 @@ emit_coresec:
   poke_i64(dbuf,t + 176,436)
   dlen: dlen + 184
   sec_at: clen
+  # Disable process dumps before untrusted code or the core policy runs.
+  dummy: emit_hex("b89d000000bf0400000031f60f0585c0740cbf4f000000b8e70000000f05",30)
   poke_i64(code,clen,5260204389211865416)
   clen: clen + 8
   poke_i64(code,clen,35187715596425)

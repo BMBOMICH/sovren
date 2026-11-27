@@ -69,6 +69,11 @@ def pins(paths=INPUTS):
             if p.is_file() and not {"evidence", "__pycache__"}.intersection(p.parts) and (
                     base == "tests" or p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in", ".h", ".md")):
                 audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
+    # Target bridges are authored outside tools/fast; include their actual
+    # sources, not only the emitted driver and a historical bridge receipt.
+    for p in sorted((ROOT / "tools").glob("native_*")):
+        if p.is_file() and p.suffix in (".c", ".S", ".h"):
+            audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
     for name in ("bootstrap.sh", ".github/workflows/ci.yml", ".github/workflows/verify-fleet.yml", "tools/install_local.py", "tools/release_pins.py",
                  "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))

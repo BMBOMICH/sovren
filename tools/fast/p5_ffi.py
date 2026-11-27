@@ -62,7 +62,7 @@ def main():
  with tempfile.TemporaryDirectory(prefix='sov-wt7-ffi-') as directory:
   root=Path(directory); source=root/'interop.c'; lib=root/'interop.so'
   source.write_text(C)
-  c=subprocess.run(['gcc','-shared','-fPIC',str(source),'-o',str(lib)],capture_output=True,timeout=4)
+  c=subprocess.run([os.environ.get('CC','gcc'),'-shared','-fPIC',str(source),'-o',str(lib)],capture_output=True,timeout=4)
   if c.returncode:
    raise RuntimeError(c.stderr.decode())
   def decl(name,args,ret): return f'extern "{lib}" {name} {args} returns {ret}\n'

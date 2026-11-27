@@ -40,7 +40,22 @@ def rehost(text):
         if end is None:
             raise ValueError("unclosed host syscall: " + line)
         number = int(match[1])
-        args = [p.strip() for p in line[start:end].split(",")]
+        # Host operands may contain nested intrinsics such as peek_i64(...).
+        # Only top-level commas separate the six syscall arguments.
+        args, mark, level, quoted, escaped = [], start, 0, None, False
+        for at in range(start, end):
+            char = line[at]
+            if quoted:
+                if escaped: escaped = False
+                elif char == chr(92): escaped = True
+                elif char == quoted: quoted = None
+            elif char in (chr(34), chr(39)): quoted = char
+            elif char == "(": level += 1
+            elif char == ")": level -= 1
+            elif char == "," and level == 0:
+                args.append(line[mark:at].strip())
+                mark = at + 1
+        args.append(line[mark:end].strip())
         if len(args) != 6:
             raise ValueError("unexpected host syscall arguments: " + line)
         if number in (56, 78, 35):

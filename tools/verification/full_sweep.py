@@ -76,6 +76,14 @@ def plan():
             add("fast-"+cid,current,description=desc,json_output=True)
         else:
             add("fast-"+cid,cmd,description=desc)
+    # The same P5 contracts must execute on the maintained ARM64 emitter.
+    for gate in ("values","composites","generics","effects","threads","async","ffi"):
+        for shard in range(1,9):
+            command=[PY,"tools/fast/p5_"+gate+".py","--compiler",ROOT/"compilers/linux/arm64/compiler",
+                     "--runner","qemu-aarch64 -L /usr/aarch64-linux-gnu","--shard",f"{shard}/8"]
+            if gate=="ffi":
+                command=["env","CC=aarch64-linux-gnu-gcc",*command]
+            add(f"p5-arm64-{gate}-{shard}",command)
     for name in ("sum","push","strlist","records","tree","interp","graph","words",
                  "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
         add("goose-"+name,[PY,"tools/fast/goose.py","--only",name,"--verify-only"],json_output=True)
@@ -154,6 +162,8 @@ def plan():
         add("backend-"+target,[PY,"tools/fast/agent8_backend_gate.py","--section","foreign",
             "--target",target,"--verify-only"],json_output=True)
     add("backend-wasm",[PY,"tools/verification/wasm.py"],json_output=True)
+    for case in ("smoke","protected","extended-abi"):
+        add("sovrenos-local-"+case,[PY,"tools/verification/sovrenos.py","--case",case],json_output=True)
     scale=ROOT/"tools/fast/phase3_scale.py"
     if scale.is_file():
         # The owner inventory is a literal tuple; parsing does not execute it.

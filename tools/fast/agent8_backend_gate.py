@@ -139,8 +139,21 @@ def foreign(d, target):
     driver, out = d / "compiler", d / "hello"
     row = build_foreign.build(target, driver)
     run([driver, ROOT / "tools/fast/fixtures/rollout_hello.sov", "-o", out])
-    image = elf(out, 62)
-    assert image["osabi"] == build_foreign.OSABI[target]
+    if target == "sovrenos":
+        b = out.read_bytes()
+        magic, version, entry, count = struct.unpack_from("<4Q", b)
+        assert (magic, version, entry) == (4544595, 1, 4096)
+        assert count in (1, 2)
+        segments = [struct.unpack_from("<3Q", b, 32 + 24 * i) for i in range(count)]
+        assert segments[0][0] == 1 and segments[0][1] == entry
+        for kind, offset, length in segments:
+            assert kind in (1, 3) and offset % 4096 == 0
+            assert length > 0 and offset + length <= len(b)
+        image = dict(format="SXE", version=version, entry=entry,
+                     segments=segments, bytes=len(b), sha256=sha(b))
+    else:
+        image = elf(out, 62)
+        assert image["osabi"] == build_foreign.OSABI[target]
     destination = ROOT / "compilers/operating-systems" / target / "compiler"
     promote(driver, destination)
     row.update(image=image, can_emit=True, can_load="unverified on target OS",

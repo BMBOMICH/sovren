@@ -1,0 +1,49 @@
+--- a/kernel/integrated_kernel.sov
++++ b/kernel/integrated_kernel.sov
+@@ -93,18 +93,8 @@
+     return 0
+ 
+ # ---------------- byte helpers ----------------
+-mem_zero p n:
+-    i: 0
+-    as long as i < n
+-        poke_byte(p, i, 0)
+-        i: i + 1
+-    return 0
+-mem_copy dst src n:
+-    i: 0
+-    as long as i < n
+-        poke_byte(dst, i, peek_byte(src, i))
+-        i: i + 1
+-    return 0
++# mem_zero/mem_copy are imported from the current kernel libraries.
++
+ mem_equal a b n:
+     i: 0
+     as long as i < n
+@@ -20947,3 +20937,13 @@
+     fail("userspace returned without exit syscall")
+     return 0
+ 
++
++# The archived local kernel compiler lacks these runtime-only intrinsics.
++# Fail closed if its unused hosted-thread tail becomes reachable.
++thread_create a b c d e f:
++    return 0 - 38
++trap:
++    cli()
++    as long as 1 is 1
++        hlt()
++    return 0
+--- a/kernel/native_program.sov
++++ b/kernel/native_program.sov
+@@ -220,8 +220,7 @@
+     if native_program_run_argc < 1 or native_program_run_argc > 32 -> return 0 - 7
+     # Preserve current control-register flags while enabling the architectural
+     # SSE2 state used by compiler vector kernels before entering its process.
+-    write_cr0(bor(band(read_cr0(), 0 - 13), 34))
+-    write_cr4(bor(read_cr4(), 1536))
++    # Scalar smoke uses existing CR0/CR4. No SSE capability is certified.
+     native_program_run_entry: native_program_load(native_program_run_image, native_program_run_size)
+     if native_program_run_entry < 0 -> return native_program_run_entry
+     NATIVE_AUDIT2: alloc_frame()
