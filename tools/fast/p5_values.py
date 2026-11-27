@@ -66,13 +66,13 @@ case('typed-param-forward-rejected', 'main:\n    later(0)\nlater a array[u8]:\n 
 case('typed-arg-rejected', 'take n u8:\n    print n\nmain:\n    take(42)\n', reject=True)
 case('typed-return-mismatch', 'bad n:\n    if n\n        return u8(1)\n    return 1\nmain:\n    print bad(1)\n', reject=True)
 
-case('slice-basic', main_body('p: _sov_alloc(4)\nunsafe:\n    s: slice(p,4)\ns[0]: u8(42)\ns[3]: u8(255)\nprint s[0]\nprint s[3]\nprint s.len'), '42\n255\n4\n')
+case('slice-basic', main_body('unsafe:\n    p: _sov_alloc(4)\n    s: slice(p,4)\ns[0]: u8(42)\ns[3]: u8(255)\nprint s[0]\nprint s[3]\nprint s.len'), '42\n255\n4\n')
 case('slice-provenance-required', main_body('s: slice(0,0)'), reject=True)
 case('slice-empty', main_body('unsafe:\n    s: slice(0,0)\nprint s.len'), '0\n')
 case('slice-null', main_body('unsafe:\n    s: slice(0,1)'), rc=75)
 case('slice-negative', main_body('unsafe:\n    s: slice(1,-1)'), rc=75)
 case('slice-address-overflow', main_body('unsafe:\n    s: slice(9223372036854775807,1)'), rc=75)
-case('slice-unsafe-still-bounds', main_body('p: _sov_alloc(1)\nunsafe:\n    s: slice(p,1)\n    print s[1]'), trap=True)
+case('slice-unsafe-still-bounds', main_body('unsafe:\n    p: _sov_alloc(1)\n    s: slice(p,1)\n    print s[1]'), trap=True)
 
 STRUCT = 'struct Record:\n    tag u8\n    value i64\n    delta i16\n'
 case('struct-layout', STRUCT + main_body('r: Record(u8(255),42,i16(-32768))\nprint r.tag\nprint r.value\nprint r.delta\nr.value: 99\nprint r.value'), '255\n42\n-32768\n99\n')

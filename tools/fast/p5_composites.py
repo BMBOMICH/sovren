@@ -35,13 +35,13 @@ case('secret-reassign',body('secret a: array(u8,1)\na: array(u8,2)'),reject=True
 case('secret-nested-alias',PAIR+'struct Box:\n    pair Pair\n'+body('p: Pair(42)\nsecret b: Box(p)'),reject=True)
 case('secret-nested-fresh',PAIR+'struct Box:\n    pair Pair\n'+body('secret b: Box(Pair(42))\nprint 42'),'42\n')
 WATCH='start: 0\nfinish: 0\nseal:\n    start: _sov_heap_base() + _sov_heap_len()\n    secret a: array(u8,32)\n    a[0]: u8(42)\n    finish: _sov_heap_base() + _sov_heap_len()\n    return 0\n'
-case('secret-entire-allocation-wiped',WATCH+body('dummy: _sov_heap_base()\nseal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
+case('secret-entire-allocation-wiped',WATCH+body('unsafe:\n    dummy: _sov_heap_base()\n    seal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
 case('iterator-array',body('a: array(u8,2)\na[0]: u8(20)\na[1]: u8(22)\nit: iter(a)\ntotal: 0\nas long as it.more\n    total: total + i64(next(it))\nprint total\nprint it.more'),'42\n0\n')
 case('iterator-exhaustion',body('it: iter(array(u8,0))\nx: next(it)'),rc=81)
 case('iterator-exact-type','take it iter[u8]:\n    return next(it)\n'+body('it: iter(array(u8,1))\nprint take(it)'),'0\n')
 case('iterator-escape','make:\n    a: array(u8,1)\n    a[0]: u8(42)\n    return iter(a)\n'+body('it: make()\nscoped\n    spare: array(u8,4096)\nprint next(it)'),'42\n')
 case('iterator-composite',PAIR+body('it: iter(array(Pair,1,Pair(42)))\nprint next(it).value'),'42\n')
 case('iterator-secret',body('secret a: array(u8,1)\nit: iter(a)'),reject=True)
-case('secret-loop-all-wiped',WATCH.replace('    secret a: array(u8,32)\n    a[0]: u8(42)\n','    repeat 4:\n        secret a: array(u8,32)\n        a[0]: u8(42)\n')+body('dummy: _sov_heap_base()\nseal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
+case('secret-loop-all-wiped',WATCH.replace('    secret a: array(u8,32)\n    a[0]: u8(42)\n','    repeat 4:\n        secret a: array(u8,32)\n        a[0]: u8(42)\n')+body('unsafe:\n    dummy: _sov_heap_base()\n    seal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
 if __name__=='__main__':
  raise SystemExit(v.main())

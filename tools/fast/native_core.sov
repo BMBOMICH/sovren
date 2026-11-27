@@ -8801,7 +8801,10 @@ sec_walk n mode:
         if kw_is(q,"private",7) is 1
           q: skip_space(q + 7,le)
         wl: word_len(q,le)
-        if kw_is(q,"enum",4) is 1
+        # Type/trait headers are not executable task names. Treating each
+        # "struct" as one shared callee falsely rejects independent types
+        # whenever a separate task owns a secret.
+        if kw_is(q,"enum",4) is 1 or kw_is(q,"struct",6) is 1 or kw_is(q,"trait",5) is 1 or kw_is(q,"impl",4) is 1 or kw_is(q,"generic",7) is 1
           wl: 0
         r: skip_space(q + wl,le)
         colon: r
