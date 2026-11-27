@@ -8,11 +8,11 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/a.compiler;core=(ROOT/'tools/fast/native_core.sov').read_text();rows=[]
-    key='  dummy: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)'
+    key='  lxo_fast: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)'
     assert core.count(key)==1
     with tempfile.TemporaryDirectory(prefix='sov-entry-leaf-') as td:
         t=Path(td);lanes={'native':cc}
-        for lane,source in [('disabled',core.replace(key,'  dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
+        for lane,source in [('disabled',core.replace(key,'  lxo_fast: 0',1).replace('    dummy: lir_x_entry_path(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)','    dummy: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
             src=t/(lane+'.sov');src.write_text(source);out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         def case(name,source,want,changed=None,trap=False):
             src=t/(name+'.sov');src.write_text(source);images={};codes={}
@@ -81,7 +81,7 @@ calc n:
 main argc argv:
     print calc(argc)
     print g
-''','8\n1\n',False)
+''','8\n1\n',True)
         case('prior-load-fault-retained','''use mem
 dump_off:
     return syscall(157,4,0,0,0,0,0)

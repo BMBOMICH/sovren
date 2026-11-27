@@ -80,6 +80,20 @@ def main():
         case('byte-constant-outside-range',base.replace(' is 10',' is 256'),'0\n',False)
         case('nonunit-induction',base.replace('        i: i + 1\n    return','        i: i + 2\n    return'),'33\n',False)
         case('changing-bound',base.replace('        i: i + 1\n    return','        n: n - 1\n        i: i + 1\n    return'),'33\n',False)
+        dense=loop+"""main argc argv:
+    p: _sov_alloc(1048592)
+    i: 0
+    as long as i < 1048592
+        poke_byte(p,i,10)
+        i: i + 1
+    i: 0
+    as long as i < 32
+        print count(p + i,1048576 - i,argc - 1)
+        i: i + 1
+"""
+        case('dense-large-lane-sums-and-all-alignments',dense,''.join(str(1048576-i)+'\n' for i in range(32)),True)
+        case('dense-large-negative-initial-accumulator',dense.replace('c: 0','c: 0 - 9223372036854775807'),''.join(str(-9223372036854775807+1048576-i)+'\n' for i in range(32)),True)
+        case('dense-large-ne-and-runtime-start',dense.replace(' is 10',' is not 10'),'0\n'*32,True)
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(result,indent=2)+'\n')
     print(len(rows),'byte-count cases x four lanes')

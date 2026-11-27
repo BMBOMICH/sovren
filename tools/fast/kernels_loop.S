@@ -1646,24 +1646,29 @@ pop rax
     punpcklbw xmm14,xmm14
     punpcklwd xmm14,xmm14
     pshufd xmm14,xmm14,0
-    pcmpeqb xmm15,xmm15
-    psrlw xmm15,15
-    packuswb xmm15,xmm15
-    pxor xmm1,xmm1
+    # Only xmm0/xmm1/xmm14/xmm15 are scratch in vector prefixes.
+    # Convert each compare mask to byte 0/1 using SSE2 subtraction, then
+    # retain two exact qword sums until the vector prefix is complete.
+    # Each lane counts at most half the nonnegative signed trip count.
+    pxor xmm15,xmm15
+    mov r9,r10
     lea r8,[r11-15]
 .Lbyte12_again:
     movdqu xmm0,[rdi+r10]
     pcmpeqb xmm0,xmm14
-    pand xmm0,xmm15
-    psadbw xmm0,xmm1
-    movq rcx,xmm0
-    psrldq xmm0,8
-    movq rdx,xmm0
-    add rax,rcx
-    add rax,rdx
+    pxor xmm1,xmm1
+    psubb xmm1,xmm0
+    pxor xmm0,xmm0
+    psadbw xmm1,xmm0
+    paddq xmm15,xmm1
     add r10,16
     cmp r10,r8
     jl .Lbyte12_again
+    movq rcx,xmm15
+    psrldq xmm15,8
+    movq rdx,xmm15
+    add rcx,rdx
+    add rax,rcx
 .Lbyte12_done:
 
 .section .text.lir_x_vec_code13,"ax",@progbits
@@ -1686,26 +1691,32 @@ pop rax
     punpcklbw xmm14,xmm14
     punpcklwd xmm14,xmm14
     pshufd xmm14,xmm14,0
-    pcmpeqb xmm15,xmm15
-    psrlw xmm15,15
-    packuswb xmm15,xmm15
-    pxor xmm1,xmm1
+    # Only xmm0/xmm1/xmm14/xmm15 are scratch in vector prefixes.
+    # Convert each compare mask to byte 0/1 using SSE2 subtraction, then
+    # retain two exact qword sums until the vector prefix is complete.
+    # Each lane counts at most half the nonnegative signed trip count.
+    pxor xmm15,xmm15
+    mov r9,r10
     lea r8,[r11-15]
 .Lbyte13_again:
     movdqu xmm0,[rdi+r10]
     pcmpeqb xmm0,xmm14
-    pand xmm0,xmm15
-    psadbw xmm0,xmm1
-    movq rcx,xmm0
-    psrldq xmm0,8
-    movq rdx,xmm0
-    add rcx,rdx
-    mov edx,16
-    sub rdx,rcx
-    add rax,rdx
+    pxor xmm1,xmm1
+    psubb xmm1,xmm0
+    pxor xmm0,xmm0
+    psadbw xmm1,xmm0
+    paddq xmm15,xmm1
     add r10,16
     cmp r10,r8
     jl .Lbyte13_again
+    movq rcx,xmm15
+    psrldq xmm15,8
+    movq rdx,xmm15
+    add rcx,rdx
+    mov rdx,r10
+    sub rdx,r9
+    sub rdx,rcx
+    add rax,rdx
 .Lbyte13_done:
 
 # For a fixed byte, XOR then odd multiplication is an automorphism of the
