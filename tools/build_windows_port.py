@@ -14,7 +14,7 @@ KERNEL = ['GetStdHandle','ReadFile','WriteFile','CreateFileW','CloseHandle',
  'GetSystemTimeAsFileTime','SetEndOfFile','FlushFileBuffers','GetLastError',
  'GetModuleFileNameW','GetFileInformationByHandle','GetFileAttributesW',
  'SetFileAttributesW','AddVectoredExceptionHandler','GetTempPathW','DeleteFileW','VirtualQuery',
- 'CreateProcessW','WaitForSingleObject','GetExitCodeProcess','SetHandleInformation']
+ 'CreateProcessW','WaitForSingleObject','GetExitCodeProcess','SetHandleInformation','MoveFileExW','SetFileInformationByHandle']
 GROUPS = [('KERNEL32.dll',KERNEL),('ADVAPI32.dll',['SystemFunction036'])]
 
 def task_span(text,name):

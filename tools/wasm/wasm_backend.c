@@ -391,7 +391,9 @@ U sov_wasm_backend(State *s,U image,U length,U path){
  if(wasi)bytes(&f,wasm_wasi_helper_types,sizeof(wasm_wasi_helper_types));else bytes(&f,wasm_helper_types,sizeof(wasm_helper_types));
  for(U i=0;i<c.nblocks;i++)leb(&f,WASM_BLOCK_TYPE);leb(&f,WASM_RESUME_TYPE);for(int i=0;i<3;i++)leb(&f,WASM_CONSTANT_TYPE);if(wasi)leb(&f,WASM_START_TYPE);leb(&f,WASM_STEP_TYPE);if(wasi){leb(&f,WASM_START_TYPE);leb(&f,WASM_CONSTANT_TYPE);}section(&m,3,&f);
  leb(&table,1);byte(&table,0x70);byte(&table,0);leb(&table,c.nblocks+1);section(&m,4,&table);
- if(s->variant!=3){leb(&memory,1);byte(&memory,s->variant==4?5:1);leb(&memory,1600);leb(&memory,s->variant==4?1048576:65536);section(&m,5,&memory);}
+ /* 16 GiB is a real memory64 limit accepted by the retained Node/Chrome
+  * engines, rather than a 64 GiB declaration rejected before execution. */
+ if(s->variant!=3){leb(&memory,1);byte(&memory,s->variant==4?5:1);leb(&memory,1600);leb(&memory,s->variant==4?262144:65536);section(&m,5,&memory);}
  if(wasi){bytes(&globals,wasm_wasi_globals,sizeof(wasm_wasi_globals));section(&m,6,&globals);}
  leb(&exports,6+wasi*2);export(&exports,"memory",2,0);export(&exports,"__resume",0,first+c.nblocks);export(&exports,"entry",0,first+c.nblocks+1);export(&exports,"context",0,first+c.nblocks+2);export(&exports,"stack",0,first+c.nblocks+3);if(wasi){export(&exports,"_start",0,first+c.nblocks+4);export(&exports,"__sovren_run",0,first+c.nblocks+7);}export(&exports,"__step",0,first+c.nblocks+4+wasi);section(&m,7,&exports);
  leb(&elements,1);leb(&elements,0);icon(&elements,0);op(&elements,0x0b);leb(&elements,c.nblocks+1);leb(&elements,wasi?WASM_WASI_IMPORTS+1:1);for(U i=0;i<c.nblocks;i++)leb(&elements,first+i);section(&m,9,&elements);

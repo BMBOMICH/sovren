@@ -30,7 +30,7 @@ TARGETS = {
     "windows-arm64": "compilers/windows/arm64/compiler",
     "macos-x64": "compilers/apple/macos/compiler",
     "macos-arm64": "compilers/apple/macos-arm64/compiler",
-    "wasm32": "compilers/webassembly/wasm32-part1/compiler",
+    "wasm32": "compilers/webassembly/webassembly-system-interface/compiler",
 }
 
 RUNNERS = {

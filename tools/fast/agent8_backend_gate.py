@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/fast"))
 import build_foreign
 import build_shared
 import build_windows_direct
+import build_windows_full
 import rehost_arm64
 
 VERIFY_ONLY = False
@@ -64,7 +65,14 @@ def core(d):
         run([previous, ROOT / "tools/fast/native_core.sov", "-o", out, "--unsafe", "--allow-fs"])
         generations.append(out.read_bytes())
         previous = out
-    assert generations[0] == generations[1] == compiler.read_bytes()
+    import pack_compiler
+    # Keep exact raw self-hosting and require the complete post-link build to
+    # reproduce the shipped compiler as well. Neither comparison is skipped.
+    assert generations[0] == generations[1] == pack_compiler.unpack(compiler)
+    packed = d / "repacked"
+    pack_compiler.pack(generations[0], packed)
+    assert packed.read_bytes() == compiler.read_bytes()
+    assert compiler.stat().st_size <= 100000
     sizes = {}
     for name, source, expected in (("empty", "main:\n    return 0\n", b""),
                                    ("hello", "main:\n    print 42\n    return 0\n", b"42\n"),
@@ -74,9 +82,11 @@ def core(d):
         run([compiler, src, "-o", out])
         assert run([out]).stdout == expected
         sizes[name] = elf(out, 62)
-    return {"fixed_point": True, "compiler_bytes": len(generations[0]),
-            "compiler_sha256": sha(generations[0]), "sizes": sizes,
-            "compiler_100kb_goal_met": len(generations[0]) <= 100000}
+    return {"fixed_point": True, "compiler_bytes": compiler.stat().st_size,
+            "raw_compiler_bytes": len(generations[0]), "raw_compiler_sha256": sha(generations[0]),
+            "compiler_sha256": sha(compiler.read_bytes()), "sizes": sizes,
+            "compiler_100kb_goal_met": compiler.stat().st_size <= 100000,
+            "scope": "Unchanged raw payload fixed point plus byte-exact deterministic envelope build"}
 
 def arm(d):
     driver = d / "compiler"
@@ -140,7 +150,7 @@ def foreign(d, target):
 
 def pe(d, export_dir):
     driver = d / "compiler"
-    row = build_windows_direct.build(driver)
+    row = build_windows_full.build(driver)
     outputs = {}
     for name, source in (("hello", "tools/fast/fixtures/rollout_hello.sov"),
                          ("entropy", "tools/fast/fixtures/windows_entropy.sov")):

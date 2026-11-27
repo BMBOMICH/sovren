@@ -16,7 +16,7 @@ enum {
  A_PID, A_TID, A_TICK, A_QPC, A_QPF, A_SLEEP, A_TIME,
  A_END, A_FLUSH, A_ERROR, A_MODULE, A_INFO, A_ATTR, A_SETATTR,
  A_VEH, A_TEMP, A_DELETE, A_QUERY, A_CREATE, A_WAIT, A_EXITCODE, A_INHERIT,
- A_KERNEL_END, A_RANDOM, A_ADVAPI_END
+ A_MOVE, A_SETINFO, A_KERNEL_END, A_RANDOM, A_ADVAPI_END
 };
 typedef U (MS *F0)(void);
 typedef U (MS *F1)(U);
@@ -229,17 +229,75 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   I result=stat_handle(api,h,out);API(A_CLOSE,F1)(h);return result;
  }
  if(n==9) {
-  if(!b||!(d&32)||((I)e!=-1&&e))return -22;
+  if(!b||(c&~7ULL)||((c&6)==6))return -22;
+  if(!(d&32)) {
+   if((d&3)!=2)return -95;
+   if((I)e==-1)return -22;
+   U h=handle(s,e);if(!h)return -9;
+   U p=a;if(!(d&16))p=API(A_ALLOC,F4)(0,b,0x3000,4);
+   if(!p)return -12;
+   I old=0,position=0;
+   if(!API(A_SEEK,F4)(h,0,(U)&old,1)||!API(A_SEEK,F4)(h,f,(U)&position,0)) {
+    if(!(d&16))release(api,p);return error(api);
+   }
+   U done=0;I failure=0;
+   while(done<b) {
+    D got=0;U chunk=b-done;if(chunk>0xffffffff)chunk=0xffffffff;
+    if(!API(A_READ,F5)(h,p+done,chunk,(U)&got,0)){failure=error(api);break;}
+    if(!got)break;done+=got;
+   }
+   API(A_SEEK,F4)(h,old,(U)&position,0);
+   if(failure){if(!(d&16))release(api,p);return failure;}
+   for(U i=done;i<b;++i)((B*)p)[i]=0;
+   if(c!=3){D oldprot;if(!API(A_PROTECT,F4)(p,b,protection(c),(U)&oldprot)){if(!(d&16))release(api,p);return error(api);}}
+   return p;
+  }
+  if((I)e!=-1||f)return -22;
   if(d&16)return -95;
   U p=API(A_ALLOC,F4)(a,b,(c&7)?0x3000:0x2000,protection(c));
   if(!p)return error(api);return p;
  }
  if(n==10) {
+  if((c&~7ULL)||((c&6)==6))return -22;
   D old;
   if((c&7)&&!API(A_ALLOC,F4)(a,b,0x1000,protection(c)))return error(api);
   if(!API(A_PROTECT,F4)(a,b,protection(c),(U)&old))return error(api);return 0;
  }
  if(n==11) {if(!API(A_FREE,F3)(a,0,0x8000))return error(api);return 0;}
+ if(n==20) {
+  if(c>1024)return -22;U total=0;
+  for(U i=0;i<c;++i) {
+   U *v=(U*)b;I got=wp_dispatch(api,slot,1,a,v[i*2],v[i*2+1],0,0,0);
+   if(got<0)return total?(I)total:got;total+=(U)got;if((U)got<v[i*2+1])break;
+  }
+  return total;
+ }
+ if(n==25) {
+  if(!a||!b||!c||d!=1)return -22;
+  U p=API(A_ALLOC,F4)(0,c,0x3000,4);if(!p)return -12;
+  U count=b<c?b:c;for(U i=0;i<count;++i)((B*)p)[i]=((B*)a)[i];
+  if(!API(A_FREE,F3)(a,0,0x8000)){release(api,p);return error(api);}return p;
+ }
+ if(n==82) {
+  W *from=wide(api,(B*)a),*to=wide(api,(B*)b);
+  if(!from||!to){release(api,(U)from);release(api,(U)to);return -22;}
+  U ok=API(A_MOVE,F3)((U)from,(U)to,9);I result=ok?0:error(api);
+  release(api,(U)from);release(api,(U)to);return result;
+ }
+ if(n==91) {
+  U h=handle(s,a);if(!h)return -9;
+  D info[13];if(!API(A_INFO,F2)(h,(U)info))return error(api);
+  U basic[5]={0,0,0,0,0};basic[4]=(b&0222)?info[0]&~1U:info[0]|1U;
+  if(!basic[4])basic[4]=0x80;
+  return API(A_SETINFO,F4)(h,0,(U)basic,40)?0:error(api);
+ }
+ if(n==59) {
+  if(!b)return -14;U count=0;while(count<32768&&((U*)b)[count])++count;
+  if(count==32768)return -7;
+  I result=launch(api,s,a,b,count);
+  if(result>=0)API(A_EXIT,F1)(result);
+  return result;
+ }
  if(n==28) {if(c==14||c==15||c==16||c==0)return 0;return -95;}
  if(n==13) {
   if(a==0||a>64)return -22;
@@ -301,7 +359,7 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   U need=API(A_UTF8,F8)(65001,0,(U)w,count,0,0,0,0);
   B *tmp=(B*)allocate(api,need+1);if(!tmp)return -12;
   API(A_UTF8,F8)(65001,0,(U)w,count,(U)tmp,need,0,0);
-  if(need>c)need=c;for(U i=0;i<need;++i)((B*)b)[i]=tmp[i];release(api,(U)tmp);return need;
+  if(need>c)need=c;for(U i=0;i<need;++i)((B*)b)[i]=tmp[i]==92?47:tmp[i];release(api,(U)tmp);return need;
  }
  if(n==318) {
   if(c&~3ULL)return -22;U done=0;

@@ -481,6 +481,160 @@ and explicitly scoped bodies retain their guarded paths. No ARM64 hardware
 speed or roofline target is certified.
 
 
+## 2026-11-27 — Agent 8 current tooling, formats and fleet qualification
+
+This section supersedes older measurements below **only for Agent 8's assigned
+scope**. Work is isolated on branch `wt-8` from `43018ab`, in `/root/wt_8`.
+No other agent worktree was read or edited. The detailed current matrix is
+[AGENT8_STATUS.md](AGENT8_STATUS.md), with exact driver/image hashes in
+[the fleet receipt](tools/fast/evidence/agent8-fleet-2026-11-27.json).
+
+### Implemented and measured
+
+| Assignment | Current result | Verification |
+|---|---|---|
+| P5.10 DWARF + .symtab | Linux x64 DWARF v4 task-entry line locations and native symbol table; real GDB source breakpoint, line range and program execution | `agent8-tooling-2026-11-27.json`, debug row |
+| P5.11 fmt/LSP/project/CLI | Stateless canonical whitespace formatter; UTF-16 incremental stdio LSP, fresh compiler semantic diagnostics, definitions/symbols; project new/init/discovery and unified CLI | All tooling rows; CLI/install/run regression gates |
+| Remote upgrade | HTTPS ZIP distribution, SHA pins, safe extraction, certificate and downgrade checks, deterministic packaging; opt-out before update I/O | Mocked adversarial tests plus actual loopback TLS download/install/run |
+| Hardened ELF and complete compiler size | 1,285 B empty, 1,300 B hello, 4,584 B mutable ELF; complete Linux x64 compiler **95,312 B** | Core and packed receipts; raw and complete three-generation fixed points; strace permission/process/file checks |
+| Direct PE64 | Native and cross compilers emit **2,048 B hello**, DllCharacteristics **0x160**; RX/RW separation, import and relocation tables, SystemFunction036 entropy | Actual Windows hello/argv/entropy/file tests; native compiler fixed point and cross/native image hash equality |
+| Direct Mach-O | All 12 Apple profiles emit, including ARM64_32 ILP32 and ARM64E; PAGEZERO, PIE/NX/no executable heap, platform/subtype metadata, SHA-256 ad-hoc CS_RUNTIME signatures | Independent structure and page-hash checks; separate Linux instruction harnesses on x64 and ARM64 QEMU |
+| Direct .sov Wasm32 | Native .sov encoder in the compiler process; no runtime Python/C compiler/linker or disk ELF. Conservative semantic-IR constant roots; general in-memory x86-to-Wasm lowering | Ten direct-profile gates; typed writer and SIMD source regeneration match |
+| Wasm size/speed/features | Core empty **56 B**; generic Wasm32 hello median **3.6203 ms** in five fresh processes; genuine SIMD, atomics, shared workers and memory64 | WABT and component-aware wasm-tools; 63 Node/Wasmtime fresh executions; six raw Chrome module executions; 4,000 concurrent atomic increments |
+| Prior 14 failed target builds | All now emit under the same 1 GiB/15 second limits, including Android, both shared-object lanes and all Apple profiles | Fresh 39-target census; **39/39 expected containers**, no failed build |
+| Prior four Wasm format mismatches | Browser/edge/emscripten now emit raw Wasm; component v13 is independently validated; WAT remains WAT | Fresh census and exact-image engine receipts; no HTML-bundle substitution |
+| Foreign loaders/ABI/syscalls | Maintained frontend, explicit bridges for all nine named foreign targets, SysV seven-argument/register-preservation harness, proper OSABI and hardened ELF structures | Per-OS emission receipts and bridge harness; target-kernel execution remains unverified |
+
+The full existing sequential regression sweep passed 75/76 on its first run.
+Its one failure compared a raw instrumented self-build against the newly
+packaged compiler. The CFI gate now checks **both** exact raw payload equality
+and exact complete-envelope equality. Its fresh recheck passed, yielding
+**76/76 distinct regression checks**. The initial failure and the recheck remain
+separate receipts; the aggregate names both. Installation and CLI gates were
+also rerun after correcting the Windows runtime release profile. Both Linux bootstrap chains also
+passed independently. No failed observation was relabelled as a pass.
+
+### Size, speed and hardening boundaries
+
+The <=100,000 B result includes the decoder, headers, tables and compressed
+payload. The unchanged raw self-hosted ELF is **626,017 B**, SHA-256
+`d8e7f8d149f23cffcc88ee06e0be6a551d9bb3d541d2a956ba2d52b6f2990081`.
+A deterministic post-link maintenance stage creates the complete artifact;
+ordinary Sovren source compilation still produces the raw self-build.
+Bootstrap retains raw-generation equality and additionally reproduces every
+complete packaged generation. This is one shipping compiler, with no reduced
+language mode.
+
+At startup the decoder expands into anonymous RW/NX storage, maps the raw
+ELF's original segments, and applies final R/RW/RX permissions before jumping
+to the original entry. The original argv/environment and auxv are retained.
+Fresh strace observed zero W+X mappings, zero extra execs, no memfd and no
+runtime write opens except the requested output's atomic staging file.
+There is no executable temporary file or persisted decoder/result cache.
+
+The size improvement has a measured startup cost: hello compilation median
+**2.4756 ms raw / 9.7757 ms complete**, seven fresh processes per compiler.
+The earlier sub-millisecond native-translation target is still **missed**.
+The generic Wasm32 hello sample meets the requested approximate 3–5 ms band;
+other workloads/profiles and outliers exceed it. No universal Wasm timing
+promise is made. All raw samples remain in the profile receipts.
+The Windows compiler itself is **663,040 B**; the <=100 KB compiler result
+applies to the complete Linux x64 artifact.
+
+Mach-O's ARM empty material text ends at **672 B**. Its actual signed,
+16 KiB-aligned file is **16,628 B**, not 600 B on disk. The writer retains
+page separation and its signature rather than presenting material bytes as
+the loaded file size. Native Apple acceptance is not inferred from a valid
+CodeDirectory. The ARM64_32 startup adapter expands four-byte native argv
+entries into the language's eight-byte pointer slots. All twelve profile gates
+now read an actual argument string; the ILP32 harness supplies a low-address
+32-bit vector and stack. This remains instruction/ABI harness evidence, not
+Apple loader execution.
+
+DWARF's scope is task-entry source locations and symbols. Optimized statement
+stepping, locals and Apple/PE/Wasm source debug metadata are not claimed.
+The user-requested GDB/lldb verification used GDB, which is available here;
+lldb is absent.
+
+### Environment-dependent qualification — explicitly unverified
+
+These are the only remaining qualification actions for the implemented
+assigned writers/tooling. They cannot be certified by the observed Linux
+x86-64/Windows x64 hosts:
+
+- **Apple loader, kernel and authorized device distribution:** no native macOS
+  machine, Apple SDK/signing tools, authorized device or signing identity is
+  available. All Apple profiles have independent container/signature and
+  instruction checks. None has been loaded or executed by an Apple kernel.
+  Linux/QEMU harnesses replace Darwin write/exit traps in separate images;
+  they are not native execution of the signed Mach-O.
+- **Android/Bionic and real ARM64 hardware:** no connected Android device,
+  adb or Android emulator is installed, and this host is x86-64. ARM Linux
+  executables and glibc shared objects run under QEMU, including dlopen of the
+  exact fleet shared image. This does not establish Android/Bionic loader
+  behavior, ARM hardware enforcement or native ARM timing.
+- **DragonFly, FreeBSD, Haiku, illumos, NetBSD, OpenBSD, Redox, SerenityOS and
+  SovrenOS kernels/loaders:** no target kernel/userspace test system or native
+  runner was provided. QEMU system virtualization and /dev/kvm do exist;
+  no target OS image was booted. Structural/ABI harness results do not prove
+  those kernels' loader rules, syscall numbers, startup ABI or security policy.
+  The eight historical foreign-ELF crashes and SovrenOS silent exit are
+  therefore **not declared solved**. Native target execution remains false.
+  Target policy installation and unsupported OS services require that target's
+  integration environment; no Linux seccomp fallback is presented as foreign
+  sandbox enforcement.
+- **Production upgrade publication:** `git remote -v` is empty and no release
+  HTTPS endpoint, release credentials or publication authority was supplied.
+  The downloader and distribution package have been exercised over real
+  loopback TLS, including rejection paths. No production URL was guessed.
+  The operator must publish the verified ZIP and configure its URL/SHA-256.
+- **Other retained fleet profiles:** Windows Store packaging/signing and
+  MenuetOS target-kernel acceptance remain outside the tested Windows desktop
+  and Linux hosts. Their Can Emit result is not native qualification.
+
+The [environment receipt](tools/fast/evidence/agent8-environment-2026-11-27.json)
+records tool availability, actual host architecture, KVM availability and the
+empty remote list. The capability matrix distinguishes **Can Emit / Can Load /
+Can Execute / Native Verified**. Native OS verification is true only for the
+Linux and Windows desktop rows. Ten Wasm profiles have engine execution proof,
+which is not foreign-kernel native verification. Existing registry language
+certification history is retained as history, not silently updated.
+
+### Guardrails, preservation and cleanup
+
+All WSL compilation/testing uses
+`flock -E 75 -w 300 /tmp/sovren_wsl.lock bash -lc "..."`, with exit 75 retried.
+Individual test processes use `timeout -k 2s 15s`,
+`ulimit -v 1048576` and `ulimit -c 0`; Python bytecode writing is disabled.
+The sequential regression harness bounds each test separately. Actual
+Windows child processes use 15 second deadlines; POSIX RLIMIT_AS does not
+apply to those native processes. No master quick run, new shipping mode,
+syntax sugar, QNX target, cached translation result or weakened resource
+ceiling was introduced. Full master-roadmap certification is not claimed.
+
+The locked `compiler.old-cport` and legacy `linux/arm64/compiler` SHA-256
+digests are unchanged. Source, executable mode, pins and exact receipt links
+are checked by the final audit. The native Windows compiler replacement has
+actual Windows fixed-point and runtime receipts. A fresh native Windows pinned
+installation gate also verifies both command launchers, Unicode/empty argv,
+check/fmt/doctor/LSP, update opt-out and installed-file tamper refusal. It found
+and corrected a packaging omission: the maintained compiler needs the current
+tools/fast/rt.sov runtime source in the Windows release profile. The compiler
+and runtime are now pinned and installed together. The initial missing-runtime
+failure is retained in agent8-windows-cli-initial-2026-11-27.json.
+
+Automatic approval review rejected deletion of two own temporary Chrome
+profiles with **"blocked by policy"**. They remain outside Git in this chat's
+Windows `work/chrome-agent8-profile` and `work/browser-current/profile`
+directories. No alternate deletion method was attempted after either
+rejection. The validation dependencies were WABT 1.0.34 and wasm-tools 1.263.0
+(on PATH), plus Windows Node 24.21.0, Wasmtime 50.0.1 and Chrome
+158.0.8127.38. Downloaded validator executables are temporary dependencies,
+not shipping components or translation caches. Other WSL build scratch is cleaned at closeout; the shared lock and
+other agents' temporary files are not removed.
+
+---
+
 ## 2026-11-27 resolved CFI landing pads
 
 Task symbols and all three entry-selection routes on both backends now point

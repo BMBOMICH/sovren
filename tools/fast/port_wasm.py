@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Compile Sovren through the Part 1 frontend to a Wasm32 module.
+"""Compatibility entry for the prebuilt native Sovren Wasm writers.
 
-The Part 1 frontend is unchanged: it is the promoted Linux x86-64 compiler.
-Its single-pass ELF image is translated by the first-party static x86->Wasm
-backend in tools/wasm/wasm_backend.c (the same backend that emits its own
-LEB128 sections and helper bodies).  This tool only supplies the process and
-file plumbing, so it leaves no build cache in the tree.
+build_driver is retained only as an independent maintenance/test oracle.
+User compilation performs one native invocation, with no generated C, linker,
+temporary ELF, persisted build cache, or Python/C backend in the driver.
 """
 from __future__ import annotations
 import argparse, os, subprocess, sys, tempfile
@@ -39,29 +37,12 @@ def build_driver(work: Path) -> Path:
 
 
 def compile_wasm(src: Path, out: Path, variant: int) -> int:
-    with tempfile.TemporaryDirectory(prefix="sovren-wasm-") as td:
-        work = Path(td)
-        driver = build_driver(work)
-        elf = work / "frontend.elf"
-        p = subprocess.run(
-            # --no-simd: the AVX2 string kernels use VEX encodings the x86->wasm
-            # translator cannot decode, so this path builds the byte-loop variants
-            # of the same three kernels (identical ABI, identical semantics).
-            [str(FRONTEND), "--no-simd", str(src), "-o", str(elf)],
-            cwd=ROOT, capture_output=True, text=True,
-        )
-        if p.returncode != 0:
-            sys.stdout.write(p.stdout)
-            sys.stderr.write(p.stderr)
-            return p.returncode
-        q = subprocess.run(
-            [str(driver), str(elf), str(out), str(variant)],
-            cwd=ROOT, capture_output=True, text=True,
-        )
-        if q.returncode != 0:
-            sys.stderr.write(q.stdout + q.stderr)
-            return q.returncode
-    return 0
+    from build_wasm_direct import PROFILES
+    profiles = {value: key for key, value in PROFILES.items()}
+    if variant not in profiles:
+        raise ValueError("unknown retained Wasm profile")
+    driver = ROOT / "compilers/webassembly" / profiles[variant] / "compiler"
+    return subprocess.call([str(driver), str(src), "-o", str(out)], cwd=ROOT)
 
 
 def main() -> int:

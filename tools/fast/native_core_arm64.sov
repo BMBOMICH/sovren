@@ -2428,7 +2428,7 @@ expand root bn:
                  poke_i64(stk_p,top * 8,le + 1)
   if bad is 0
     dummy: canonical_modules()
-    m: load_into(rtpath, fbuf_tab, 65536)
+    m: load_into(rtpath, fbuf_tab, 3145727)
     if m > 0
       span_cp(fbuf_tab, 0, m)
       poke_byte(src_out,exp_out,10)
@@ -7062,7 +7062,7 @@ defer_emit base:
 append_rt p n:
   if band(psc,2) is 0 
        return n
-  m: load_into(rtpath, fbuf_tab, 65536)
+  m: load_into(rtpath, fbuf_tab, 3145727)
   if m <= 0 
        return n
   i: 0
@@ -11501,15 +11501,11 @@ main argc argv:
         tail: nlen
         if peek_byte(in_buf,slen - 1) is 10
           tail: slen
-        m: 0 - 1
-        if tail + 65538 < INPUT_LEN
-          m: load_into(rtpath,in_buf + tail,65536)
-        if not
-          m: load_into(rtpath,fbuf_tab,65536)
-          if m > 0
-            if tail + m + 2 >= INPUT_LEN
-              return report(46)
-            dummy: copy_str(fbuf_tab,m,in_buf + tail)
+        if tail + 2 >= INPUT_LEN
+          return report(46)
+        m: load_into(rtpath,in_buf + tail,INPUT_LEN - tail - 2)
+        if m <= 0
+          return report(46)
         if m > 0
           if tail is slen
             if lno > 0

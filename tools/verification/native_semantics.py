@@ -6,6 +6,9 @@ import signal
 import tempfile
 from common import ROOT, constrain, pins, report, run, sha
 
+def unsafe_body(text):
+    return body("unsafe:\n" + "".join("    " + line + "\n" for line in text.splitlines()))
+
 def body(text):
     return "main:\n" + "".join("    " + line + "\n" for line in text.splitlines())
 
@@ -27,12 +30,12 @@ case("immutable-write",body("immutable answer: 42\nanswer: 9\nprint answer"),rej
 case("immutable-repeat-declaration",body("immutable answer: 42\nimmutable answer: 9"),reject=True)
 case("forward-text",body("print greeting()")+"greeting:\n    return \"hello\"\n","hello\n")
 case("forward-text-chain",body("print first()")+"first:\n    return second()\nsecond:\n    return \"hello\"\n","hello\n")
-case("text-reinterpretation",body('x: "hello"\nprint as text x'),"hello\n")
-case("low-text-trap",body("x: 65\nprint as text x"),trap=True)
-case("low-text-return-trap","cast x:\n    return as text x\n"+body("print cast(7)"),trap=True)
-case("call-pointer","double n:\n    return n * 2\n"+body("print cfunc(addr_of double,21,0,0,0,0,0)"),"42\n")
-case("forward-address-root", "unused:\n    return 0\n"+body("pointer: addr_of later\nprint cfunc(pointer,21,0,0,0,0,0)")+"later n:\n    return n * 2\n", "42\n")
-case("forward-address-parentheses", "unused:\n    return 0\n"+body("print cfunc(addr_of later,21,0,0,0,0,0)")+"later n:\n    return n * 2\n", "42\n")
+case("text-reinterpretation",unsafe_body('x: "hello"\nprint as text x'),"hello\n")
+case("low-text-trap",unsafe_body("x: 65\nprint as text x"),trap=True)
+case("low-text-return-trap","cast x:\n    unsafe:\n        return as text x\n"+unsafe_body("print cast(7)"),trap=True)
+case("call-pointer","double n:\n    return n * 2\n"+unsafe_body("print cfunc(addr_of double,21,0,0,0,0,0)"),"42\n")
+case("forward-address-root", "unused:\n    return 0\n"+unsafe_body("pointer: addr_of later\nprint cfunc(pointer,21,0,0,0,0,0)")+"later n:\n    return n * 2\n", "42\n")
+case("forward-address-parentheses", "unused:\n    return 0\n"+unsafe_body("print cfunc(addr_of later,21,0,0,0,0,0)")+"later n:\n    return n * 2\n", "42\n")
 case("exception-cross-call","fail x:\n    raise x\n    return 0\n"+body("try\n    print 1 + fail(42)\nexcept e\n    print e"),"42\n")
 case("exception-arguments","fail:\n    raise 42\n    return 0\nadd a b c:\n    return a + b + c\n"+body("try\n    print add(1,fail(),3)\nexcept e\n    print e"),"42\n")
 case("exception-recursive","fail n:\n    if n is 0\n        raise 42\n    return 1 + fail(n - 1)\n"+body("try\n    print fail(100)\nexcept e\n    print e"),"42\n")

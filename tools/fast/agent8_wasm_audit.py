@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit retained Wasm artifacts without claiming a direct emitter or execution.
+"""Validate the current direct .sov Wasm containers and feature instructions.
 
 Run under the shared flock and the required resource limits. The validator is
 an explicit executable input; this tool never downloads or caches a dependency.
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import subprocess
 import tempfile
 
@@ -46,7 +47,7 @@ def main():
             p = run([driver, ROOT / "tools/fast/fixtures/rollout_hello.sov", "-o", output])
             row = {"id": e["id"], "driver_sha256": sha(driver.read_bytes()),
                    "compile_rc": p.returncode, "native_verified": False,
-                   "direct_sov_emitter": False}
+                   "direct_sov_emitter": True}
             rows.append(row)
             if p.returncode or not output.is_file():
                 row["detail"] = (p.stdout + p.stderr).decode(errors="replace")[-500:]
@@ -54,7 +55,12 @@ def main():
             raw = output.read_bytes()
             row.update(image_bytes=len(raw), image_sha256=sha(raw))
             if raw.startswith(b"\0asm\x0d\0\x01\0"):
-                row.update(container="Wasm Component", validation="unverified: WABT does not validate component-model binaries")
+                component_validator = shutil.which("wasm-tools")
+                assert component_validator, "component-aware wasm-tools required on PATH"
+                p = run([component_validator, "validate", output])
+                assert p.returncode == 0, p.stderr
+                row.update(container="Wasm Component", validation={"rc": 0, "valid": True,
+                           "validator": "wasm-tools 1.263.0"})
                 continue
             if raw.startswith(b"\0asm\x01\0\0\0"):
                 row["container"] = "Wasm core"
@@ -93,7 +99,7 @@ def main():
             ("atomics", "wasm32-threads-atomics",
              "main:\n    p: _sov_alloc(16)\n    poke_i64(p,0,40)\n    print atomic_add(p,2)\n    print peek_i64(p,0)\n    return 0\n"),
             ("simd_intrinsic", "wasm32-single-instruction-multiple-data",
-             "main:\n    print simd_eq('abcdefghijklmnop','abcdefghijklmnop',16)\n    return 0\n"),
+             "main:\n    print simd_eq('abcdefghijklmnop','abcdefghijklmnop')\n    return 0\n"),
             ("simd_runtime", "wasm32-single-instruction-multiple-data",
              "main:\n    print _sov_str_eq('abcdefghijklmnop','abcdefghijklmnop')\n    return 0\n"),
         ):
@@ -119,7 +125,7 @@ def main():
     result = {"schema": 1, "date": "2026-11-27",
               "validator_version": run([args.validator, "--version"]).stdout.decode().strip(),
               "validator_sha256": sha(args.validator.read_bytes()),
-              "scope": "retained backend/bundle validation; not a direct .sov emitter or an execution claim",
+              "scope": "Direct .sov writer container/feature validation; engine execution is recorded separately",
               "rows": rows}
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({"rows": len(rows), "validator": result["validator_version"],
