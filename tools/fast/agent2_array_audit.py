@@ -17,9 +17,9 @@ def run(cmd):
 
 def sha(x):return hashlib.sha256(x).hexdigest()
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--repeat',type=int,default=5);ap.add_argument('--output');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--repeat',type=int,default=5);ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0));os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-    cc=ROOT/'compilers/linux/compiler';samples={'sov':[],'gcc':[]};walls={k:[] for k in samples}
+    cc=ROOT/a.compiler;samples={'sov':[],'gcc':[]};walls={k:[] for k in samples}
     with tempfile.TemporaryDirectory(prefix='sov-agent2-sum-') as td:
         t=Path(td);ss=t/'sum.sov';cs=t/'sum.c';ss.write_text(SOV);cs.write_text(C);images={k:t/k for k in samples}
         for cmd in ([cc,ss,'-o',images['sov']],['gcc','-O3','-march=native',cs,'-o',images['gcc']]):

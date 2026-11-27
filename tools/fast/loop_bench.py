@@ -117,7 +117,7 @@ def main():
             cflags=['-O3','-march=native']
             twin=SUM_C
             expected=b'49950000000\n'
-        sov_flags=['--unsafe']
+        sov_flags=[]
         if a.only=='blur':
             src=ROOT/'tests/goose/blur.sov'
             twin=(ROOT/'tools/fast/twins/goose/blur.c').read_text()

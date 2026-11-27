@@ -99,16 +99,38 @@ def sources(name):
 '''
     return sov,c,request*count,count,'HTTP/1.0 POST request serialization and result copy; allocations included; no sockets, TLS handshake or transport'
 
-def inventory():
-    files=sorted(str(p.relative_to(ROOT)) for p in (ROOT/'library').rglob('*.sov'))
-    regex=[p for p in files if any(w in Path(p).stem.lower() for w in ('regex','regexp','pcre'))]
-    threads=[p for p in files if any(w in Path(p).stem.lower() for w in ('thread','spawn','channel'))]
-    return [dict(name='broader-regex',status='unverified',reason='No named regex engine/fixture under library; string search and match_score are not regex.',candidates=regex),dict(name='lz4-block-throughput',status='unverified',reason='library/core/lz*.sov implement a distinct custom window/token format; supplementary custom-codec rows cannot close LZ4.'),dict(name='http-transport-throughput',status='unverified',reason='Request serialization is measured separately. End-to-end socket throughput has no pinned independent transport fixture.'),dict(name='tls-handshake-and-transport',status='unverified',reason='Full TLS 1.3/PKIX protocol correctness and independent throughput fixture remain open; AES/SHA or HTTP construction cannot close this row.',source='library/net/tls.sov',source_sha256=sha((ROOT/'library/net/tls.sov').read_bytes())),dict(name='multithread-contention',status='unverified',reason='Atomic instruction semantics have a separate gate, but no named thread/spawn/channel library API or pinned 1/2/4/8-thread contention fixture is present. Process contention is not substituted.',candidates=threads)]
+def inventory(compiler):
+    """Require actual fresh, hash-matched benchmark rows for every domain."""
+    expected=sha(compiler.read_bytes()); rows=[]
+    for name,evidence,minimum in [
+        ('broader-regex','agent2-regex',6),
+        ('lz4-block-throughput','agent2-lz4',2),
+        ('http-and-tls-transport','agent2-transport',6),
+        ('multithread-contention','agent2-contention',8),
+    ]:
+        path=ROOT/'tools/fast/evidence'/(evidence+'.json')
+        if not path.exists():
+            rows.append(dict(name=name,status='unverified',reason='Fresh executable evidence is absent',evidence=str(path.relative_to(ROOT))))
+            continue
+        data=json.loads(path.read_text())
+        measured=data.get('rows',[])
+        ok=data.get('compiler_sha256')==expected and data.get('passed') is True and len(measured)>=minimum
+        ok=ok and all(len(r.get('samples_ns',{}).get('sov',[]))>=3 and len(r.get('samples_ns',{}).get('gcc',[]))>=3 for r in measured)
+        if name=='http-and-tls-transport':
+            ok=ok and {r['name'] for r in measured}=={'http-loopback','tls12-loopback','tls13-loopback'}
+            ok=ok and all(r.get('status')=='verified' for r in measured)
+        if name=='multithread-contention':
+            ok=ok and {(r['threads'],r['shared']) for r in measured}=={(n,shared) for n in (1,2,4,8) for shared in (False,True)}
+            ok=ok and all(r.get('unique_ticket_sum_verified') is True for r in measured)
+        rows.append(dict(name=name,status='verified' if ok else 'unverified',evidence=str(path.relative_to(ROOT)),scope=data.get('scope'),rows=len(measured),historical_row_closed=False))
+    return rows
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--only',choices=['lz-repetitive','lz-random','http-serialize']);ap.add_argument('--repeat',type=int,choices=range(1,8),default=3);ap.add_argument('--inventory-only',action='store_true');ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0));os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-    cc=ROOT/a.compiler;report=dict(schema=1,compiler_sha256=sha(cc.read_bytes()),canonical_rule='Supplementary fixtures pinned 2026-11-27; never close missing Nov 17 originals or different algorithms/scopes.',host=list(os.uname()),supplementary=[],open_rows=inventory(),complete=False)
+    cc=ROOT/a.compiler;report=dict(schema=1,compiler_sha256=sha(cc.read_bytes()),canonical_rule='Supplementary fixtures pinned 2026-11-27; never close missing Nov 17 originals or different algorithms/scopes.',host=list(os.uname()),supplementary=[],domain_rows=inventory(cc))
+    report['open_rows']=[r for r in report['domain_rows'] if r['status']!='verified']
+    report['complete']=not report['open_rows']
     if not a.inventory_only:
         with tempfile.TemporaryDirectory(prefix='sov-domain-audit-') as td:
             t=Path(td)

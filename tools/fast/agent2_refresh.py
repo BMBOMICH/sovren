@@ -10,6 +10,17 @@ import os,resource,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 JOBS=[
+ ('agent2_div_width.py','div-width',[]),
+ ('agent2_frame_stores.py','frame-stores',[]),
+ ('agent2_collections.py','collections',[]),
+ ('agent2_collections.py','collections-arm64',['--arm64']),
+ ('agent2_regex.py','regex',['--repeat','3']),
+ ('agent2_lz4.py','lz4',['--repeat','3']),
+ ('agent2_tls_records.py','tls-records',[]),
+ ('agent2_transport.py','transport',['--repeat','3']),
+ ('agent2_contention.py','contention',['--repeat','5']),
+ ('agent2_recursive.py','recursive-specialization',[]),
+ ('agent2_loop_hoist.py','loop-hoist',[]),
  ('body_inline.py','body-inline',[]),
  ('loop_unroll.py','runtime-unroll',[]),
  ('agent2_affine.py','affine',[]),

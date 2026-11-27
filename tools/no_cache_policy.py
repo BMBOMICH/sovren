@@ -27,6 +27,14 @@ EXT = re.compile(r'\.(?:ac(?:\.bin)?|lsug|sug|plk|deepoc|state_o|state)\b|\.preb
 # Written justification for each inherited construct. Re-freezing after a
 # source edit is only legitimate after reading the diff and adding a note here.
 REVIEW = {
+    'tools/fast/native_core.sov::ips_ce id depth':
+        'Reviewed 2026-11-27: bounded pure integer evaluation uses at most 64 '
+        'anonymous arena frames and 2048 full-key entries. Every call-site evaluation '
+        'advances an anonymous generation tag; only successful values are installed, '
+        'and inputs/outputs remain small checked integers. It performs no file I/O, '
+        'never opens or writes an artifact/sidecar and cannot reuse a result in a '
+        'later process or generation. Unsupported effects/loads, backward edges, '
+        'cycles and exhausted depth/step budgets preserve the original runtime call.',
     'compilers/shared/cx86_p1.sov::scutr s st':
         'word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. '
         'Both globals start at 0 in every fresh process. Pure in-run reuse of a pure '

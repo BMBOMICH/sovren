@@ -419,6 +419,13 @@ _sov_wipe p n:
          return 0
     if n < 1 
          return 0
+    # Preserve the observable zero-on-release contract with the same
+    # page-bounded native stores used by public memset. Small wipes keep
+    # the call-free scalar path; unsupported CPUs retain its exact tail.
+    if n >= 256
+        if rt_simd_ready is 1
+            simd_set(p, 0, n)
+            return 0
     i: 0
     # P0.8: four stores per iteration, no call per quadword.  A 32-byte block
     # (the churn case) is one pass here instead of four calls to _sov_w8.
@@ -769,19 +776,7 @@ _sov_free_slow p:
         # P2.6/P0.8: inline the wipe body into the validated free path.  The
         # 32-byte churn block is one pass and every exit-71/73/header check
         # remains above it; larger classes retain the same bounded tails.
-        wi: 0
-        as long as wi + 32 <= cap
-            poke_i64(p, wi, 0)
-            poke_i64(p, wi + 8, 0)
-            poke_i64(p, wi + 16, 0)
-            poke_i64(p, wi + 24, 0)
-            wi: wi + 32
-        as long as wi + 8 <= cap
-            poke_i64(p, wi, 0)
-            wi: wi + 8
-        as long as wi < cap
-            poke_byte(p, wi, 0)
-            wi: wi + 1
+        dummy: _sov_wipe(p, cap)
         poke_i64(p, -8, RT_MAGIC_DEAD)
         poke_i64(p, -16, peek_i64(rt_base, bshl(k, 3)))
         poke_i64(rt_base, bshl(k, 3), p)
@@ -1282,7 +1277,9 @@ _sov_strcat a b:
     if b is 0 
          b: rt_base
     la: _sov_strlen(a)
-    lb: _sov_strlen(b)
+    lb: la
+    if b is not a
+        lb: _sov_strlen(b)
     need: la + lb + 1
     # Append in place when the left side is the most recent class allocation:
     # this is the `s: str_cat(s, x)` builder idiom and keeps RSS flat.

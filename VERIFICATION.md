@@ -5373,3 +5373,47 @@ After this stage, 175/175 values, 25/25 effects, 18/18 native thread cases and
 matches three fresh self-host generations; independent seed builds match.
 The unchanged ARM64 self-host chain and launcher build pass. This certifies
 no new language behavior on ARM64 and no eight-thread performance target.
+
+## 2026-11-27 — Agent 2 recursion, guarded reduction and domain audit
+
+This entry supersedes the measurements and missing-domain inventory in the preceding Agent 2 entry. Work continues on whole-program breadth and the measured parity misses; this is an intermediate verified batch.
+
+The store emitter now accounts for frame-addressed locals even when a local is never loaded. An unread store previously allowed an invalid frameless function. Eight focused cases and the allocator/HMAC regression gates pass. Bounded recursive integer interpretation uses complete argument keys, fresh per-call generation tags, depth/work limits and exact checked small-integer arithmetic. Unknown effects, reads, cycles, wide values and exhausted budgets keep runtime calls. Self-recursive summaries support one bounded peel with rebuilt argument chains and source positions.
+
+Whole invariant inner loops can move only before definitely entered outer loops, with invariant inputs, no invalidating writes/calls, and retained checked arithmetic. The checked AVX2 reduction accepts nonnegative 31-bit blocks under a proven count/accumulator bound; a wide or negative element resumes ordered checked scalar evaluation. Array reduction of unchanged data is now hoisted across the outer loop, so its logical work rate is not physical memory bandwidth. Runtime div/mod uses unsigned 32-bit division only after both complete operands fit; signed/wide operands and checked traps retain their original path.
+
+Library changes add signed large-vector radix sorting, one-probe dictionary insertion, direct decimal construction, bounded small-buffer copies, wide allocator wiping and one string-length scan for self concatenation. Both ISA collection gates cover signed extremes, duplicates, threshold sizes, dictionary growth/replacement and legacy layouts.
+
+Fresh full sweep: **90/90**, 177.92 seconds, with 15-second bounded children, 1 GiB address-space caps and the shared WSL lock. Both shipped compilers reproduce three generations. Math, blur, integer/floating matmul, memory set/copy and find pass. No public optimization flags, disk caches, sugar, assembler changes or locked old-cport changes.
+
+| Fixture | Sovren ms | GCC ms | old-cport ms | Sovren/GCC |
+| --- | ---: | ---: | ---: | ---: |
+| lcg | 127.569 | 197.059 | 298.712 | 0.647 |
+| fnv | 52.027 | 37.462 | 114.506 | 1.389 |
+| fib | 2.317 | 12.524 | 37.556 | 0.185 |
+| tak | 2.466 | 3.839 | 6.930 | 0.642 |
+| bintrees18 | 567.458 | 154.420 | unavailable | 3.675 |
+| sortqs | 84.046 | 115.549 | 84.491 | 0.727 |
+| findscan | 30.223 | 209.916 | 3362.857 | 0.144 |
+| dict100k | 47.827 | 10.519 | unavailable | 4.547 |
+| divbench | 187.054 | 380.624 | 436.076 | 0.491 |
+| loopsum | 6.393 | 22.800 | 58.760 | 0.280 |
+| alloc | 165.544 | 45.194 | 366.882 | 3.663 |
+| strcat | 99.653 | 507.758 | unavailable | 0.196 |
+| io | 79.383 | 37.101 | unavailable | 2.140 |
+
+Eight of thirteen current integer fixtures meet GCC parity. FNV, the newly pinned depth-18 tree and dictionary fixtures, allocation and I/O remain measured misses. Original November 17 missing fixtures remain missing; no replacement closes them. The input/source/output hashes, baseline errors and fresh serial alternating samples are recorded in agent2-integer-audit.json.
+
+All **10/10 numeric ceilings** in the current section 4A.4 inventory are met, including checked reduction; this inventory includes separate memory set/copy rows and supplementary CRC and never implies recovery of ten original rows. The work/time scopes and nominal-cycle models remain explicit.
+
+| Domain audit | Fresh executed coverage | Qualification |
+| --- | --- | --- |
+| Byte regex | 311 semantic/rejection cases; six paired throughput fixtures | Thompson NFA syntax including classes, alternation, anchors, grouping, quantifiers and ambiguous misses; compile/setup excluded |
+| Standard LZ4 block | 57 interoperability/malformed-input cases; repetitive and random throughput | Cross-decodes with system liblz4; distinct from the historical custom LZ format |
+| TLS records and HKDF | 112 independent OpenSSL/Python oracle cases | Valid/tampered/short records, unchanged plaintext and sequence on rejection, RFC 5869 boundaries |
+| HTTP/TLS transport | Six full-response loopback rows | Two body sizes each for HTTP, TLS 1.2 and TLS 1.3; ephemeral CA, chain and hostname verification; no trust bypass |
+| Native contention | Eight timed 1/2/4/8-thread shared/separate rows | Actual pthread workers execute emitted Sovren atomics; unique TIDs and full ticket sums; C host supplies thread lifecycle |
+
+These are new pinned domain benchmarks. TLS timings are not complete RFC/PKIX certification, and the pthread host is not a public Sovren spawn API. Measured domain performance gaps are retained. In particular, verified TLS handshakes/transport can be substantially slower than OpenSSL. The audited domain benchmark inventory is complete for these named fixtures.
+
+Compiler SHA-256: x86-64 `0c16cba78ce51588e2813ed62307b37056af6b69792e37ba0d78ddacc64a0718`; ARM64 `77ea269012efcbd65851764011f6c280c7907bb1d6294503230f5e04fd5feaa9`. Native ARM64 throughput remains unverified because this environment exposes x86-64 hardware and ARM64 QEMU only.

@@ -156,7 +156,57 @@ pop rax
     jmp .Llir_x_vec_code2_done
 .Llir_x_vec_code2_available:
 
+    # Nonnegative 31-bit elements admit exact vector accumulation. With at
+    # most 2^30 remaining elements and 0 <= initial <= 2^61-1 every scalar
+    # prefix is below 2^62. Test every 16-element block before committing it;
+    # a wide/negative element restores that block and resumes checked scalar
+    # addition at its first element. No integer prefix overflow is hidden.
+    test rax,rax
+    js .Llir_x_vec_code2_scalar
+    mov rcx,0x1fffffffffffffff
+    cmp rax,rcx
+    ja .Llir_x_vec_code2_scalar
+    mov rcx,r11
+    sub rcx,r10
+    cmp rcx,0x40000000
+    ja .Llir_x_vec_code2_scalar
+    vpxor ymm14,ymm14,ymm14
+    lea r8,[r11-15]
+.Llir_x_vec_code2_small:
+    vmovdqu ymm0,[rdi+r10*8]
+    vmovdqu ymm1,[rdi+r10*8+32]
+    vpor ymm15,ymm0,ymm1
+    vpaddq ymm0,ymm0,ymm1
+    vpaddq ymm14,ymm14,ymm0
+    vmovdqu ymm0,[rdi+r10*8+64]
+    vmovdqu ymm1,[rdi+r10*8+96]
+    vpor ymm15,ymm15,ymm0
+    vpor ymm15,ymm15,ymm1
+    vpaddq ymm0,ymm0,ymm1
+    vpaddq ymm14,ymm14,ymm0
+    vpsrlq ymm15,ymm15,31
+    vptest ymm15,ymm15
+    jnz .Llir_x_vec_code2_wide
+    add r10,16
+    cmp r10,r8
+    jl .Llir_x_vec_code2_small
+    jmp .Llir_x_vec_code2_fold
+.Llir_x_vec_code2_wide:
+    vpsubq ymm14,ymm14,[rdi+r10*8]
+    vpsubq ymm14,ymm14,[rdi+r10*8+32]
+    vpsubq ymm14,ymm14,[rdi+r10*8+64]
+    vpsubq ymm14,ymm14,[rdi+r10*8+96]
+.Llir_x_vec_code2_fold:
+    vextracti128 xmm1,ymm14,1
+    vpaddq xmm0,xmm14,xmm1
+    vpsrldq xmm1,xmm0,8
+    vpaddq xmm0,xmm0,xmm1
+    vmovq rcx,xmm0
+    add rax,rcx
+.Llir_x_vec_code2_scalar:
     lea r8,[r11-3]
+    cmp r10,r8
+    jge .Llir_x_vec_code2_done_avx
 .Llir_x_vec_code2_again:
     vmovdqu ymm0,[rdi+r10*8]
     vmovq rcx,xmm0

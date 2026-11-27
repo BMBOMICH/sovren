@@ -232,13 +232,13 @@ main:
         start = core.index(marker); end = core.index('    if ipse_op is IROP_RET\n', start)
         chunk = core[start:end]
         mutants = [
-            ('wrong-rhs', chunk.replace('        ipse_y: peek_i64(arena + IPS_MAP,ipse_b * 8)\n', '        ipse_y: ipse_x\n', 1), 'matrix'),
-            ('lost-row-type', chunk.replace('band(ipse_w0,16777215)', 'band(ipse_w0,255)', 1), 'trace'),
-            ('integer-evaluates-float', chunk.replace('      if mode is 1\n        return 0 - 1\n', '', 1), 'effects'),
+            ('wrong-rhs', core[:start] + chunk.replace('        ipse_y: peek_i64(arena + IPS_MAP,ipse_b * 8)\n', '        ipse_y: ipse_x\n', 1) + core[end:], 'matrix'),
+            ('lost-row-type', core[:start] + chunk.replace('band(ipse_w0,16777215)', 'band(ipse_w0,255)', 1) + core[end:], 'trace'),
+            ('integer-evaluates-float', core.replace('    if ice_op is IROP_CALL\n', '    if ips_freads(ice_op) > 0\n      ice_value: peek_i64(ice_frame,ice_a * 8)\n    if ice_op is IROP_CALL\n', 1), 'effects'),
         ]
         for name, changed, target in mutants:
-            assert changed != chunk
-            src = t / (name + '.sov'); text = core[:start] + changed + core[end:]
+            assert changed != core
+            src = t / (name + '.sov'); text = changed
             if target == 'trace': text = text.replace(FLOAT_CLONE, FLOAT_CLONE + TRACE, 1)
             src.write_text(text); compiler = t / name
             p = run([cc, src, '-o', compiler, '--unsafe', '--allow-fs']); assert p.returncode == 0, (name, 'mutant build', p.returncode, p.stderr[-400:])
