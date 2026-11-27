@@ -15,8 +15,8 @@ use.sov:1:4:  error: removed syntax 'use:': write one 'use <module>' line per mo
 ```
 
 The verification scope of the shipped parsers is recorded in
-[CURRENT_SCOPE.md](CURRENT_SCOPE.md). Examples here do not certify unshipped
-generic, foreign ABI, or concurrency extensions.
+[CURRENT_SCOPE.md](CURRENT_SCOPE.md). The x86-64 value extensions below are exercised by `tools/fast/p5_values.py`.
+Examples here do not certify generic, foreign ABI, or concurrency extensions.
 
 ## Program arguments
 
@@ -45,7 +45,10 @@ or executable; the program arguments start at index 1.
 | `task_name param param:` | task definition (up to 7 parameters) |
 | `if <expr>` | conditional block; `if not` is the else-branch of the nearest `if` |
 | `as long as <expr>` | loop block, retested at the top |
-| `enum Name:` | enum declaration with one variant per indented line |
+| `enum Name:` | enum declaration with one variant per indented line, optionally carrying one scalar payload |
+| `struct Name:` | reference struct with one `field Type` per indented line |
+| `repeat <expr>:` | evaluate a nonnegative i64 count once and execute the block that many times |
+| `forever:` | unconditional loop; `leave` exits |
 | `match <expr>:` | native dispatch with indented named arms and optional `_:` |
 | `as long as 1` | loop forever (`leave` exits) |
 | `scoped` | block whose arena cursor is restored on exit |
@@ -64,12 +67,24 @@ They are not statements and cannot appear indented inside a task.
 print <expr>
 return <expr>
 leave
+stop
 defer <statement>
 wipe <expr>
 secret name: <expr>
 unsafe:
     <statements>
 ```
+
+`stop` flushes buffered output and exits the process with status zero.
+
+`defer` accepts a call, print, wipe, expression, or assignment to an existing
+binding. Its statement is compiled once into a native block and called in LIFO
+order on scope exit, `leave`, `return`, and failure propagation. Local values
+are read when the block executes. Deferred declarations, block headers,
+control transfer, and `?` are rejected. No deferred source is reparsed.
+
+The former `do:` loop spelling and `print value count times` repetition form
+are rejected. Use the native `forever:` and `repeat count:` block constructs.
 
 `unsafe:` is a block that disables the checked-arithmetic guards and the
 pointer-class checks for the statements it contains.
@@ -80,7 +95,8 @@ pointer-class checks for the statements it contains.
 literal      123   -7   9223372036854775807   'text'   "text"
 name         x, task_name
 call         f(a, b), f()
-index/offset peek_byte(p, i), peek_i64(p, i * 8), bounds_i64(p, i, len)
+index        values[i], record.field
+raw memory   peek_byte(p, i), peek_i64(p, i * 8), bounds_i64(p, i, len)
 cast         v as text, v as ptr        (reinterpret; the value is unchanged)
 unary        - x, not x
 binary       + - * / % & | ^ << >> = is != <= >= < > and or
@@ -195,3 +211,193 @@ There is no assignment expression and no `=` operator: `=` is comparison, and
 * One statement per line; a second statement on a line is a syntax error.
 * A `secret` local cannot be passed directly to `print`; the compiler reports
   the source position instead of emitting an output path.
+
+## Native typed values (x86-64)
+
+Every form in this section has its own parser/code-generation path. There is
+one compiler mode. No form generates or reparses source text. `u8`, `u16`,
+`u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `f32`, and `f64` are reserved type
+constructor names and cannot name a top-level task, global, struct, or variant.
+
+### Scalars and parameters
+
+`u8(255)`, `i16(-32768)`, `f32(1.5)`, and `f64(42)` are explicit checked
+conversions. Narrow integer conversions trap outside the destination range.
+Unsigned division, remainder, comparisons, right shift, and decimal printing
+use unsigned operations, including the upper half of u64. Unsigned add,
+subtract, and multiply trap on overflow. f32 storage occupies four bytes and
+f32 operations round to binary32 precision. Floating values are carried as
+binary64 register values between f32 operations. Float-to-integer conversion
+through these constructors is currently rejected.
+
+A task parameter may name its exact type after its name:
+
+```sov
+increment value u8:
+    return value + u8(1)
+
+main:
+    print increment(u8(41))
+```
+
+An unannotated word parameter and integer literal have type i64. Assignment,
+operators, typed arguments, and explicit return paths must agree on their
+exact types. There are no implicit integer-width, signedness, aggregate, or
+f32/f64 conversions. Return types are inferred from explicit returns. Define
+a task producing or accepting non-i64 values before calling it: a forward
+call cannot acquire a different type after code has been emitted. Forward
+calls between legacy i64 tasks remain valid. Falling through a typed task
+is not a typed return guarantee; write an explicit return on every path.
+
+### Arrays and slices
+
+```sov
+first values array[u8]:
+    return values[0]
+
+main:
+    values: array(u8, 4)
+    values[0]: u8(42)
+    print first(values)
+    print values.len
+```
+
+`array(Type, count)` allocates zero-initialized scalar elements with the
+specified physical width. The count is an i64 expression evaluated once.
+The descriptor and elements share one owned allocation. Arrays are reference
+values; assigning the reference preserves the element type. `a[i]` and
+`a[i]: value` check both lower and upper bounds before accessing storage,
+including in an `unsafe:` block. `.len` is read-only. Array parameters use
+`array[Type]`.
+
+`slice(ptr, len)` creates a checked byte slice. Its raw pointer provenance and
+backing-storage lifetime require an explicit `unsafe:` block; the constructor
+still rejects negative lengths, nonempty null pointers, and address overflow.
+The caller must keep the backing storage live. Slice parameters use `slice`.
+Indices produce u8 values. `.ptr` on an array or slice requires `unsafe:` and
+`.len` is read-only. There is no implicit conversion between an owned array
+and a borrowed slice.
+
+### Structs
+
+```sov
+struct Record:
+    tag u8
+    value i64
+
+main:
+    record: Record(u8(1), 42)
+    record.value: 99
+    print record.value
+```
+
+Fields currently accept scalar types. Fields use their declared physical
+width and natural alignment. Constructors require one exactly typed argument
+per field in declaration order, evaluated left to right. Structs are reference
+values, with checked named field access. Unknown fields, duplicate fields,
+wrong arity, and mismatched stores are errors. Nested/recursive aggregate
+fields are not implemented. A `private struct` constructor and its fields
+remain inside the declaring module.
+
+### Payload enums and primitive propagation
+
+An enum with at least one payload has boxed sum values. A payload variant is
+constructed with one exactly typed scalar argument. A nullary variant of that
+sum is constructed with empty parentheses. Plain enums without payloads retain
+their existing named constant form. A payload arm binds one name:
+
+```sov
+enum Packet:
+    Empty
+    Data u8
+
+show packet Packet:
+    match packet:
+        Empty:
+            print 0
+        Data value:
+            print value
+
+main:
+    show(Data(u8(42)))
+    show(Empty())
+```
+
+Payload bindings are visible only in their active arm, including nested
+matches. Each binding must use a fresh local name. Exhaustiveness and duplicate
+arm checks use the complete enum owner. Dense tags retain the native relative
+jump table; sparse integer matches retain the comparison fallback. Invalid
+tags trap. Limits are 15 enum owners, 64 variants/arms, and 16 nested matches.
+
+The primitive postfix `?` recognizes these explicitly declared two-variant
+schemas (each payload may be any supported scalar type):
+
+```sov
+enum Option:
+    None
+    Some i64
+
+get:
+    return Some(20)
+
+add:
+    value: get()?
+    return Some(value + 22)
+```
+
+For `Option`, `Some` carries a payload and `None` is nullary. For `Result`,
+both `Ok` and `Err` carry payloads. `?` extracts the success payload or returns
+the unchanged failure value through the containing task's epilogue, running
+its defers. The containing task must return the same sum type. Invalid schemas,
+unrelated sums, non-sums, and corrupted tags are rejected or trapped. These
+are concrete sum declarations; generic `Option[T]`/`Result[T,E]` types remain
+unimplemented.
+
+### Function values and captures
+
+```sov
+add bias value:
+    return bias + value
+
+make bias:
+    return closure(add, bias)
+
+main:
+    direct: fn(add)
+    print direct(20, 22)
+    captured: make(7)
+    print captured(35)
+```
+
+`fn(task)` creates a typed native function reference. `closure(task, values...)`
+copies one to six scalar values into a heap-owned environment and binds that
+prefix of the task's parameters. Remaining arguments are checked at invocation.
+Captures survive the creating task's frame and subsequent changes to its
+locals. Aggregate/reference and secret captures are rejected. Targets must
+already be defined and visible; indirect calls support at most six total
+parameters. Concrete function-reference parameters use `fn[target]` and are
+currently typed by target identity. These are native task function values,
+not a certification of the C foreign ABI.
+
+### UTF-8
+
+`utf8(bytes)` takes an array of u8 or a byte slice, validates every sequence,
+and copies the bytes into an owned immutable string. Overlong encodings,
+truncation, stray continuation bytes, surrogate values, and scalars above
+U+10FFFF fail with runtime exit 76. Mutating the original byte array cannot
+invalidate the string. Printing the value writes its stored byte length,
+including embedded NUL bytes, then a newline. `.len` is the byte count,
+`.chars` is the scalar count, and `text[index]` returns the indexed Unicode
+scalar as i64 with bounds checking. Scalar indexing is a linear scan. String
+index assignment is rejected; `.ptr` requires explicit `unsafe:`.
+
+### Safety scope
+
+The existing `private`, lexical `unsafe:`, and scalar `secret` mechanisms remain
+active. Secret-derived scalar copies and conversions cannot be printed, passed
+to ordinary tasks, stored into new aggregate fields/elements, or captured.
+`secret` aggregate declarations are rejected until whole-object locking and
+wiping are implemented. Legacy raw-pointer operations do not constitute a
+borrow checker. This value stage does not certify a complete ownership or
+information-flow system. See `tools/fast/P5_NATIVE_VALUES.md` for the remaining
+roadmap work and validation scope.

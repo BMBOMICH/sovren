@@ -1303,3 +1303,107 @@ _sov_secret_last_byte:
     if rt_secret_last is 0
         return 0 - 1
     return peek_byte(rt_secret_last, 0)
+
+# Native P5 aggregate allocation. Raw slices require an unsafe provenance
+# assertion at their source site; lengths and pointer arithmetic stay checked.
+_sov_slice p n:
+    if n < 0
+        return _sov_die("sovren: negative slice length (", n, ")\n", 75)
+    if n > 0
+        if p <= 0
+            return _sov_die("sovren: invalid slice pointer (", p, ")\n", 75)
+        if p > 9223372036854775807 - n
+            return _sov_die("sovren: slice address overflow (", n, ")\n", 75)
+    d: _sov_alloc(16)
+    poke_i64(d, 0, p)
+    poke_i64(d, 8, n)
+    return d
+
+_sov_array n width:
+    if n < 0
+        return _sov_die("sovren: negative array length (", n, ")\n", 75)
+    if n > 8388608 / width
+        return _sov_oom(n)
+    bytes: n * width
+    # One owned allocation: no independent backing-buffer lifetime.
+    d: _sov_alloc(16 + bytes)
+    p: d + 16
+    poke_i64(d, 0, p)
+    poke_i64(d, 8, n)
+    i: 0
+    as long as i < bytes
+        poke_byte(p, i, 0)
+        i: i + 1
+    return d
+
+# Strict UTF-8 decoder. The high word is the byte count, the low word the
+# Unicode scalar. Every continuation read is preceded by the remaining bound.
+_sov_utf8_decode p n at:
+    if at < 0 or at >= n
+        return _sov_die("sovren: UTF-8 index out of bounds (", at, ")\n", 76)
+    c: peek_byte(p, at)
+    if c < 128
+        return 4294967296 + c
+    count: 0
+    cp: 0
+    minimum: 0
+    if c >= 194 and c <= 223
+        count: 2
+        cp: c & 31
+        minimum: 128
+    if c >= 224 and c <= 239
+        count: 3
+        cp: c & 15
+        minimum: 2048
+    if c >= 240 and c <= 244
+        count: 4
+        cp: c & 7
+        minimum: 65536
+    if count is 0 or count > n - at
+        return _sov_die("sovren: invalid UTF-8 at byte (", at, ")\n", 76)
+    i: 1
+    as long as i < count
+        b: peek_byte(p, at + i)
+        if b < 128 or b > 191
+            return _sov_die("sovren: invalid UTF-8 at byte (", at + i, ")\n", 76)
+        cp: cp * 64 + (b & 63)
+        i: i + 1
+    if cp < minimum or cp > 1114111 or (cp >= 55296 and cp <= 57343)
+        return _sov_die("sovren: invalid UTF-8 at byte (", at, ")\n", 76)
+    return count * 4294967296 + cp
+
+_sov_utf8n bytes:
+    p: peek_i64(bytes, 0)
+    n: peek_i64(bytes, 8)
+    if n < 0 or n > 8388608
+        return _sov_die("sovren: invalid UTF-8 length (", n, ")\n", 76)
+    at: 0
+    chars: 0
+    as long as at < n
+        decoded: _sov_utf8_decode(p, n, at)
+        at: at + bshr(decoded, 32)
+        chars: chars + 1
+    d: _sov_alloc(25 + n)
+    out: d + 24
+    poke_i64(d, 0, out)
+    poke_i64(d, 8, n)
+    poke_i64(d, 16, chars)
+    i: 0
+    as long as i < n
+        poke_byte(out, i, peek_byte(p, i))
+        i: i + 1
+    poke_byte(out, n, 0)
+    return d
+
+_sov_utf8i text index:
+    count: peek_i64(text, 16)
+    if index < 0 or index >= count
+        return _sov_die("sovren: UTF-8 index out of bounds (", index, ")\n", 76)
+    p: peek_i64(text, 0)
+    n: peek_i64(text, 8)
+    at: 0
+    i: 0
+    as long as i < index
+        at: at + bshr(_sov_utf8_decode(p, n, at), 32)
+        i: i + 1
+    return _sov_utf8_decode(p, n, at) & 4294967295
