@@ -12,7 +12,7 @@ import re
 from keyword_ids import function
 
 ROOT = Path(__file__).resolve().parent
-NAMES = ["expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
+NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_index", "p3_mod_refs", "p3_mod_flood", "p3_mod_node", "p3_mod_edge", "p3_mod_seed", "p3_argc", "p3_args_pack", "p3_line_room", "p3_source_discard", "p3_source_job", "optimize_prefix", "expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
          "lir_x_take", "lir_x_reuse", "lir_x_iprom", "lir_x_ipup",
          "lir_x_ipsafe", "lir_x_ipbusy", "lir_x_ipval", "lir_x_bce",
          "lir_x_rng_init", "lir_x_rng_fold", "lir_x_bc_loop",
@@ -58,11 +58,11 @@ NAMES += [
     'lea_data_si', 'note_slot', 'st_lod', 'st_lod_nr', 'st_abs',
     'ld_abs', 'addr_task', 'call_at', 'ir_arg_push', 'ir_arg_save',
     'ir_arg_restore', 'ir_mem2', 'ir_mem3', 'ir_mem4', 'ir_arg_ok',
-    'call_task', 'streq', 'path_seen', 'path_add', 'cpyn',
+    'call_task', 'streq', 'cpyn',
     'path_len', 'copy_str', 'dir_of', 'cat_lit', 'file_of',
     'line_hdr', 'source_sugar', 'sov_hit', 'sov_scan', 'has_sov',
     'has_rt_word', 'root_runtime_words', 'span_cp', 'mod_base', 'path_lt',
-    'mod_marker', 'stage_byte', 'stage_marker', 'stage_module', 'canonical_modules',
+    'mod_marker', 'canonical_modules',
     'fwd_chain', 'skip_at', 'indent_of', 'push_block',
     'mx_patch', 'mx_finish', 'close_deeper', 'close_to', 'close_all',
     'cur_loop', 'peek_op', 'setcc', 'ord_np_cl', 'ord_p_cl',
@@ -94,7 +94,7 @@ NAMES += [
     'defer_emit', 'append_rt', 'body_publishes', 'sub_at', 'st_slot',
     'ssa_linear', 'ssa_build', 'lir_fix_add', 'lir_lab_set', 'lir_lab_clear',
     'lir_x_licm_v', 'lir_x_licm_ok', 'lir_x_licm_one', 'lir_x_licm', 'lcn_known',
-    'lir_x_ivforward', 'lir_x_rf_keep', 'lir_fix_resolve', 'lir_x_jmp', 'lir_x_jcc',
+    'p3_ivforward', 'lir_x_rf_keep', 'lir_fix_resolve', 'lir_x_jmp', 'lir_x_jcc',
     'lir_x_jcc_cc', 'lir_x_argscan', 'lir_x_cc', 'lir_x_dimm_ok', 'lir_x_fcdef',
     'lir_x_fcdata', 'lir_x_cse_bar', 'lir_x_cse_pure', 'lir_x_cse_h', 'lir_x_cse_same',
     'lir_x_sr_mul', 'lir_x_sr1', 'lir_x_bc_init', 'lir_x_bc_len', 'lir_x_bc_mem',
@@ -144,7 +144,7 @@ INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind
 # Every inlined retained body remains part of the caller's transitive guards.
 EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
                 "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
-                "dce_slot", "dce_findat", "dce_putat", "dce_word", "dce_add", "is_sp",
+                "p3_dce_slot", "p3_dce_findat", "p3_dce_putat", "p3_dce_word", "dce_add", "is_sp",
                 "intrinsic_id")
 SPECIAL_INLINE = {
     "kw_at": ("str_eq",),
@@ -154,13 +154,13 @@ SPECIAL_INLINE = {
     "source_lines": ("source_maybe_sugar", "kw_at"),
     "dce_fact": ("str_eq", "kw_at", "intrinsic_id"),
     "do_call": ("intrinsic_id",),
-    "dce_scan": ("dce_fact", "dce_spaces", "kw_at", "has_rt_word", "dce_word",
-                 "dce_findat", "dce_putat", "dce_slot", "dce_add"),
+    "dce_scan": ("dce_fact", "dce_spaces", "kw_at", "has_rt_word", "p3_dce_word",
+                 "p3_dce_findat", "p3_dce_putat", "p3_dce_slot", "dce_add"),
     "dce_spaces": ("is_sp",),
-    "dce_findat": ("str_eq",),
-    "dce_putat": ("str_eq",),
-    "dce_word": ("dce_mix",),
-    "dce_slot": ("dce_mix",),
+    "p3_dce_findat": ("str_eq",),
+    "p3_dce_putat": ("str_eq",),
+    "p3_dce_word": ("dce_mix",),
+    "p3_dce_slot": ("dce_mix",),
     "native_reloc": ("native_hex",),
     "native_body": ("str_eq",),
     "native_spanok": ("line_end",),
@@ -185,7 +185,7 @@ class Lower:
             return name
         return "v_"+name
     def call(self,name,args):
-        builtin = dict(syscall="compiler_host_syscall({0},{1},{2},{3},{4},{5},{6})",peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(AW*)({0}+{1})",
+        builtin = dict(atomic_cas="__sync_val_compare_and_swap((I*){0},{1},{2})",syscall="compiler_host_syscall({0},{1},{2},{3},{4},{5},{6})",peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(AW*)({0}+{1})",
                        peek_i64="*(AI*)({0}+{1})",peek_ptr="*(AI*)({0}+{1}*8)",
                        poke_byte="(*(B*)({0}+{1})=(B){2},(I){2})",
                        poke_i32="(*(AW*)({0}+{1})=(W){2},(I){2})",
@@ -296,7 +296,7 @@ class Lower:
     def task(self,source,name):
         self.current = name
         self.deps=set()
-        raw=function(source,name)
+        raw=self.function_sources[name]
         # Stop before adjacent global cells included by the historical extractor.
         lines=[]
         for line in raw.splitlines()[1:]:
@@ -338,10 +338,11 @@ class Lower:
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
         if name == "source_lines":
+            self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard"))
             # The maintained walk fuses the exact LF and sugar-candidate scans.
             # Lowering above already collected callback and inline dependencies.
             result = (ROOT / "kernels_compiler_lines.inc").read_text()
-        if name == "dce_scan":
+        if name == "dce_scan" and "p3_mod_node" not in (ROOT / "native_core.sov").read_text():
             # The maintained graph walk consumes validated line boundaries.
             # Edited line/quote scanners conservatively retain the byte walker.
             self.dependencies[name].update(("source_lines", "line_end", "source_lf",
@@ -373,6 +374,15 @@ def generate_with_dependencies():
     signatures={m.group(1):len((m.group(2) or "").split()) for m in re.finditer(r"^([A-Za-z_]\w*)(?: ([A-Za-z_0-9 ]+))?:$",source,re.M)}
     signatures["native_print"] = 1
     lower=Lower(globals,signatures)
+    # One invocation-local index replaces hundreds of repeated whole-source
+    # regular-expression walks. Entries retain the extractor's exact bytes,
+    # including adjacent globals that task() already stops before lowering.
+    headers=list(re.finditer(r"^([A-Za-z_]\w*)(?: [A-Za-z_0-9 ]+)?:\n",source,re.M))
+    lower.function_sources={}
+    for index,match in enumerate(headers):
+        assert match[1] not in lower.function_sources,match[1]
+        end=headers[index+1].start() if index+1<len(headers) else len(source)
+        lower.function_sources[match[1]]=source[match.start():end]
     text_globals=set(re.findall(r'^([A-Za-z_]\w*): [\"\']',source,re.M))
     helpers=[lower.task(source,name).replace("I k_compiler_auto_"+name+"(",
              "static inline __attribute__((always_inline)) I compiler_inline_"+name+"(",1) for name in (*INLINE, *EXTRA_INLINE)]

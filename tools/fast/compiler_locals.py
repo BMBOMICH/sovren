@@ -50,6 +50,9 @@ slen: 4096
 cls: 0
 source_avx: 0
 lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
 lhash: 0
 loc_n: 0
 loc_gen: 0
@@ -59,7 +62,7 @@ core_init:
 compile_src n:
   return n
 """
-    for name in ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is", "str_eq", "loc_hash", "loc_bind", "loc_find"):
+    for name in ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is", "str_eq", "loc_hash", "loc_bind", "p3_loc_find"):
         source += function(core, name)
     source += f"""main:
   dummy: core_init()
@@ -109,7 +112,7 @@ compile_src n:
         length: peek_i64(input,query)
         pointer: guard + 4096 - length
         dummy: simd_copy(pointer,input + query + 8,length)
-        print loc_find(pointer,length)
+        print p3_loc_find(pointer,length)
         index: index + 1
       loc_gen: loc_gen + 1
       mode: mode + 1
@@ -126,10 +129,10 @@ compile_src n:
     poke_i64(entry,16,1)
     poke_i64(entry,24,7)
     index: index + 1
-  print loc_find("y",1)
+  print p3_loc_find("y",1)
   loc_n: 0
   lhash: 0
-  print loc_find(0,0)
+  print p3_loc_find(0,0)
   return 0
 """
     return source, data, expected + [-1, -1]

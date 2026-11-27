@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from compiler_rows import support, run
 from compiler_native import longest_signature
-from gen_compiler_native import compile_kernels
+from compiler_descriptor import signature as descriptor_signature, main_variant
 from keyword_ids import function
 ROOT = Path(__file__).resolve().parents[2]
 WORD = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")
@@ -19,7 +19,7 @@ WORD = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")
 def oracle(row, st, g, cap, initial):
     lno = 3 if st else 0
     psc, epos, raw, sn, sa, ss, sk = initial, 17, initial & 1, (initial >> 1) & 1, 19, 7, 23
-    ends, indents = [0x55555555] * 16, [85] * 16
+    ends, indents = [0x55555555] * 64, [85] * 64
     data = row + b"\0"
     lo = 0
     while lo <= len(row):
@@ -73,12 +73,15 @@ def oracle(row, st, g, cap, initial):
                         if ch == quote:
                             quote = 0
                     q += 1
-        if lno < cap:
-            ends[lno], indents[lno] = st + le, min(f - lo, 255)
-            lno += 1
+        if lno >= cap:
+            # Real descriptors own anonymous pages. For these <=64 slots,
+            # mremap preserves the full mapped page, including sentinel tail.
+            cap *= 2
+        ends[lno], indents[lno] = st + le, min(f - lo, 255)
+        lno += 1
         lo = le + 1
     return struct.pack("<10q", st + len(row) + 1, lno, le, psc, epos, raw,
-                       sn, sa, ss, sk) + struct.pack("<16I", *ends) + bytes(indents)
+                       sn, sa, ss, sk) + struct.pack("<64I", *ends) + bytes(indents)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -109,17 +112,11 @@ def main():
         st, g, cap, initial = (0 if i % 2 == 0 else 127), (i >> 1) & 1, (3 if i % 3 == 0 else 16), i % 8
         records += struct.pack("<5I", len(row), st, g, cap, initial) + row
         expected += oracle(row, st, g, cap, initial)
-    globals_text = "\n".join(re.findall(r"^[A-Za-z_]\w*: [^\n]*$", core, re.M)) + "\n"
-    source = globals_text + re.sub(r"^[A-Za-z_]\w*: [^\n]*\n", "", support(core), flags=re.M)
-    for name in ("str_eq", "kw_at", "source_lf", "source_maybe_sugar",
-                 "source_sugar", "line_hdr", "source_lines"):
-        source += re.sub(r"^[A-Za-z_]\w*: [^\n]*\n", "", function(core, name), flags=re.M)
-    source += f"""main:
-  dummy: oracle_init()
-  arena: syscall(9,0,ARENA_LEN,3,34,0 - 1,0)
-  if arena < 0
-    return 3
-  dummy: syscall(28,arena,ARENA_LEN,15,0,0,0)
+    body = f"""main argc argv:
+  dummy: core_init()
+  if argc < 0
+    compile_src(0)
+  build_classes()
   sl_input: _sov_alloc({len(records)})
   sl_got: 0
   as long as sl_got < {len(records)}
@@ -132,12 +129,16 @@ def main():
     return 5
   if syscall(10,sl_map + 4096,4096,0,0,0,0) is not 0
     return 6
-  sl_out: _sov_alloc(160)
+  sl_out: _sov_alloc(400)
+  sl_original_at: LINE_AT
+  sl_original_id: LINE_ID
   sl_at: 0
   as long as sl_at < {len(records)}
     sl_n: peek_i32(sl_input,sl_at)
     sl_st: peek_i32(sl_input,sl_at + 4)
     sl_g: peek_i32(sl_input,sl_at + 8)
+    LINE_AT: sl_original_at
+    LINE_ID: sl_original_id
     LINE_MAX: peek_i32(sl_input,sl_at + 12)
     sl_initial: peek_i32(sl_input,sl_at + 16)
     src: sl_map + 4095 - sl_n
@@ -147,6 +148,7 @@ def main():
       sl_i: sl_i + 1
     poke_byte(src,sl_n,0)
     lno: 3
+    bad: 0
     psc: sl_initial
     epos: 17
     epos_raw: band(sl_initial,1)
@@ -155,7 +157,7 @@ def main():
     sug_src: src + 7
     sug_kind: 23
     sl_i: 0
-    as long as sl_i < 16
+    as long as sl_i < 64
       poke_i32(arena + LINE_AT,sl_i * 4,1431655765)
       poke_byte(arena + LINE_ID,sl_i,85)
       sl_i: sl_i + 1
@@ -171,16 +173,16 @@ def main():
     poke_i64(sl_out,64,sug_src - src)
     poke_i64(sl_out,72,sug_kind)
     sl_i: 0
-    as long as sl_i < 16
+    as long as sl_i < 64
       poke_i32(sl_out,80 + sl_i * 4,peek_i32(arena + LINE_AT,sl_i * 4))
-      poke_byte(sl_out,144 + sl_i,peek_byte(arena + LINE_ID,sl_i))
+      poke_byte(sl_out,336 + sl_i,peek_byte(arena + LINE_ID,sl_i))
       sl_i: sl_i + 1
-    dummy: syscall(1,1,sl_out,160,0,0,0)
+    dummy: syscall(1,1,sl_out,400,0,0,0)
     sl_at: sl_at + 20 + sl_n
   return 0
 """
-    data, relocs = compile_kernels()["auto_source_lines"]
-    signature = longest_signature(data, relocs)
+    source = main_variant(core,body)
+    signature = descriptor_signature(core,"source_lines")
     lanes = {}
     with tempfile.TemporaryDirectory(prefix="sov-source-lines-") as td:
         t = Path(td)
@@ -198,7 +200,7 @@ def main():
             assert (signature in out.read_bytes()) == (lane == "native"), (lane, "selection")
             result = run([out], bytes(records))
             assert result.stdout == expected, (lane, len(result.stdout), len(expected),
-                next(((i // 160, i % 160, x, y) for i, (x, y)
+                next(((i // 400, i % 400, x, y) for i, (x, y)
                       in enumerate(zip(result.stdout, expected)) if x != y), None))
             lanes[lane] = dict(cases=len(rows), state_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, lanes=lanes,

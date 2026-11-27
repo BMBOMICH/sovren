@@ -37,7 +37,9 @@ def main():
         assert run("sov", "test", "test_fail.sov").returncode == 1
         assert run("sov", "doctor").returncode == 0
         assert b"updates disabled" in run("sov", "upgrade").stdout
-        assert run("sov", "build", "probe.sov", "-j", "2").returncode == 2
+        assert run("sov", "build", "probe.sov", "-j", "2", "-o", "parallel").returncode == 0
+        assert (cwd / "outside").read_bytes() == (cwd / "parallel").read_bytes()
+        assert run("sov", "build", "probe.sov", "-j", "0").returncode == 2
     print("all CLI names, separated argv, external cwd, fmt/check/test/doctor and opt-out passed")
 
 

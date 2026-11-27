@@ -42,6 +42,9 @@ slen: 4096
 cls: 0
 source_avx: 0
 lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
 core_init:
   return 0
 compile_src n:
@@ -68,7 +71,8 @@ def fixture(core):
     rng = random.Random(0x1F20A)
     records, expected = bytearray(), []
     for _ in range(768):
-        task, n, maximum = rng.choice((0, 1, 7)), rng.randrange(9), rng.randrange(9)
+        task, maximum = rng.choice((0, 1, 7)), rng.randrange(1,9)
+        n = rng.randrange(maximum + 1)
         vn = rng.choice((rng.randrange(120), 16777212, 16777213))
         cap, cur, over, fail = rng.randrange(128), rng.randrange(1000), rng.randrange(2), rng.randrange(2)
         op, tw, flags = [rng.randrange(-1000, 1000) for _ in range(3)]
@@ -78,11 +82,11 @@ def fixture(core):
             fail = 1
         fields = [task, n, maximum, vn, cap, cur, over, fail, op, tw, flags, dest, u0, u1, block]
         records += struct.pack("<15Q", *(x & MASK for x in fields))
-        rows, known, growth, result = [SENTINEL] * 16, [SENTINEL] * 256, 0, 0
+        rows, known, growth, result = [SENTINEL] * 32, [SENTINEL] * 256, 0, 0
         if task:
             if n >= maximum:
-                over = 1
-            else:
+                maximum *= 2
+            if True:
                 ready = True
                 if dest == -2:
                     vn += 1
@@ -106,7 +110,8 @@ def fixture(core):
                     n += 1
                     result = dest
         expected += [result, n, vn, cur, over, cap, growth] + rows + known
-    source = support(core) + """task_id: 0
+    source = support(core).replace("p3_region old bytes need:\n  return _sov_alloc(need)",
+        "p3_region old bytes need:\n  if old is 0\n    return _sov_alloc(need)\n  return old") + """task_id: 0
 ir_n: 0
 IR_MAX: 8
 ir_vn: 0
@@ -118,6 +123,8 @@ ir_base: 0
 ir_over: 0
 growth: 0
 grow_fail: 0
+p3_oom n:
+  return 3
 ir_meta_grow need:
   growth: growth + 1
   if grow_fail is 1
@@ -125,7 +132,7 @@ ir_meta_grow need:
     return 0
   IR_VMAX: need * 2
   return 1
-""" + function(core, "ir_row")
+""" + function(core, "p3_ir_row")
     source += f"""main:
   dummy: oracle_init()
   input: _sov_alloc({len(records)})
@@ -138,7 +145,7 @@ ir_meta_grow need:
   mapping: syscall(9,0,8192,3,34,0 - 1,0)
   if syscall(10,mapping + 4096,4096,0,0,0,0) is not 0
     return 5
-  ir_base: mapping + 4096 - 128
+  ir_base: mapping + 4096 - 256
   arena: _sov_alloc(4096)
   IR_KNOWN_AT: 128
   at: 0
@@ -154,14 +161,14 @@ ir_meta_grow need:
     grow_fail: peek_i64(record,56)
     growth: 0
     index: 0
-    as long as index < 16
+    as long as index < 32
       poke_i64(ir_base,index * 8,1431655765)
       index: index + 1
     index: 0
     as long as index < 256
       poke_i64(arena + IR_KNOWN_AT,index * 8,1431655765)
       index: index + 1
-    print ir_row(peek_i64(record,64),peek_i64(record,72),peek_i64(record,80),peek_i64(record,88),peek_i64(record,96),peek_i64(record,104),peek_i64(record,112))
+    print p3_ir_row(peek_i64(record,64),peek_i64(record,72),peek_i64(record,80),peek_i64(record,88),peek_i64(record,96),peek_i64(record,104),peek_i64(record,112))
     print ir_n
     print ir_vn
     print ir_cur
@@ -169,7 +176,7 @@ ir_meta_grow need:
     print IR_VMAX
     print growth
     index: 0
-    as long as index < 16
+    as long as index < 32
       print peek_i64(ir_base,index * 8)
       index: index + 1
     index: 0

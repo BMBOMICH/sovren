@@ -60,6 +60,9 @@ def plan():
         if cid in {"p5_values","p5_composites","p5_effects","p5_threads","p5_ffi","p5_generics","p5_async"}:
             for shard in range(1,9):
                 add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/8"],description=desc)
+        elif cid == "compiler_graph":
+            for shard in range(1,5):
+                add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/4"],description=desc)
         elif cid == "p5_scaling":
             # Preserve every sample and threshold in coordinator-owned evidence.
             # A previous side report may never stand in for the current run.

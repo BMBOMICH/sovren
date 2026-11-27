@@ -136,7 +136,10 @@ k_compiler_word:
     vpsubb ymm2,ymm0,ymm6
     vpsubusb ymm2,ymm2,ymm7
     vpcmpeqb ymm2,ymm2,ymm9
+    vpbroadcastb ymm10,byte ptr [rip+.Lword_dot]
+    vpcmpeqb ymm10,ymm0,ymm10
     vpcmpeqb ymm0,ymm0,ymm8
+    vpor ymm0,ymm0,ymm10
     vpor ymm0,ymm0,ymm1
     vpor ymm0,ymm0,ymm2
     vpmovmskb r9d,ymm0
@@ -149,7 +152,10 @@ k_compiler_word:
     vpsubb ymm2,ymm0,ymm6
     vpsubusb ymm2,ymm2,ymm7
     vpcmpeqb ymm2,ymm2,ymm9
+    vpbroadcastb ymm10,byte ptr [rip+.Lword_dot]
+    vpcmpeqb ymm10,ymm0,ymm10
     vpcmpeqb ymm0,ymm0,ymm8
+    vpor ymm0,ymm0,ymm10
     vpor ymm0,ymm0,ymm1
     vpor ymm0,ymm0,ymm2
     vpmovmskb r10d,ymm0
@@ -183,6 +189,7 @@ k_compiler_word:
 .Lword_0: .byte 48
 .Lword_9: .byte 9
 .Lword_under: .byte 95
+.Lword_dot: .byte 46
 .size k_compiler_word,.-k_compiler_word
 
 .global k_compiler_kw
@@ -235,29 +242,48 @@ k_compiler_kw:
 .global k_compiler_idhash
 .type k_compiler_idhash,@function
 k_compiler_idhash:
-    /* rdi=bytes, rsi=n. Keep the source's exact packed/chunk hash. */
     mov eax,5381
     xor ecx,ecx
+    cmp rsi,4
+    jb .Lid_tail
+    cmp rsi,8
+    jae .Lid_8
+    mov eax,[rdi]
+    mov edx,[rdi+rsi-4]
+    rol edx,13
+    xor eax,edx
+    xor eax,5381
+    movabs r11,11400714819323198485
+    imul rax,r11
+    shr rax,32
+    ret
 .Lid_8:
+    movabs r11,11400714819323198485
+.Lid_word:
     lea rdx,[rcx+8]
     cmp rdx,rsi
     jg .Lid_tail
     xor rax,[rdi+rcx]
-    imul rax,rax,33
-    and eax,262143
+    imul rax,r11
     mov rcx,rdx
-    jmp .Lid_8
+    jmp .Lid_word
 .Lid_tail:
     cmp rcx,rsi
     jge .Lid_done
     movzx edx,byte ptr [rdi+rcx]
-    imul eax,eax,33
-    add eax,edx
-    and eax,262143
+    imul rax,rax,33
+    add rax,rdx
     inc rcx
     jmp .Lid_tail
 .Lid_done:
-    and eax,16383
+    mov rdx,rax
+    shr rdx,33
+    xor rax,rdx
+    movabs r11,14029467366897019727
+    imul rax,r11
+    mov rdx,rax
+    shr rdx,29
+    xor eax,edx
     ret
 .size k_compiler_idhash,.-k_compiler_idhash
 
@@ -396,7 +422,7 @@ k_compiler_ivforward:
     push r13
     push r14
     push r15
-    sub rsp,48
+    sub rsp,64
     mov r12,rdi /* row */
     mov r13,rsi /* end */
     mov r14,rdx /* top, inclusive */
@@ -419,13 +445,15 @@ k_compiler_ivforward:
     mov rdx,[rip+0x7f02000a] /* IR_ARG_PV */
     add rdx,rax
     mov [rsp+24],rdx
+    mov rdx,[rip+0x7f02000b] /* p3_argcounts */
+    mov [rsp+40],rdx
     mov qword ptr [rsp+32],0 /* any backward edge */
     xor eax,eax
 .Liv_clear_values:
     cmp rax,r14
     jg .Liv_clear_labels_start
-    mov qword ptr [rbx+rax*8],-1
-    mov qword ptr [rbp+rax*8],-1
+    mov dword ptr [rbx+rax*4],0
+    mov dword ptr [rbp+rax*4],0
     inc rax
     jmp .Liv_clear_values
 .Liv_clear_labels_start:
@@ -492,7 +520,8 @@ k_compiler_ivforward:
     jnc .Liv_reads
     cmp eax,30
     je .Liv_reads
-    mov [rbx+rdi*8],r12
+    lea ecx,[r12+1]
+    mov [rbx+rdi*4],ecx
 .Liv_reads:
     mov r9,r8
     shr r9,32
@@ -518,7 +547,8 @@ k_compiler_ivforward:
     jle .Liv_read1
     cmp rsi,r14
     jg .Liv_read1
-    mov [rbp+rsi*8],r12
+    lea ecx,[r12+1]
+    mov [rbp+rsi*4],ecx
 .Liv_read1:
     test edx,2
     jz .Liv_packed
@@ -526,7 +556,8 @@ k_compiler_ivforward:
     jle .Liv_packed
     cmp r9,r14
     jg .Liv_packed
-    mov [rbp+r9*8],r12
+    lea ecx,[r12+1]
+    mov [rbp+r9*4],ecx
 .Liv_packed:
     cmp eax,41
     je .Liv_args
@@ -539,6 +570,10 @@ k_compiler_ivforward:
     mov ecx,r9d
     and ecx,15
     shr r9,4
+    cmp ecx,15
+    jne .Liv_arg
+    mov rdi,[rsp+40]
+    mov ecx,[rdi+r9*4]
 .Liv_arg:
     test ecx,ecx
     jz .Liv_next
@@ -549,9 +584,10 @@ k_compiler_ivforward:
     jle .Liv_arg_next
     cmp rdx,[rsp+8]
     jg .Liv_arg_next
-    cmp [rbp+rdx*8],r12
-    jge .Liv_arg_next
-    mov [rbp+rdx*8],r12
+    lea edi,[r12+1]
+    cmp [rbp+rdx*4],edi
+    jae .Liv_arg_next
+    mov [rbp+rdx*4],edi
 .Liv_arg_next:
     mov rdi,[rsp+24]
     mov r9d,[rdi+r9*4]
@@ -563,7 +599,7 @@ k_compiler_ivforward:
     jmp .Liv_row
 .Liv_done:
     mov rax,[rsp+32]
-    add rsp,48
+    add rsp,64
     pop r15
     pop r14
     pop r13
@@ -663,7 +699,7 @@ k_compiler_irrow:
     jz .Lrow_zero
     mov r10,[rip+0x7f040002] /* ir_n */
     cmp r10,[rip+0x7f040003] /* IR_MAX */
-    jge .Lrow_over
+    jge .Lrow_fallback
     cmp rcx,-2
     jne .Lrow_pack
     mov rax,[rip+0x7f040004] /* ir_vn */

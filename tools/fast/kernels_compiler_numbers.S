@@ -65,6 +65,17 @@ k_compiler_numscan:
 .global k_compiler_fnumlen
 .type k_compiler_fnumlen,@function
 k_compiler_fnumlen:
+    cmp rdi, rsi
+    jge .Lfnum_non_numeric
+    mov rax, QWORD PTR [rip+0x7f060015]
+    movzx eax, BYTE PTR [rax+rdi]
+    sub eax, 48
+    cmp eax, 9
+    jbe .Lfnum_numeric
+.Lfnum_non_numeric:
+    xor eax, eax
+    ret
+.Lfnum_numeric:
     mov r8,[rip+0x7f060015] /* src */
     mov r9,rdi
     xor r10d,r10d

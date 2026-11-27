@@ -43,6 +43,7 @@ def fixture(core):
         first = rng.randrange(0, 32)
         count = rng.randrange(1, 257)
         av = [rng.randrange(vmax + 32) for _ in range(64)]
+        counts = [rng.randrange(min(i,32) + 1) for i in range(64)]
         pv = list(range(64))  # stored previous node +1; node zero terminates
         rows, labels, back = [], [0] * (cfg + 1), 0
         defs, uses = [-1] * (top + 1) + [SENTINEL] * (vmax - top), [-1] * (top + 1) + [SENTINEL] * (vmax - top)
@@ -61,9 +62,9 @@ def fixture(core):
                 u0 = base + rng.randrange(cfg + 3)
             args = []
             if op in (41, 46, 47):
-                length = rng.randrange(16)
-                head = rng.randrange(max(1, length), 64)
-                u1 = ((head << 4) | length) + 1
+                head = rng.randrange(1,64)
+                length = counts[head]
+                u1 = ((head << 4) | min(length,15)) + 1
                 args = [av[head - i] + 1 for i in range(length)]
             rows.append((op | ((dest & 65535) << 48), ((dest >> 16) & 255) | (u0 << 8) | (u1 << 32)))
             if op == 1 and 1 <= u0 - base <= cfg:
@@ -80,7 +81,7 @@ def fixture(core):
                 if 0 < value <= vmax:
                     uses[value] = max(uses[value], row)
         data = struct.pack("<7Q", first, first + count, top, vmax, cfg, base, count)
-        data += struct.pack("<128I", *av, *pv)
+        data += struct.pack("<192I", *av, *pv, *counts)
         data += b"".join(struct.pack("<QQ", *row) for row in rows)
         records.append(data)
         expected += [back, SENTINEL, SENTINEL, SENTINEL] + defs + uses + labels
@@ -89,6 +90,9 @@ slen: 4096
 cls: 0
 source_avx: 0
 lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
 arena: 0
 ir_base: 0
 IR_VDEF_AT: 0
@@ -99,6 +103,7 @@ cfg_n: 0
 IR_VMAX: 0
 IR_ARG_AT: 0
 IR_ARG_PV: 0
+p3_argcounts: 0
 IROP_LABEL: 1
 IROP_PARAM: 30
 IROP_BR: 39
@@ -112,7 +117,7 @@ compile_src n:
   return n
 """
     for name in ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is",
-                 "lir_x_defs", "lir_x_reads", "lir_x_ivforward"):
+                 "lir_x_defs", "lir_x_reads", "p3_argc", "p3_ivforward"):
         source += function(core, name)
     source += """guarded bytes:
   mapping: syscall(9,0,12288,0,34,0 - 1,0)
@@ -148,8 +153,8 @@ main:
     cfg_n: peek_i64(record,32)
     ir_lab_base: peek_i64(record,40)
     count: peek_i64(record,48)
-    definitions: guarded((IR_VMAX + 1) * 8)
-    last: guarded((IR_VMAX + 1) * 8)
+    definitions: guarded((IR_VMAX + 1) * 4)
+    last: guarded((IR_VMAX + 1) * 4)
     labels: guarded((cfg_n + 1) * 8)
     args: guarded(256)
     previous: guarded(256)
@@ -157,14 +162,15 @@ main:
     arena: definitions
     IR_VDEF_AT: 0
     IR_VLU_AT: last - arena
+    p3_argcounts: _sov_alloc(256)
     IR_LROW_AT: labels - arena
     IR_ARG_AT: args - arena
     IR_ARG_PV: previous - arena
     ir_base: rows - first * 16
     index: 0
     as long as index <= IR_VMAX
-      poke_i64(definitions,index * 8,1431655765)
-      poke_i64(last,index * 8,1431655765)
+      poke_i32(definitions,index * 4,1431655766)
+      poke_i32(last,index * 4,1431655766)
       index: index + 1
     poke_i64(definitions,0 - 8,1431655765)
     poke_i64(last,0 - 8,1431655765)
@@ -173,28 +179,29 @@ main:
     as long as index < 64
       poke_i32(args,index * 4,peek_i32(record,56 + index * 4))
       poke_i32(previous,index * 4,peek_i32(record,312 + index * 4))
+      poke_i32(p3_argcounts,index * 4,peek_i32(record,568 + index * 4))
       index: index + 1
     index: 0
     as long as index < count * 2
-      poke_i64(rows,index * 8,peek_i64(record,568 + index * 8))
+      poke_i64(rows,index * 8,peek_i64(record,824 + index * 8))
       index: index + 1
-    print lir_x_ivforward(first,finish,top)
+    print p3_ivforward(first,finish,top)
     print peek_i64(definitions,0 - 8)
     print peek_i64(last,0 - 8)
     print peek_i64(labels,0 - 8)
     index: 0
     as long as index <= IR_VMAX
-      print peek_i64(definitions,index * 8)
+      print peek_i32(definitions,index * 4) - 1
       index: index + 1
     index: 0
     as long as index <= IR_VMAX
-      print peek_i64(last,index * 8)
+      print peek_i32(last,index * 4) - 1
       index: index + 1
     index: 0
     as long as index <= cfg_n
       print peek_i64(labels,index * 8)
       index: index + 1
-    at: at + 568 + count * 16
+    at: at + 824 + count * 16
   return 0
 """
     return source, b"".join(records), expected

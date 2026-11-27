@@ -22,6 +22,11 @@ static inline __attribute__((always_inline)) I compiler_host_syscall(I n,I a,I b
   __asm__ volatile("syscall" : "=a"(result) : "a"(n),"D"(a),"S"(b),"d"(c),"r"(r10),"r"(r8),"r"(r9) : "rcx","r11","memory","cc");
   return result;
 }
+G(P3_CFG_24576);
+G(P3_CFG_32768);
+G(P3_CFG_557056);
+G(P3_CFG_819200);
+G(P3_CFG_843776);
 G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
 G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
 G(cfg_base); G(cfg_n); G(NONE32); G(task_id); G(ir_fn_start); G(ir_n);
@@ -51,11 +56,11 @@ static inline __attribute__((always_inline)) I minimum(I a,I b){return a<b?a:b;}
 static inline __attribute__((always_inline)) int dominates(I a,I b){
   /* Same bounded immediate-dominator walk as lir_x_dominates. */
   if(a<0||a>=cfg_n||b<0||b>=cfg_n)return 0;
-  if(r32(cfg_base+843776,a*4)!=1||r32(cfg_base+843776,b*4)!=1)return 0;
+  if(r32(arena+P3_CFG_843776,a*4)!=1||r32(arena+P3_CFG_843776,b*4)!=1)return 0;
   for(I guard=0;guard<cfg_n;++guard){
     if(a==b)return 1;
     if(b==0||b==NONE32)return 0;
-    b=r32(cfg_base+819200,b*4);
+    b=r32(arena+P3_CFG_819200,b*4);
   }
   return 0;
 }
@@ -102,8 +107,8 @@ I k_compiler_bforward(I f,I n){
     if(op==1){
       int keep=0;
       if(block>=0&&block<cfg_n){
-        I edge=r32(cfg_base+24576,block*4);
-        if(edge!=NONE32&&r32(cfg_base+557056,edge*4)==(U)NONE32&&r32(cfg_base+32768,edge*4)==prev)keep=1;
+        I edge=r32(arena+P3_CFG_24576,block*4);
+        if(edge!=NONE32&&r32(arena+P3_CFG_557056,edge*4)==(U)NONE32&&r32(arena+P3_CFG_32768,edge*4)==prev)keep=1;
       }
       if(!keep)++gen;
     }
@@ -161,7 +166,7 @@ I k_compiler_alloc(I f,I n,I features){
       for(I r=0;r<LIR_REGN;++r){
         I o=r64(arena+IR_ROCC_AT,r*8);
         if(o>0){
-          I until=r64(arena+IR_VLU_AT,o*8)+1;
+          I until=((I)r32(arena+IR_VLU_AT,o*4)-1)+1;
           if(until<=i)w64(arena+IR_ROCC_AT,r*8,0);
           else if(until<expire)expire=until;
         }
@@ -169,7 +174,7 @@ I k_compiler_alloc(I f,I n,I features){
     }
     I d=dest(a,b);
     if(d>0&&d<=top&&op!=30&&defs(op)){
-      I end=r64(arena+IR_VLU_AT,d*8);
+      I end=((I)r32(arena+IR_VLU_AT,d*4)-1);
       if(end>i){
         sov_lir_x_take(i,d,end,n,nc);
         if(end+1<expire)expire=end+1;
@@ -202,13 +207,13 @@ extern I sov_addr_name(I,I);
 extern I sov_do_call(I,I);
 extern I sov_load_name(I,I);
 extern I sov_primary(void);
-extern I sov_loc_find(I,I);
+extern I sov_p3_loc_find(I,I);
 extern I sov_ld_lod(I);
 extern I sov_sym_find(I,I);
 extern I sov_kind_of(I);
 extern I sov_val_of(I);
 extern I sov_ld_abs(I);
-extern I sov_ir_row(I,I,I,I,I,I,I);
+extern I sov_p3_ir_row(I,I,I,I,I,I,I);
 extern I sov_ir_const_i(I);
 extern I sov_ir_const_f(I);
 extern I sov_ir_side_add(I);
@@ -305,7 +310,7 @@ I k_compiler_unary(void){
     ++ep;sov_unary_expr();
     if(ex_k&1){
       I fv=ir_cur,fs=sov_ir_const_i((I)((U)1<<63));
-      sov_ir_row(12,TW_I64,0,-2,fv,fs,cfg_cur);
+      sov_p3_ir_row(12,TW_I64,0,-2,fv,fs,cfg_cur);
       *(B*)(code+clen)=72;*(B*)(code+clen+1)=186;
       w64(code,clen+2,(U)1<<63);clen+=10;
       *(B*)(code+clen)=72;*(B*)(code+clen+1)=49;*(B*)(code+clen+2)=208;clen+=3;
@@ -316,7 +321,7 @@ I k_compiler_unary(void){
   return sov_primary();
 }
 I k_compiler_loadname(I start,I length){
-  I slot=sov_loc_find(src+start,length);
+  I slot=sov_p3_loc_find(src+start,length);
   if(slot>=0){
     sov_ld_lod(slot);
     I b=r8(loc_t,slot);ex_k=((b>>1)&1)+(b&240);return 0;
@@ -344,14 +349,14 @@ I k_compiler_movimm(I value){
 }
 I k_compiler_consti(I value){
   I v=-1;
-  if(value>=0&&value<16777214)v=sov_ir_row(31,TW_I64,0,-2,value,-1,cfg_cur);
-  if(v<0){I side=sov_ir_side_add(value);v=sov_ir_row(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
+  if(value>=0&&value<16777214)v=sov_p3_ir_row(31,TW_I64,0,-2,value,-1,cfg_cur);
+  if(v<0){I side=sov_ir_side_add(value);v=sov_p3_ir_row(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
   if(v>=0&&v+1<=IR_VMAX&&value>=0&&value<16777214)w64(arena+IR_KNOWN_AT,(v+1)*8,value);
   return v;
 }
 I k_compiler_constf(I value){
   I side=sov_ir_side_add(value);
-  return sov_ir_row(32,TW_F64,F_SIDE,-2,-1,side,cfg_cur);
+  return sov_p3_ir_row(32,TW_F64,F_SIDE,-2,-1,side,cfg_cur);
 }
 I k_compiler_recbin(I op,I lf,I rf,I left,I right){
   I tw=TW_I64,opcode=op,flags=0;
@@ -362,11 +367,11 @@ I k_compiler_recbin(I op,I lf,I rf,I left,I right){
     if(op>=16&&op<=19)opcode=op+32;
     if(op>=3&&op<=10)opcode=52;
   }
-  return sov_ir_row(opcode,tw,flags,-2,left,right,cfg_cur);
+  return sov_p3_ir_row(opcode,tw,flags,-2,left,right,cfg_cur);
 }
 I k_compiler_ldlod(I slot){
   I tw=(r8(loc_t,slot)&2)?TW_F64:TW_I64;
-  sov_ir_row(27,tw,0,-2,slot,-1,cfg_cur);
+  sov_p3_ir_row(27,tw,0,-2,slot,-1,cfg_cur);
   I d=-(slot+1)*8;
   if(slot==0&&dm0==0){w32(code,clen,14190920);clen+=3;return 0;}
   if(slot==1&&dm1==0){w32(code,clen,14715212);clen+=3;return 0;}

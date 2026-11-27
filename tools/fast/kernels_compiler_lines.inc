@@ -26,6 +26,8 @@ I compiler_line_marks(I p,I lo,I n,int *sugar){
   return lo;
 }
 I k_compiler_auto_source_lines(I p,I n,I st,I g){
+  I paren_state=0;
+  if(p==src)p3_source_at=0;
   if(st==0)lno=0;
   for(I lo=0;lo<=n;){
     int sugar=0;
@@ -48,10 +50,13 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
           U keyword=0x657375;
           if(compiler_inline_kw_at(p,f,(I)&keyword,3)==1)psc|=1;
         }
+        if(c==109&&f+3<=le){U keyword=0x646f6d;if(compiler_inline_kw_at(p,f,(I)&keyword,3)==1)psc|=1;}
         if(f==lo)sov_line_hdr(p,lo,le);
       }
+      if(bad==0&&(c!=35||paren_state!=0))paren_state=sov_source_parens(p,f,le,st,paren_state);
       if(sug_n==0&&c!=35&&sugar)sov_source_sugar(p,f,le,st);
     }
+    sov_p3_line_room();
     if(lno<LINE_MAX){
       I indent=f-lo;if(indent>255)indent=255;
       w32(arena+LINE_AT,lno*4,st+le);
@@ -59,6 +64,7 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
       ++lno;
     }
     lo=le+1;
+    if(p3_source_n>0&&p==src)sov_p3_source_discard(lo);
   }
   return st+n+1;
 }

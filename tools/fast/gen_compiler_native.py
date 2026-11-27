@@ -205,13 +205,13 @@ native_print value:
   print value
   return 0
 native_graphref p n:
-  ng_s: dce_findat(dce_slot(p,n),p,n)
+  ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
   if ng_s < 0
     return 0
   ng_b: arena + DCE_HASH + ng_s * 32
   return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0 and peek_byte(ng_b,16) is 1
 native_graphdata p n:
-  ng_s: dce_findat(dce_slot(p,n),p,n)
+  ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
   if ng_s < 0
     return 0
   ng_b: arena + DCE_HASH + ng_s * 32
@@ -229,7 +229,7 @@ native_body q nn:
     dummy: native_init()
   # The exact-name index is private to this translation. Records and slots
   # occupy the unused low arena gap after the initial value descriptors.
-  nb_h: band(id_hash(src + q,nn),1023)
+  nb_h: band(p3_id_hash(src + q,nn),1023)
   nb_guard: 0
   as long as nb_guard < 1024
     nb_i: peek_i32(arena + 851968,nb_h * 4)
@@ -253,7 +253,7 @@ native_add name nn hex hn meta mn:
   poke_i64(na_row,32,meta)
   poke_i64(na_row,40,mn)
   native_count: native_count + 1
-  na_h: band(id_hash(name,nn),1023)
+  na_h: band(p3_id_hash(name,nn),1023)
   as long as peek_i32(arena + 851968,na_h * 4) is not 0
     na_h: band(na_h + 1,1023)
   poke_i32(arena + 851968,na_h * 4,native_count)
@@ -313,7 +313,8 @@ native_hex p n:
     nh_i: nh_i + 1
   return nh_v
 native_callfix pos id owner argc:
-  if cf_n < CF_MAX
+  p3_calls_room()
+  if cf_n < P3_CALLCAP
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
@@ -336,7 +337,7 @@ native_gslot index:
   ng_pool: arena + 880640 + index * 64
   ng_slot: peek_i64(ng_pool,40)
   if ng_slot is 0 - 2
-    ng_slot: dce_findat(dce_slot(peek_i64(ng_pool,0),peek_i64(ng_pool,8)),peek_i64(ng_pool,0),peek_i64(ng_pool,8))
+    ng_slot: p3_dce_findat(p3_dce_slot(peek_i64(ng_pool,0),peek_i64(ng_pool,8)),peek_i64(ng_pool,0),peek_i64(ng_pool,8))
     poke_i64(ng_pool,40,ng_slot)
   return ng_slot
 native_dependency index dry:

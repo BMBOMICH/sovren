@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src", "ep", "cls", "DCE_HASH", "DCE_IDS", "source_avx")
-PASS_NAMES = {"quotespan": "quote_span", "features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id", "numat": "num_at", "numlen": "num_len", "fnumlen": "fnum_len", "numscan": "num_scan", "dceword": "dce_word", "dceslot": "dce_slot", "dcefind": "dce_findat", "dceput": "dce_putat"}
+PASS_NAMES = {"quotespan": "quote_span", "features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id", "numat": "num_at", "numlen": "num_len", "fnumlen": "fnum_len", "numscan": "num_scan"}
 BEGIN = "# BEGIN generated compiler scanners\n"
 END = "# END generated compiler scanners\n"
 
@@ -44,7 +44,7 @@ def main():
                 "k_compiler_fmap": (0x7f050000, ("fx_n", "fx_mono", "fx_e", "fx_p", "fx_k", "fx_s", "fx_z", "fx_u")),
                 "k_compiler_locfind": (0x7f030000, ("loc_n", "lmsk", "loc_gen", "lhash")),
                 "k_compiler_symprobe": (0x7f010000, ("syms", "nsym", "id_sov", "bad", "epos", "bad_at")),
-                "k_compiler_ivforward": (0x7f020000, ("arena", "ir_base", "IR_VDEF_AT", "IR_VLU_AT", "IR_LROW_AT", "ir_lab_base", "cfg_n", "IR_VMAX", "IR_ARG_AT", "IR_ARG_PV")),
+                "k_compiler_ivforward": (0x7f020000, ("arena", "ir_base", "IR_VDEF_AT", "IR_VLU_AT", "IR_LROW_AT", "ir_lab_base", "cfg_n", "IR_VMAX", "IR_ARG_AT", "IR_ARG_PV", "p3_argcounts")),
             }
             if name.removeprefix("k_compiler_") in PASS_NAMES:
                 relocations[name] = (0x7f060000, PASS_FIELDS)

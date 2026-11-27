@@ -3,13 +3,13 @@
 
 Every case is generated fresh in a private directory, compiled by the shipped
 x86-64 compiler and then run; the expected stdout is computed in Python from
-the same workload.  A cap case must fail with the documented diagnostic and no
-signal.
+the same workload. Former source and data caps must now grow and preserve
+the complete input.
 
   P0.1  16,384 locals compile and run, compile < 200 ms
   N34   one function of 640,000 statements (8.3 MB of source) runs correctly
-  P0.5  40 MiB input  -> "input file exceeds 32 MiB limit", exit 2
-  P0.5  6.3 MB literal -> "data section exceeds 6 MiB limit",  exit 2
+  P3.3  40 MiB input -> compiles and prints the true length
+  P3.3  6.3 MB literal -> compiles and prints the true length
   P0.5  6.0 MB literal -> compiles and prints the true length
   N26   the same compiler copied outside the tree still finds the library from
         the working directory, and reports a clear error when neither root has
@@ -134,8 +134,7 @@ def case_paths(tmp):
 
 
 def case_includes(tmp):
-    # P0.9: the module window is a multi-slot 64 KiB pool, so the old 24-file /
-    # 64 KiB include ceilings are gone.  41 files and 155 KB of expanded source,
+    # P0.9: the streaming loader supports 41 files and 155 KB of expanded source,
     # with one 150 KB module of 6,000 statements, must compile and run.
     d = tmp / 'inc'
     d.mkdir()
@@ -162,8 +161,8 @@ def case_includes(tmp):
 CASES = [
     ('P0.1  16384 locals', case_locals),
     ('N34   8 MB function', case_bigfn),
-    ('P0.5  40 MiB input', lambda t: case_cap(t, 40 * 1024 * 1024, 'exceeds 32 MiB limit')),
-    ('P0.5  6.3 MB data', lambda t: case_cap(t, 6300000, 'data section exceeds 6 MiB limit')),
+    ('P3.3  40 MiB input', lambda t: case_cap(t, 40 * 1024 * 1024, None)),
+    ('P3.3  6.3 MB data', lambda t: case_cap(t, 6300000, None)),
     ('P0.5  6.0 MB data', lambda t: case_cap(t, 6000000, None)),
     ('P0.9  41 includes / 155 KB', case_includes),
     ('N26   path independence', case_paths),

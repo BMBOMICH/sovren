@@ -8,6 +8,7 @@ text directly on every request.
 from __future__ import annotations
 import argparse, json, os, platform, re, shutil, subprocess, sys, tempfile
 from zipfile import BadZipFile
+sys.dont_write_bytecode = True
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -47,6 +48,8 @@ KEYWORDS = {
     "leave": "Leaves the innermost loop.",
     "use": "Imports a library module by canonical path.",
     "private": "Marks a module symbol as module-private.",
+    "mod": "Loads a sibling module in its own namespace.",
+    "pub": "Exports a module declaration for qualified access.",
     "unsafe": "Enables unchecked operations for the indented block.",
     "defer": "Schedules a block to run when the enclosing scope exits.",
     "match": "Exhaustive variant match; each arm is indented.",
@@ -174,12 +177,13 @@ def _flags(unsafe: bool, allow_fs: bool, allow_net: bool) -> list[str]:
                                 ("--allow-net", allow_net)) if enabled]
 
 
-def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: bool = False) -> int:
+def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: bool = False, jobs: int = 1) -> int:
     source = _source(src)
     default = source.with_suffix(".exe").name if target.startswith("windows-") else "a.out"
     if target == "wasm32":
         default = source.with_suffix(".wasm").name
     output = Path(out or default).resolve()
+    worker_flags = ["-j", str(jobs)] if target == "linux-x64" else []
     if debug:
         if target != "linux-x64":
             raise SystemExit("sov: source DWARF currently supports Linux x64 ELF")
@@ -188,7 +192,7 @@ def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: b
         # failure cannot replace a previous good executable with a partial file.
         with tempfile.TemporaryDirectory(prefix=".sov-debug-", dir=output.parent) as d:
             stage = Path(d) / "image"
-            p = subprocess.run(_compiler(target) + [str(source), "-o", str(stage), *flags, "--debug-symbols"],
+            p = subprocess.run(_compiler(target) + [str(source), "-o", str(stage), *flags, *worker_flags, "--debug-symbols"],
                                cwd=ROOT, capture_output=True)
             if p.returncode:
                 sys.stderr.buffer.write(p.stderr)
@@ -201,7 +205,7 @@ def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: b
                 return 2
             stage.replace(output)
         return 0
-    p = subprocess.run(_compiler(target) + [str(source), "-o", str(output), *flags],
+    p = subprocess.run(_compiler(target) + [str(source), "-o", str(output), *flags, *worker_flags],
                        cwd=None if target == _host() and sys.platform != "win32" else ROOT)
     if p.returncode == 0 and target == "windows-arm64" and sys.platform != "win32":
         _patch_arm_pe(str(output))
@@ -325,9 +329,11 @@ def main() -> int:
         if cmd == "check":
             with tempfile.TemporaryDirectory(prefix="sov-check-") as d:
                 return cmd_build(a.src, str(Path(d) / "image"), target, flags, a.debug)
-        if a.j != 1:
-            ap.error("multi-file parallel linking is not implemented")
-        return cmd_build(a.src, a.output, target, flags, a.debug)
+        if a.j < 1 or a.j > 2147483647:
+            ap.error("-j needs a positive worker count within the 32-bit range")
+        if a.j != 1 and target != "linux-x64":
+            ap.error("cold parallel builds currently require the linux-x64 compiler")
+        return cmd_build(a.src, a.output, target, flags, a.debug, a.j)
     if cmd == "test":
         ap = argparse.ArgumentParser(prog="sov test")
         ap.add_argument("path", type=Path)

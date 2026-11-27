@@ -129,7 +129,7 @@ def main():
     text = support(core) + "arena: 0\nnative_ready: 0\nnative_count: 0\nTAB_MASK: 16383\n"
     text += "".join(function(core, name) for name in
                     ("native_print", "native_b64val", "native_b64", "native_unpack",
-                     "native_span_reset", "id_hash", "native_add", "native_init"))
+                     "native_span_reset", "p3_id_hash", "native_add", "native_init"))
     text += f"""main:
   dummy: oracle_init()
   arena: syscall(9,0,4194304,3,34,0 - 1,0)

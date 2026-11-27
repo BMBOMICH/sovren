@@ -58,7 +58,7 @@ TRACE = '''
     print band(bshr(lxt_w1,32),16777215)
     if lxt_op is IROP_CALL or lxt_op is IROP_MEM_LD or lxt_op is IROP_MEM_ST
       lxt_pk: band(bshr(lxt_w1,32),16777215) - 1
-      lxt_n: band(lxt_pk,15)
+      lxt_n: p3_argc(lxt_pk)
       lxt_k: bshr(lxt_pk,4)
       lxt_j: 0
       as long as lxt_j < lxt_n
@@ -72,8 +72,8 @@ TRACE = '''
   as long as lxt_v <= ir_vn + 1
     print 938
     print lxt_v
-    print peek_i64(arena + IR_VDEF_AT,lxt_v * 8)
-    print peek_i64(arena + IR_VLU_AT,lxt_v * 8)
+    print peek_i32(arena + IR_VDEF_AT,lxt_v * 4) - 1
+    print peek_i32(arena + IR_VLU_AT,lxt_v * 4) - 1
     lxt_v: lxt_v + 1
   lxt_s: 0
   as long as lxt_s < loc_n
