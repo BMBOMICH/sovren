@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Frameless entry versions: exact four-lane bytes, effects, scopes and traps."""
-import argparse,hashlib,json,resource,subprocess,tempfile
+import argparse,hashlib,json,re,resource,subprocess,tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s','bash','-c','"$@"; status=$?; exit "$status"','sov-entry-test',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -8,6 +8,17 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/a.compiler;core=(ROOT/'tools/fast/native_core.sov').read_text();rows=[]
+    # Entry guards survive until arl_apply, concurrently with its graph slabs.
+    # The merged high-symbol self-host exposed an 864-byte overlap here.
+    spans=[]
+    for name,count in [('IR_LEAF_AT',8192),('IFW_T',8192),('ARL_HEAD',8192),
+                       ('ARL_NEXT',8192),('ARL_FROM',8192),('ARL_QUEUE',8192)]:
+        match=re.search(r'^'+name+r': ([0-9]+)$',core,re.M)
+        assert match,name
+        start=int(match[1]);spans.append((name,start,start+count*4))
+    for i,(name,start,end) in enumerate(spans):
+        for other,a0,a1 in spans[i+1:]:
+            assert end<=a0 or a1<=start,(name,other,'scratch overlap')
     key='  dummy: lir_x_entry_leaf(ir_fn_start,ir_body_n,lxo_arb,lxo_tid,lxo_mark)'
     assert core.count(key)==1
     with tempfile.TemporaryDirectory(prefix='sov-entry-leaf-') as td:
