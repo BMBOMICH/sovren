@@ -2,6 +2,7 @@
 """Index rebuilds: exact scalar oracle, guard pages, duplicates and fallback."""
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 HARNESS=r"""
 #define _GNU_SOURCE
@@ -74,7 +75,7 @@ def main():
   ds=t/'disabled.sov';ds.write_text(core.replace(needle,'if es_dictreindex < 0 and',1));disabled=t/'disabled-compiler'
   p=run([cc,ds,'-o',disabled,'--unsafe','--allow-fs']);assert p.returncode==0,p.stderr
   for lane,builder in [('native',cc),('source-fallback',disabled)]:
-   src=t/'dict.sov';src.write_text('''use dict
+   src=t/'dict.sov';src.write_text(unsafe_tasks('''use dict
 use num
 main:
     d: dict_new()
@@ -91,7 +92,7 @@ main:
     as long as i < peek_i64(idx,0)
         print peek_i64(idx,16 + i * 8)
         i: i + 1
-''')
+'''))
    out=t/('dict-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(lane,p.stderr);p=run([out]);assert p.returncode==0,(lane,p.returncode,p.stderr)
    data=list(map(int,p.stdout.split()));assert data[:3000]==list(range(8997,-1,-3)),lane
    if lane=='native':reference=p.stdout

@@ -554,9 +554,18 @@ main:
                 allowed = {'execve','brk','arch_prctl','set_tid_address','set_robust_list',
                            'rseq','mmap','mprotect','munmap','mremap','madvise','open','openat',
                            'close','fstat','newfstatat','read','pread64','lseek','write','writev',
-                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group'}
+                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group','stat','getpid'}
                 calls = set(re.findall(r'^([a-z0-9_]+)\(',log,re.M))
                 assert calls <= allowed, sorted(calls-allowed)
+                # Atomic output naming uses only this process ID; same-inode
+                # protection stats the two explicitly requested file paths.
+                # Neither operation permits ambient host-file discovery.
+                stat_paths=set(re.findall(r'^stat\("([^"]+)"',log,re.M))
+                assert stat_paths <= {str(copied),str(second)}, sorted(stat_paths)
+                pids=re.findall(r'^getpid\(\)\s*= (\d+)$',log,re.M)
+                assert len(pids)<=1, pids
+                if pids:
+                    assert str(second)+'.sovtmp.'+pids[0] in log
                 assert 'socket(' not in log and 'connect(' not in log
                 assert 'O_NOFOLLOW' in log and '0700' in log and '0755' in log
                 p = run(['strace','-qq','-e','trace=all','-o',trace,image,'explicit'])

@@ -322,6 +322,7 @@ _sov_gate_offset:
                 case('wrapped-tail-three-million-balanced-marks', """sumto n acc:
     if n is 0
         print _sov_gate_depth()
+        dummy: _sov_bump_alloc(16)
         return acc
     return sumto(n - 1,wrap_add(acc,n))
 main:
@@ -332,6 +333,7 @@ main:
                 case('wrapped-tail-cyclic-arguments-balanced-marks', """rotate n a b c:
     if n is 0
         print _sov_gate_depth()
+        dummy: _sov_bump_alloc(16)
         return a * 100 + b * 10 + c
     return rotate(n - 1,wrap_add(b,0),c,a)
 main:
@@ -362,6 +364,8 @@ main:
 store data indexes source:
     poke_i64(data,peek_i64(indexes,0),peek_i64(source,peek_i64(indexes,8)))
     return peek_i64(data,16)
+identity value:
+    return value
 main:
     classes: _sov_alloc(256)
     text: _sov_alloc(16)
@@ -375,8 +379,12 @@ main:
     poke_i64(source,8,123456)
     print load(classes,text)
     print store(data,indexes,source)
-    bounds_poke(data,peek_i64(indexes,8),peek_i64(indexes,0),load(classes,text))
-    print bounds_i64(data,8,16)
+    checked: _sov_slice_new(128)
+    index: peek_i64(indexes,8)
+    length: peek_i64(indexes,0)
+    value: load(classes,text)
+    bounds_poke(checked,identity(index),identity(length),identity(value))
+    print bounds_i64(checked,8,16)
 """, b'23\n123456\n23\n')
             else:
                 verified = private('float-sign-ssa', core.replace('SSA_CHECK: 0', 'SSA_CHECK: 1', 1))

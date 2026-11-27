@@ -187,6 +187,14 @@ def main():
                         f"was {reference.get('speedup', 'unavailable')}x. Both missed the unchanged 80% linear "
                         "threshold on the recorded topology. Hardware qualification requires an adequate "
                         "host; the observed performance miss remains FAIL.")
+    missing_sources=[case["name"] for row in rows if row["id"].startswith("workloads-")
+                     for case in (row.get("evidence") or {}).get("rows",[])
+                     if case.get("source_limit",{}).get("qualification")=="UNVERIFIED"]
+    if missing_sources:
+        blockers.append("Historical canonical workload sources: "+", ".join(missing_sources)+
+                        ". Exact original fragment maps/provider sources are unavailable in retained archives/history. "
+                        "Recovery identities are recorded in tools/verification/legacy_sources.json. "
+                        "Their observed compile failures remain FAIL and their historical behavior remains unverified.")
     verification=["# Verification","",summary,"",scope,
         f"Release qualification: **{overall}**.","",
         "Evidence: tools/fast/evidence/final-suite.json. Exact compiler, runtime, library, fixture,",

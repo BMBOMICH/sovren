@@ -334,9 +334,9 @@ main:
             ('mutated-bound',reduce.replace('        i: i + 1','        n: n - 1\n        i: i + 1')),
         ):
             if name=='mutated-bound':
-                task=task.replace('bounds_i64(a, i, n)','bounds_i64(a, i, 0)')
+                task=task.replace('bounds_i64(a, i, n)','bounds_i64(a, i, 1)')
             body=task+'''main:
-    p: _sov_alloc(256)
+    p: _sov_slice_new(256)
     print reduce(p, 32)
 '''
             case(name,body,b'',vector=False,trap=True)

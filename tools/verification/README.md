@@ -118,3 +118,12 @@ still checks the original scalar ABI, overlaps, guard pages and complete OpenSSL
 outputs. Both compact and explicit instruction-template spellings are decoded
 in source order for the scalar-byte reference. This is fixture extraction;
 no product source transformation or optimization mode is added.
+
+## Retained legacy workload source limits
+
+legacy_sources.json records the identities and recovery provenance of seven
+historical standalone programs that retain retired fragment inclusion/sugar or
+a nonportable suite provider. The original canonical source/fragment map is not
+available in the retained archives or initial Git history. Those entries stay
+in the complete workload inventory. A compile refusal remains FAIL; this
+source audit neither waives it nor substitutes an invented workload.

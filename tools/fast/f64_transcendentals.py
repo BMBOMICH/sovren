@@ -642,7 +642,7 @@ def main():
                 ('sin-coefficient-sign','(0 - 4628199217061079723)','4628199217061079723'),
                 ('cos-lost-power','cos_pair_power1: f64_mul(r2,r2)','cos_pair_power1: r2'),
                 ('exp-lost-power','exp_pair_power3: f64_mul(exp_pair_power2,exp_pair_power2)','exp_pair_power3: exp_pair_power1'),
-                ('sin-wrong-quadrant','if q is 1\n        return f64_poly_cos(r)','if q is 1\n        return f64_poly_sin(r)'),
+                ('sin-wrong-quadrant','if q is 1\n            return f64_poly_cos(r)','if q is 1\n            return f64_poly_sin(r)'),
                 ('sin-lost-interval-fallback','if band(r,9223372036854775807) > 4605249457297304888\n        return f64_series_sin(r)',
                  'if band(r,9223372036854775807) > 9223372036854775807\n        return f64_series_sin(r)'),
                 ('exp-normal-bias','return f64_mul(s,bshl(k + 1023,52))','return f64_mul(s,bshl(k + 1024,52))'),

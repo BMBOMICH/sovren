@@ -44,7 +44,7 @@ def main():
     lengths=[0,1,2,15,31,32,63,64,65,127,128,129,191,192,255,256,257,319,383,384,385,511,512,513,769,1023,1024,1025,4097]
     cases=[(n,(j*7)%16,1 if j%2 else 4294967294,j%2) for j,n in enumerate(lengths)]
     cases += [(n,off,4294967295,ip) for n in (128,256,384,512,513) for off in (0,1,15) for ip in (0,1)]
-    expected=bytearray()
+    expected=bytearray();public_expected=bytearray();rejections=0
     for n,off,counter,inplace in cases:
         original=bytes((i*37+11)%256 for i in range(n+64))
         out=bytearray(original if inplace else bytes([165])*(n+64))
@@ -52,6 +52,9 @@ def main():
         start=16+off
         out[start:start+n]=bytes(x^y for x,y in zip(original[start:start+n],stream))
         expected.extend(out)
+        invalid=(n+63)//64 > (1<<32)-counter
+        if invalid:rejections+=1
+        public_expected.extend(original if invalid and inplace else bytes([165])*(n+64) if invalid else out)
     source='''use crypto/chacha20
 run_case n off counter inplace:
     key: _sov_heap_alloc(32)
@@ -77,7 +80,13 @@ run_case n off counter inplace:
     start: 16 + off
     src: p + start
     dst: out + start
-    cc_crypt(key, nonce, counter, src, n, dst)
+    result: cc_crypt(key, nonce, counter, src, n, dst)
+    if ((n + 63) / 64) > 4294967296 - counter
+        if result is not 0
+            stop 17
+    if not
+        if result is not dst
+            stop 18
     length: n + 64
     syscall(1, 1, out, length, 0, 0, 0)
     if inplace is 0
@@ -99,13 +108,32 @@ main:
         assert core.count('simd_off: 0')==2
         forced_src=tmp/'forced.sov';forced_src.write_text(core.replace('simd_off: 0','simd_off: 1'))
         forced=tmp/'forced';run([cc,forced_src,'-o',forced,'--unsafe','--allow-fs'])
-        src=tmp/'cases.sov';src.write_text(unsafe_tasks(source))
+        # Public encryption refuses counter exhaustion before touching bytes.
+        # The raw primitive lane retains every original modulo-counter vector.
+        raw_helper = """raw_crypt key nonce counter pt n ct:
+    if hw_avx2_have() is 1
+        st: _sov_heap_alloc(64)
+        cc_state(key, nonce, counter, st)
+        bulk: (n / 128) * 128
+        hw_chacha20(st, pt, ct, bulk, 0)
+        cc_core(key, nonce, counter + bulk / 64, pt + bulk, n - bulk, ct + bulk)
+        _sov_wipe(st,64)
+        _sov_free(st)
+        return ct
+    return cc_core(key,nonce,counter,pt,n,ct)
+"""
+        raw_source=source.replace('run_case n off counter inplace:',raw_helper+'run_case n off counter inplace:',1)
+        start=raw_source.index('    result: cc_crypt(')
+        end=raw_source.index('    length: n + 64',start)
+        raw_source=raw_source[:start]+'    raw_crypt(key,nonce,counter,src,n,dst)\n'+raw_source[end:]
         rows={}
         for lane,compiler in [('native',cc),('forced-portable',forced)]:
-            out=tmp/lane;run([compiler,src,'-o',out])
-            data=run([out]);assert data==expected,(lane,len(data),len(expected),next((i for i,(x,y) in enumerate(zip(data,expected)) if x!=y),None))
-            rows[lane]={'cases':len(cases),'bytes':len(data),'output_sha256':hashlib.sha256(data).hexdigest()}
-            print(lane,len(cases),'ChaCha20 cases, all bytes and guards match',flush=True)
+            for api,text,want in [('public',source,public_expected),('raw-primitive',raw_source,expected)]:
+                src=tmp/(lane+'-'+api+'.sov');src.write_text(unsafe_tasks(text))
+                out=tmp/(lane+'-'+api);run([compiler,src,'-o',out])
+                data=run([out]);assert data==want,(lane,api,len(data),len(want),next((i for i,(x,y) in enumerate(zip(data,want)) if x!=y),None))
+                rows[lane+'-'+api]={'cases':len(cases),'bytes':len(data),'counter_exhaustion_rejections':rejections if api=='public' else 0,'output_sha256':hashlib.sha256(data).hexdigest()}
+                print(lane,api,len(cases),'ChaCha20 cases, all bytes and guards match',flush=True)
         capsrc=tmp/'cap.sov';capsrc.write_text(unsafe_tasks('main:\n    print hw_avx2_have()\n'))
         capout=tmp/'cap';run([cc,capsrc,'-o',capout])
         assert run([capout]).strip() in (b'0',b'1')

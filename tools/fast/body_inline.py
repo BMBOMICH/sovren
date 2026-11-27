@@ -129,17 +129,19 @@ main argc argv:
     print choose(4607182418800017408,argc)
     print choose(4613937818241073152,argc + 3)
 """,'4611686018427387904\n4618441417868443648\n')
-        case('readonly-memory-branches-and-call-site-mutation',"""read p i n:
+        case('readonly-memory-branches-and-call-site-mutation',"""write p i v:
+    bounds_poke(p,i,4,v)
+read p i n:
     if i < 2
         return bounds_i64(p,i,n)
     return bounds_i64(p,2,n)
 main:
     p: _sov_slice_new(32)
-    bounds_poke(p,0,4,11)
-    bounds_poke(p,1,4,22)
-    bounds_poke(p,2,4,33)
+    write(p,0,11)
+    write(p,1,22)
+    write(p,2,33)
     print read(p,0,3)
-    bounds_poke(p,0,4,44)
+    write(p,0,44)
     print read(p,0,3)
     print read(p,2,3)
 """,'11\n44\n33\n')
@@ -212,6 +214,24 @@ main argc argv:
     print put(p,argc + 2)
     print state
 """,'1\n17\n9\n4\n')
+        case('checked-store-return-and-repeated-order',"""put p i n x:
+    return bounds_poke(p,i,n,x)
+main:
+    p: _sov_slice_new(16)
+    print put(p,0,2,77)
+    print bounds_i64(p,0,2)
+    print put(p,0,2,99)
+    print bounds_i64(p,0,2)
+""",'77\n77\n99\n99\n')
+        case('checked-store-preserves-live-float-homes',"""put p n x:
+    saved: f64_add(x,4607182418800017408)
+    stored: bounds_poke(p,0,n,77)
+    return f64_add(saved,x)
+main:
+    p: _sov_slice_new(16)
+    print put(p,2,4607182418800017408)
+    print bounds_i64(p,0,2)
+""",'4613937818241073152\n77\n')
         case('checked-store-keeps-trap-and-prior-effects',"""put p i n:
     bounds_poke(p,0,1,13)
     return bounds_poke(p,i,n,77)

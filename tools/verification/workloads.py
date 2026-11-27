@@ -20,6 +20,7 @@ def main():
     part,total=map(int,a.shard.split("/"))
     if not 1<=part<=total<=len(sources):ap.error("invalid shard")
     selected=sources[len(sources)*(part-1)//total:len(sources)*part//total]
+    limits={r["path"]:r for r in json.loads((ROOT/"tools/verification/legacy_sources.json").read_bytes())["rows"]}
     rows=[]
     with tempfile.TemporaryDirectory(prefix="sov-workloads-") as td:
         image=Path(td)/"program"
@@ -35,6 +36,10 @@ def main():
             rows.append(dict(name=rel,source_sha256=sha(source.read_bytes()),build=build,execute=execution,
                              scope="pinned output/exit oracle" if oracle else "compile and ELF container only",
                              passed=valid))
+            limit=limits.get(rel)
+            if not valid and limit and limit["current_sha256"]==sha(source.read_bytes()):
+                rows[-1]["source_limit"]=dict(qualification="UNVERIFIED", reason=limit["reason"],
+                    audit="tools/verification/legacy_sources.json", release_pass=False)
             if not valid:print("FAIL",rel,execution or build,flush=True)
     return report("retained-workloads",rows,a.output,before,inventory_total=len(sources),historical_count=82,
                   complete_inventory=len(sources)>=82,shard=a.shard)

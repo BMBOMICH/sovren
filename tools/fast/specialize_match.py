@@ -140,7 +140,7 @@ main:
 """
         case('private-runtime-reachability',private_runtime,'7\n')
         with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'library',prefix='ips_',suffix='.sov') as module:
-            module.write(private_runtime[:private_runtime.index('main:')])
+            module.write(unsafe_tasks(private_runtime[:private_runtime.index('main:')]))
             module.flush()
             imported=f'use {Path(module.name).stem}\nmain:\n    print public_entry(32)\n'
             case('module-private-runtime-reachability',imported,'7\n')

@@ -2,6 +2,7 @@
 """Read-only summarized call motion: exact effects, traps and definite entry."""
 import argparse,hashlib,json,resource,subprocess,tempfile,time
 from pathlib import Path
+from fixture_source import unsafe_tasks
 from cfg import parse_dump,check_one
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s','bash','-c','"$@"; status=$?; exit "$status"','sov-trap-test',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -18,7 +19,7 @@ def main():
         def case(name,source,want,moved,trap=False):
             source='disable_dump:\n    return syscall(157,4,0,0,0,0,0)\n'+source.replace('main argc argv:\n','main argc argv:\n    dump_off: disable_dump()\n',1)
             started=time.monotonic()
-            src=t/(name+'.sov');src.write_text(source);images={};signals={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={};signals={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr);images[lane]=out.read_bytes()
                 if lane=='dump':
