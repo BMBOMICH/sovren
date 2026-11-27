@@ -16,8 +16,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-OPAQUE = '      # The inline instruction has no semantic IR row yet.\n      hi: 1\n'
-ARCH = '      dummy: ir_const_i(0)\n'
+OPAQUE = '        # The inline instruction has no semantic IR row yet.\n        hi: 1\n'
+ARCH = '        dummy: ir_const_i(0)\n'
 SKIP = '''    if lxe_i is lxo_mark
       lxe_op: IROP_ENTER
 '''
@@ -113,8 +113,8 @@ def main():
     assert core.count(preserve) == 1
     assert core.count(OPAQUE) == 6
     assert core.count(SKIP) == 1
-    arch_start = core.index('    if kw_is(wp, "arch_arm64", 10) is 1\n')
-    arch_end = core.index('    #-- hardware atomics:',arch_start)
+    arch_start = core.index('      if kid is 29\n')
+    arch_end = core.index('      #-- hardware atomics:',arch_start)
     arch = core[arch_start:arch_end]
     assert arch.count(ARCH) == 1
     records = []

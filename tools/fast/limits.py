@@ -52,9 +52,9 @@ def case_locals(tmp):
     src = tmp / 'locals16k.sov'
     src.write_text('\n'.join(lines) + '\n')
     want = str(sum(i % 97 for i in range(0, n, 64))).encode()
-    t0 = time.time()
+    t0 = time.monotonic()
     r = build(src, tmp / 'locals16k')
-    ms = (time.time() - t0) * 1000
+    ms = (time.monotonic() - t0) * 1000
     if r.returncode != 0:
         return f'compile failed: {r.stderr.decode()[:120]}'
     got = run(tmp / 'locals16k').stdout.strip()
@@ -178,7 +178,7 @@ def main():
     bad = 0
     try:
         for name, fn in CASES:
-            t0 = time.time()
+            t0 = time.monotonic()
             try:
                 res = fn(tmp)
             except subprocess.TimeoutExpired:

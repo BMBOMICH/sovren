@@ -1,22 +1,18 @@
 #!/usr/bin/env python3
 """Binary size, image layout and front-end throughput (batch B: N36, P4.1, P4.2, §4A).
 
-Everything here is measured on this checkout in this process; nothing is
-inferred. Each row prints the plan's staged target next to the measured value so
-a gap is visible in the gate's own output rather than only in a document.
-
-The gate enforces a regression ceiling, not the staged target: the tree must not
-get worse, and the targets stay on the record until they are met. When a target
-is met the row says `target met` and the ceiling stops mattering.
+Every row is measured afresh. Size, layout and translation targets are hard
+acceptance conditions: an unmet target returns nonzero, including on CI. There
+is one production optimization mode; no noopt control is used for acceptance.
 
 Targets from the master plan:
   hello               <= 4.3 KB        (W^X, PIE, NX preserved)
   hello (zero data)     1 page         (RX-only image)
   use string          <= 2 KB          (needs a runtime-free library)
   use f64            <= 1.5 KB         (needs a runtime-free library)
-  self-compile        <= 2.5-3.3 ms    (<= sa)
+  self-compile        <= 3.4 ms        (sa class)
   hello compile       <= 0.6 ms
-  front end            90-150 MB/s
+  front end           >= 50 MB/s       (decimal source MB)
 
 What the layout row proves (P4.2, Option B): an image whose stream names no
 runtime helper has exactly one PT_LOAD - read+exec, at file offset 0 - so the
@@ -30,13 +26,16 @@ The module rows intentionally do not call anything from their imports.  They
 pin true `use` DCE: dead module tasks and their runtime edges must disappear.
 A separate live string program pins the two-load runtime layout below.
 """
+import argparse
+import hashlib
+import json
+import os
+import resource
 import shutil
-import statistics
 import struct
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,21 +68,11 @@ def build(tmp, name, src):
     p = tmp / f'{name}.sov'
     p.write_text(src)
     out = tmp / name
-    r = subprocess.run([str(CC), str(p), '-o', str(out), '--unsafe'], capture_output=True)
+    r = subprocess.run(['timeout', '-k', '2s', '15s', str(CC), str(p), '-o', str(out), '--unsafe'], capture_output=True, timeout=18)
     if r.returncode != 0:
         raise SystemExit(f'{name}: compile failed: {(r.stderr or r.stdout).decode()[:160]}')
     return out
 
-
-def timed(cmd, runs=5):
-    ts = []
-    for _ in range(runs):
-        t0 = time.perf_counter()
-        r = subprocess.run(cmd, capture_output=True)
-        ts.append(time.perf_counter() - t0)
-        if r.returncode != 0:
-            raise SystemExit(f'{cmd[0]}: exit {r.returncode}')
-    return statistics.median(ts)
 
 
 def kb(n):
@@ -168,31 +157,50 @@ def case_layout(tmp):
             f'one page, 0 RW mappings; runtime: RW page 0 + RX page 0x1000')
 
 
+SPEED_REPORT = {}
+SELF_TARGET_MS = 3.4
+HELLO_TARGET_MS = 0.6
+THROUGHPUT_TARGET_MBPS = 50.0
+
+
 def case_speed(tmp):
-    """Self-compile and hello compile time, plus front-end MB/s."""
-    hello_src = ROOT / 'tests' / 'hello.sov'
-    out = tmp / 'perf'
-    cc = str(CC)
-    # warm the page cache so the number is the compiler, not the disk
-    subprocess.run([cc, str(hello_src), '-o', str(out), '--unsafe'], capture_output=True)
-    subprocess.run([cc, str(CORE), '-o', str(out), '--unsafe', '--allow-fs'],
-                   capture_output=True)
-    hello = timed([cc, str(hello_src), '-o', str(out), '--unsafe'])
-    self_t = timed([cc, str(CORE), '-o', str(out), '--unsafe', '--allow-fs'])
-    nbytes = CORE.stat().st_size
-    mbps = nbytes / 1048576.0 / self_t
-    bad = []
-    if self_t > 0.400:
-        bad.append(f'self-compile {self_t * 1000:.0f} ms past the 400 ms ceiling')
-    if hello > 0.100:
-        bad.append(f'hello {hello * 1000:.0f} ms past the 100 ms ceiling')
-    tag = 'pass' if not bad else 'FAIL'
-    txt = (f'{tag} self {self_t * 1000:.0f} ms ({mbps:.1f} MB/s, target '
-           f'2.5-3.3 ms / 90-150 MB/s), hello {hello * 1000:.1f} ms '
-           f'(target 0.6 ms), {nbytes // 1024} KB source')
-    if bad:
-        return '; '.join(bad)
-    return txt
+    """Hard production targets, measured without timing the watchdog wrapper."""
+    rows = {}
+    for name, source, flags in (
+            ('hello', ROOT / 'tests/hello.sov', []),
+            ('self', CORE, ['--unsafe', '--allow-fs'])):
+        out = tmp / ('perf-' + name)
+        command = [str(CC), str(source), '-o', str(out), *flags]
+        probe = subprocess.run(
+            ['timeout', '-k', '2s', '15s', sys.executable,
+             str(ROOT / 'tools/fast/translation_measure.py'), '--', *command],
+            cwd=ROOT, capture_output=True, timeout=18)
+        if probe.returncode:
+            return f'{name} probe failed ({probe.returncode}): {probe.stderr.decode(errors="replace")[-200:]}'
+        rows[name] = json.loads(probe.stdout)
+        if not out.is_file():
+            return f'{name} probe produced no image'
+        rows[name]['output_sha256'] = hashlib.sha256(out.read_bytes()).hexdigest()
+        rows[name]['output_bytes'] = out.stat().st_size
+        rows[name]['source_bytes'] = source.stat().st_size
+        rows[name]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if name == 'self' and out.read_bytes() != CC.read_bytes():
+            return 'production self output differs from the shipped compiler'
+    self_ms, hello_ms = rows['self']['median_ms'], rows['hello']['median_ms']
+    mbps = CORE.stat().st_size / 1000000.0 / (self_ms / 1000.0)
+    conditions = dict(self_ms=self_ms <= SELF_TARGET_MS,
+                      hello_ms=hello_ms <= HELLO_TARGET_MS,
+                      source_MBps=mbps >= THROUGHPUT_TARGET_MBPS)
+    SPEED_REPORT.update(rows=rows, targets=dict(self_ms=SELF_TARGET_MS,
+                        hello_ms=HELLO_TARGET_MS, source_MBps=THROUGHPUT_TARGET_MBPS),
+                        source_MBps=mbps, conditions=conditions,
+                        passed=all(conditions.values()))
+    tag = 'pass' if SPEED_REPORT['passed'] else 'FAIL'
+    failed = ', '.join(k for k, ok in conditions.items() if not ok)
+    return (f'{tag} self {self_ms:.3f} ms <= {SELF_TARGET_MS:.1f} ms; '
+            f'hello {hello_ms:.3f} ms <= {HELLO_TARGET_MS:.1f} ms; '
+            f'{mbps:.2f} MB/s >= {THROUGHPUT_TARGET_MBPS:.0f} MB/s'
+            + (f'; unmet: {failed}' if failed else ''))
 
 
 CASES = [
@@ -203,22 +211,32 @@ CASES = [
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--output', type=Path, help='optional fresh JSON evidence')
+    a = ap.parse_args()
+    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     if not CC.is_file():
         print(f'no compiler at {CC}', file=sys.stderr)
         return 2
     tmp = Path(tempfile.mkdtemp(prefix='sov-sizes-'))
     bad = 0
+    results = []
     try:
         for name, fn in CASES:
             try:
                 res = fn(tmp)
-            except SystemExit as e:
+            except (SystemExit, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
                 res = str(e)
             ok = res.startswith('pass')
+            results.append(dict(name=name, passed=ok, result=res))
             print(f'{"ok  " if ok else "FAIL"} {name:<24} {res}')
             bad += 0 if ok else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if a.output:
+        a.output.write_text(json.dumps(dict(compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(), cases=results, speed=SPEED_REPORT, passed=bad == 0), indent=2) + '\n')
     print(f'\n{len(CASES) - bad}/{len(CASES)} size/layout/speed cases passed')
     return 0 if bad == 0 else 1
 

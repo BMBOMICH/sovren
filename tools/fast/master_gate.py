@@ -964,10 +964,10 @@ def c_timing(tmp: Path) -> tuple[str, str]:
 def c_noopt(tmp: Path) -> tuple[str, str]:
     """§4.0.2: the pass-off build (compiler.noopt) must agree with the shipped one.
 
-    Today the core has exactly one optimization pass - N36 whole-program DCE - so
-    T_noopt/T_opt is measured over that pass alone.  The artifact is built here
-    with NOOPT=1, an internal source constant, so there is no user-facing flag:
-    the same source, the same driver, one pass compiled out.
+    NOOPT=1 bypasses whole-source DCE, source loop recognition, optimize_task
+    and lower_ir_x64. The control retains parser/IR construction, verification,
+    correctness checks and security emission. It is temporary and has no user
+    flag; tools/fast/translation_cost.py attributes the production pipeline.
     """
     src = ROOT / "tools/fast/native_core.sov"
     if not src.is_file():

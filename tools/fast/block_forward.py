@@ -10,6 +10,8 @@ import signal
 import subprocess
 import tempfile
 
+from frontend_schedule import eager_features
+
 from intervals import DEFS
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
@@ -119,7 +121,7 @@ def reference_trace(data):
 
 def diagnostic_core(core):
     anchor='lir_x_bforward f n:\n';assert core.count(anchor)==1
-    diag=core.replace(anchor,anchor+TRACE)
+    diag=eager_features(core).replace(anchor,anchor+TRACE)
     anchor='                lbf_count: lbf_count + 1\n';assert diag.count(anchor)==1
     return diag.replace(anchor,'                print 947\n                print lbf_i\n                print lbf_value\n'+anchor)
 
