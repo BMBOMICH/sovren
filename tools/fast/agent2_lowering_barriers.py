@@ -80,7 +80,7 @@ main argc argv:
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr)
                 if matrix and lane=='dump':
                     tasks=parse_dump(p.stdout.decode())
-                    candidates=[task[0] for task in tasks if task[-2]==4 and task[-3]==11]
+                    candidates=[task[0] for task in tasks if task[-2]==4 and task[-3]==13]
                     assert len(candidates)==1,(name,'matrix task',candidates)
                     calls=sum(row[0]==41 and row[5]==candidates[0]+1 for task in tasks for row in task[-1])
                     assert calls>=1,(name,'scalar inlining hid native matrix kernel')

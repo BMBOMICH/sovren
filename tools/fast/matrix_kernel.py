@@ -47,27 +47,28 @@ TASK = '''multiply left right result dimension:
     return 0
 '''
 MAIN = f'''main:
-    nodump: syscall(157,4,0,0,0,0,0)
-    mapping: syscall(9,0,{SIZE*128+4096},3,1,0,0)
-    if mapping < 0
-        return 2
-    count: peek_i64(mapping,0)
-    base: mapping + 8
-    item: 0
-    as long as item < count
-        data: base + item * {SIZE}
-        n: peek_i64(data,0)
-        a: data + peek_i64(data,8)
-        b: data + peek_i64(data,16)
-        c: data + peek_i64(data,24)
-        if peek_i64(data,32) is 1
-            a: 0
-            b: 0
-            c: 0
-        answer: multiply(a,b,c,n)
-        poke_i64(data,40,answer)
-        item: item + 1
-    return 0
+    unsafe:
+        nodump: syscall(157,4,0,0,0,0,0)
+        mapping: syscall(9,0,{SIZE*128+4096},3,1,0,0)
+        if mapping < 0
+            return 2
+        count: peek_i64(mapping,0)
+        base: mapping + 8
+        item: 0
+        as long as item < count
+            data: base + item * {SIZE}
+            n: peek_i64(data,0)
+            a: data + peek_i64(data,8)
+            b: data + peek_i64(data,16)
+            c: data + peek_i64(data,24)
+            if peek_i64(data,32) is 1
+                a: 0
+                b: 0
+                c: 0
+            answer: multiply(a,b,c,n)
+            poke_i64(data,40,answer)
+            item: item + 1
+        return 0
 '''
 PROBE = '''# Private gate only: flip each byte of every eligible row, then restore it.
 matrix_probe start finish:
@@ -97,9 +98,9 @@ matrix_probe start finish:
   mp_row: 0
   mp_args: 0
   as long as mp_row < 3
-    mp_at: 46
+    mp_at: 45
     if mp_row is 1
-      mp_at: 50
+      mp_at: 49
     if mp_row is 2
       mp_at: 69
     mp_w1: peek_i64(ir_base + (start + mp_at) * 16,8)
@@ -203,8 +204,8 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3)); resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/args.compiler; core=(ROOT/args.source).read_text(); assembly=ROOT/args.assembly
     assert core.count(CALL)==1
-    manifest=json.loads((ROOT/'tools/fast/targets/matrix_i64_ir.json').read_text())
-    pattern=bytes.fromhex(re.search(r'lmm_pattern: "([0-9a-f]+)"',core).group(1))
+    manifest=json.loads((ROOT/'tools/fast/targets/matrix_i64_ir.json').read_text())['scoped']
+    pattern=bytes.fromhex(re.findall(r'lmm_pattern: "([0-9a-f]+)"',core)[-1])
     assert len(pattern)==85*8 and hashlib.sha256(pattern).hexdigest()==manifest['pattern_sha256']
     fields=['opcode','type','flags','block','destination','use0','use1','spare']
     assert manifest['rows']==[dict(row=i,**dict(zip(fields,pattern[i*8:i*8+8]))) for i in range(85)]

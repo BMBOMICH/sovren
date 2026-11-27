@@ -7,6 +7,8 @@ distinct. Wall time includes setup, output, and the timeout wrapper.
 """
 import argparse
 import hashlib
+import io
+import tarfile
 import json
 import os
 from pathlib import Path
@@ -69,10 +71,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def run(cmd):
+def run(cmd, *, cwd=ROOT):
     start = time.perf_counter_ns()
     p = subprocess.run(
-        ["timeout", "-k", "2s", "15s", *map(str, cmd)], cwd=ROOT,
+        ["timeout", "-k", "2s", "15s", *map(str, cmd)], cwd=cwd,
         capture_output=True, timeout=18,
     )
     ns = time.perf_counter_ns() - start
@@ -109,6 +111,19 @@ def main():
             baseline.chmod(0o700)
             report["baseline_compiler_sha256"] = sha(baseline.read_bytes())
             report["baseline_role"] = "old-cport reference, original artifact untouched"
+            # The retained executable predates the current runtime and module ABI.
+            # Materialize immutable historical inputs afresh, never rewrite the
+            # workload or infer a result from a retained report.
+            baseline_cwd = Path(tmp) / "baseline-inputs"
+            baseline_cwd.mkdir()
+            baseline_commit = "3e03df8fab8705bb4ed4e91a01d4eb61f8d989d8"
+            archive = subprocess.check_output(["git", "archive", baseline_commit,
+                "runtime.sov", "tools/fast/rt.sov", "library", "compilers/shared"], cwd=ROOT)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+                bundle.extractall(baseline_cwd, filter="data")
+            report["baseline_inputs"] = dict(commit=baseline_commit,
+                archive_sha256=sha(archive), source_policy="exact current workload; historical runtime/library only",
+                source_history_limit="earliest retained Git snapshot; original November 17 source environment is absent")
 
         for name in names:
             scope, units, metric, expected = ROWS[name]
@@ -125,10 +140,10 @@ def main():
             baseline_error = None
             if baseline:
                 image = Path(tmp) / "baseline-image"
-                command = [str(baseline), str(source), "-o", str(image), *(["--allow-fs"] if name=="io" else [])]
+                command = [str(baseline), str(ROOT / source), "-o", str(image), *(["--allow-fs"] if name=="io" else [])]
                 commands["old_cport"] = command
                 try:
-                    run(command)
+                    run(command, cwd=baseline_cwd)
                     data, _ = run([image])
                     if sha(data) != output_hash:
                         baseline_error = dict(stage="output", reason="pinned stdout mismatch", actual_stdout_sha256=sha(data))

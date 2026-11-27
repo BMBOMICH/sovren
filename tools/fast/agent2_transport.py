@@ -30,7 +30,7 @@ now p:
         syscall(228,1,p,0,0,0,0)
         return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
 '''
-SOV='use tls\n'+IO+'''main:
+SOV='use tls\n'+IO+r'''main:
     unsafe:
         h: _sov_alloc(32)
         readn(h,32)
@@ -100,6 +100,8 @@ extern int SSL_connect(SSL *);
 extern int SSL_write(SSL *,const void *,int);
 extern int SSL_read(SSL *,void *,int);
 extern void ERR_print_errors_fp(void *);
+extern long SSL_get_verify_result(const SSL *);
+extern const char *X509_verify_cert_error_string(long);
 #define SSL_VERIFY_PEER 1
 #define TLS1_2_VERSION 0x0303
 #define TLS1_3_VERSION 0x0304
@@ -116,7 +118,7 @@ extern void ERR_print_errors_fp(void *);
 static void rd(void*v,int n){char*p=v;while(n){int k=read(0,p,n);if(k<=0)exit(2);p+=k;n-=k;}}
 static void wr(const void*v,int n){const char*p=v;while(n){int k=write(1,p,n);if(k<=0)exit(2);p+=k;n-=k;}}
 static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}
-int main(int argc,char**argv){if(argc!=2)return 2;int64_t h[4];rd(h,32);int port=h[0],mode=h[1],cap=h[2],cn=h[3];if(port<1||port>65535||cap<1||cap>2097152||cn<0||cn>16384)return 2;char*cert=malloc(cn+1),*out=malloc(cap+1);rd(cert,cn);SSL_CTX*ctx=0;SSL*s=0;uint64_t start=now();if(mode){ctx=SSL_CTX_new(TLS_client_method());if(!ctx||!SSL_CTX_load_verify_locations(ctx,argv[1],0))return 3;SSL_CTX_set_verify(ctx,SSL_VERIFY_PEER,0);int v=mode==1?TLS1_2_VERSION:TLS1_3_VERSION;if(!SSL_CTX_set_min_proto_version(ctx,v)||!SSL_CTX_set_max_proto_version(ctx,v))return 3;}int fd=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};if(fd<0||connect(fd,(void*)&a,sizeof a))return 4;if(mode){s=SSL_new(ctx);if(!s||!SSL_set_fd(s,fd)||!SSL_set_tlsext_host_name(s,"localhost")||!SSL_set1_host(s,"localhost")||SSL_connect(s)!=1){ERR_print_errors_fp(stderr);return 5;}}const char req[]="GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n";int sent=0,r,n=0;while(sent<sizeof(req)-1){r=mode?SSL_write(s,req+sent,sizeof(req)-1-sent):send(fd,req+sent,sizeof(req)-1-sent,0);if(r<=0)return 6;sent+=r;}while(n<cap){r=mode?SSL_read(s,out+n,cap-n):recv(fd,out+n,cap-n,0);if(r<=0)break;n+=r;}close(fd);if(s)SSL_free(s);if(ctx)SSL_CTX_free(ctx);h[0]=now()-start;h[1]=n;wr(h,16);wr(out,n);return n?0:7;}
+int main(int argc,char**argv){if(argc!=2)return 2;int64_t h[4];rd(h,32);int port=h[0],mode=h[1],cap=h[2],cn=h[3];if(port<1||port>65535||cap<1||cap>2097152||cn<0||cn>16384)return 2;char*cert=malloc(cn+1),*out=malloc(cap+1);rd(cert,cn);SSL_CTX*ctx=0;SSL*s=0;uint64_t start=now();if(mode){ctx=SSL_CTX_new(TLS_client_method());if(!ctx||!SSL_CTX_load_verify_locations(ctx,argv[1],0))return 3;SSL_CTX_set_verify(ctx,SSL_VERIFY_PEER,0);int v=mode==1?TLS1_2_VERSION:TLS1_3_VERSION;if(!SSL_CTX_set_min_proto_version(ctx,v)||!SSL_CTX_set_max_proto_version(ctx,v))return 3;}int fd=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};if(fd<0||connect(fd,(void*)&a,sizeof a))return 4;if(mode){s=SSL_new(ctx);if(!s||!SSL_set_fd(s,fd)||!SSL_set_tlsext_host_name(s,"localhost")||!SSL_set1_host(s,"localhost")||SSL_connect(s)!=1){ERR_print_errors_fp(stderr);fprintf(stderr,"verify: %s\n",X509_verify_cert_error_string(SSL_get_verify_result(s)));return 5;}}const char req[]="GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n";int sent=0,r,n=0;while(sent<sizeof(req)-1){r=mode?SSL_write(s,req+sent,sizeof(req)-1-sent):send(fd,req+sent,sizeof(req)-1-sent,0);if(r<=0)return 6;sent+=r;}while(n<cap){r=mode?SSL_read(s,out+n,cap-n):recv(fd,out+n,cap-n,0);if(r<=0)break;n+=r;}close(fd);if(s)SSL_free(s);if(ctx)SSL_CTX_free(ctx);h[0]=now()-start;h[1]=n;wr(h,16);wr(out,n);return n?0:7;}
 '''
 def sha(b):return hashlib.sha256(b).hexdigest()
 def run(cmd,data=None):
@@ -169,6 +171,13 @@ def main():
                                         assert request==b'GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n',request
                                         if ctx:detail['tls_version']=conn.version();detail['cipher']=conn.cipher()
                                         conn.sendall(expected)
+                                        if ctx:
+                                            # Authenticated TLS close_notify is part of the response.
+                                            # unwrap sends it before waiting for the client's reply.
+                                            try:
+                                                conn = conn.unwrap()
+                                            except (ssl.SSLEOFError, ConnectionResetError):
+                                                pass
                             except Exception as e:detail['server_error']=str(e)
                             finally:server.close()
                         thread=threading.Thread(target=serve);thread.start()

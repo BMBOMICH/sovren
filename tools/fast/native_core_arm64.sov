@@ -7117,10 +7117,8 @@ body_publishes bpw0:
       if peek_byte(src, bpw_i) is 112
         if sub_at(bpw_i, "poke_i64", 8) is 1
              return 1
-        if sub_at(bpw_i, "poke_byte", 9) is 1
-             return 1
-        if sub_at(bpw_i, "poke_f32", 8) is 1
-             return 1
+        # Byte and f32 stores cannot publish an allocation pointer. Only
+        # pointer-width raw stores need the conservative escape fallback.
       bpw_i: bpw_i + 1
     bpw_c: bpw_e + 1
   return 0
