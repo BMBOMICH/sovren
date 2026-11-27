@@ -125,6 +125,8 @@ CHECKS = [
      [PY, 'tools/fast/compiler_numbers.py'], 15),
     ('compiler_native', 'full source/native forwarding and allocation state with ordered callbacks',
      [PY, 'tools/fast/compiler_native.py'], 15),
+    ('compiler_inline_guards', 'inlined helpers retain exact body guards and edited-source fallback',
+     [PY, 'tools/fast/compiler_inline_guards.py'], 15),
     ('compileralgorithmsgen', 'sequenced retained integer algorithm lowering matches implementation C',
      [PY, 'tools/fast/gen_compiler_algorithms.py'], 15),
     ('compilernativegen', 'audited ELF native pass templates and compact relocation metadata',

@@ -25,7 +25,30 @@ NAMES = ["expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op"
          "lir_x_vdef", "lir_x_lhom", "lir_x_xhom", "cfg_dom_walk",
          "source_maybe_sugar", "dbytes", "dstrz", "native_hex",
          "native_reloc", "native_graphref", "native_body", "native_one",
-         "native_callfix", "native_add", "emit_compiler_native", "native_entryid"]
+         "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_spanok", "native_graphdata", "emit_hex"]
+# Additional bounded integer pass drivers retain their source implementations.
+NAMES += ["cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
+          "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
+          "fx_init", "fx_insr", "fx_ist", "fx_short", "fx_set", "fx_site",
+          "fx_build", "fx_widen", "fx_relax", "lir_x_getr", "lir_x_get",
+          "lir_x_put", "lir_x_vslot", "lir_x_imv", "lir_x_srslot",
+          "lir_x_fldx", "lir_x_fstx", "lir_x_movrr", "lir_x_vec_get",
+          "lir_x_mbyte", "lir_x_immr", "lir_x_ldfm", "lir_x_x2r",
+          "lir_x_xmov", "lir_x_iscall", "lir_x_aimm", "lir_x_imul_imm",
+          "lir_x_vec_mem", "lir_x_ret", "lir_x_stom", "lir_x_ldrr",
+          "lir_x_vec_base", "lir_x_margs", "lir_x_cnst2", "lir_x_call",
+          "lir_x_xfree", "lir_x_luse", "lir_x_ucnt1", "lir_x_ucnt2",
+          "lir_x_uread", "lir_x_umap", "lir_x_negr", "lir_x_notr",
+          "lir_x_r2x", "lir_x_xsts", "lir_x_dominates", "lir_x_lprom",
+          "lir_x_fvals", "lir_x_jhome", "lir_x_jcheck", "lir_x_jvalue",
+          "ips_run", "ips_recfg", "ips_clone", "ips_eval", "ips_save",
+          "ips_target", "ips_plain", "ips_put", "ips_value", "ips_freads",
+          "eskip", "kw_at", "stmt_at", "is_text", "cexpr", "close_block",
+          "open_task", "print_one", "loc_bind", "ir_call_rec", "pop_reg"]
+INLINE = ("is_wordc", "kind_of", "val_of", "set_val", "set_kind",
+          "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
+          "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom")
+
 PREC = {"or":1,"and":2,"=":3,"is":3,"!=":3,"<":3,">":3,"<=":3,">=":3,
         "|":4,"^":5,"&":6,"<<":7,">>":7,"+":8,"-":8,"*":9,"/":9,"%":9}
 TOKEN = re.compile(r'\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*|[0-9]+|!=|<=|>=|<<|>>|[^\s])')
@@ -34,6 +57,7 @@ class Lower:
     def __init__(self, globals, signatures):
         self.globals, self.signatures = globals, signatures
         self.calls, self.fields, self.serial = set(), set(), 0
+        self.dependencies, self.deps = {}, set()
     def temp(self):
         self.serial += 1
         return f"a_{self.serial}"
@@ -56,6 +80,9 @@ class Lower:
         names=[self.temp() for _ in args]
         prefix="".join(f"I {n}={a};" for n,a in zip(names,args))
         if name in builtin: result=builtin[name].format(*names)
+        elif name in INLINE:
+            self.deps.add(name)
+            result="compiler_inline_"+name+"("+",".join(names)+")"
         else:
             if name not in self.signatures: raise ValueError((name,"unsupported intrinsic"))
             assert len(args)==self.signatures[name],(name,len(args),self.signatures[name])
@@ -112,6 +139,7 @@ class Lower:
         assert re.fullmatch(r"[A-Za-z_]\w*",t),t
         return self.var(t)
     def task(self,source,name):
+        self.deps=set()
         raw=function(source,name)
         # Stop before adjacent global cells included by the historical extractor.
         lines=[]
@@ -146,19 +174,32 @@ class Lower:
                 else:out.append(prefix+self.expr(line)+";")
         while levels:levels.pop();out.append("  "*len(levels)+"}")
         out.append("  return 0;\n}")
+        self.dependencies[name]=set(self.deps)
         return "\n".join(out)
 
-def generate():
+def generate_with_dependencies():
     source=(ROOT/"native_core.sov").read_text()
     globals=set(re.findall(r"^([A-Za-z_]\w*): [^\n]*$",source,re.M))
     signatures={m.group(1):len((m.group(2) or "").split()) for m in re.finditer(r"^([A-Za-z_]\w*)(?: ([A-Za-z_0-9 ]+))?:$",source,re.M)}
     signatures["native_print"] = 1
     lower=Lower(globals,signatures)
+    helpers=[lower.task(source,name).replace("I k_compiler_auto_"+name+"(",
+             "static inline __attribute__((always_inline)) I compiler_inline_"+name+"(",1) for name in INLINE]
     bodies=[lower.task(source,name) for name in NAMES]
+    dependencies={name:set(values) for name,values in lower.dependencies.items()}
+    changed=True
+    while changed:
+        changed=False
+        for name,values in dependencies.items():
+            extra=set().union(*(dependencies.get(dep,set()) for dep in values))-values if values else set()
+            if extra:values.update(extra);changed=True
     text="/* Generated selected integer algorithms; see gen_compiler_algorithms.py. */\n"
     text+="\n".join("G("+name+");" for name in sorted(lower.fields))+"\n"
     text+="\n".join("extern I sov_"+name+"("+(",".join(["I"]*signatures[name]) or "void")+");" for name in sorted(lower.calls))+"\n"
-    return text+"\n".join(bodies)+"\n"
+    return text+"\n".join(helpers+bodies)+"\n",dependencies
+
+def generate():
+    return generate_with_dependencies()[0]
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--write",action="store_true");a=ap.parse_args()

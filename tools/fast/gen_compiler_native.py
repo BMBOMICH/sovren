@@ -8,7 +8,7 @@ state oracles. Developer-only GCC switches never enter the production CLI.
 """
 import argparse
 from pathlib import Path
-from gen_compiler_algorithms import NAMES as AUTO_NAMES
+from gen_compiler_algorithms import NAMES as AUTO_NAMES, generate_with_dependencies
 import re
 import struct
 import subprocess
@@ -152,6 +152,7 @@ def generate(kernels):
     # One bounded metadata walker replaces thousands of repeated symbol lookups
     # and emitter statements. Each distinct symbol is resolved once per kernel.
     core = (ROOT / "native_core.sov").read_text()
+    _, dependencies = generate_with_dependencies()
     rows = [BEGIN.rstrip(), """native_ready: 0
 native_count: 0
 native_print value:
@@ -162,12 +163,21 @@ native_graphref p n:
   if ng_s < 0
     return 0
   ng_b: arena + DCE_HASH + ng_s * 32
-  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0
+  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0 and peek_byte(ng_b,16) is 1
+native_graphdata p n:
+  ng_s: dce_findat(dce_slot(p,n),p,n)
+  if ng_s < 0
+    return 0
+  ng_b: arena + DCE_HASH + ng_s * 32
+  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 1 and peek_byte(ng_b,16) is 1
 native_body q nn:
   if band(psc,8) is 0 or native_ready < 0
     return 0
   if native_ready is 0
     if native_graphref("core_init",9) is 0 or native_graphref("compile_src",11) is 0 or native_graphref("is_wordc",8) is 0 or native_graphref("skip_space",10) is 0 or native_graphref("word_len",8) is 0 or native_graphref("kw_is",5) is 0
+      native_ready: 0 - 1
+      return 0
+    if native_graphdata("src",3) is 0 or native_graphdata("cls",3) is 0 or native_graphdata("source_avx",10) is 0 or native_graphdata("slen",4) is 0
       native_ready: 0 - 1
       return 0
     dummy: native_init()
@@ -196,6 +206,9 @@ native_bodyok id count expected:
   if nb_ln < 1 or nb_ln >= LINE_MAX
     return 0
   nb_p: peek_i32(arena + LINE_AT,(nb_ln - 1) * 4) + 1
+  return native_spanok(nb_p,count,expected)
+native_spanok start count expected:
+  nb_p: start
   nb_start: nb_p
   as long as nb_p < slen
     nb_c: peek_byte(src,nb_p)
@@ -252,15 +265,44 @@ native_reloc m n start owner dry:
       if dry is not 0
         if native_bodyok(owner,nr_len,nr_hash) is 0
           return 0
+    if nr_tag is 66
+      nr_nn: native_hex(m + nr_i,2)
+      nr_i: nr_i + 2
+      nr_name: m + nr_i
+      nr_i: nr_i + nr_nn
+      nr_len: native_hex(m + nr_i,8)
+      nr_hash: native_hex(m + nr_i + 8,16)
+      nr_i: nr_i + 24
+      if dry is 2
+        nr_slot: dce_findat(dce_slot(nr_name,nr_nn),nr_name,nr_nn)
+        if nr_slot < 0
+          return 0
+        nr_row: arena + DCE_HASH + nr_slot * 32
+        if peek_byte(nr_row,25) is not 1 or peek_byte(nr_row,27) is not 0
+          return 0
+        if native_spanok(peek_i32(nr_row,28),nr_len,nr_hash) is 0
+          return 0
+      if dry is 1
+        nr_dep: sym_find(nr_name,nr_nn)
+        if nr_dep < 1
+          return 0
+        if kind_of(nr_dep) is not 1
+          return 0
+        if native_bodyok(nr_dep,nr_len,nr_hash) is 0
+          return 0
     nr_ref: 0
     nr_argc: 0
     if nr_tag is 68 or nr_tag is 67
       nr_len: native_hex(m + nr_i,2)
       nr_i: nr_i + 2
       if nr_tag is 68
-        nr_ref: hot_data(m + nr_i,nr_len)
-        if nr_ref < 0
-          return 0
+        if dry is 2
+          if native_graphdata(m + nr_i,nr_len) is 0
+            return 0
+        if not
+          nr_ref: hot_data(m + nr_i,nr_len)
+          if nr_ref < 0
+            return 0
       if not
         if dry is 2
           if native_graphref(m + nr_i,nr_len) is 0
@@ -320,7 +362,8 @@ emit_compiler_native:
   ne_i: 0
   as long as ne_i < native_count
     ne_row: arena + 806912 + ne_i * 48
-    dummy: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40))
+    if peek_i64(ne_row,24) > 0
+      dummy: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40))
     ne_i: ne_i + 1
   return 0
 native_init:
@@ -336,7 +379,25 @@ native_init:
         if key != "bodyok":
             body = body_bytes(core, name)
             meta = f"G{len(body):08x}{fingerprint(body):016x}0000" + meta
+            if key.startswith("auto_"):
+                for dependency in sorted(dependencies.get(name,set())):
+                    body = body_bytes(core, dependency)
+                    meta = f"B{len(dependency):02x}{dependency}{len(body):08x}{fingerprint(body):016x}0000" + meta
         rows += [f'  dummy: native_add("{name}",{len(name)},"{data.hex()}",{len(data)},"{meta}",{len(meta)})']
+    # Existing assembly implementations are still emitted by their audited
+    # dispatcher. Exact source bodies can skip redundant source optimization;
+    # zero code length marks a validation-only descriptor, never a new body.
+    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS
+    from compact_emitters import instruction_bytes
+    from keyword_ids import function
+    for key, name in PASS_NAMES.items():
+        data = instruction_bytes(function(core, "emit_compiler_" + key))
+        fields = [field for i, field in enumerate(PASS_FIELDS, 1)
+                  if (0x7f060000 + i).to_bytes(4, "little") in data]
+        body = body_bytes(core, name)
+        meta = f"G{len(body):08x}{fingerprint(body):016x}0000"
+        meta += "".join(f"D{len(field):02x}{field}0000" for field in fields)
+        rows += [f'  dummy: native_add("{name}",{len(name)},"",0,"{meta}",{len(meta)})']
     rows += ["  return 0", END.rstrip(), ""]
     return "\n".join(rows)
 

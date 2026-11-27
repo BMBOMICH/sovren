@@ -73,6 +73,74 @@ caches. The prohibited master-gate quick mode was not run.
 
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 guarded native drivers and exact startup filters
+
+**Task 2 remains open; no environmental blocker is established.** Fresh speed
+measurements still fail every hard production target. No threshold, public
+optimization mode, input/result cache or watchdog was changed.
+
+The compiler is 808,547 bytes,
+`396d1be4b0222764a46249bf8f3e2248842c38dbf437c159e927d9f9024aac29`. The core is
+969,764 bytes,
+`2628065fde202972c6dffdf2f60c092c194bf4eb7c79379622f9217995dc5faf`. All three protected
+compiler hashes remain unchanged.
+
+There are 139 mechanically sequenced native integer algorithms, 13 maintained
+parser/allocation entries and the body-identity validator. Sixteen existing
+assembly passes now have validation-only descriptors so exact retained bodies
+can avoid redundant source optimization. Source references remain present for
+independent state comparisons. Inlined leaves carry transitive body guards;
+forward definitions use the body positions recorded by the complete DCE graph.
+Referenced global cells and dispatcher prerequisites must be defined and live.
+The packed integer-register lookup preserves all answers for -64 through 128.
+
+The [paired expansion run](tools/fast/evidence/agent1-native-expand-pair-2026-11-27.json)
+compares four alternating blocks: preceding compiler medians 38.702, 39.870,
+38.983 and 38.584 ms; candidate medians 36.228, 37.097, 36.971 and 36.216 ms.
+All 16 Goose emitted images are byte identical between those compilers. The
+later [paired filter/skip run](tools/fast/evidence/agent1-skip-filter-pair-2026-11-27.json)
+also preserves all 16 images but has substantial timing noise; it does not
+establish the hello target. The initial helper-only inlining experiment was
+approximately level and is not reported as a demonstrated standalone gain.
+
+Native replacement exposed an entry-selection defect: an explicit root on an
+exact native task returned through its discarded source stub. The
+[pre-fix reproducer](tools/fast/evidence/agent1-native-entry-repro-2026-11-27.json)
+returned 0 instead of 1. Address updates now move first-task, explicit-root
+and main selectors with their task. The
+[guard/entry oracle](tools/fast/evidence/agent1-native-entry-compiler_inline_guards-2026-11-27.json)
+passes 12 source/native helper-mutation lanes, including forward definitions,
+and six explicit-root cases with independent expected exit statuses.
+
+The startup filter coalesces only exact contiguous allowed syscall IDs. The
+[independent interpreter and live trace oracle](tools/fast/evidence/agent1-native-entry-startup_filter-2026-11-27.json)
+checks all four capability combinations against frozen preceding allow sets,
+65,545 syscall numbers per filter, repeat installation, lazy heap state,
+release of both temporary pages and buffered output. No syscall capability
+was broadened.
+
+The [complete fresh sweep](tools/fast/evidence/agent1-native-entry-full-2026-11-27.json)
+passes **104/105** checks in 174.17 seconds. The only
+failure is sizes' speed row. Both ISA bootstrap chains reproduce shipped ==
+gen1 == gen2 == gen3; conformance is 58/58, Goose 16/16, and all four ARM64
+canary shards pass their unchanged 15-second deadlines. Source/native dense
+pass and allocation oracles, generators, security, resource and no-cache
+checks pass. Release pins and the SHA-256 manifest were refreshed.
+
+| Fresh full-sweep measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 38.793 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.816 ms | <= 0.6 ms | FAIL |
+| Source throughput | 25.00 MB/s | >= 50 MB/s | FAIL |
+
+The separate filter-stage speed evidence also retains its slower 99.225 ms
+self-build observation; it is not discarded as a pass. The
+[private timing run](tools/fast/evidence/agent1-native-entry-cost-2026-11-27.json)
+verifies exact final image bytes and measures production/private-noopt wall
+medians 35.294/21.626 ms. Inclusive instrumented rows overlap and include
+clock overhead; they must not be summed. Remaining translation-speed work
+continues immediately after this verified increment.
+
 ## 2026-11-27 Agent 1 compact native passes and allocation worklist
 
 **Task 2 remains open. No environmental blocker has been established.** The
@@ -123,9 +191,11 @@ The [fresh complete sweep](tools/fast/evidence/agent1-resume-full-2026-11-27.jso
 returns nonzero: **102/104** checks pass in 167.32 seconds. Both ISA chains verify
 shipped == gen1 == gen2 == gen3, conformance is 58/58 and Goose is 16/16. Sizes
 fails its hard speed conditions. The unchanged ARM64 cookie shard 4 reached
-its 15-second watchdog and is not counted as passed; a separate bounded rerun
-is pending. All other correctness, generator, resource, no-cache and security
-gates pass. Earlier GEMM timeout evidence remains intact; its
+its 15-second watchdog and is not counted as passed in that sweep. The
+[separate bounded rerun](tools/fast/evidence/agent1-resume-canary-retry-2026-11-27.json)
+passes in 11.10 seconds with the same watchdog. Across the sweep and rerun,
+only sizes remains failed. All other correctness, generator, resource,
+no-cache and security gates pass. Earlier GEMM timeout evidence remains intact; its
 [bounded rerun](tools/fast/evidence/agent1-gemm-retry-2026-11-27.json) passes all
 35 cases.
 

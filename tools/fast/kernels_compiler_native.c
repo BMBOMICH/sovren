@@ -365,20 +365,10 @@ I k_compiler_ldlod(I slot){
 /* Body identity only selects a maintained native algorithm. Mutants, traces
  * and unrelated same-name tasks keep their actual source implementation. */
 G(n_dpos);G(LINE_AT);G(LINE_MAX);
+extern I sov_native_spanok(I,I,I);
 I k_compiler_bodyok(I id,I count,I expected){
   I line=r32(n_dpos,id*4);
   if(line<1||line>=LINE_MAX)return 0;
-  I start=r32(arena+LINE_AT,(line-1)*4)+1,p=start;
-  while(p<slen){
-    B c=r8(src,p);
-    if(c!=10&&c!=13&&c!=35&&c!=32&&c!=9)break;
-    while(p<slen&&r8(src,p)!=10)++p;
-    ++p;
-  }
-  if(p-start!=count)return 0;
-  U h=5381;I i=0;
-  for(;i+8<=count;i+=8)h=(h^r64(src+start,i))*1099511628211UL;
-  if(i<count){U last=0;I shift=0;for(;i<count;++i,shift+=8)last|=(U)r8(src+start,i)<<shift;h=(h^last)*1099511628211UL;}
-  return h==(U)expected;
+  return sov_native_spanok(r32(arena+LINE_AT,(line-1)*4)+1,count,expected);
 }
 #include "kernels_compiler_algorithms.inc"
