@@ -7,6 +7,7 @@ from pathlib import Path
 import resource
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / "compilers/linux/compiler"
@@ -16,6 +17,48 @@ CORE = ROOT / "tools/fast/native_core.sov"
 def run(command):
     return subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
                           cwd=ROOT, capture_output=True, timeout=18)
+
+
+def stamp_oracle(core, directory, compiler):
+    from keyword_ids import function
+    # Force an owner stamp to equal a real definition position. Sharing the
+    # fields would silently omit the edge and invalidate forward body guards.
+    source = "arena: 0\nDCE_HASH: 0\nDCE_IDS: 524288\nDCE_EDGE: 600000\nDCE_QUEUE: 800000\n"
+    source += function(core, 'dce_add')
+    source += """main:
+  arena: syscall(9,0,1048576,3,34,0 - 1,0)
+  if arena < 0
+    return 3
+  target: 3
+  position: 42
+  as long as target < 259
+    poke_i32(arena,target * 32 + 28,position)
+    count: dce_add(41,target,0)
+    print count
+    count: dce_add(41,target,count)
+    print count
+    count: dce_add(42,target,count)
+    print count
+    print peek_i32(arena,target * 32 + 28)
+    print peek_i64(arena + DCE_EDGE,0)
+    print peek_i64(arena + DCE_EDGE,8)
+    print peek_i64(arena + DCE_EDGE,16)
+    print peek_i64(arena + DCE_EDGE,24)
+    target: target + 1
+    position: position + 997
+  return 0
+"""
+    src, image = directory/'stamp.sov', directory/'stamp'
+    src.write_text(source)
+    result = run([compiler, src, '-o', image, '--unsafe', '--allow-fs'])
+    assert result.returncode == 0, result.stderr
+    result = run([image])
+    expected = []
+    for target in range(3, 259):
+        position = 42 + (target - 3) * 997
+        expected += [1, 1, 2, position, 41, target, 42, target]
+    assert result.returncode == 0 and list(map(int, result.stdout.split())) == expected, ('DCE body/stamp slabs', result)
+    return dict(name='disjoint-body-and-owner-stamps', passed=True, cases=256, colliding_position=42)
 
 
 def main():
@@ -41,7 +84,7 @@ def main():
         for name, literal, want in cases:
             source = dead + "main:\n    print " + literal + "\n    return 0\n"
             src, out = t / (name + ".sov"), t / name
-            src.write_text(source)
+            src.write_text(unsafe_tasks(source))
             p = run([a.compiler, src, "-o", out])
             assert p.returncode == 0, (name, p.returncode, p.stderr)
             result = run([out])
@@ -50,7 +93,7 @@ def main():
         # Comments can contain arbitrary quotes and apparent calls.
         source = dead + "# ' \" _sov_absent_comment() dead()\nmain:\n    return 0 # \" dead()\n"
         src, out = t / "comments.sov", t / "comments"
-        src.write_text(source)
+        src.write_text(unsafe_tasks(source))
         p = run([a.compiler, src, "-o", out])
         assert p.returncode == 0 and run([out]).returncode == 0, ("comments", p.stderr)
         rows.append(dict(name="comments", passed=True))
@@ -65,7 +108,7 @@ def main():
         lines += ["main:", "    print required()", "    return 0"]
         source = "\n".join(lines) + "\n"
         src, out = t / "edge-growth.sov", t / "edge-growth"
-        src.write_text(source)
+        src.write_text(unsafe_tasks(source))
         p = run([a.compiler, src, "-o", out])
         assert p.returncode == 0, ("edge-growth", p.returncode, p.stderr)
         result = run([out])
@@ -75,7 +118,7 @@ def main():
         for place, body in (("dead", "dead:\n    return _sov_actually_absent()\nmain:\n    return 0\n"),
                             ("live", "main:\n    return _sov_actually_absent()\n")):
             src, out = t / ("undefined-" + place + ".sov"), t / ("undefined-" + place)
-            src.write_text(body)
+            src.write_text(unsafe_tasks(body))
             p = run([a.compiler, src, "-o", out])
             if place == "live":
                 assert p.returncode == 2 and b"_sov_actually_absent" in p.stderr, (place, p.returncode, p.stderr)
@@ -87,6 +130,7 @@ def main():
                 result = run([out])
                 assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), result
             rows.append(dict(name="actual-undefined-" + place, passed=True))
+        rows.append(stamp_oracle(CORE.read_text(), t, a.compiler))
     result = dict(passed=True, cases=rows,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest())

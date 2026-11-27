@@ -14,6 +14,7 @@ import os
 import resource
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -34,7 +35,7 @@ def main():
         assert p.returncode==0,('diagnostic compiler',p.returncode,p.stderr)
         def case(name,source,expected,*,reject=False,trap=False,args=(),structural=None):
             src=tmp/(name+'.sov'); out=tmp/name
-            src.write_text(source)
+            src.write_text(unsafe_tasks(source))
             p=subprocess.run([str(ROOT/a.compiler),str(src),'-o',str(out)],cwd=ROOT,capture_output=True,timeout=4)
             if reject:
                 assert p.returncode==2,(name,p.returncode,p.stderr)

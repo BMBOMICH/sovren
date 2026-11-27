@@ -10,6 +10,7 @@ import struct
 import tempfile
 
 from f64_transcendentals import ROOT, function, inputs, reduction_proof, run
+from fixture_source import unsafe_tasks
 
 FROZEN = ROOT / 'tools/fast/fixtures/f64_trig_dispatch_reference.sov'
 SENTINEL = 1311768467463790320
@@ -79,7 +80,7 @@ def main():
 
         def build(name, prefix, cc=compiler):
             src = tmp / (name + '.sov')
-            src.write_text(prefix + '\n' + io)
+            src.write_text(unsafe_tasks(prefix + '\n' + io))
             image = tmp / name
             process = run([cc, src, '-o', image])
             assert process.returncode == 0, (name, 'build', process.returncode, process.stderr[-500:])

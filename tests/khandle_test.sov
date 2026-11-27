@@ -1,48 +1,76 @@
 # unsafe-module
 use khandle
 main:
-    table: _sov_alloc(320)
-    if kh_table_init(table, 8) != 1 
+    unsafe:
+        table: _sov_alloc(320)
+    unsafe:
+        _fixture_predicate_14: kh_table_init(table, 8) != 1 
+    if _fixture_predicate_14
          print 'init failed'
         stop
-    if kh_first_free(table, 8, 3) != 3 
+    unsafe:
+        _fixture_predicate_13: kh_first_free(table, 8, 3) != 3 
+    if _fixture_predicate_13
          print 'free failed'
         stop
-    if kh_install(table, 8, 3, 99, KH_TYPE_FILE, KH_RIGHT_READ + KH_RIGHT_POLL + KH_RIGHT_DUP, KH_FLAG_INHERIT) != 1 
+    unsafe:
+        _fixture_predicate_3: kh_install(table, 8, 3, 99, KH_TYPE_FILE, KH_RIGHT_READ + KH_RIGHT_POLL + KH_RIGHT_DUP, KH_FLAG_INHERIT) != 1 
+    if _fixture_predicate_3
          print 'install failed'
         stop
-    if kh_install(table, 8, 3, 88, KH_TYPE_FILE, KH_RIGHT_READ, 0) != 0 
+    unsafe:
+        _fixture_predicate_4: kh_install(table, 8, 3, 88, KH_TYPE_FILE, KH_RIGHT_READ, 0) != 0 
+    if _fixture_predicate_4
          print 'replace accepted'
         stop
-    if kh_active(table, 8) != 1 
+    unsafe:
+        _fixture_predicate_6: kh_active(table, 8) != 1 
+    if _fixture_predicate_6
          print 'active count after install'
         stop
-    if kh_lookup(table, 8, 3, KH_TYPE_FILE, KH_RIGHT_READ) != 99 
+    unsafe:
+        _fixture_predicate_8: kh_lookup(table, 8, 3, KH_TYPE_FILE, KH_RIGHT_READ) != 99 
+    if _fixture_predicate_8
          print 'lookup failed'
         stop
-    if kh_lookup(table, 8, 3, KH_TYPE_FILE, KH_RIGHT_WRITE) != 0 
+    unsafe:
+        _fixture_predicate_9: kh_lookup(table, 8, 3, KH_TYPE_FILE, KH_RIGHT_WRITE) != 0 
+    if _fixture_predicate_9
          print 'rights bypass'
         stop
-    if kh_lookup(table, 8, 3, KH_TYPE_PIPE_READ, KH_RIGHT_READ) != 0 
+    unsafe:
+        _fixture_predicate_10: kh_lookup(table, 8, 3, KH_TYPE_PIPE_READ, KH_RIGHT_READ) != 0 
+    if _fixture_predicate_10
          print 'type bypass'
         stop
-    generation: kh_generation(table, 8, 3)
+    unsafe:
+        generation: kh_generation(table, 8, 3)
     if generation = 0 
          print 'generation missing'
         stop
-    if kh_close(table, 8, 3) != 99 
+    unsafe:
+        _fixture_predicate_12: kh_close(table, 8, 3) != 99 
+    if _fixture_predicate_12
          print 'close failed'
         stop
-    if kh_lookup(table, 8, 3, KH_TYPE_NONE, 0) != 0 
+    unsafe:
+        _fixture_predicate_11: kh_lookup(table, 8, 3, KH_TYPE_NONE, 0) != 0 
+    if _fixture_predicate_11
          print 'closed lookup'
         stop
-    if kh_active(table, 8) != 0 
+    unsafe:
+        _fixture_predicate_7: kh_active(table, 8) != 0 
+    if _fixture_predicate_7
          print 'active count after close'
         stop
-    if kh_install(table, 8, 3, 77, KH_TYPE_CONSOLE, KH_RIGHT_WRITE, 0) != 1 
+    unsafe:
+        _fixture_predicate_5: kh_install(table, 8, 3, 77, KH_TYPE_CONSOLE, KH_RIGHT_WRITE, 0) != 1 
+    if _fixture_predicate_5
          print 'reuse failed'
         stop
-    if kh_generation(table, 8, 3) != generation + 1 
+    unsafe:
+        _fixture_predicate_2: kh_generation(table, 8, 3) != generation + 1 
+    if _fixture_predicate_2
          print 'generation did not advance'
         stop
     print 'khandle OK'

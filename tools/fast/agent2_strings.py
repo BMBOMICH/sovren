@@ -2,6 +2,7 @@
 """String concatenation copies: whole-byte oracle, self/partial aliases and long inputs."""
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def main():
@@ -11,7 +12,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-strcat-') as td:
         t=Path(td)
         def case(name,body,expected):
-            src=t/(name+'.sov');src.write_text('use string\nmain:\n'+(body.replace('syscall(1,1,','syscall(64,1,') if a.arm64 else body));out=t/name
+            src=t/(name+'.sov');src.write_text(unsafe_tasks('use string\nmain:\n'+(body.replace('syscall(1,1,','syscall(64,1,') if a.arm64 else body)));out=t/name
             p=run([*prefix,cc,src,'-o',out]);assert p.returncode==0,(name,'compile',p.returncode,p.stderr)
             p=run([*prefix,out]);assert p.returncode==0 and p.stdout==expected,(name,p.returncode,p.stdout[:100],p.stderr[:200])
             rows.append(dict(name=name,source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),result_sha256=hashlib.sha256(expected).hexdigest(),result_bytes=len(expected),passed=True));print('ok',name,flush=True)

@@ -3,11 +3,14 @@ main:
     w: 256
     h: 256
     np: w * h
-    a: _sov_alloc(np * 8)
-    b: _sov_alloc(np * 8)
+    unsafe:
+        a: _sov_alloc(np * 8)
+    unsafe:
+        b: _sov_alloc(np * 8)
     i: 0
     as long as i < np
-        poke_i64(a, i * 8, i % 251)
+        unsafe:
+            poke_i64(a, i * 8, i % 251)
         i: i + 1
     pass: 0
     as long as pass < 3
@@ -16,23 +19,29 @@ main:
             x: 0
             as long as x < w
                 idx: (y * w + x) * 8
-                s: peek_i64(a, idx)
+                unsafe:
+                    s: peek_i64(a, idx)
                 if x > 0
-                    s: s + peek_i64(a, idx - 8)
+                    unsafe:
+                        s: s + peek_i64(a, idx - 8)
                 if x < w - 1
-                    s: s + peek_i64(a, idx + 8)
+                    unsafe:
+                        s: s + peek_i64(a, idx + 8)
                 s: s / 3
-                poke_i64(b, idx, s)
+                unsafe:
+                    poke_i64(b, idx, s)
                 x: x + 1
             y: y + 1
         i: 0
         as long as i < np
-            poke_i64(a, i * 8, peek_i64(b, i * 8))
+            unsafe:
+                poke_i64(a, i * 8, peek_i64(b, i * 8))
             i: i + 1
         pass: pass + 1
     t: 0
     i: 0
     as long as i < np
-        t: t + peek_i64(a, i * 8) % 1000
+        unsafe:
+            t: t + peek_i64(a, i * 8) % 1000
         i: i + 1
     print t

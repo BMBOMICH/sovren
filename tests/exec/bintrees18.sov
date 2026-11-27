@@ -8,25 +8,37 @@ private make_tree pool depth:
     l: 0
     r: 0
     if depth > 0
-        l: make_tree(pool, depth - 1)
-        r: make_tree(pool, depth - 1)
-    poke_i64(p, 0, l)
-    poke_i64(p, 8, r)
+        unsafe:
+            l: make_tree(pool, depth - 1)
+        unsafe:
+            r: make_tree(pool, depth - 1)
+    unsafe:
+        poke_i64(p, 0, l)
+    unsafe:
+        poke_i64(p, 8, r)
     return p
 private tree_size p:
-    l: peek_i64(p, 0)
+    unsafe:
+        l: peek_i64(p, 0)
     if l is 0
         return 1
-    r: peek_i64(p, 8)
-    return 1 + tree_size(l) + tree_size(r)
+    unsafe:
+        r: peek_i64(p, 8)
+    unsafe:
+        return 1 + tree_size(l) + tree_size(r)
 main:
-    scratch: _sov_alloc(16777200)
-    retained: _sov_alloc(8388592)
+    unsafe:
+        scratch: _sov_alloc(16777200)
+    unsafe:
+        retained: _sov_alloc(8388592)
     used: 0
-    stretch: make_tree(scratch, 19)
-    print tree_size(stretch)
+    unsafe:
+        stretch: make_tree(scratch, 19)
+    unsafe:
+        print tree_size(stretch)
     used: 0
-    stay: make_tree(retained, 18)
+    unsafe:
+        stay: make_tree(retained, 18)
     depth: 4
     as long as depth <= 18
         i: 0
@@ -34,9 +46,12 @@ main:
         count: 0
         as long as i < rounds
             used: 0
-            p: make_tree(scratch, depth)
-            count: count + tree_size(p)
+            unsafe:
+                p: make_tree(scratch, depth)
+            unsafe:
+                count: count + tree_size(p)
             i: i + 1
         print count
         depth: depth + 2
-    print tree_size(stay)
+    unsafe:
+        print tree_size(stay)

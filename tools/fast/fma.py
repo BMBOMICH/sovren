@@ -17,6 +17,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 MASK=(1<<64)-1
@@ -84,7 +85,7 @@ int main(void){for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
         results={}
         for lane,compiler in [('native',cc),('forced-soft',forced)]:
             capsrc=tmp/'cap.sov';capout=tmp/'cap'
-            capsrc.write_text('main:\n    print hw_fma_have()\n')
+            capsrc.write_text(unsafe_tasks('main:\n    print hw_fma_have()\n'))
             run([compiler,capsrc,'-o',capout]);cap=run([capout]).strip()
             assert cap in (b'0',b'1'),cap
             if lane=='forced-soft':assert cap==b'0'
@@ -92,7 +93,7 @@ int main(void){for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
             for offset in range(0,len(triples),96):
                 chunk=triples[offset:offset+96]
                 source='use f64\nmain:\n'+''.join('    print f64_fma('+', '.join(str(signed(x)) for x in t)+')\n' for t in chunk)
-                src=tmp/'case.sov';out=tmp/'case';src.write_text(source)
+                src=tmp/'case.sov';out=tmp/'case';src.write_text(unsafe_tasks(source))
                 run([compiler,src,'-o',out])
                 data=run([out]).splitlines();assert len(data)==len(chunk),(lane,offset,len(data))
                 for j,line in enumerate(data):
@@ -102,7 +103,7 @@ int main(void){for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
             # An explicit FMA may fuse; ordinary operations still round twice.
             src=tmp/'separate.sov';out=tmp/'separate'
             t=triples[-2]
-            src.write_text('use f64\nmain:\n    print f64_fma('+', '.join(str(signed(x)) for x in t)+')\n    print f64_add(f64_mul('+str(signed(t[0]))+', '+str(signed(t[1]))+'), '+str(signed(t[2]))+')\n')
+            src.write_text(unsafe_tasks('use f64\nmain:\n    print f64_fma('+', '.join(str(signed(x)) for x in t)+')\n    print f64_add(f64_mul('+str(signed(t[0]))+', '+str(signed(t[1]))+'), '+str(signed(t[2]))+')\n'))
             run([compiler,src,'-o',out]);values=run([out]).splitlines()
             assert int(values[0])&MASK==expected[-2] and int(values[1])==0,(lane,values)
             # Calls retain left-to-right effects and free their own scratch,
@@ -112,7 +113,7 @@ int main(void){for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
             source+='nested x:\n    return f64_fma(x, 4613937818241073152, 4616189618054758400)\n'
             source+='main:\n    print f64_fma(mark(1, 4611686018427387904), mark(2, 4613937818241073152), mark(3, 4616189618054758400))\n'
             source+='    i: 0\n    value: 0\n    as long as i < 4096\n        value: nested(4611686018427387904)\n        i: i + 1\n    print i\n    print value\n'
-            src.write_text(source);run([compiler,src,'-o',out])
+            src.write_text(unsafe_tasks(source));run([compiler,src,'-o',out])
             assert run([out])==b'1\n2\n3\n4621819117588971520\n4096\n4621819117588971520\n',lane
             results[lane]={'cases':count,'capability':int(cap),'no_implicit_contraction':True,'argument_order_and_nested_repeated_calls':4096}
             print(lane,count,'exact FMA cases, capability',cap.decode(),flush=True)

@@ -14,6 +14,7 @@ from pathlib import Path
 import resource
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFS = set(range(3, 25)) | {27, 29, 31, 32, 33, 36, 37, 38, 41, 45, 46} | set(range(48, 58))
@@ -183,7 +184,7 @@ main argc argv:
         trace = t/'trace'
         run([compiler, ss, '-o', trace, '--unsafe', '--allow-fs'])
         for name, source, expected in cases:
-            src = t/(name + '.sov'); src.write_text(source)
+            src = t/(name + '.sov'); src.write_text(unsafe_tasks(source))
             normal = t/name; diag = t/(name + '.trace')
             run([compiler, src, '-o', normal])
             got = run([trace, src, '-o', diag])

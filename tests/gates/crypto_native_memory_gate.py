@@ -3,6 +3,7 @@
 import argparse, re, subprocess, tempfile
 from pathlib import Path
 from crypto_tls_gate import ROOT, run
+from fixture_source import unsafe_tasks
 
 SOURCE="""use crypto/x25519
 use crypto/gcm
@@ -33,7 +34,7 @@ main:
 def main():
     p=argparse.ArgumentParser();p.add_argument('--arm64',action='store_true');a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-pages-') as temp:
-        td=Path(temp);src=td/'pages.sov';exe=td/'pages';src.write_text(SOURCE)
+        td=Path(temp);src=td/'pages.sov';exe=td/'pages';src.write_text(unsafe_tasks(SOURCE))
         cc=ROOT/('compilers/linux/arm64/compiler.arm64' if a.arm64 else 'compilers/linux/compiler')
         run([*(['qemu-aarch64'] if a.arm64 else []),cc,src,'-o',exe])
         command=['qemu-aarch64','-strace',str(exe)] if a.arm64 else ['strace','-e','trace=mmap,mprotect,munmap',str(exe)]

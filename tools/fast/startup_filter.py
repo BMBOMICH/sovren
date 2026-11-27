@@ -9,6 +9,7 @@ import struct
 from keyword_ids import function
 import tempfile
 from build_noopt import run, ROOT, SEED
+from fixture_source import unsafe_tasks
 
 SOURCE='''_sov_probe:
     print _sov_seccomp()
@@ -32,12 +33,29 @@ FS_ALLOW = frozenset([2, 4, 6, 21, 59, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 8
 NET_ALLOW = frozenset([41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307])
 
 def bpf_result(program, number):
-    accumulator, pc = 0, 0
+    accumulator, index, pc, scratch = 0, 0, 0, [0] * 16
     for _ in range(len(program) + 1):
         code, jt, jf, k = program[pc]
         if code == 32:
             assert k == 0
             accumulator = number & 0xffffffff
+        elif code == 0:
+            accumulator = k
+        elif code == 2:
+            scratch[k] = accumulator
+        elif code == 96:
+            accumulator = scratch[k]
+        elif code == 84:
+            accumulator &= k
+        elif code == 116:
+            accumulator >>= k
+        elif code == 124:
+            assert 0 <= index < 32
+            accumulator >>= index
+        elif code == 7:
+            index = accumulator
+        elif code == 5:
+            pc += k
         elif code in (21, 37, 53):
             take = accumulator == k if code == 21 else accumulator > k if code == 37 else accumulator >= k
             pc += jt if take else jf
@@ -52,7 +70,7 @@ def bpf_result(program, number):
 def filter_oracle(t):
     runtime=(ROOT/'tools/fast/rt.sov').read_text()
     text='rt_allow_net: 0\nrt_allow_fs: 0\n'
-    text+=''.join(function(runtime,n) for n in ('_sov_bpf_ins','_sov_bpf_allow','_sov_bpf_range','_sov_seccomp'))
+    text+=''.join(function(runtime,n) for n in ('_sov_bpf_ins','_sov_bpf_allow','_sov_bpf_range','_sov_bpf_mask','_sov_seccomp'))
     text=text.replace('_sov_seccomp','filter_build').replace('_sov_','filter_')
     text+="""
 filter_prctl op a b c d:
@@ -95,13 +113,13 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-start-filter-') as td:
-        t=Path(td);filters=filter_oracle(t);src=t/'probe.sov';src.write_text(SOURCE)
+        t=Path(td);filters=filter_oracle(t);src=t/'probe.sov';src.write_text(unsafe_tasks(SOURCE))
         for fs,net in [(0,0),(1,0),(0,1),(1,1)]:
             image=t/f'{fs}-{net}'
             flags=(['--allow-fs'] if fs else [])+(['--allow-net'] if net else [])
             run([SEED,src,'-o',image,*flags])
             buffered=t/'buffered.sov'
-            buffered.write_text(SOURCE.replace('    dummy: syscall(1,1,\"ready\\n\",6,0,0,0)\n','    print \"ready\"\n'))
+            buffered.write_text(unsafe_tasks(SOURCE.replace('    dummy: syscall(1,1,\"ready\\n\",6,0,0,0)\n','    print \"ready\"\n')))
             buffered_image=t/'buffered'
             run([SEED,buffered,'-o',buffered_image,*flags])
             assert run([buffered_image]).stdout==f'0\n{fs}\n{net}\nready\n1\n'.encode()

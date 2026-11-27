@@ -10,6 +10,7 @@ The runtime validates every byte, and otherwise retains the scalar loop.
 """
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 C=r'''
@@ -79,15 +80,15 @@ def main():
         t=Path(td)
         section=asm.split('.section .text.lir_x_vec_code14,"ax",@progbits\n',1)[1].split('\n.section ',1)[0]
         wrapper='.intel_syntax noprefix\n.text\n.global prefix\nprefix:\n push rbx\n push r12\n mov r12,rsi\n mov r10,[rsi]\n mov r11,rdx\n mov rax,rcx\n'+section+'\n mov [r12],r10\n pop r12\n pop rbx\n ret\n.section .note.GNU-stack,"",@progbits\n'
-        ss=t/'prefix.S';cs=t/'oracle.c';out=t/'oracle';ss.write_text(wrapper);cs.write_text(C)
+        ss=t/'prefix.S';cs=t/'oracle.c';out=t/'oracle';ss.write_text(unsafe_tasks(wrapper));cs.write_text(C)
         p=run(['gcc','-O2',cs,ss,'-o',out]);assert p.returncode==0,p.stderr
         p=run([out]);assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
         print(p.stdout.decode().strip(),flush=True)
         lanes={'native':cc}
         for lane,source in [('off',core.replace('    if lvx_rop is 24\n      if lir_x_uconst(lvx_b) is 1099511628211','    if lvx_rop is 0\n      if lir_x_uconst(lvx_b) is 1099511628211',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
-            src=t/(lane+'.sov');src.write_text(source);out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
+            src=t/(lane+'.sov');src.write_text(unsafe_tasks(source));out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         def case(name,source,want,selected=True,trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr)
                 images[lane]=out.read_bytes();p=run([out]);assert p.stdout==want.encode(),(name,lane,p.returncode,p.stdout[:200],p.stderr)

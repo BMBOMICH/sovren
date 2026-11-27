@@ -3,6 +3,7 @@
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
 from cfg import parse_dump,check_one
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def main():
@@ -14,7 +15,7 @@ def main():
         for lane,key,new in [('disabled','LOOP_HOIST: 1','LOOP_HOIST: 0'),('ssa','SSA_CHECK: 0','SSA_CHECK: 1'),('dump','CFG_DUMP: 0','CFG_DUMP: 1')]:
             src=t/(lane+'.sov');src.write_text(core.replace(key,new,1));out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         def case(name,source,want,moved,trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr);images[lane]=out.read_bytes()
                 if lane=='dump':

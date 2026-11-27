@@ -13,6 +13,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP=bytes.fromhex('f7c320000000')
@@ -41,7 +42,7 @@ def main():
         assert built.returncode==0,('checked compiler',built.returncode,built.stderr)
         def case(name,body,expected,*,unsafe=False,vector=True,trap=False):
             src=tmp/(name+'.sov'); out=tmp/name
-            src.write_text(body)
+            src.write_text(unsafe_tasks(body))
             cmd=[a.compiler,src,'-o',out]+(['--unsafe'] if unsafe else [])
             built=run(cmd)
             assert built.returncode==0,(name,built.stderr.decode())
@@ -282,7 +283,7 @@ main:
         i: i + 1
 '''
             src=tmp/'fp-ref.sov'; out=tmp/'fp-ref'
-            src.write_text(task)
+            src.write_text(unsafe_tasks(task))
             assert run([a.compiler,src,'-o',out,'--unsafe']).returncode==0
             data=out.read_bytes(); out.write_bytes(data.replace(CAP,bytes.fromhex('f7c300000000')))
             reference=run([out]); assert reference.returncode==0
@@ -319,7 +320,7 @@ main:
         n: n + 1
 '''
         src=tmp/'sum-ref.sov'; out=tmp/'sum-ref'
-        src.write_text(sums)
+        src.write_text(unsafe_tasks(sums))
         assert run([a.compiler,src,'-o',out,'--unsafe']).returncode==0
         data=out.read_bytes(); out.write_bytes(data.replace(CAP,bytes.fromhex('f7c300000000')))
         reference=run([out]); assert reference.returncode==0

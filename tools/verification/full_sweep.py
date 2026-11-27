@@ -60,6 +60,14 @@ def plan():
         if cid in {"p5_values","p5_composites","p5_effects","p5_threads","p5_ffi","p5_generics","p5_async"}:
             for shard in range(1,9):
                 add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/8"],description=desc)
+        elif cid == "p5_scaling":
+            # Preserve every sample and threshold in coordinator-owned evidence.
+            # A previous side report may never stand in for the current run.
+            current = list(cmd)
+            if "--output" in current:
+                position = current.index("--output")
+                del current[position:position + 2]
+            add("fast-"+cid,current,description=desc,json_output=True)
         else:
             add("fast-"+cid,cmd,description=desc)
     for name in ("sum","push","strlist","records","tree","interp","graph","words",

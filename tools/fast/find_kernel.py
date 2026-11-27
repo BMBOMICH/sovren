@@ -5,6 +5,7 @@ import mmap
 from pathlib import Path
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 P = mmap.PAGESIZE
@@ -63,13 +64,13 @@ def main():
                 mm.close()
         src = Path(td) / "probe.sov"
         exe = src.with_suffix("")
-        src.write_text("""use string
+        src.write_text(unsafe_tasks("""use string
 main:
     print str_find("abcxefg!abcdefg", "abcdefg")
     print str_find("ababababababababababababababababababa", "abz")
     print str_find("xy", "")
     print str_find("x", "xy")
-""")
+"""))
         run(ROOT / "compilers/linux/compiler", src, "-o", exe)
         assert run(exe) == b"8\n-1\n0\n-1\n"
     print(f"{checked} guarded native/scalar checks and compiled str_find integration passed")

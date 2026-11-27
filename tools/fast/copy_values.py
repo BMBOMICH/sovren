@@ -9,6 +9,7 @@ import resource
 import signal
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 MASK=(1<<64)-1
@@ -91,7 +92,7 @@ def main():
             compilers[label]=out
 
         def case(name,source,expected=b'',*,argv=(),trap=False,minimum=0):
-            src=t/(name+'.sov');src.write_text(source);images={};trace=None
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={};trace=None
             for lane,compiler in compilers.items():
                 out=t/(name+'.'+lane);p=run([compiler,src,'-o',out])
                 assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr)

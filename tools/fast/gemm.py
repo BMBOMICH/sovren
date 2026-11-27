@@ -3,6 +3,7 @@
 import argparse,ctypes as ct,ctypes.util,hashlib,json,math,random,resource,signal,struct,subprocess,tempfile
 from pathlib import Path
 from matrix_kernel import TASK
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2];SIZE=1048576;CAP=bytes.fromhex('f7c320000000');MIN,MAX=-(1<<63),(1<<63)-1
 MAIN='''map_input:
     return syscall(9,0,1048576,3,1,0,0)
@@ -28,7 +29,7 @@ def main():
         p=run([cc,ssa,'-o',ssacc,'--unsafe','--allow-fs']);assert p.returncode==0,p.stderr
         for dtype in ['i64','f64']:
             source=TASK+MAIN.replace('CALL','multiply') if dtype=='i64' else 'use matmul\n'+MAIN.replace('CALL','matmul_f64')
-            src=t/(dtype+'.sov');src.write_text(source);image=t/dtype
+            src=t/(dtype+'.sov');src.write_text(unsafe_tasks(source));image=t/dtype
             for compiler,out in [(cc,image),(ssacc,t/'checked')]:
                 p=run([compiler,src,'-o',out]);assert p.returncode==0,(dtype,p.returncode,p.stderr)
             data=image.read_bytes();assert (t/'checked').read_bytes()==data,('SSA image',dtype)
@@ -107,7 +108,7 @@ main:
         print f64_to_i64(peek_i64(c,i * 8))
         i: i + 1
 '''
-        src=t/'soft-case.sov';src.write_text(source);out=t/'soft-case';p=run([forced,src,'-o',out]);assert p.returncode==0,p.stderr
+        src=t/'soft-case.sov';src.write_text(unsafe_tasks(source));out=t/'soft-case';p=run([forced,src,'-o',out]);assert p.returncode==0,p.stderr
         p=run([out]);assert p.returncode==0 and p.stdout==b'0\n7\n10\n15\n22\n',('portable matmul',p.returncode,p.stdout,p.stderr)
         rows.append(dict(type='f64',dimension=2,case='forced-software-FMA',exact_results=[7,10,15,22],passed=True))
         print('ok portable software-FMA matrix composition',flush=True)

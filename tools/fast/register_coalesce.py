@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from intervals import TRACE, reference
+from fixture_source import unsafe_tasks
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 ALU = {11, 12, 13, 16, 17, 18, 22, 23, 24}
@@ -145,7 +146,7 @@ def main():
             compilers[lane] = out
 
         def case(name, source, want=b'', trap=False, argv=()):
-            src = t/(name+'.sov'); src.write_text(source)
+            src = t/(name+'.sov'); src.write_text(unsafe_tasks(source))
             images = {}; proof = None
             for lane, cc in compilers.items():
                 out = t/(name+'.'+lane)

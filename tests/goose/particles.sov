@@ -2,27 +2,35 @@
 main:
     n: 1024
     steps: 200
-    xs: _sov_alloc(n * 8)
-    vs: _sov_alloc(n * 8)
+    unsafe:
+        xs: _sov_alloc(n * 8)
+    unsafe:
+        vs: _sov_alloc(n * 8)
     i: 0
     as long as i < n
-        poke_i64(xs, i * 8, i * 977)
-        poke_i64(vs, i * 8, 3 + i % 11)
+        unsafe:
+            poke_i64(xs, i * 8, i * 977)
+        unsafe:
+            poke_i64(vs, i * 8, 3 + i % 11)
         i: i + 1
     s: 0
     as long as s < steps
         i: 0
         as long as i < n
-            x: peek_i64(xs, i * 8)
-            x: x + peek_i64(vs, i * 8)
+            unsafe:
+                x: peek_i64(xs, i * 8)
+            unsafe:
+                x: x + peek_i64(vs, i * 8)
             if x > 1000000000
                 x: x % 1000000007
-            poke_i64(xs, i * 8, x)
+            unsafe:
+                poke_i64(xs, i * 8, x)
             i: i + 1
         s: s + 1
     t: 0
     i: 0
     as long as i < n
-        t: t + peek_i64(xs, i * 8) % 1000
+        unsafe:
+            t: t + peek_i64(xs, i * 8) % 1000
         i: i + 1
     print t

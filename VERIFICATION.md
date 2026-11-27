@@ -73,6 +73,76 @@ caches. The prohibited master-gate quick mode was not run.
 
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 exact template decoding and disjoint graph state
+
+**Task 2 remains open; no environmental blocker is established.** This is a
+verified correctness and throughput increment. The production speed gate
+still fails self-build and default hello; no threshold or public mode changed.
+
+The x86 compiler is 738,339 bytes,
+`d5166a6f71c0729cea678fd37ff76a13b0fe7ac773d3455bcdb5b2138e2635d9`.
+The core is 1,051,018 bytes,
+`3d70526d852fbbf8d02d31f785728ecf250420887b9bc3801873a3523e0f8464`.
+The ARM64 canary compiler and both protected legacy compiler hashes remain
+unchanged. The assembler directory was not edited.
+
+The retained/native implementation now has 602 generated integer algorithms,
+including the instruction writers, with sequenced evaluation and transitive
+source-body guards. Maintained instruction-template storage uses a bounded
+lossless LZ4 block with canonical base64 text. It is compiler source data,
+not a saved source translation or a cross-run result cache. Every translation
+still parses and optimizes the reachable program. Quoted spans use bounded
+scalar/AVX2 scanning, and plain literal prefixes copy bounded words.
+
+An overlapping word-copy reproducer exposed invalid alignment assumptions
+in generated C. All byte-addressed word accesses now use unaligned,
+alias-safe types. The bounded base64 bulk decoder selects AVX2 only after the
+existing OS/CPU verdict; overlapping spans use the retained scalar algorithm.
+Invalid vector groups return to that scalar tail so even partial destination
+writes remain identical. The
+[complete decoder oracle](tools/fast/evidence/agent1-exact-b64-state-2026-11-27.json)
+passes 4,249 malformed, boundary and overlap-distance cases in each source,
+native and feature-off lane, plus a source-mutation lane. A separate 614-case
+comparison checks every raw base64 destination byte, including 67 overlapping
+spans, short capacities and malformed input; 194 valid decodes independently
+match Python's standard library. Inputs and destinations end at guard pages.
+
+Reachability edge deduplication had shared bucket bytes 28..31 with forward
+helper body positions. Owner stamps now occupy a disjoint trailing queue slab;
+the preceding graph's occupied slots reset their stamps. This prevents a
+colliding definition position from dropping an edge and preserves early
+native body validation. The enhanced reachability gate checks 256 explicit
+body/stamp collisions as well as quoted names, real undefined calls and 9,901
+edges. Runtime startup filters also retain their exact allow sets, verified
+by the independent BPF interpreter and actual syscall traces.
+
+The [fresh complete sweep](tools/fast/evidence/agent1-exact-b64-full-2026-11-27.json)
+returns nonzero: **106/107 checks pass in 182.36 seconds**. Its sole failure is
+the hard production speed row. Both bootstrap chains reproduce shipped ==
+gen1 == gen2 == gen3, native conformance is 58/58, Goose is 16/16 and every
+correctness, security, generator, resource and no-cache gate passes. All four
+ARM64 canary fault shards complete under their unchanged 15-second watchdogs.
+
+| Fresh full-sweep measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 17.939 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.653 ms | <= 0.6 ms | FAIL |
+| Source throughput | 58.59 MB/s | >= 50 MB/s | PASS |
+
+Earlier slower samples, including the 92.101 ms self-build observation,
+remain in their evidence files and are not presented as passes. The
+[private attribution run](tools/fast/evidence/agent1-exact-b64-cost-2026-11-27.json)
+verifies complete production target-byte equality and records production /
+private-noopt medians 34.048 / 42.814 ms. Inclusive pass rows overlap, include
+instrumentation overhead and must not be summed. These wall samples are
+separate from the complete sweep's speed measurements. No private control is
+shipped. Release pins and the SHA-256 manifest were refreshed.
+
+All compiler/test/benchmark invocations use the shared WSL flock. Lock timeouts
+are retried rather than counted as results. Child tests retain the 1 GiB
+address-space cap and 15-second watchdog, and temporary artifacts are cleaned.
+Further self-build and hello speed work continues after this commit.
+
 ## 2026-11-27 Agent 1 guarded native drivers and exact startup filters
 
 **Task 2 remains open; no environmental blocker is established.** Fresh speed

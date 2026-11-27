@@ -221,7 +221,7 @@ def interop():
                 text+=f'    fd: sock_connect(127, 0, 0, 1, {port})\n    out: _sov_alloc(65536)\n'
                 text+=f'    n: tl13_client_ctx(tc, fd, "{host}", "GET / HTTP/1.0\\r\\n\\r\\n", out, 65536)\n'
                 text+='    print n\n    if n > 0\n        send(out, n)\n    sock_close(fd)\n    tl_context_free(tc)\n    return 0\n'
-                src=td/'client.sov';exe=td/'client';src.write_text(text)
+                src=td/'client.sov';exe=td/'client';src.write_text(unsafe_tasks(text))
                 run([ROOT/'compilers/linux/compiler',src,'-o',exe,'--allow-net'])
                 out=run([exe]);size=int(out.splitlines()[0])
                 assert (size>0)==(host=='localhost' and trusted),(host,trusted,out[:100])
@@ -287,7 +287,7 @@ def assembly():
     for name,_ in names:source+=f'    address: addr_of {name}\n    print address - AUDIT_ANCHOR\n'
     source+='    address: addr_of main\n    print address - AUDIT_ANCHOR\n    return 0\n'
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-asm-') as td:
-        src=Path(td)/'ct.sov';out=Path(td)/'ct';src.write_text(source)
+        src=Path(td)/'ct.sov';out=Path(td)/'ct';src.write_text(unsafe_tasks(source))
         runner=['qemu-aarch64'] if ARM else []
         cc=ROOT/('compilers/linux/arm64/compiler.arm64' if ARM else 'compilers/linux/compiler')
         run([*runner,cc,src,'-o',out]);deltas=list(map(int,run([*runner,out]).splitlines()))
@@ -362,7 +362,7 @@ def dudect(full=False):
         if full:
             target='audit_aes'
             extra='\naudit_aes state:\n    key: _sov_heap_alloc(240)\n    zero: _sov_heap_alloc(16)\n    mem_zero(zero, 16)\n    ae_expand_k(state, 16, key)\n    ae_enc_block_n(key, 10, zero, state)\n    _sov_wipe(key, 240)\n    _sov_free(key)\n    _sov_free(zero)\n    return 0\n'
-        src.write_text((ROOT/'library/crypto/aes.sov').read_text()+extra+'\nDUDECT_ANCHOR: "SOVREN_DUDECT_BASE_ANCHOR_0241"\nmain:\n    state: _sov_heap_alloc(16)\n    mem_zero(state, 16)\n    '+target+'(state)\n    target: addr_of '+target+'\n    print target - DUDECT_ANCHOR\n    return 0\n')
+        src.write_text(unsafe_tasks((ROOT/'library/crypto/aes.sov').read_text()+extra+'\nDUDECT_ANCHOR: "SOVREN_DUDECT_BASE_ANCHOR_0241"\nmain:\n    state: _sov_heap_alloc(16)\n    mem_zero(state, 16)\n    '+target+'(state)\n    target: addr_of '+target+'\n    print target - DUDECT_ANCHOR\n    return 0\n'))
         run([ROOT/'compilers/linux/compiler',src,'-o',elf])
         import struct
         delta=int(run([elf]).strip());blob=elf.read_bytes();mark=blob.index(b'SOVREN_DUDECT_BASE_ANCHOR_0241')

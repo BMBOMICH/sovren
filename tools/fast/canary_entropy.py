@@ -9,6 +9,7 @@ import signal
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 OBSERVE = """  probe_id: sym_find("canary_probe",12)
@@ -148,7 +149,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sov-canary-entropy-") as td:
         tmp = Path(td)
         source = tmp / "observe.sov"
-        source.write_text(FIXTURE)
+        source.write_text(unsafe_tasks(FIXTURE))
         for lane, prefix, binary, core_path in [
             ("x86-64", [], "compilers/linux/compiler", "tools/fast/native_core.sov"),
             ("arm64-qemu", ["qemu-aarch64"], "compilers/linux/arm64/compiler.arm64", "tools/fast/native_core_arm64.sov")

@@ -13,6 +13,7 @@ import tempfile
 from frontend_schedule import eager_features
 
 from intervals import DEFS
+from fixture_source import unsafe_tasks
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 MASK = (1<<64)-1
@@ -146,7 +147,7 @@ def mutation_probe(compiler,directory,core):
         src=directory/(name+'.sov');src.write_text(source);cc=directory/name
         p=run([compiler,src,'-o',cc,'--unsafe','--allow-fs'])
         assert p.returncode==0,(name,'mutant build',p.returncode,p.stderr[-300:])
-        src=directory/(name+'-fixture.sov');src.write_text(fixture)
+        src=directory/(name+'-fixture.sov');src.write_text(unsafe_tasks(fixture))
         p=run([cc,src,'-o',directory/(name+'-fixture')])
         assert p.returncode==0,(name,'fixture compile',p.returncode,p.stderr[-300:])
         try:
@@ -179,7 +180,7 @@ def main():
             compilers[lane]=out
 
         def case(name,source,want=b'',argv=(),trap=False,first_min=0,first_exact=None):
-            src=t/(name+'.sov');src.write_text(source);images={};proof=None
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={};proof=None
             for lane,cc in compilers.items():
                 out=t/(name+'.'+lane);p=run([cc,src,'-o',out]);assert p.returncode==0,(name,lane,p.returncode,p.stderr[-300:])
                 images[lane]=out.read_bytes()

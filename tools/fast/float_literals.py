@@ -20,6 +20,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 MASK = (1 << 64) - 1
@@ -238,7 +239,7 @@ def verify_basic(output, values, width):
 def build_fixture(tmp, name, source, compiler):
     src = tmp / (name + '.sov')
     out = tmp / name
-    src.write_text(source)
+    src.write_text(unsafe_tasks(source))
     command = [compiler, src, '-o', out]
     result = run(command)
     assert result.returncode == 0, (name, 'fixture build', result.returncode,
@@ -334,7 +335,7 @@ def main():
             compiler_meta.append(meta)
             src = tmp / ('mutant-fixture-' + name + '.sov')
             target = tmp / ('mutant-fixture-' + name)
-            src.write_text(matrix)
+            src.write_text(unsafe_tasks(matrix))
             result = run([compiler, src, '-o', target])
             reason = 'fixture compilation rejected' if result.returncode else None
             if result.returncode == 0:

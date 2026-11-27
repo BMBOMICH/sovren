@@ -8,6 +8,7 @@ state oracles. Developer-only GCC switches never enter the production CLI.
 """
 import argparse
 from pathlib import Path
+from native_pack import packed
 from gen_compiler_algorithms import NAMES as AUTO_NAMES, generate_with_dependencies
 import re
 import struct
@@ -67,6 +68,11 @@ def compile_kernels():
             "-ffunction-sections","-fdata-sections",
             "-fstack-protector-all","-mstack-protector-guard=global",
             "-fcf-protection=branch","-o",obj,ROOT/"kernels_compiler_native.c")
+        # Audit decoded executable instructions. Constant strings appended to
+        # an entry may legitimately contain f3 a4 / f3 ab as inert data.
+        decoded=run("objdump","-d","--no-show-raw-insn",obj).decode()
+        forbidden=re.search(r"(?m)^\s*[0-9a-f]+:\s+rep(?:z|nz|e|ne)?\s+(?:rex\.\w+\s+)?(?:movs|stos|lods|scas|cmps)\w*\b",decoded)
+        assert forbidden is None, "REP memory instruction in native compiler: "+str(forbidden)
         ss=sections(obj.read_bytes())
         result={}
         for key in NAMES:
@@ -104,7 +110,6 @@ def compile_kernels():
                     data[at:at+4]=bytes(4)
                     relocs.append((at,kind,value))
             assert data[:4]==b"\xf3\x0f\x1e\xfa",key
-            assert b"\xf3\xa4" not in data and b"\xf3\xab" not in data,key
             result[key]=(bytes(data),relocs)
     return result
 
@@ -140,6 +145,26 @@ def body_bytes(source, name):
     return "".join(rows[start:end]).encode()
 
 
+def all_body_bytes(source):
+    """Index exact retained bodies in one source walk, including trailing comments."""
+    result = {}
+    current = None
+    pieces = []
+    header = re.compile(r"^([A-Za-z_]\w*)(?: [A-Za-z_0-9 ]+)?:\n$")
+    for line in source.splitlines(keepends=True):
+        if line.strip() and not line[0].isspace() and not line.startswith("#"):
+            if current is not None:
+                result[current] = "".join(pieces).encode()
+            match = header.fullmatch(line)
+            current = match[1] if match else None
+            pieces = []
+        elif current is not None:
+            pieces.append(line)
+    if current is not None:
+        result[current] = "".join(pieces).encode()
+    return result
+
+
 def fingerprint(data):
     h = 5381
     mask = (1 << 64) - 1
@@ -153,6 +178,7 @@ def generate(kernels):
     # and emitter statements. Each distinct symbol is resolved once per kernel.
     core = (ROOT / "native_core.sov").read_text()
     _, dependencies = generate_with_dependencies()
+    bodies = all_body_bytes(core)
     rows = [BEGIN.rstrip(), """native_ready: 0
 native_count: 0
 native_print value:
@@ -181,15 +207,22 @@ native_body q nn:
       native_ready: 0 - 1
       return 0
     dummy: native_init()
-  nb_i: 0
-  as long as nb_i < native_count
-    nb_row: arena + 806912 + nb_i * 48
+  # The exact-name index is private to this translation. Records and slots
+  # occupy the unused low arena gap after the initial value descriptors.
+  nb_h: band(id_hash(src + q,nn),1023)
+  nb_guard: 0
+  as long as nb_guard < 1024
+    nb_i: peek_i32(arena + 851968,nb_h * 4)
+    if nb_i is 0
+      return 0
+    nb_row: arena + 806912 + (nb_i - 1) * 48
     if peek_i64(nb_row,8) is nn
       if str_eq(peek_i64(nb_row,0),src + q,nn) is 1
         if nn is 13 and str_eq(src + q,"native_bodyok",13) is 1
           return 0
         return native_reloc(peek_i64(nb_row,32),peek_i64(nb_row,40),0,task_id,2)
-    nb_i: nb_i + 1
+    nb_h: band(nb_h + 1,1023)
+    nb_guard: nb_guard + 1
   return 0
 native_add name nn hex hn meta mn:
   na_row: arena + 806912 + native_count * 48
@@ -200,6 +233,10 @@ native_add name nn hex hn meta mn:
   poke_i64(na_row,32,meta)
   poke_i64(na_row,40,mn)
   native_count: native_count + 1
+  na_h: band(id_hash(name,nn),1023)
+  as long as peek_i32(arena + 851968,na_h * 4) is not 0
+    na_h: band(na_h + 1,1023)
+  poke_i32(arena + 851968,na_h * 4,native_count)
   return 0
 native_bodyok id count expected:
   nb_ln: peek_i32(n_dpos,id * 4)
@@ -354,7 +391,7 @@ native_one name nn hex hn meta mn:
   dummy: emit_hex("0f0b",2)
   no_start: clen
   dummy: set_val(no_id,no_start)
-  dummy: emit_hex(hex,hn)
+  dummy: native_copy(hex,hn)
   return native_reloc(meta,mn,no_start,no_id,0)
 emit_compiler_native:
   if native_ready is not 1
@@ -371,19 +408,24 @@ native_init:
     return 0
   native_count: 0
   native_ready: 1
+  ni_i: 0
+  as long as ni_i < 4096
+    poke_i64(arena + 851968,ni_i,0)
+    ni_i: ni_i + 8
   if 0
     dummy: native_print(0)"""]
+    entries = []
     for key, (data, relocs) in kernels.items():
         name = NAMES[key]
         meta = metadata(relocs)
         if key != "bodyok":
-            body = body_bytes(core, name)
+            body = bodies[name]
             meta = f"G{len(body):08x}{fingerprint(body):016x}0000" + meta
             if key.startswith("auto_"):
                 for dependency in sorted(dependencies.get(name,set())):
-                    body = body_bytes(core, dependency)
+                    body = bodies[dependency]
                     meta = f"B{len(dependency):02x}{dependency}{len(body):08x}{fingerprint(body):016x}0000" + meta
-        rows += [f'  dummy: native_add("{name}",{len(name)},"{data.hex()}",{len(data)},"{meta}",{len(meta)})']
+        entries.append((name, data.hex(), len(data), meta))
     # Existing assembly implementations are still emitted by their audited
     # dispatcher. Exact source bodies can skip redundant source optimization;
     # zero code length marks a validation-only descriptor, never a new body.
@@ -394,11 +436,33 @@ native_init:
         data = instruction_bytes(function(core, "emit_compiler_" + key))
         fields = [field for i, field in enumerate(PASS_FIELDS, 1)
                   if (0x7f060000 + i).to_bytes(4, "little") in data]
-        body = body_bytes(core, name)
+        body = bodies[name]
         meta = f"G{len(body):08x}{fingerprint(body):016x}0000"
         meta += "".join(f"D{len(field):02x}{field}0000" for field in fields)
-        rows += [f'  dummy: native_add("{name}",{len(name)},"",0,"{meta}",{len(meta)})']
-    rows += ["  return 0", END.rstrip(), ""]
+        entries.append((name, "", 0, meta))
+    # Linkable implementation bytes and relocation records remain source data.
+    # One literal plus one ordinary loop avoids compiling hundreds of copies
+    # of the same six-argument initialization call during every bootstrap.
+    blob = b"".join(bytes([len(name)]) + size.to_bytes(4, "little") +
+                    len(meta).to_bytes(4, "little") + name.encode() +
+                    bytes.fromhex(code) + meta.encode()
+                    for name, code, size, meta in entries)
+    assert len(entries) < 1024, "bounded native implementation index"
+    encoded = packed(blob)
+    assert len(blob) <= 1048576, "bounded decoded native template slab"
+    rows += [f'  ni_bytes: native_unpack("{encoded}",{len(encoded)},arena + 2097152,1048576)',
+             f"  if ni_bytes is not {len(blob)}", "    native_ready: 0 - 1", "    return 0",
+             "  ni_blob: arena + 2097152", "  ni_at: 0",
+             f"  as long as ni_at < {len(blob)}",
+             "    ni_nn: peek_byte(ni_blob,ni_at)",
+             "    ni_hn: peek_i32(ni_blob,ni_at + 1)",
+             "    ni_mn: peek_i32(ni_blob,ni_at + 5)",
+             "    ni_at: ni_at + 9", "    ni_name: ni_blob + ni_at",
+             "    ni_at: ni_at + ni_nn", "    ni_hex: ni_blob + ni_at",
+             "    ni_at: ni_at + ni_hn", "    ni_meta: ni_blob + ni_at",
+             "    ni_at: ni_at + ni_mn",
+             "    dummy: native_add(ni_name,ni_nn,ni_hex,ni_hn,ni_meta,ni_mn)",
+             "  return 0", END.rstrip(), ""]
     return "\n".join(rows)
 
 

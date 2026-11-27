@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from fixture_source import unsafe_tasks
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,7 +86,7 @@ def main():
             return out, p
         def case(name, source, expected=b'', *, trap=False, reject=False, structural=None):
             if reject:
-                src = tmp / (name + '.sov'); src.write_text(source)
+                src = tmp / (name + '.sov'); src.write_text(unsafe_tasks(source))
                 run(['qemu-aarch64', cc, src, '-o', tmp/name], allowed=(2,))
                 rows.append(dict(name=name, rejected=True, passed=True)); return
             out, _ = build(name, source)
@@ -129,7 +130,7 @@ def main():
             for label,source,want in [('main',audit.FIXTURE,b'2\n'),('fallback',audit.FALLBACK,b'42\n'),('marked',audit.MARKED,b'42\n')]:
                 case('entry-'+label,source,want)
         elif a.section == 'sealed':
-            src=tmp/'run-source.sov';src.write_text('main argc argv:\n    print argc\n    return 37\n')
+            src=tmp/'run-source.sov';src.write_text(unsafe_tasks('main argc argv:\n    print argc\n    return 37\n'))
             before=set(tmp.iterdir())
             q=run(['qemu-aarch64','-strace',cc,'run',src],allowed=(2,37))
             trace=q.stderr.decode(errors='replace')

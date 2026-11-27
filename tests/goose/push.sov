@@ -1,15 +1,19 @@
 # Goose-16 workload: list build then indexed reduce.
 use list
 main:
-    l: list_new()
+    unsafe:
+        l: list_new()
     i: 0
     as long as i < 200000
-        l: _sov_list_add(l, i)
+        unsafe:
+            l: _sov_list_add(l, i)
         i: i + 1
     s: 0
-    n: list_len(l)
+    unsafe:
+        n: list_len(l)
     i: 0
     as long as i < n
-        s: s + list_get(l, i)
+        unsafe:
+            s: s + list_get(l, i)
         i: i + 1
     print s

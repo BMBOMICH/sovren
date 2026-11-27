@@ -2,6 +2,7 @@
 """Explicit wrapping affine chains: independent full-i64 oracles and disabled lanes."""
 import argparse, hashlib, json, random, resource, signal, struct, subprocess, tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 MASK=(1<<64)-1
 
@@ -41,7 +42,7 @@ main:
 '''
             if observe:source+='        print '+observed+'\n'
             source+='        print '+expr+'\n        i: i + 1\n'
-            src=t/(name+'.sov');src.write_text(source)
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source))
             expected=[]
             for x in values:
                 if observe:expected.append(signed(x*coefficients[0][0]+coefficients[0][1]))

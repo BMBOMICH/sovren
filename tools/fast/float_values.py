@@ -17,6 +17,7 @@ ROOT=Path('/root/sovren_fast') if Path(__file__).resolve().parent.name!='fast' e
 sys.path.insert(0,str(ROOT/'tools/fast'))
 from intervals import TRACE as INTERVAL_TRACE, reference, direct
 import f64
+from fixture_source import unsafe_tasks
 
 CALL='  dummy: lir_x_fvals(f,n)\n'
 ASSIGN='''                      poke_i64(lfv_occ,lfv_k * 8,lfv_end + 1)
@@ -243,7 +244,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-float-values-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td)
         def build(compiler,text,name,flags=()):
-            src=t/(name+'.sov');src.write_text(text);out=t/name;p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(text));out=t/name;p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
         compilers={'normal':cc}
         for lane,text in [('trace',diagnostic),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('disabled',core.replace(CALL,'',1))]:
             compilers[lane]=build(cc,text,'cc-'+lane,['--unsafe','--allow-fs'])[0]

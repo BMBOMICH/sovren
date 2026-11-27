@@ -14,6 +14,7 @@ import signal
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 HOMES=[0,6,7,8,9,3,12,13,14,15]
@@ -51,7 +52,7 @@ def emitter_probe(cc,t,core):
              '          hit: lir_x_dalu(op,d,1,2)','          print hit','          print clen',
              '          j: 0','          as long as j < clen','            print peek_byte(code,j)','            j: j + 1',
              '          oi: oi + 1','        ri: ri + 1','      li: li + 1','    di: di + 1']
-    src=t/'probe.sov';src.write_text(source+'\n'.join(body)+'\n');exe=t/'probe'
+    src=t/'probe.sov';src.write_text(unsafe_tasks(source+'\n'.join(body)+'\n'));exe=t/'probe'
     p=run([cc,src,'-o',exe,'--unsafe']);assert p.returncode==0,('probe compile',p.returncode,p.stderr)
     p=run([exe]);assert p.returncode==0,('probe run',p.returncode,p.stderr)
     nums=iter(map(int,p.stdout.split()))
@@ -121,7 +122,7 @@ def main():
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr)
             compilers[lane]=out
         def case(name,source,want=b'',trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={}
             for lane,compiler in compilers.items():
                 out=t/(name+'.'+lane);p=run([compiler,src,'-o',out]);assert p.returncode==0,(name,lane,p.returncode,p.stderr)
                 images[lane]=out.read_bytes()

@@ -2,6 +2,7 @@
 """Runtime u32 division selection versus full signed i64 truncation oracles."""
 import argparse,hashlib,json,random,resource,struct,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 SOURCE='''quot a b:
     return a / b
@@ -36,7 +37,7 @@ def main():
             src=t/(lane+'.sov');src.write_text(core.replace(key,new,1));out=t/lane;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr);lanes[lane]=out
         images={}
         for lane,builder in lanes.items():
-            src=t/'case.sov';src.write_text(SOURCE);out=t/('case-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(lane,p.returncode,p.stderr);images[lane]=out.read_bytes();p=run([out],data);assert p.returncode==0 and p.stdout==expected,(lane,p.returncode,len(p.stdout))
+            src=t/'case.sov';src.write_text(unsafe_tasks(SOURCE));out=t/('case-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(lane,p.returncode,p.stderr);images[lane]=out.read_bytes();p=run([out],data);assert p.returncode==0 and p.stdout==expected,(lane,p.returncode,len(p.stdout))
             for pair in [(1,0),(-(1<<63),-1)]:
                 p=run([out],struct.pack('<qq',*pair));assert p.returncode in (-4,132) and not p.stdout,(lane,pair,p.returncode,p.stdout)
         assert images['native']==images['ssa'] and images['native']!=images['disabled']

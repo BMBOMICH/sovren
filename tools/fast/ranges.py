@@ -13,6 +13,7 @@ import resource
 import signal
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,7 +52,7 @@ def main():
         assert p.returncode == 0, ('trace build', p.returncode, p.stderr)
 
         def case(name, source, expected='', *, trap=False, minimum=0, exact=None, forwarded=None):
-            src = t/(name+'.sov'); src.write_text(source)
+            src = t/(name+'.sov'); src.write_text(unsafe_tasks(source))
             normal = t/name; diag = t/(name+'.trace')
             p = run([compiler, src, '-o', normal])
             assert p.returncode == 0, (name, 'compile', p.returncode, p.stdout, p.stderr)

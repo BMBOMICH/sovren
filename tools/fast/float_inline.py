@@ -13,6 +13,7 @@ import signal
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 FLOAT_CLONE = '''      out: ips_put(arena + IPS_TMP,out,ipse_c0,ipse_c1)
@@ -168,7 +169,7 @@ def main():
             compilers[lane] = out
         outputs = {}; images = {}
         for lane, compiler in compilers.items():
-            src = t / 'matrix.sov'; src.write_text(source); out = t / ('matrix.' + lane)
+            src = t / 'matrix.sov'; src.write_text(unsafe_tasks(source)); out = t / ('matrix.' + lane)
             p = run([compiler, src, '-o', out]); assert p.returncode == 0, (lane, 'compile', p.returncode, p.stderr[-400:])
             if lane == 'trace':
                 count, ops = check_trace(p.stdout); clones += count; all_ops |= ops
@@ -209,7 +210,7 @@ main:
 '''
         extra_want = b''.join(f'{x}\n'.encode() for x in [f64.bits(5.),0,3,f64.bits(13.),34,f64.bits(135.),134,f64.bits(9.),f64.bits(9.),f64.bits(1.5),f64.bits(2.5)])
         for lane, compiler in compilers.items():
-            src = t / 'effects.sov'; src.write_text(extra); out = t / ('effects.' + lane)
+            src = t / 'effects.sov'; src.write_text(unsafe_tasks(extra)); out = t / ('effects.' + lane)
             p = run([compiler, src, '-o', out]); assert p.returncode == 0, (lane, 'effects compile', p.returncode, p.stderr[-400:])
             if lane == 'trace':
                 count, ops = check_trace(p.stdout); clones += count; all_ops |= ops
@@ -224,7 +225,7 @@ main:
     print checked(1)
 '''
         for lane, compiler in compilers.items():
-            src = t / 'trap.sov'; src.write_text(trap); out = t / ('trap.' + lane)
+            src = t / 'trap.sov'; src.write_text(unsafe_tasks(trap)); out = t / ('trap.' + lane)
             p = run([compiler, src, '-o', out]); assert p.returncode == 0, (lane, 'trap compile', p.returncode, p.stderr[-400:])
             p = run([out]); assert p.returncode == -signal.SIGILL, (lane, 'checked overflow lost', p.returncode)
         print('ok checked overflow retained', flush=True)
@@ -242,7 +243,7 @@ main:
             if target == 'trace': text = text.replace(FLOAT_CLONE, FLOAT_CLONE + TRACE, 1)
             src.write_text(text); compiler = t / name
             p = run([cc, src, '-o', compiler, '--unsafe', '--allow-fs']); assert p.returncode == 0, (name, 'mutant build', p.returncode, p.stderr[-400:])
-            src = t / 'mutant.sov'; src.write_text(extra if target == 'effects' else source); out = t / 'mutant'
+            src = t / 'mutant.sov'; src.write_text(unsafe_tasks(extra if target == 'effects' else source)); out = t / 'mutant'
             p = run([compiler, src, '-o', out]); rejected = p.returncode != 0
             if not rejected:
                 if target == 'trace':

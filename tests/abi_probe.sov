@@ -8,19 +8,32 @@ use file
 use sys
 main:
     print 'abi probe'
-    file_write_all('/tmp/abi_probe.txt', 'one two three four five six seven eight nine ten')
-    t: file_read_all('/tmp/abi_probe.txt')
-    n: file_size('/tmp/abi_probe.txt')
+    unsafe:
+        file_write_all('/tmp/abi_probe.txt', 'one two three four five six seven eight nine ten')
+    unsafe:
+        t: file_read_all('/tmp/abi_probe.txt')
+    unsafe:
+        n: file_size('/tmp/abi_probe.txt')
     print t
     print n
-    fds: _sov_alloc(16)
-    dummy: sys_pipe(fds)
-    dummy: sys_dup2(fds, 1)
-    dummy: sys_getpid()
-    dummy: sys_unlink('/tmp/abi_probe.txt')
-    dummy: sys_mkdir('/tmp/abi_probe_dir')
-    dummy: sys_rmdir('/tmp/abi_probe_dir')
-    dummy: sys_chdir('/tmp')
-    dummy: sys_rename('/tmp/abi_probe_old', '/tmp/abi_probe_new')
-    dummy: sys_kill(0, 0)
+    unsafe:
+        fds: _sov_alloc(16)
+    unsafe:
+        dummy: sys_pipe(fds)
+    unsafe:
+        dummy: sys_dup2(fds, 1)
+    unsafe:
+        dummy: sys_getpid()
+    unsafe:
+        dummy: sys_unlink('/tmp/abi_probe.txt')
+    unsafe:
+        dummy: sys_mkdir('/tmp/abi_probe_dir')
+    unsafe:
+        dummy: sys_rmdir('/tmp/abi_probe_dir')
+    unsafe:
+        dummy: sys_chdir('/tmp')
+    unsafe:
+        dummy: sys_rename('/tmp/abi_probe_old', '/tmp/abi_probe_new')
+    unsafe:
+        dummy: sys_kill(0, 0)
     return 0

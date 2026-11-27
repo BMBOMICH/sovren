@@ -58,7 +58,18 @@ def main():
     summary=f"Observed gates: **{doc['passed']}/{doc['total']} passed**."
     scope=("This is a complete sequential sweep." if doc["complete_sweep"] else
            "This is partial preparation evidence and does not qualify a release.")
-    overall="PASS" if doc.get("pass_all") and (native is None or native.get("pass_all")) else "FAIL"
+    observation=next(((row.get("evidence") or {}).get("observation", {})
+                      for row in rows if row["id"] == "environment-inventory"), {})
+    native_targets = [target for row in rows if row["id"].startswith("fleet-")
+                      for target in (row.get("evidence") or {}).get("rows", [])]
+    external_complete = (observation.get("native_linux_arm64") is True
+                         and observation.get("native_macos") is True
+                         and observation.get("library_release_repository_configured") is True
+                         and native is not None and native.get("pass_all") is True
+                         and bool(native_targets)
+                         and all(target.get("native_verified") for target in native_targets))
+    measured_pass = doc.get("pass_all") and (native is None or native.get("pass_all"))
+    overall = ("PASS" if external_complete else "UNVERIFIED") if measured_pass else "FAIL"
     details=[summary,"",scope,f"Release qualification: **{overall}**.","",
              "All compile and execution probes use fresh processes, a 15-second",
              "timeout with 2-second kill grace, the shared flock, and a 1 GiB VM cap.",
@@ -153,6 +164,29 @@ def main():
         blockers.append("Native macOS/Apple hardware and the other named foreign operating systems: this Linux host cannot certify their loaders, kernels, or devices.")
     if not observation.get("library_release_repository_configured"):
         blockers.append("Remote release publication: the commit-pinned library registry has no configured repository/release endpoint. No remote publication or publisher signature is claimed.")
+    cfi = next(((case.get("observation") or {})
+                for row in rows if row["id"] == "acceptance-cfi-hardware"
+                for case in (row.get("evidence") or {}).get("rows", [])
+                if case.get("name") == "hardware-IBT-enforcement"), {})
+    probe = cfi.get("probe", {})
+    if cfi and not cfi.get("hardware_ibt_enforced"):
+        blockers.append("Native x86 control-flow enforcement: the fresh CPUID probe recorded "
+                        f"IBT={probe.get('cpu_ibt', 'unavailable')}, "
+                        f"SHSTK={probe.get('cpu_shstk', 'unavailable')}; "
+                        f"the non-landing indirect call returned={probe.get('non_landing_indirect_call_returned', 0)}. "
+                        "Hardware enforcement remains unverified and the strict gate remains FAIL.")
+    scaling = next((row.get("evidence") or {} for row in rows
+                    if row["id"] == "fast-p5_scaling"), {})
+    if (scaling.get("correctness_pass") is True and scaling.get("cpu_target_met") is False
+            and scaling.get("reference_cpu_target_met") is False):
+        measured = {(row["kind"], row["threads"]): row for row in scaling.get("rows", [])}
+        sov = measured.get(("cpu", 8), {})
+        reference = measured.get(("c_reference", 8), {})
+        blockers.append("Eight-thread compute scaling: exact results were checked, but the fresh Sovren "
+                        f"speedup was {sov.get('speedup', 'unavailable')}x and the independent pthread control "
+                        f"was {reference.get('speedup', 'unavailable')}x. Both missed the unchanged 80% linear "
+                        "threshold on the recorded topology. Hardware qualification requires an adequate "
+                        "host; the observed performance miss remains FAIL.")
     verification=["# Verification","",summary,"",scope,
         f"Release qualification: **{overall}**.","",
         "Evidence: tools/fast/evidence/final-suite.json. Exact compiler, runtime, library, fixture,",

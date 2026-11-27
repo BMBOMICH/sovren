@@ -4,6 +4,7 @@ import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
 from cfg import parse_dump as cfg_dump,check_one
 from ir_exec import parse_dump
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def main():
@@ -15,7 +16,7 @@ def main():
         for name,source in [('off',core.replace('    ir_body_n: lir_x_textlife(ir_fn_start,ir_body_n)','    ir_body_n: ir_body_n',1).replace('CFG_DUMP: 0','CFG_DUMP: 1',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
             p=t/(name+'.sov');p.write_text(source);out=t/name;r=run([cc,p,'-o',out,'--unsafe','--allow-fs']);assert r.returncode==0,(name,r.returncode,r.stderr);lanes[name]=out
         def case(name,source,want,released=False,trap=False,args=()):
-            p=t/(name+'.sov');p.write_text(source);images={};counts={}
+            p=t/(name+'.sov');p.write_text(unsafe_tasks(source));images={};counts={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);r=run([builder,p,'-o',out]);assert r.returncode==0,(name,lane,'compile',r.returncode,r.stderr)
                 if lane in ('off','dump'):

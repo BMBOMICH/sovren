@@ -2,6 +2,7 @@
 """Signed radix/decimal/dictionary regressions against independent Python oracles."""
 import argparse,hashlib,json,random,resource,struct,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd,data=b''):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],input=data,cwd=ROOT,capture_output=True,timeout=18)
@@ -13,7 +14,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-collections-') as td:
         t=Path(td)
         def compile(name,source):
-            src=t/(name+'.sov');src.write_text(source);out=t/name;p=run([*prefix,cc,src,'-o',out]);assert p.returncode==0,(name,'compile',p.returncode,p.stderr);return out
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));out=t/name;p=run([*prefix,cc,src,'-o',out]);assert p.returncode==0,(name,'compile',p.returncode,p.stderr);return out
         source=f'''use sort
 main:
     header: _sov_alloc(8)

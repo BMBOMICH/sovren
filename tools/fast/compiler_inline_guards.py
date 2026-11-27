@@ -17,7 +17,7 @@ CASES=[('_sov_alloc',2,0),('"_sov_alloc"',0,0),("# _sov_alloc",0,0),('_raw_point
 def fixture(core,mutation,forward=False):
     text=support(core)+'psc: 0\n'
     names=('str_eq','intrinsic_id','source_lf','cpyn','lir_x_lreg','sov_mark','is_sov') if forward else ('is_sov','str_eq','intrinsic_id','source_lf','cpyn','lir_x_lreg','sov_mark')
-    text+=''.join(function(core,name) for name in names)
+    text+=''.join(function(core,name) for name in names+('quote_span',))
     if mutation in ('prefix','allprefix'):
         original=function(core,'is_sov')
         text=text.replace(original,'is_sov p n:\n  return '+('1' if mutation=='allprefix' else '0')+'\n')

@@ -13,6 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name == 'fast' else Path('/root/sovren_fast')
 from frontend_schedule import eager_features
+from fixture_source import unsafe_tasks
 
 MASK = (1 << 64) - 1
 CALL = '  if band(ot_bits,17179869184) is 0\n    ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)\n  ir_n: ir_body_n\n'
@@ -184,7 +185,7 @@ def main():
             compilers[lane] = out
 
         def case(name, source, expected=b'', argv=(), trap=False, minimum=0):
-            src = t / (name + '.sov'); src.write_text(source); images = {}; proof = None
+            src = t / (name + '.sov'); src.write_text(unsafe_tasks(source)); images = {}; proof = None
             for lane, compiler in compilers.items():
                 out = t / (name + '.' + lane)
                 p = run([compiler, src, '-o', out])

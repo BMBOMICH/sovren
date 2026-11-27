@@ -6,7 +6,21 @@ typedef long I;
 typedef unsigned long U;
 typedef unsigned int W;
 typedef unsigned char B;
+/* Byte-addressed Sovren memory permits unaligned, overlapping word access. */
+typedef long AI __attribute__((aligned(1),may_alias));
+typedef unsigned long AU __attribute__((aligned(1),may_alias));
+typedef unsigned int AW __attribute__((aligned(1),may_alias));
 #define G(name) extern I name __attribute__((visibility("hidden")))
+/* Host Linux ABI for exact retained compiler helpers. Operands were already
+ * evaluated in authored order by the generator; no libc or ambient state. */
+static inline __attribute__((always_inline)) I compiler_host_syscall(I n,I a,I b,I c,I d,I e,I f){
+  register I r10 __asm__("r10")=d;
+  register I r8 __asm__("r8")=e;
+  register I r9 __asm__("r9")=f;
+  I result;
+  __asm__ volatile("syscall" : "=a"(result) : "a"(n),"D"(a),"S"(b),"d"(c),"r"(r10),"r"(r8),"r"(r9) : "rcx","r11","memory","cc");
+  return result;
+}
 G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
 G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
 G(cfg_base); G(cfg_n); G(NONE32); G(task_id); G(ir_fn_start); G(ir_n);
@@ -24,11 +38,11 @@ extern I sov_lir_x_pprom(I,I);
 extern I sov_lir_x_fvals(I,I);
 extern I sov_lir_x_take(I,I,I,I,I);
 extern I sov_lir_x_iprom(I,I);
-static inline __attribute__((always_inline)) U r64(I p,I o){return *(U*)(p+o);}
-static inline __attribute__((always_inline)) W r32(I p,I o){return *(W*)(p+o);}
+static inline __attribute__((always_inline)) U r64(I p,I o){return *(AU*)(p+o);}
+static inline __attribute__((always_inline)) W r32(I p,I o){return *(AW*)(p+o);}
 static inline __attribute__((always_inline)) B r8(I p,I o){return *(B*)(p+o);}
-static inline __attribute__((always_inline)) void w64(I p,I o,U v){*(U*)(p+o)=v;}
-static inline __attribute__((always_inline)) void w32(I p,I o,W v){*(W*)(p+o)=v;}
+static inline __attribute__((always_inline)) void w64(I p,I o,U v){*(AU*)(p+o)=v;}
+static inline __attribute__((always_inline)) void w32(I p,I o,W v){*(AW*)(p+o)=v;}
 static inline __attribute__((always_inline)) I dest(U a,U b){return (a>>48)+((b&255)<<16);}
 static inline __attribute__((always_inline)) I u0(U b){return (b>>8)&16777215;}
 static inline __attribute__((always_inline)) I u1(U b){return (b>>32)&16777215;}
@@ -371,4 +385,49 @@ I k_compiler_bodyok(I id,I count,I expected){
   if(line<1||line>=LINE_MAX)return 0;
   return sov_native_spanok(r32(arena+LINE_AT,(line-1)*4)+1,count,expected);
 }
+/* Decode only complete, guarded AVX2 groups. The generated scalar tail
+ * retains exact invalid-alphabet, short-capacity and canonical-tail behavior. */
+extern I source_avx;
+static inline __attribute__((always_inline)) I compiler_b64_bulk(I p,I n,I out,I cap){
+  if(source_avx!=1 || n<32 || cap<24)return 0;
+  if((U)out-(U)p<(U)n || (U)p-(U)out<(U)cap)return 0;
+  I groups=n/32;if(groups>cap/24)groups=cap/24;
+  I consumed;
+  __asm__ volatile(
+    ".intel_syntax noprefix\n\t"
+    "xor eax,eax\n\t"
+    "mov ecx,64\n\tvmovd xmm8,ecx\n\tvpbroadcastb ymm8,xmm8\n\t"
+    "mov ecx,91\n\tvmovd xmm9,ecx\n\tvpbroadcastb ymm9,xmm9\n\t"
+    "mov ecx,96\n\tvmovd xmm10,ecx\n\tvpbroadcastb ymm10,xmm10\n\t"
+    "mov ecx,123\n\tvmovd xmm11,ecx\n\tvpbroadcastb ymm11,xmm11\n\t"
+    "mov ecx,47\n\tvmovd xmm12,ecx\n\tvpbroadcastb ymm12,xmm12\n\t"
+    "mov ecx,58\n\tvmovd xmm13,ecx\n\tvpbroadcastb ymm13,xmm13\n\t"
+    "mov ecx,43\n\tvmovd xmm14,ecx\n\tvpbroadcastb ymm14,xmm14\n\t"
+    "1:\n\tvmovdqu ymm0,[rdi]\n\t"
+    "vpcmpgtb ymm1,ymm0,ymm8\n\tvpcmpgtb ymm7,ymm9,ymm0\n\tvpand ymm1,ymm1,ymm7\n\t"
+    "vpcmpgtb ymm2,ymm0,ymm10\n\tvpcmpgtb ymm7,ymm11,ymm0\n\tvpand ymm2,ymm2,ymm7\n\t"
+    "vpcmpgtb ymm3,ymm0,ymm12\n\tvpcmpgtb ymm7,ymm13,ymm0\n\tvpand ymm3,ymm3,ymm7\n\t"
+    "vpcmpeqb ymm4,ymm0,ymm14\n\tvpcmpeqb ymm5,ymm0,ymm12\n\t"
+    "vpor ymm6,ymm1,ymm2\n\tvpor ymm6,ymm6,ymm3\n\tvpor ymm6,ymm6,ymm4\n\tvpor ymm6,ymm6,ymm5\n\t"
+    "vpmovmskb ecx,ymm6\n\tcmp ecx,-1\n\tjne 3f\n\t"
+    "mov ecx,65\n\tvmovd xmm7,ecx\n\tvpbroadcastb ymm7,xmm7\n\tvpsubb ymm6,ymm0,ymm7\n\tvpand ymm6,ymm6,ymm1\n\t"
+    "mov ecx,71\n\tvmovd xmm7,ecx\n\tvpbroadcastb ymm7,xmm7\n\tvpsubb ymm7,ymm0,ymm7\n\tvpand ymm2,ymm2,ymm7\n\tvpor ymm6,ymm6,ymm2\n\t"
+    "mov ecx,4\n\tvmovd xmm7,ecx\n\tvpbroadcastb ymm7,xmm7\n\tvpaddb ymm7,ymm0,ymm7\n\tvpand ymm7,ymm7,ymm3\n\tvpor ymm6,ymm6,ymm7\n\t"
+    "mov ecx,62\n\tvmovd xmm7,ecx\n\tvpbroadcastb ymm7,xmm7\n\tvpand ymm4,ymm4,ymm7\n\tvpor ymm6,ymm6,ymm4\n\t"
+    "mov ecx,63\n\tvmovd xmm7,ecx\n\tvpbroadcastb ymm7,xmm7\n\tvpand ymm5,ymm5,ymm7\n\tvpor ymm6,ymm6,ymm5\n\t"
+    "mov ecx,0x01400140\n\tvmovd xmm7,ecx\n\tvpbroadcastd ymm7,xmm7\n\tvpmaddubsw ymm6,ymm6,ymm7\n\t"
+    "mov ecx,0x00011000\n\tvmovd xmm7,ecx\n\tvpbroadcastd ymm7,xmm7\n\tvpmaddwd ymm6,ymm6,ymm7\n\t"
+    "vbroadcasti128 ymm7,[rip+4f]\n\tvpshufb ymm6,ymm6,ymm7\n\t"
+    "vmovq [rsi],xmm6\n\tvpextrd [rsi+8],xmm6,2\n\tvextracti128 xmm7,ymm6,1\n\t"
+    "vmovq [rsi+12],xmm7\n\tvpextrd [rsi+20],xmm7,2\n\t"
+    "add rdi,32\n\tadd rsi,24\n\tadd rax,32\n\tdec rdx\n\tjnz 1b\n\tjmp 2f\n\t"
+    "3:\n\t"
+    "2:\n\tvzeroupper\n\tjmp 5f\n\t"
+    "4:\n\t.byte 2,1,0,6,5,4,10,9,8,14,13,12,255,255,255,255\n\t"
+    "5:\n\t.att_syntax prefix\n\t"
+    : "=a"(consumed),"+D"(p),"+S"(out),"+d"(groups)
+    : : "rcx","cc","memory","ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7","ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14");
+  return consumed;
+}
+
 #include "kernels_compiler_algorithms.inc"

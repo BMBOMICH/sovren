@@ -17,6 +17,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / 'tools/fast/native_core_arm64.sov'
@@ -97,7 +98,7 @@ def main():
 
             def build(name, source, compiler):
                 src, out = tmp/(name+'.sov'), tmp/name
-                src.write_text(source)
+                src.write_text(unsafe_tasks(source))
                 result = run(['qemu-aarch64', compiler, src, '-o', out])
                 assert out.read_bytes()[18:20] == b'\xb7\x00'
                 return out, result
@@ -308,7 +309,7 @@ _sov_gate_depth:
 _sov_gate_offset:
     return rt_off
 """)
-                anchor = '  dummy: resolve_paths(peek_ptr(argv,0))\n'
+                anchor = '  dummy: resolve_paths(startup_exec(argc,argv))\n'
                 assert core.count(anchor) == 1
                 observed = private('arena-observed', core.replace(anchor, anchor + '  rtpath: "'+str(runtime)+'"\n', 1))
                 def case(name, source, expected, compiler=cc):

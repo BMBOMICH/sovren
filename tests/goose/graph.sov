@@ -1,29 +1,43 @@
 # Goose-16 workload: BFS over a fixed 20k-node ring with chords.
 main:
     n: 20000
-    seen: _sov_alloc(n)
+    unsafe:
+        seen: _sov_alloc(n)
     i: 0
     as long as i < n
-        poke_byte(seen, i, 0)
+        unsafe:
+            poke_byte(seen, i, 0)
         i: i + 1
-    q: _sov_alloc(n * 8)
+    unsafe:
+        q: _sov_alloc(n * 8)
     head: 0
     tail: 1
-    poke_i64(q, 0, 0)
-    poke_byte(seen, 0, 1)
+    unsafe:
+        poke_i64(q, 0, 0)
+    unsafe:
+        poke_byte(seen, 0, 1)
     vis: 0
     as long as head < tail
-        cur: peek_i64(q, head * 8)
+        unsafe:
+            cur: peek_i64(q, head * 8)
         head: head + 1
         vis: vis + 1
         n1: (cur + 1) % n
         n2: (cur * 7 + 3) % n
-        if peek_byte(seen, n1) is 0
-            poke_byte(seen, n1, 1)
-            poke_i64(q, tail * 8, n1)
+        unsafe:
+            _fixture_predicate_8: peek_byte(seen, n1) is 0
+        if _fixture_predicate_8
+            unsafe:
+                poke_byte(seen, n1, 1)
+            unsafe:
+                poke_i64(q, tail * 8, n1)
             tail: tail + 1
-        if peek_byte(seen, n2) is 0
-            poke_byte(seen, n2, 1)
-            poke_i64(q, tail * 8, n2)
+        unsafe:
+            _fixture_predicate_9: peek_byte(seen, n2) is 0
+        if _fixture_predicate_9
+            unsafe:
+                poke_byte(seen, n2, 1)
+            unsafe:
+                poke_i64(q, tail * 8, n2)
             tail: tail + 1
     print vis

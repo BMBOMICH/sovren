@@ -25,6 +25,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ('poly_sin', 'poly_cos', 'sin', 'cos', 'exp')
@@ -475,7 +476,7 @@ def run(command, data=None):
 
 
 def build_run(tmp, lane, prefix, io, data, compiler=None):
-    src = tmp / (lane + '.sov'); src.write_text(prefix + '\n' + io)
+    src = tmp / (lane + '.sov'); src.write_text(unsafe_tasks(prefix + '\n' + io))
     image = tmp / lane
     p = run([compiler or ROOT/'compilers/linux/compiler', src, '-o', image])
     assert p.returncode == 0, (lane, 'build', p.returncode, p.stderr[-500:])

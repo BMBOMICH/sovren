@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 MASK=(1<<32)-1
@@ -98,14 +99,14 @@ main:
         assert core.count('simd_off: 0')==2
         forced_src=tmp/'forced.sov';forced_src.write_text(core.replace('simd_off: 0','simd_off: 1'))
         forced=tmp/'forced';run([cc,forced_src,'-o',forced,'--unsafe','--allow-fs'])
-        src=tmp/'cases.sov';src.write_text(source)
+        src=tmp/'cases.sov';src.write_text(unsafe_tasks(source))
         rows={}
         for lane,compiler in [('native',cc),('forced-portable',forced)]:
             out=tmp/lane;run([compiler,src,'-o',out])
             data=run([out]);assert data==expected,(lane,len(data),len(expected),next((i for i,(x,y) in enumerate(zip(data,expected)) if x!=y),None))
             rows[lane]={'cases':len(cases),'bytes':len(data),'output_sha256':hashlib.sha256(data).hexdigest()}
             print(lane,len(cases),'ChaCha20 cases, all bytes and guards match',flush=True)
-        capsrc=tmp/'cap.sov';capsrc.write_text('main:\n    print hw_avx2_have()\n')
+        capsrc=tmp/'cap.sov';capsrc.write_text(unsafe_tasks('main:\n    print hw_avx2_have()\n'))
         capout=tmp/'cap';run([cc,capsrc,'-o',capout])
         assert run([capout]).strip() in (b'0',b'1')
         cpu_rows={}

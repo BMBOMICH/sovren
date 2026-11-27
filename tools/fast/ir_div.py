@@ -15,6 +15,7 @@ import resource
 import signal
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 LIMIT = (1 << 63) - 1
@@ -71,7 +72,7 @@ def main():
         assert built.returncode == 0, ('diagnostic build', built.returncode, built.stderr)
 
         def check(name, source, expected=b'', *, flags=(), trap=False, markers=(), machine=False):
-            src = tmp / (name + '.sov'); src.write_text(source)
+            src = tmp / (name + '.sov'); src.write_text(unsafe_tasks(source))
             out = tmp / name
             p = run([compiler, src, '-o', out, *flags])
             assert p.returncode == 0, (name, 'compile', p.returncode, p.stdout, p.stderr)

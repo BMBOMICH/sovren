@@ -5,6 +5,9 @@ import importlib.util
 from pathlib import Path
 import tempfile
 from common import ROOT, constrain, pins, report, run, sha
+import sys
+sys.path.insert(0,str(ROOT/"tools/fast"))
+from fixture_source import unsafe_tasks
 
 # Each PKIX result is independently compiled and executed: expensive RSA cases
 # cannot consume the deadline of a later negative test.
@@ -94,7 +97,7 @@ def main():
     runner = [] if a.lane == "x86" else ["qemu-aarch64"]
     with tempfile.TemporaryDirectory(prefix="sov-tls-pkix-") as td:
         source = Path(td) / "input.sov"; image = Path(td) / "program"
-        source.write_text(text)
+        source.write_text(unsafe_tasks(text))
         build = run([*runner, compiler, source, "-o", image])
         execution = run([*runner, image]) if build["rc"] == 0 and image.is_file() else None
         try:

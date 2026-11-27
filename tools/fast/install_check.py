@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,7 +22,7 @@ def main():
         p = run(*cmd)
         assert p.returncode == 0, p.stderr
         source = cwd / "hello.sov"
-        source.write_text("use arg\nmain:\n    print arg_at(1)\n")
+        source.write_text(unsafe_tasks("use arg\nmain:\n    print arg_at(1)\n"))
         for name in ("sov", "sovren"):
             alias = prefix / "bin" / name
             assert alias.is_symlink()

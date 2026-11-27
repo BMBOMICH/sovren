@@ -13,6 +13,7 @@ import resource
 import shutil
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 SHA_CAP=bytes.fromhex('c1e81d83e001')
@@ -69,7 +70,7 @@ main:
         return p.stdout
     run(['python3',ROOT/'tools/fast/gen_sha256.py','--check'])
     with tempfile.TemporaryDirectory(prefix='sov-sha-',dir=os.environ.get('TMPDIR')) as td:
-        tmp=Path(td);src=tmp/'cases.sov';src.write_text(source);out=tmp/'native'
+        tmp=Path(td);src=tmp/'cases.sov';src.write_text(unsafe_tasks(source));out=tmp/'native'
         run([cc,src,'-o',out]);image=out.read_bytes()
         assert image.count(SHA_CAP)==1,image.count(SHA_CAP)
         assert image.count(BMI2_CAP)==1,image.count(BMI2_CAP)
@@ -84,7 +85,7 @@ main:
             print(lane,len(cases),'digests and guards match hashlib',flush=True)
         qemu=False
         if shutil.which('qemu-x86_64'):
-            capsrc=tmp/'sha-cap.sov';capsrc.write_text('main:\n    print hw_sha_have()\n')
+            capsrc=tmp/'sha-cap.sov';capsrc.write_text(unsafe_tasks('main:\n    print hw_sha_have()\n'))
             capout=tmp/'sha-cap';run([cc,capsrc,'-o',capout])
             cap=run(['qemu-x86_64','-cpu','max',capout]).strip()
             assert cap in (b'0',b'1'),cap
@@ -104,13 +105,13 @@ main:
     sha256_bytes(data, n, out)
     syscall(1, 1, out, 32, 0, 0, 0)
 '''
-        src=tmp/'large.sov';src.write_text(large);out=tmp/'large';run([cc,src,'-o',out])
+        src=tmp/'large.sov';src.write_text(unsafe_tasks(large));out=tmp/'large';run([cc,src,'-o',out])
         h=hashlib.sha256();chunk=bytes(1048576)
         for _ in range(512):h.update(chunk)
         h.update(b'\0')
         assert run([out])==h.digest(),'length high word'
         print('512 MiB + 1 B zero mapping digest matches hashlib',flush=True)
-        src=tmp/'hex.sov';src.write_text('use crypto/sha256\nmain:\n    print sha256_hex("")\n    print sha256_hex("abc")\n')
+        src=tmp/'hex.sov';src.write_text(unsafe_tasks('use crypto/sha256\nmain:\n    print sha256_hex("")\n    print sha256_hex("abc")\n'))
         out=tmp/'hex';run([cc,src,'-o',out])
         assert run([out])==b''.join(hashlib.sha256(x).hexdigest().encode()+b'\n' for x in (b'',b'abc'))
         result={'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['library/crypto/sha256.sov','tools/fast/kernels_sha256.S']},'lanes':results,'qemu_sha_ni':qemu,'length_high_word_bytes':536870913,'hex_vectors':2}

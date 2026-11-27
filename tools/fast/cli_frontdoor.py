@@ -12,7 +12,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sov-frontdoor-") as tmp:
         cwd = Path(tmp)
         (cwd / "probe.sov").write_text("use arg\nmain:\n    print arg_count()\n"
-                                      "    print arg_at(1)\n    print arg_at(2)\n")
+                                      "    unsafe:\n        print arg_at(1)\n        print arg_at(2)\n")
         (cwd / "test_pass.sov").write_text("main:\n    return 0\n")
         (cwd / "test_fail.sov").write_text("main:\n    return 3\n")
         fmt = cwd / "format.sov"

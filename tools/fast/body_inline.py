@@ -8,6 +8,7 @@ import argparse, hashlib, json, resource, subprocess, tempfile
 from pathlib import Path
 from cfg import parse_dump as cfg_dump, check_one
 from ir_exec import parse_dump
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -22,7 +23,7 @@ def main():
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,'compiler',p.returncode,p.stderr)
             lanes[lane]=out
         def case(name,body,want,*,args=(),trap=False,inline=True):
-            src=tmp/(name+'.sov');src.write_text(body);images={};counts={}
+            src=tmp/(name+'.sov');src.write_text(unsafe_tasks(body));images={};counts={}
             for lane,builder in lanes.items():
                 out=tmp/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr)
                 images[lane]=out.read_bytes()

@@ -2,6 +2,7 @@
 """Counted x2/x4 bodies: exact ordered effects, snapshots, checked traps and SSA."""
 import argparse,hashlib,json,resource,struct,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd,stdin=None):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,stdin=stdin,capture_output=True,timeout=18)
 def signed(v):return (v+(1<<63))%(1<<64)-(1<<63)
@@ -14,7 +15,7 @@ def main():
         for name,source in [('disabled',core.replace('UNROLL_PASS: 1','UNROLL_PASS: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1))]:
             src=t/(name+'.sov');src.write_text(source);out=t/name;p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(name,p.returncode,p.stderr);lanes[name]=out
         def case(name,source,expected,*,expanded=None,trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,p.returncode,p.stderr);images[lane]=out.read_bytes()
                 p=run([out]);assert p.stdout==expected.encode(),(name,lane,p.returncode,p.stdout,expected)
@@ -120,7 +121,7 @@ main argc argv:
         i: i + 1
     return 0
 """
-        src=t/'trap-mapping.sov';src.write_text(source);images={}
+        src=t/'trap-mapping.sov';src.write_text(unsafe_tasks(source));images={}
         expected=bytearray([0xa5])*4096;struct.pack_into('<qqq',expected,0,100,101,102)
         for lane,builder in lanes.items():
             out=t/('trap-mapping-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(lane,p.stderr);images[lane]=out.read_bytes()

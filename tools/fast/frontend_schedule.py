@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from frontend_bench import executable_sha
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers/linux/compiler'
@@ -98,7 +99,7 @@ main argc argv:
         p = run([CC, src, '-o', eager, '--unsafe', '--allow-fs'])
         assert p.returncode == 0, p.stderr
         for name, text, expected in cases:
-            src = tmp / (name + '.sov'); src.write_text(text)
+            src = tmp / (name + '.sov'); src.write_text(unsafe_tasks(text))
             images, hashes = [], {}
             for lane, cc in [('shipped', CC), ('forced-full-pipeline-and-tail', eager)]:
                 out = tmp / (name + '.' + lane)

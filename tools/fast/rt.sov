@@ -175,7 +175,7 @@ _sov_byte_at s i:
 
 _sov_bpf_ins p i code jt jf k:
     unsafe:
-        v: code + jt * 65536 + jf * 16777216 + k * 4294967296
+        v: bor(code, bor(bshl(jt,16), bor(bshl(jf,24), bshl(k,32))))
         poke_i64(p, i * 8, v)
         return i + 1
 
@@ -191,6 +191,13 @@ _sov_bpf_range p i low high:
         i: _sov_bpf_ins(p, i, 37, 1, 0, high)
         return _sov_bpf_ins(p, i, 6, 0, 0, 2147418112)
 
+# A selected bucket loads one exact membership word and joins the bit test.
+_sov_bpf_mask p i bucket mask done:
+    unsafe:
+        i: _sov_bpf_ins(p, i, 21, 0, 2, bucket)
+        i: _sov_bpf_ins(p, i, 0, 0, 0, mask)
+        return _sov_bpf_ins(p, i, 5, 0, 0, done - i - 1)
+
 _sov_seccomp:
     unsafe:
         # The kernel copies this public filter during prctl. A single temporary
@@ -198,78 +205,77 @@ _sov_seccomp:
         f: syscall(9, 0, 4096, 3, 34, 0 - 1, 0)
         if f < 0
             return 0 - 1
+        # Save nr & 31 in X, then select the exact 32-syscall membership word.
+        # Large and x32 syscall numbers cannot match any of the bounded buckets.
         i: 0
         i: _sov_bpf_ins(f, i, 32, 0, 0, 0)
-        # Exact core syscall set, coalesced only across contiguous allowed IDs.
-        i: _sov_bpf_range(f, i, 0, 1)
-        i: _sov_bpf_allow(f, i, 3)
-        i: _sov_bpf_allow(f, i, 5)
-        i: _sov_bpf_range(f, i, 8, 20)
-        i: _sov_bpf_range(f, i, 22, 28)
-        i: _sov_bpf_range(f, i, 32, 33)
-        i: _sov_bpf_range(f, i, 35, 36)
-        i: _sov_bpf_range(f, i, 38, 39)
-        i: _sov_bpf_range(f, i, 56, 58)
-        i: _sov_bpf_range(f, i, 60, 63)
-        i: _sov_bpf_range(f, i, 72, 75)
-        i: _sov_bpf_allow(f, i, 77)
-        i: _sov_bpf_allow(f, i, 91)
-        i: _sov_bpf_allow(f, i, 93)
-        i: _sov_bpf_range(f, i, 96, 99)
-        i: _sov_bpf_allow(f, i, 102)
-        i: _sov_bpf_allow(f, i, 104)
-        i: _sov_bpf_range(f, i, 107, 108)
-        i: _sov_bpf_range(f, i, 110, 112)
-        i: _sov_bpf_allow(f, i, 131)
-        i: _sov_bpf_range(f, i, 149, 150)
-        i: _sov_bpf_range(f, i, 157, 158)
-        i: _sov_bpf_allow(f, i, 186)
-        i: _sov_bpf_allow(f, i, 200)
-        i: _sov_bpf_allow(f, i, 202)
-        i: _sov_bpf_allow(f, i, 218)
-        i: _sov_bpf_range(f, i, 228, 234)
-        i: _sov_bpf_range(f, i, 270, 271)
-        i: _sov_bpf_allow(f, i, 273)
-        i: _sov_bpf_allow(f, i, 281)
-        i: _sov_bpf_allow(f, i, 283)
-        i: _sov_bpf_allow(f, i, 286)
-        i: _sov_bpf_range(f, i, 289, 293)
-        i: _sov_bpf_allow(f, i, 302)
-        i: _sov_bpf_range(f, i, 317, 319)
-        i: _sov_bpf_allow(f, i, 334)
-        i: _sov_bpf_range(f, i, 435, 436)
-        if rt_allow_net is 1
-            i: _sov_bpf_range(f, i, 41, 55)
-            i: _sov_bpf_allow(f, i, 288)
-            i: _sov_bpf_allow(f, i, 299)
-            i: _sov_bpf_allow(f, i, 307)
+        i: _sov_bpf_ins(f, i, 2, 0, 0, 0)
+        i: _sov_bpf_ins(f, i, 84, 0, 0, 31)
+        i: _sov_bpf_ins(f, i, 7, 0, 0, 0)
+        i: _sov_bpf_ins(f, i, 96, 0, 0, 0)
+        i: _sov_bpf_ins(f, i, 116, 0, 0, 5)
+        # Syscall IDs 0..31; capability words combine by union.
+        bits: 534773547
         if rt_allow_fs is 1
-            # Loader and exec calls remain behind the filesystem capability.
-            i: _sov_bpf_allow(f, i, 2)
-            i: _sov_bpf_allow(f, i, 4)
-            i: _sov_bpf_allow(f, i, 6)
-            i: _sov_bpf_allow(f, i, 21)
-            i: _sov_bpf_allow(f, i, 59)
-            i: _sov_bpf_range(f, i, 76, 90)
-            i: _sov_bpf_allow(f, i, 92)
-            i: _sov_bpf_range(f, i, 94, 95)
-            i: _sov_bpf_range(f, i, 257, 269)
-            i: _sov_bpf_allow(f, i, 316)
-            i: _sov_bpf_allow(f, i, 322)
-            i: _sov_bpf_allow(f, i, 332)
-            i: _sov_bpf_allow(f, i, 437)
-        # Anything outside the explicit capability-shaped list fails closed.
+            bits: bor(bits, 2097236)
+        i: _sov_bpf_mask(f, i, 0, bits, 43)
+        # Syscall IDs 32..63; capability words combine by union.
+        bits: 4143972571
+        if rt_allow_net is 1
+            bits: bor(bits, 16776704)
+        if rt_allow_fs is 1
+            bits: bor(bits, 134217728)
+        i: _sov_bpf_mask(f, i, 1, bits, 43)
+        # Syscall IDs 64..95; capability words combine by union.
+        bits: 671100672
+        if rt_allow_fs is 1
+            bits: bor(bits, 3623874560)
+        i: _sov_bpf_mask(f, i, 2, bits, 43)
+        # Syscall IDs 96..127; capability words combine by union.
+        bits: 121167
+        i: _sov_bpf_mask(f, i, 3, bits, 43)
+        # Syscall IDs 128..159; capability words combine by union.
+        bits: 1616904200
+        i: _sov_bpf_mask(f, i, 4, bits, 43)
+        # Syscall IDs 160..191; capability words combine by union.
+        bits: 67108864
+        i: _sov_bpf_mask(f, i, 5, bits, 43)
+        # Syscall IDs 192..223; capability words combine by union.
+        bits: 67110144
+        i: _sov_bpf_mask(f, i, 6, bits, 43)
+        # Syscall IDs 224..255; capability words combine by union.
+        bits: 2032
+        i: _sov_bpf_mask(f, i, 7, bits, 43)
+        # Syscall IDs 256..287; capability words combine by union.
+        bits: 1241694208
+        if rt_allow_fs is 1
+            bits: bor(bits, 16382)
+        i: _sov_bpf_mask(f, i, 8, bits, 43)
+        # Syscall IDs 288..319; capability words combine by union.
+        bits: 3758112830
+        if rt_allow_net is 1
+            bits: bor(bits, 526337)
+        if rt_allow_fs is 1
+            bits: bor(bits, 268435456)
+        i: _sov_bpf_mask(f, i, 9, bits, 43)
+        # Syscall IDs 320..351; capability words combine by union.
+        bits: 16384
+        if rt_allow_fs is 1
+            bits: bor(bits, 4100)
+        i: _sov_bpf_mask(f, i, 10, bits, 43)
+        # Syscall IDs 416..447; capability words combine by union.
+        bits: 1572864
+        if rt_allow_fs is 1
+            bits: bor(bits, 2097152)
+        i: _sov_bpf_mask(f, i, 13, bits, 43)
+        i: _sov_bpf_ins(f, i, 6, 0, 0, 327681)
+        i: _sov_bpf_ins(f, i, 124, 0, 0, 0)
+        i: _sov_bpf_ins(f, i, 84, 0, 0, 1)
+        i: _sov_bpf_ins(f, i, 21, 0, 1, 1)
+        i: _sov_bpf_ins(f, i, 6, 0, 0, 2147418112)
         i: _sov_bpf_ins(f, i, 6, 0, 0, 327681)
         prog: f + 4080
         if i * 8 > 4080
-            dummy: syscall(11, f, 4096, 0, 0, 0, 0)
-            return 0 - 1
-        poke_i64(prog, 0, i)
-        poke_i64(prog, 8, f)
-        if _sov_prctl(38, 1, 0, 0, 0) is not 0
-            dummy: syscall(11, f, 4096, 0, 0, 0, 0)
-            return 0 - 1
-        result: _sov_prctl(22, 2, prog, 0, 0)
         dummy: syscall(11, f, 4096, 0, 0, 0, 0)
         if result is not 0
             return 0 - 1

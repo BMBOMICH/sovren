@@ -2,6 +2,7 @@
 """Bounded horizontal stencil: runtime data, tails, aliases and checked stores."""
 import argparse,hashlib,json,random,resource,struct,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 SIZE=65536
 MARK=struct.pack('<8II',0,2,4,6,0,2,4,6,0xaaaaaaab)
@@ -58,7 +59,7 @@ def main():
         checked_source=t/'ssa.sov';checked_source.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1));checked=t/'ssa'
         p=run([cc,checked_source,'-o',checked,'--unsafe','--allow-fs']);assert p.returncode==0,p.stderr
         for w in map(int,args.widths.split(',')):
-            src=t/f'w{w}.sov';src.write_text(SOURCE.replace('WIDTH',str(w)));image=t/f'w{w}'
+            src=t/f'w{w}.sov';src.write_text(unsafe_tasks(SOURCE.replace('WIDTH',str(w))));image=t/f'w{w}'
             for compiler,dest in [(cc,image),(checked,t/'checked')]:
                 p=run([compiler,src,'-o',dest]);assert p.returncode==0,(w,p.returncode,p.stderr)
             data=image.read_bytes();assert (t/'checked').read_bytes()==data,('SSA image',w)
@@ -85,7 +86,7 @@ def main():
             print('ok stencil',w,'8 runtime cases; scalar/native/SSA',flush=True)
         # Structural changes must retain their original scalar semantics.
         for name,old,new in [('divisor','s: s / 3','s: s / 5'),('left-edge','if x > 0','if x > 1'),('load-offset','idx - 8','idx - 16')]:
-            src=t/'negative.sov';src.write_text(SOURCE.replace('WIDTH','25').replace(old,new,1));image=t/'negative'
+            src=t/'negative.sov';src.write_text(unsafe_tasks(SOURCE.replace('WIDTH','25').replace(old,new,1)));image=t/'negative'
             p=run([cc,src,'-o',image]);assert p.returncode==0,(name,p.stderr)
             assert MARK not in image.read_bytes(),('unexpected structural match',name)
             rows.append(dict(case=name,structural_rejection=True))

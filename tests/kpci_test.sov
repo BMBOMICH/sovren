@@ -1,67 +1,167 @@
-include inc/px00.sov 2760 6 (kpci kpci)
+# unsafe-module
+use kpci
+fixture_fail message:
+    print 'kpci FAIL'
+    print message
+    unsafe:
+        dummy: syscall(60, 1, 0, 0, 0, 0, 0)
 main:
-    nodes: _sov_alloc(KPCI_NODE_STRIDE * 8)
-    if kpci_nodes_init(nodes, 8) != 1 
-         bad('init')
-    if kpci_node_set(nodes, 8, 0, 16, 0 - 1, 0) != 1 
-         bad('root endpoint')
-    if kpci_node_set(nodes, 8, 1, 24, 0 - 1, KPCI_NODE_BRIDGE) != 1 
-         bad('root bridge')
-    if kpci_node_set(nodes, 8, 2, 264, 1, 0) != 1 
-         bad('first child')
-    if kpci_node_set(nodes, 8, 3, 265, 1, 0) != 1 
-         bad('second child')
-    if kpci_group_key(nodes, 8, 0) != 16 
-         bad('root key')
-    if kpci_group_key(nodes, 8, 2) != 24 
-         bad('non-ACS bridge key')
-    if kpci_same_group(nodes, 8, 2, 3) != 1 
-         bad('non-ACS descendants split')
-    if kpci_node_set(nodes, 8, 4, 32, 0 - 1, KPCI_NODE_BRIDGE + KPCI_NODE_ACS) != 1 
-         bad('ACS bridge')
-    if kpci_node_set(nodes, 8, 5, 520, 4, 0) != 1 
-         bad('ACS child')
-    if kpci_node_set(nodes, 8, 6, 40, 4, KPCI_NODE_BRIDGE) != 1 
-         bad('downstream switch')
-    if kpci_node_set(nodes, 8, 7, 776, 6, 0) != 1 
-         bad('nested child')
-    if kpci_group_key(nodes, 8, 5) != 520 
-         bad('ACS endpoint key')
-    if kpci_group_key(nodes, 8, 7) != 40 
-         bad('nested non-ACS key')
-    if kpci_same_group(nodes, 8, 5, 7) != 0 
-         bad('ACS groups merged')
-    scope: _sov_alloc(160) 
-     poke_raw64(scope, 0, 1)
-    scope + 8: poke_raw64 i * 16, 0: 0 2 
-     scope + 32: poke_raw8 i, 0: 24 8
-    if kpci_scope_resolve(nodes, 8, scope) != 2 
-         bad('endpoint scope resolution')
-    if kpci_scope_matches(nodes, 8, scope, 264) != 1 
-         bad('endpoint scope match')
-    if kpci_scope_matches(nodes, 8, scope, 265) != 0 
-         bad('endpoint scope overmatch')
-    poke_raw64(scope, 0, 2) 
-     poke_raw64(scope + 24, 0, 1)
-    if kpci_scope_matches(nodes, 8, scope, 265) != 1 
-         bad('subhierarchy scope match')
-    poke_raw64(scope, 0, 3)
-    if kpci_scope_matches(nodes, 8, scope, 265) != 0 - 2 
-         bad('non-PCI scope accepted')
-    poke_raw64(scope, 0, 1) 
-     poke_raw64(scope + 24, 0, 2)
-    poke_raw8(scope + 33, 0, 255)
-    if kpci_scope_resolve(nodes, 8, scope) != 0 - 1 
-         bad('missing scope path accepted')
-    if kpci_node_set(nodes, 8, 7, 900, 0 - 1, 0) != 0 
-         bad('duplicate slot accepted')
-    malformed: _sov_alloc(KPCI_NODE_STRIDE * 2)
-    if kpci_nodes_init(malformed, 2) != 1 
-         bad('malformed init')
-    if kpci_node_set(malformed, 2, 1, 9, 1, 0) != 0 
-         bad('forward parent accepted')
-    if kpci_node_set(malformed, 2, 0, 9, 0 - 1, 0) != 1 
-         bad('malformed root')
-    if kpci_node_set(malformed, 2, 1, 9, 0 - 1, 0) != 0 
-         bad('duplicate requester accepted')
+    unsafe:
+        nodes: _sov_alloc(KPCI_NODE_STRIDE * 8)
+    unsafe:
+        _fixture_predicate_39: kpci_nodes_init(nodes, 8) != 1
+    if _fixture_predicate_39
+        unsafe:
+            fixture_fail('init')
+    unsafe:
+        _fixture_predicate_27: kpci_node_set(nodes, 8, 0, 16, 0 - 1, 0) != 1
+    if _fixture_predicate_27
+        unsafe:
+            fixture_fail('root endpoint')
+    unsafe:
+        _fixture_predicate_28: kpci_node_set(nodes, 8, 1, 24, 0 - 1, KPCI_NODE_BRIDGE) != 1
+    if _fixture_predicate_28
+        unsafe:
+            fixture_fail('root bridge')
+    unsafe:
+        _fixture_predicate_29: kpci_node_set(nodes, 8, 2, 264, 1, 0) != 1
+    if _fixture_predicate_29
+        unsafe:
+            fixture_fail('first child')
+    unsafe:
+        _fixture_predicate_30: kpci_node_set(nodes, 8, 3, 265, 1, 0) != 1
+    if _fixture_predicate_30
+        unsafe:
+            fixture_fail('second child')
+    unsafe:
+        _fixture_predicate_63: kpci_group_key(nodes, 8, 0) != 16
+    if _fixture_predicate_63
+        unsafe:
+            fixture_fail('root key')
+    unsafe:
+        _fixture_predicate_64: kpci_group_key(nodes, 8, 2) != 24
+    if _fixture_predicate_64
+        unsafe:
+            fixture_fail('non-ACS bridge key')
+    unsafe:
+        _fixture_predicate_61: kpci_same_group(nodes, 8, 2, 3) != 1
+    if _fixture_predicate_61
+        unsafe:
+            fixture_fail('non-ACS descendants split')
+    unsafe:
+        _fixture_predicate_31: kpci_node_set(nodes, 8, 4, 32, 0 - 1, KPCI_NODE_BRIDGE + KPCI_NODE_ACS) != 1
+    if _fixture_predicate_31
+        unsafe:
+            fixture_fail('ACS bridge')
+    unsafe:
+        _fixture_predicate_32: kpci_node_set(nodes, 8, 5, 520, 4, 0) != 1
+    if _fixture_predicate_32
+        unsafe:
+            fixture_fail('ACS child')
+    unsafe:
+        _fixture_predicate_33: kpci_node_set(nodes, 8, 6, 40, 4, KPCI_NODE_BRIDGE) != 1
+    if _fixture_predicate_33
+        unsafe:
+            fixture_fail('downstream switch')
+    unsafe:
+        _fixture_predicate_34: kpci_node_set(nodes, 8, 7, 776, 6, 0) != 1
+    if _fixture_predicate_34
+        unsafe:
+            fixture_fail('nested child')
+    unsafe:
+        _fixture_predicate_65: kpci_group_key(nodes, 8, 5) != 520
+    if _fixture_predicate_65
+        unsafe:
+            fixture_fail('ACS endpoint key')
+    unsafe:
+        _fixture_predicate_66: kpci_group_key(nodes, 8, 7) != 40
+    if _fixture_predicate_66
+        unsafe:
+            fixture_fail('nested non-ACS key')
+    unsafe:
+        _fixture_predicate_62: kpci_same_group(nodes, 8, 5, 7) != 0
+    if _fixture_predicate_62
+        unsafe:
+            fixture_fail('ACS groups merged')
+    unsafe:
+        scope: _sov_alloc(160)
+    unsafe:
+        poke_raw64(scope, 0, 1)
+    unsafe:
+        poke_raw64(scope + 8 + (0 * 16), 0, 0)
+    unsafe:
+        poke_raw64(scope + 8 + (1 * 16), 0, 2)
+    unsafe:
+        poke_raw8(scope + 32 + (0), 0, 24)
+    unsafe:
+        poke_raw8(scope + 32 + (1), 0, 8)
+    unsafe:
+        _fixture_predicate_44: kpci_scope_resolve(nodes, 8, scope) != 2
+    if _fixture_predicate_44
+        unsafe:
+            fixture_fail('endpoint scope resolution')
+    unsafe:
+        _fixture_predicate_57: kpci_scope_matches(nodes, 8, scope, 264) != 1
+    if _fixture_predicate_57
+        unsafe:
+            fixture_fail('endpoint scope match')
+    unsafe:
+        _fixture_predicate_58: kpci_scope_matches(nodes, 8, scope, 265) != 0
+    if _fixture_predicate_58
+        unsafe:
+            fixture_fail('endpoint scope overmatch')
+    unsafe:
+        poke_raw64(scope, 0, 2)
+    unsafe:
+        poke_raw64(scope + 24, 0, 1)
+    unsafe:
+        _fixture_predicate_59: kpci_scope_matches(nodes, 8, scope, 265) != 1
+    if _fixture_predicate_59
+        unsafe:
+            fixture_fail('subhierarchy scope match')
+    unsafe:
+        poke_raw64(scope, 0, 3)
+    unsafe:
+        _fixture_predicate_60: kpci_scope_matches(nodes, 8, scope, 265) != 0 - 2
+    if _fixture_predicate_60
+        unsafe:
+            fixture_fail('non-PCI scope accepted')
+    unsafe:
+        poke_raw64(scope, 0, 1)
+    unsafe:
+        poke_raw64(scope + 24, 0, 2)
+    unsafe:
+        poke_raw8(scope + 33, 0, 255)
+    unsafe:
+        _fixture_predicate_45: kpci_scope_resolve(nodes, 8, scope) != 0 - 1
+    if _fixture_predicate_45
+        unsafe:
+            fixture_fail('missing scope path accepted')
+    unsafe:
+        _fixture_predicate_35: kpci_node_set(nodes, 8, 7, 900, 0 - 1, 0) != 0
+    if _fixture_predicate_35
+        unsafe:
+            fixture_fail('duplicate slot accepted')
+    unsafe:
+        malformed: _sov_alloc(KPCI_NODE_STRIDE * 2)
+    unsafe:
+        _fixture_predicate_40: kpci_nodes_init(malformed, 2) != 1
+    if _fixture_predicate_40
+        unsafe:
+            fixture_fail('malformed init')
+    unsafe:
+        _fixture_predicate_36: kpci_node_set(malformed, 2, 1, 9, 1, 0) != 0
+    if _fixture_predicate_36
+        unsafe:
+            fixture_fail('forward parent accepted')
+    unsafe:
+        _fixture_predicate_37: kpci_node_set(malformed, 2, 0, 9, 0 - 1, 0) != 1
+    if _fixture_predicate_37
+        unsafe:
+            fixture_fail('malformed root')
+    unsafe:
+        _fixture_predicate_38: kpci_node_set(malformed, 2, 1, 9, 0 - 1, 0) != 0
+    if _fixture_predicate_38
+        unsafe:
+            fixture_fail('duplicate requester accepted')
     print 'kpci OK'

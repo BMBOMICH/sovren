@@ -13,6 +13,7 @@ import random
 import resource
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -47,7 +48,7 @@ def encoder_probe(cc, tmp, core, values, constants):
              '        hit: lir_x_muli(d, s, k)', '        print hit', '        print clen',
              '        j: 0', '        as long as j < clen', '          print peek_byte(code, j)',
              '          j: j + 1', '        ki: ki + 1', '      si: si + 1', '    di: di + 1']
-    src = tmp/'encoder.sov'; src.write_text(source + '\n'.join(body) + '\n')
+    src = tmp/'encoder.sov'; src.write_text(unsafe_tasks(source + '\n'.join(body) + '\n'))
     exe = tmp/'encoder'
     p = run([cc, src, '-o', exe, '--unsafe'])
     assert p.returncode == 0, ('encoder compile', p.returncode, p.stderr)
@@ -133,7 +134,7 @@ def main():
         assert p.returncode==0,('SSA compiler',p.returncode,p.stderr)
 
         def case(name,source,want,flags=(),trap=False,markers=False):
-            src=tmp/(name+'.sov');src.write_text(source)
+            src=tmp/(name+'.sov');src.write_text(unsafe_tasks(source))
             out=tmp/name
             p=run([cc,src,'-o',out,*flags])
             assert p.returncode==0,(name,'compile',p.returncode,p.stderr)

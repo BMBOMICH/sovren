@@ -16,6 +16,7 @@ import signal
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 MASK = (1 << 64) - 1
@@ -168,7 +169,7 @@ def main():
             ('effects', EFFECTS, None, EFFECTS_WANT, False),
             ('checked-subtraction', CHECKED_SUBTRACTION, None, b'', True),
         ]:
-            src = t / (name + '.sov'); src.write_text(source)
+            src = t / (name + '.sov'); src.write_text(unsafe_tasks(source))
             images = {}; outputs = {}; codes = {}
             for lane, compiler in compilers.items():
                 out = t / (name + '.' + lane)

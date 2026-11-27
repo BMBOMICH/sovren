@@ -11,6 +11,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 FUNCTIONS = ('f64_sign', 'f64_is_zero', 'f64_is_inf', 'f64_is_nan')
@@ -102,7 +103,7 @@ def main():
         src = t / 'no-inline.sov'; src.write_text(core.replace(anchor, '  ir_n: ir_body_n\n')); off = t / 'no-inline'
         p = run([cc, src, '-o', off, '--unsafe', '--allow-fs']); assert p.returncode == 0, ('private compiler', p.returncode, p.stderr[-400:])
         for name, compiler, prefix in [('imported', cc, 'use f64\n'), ('no-inline', off, 'use f64\n'), ('retained-old-bodies', cc, OLD)]:
-            src = t / (name + '.sov'); src.write_text(prefix + io); out = t / name
+            src = t / (name + '.sov'); src.write_text(unsafe_tasks(prefix + io)); out = t / name
             p = run([compiler, src, '-o', out]); assert p.returncode == 0, (name, 'build', p.returncode, p.stderr[-400:])
             p = run([out], data)
             assert p.returncode == 0 and p.stdout == expected, (name, 'classifier mismatch', p.returncode, p.stderr[-200:])
@@ -114,7 +115,7 @@ def main():
             ('zero-lost-sign-mask', 'return band(x, 9223372036854775807) is 0', 'return x is 0'),
             ('sign-includes-zero', 'return x < 0', 'return x <= 0')]:
             assert helpers.count(old) == 1, name
-            src = t / (name + '.sov'); src.write_text(helpers.replace(old, new) + io); out = t / name
+            src = t / (name + '.sov'); src.write_text(unsafe_tasks(helpers.replace(old, new) + io)); out = t / name
             p = run([cc, src, '-o', out]); assert p.returncode == 0, (name, 'mutant build', p.returncode, p.stderr[-300:])
             p = run([out], data); assert p.returncode == 0 and p.stdout != expected, ('mutant survived', name)
             mutants.append(dict(name=name, rejected=True)); print('rejected', name, flush=True)

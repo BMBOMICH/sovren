@@ -6,6 +6,7 @@ SSA/CFG verification, 15-second children, a 1-GiB cap and temporary cleanup.
 """
 import argparse,hashlib,json,os,resource,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -20,7 +21,7 @@ def main():
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr)
             lanes[lane]=out
         def case(name,source,want,expanded,trap=False):
-            src=t/(name+'.sov');src.write_text(source);images={}
+            src=t/(name+'.sov');src.write_text(unsafe_tasks(source));images={}
             for lane,builder in lanes.items():
                 out=t/(name+'-'+lane);p=run([builder,src,'-o',out]);assert p.returncode==0,(name,lane,'compile',p.returncode,p.stderr)
                 images[lane]=out.read_bytes();p=run([out])
