@@ -4,6 +4,7 @@
 GNU as + objcopy are developer tools; normal Sovren builds use neither.
 No object or binary is retained, and generation is strictly sequential.
 """
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import re
@@ -34,7 +35,7 @@ def main():
                 b=data[i:i+8]
                 lines += [f'  poke_i64(code,clen,{int.from_bytes(b,"little")})', f'  clen: clen + {len(b)}']
             lines+=['  return 0','']
-            generated='\n'.join(lines)
+            generated=compact('\n'.join(lines))
             pattern=r'^'+name+r':\n.*?^  return 0\n'
             found=re.search(pattern,s,re.M|re.S)
             assert found is not None,name

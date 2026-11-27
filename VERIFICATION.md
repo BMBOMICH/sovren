@@ -1,6 +1,71 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
-## 2026-11-27 Agent 1 compiler work: translation targets still unmet
+## 2026-11-27 Agent 1 compact emitters and dense native intervals
+
+This is a verified intermediate increment on wt-1, not completion of task 2.
+The x86 compiler is 562,874 bytes, `cd111d5cb842926e061754a9a388c6a111e5e3be04d136425a6554e8489d6714`;
+the canonical core is 678,270 bytes, `160f7d053ee63ef2feb9188339e5c61d94473984423a5ec008c726343196f8b6`.
+ARM64 and the protected legacy compiler images remain at their prior hashes.
+
+Constant instruction templates now have a compact hexadecimal spelling with
+a bounded source decoder. They are implementation data, not cached source
+translations. The independent assembly generators accept both numeric and
+compact spellings. The decoder oracle checks exact bytes, idempotence, guarded
+input boundaries and output sentinels. The lowerer's 29 exclusive opcode arms
+use a balanced dispatch tree; its operand-specific legality checks remain.
+Global symbol probing performs bounded hashing, equality and optional insertion
+in one native leaf. Initial value metadata occupies a low 256-value slab and
+retains anonymous doubling; self-build minor faults fell to approximately 1,147.
+The cached interval forward walk clears and fills its dense arrays once,
+collects packed operands with direct reads, and identifies tasks without a
+back edge so they skip the reverse nesting walk. Every current region descriptor
+is loaded dynamically. The source implementation remains available and tested.
+
+[Full sweep](tools/fast/evidence/agent1-fast-intervals-2026-11-27.json):
+88/89 checks passed in 182.12 seconds, nonzero exit. The only failing check is
+sizes. Both ISA bootstrap chains are shipped == gen1 == gen2 == gen3;
+conformance is 58/58 and Goose is 16/16. Goose target images also matched the
+preceding compiler byte for byte. No correctness or security gate was weakened.
+
+The initial packed sweep is retained as historical evidence: 84/88 checks
+passed. It exposed stale matrix/memory source matchers and a native overflow
+store relocation. The matchers now decode the same exact assembly bytes and
+retain their independent hash/mutation assertions. The overflow store formerly
+placed 65 in the upper half of the diagnostic cell; it now ends the instruction
+at the RIP displacement. The original symbol fixture had allowed a missing
+feature cell to suppress native replacement. Its updated oracle asserts that
+the native instruction prefix is actually present only in the redirected lane.
+The repaired diagnostic and all affected checks pass in the full sweep above.
+
+[Symbol oracle](tools/fast/evidence/agent1-symbols-2026-11-27.json): 42,852
+independent answers in each of the source/native lanes, including capacity,
+full-table exhaustion and guard pages. [Dense interval oracle](tools/fast/evidence/agent1-intervals-2026-11-27.json):
+113,592 answers per lane across 512 synthetic tasks, all byte opcodes, moved
+descriptors, guarded arrays, packed chains and untouched suffix sentinels.
+The separate 19-fixture interval reference covers nested back edges.
+
+[Pass attribution](tools/fast/evidence/agent1-pass-cost-intervals-2026-11-27.json)
+verifies complete target-byte equality for its private instrumented compiler.
+Inclusive interval time is 3.520 ms versus the earlier packed 6.839 ms;
+optimize_task is 28.610 ms and lower_ir_x64 is 8.840 ms. Inclusive rows overlap.
+Private control binaries and intermediates are temporary and never shipped.
+The paired wall samples were production 66.941 ms / private noopt 29.411 ms.
+
+Fresh-process acceptance from the full sweep remains:
+
+| Production measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 68.405 ms | <= 3.4 ms | FAIL |
+| Default hello | 1.010 ms | <= 0.6 ms | FAIL |
+| Source throughput | 9.92 MB/s | >= 50 MB/s | FAIL |
+
+The hard gate still returns nonzero. These targets remain open; no external
+hardware or unavailable-resource blocker has been established. All invoked
+compiler/test/benchmark children ran under the shared flock, 1 GiB address-space
+cap and 15-second deadlines. No master quick gate, new production mode,
+persisted translation cache or slow REP arena operation was introduced.
+
+## 2026-11-27 de3d9d6 historical compiler snapshot
 
 Work is isolated to /root/wt_1 on wt-1. The process-random canary work was
 preserved and committed in cd03603 before the compiler work below. That

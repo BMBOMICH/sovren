@@ -51,9 +51,9 @@ def main():
         t = Path(td)
         fixture=t/'long.sov'; fixture.write_text(source)
         small=t/'small.sov'
-        assert core.count('IR_VMAX: 74000') == 1
+        assert core.count('IR_VMAX: 256') == 1
         assert core.count('LIR_REGN: 9') == 1
-        small.write_text(core.replace('IR_VMAX: 74000','IR_VMAX: 64',1)
+        small.write_text(core.replace('IR_VMAX: 256','IR_VMAX: 64',1)
                          .replace('LIR_REGN: 9','LIR_REGN: 0',1)
                          .replace('SSA_CHECK: 0','SSA_CHECK: 1',1))
         limited=t/'limited'; build(cc,small,limited)

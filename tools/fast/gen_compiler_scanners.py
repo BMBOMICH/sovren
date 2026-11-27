@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regenerate/check bounded compiler leaf scanners from relocation-free assembly."""
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import subprocess
@@ -33,11 +34,24 @@ def main():
                 else:
                     for byte in chunk:
                         rows += [f"  poke_byte(code,clen,{byte})", "  clen: clen + 1"]
+            relocations = {
+                "k_compiler_symprobe": (0x7f010000, ("syms", "nsym", "id_sov", "bad", "epos", "bad_at")),
+                "k_compiler_ivforward": (0x7f020000, ("arena", "ir_base", "IR_VDEF_AT", "IR_VLU_AT", "IR_LROW_AT", "ir_lab_base", "cfg_n", "IR_VMAX", "IR_ARG_AT", "IR_ARG_PV")),
+            }
+            if name in relocations:
+                rows.insert(1, "  ecs_at: clen")
+                base, fields = relocations[name]
+                for marker, field in enumerate(fields, 1):
+                    magic = (base + marker).to_bytes(4, "little")
+                    start = 0
+                    while (site := data.find(magic, start)) >= 0:
+                        rows.append(f'  dummy: rf_at(ecs_at + {site},hot_data("{field}",{len(field)}))')
+                        start = site + 4
             emitters.append("\n".join([*rows, "  return 0", ""]))
     core = ROOT / "native_core.sov"
     source = core.read_text()
     lo, hi = source.index(BEGIN), source.index(END) + len(END)
-    generated = BEGIN + "".join(emitters) + END
+    generated = compact(BEGIN + "".join(emitters) + END)
     if args.write:
         core.write_text(source[:lo] + generated + source[hi:])
     else:

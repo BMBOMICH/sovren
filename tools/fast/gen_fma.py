@@ -3,6 +3,7 @@
 
 GNU as is a developer check, never a dependency of a normal Sovren build.
 """
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import subprocess
@@ -26,7 +27,7 @@ def main():
                 lines.extend([f'  poke_i64(code,clen,{int.from_bytes(chunk,"little")})',f'  clen: clen + {len(chunk)}'])
             lines.append('  return 0')
     lines.append('# END generated FMA instructions')
-    generated='\n'.join(lines)
+    generated=compact('\n'.join(lines))
     lo=s.index('# BEGIN generated FMA instructions');hi=s.index('# END generated FMA instructions')+len('# END generated FMA instructions')
     if a.check:assert s[lo:hi]==generated,'FMA instruction emitter is stale'
     else:core.write_text(s[:lo]+generated+s[hi:])

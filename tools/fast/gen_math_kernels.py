@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Assemble relocation-free math kernels and check/update their native bytes."""
+from compact_emitters import compact
 from pathlib import Path
 import argparse,re,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
@@ -26,7 +27,7 @@ def main():
             else:
                 for byte in chunk:block.extend([f'  poke_byte(code,clen,{byte})','  clen: clen + 1'])
         blocks.append('\n'.join(block+['  return 0','']))
-    generated='# BEGIN generated math kernels\n'+''.join(blocks)+'# END generated math kernels\n'
+    generated=compact('# BEGIN generated math kernels\n'+''.join(blocks)+'# END generated math kernels\n')
     core=ROOT/'tools/fast/native_core.sov';source=core.read_text()
     begin=source.index('# BEGIN generated math kernels\n');end=source.index('# END generated math kernels\n',begin)+len('# END generated math kernels\n')
     if a.write:core.write_text(source[:begin]+generated+source[end:])

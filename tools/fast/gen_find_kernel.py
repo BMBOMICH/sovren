@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate the leaf kernels from relocation-free assembly."""
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import subprocess
@@ -47,7 +48,7 @@ def main():
     source = core.read_text()
     lo = source.index(BEGIN)
     hi = source.index(END, lo) + len(END)
-    generated = BEGIN + "".join(emitters) + END
+    generated = compact(BEGIN + "".join(emitters) + END)
     if args.write:
         core.write_text(source[:lo] + generated + source[hi:])
     elif generated != source[lo:hi]:

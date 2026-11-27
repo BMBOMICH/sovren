@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate/verify the standalone portable SHA-256 compression blob."""
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import subprocess
@@ -20,7 +21,7 @@ def main():
             chunk=data[i:i+8]
             lines.extend([f'  poke_i64(code,clen,{int.from_bytes(chunk,"little")})',f'  clen: clen + {len(chunk)}'])
     lines.append('# END generated portable SHA-256')
-    generated='\n'.join(lines)
+    generated=compact('\n'.join(lines))
     p=ROOT/'tools/fast/native_core.sov';s=p.read_text()
     start=s.index('# BEGIN generated portable SHA-256');end=s.index('# END generated portable SHA-256')+len('# END generated portable SHA-256')
     if a.check:assert s[start:end]==generated,'portable SHA-256 emitter is stale'
