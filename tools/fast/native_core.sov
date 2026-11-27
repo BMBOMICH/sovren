@@ -6615,13 +6615,21 @@ intrinsic_id q n:
 do_call wp wl:
   if kw_is(wp,"iabs",4) is 1
     hi: 1
+    argument: ep + 1
     dummy: one_args()
+    if is_text(argument,ep - 1) is 1 or ex_k is not 0 or tx_type is not 0
+      bad: 1
+      return 0
     dummy: emit_hex("4885c0790748f7d871020f0b",12)
     ex_k: 0
     return 0
   if kw_is(wp,"bswap64",7) is 1
     hi: 1
+    argument: ep + 1
     dummy: one_args()
+    if is_text(argument,ep - 1) is 1 or ex_k is not 0 or tx_type is not 0
+      bad: 1
+      return 0
     dummy: emit_hex("480fc8",3)
     ex_k: 0
     return 0
@@ -9106,12 +9114,8 @@ arl_closure:
   cpyn("_sov_arena_alloc", b, 32)
   dummy: arl_seed(b, 16)
   changed: 1
-  guard: 0
   as long as changed is 1
     changed: 0
-    guard: guard + 1
-    if guard > 64
-         leave
     j: 0
     as long as j < cf_n
       t: peek_i64(cf_id, j * 8)
@@ -21659,27 +21663,39 @@ write_image_fd fd csz dsz:
   poke_i64(iov,40,co - db - dd)
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
-  w: syscall(20, fd, iov, 4, 0, 0, 0)
-  if w is co + csz
-    return 0
-  return 1
+  current: iov
+  count: 4
+  as long as count > 0
+    as long as count > 0 and peek_i64(current,8) is 0
+      current: current + 16
+      count: count - 1
+    if count is 0
+      return 0
+    w: syscall(20,fd,current,count,0,0,0)
+    if w is not 0 - 4
+      if w <= 0
+        return 1
+      as long as count > 0 and w >= peek_i64(current,8)
+        w: w - peek_i64(current,8)
+        current: current + 16
+        count: count - 1
+      if w > 0 and count > 0
+        poke_i64(current,0,peek_i64(current,0) + w)
+        poke_i64(current,8,peek_i64(current,8) - w)
+  return 0
 flush_image out csz dsz:
   # N27: write a fresh temp file (O_EXCL|O_NOFOLLOW, never through a symlink or
   # over an existing inode) and rename it into place, so a failed or concurrent
   # compile can never truncate someone else's binary.
   tp: arena + TEMPBUF
   ot: copy_str(out, path_len(out), tp)
-  dummy: cat_lit(".sovtmp", 7, tp, ot)
-  poke_byte(tp, ot + 7, 0)
-  fd: syscall(2, tp, 131265, 448, 0, 0, 0)
+  dummy: cat_lit(".sovtmp.",8,tp,ot)
+  ot: ot + 8
+  ot: ot + u_dec(syscall(39,0,0,0,0,0,0),tp + ot)
+  poke_byte(tp,ot,0)
+  fd: syscall(2,tp,131265,448,0,0,0)
   if fd < 0
-       # A previous failed run can leave its own temp file behind; O_EXCL then
-       # refuses the next build of the same output name forever.  Remove only
-       # that exact <.out>.sovtmp and retry once.
-       syscall(87, tp, 0, 0, 0, 0, 0)
-       fd: syscall(2, tp, 131265, 448, 0, 0, 0)
-       if fd < 0
-            return 1
+    return 1
   failed: write_image_fd(fd,csz,dsz)
   mode: syscall(91,fd,493,0,0,0,0)
   discard: syscall(3,fd,0,0,0,0,0)
@@ -21689,6 +21705,20 @@ flush_image out csz dsz:
   if syscall(82, tp, out, 0, 0, 0, 0) < 0
     syscall(87, tp, 0, 0, 0, 0, 0)
     return 1
+  return 0
+prepare_output:
+  if out_path is 0
+    return 0
+  sb: arena + DIAG_AT
+  if in_path is not 0
+    if s_eq(in_path,out_path) is 1
+      return cli_err("output aliases the input source")
+    if syscall(4,in_path,sb,0,0,0,0) is 0
+      if syscall(4,out_path,sb + 256,0,0,0,0) is 0
+        if peek_i64(sb,0) is peek_i64(sb + 256,0) and peek_i64(sb,8) is peek_i64(sb + 256,8)
+          return cli_err("output aliases the input source")
+  # A failed build must not leave an old artifact looking freshly generated.
+  dummy: syscall(87,out_path,0,0,0,0,0)
   return 0
 # Default run has no filesystem output. Older Linux kernels do not
 # recognize MFD_EXEC; retry only their EINVAL with CLOEXEC|ALLOW_SEALING.
@@ -22060,6 +22090,7 @@ main argc argv:
   out_path: 0
   out_set: 0
   ai: 1
+  cli_error: 0
   run_args_pos: argc
   as long as ai < argc
     a: peek_ptr(argv, ai)
@@ -22073,8 +22104,8 @@ main argc argv:
       c: cli_flag(a, argv, argc)
       if c is 1 
            return 0
-      if c is 2 
-           return 2
+      if c is 2
+        cli_error: 2
     if not
       if s_eq(a, "build") is 1 
            cli_mode: band(cli_mode,2)
@@ -22091,6 +22122,10 @@ main argc argv:
        return cli_err("no input file")
   if out_set is 0 and band(cli_mode,1) is 0
     out_path: "a.out"
+  if prepare_output() is not 0
+    return 2
+  if cli_error is not 0
+    return cli_error
   slen: load_file(in_path)
   # P0.5 (A3): -2 means the file is larger than the 32 MiB input window.
   if slen is 0 - 2 
@@ -24787,13 +24822,10 @@ ff_header img csz dsz:
 # duplicate definitions remain the normal declaration checker's responsibility.
 text_prescan n:
   changed: 1
-  rounds: 0
+  # Each productive round sets a previously unset symbol bit.
+  # The monotone symbol population bounds convergence without a fixed cap.
   as long as changed is 1
     changed: 0
-    rounds: rounds + 1
-    if rounds > 4096
-      bad: 1
-      return 0
     p: 0
     owner: 0
     as long as p < n

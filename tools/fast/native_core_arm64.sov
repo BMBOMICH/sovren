@@ -4923,18 +4923,27 @@ cfunc_intr:
 do_call wp wl:
   if kw_is(wp,"iabs",4) is 1
     hi: 1
+    argument: ep + 1
     dummy: one_args()
+    if is_text(argument,ep - 1) is 1 or ex_k is not 0
+      bad: 1
+      return 0
     dummy: a64_cmp_imm(0,0)
     done: clen
     dummy: emit4(a64_bcond(10))
     dummy: emit4(3942646752) # negs x0,x0
-    dummy: overflow_guard()
+    dummy: emit4(1409286215) # b.vc +8, including unsafe callers
+    dummy: emit4(3558866944) # brk #0
     dummy: a64_patch19(done,clen)
     ex_k: 0
     return 0
   if kw_is(wp,"bswap64",7) is 1
     hi: 1
+    argument: ep + 1
     dummy: one_args()
+    if is_text(argument,ep - 1) is 1 or ex_k is not 0
+      bad: 1
+      return 0
     dummy: emit4(3670019072) # rev x0,x0
     ex_k: 0
     return 0
@@ -6573,6 +6582,99 @@ keep_if_heap_code:
   id: sym_intern(arena + NAME_AT + 160, 17)
   call_task(id, 1)
   a64_add_imm(31,31,16)
+  return 0
+# Calls proven allocation-free do not need an automatic reclaiming frame.
+ARL_MAY: 334210000
+ARL_XS: 334230000
+ARL_BUF: 334240000
+arl_seed p n:
+  i: sym_intern(p, n)
+  if i > 0
+    if i < 8192
+      poke_byte(arena + ARL_MAY, i, 1)
+  return 0
+# The arena instrumentation itself calls the lazy heap initialiser, so an edge
+# into it would mark every caller of every scope helper and defeat the pass.
+# Those six names are edges out of the graph, not allocations.
+arl_skip t:
+  q: 0
+  as long as q < 6
+    if peek_i64(arena + ARL_XS, q * 8) is t
+         return 1
+    q: q + 1
+  return 0
+arl_closure:
+  b: arena + ARL_BUF
+  i: 0
+  as long as i < 8192
+    poke_byte(arena + ARL_MAY, i, 0)
+    i: i + 1
+  cpyn("_sov_arena_task_begin", b, 32)
+  q: sym_intern(b, 21)
+  poke_i64(arena + ARL_XS, 0, q)
+  cpyn("_sov_arena_task_end", b, 32)
+  q: sym_intern(b, 19)
+  poke_i64(arena + ARL_XS, 8, q)
+  cpyn("_sov_arena_save", b, 32)
+  q: sym_intern(b, 15)
+  poke_i64(arena + ARL_XS, 16, q)
+  cpyn("_sov_arena_restore", b, 32)
+  q: sym_intern(b, 18)
+  poke_i64(arena + ARL_XS, 24, q)
+  cpyn("_sov_keep", b, 32)
+  q: sym_intern(b, 9)
+  poke_i64(arena + ARL_XS, 32, q)
+  cpyn("_sov_keep_if_heap", b, 32)
+  q: sym_intern(b, 17)
+  poke_i64(arena + ARL_XS, 40, q)
+  cpyn("_sov_alloc", b, 32)
+  dummy: arl_seed(b, 10)
+  cpyn("_sov_bump_alloc", b, 32)
+  dummy: arl_seed(b, 15)
+  cpyn("_sov_class_alloc", b, 32)
+  dummy: arl_seed(b, 16)
+  cpyn("_sov_arena_alloc", b, 32)
+  dummy: arl_seed(b, 16)
+  changed: 1
+  as long as changed is 1
+    changed: 0
+    j: 0
+    as long as j < cf_n
+      t: peek_i64(cf_id, j * 8)
+      if t > 0
+        if t < 8192
+          if peek_byte(arena + ARL_MAY, t) is 1
+            if arl_skip(t) is 0
+              f: peek_i64(cf_from, j * 8)
+              if f > 0
+                if f < 8192
+                  if peek_byte(arena + ARL_MAY, f) is 0
+                    poke_byte(arena + ARL_MAY, f, 1)
+                    changed: 1
+      j: j + 1
+  return 0
+arl_nop i:
+  f: peek_i64(cf_from, i * 8)
+  if f < 1
+       return 0
+  if f >= 8192
+       return 0
+  if peek_byte(arena + ARL_MAY, f) is 1
+       return 0
+  p: peek_i64(cf_pos,i * 8)
+  if band(a64_get32(p),4227858432) is not 2483027968
+    return 0
+  dummy: a64_put32(p,3573751839) # nop, preserving offsets and return bits
+  return 0
+arl_apply:
+  i: 0
+  as long as i < cf_n
+    t: peek_i64(cf_id, i * 8)
+    if t is peek_i64(arena + ARL_XS,0)
+      dummy: arl_nop(i)
+    if t is peek_i64(arena + ARL_XS,8)
+      dummy: arl_nop(i)
+    i: i + 1
   return 0
 # LIFO replay of the statements registered in [base, exp_seq).
 defer_emit base:
@@ -8755,7 +8857,7 @@ dce_scan n:
   base: arena + DCE_HASH
   eb: arena + DCE_EDGE
   i: 0
-  as long as i < 4096
+  as long as i < 16384
     poke_i64(base, i * 32 + 8, 0)
     poke_byte(base, i * 32 + 16, 0)
     i: i + 1
@@ -8786,11 +8888,13 @@ dce_scan n:
     if fl is 112
       if kw_at(src,p,"private",7) is 1
         k: skip_space(p + 7,line_end(p,n))
+    eol: 0
     as long as k < n
       c: peek_byte(src, k)
       if c is 10
         le: k
-        leave
+        eol: 1
+        c: 32
       if hs < 0
         wc: is_wordc(c)
         if wc is 1
@@ -8841,6 +8945,8 @@ dce_scan n:
                 # Referenced, so the N08 "undefined _sov_*" diagnosis can see
                 # it, but NOT automatically reachable (see the x86-64 core).
                 poke_byte(base, sn * 32 + 24, 1)
+            if po is 1
+              op: 1
           if c is not 32
             if c is not 9
               if pend is 1
@@ -8849,6 +8955,8 @@ dce_scan n:
                   wn: dce_putat(ph, src + ps, pl)
                   if wn < 0 
                        return 0
+                  if en >= 8192
+                    return 0
                   if en < 8192
                     poke_i64(eb, en * 16, cur)
                     poke_i64(eb, en * 16 + 8, wn)
@@ -8858,7 +8966,10 @@ dce_scan n:
                        op: 1
           if c is 58 
                colon: k
-      k: k + 1
+      if eol is 1
+        k: n
+      if not
+        k: k + 1
     if inw is 1
       inw: 0
       if fq >= 0
@@ -8921,8 +9032,6 @@ dce_scan n:
   as long as changed is 1
     changed: 0
     guard: guard + 1
-    if guard > 64 
-         return 0
     j: 0
     as long as j < en
       f: peek_i64(eb, j * 16)
@@ -9011,6 +9120,8 @@ compile_src n:
   close_task()
   close_all()
   resolve_calls()
+  dummy: arl_closure()
+  dummy: arl_apply()
   return 0
 body_line q lim:
   q: skip_space(q, lim)
@@ -10003,25 +10114,37 @@ write_image_fd fd csz dsz:
   poke_i64(iov,40,co - DAT_AT - dsz)
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
-  w: syscall(66, fd, iov, 4, 0, 0, 0)
-  if w is co + csz
-    return 0
-  return 1
+  current: iov
+  count: 4
+  as long as count > 0
+    as long as count > 0 and peek_i64(current,8) is 0
+      current: current + 16
+      count: count - 1
+    if count is 0
+      return 0
+    w: syscall(66,fd,current,count,0,0,0)
+    if w is not 0 - 4
+      if w <= 0
+        return 1
+      as long as count > 0 and w >= peek_i64(current,8)
+        w: w - peek_i64(current,8)
+        current: current + 16
+        count: count - 1
+      if w > 0 and count > 0
+        poke_i64(current,0,peek_i64(current,0) + w)
+        poke_i64(current,8,peek_i64(current,8) - w)
+  return 0
 flush_image out csz dsz:
   # N27: fresh temp file, then renameat() into place.
   tp: arena + TEMPBUF
   ot: copy_str(out, path_len(out), tp)
-  dummy: cat_lit(".sovtmp", 7, tp, ot)
-  poke_byte(tp, ot + 7, 0)
-  fd: syscall(56, 0 - 100, tp, 32961, 448, 0, 0)
+  dummy: cat_lit(".sovtmp.",8,tp,ot)
+  ot: ot + 8
+  ot: ot + u_dec(syscall(172,0,0,0,0,0,0),tp + ot)
+  poke_byte(tp,ot,0)
+  fd: syscall(56,0 - 100,tp,131265,448,0,0)
   if fd < 0
-       # A previous failed run can leave its own temp file behind; O_EXCL then
-       # refuses the next build of the same output name forever.  Remove only
-       # that exact <.out>.sovtmp and retry once.
-       syscall(35, 0 - 100, tp, 0, 0, 0, 0)
-       fd: syscall(56, 0 - 100, tp, 32961, 448, 0, 0)
-       if fd < 0
-            return 1
+    return 1
   failed: write_image_fd(fd,csz,dsz)
   mode: syscall(52,fd,493,0,0,0,0)
   discard: syscall(57,fd,0,0,0,0,0)
@@ -10031,6 +10154,20 @@ flush_image out csz dsz:
   if syscall(38, 0 - 100, tp, 0 - 100, out, 0, 0) < 0
     syscall(35, 0 - 100, tp, 0, 0, 0, 0)
     return 1
+  return 0
+prepare_output:
+  if out_path is 0
+    return 0
+  sb: arena + DIAG_AT
+  if in_path is not 0
+    if s_eq(in_path,out_path) is 1
+      return cli_err("output aliases the input source")
+    if syscall(79,0 - 100,in_path,sb,0,0,0) is 0
+      if syscall(79,0 - 100,out_path,sb + 256,0,0,0) is 0
+        if peek_i64(sb,0) is peek_i64(sb + 256,0) and peek_i64(sb,8) is peek_i64(sb + 256,8)
+          return cli_err("output aliases the input source")
+  # A failed build must not leave an old artifact looking freshly generated.
+  dummy: syscall(35,0 - 100,out_path,0,0,0,0)
   return 0
 # Default run has no filesystem output. Older Linux kernels do not
 # recognize MFD_EXEC; retry only their EINVAL with CLOEXEC|ALLOW_SEALING.
@@ -10676,6 +10813,7 @@ main argc argv:
   out_path: 0
   out_set: 0
   ai: 1
+  cli_error: 0
   run_args_pos: argc
   as long as ai < argc
     a: peek_ptr(argv, ai)
@@ -10689,8 +10827,8 @@ main argc argv:
       c: cli_flag(a, argv, argc)
       if c is 1 
            return 0
-      if c is 2 
-           return 2
+      if c is 2
+        cli_error: 2
     if not
       if s_eq(a, "build") is 1 
            cli_mode: 0
@@ -10707,6 +10845,10 @@ main argc argv:
        return cli_err("no input file")
   if out_set is 0 and cli_mode is 0
     out_path: "a.out"
+  if prepare_output() is not 0
+    return 2
+  if cli_error is not 0
+    return cli_error
   slen: load_file(in_path)
   # P0.5 (A3): -2 means the input is larger than the 32 MiB window.
   if slen is 0 - 2 
@@ -14209,13 +14351,10 @@ arm_ex_verify:
 # duplicate definitions remain the normal declaration checker's responsibility.
 text_prescan n:
   changed: 1
-  rounds: 0
+  # Each productive round sets a previously unset symbol bit.
+  # The monotone symbol population bounds convergence without a fixed cap.
   as long as changed is 1
     changed: 0
-    rounds: rounds + 1
-    if rounds > 4096
-      bad: 1
-      return 0
     p: 0
     owner: 0
     as long as p < n
