@@ -132,7 +132,9 @@ def main():
     text = source(a.cipher, a.index)
     compiler = ROOT / ("compilers/linux/compiler" if a.lane == "x86"
                        else "compilers/linux/arm64/compiler.arm64")
-    runner = [] if a.lane == "x86" else ["qemu-aarch64"]
+    import platform
+    native_arm = platform.machine().lower() in ("aarch64","arm64")
+    runner = [] if a.lane == "x86" or native_arm else ["qemu-aarch64"]
     with tempfile.TemporaryDirectory(prefix="sov-timing-sample-") as td:
         src = Path(td) / "sample.sov"; image = Path(td) / "program"
         src.write_text(text)
@@ -152,6 +154,6 @@ def main():
             ok = False
         row = dict(name=check_id(a.lane, a.cipher, a.index), passed=ok, build=build, execute=execution)
     return report("timing-sample", [row], a.output, before, lane=a.lane, cipher=a.cipher,
-                  sample_index=a.index, samples=samples, pinned_cpu=cpu, source_sha256=sha(text.encode()))
+                  sample_index=a.index, runner=runner, native_arm64=a.lane == "arm64" and native_arm, samples=samples, pinned_cpu=cpu, source_sha256=sha(text.encode()))
 if __name__ == "__main__":
     raise SystemExit(main())

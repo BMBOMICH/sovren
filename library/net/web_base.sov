@@ -1,0 +1,337 @@
+use sys
+use sock
+use string
+use num
+use mem
+# Shared bounded transport/DNS primitives. No resolver or response disk cache.
+# DNS is an IPv4 stub resolver, not an authenticated DNSSEC validator.
+web_socket_limits fd timeout_ms:
+    unsafe:
+        if fd < 0 or timeout_ms < 1 or timeout_ms > 30000
+            return 0
+        tv: _sov_heap_alloc(16)
+        poke_i64(tv, 0, timeout_ms / 1000)
+        poke_i64(tv, 8, (timeout_ms % 1000) * 1000)
+        sn: 54
+        if arch_arm64() is 1
+            sn: 208
+        a: syscall(sn, fd, 1, 20, tv, 16, 0)
+        b: syscall(sn, fd, 1, 21, tv, 16, 0)
+        _sov_free(tv)
+        return a is 0 and b is 0
+web_be16 p at:
+    unsafe:
+        return peek_byte(p, at) * 256 + peek_byte(p, at + 1)
+web_put16 p at n:
+    unsafe:
+        poke_byte(p, at, n / 256)
+        poke_byte(p, at + 1, n % 256)
+        return 0
+web_lower c:
+    if c >= 65 and c <= 90
+        return c + 32
+    return c
+web_ipv4 name out:
+    unsafe:
+        pos: 0
+        octet: 0
+        as long as octet < 4
+            value: 0
+            digits: 0
+            as long as peek_byte(name, pos) >= 48 and peek_byte(name, pos) <= 57
+                value: value * 10 + peek_byte(name, pos) - 48
+                digits: digits + 1
+                pos: pos + 1
+                if digits > 3 or value > 255
+                    return 0
+            if digits is 0
+                return 0
+            poke_byte(out, octet, value)
+            if octet < 3
+                if peek_byte(name, pos) is not 46
+                    return 0
+                pos: pos + 1
+            octet: octet + 1
+        return peek_byte(name, pos) is 0
+web_ip_text p:
+    unsafe:
+        text: num_text(peek_byte(p, 0))
+        i: 1
+        as long as i < 4
+            text: str_cat(text, ".")
+            text: str_cat(text, num_text(peek_byte(p, i)))
+            i: i + 1
+        return text
+# Returns consumed wire bytes; output is a canonical dotted domain <=253 bytes.
+# Pointers must refer strictly backward; hop and expanded-name bounds reject
+# cycles, forward references, reserved label encodings and truncated names.
+web_dns_name packet size start out:
+    unsafe:
+        at: start
+        used: 0
+        written: 0
+        jumped: 0
+        hops: 0
+        as long as at < size and hops < 128
+            count: peek_byte(packet, at)
+            if count is 0
+                if jumped is 0
+                    used: used + 1
+                poke_byte(out, written, 0)
+                return used
+            if count >= 192
+                if at + 1 >= size
+                    return 0
+                target: (count % 64) * 256 + peek_byte(packet, at + 1)
+                if target >= at or target < 12
+                    return 0
+                if jumped is 0
+                    used: used + 2
+                jumped: 1
+                at: target
+            if not
+                if count > 63 or at + count + 1 > size
+                    return 0
+                if written > 0
+                    if written >= 253
+                        return 0
+                    poke_byte(out, written, 46)
+                    written: written + 1
+                if written + count > 253
+                    return 0
+                i: 0
+                as long as i < count
+                    c: peek_byte(packet, at + 1 + i)
+                    if c <= 32 or c >= 127 or c is 46
+                        return 0
+                    poke_byte(out, written + i, web_lower(c))
+                    i: i + 1
+                written: written + count
+                if jumped is 0
+                    used: used + count + 1
+                at: at + count + 1
+            hops: hops + 1
+        return 0
+web_dns_query name packet ident:
+    unsafe:
+        n: str_len(name)
+        if n < 1 or n > 253
+            return 0
+        mem_zero(packet, 512)
+        web_put16(packet, 0, ident)
+        web_put16(packet, 2, 256)
+        web_put16(packet, 4, 1)
+        pos: 0
+        at: 12
+        as long as pos < n
+            end: pos
+            as long as end < n and peek_byte(name, end) is not 46
+                c: peek_byte(name, end)
+                if (c < 48 or c > 57) and (c < 65 or c > 90) and (c < 97 or c > 122) and c is not 45
+                    return 0
+                end: end + 1
+            count: end - pos
+            if count < 1 or count > 63
+                return 0
+            if peek_byte(name, pos) is 45 or peek_byte(name, end - 1) is 45
+                return 0
+            poke_byte(packet, at, count)
+            at: at + 1
+            mem_copy(packet + at, name + pos, count)
+            at: at + count
+            pos: end + 1
+        poke_byte(packet, at, 0)
+        web_put16(packet, at + 1, 1)
+        web_put16(packet, at + 3, 1)
+        return at + 5
+web_dns_answer packet size ident name:
+    unsafe:
+        if size < 12 or size > 4096
+            return 0
+        flags: web_be16(packet, 2)
+        if web_be16(packet, 0) is not ident or band(flags, 32768) is 0 or band(flags, 31247) is not 0
+            return 0
+        if web_be16(packet, 4) is not 1
+            return 0
+        answers: web_be16(packet, 6)
+        total: answers + web_be16(packet, 8) + web_be16(packet, 10)
+        if answers < 1 or total > 64
+            return 0
+        decoded: _sov_heap_alloc(256)
+        defer _sov_free(decoded)
+        current: _sov_heap_alloc(256)
+        defer _sov_free(current)
+        target: _sov_heap_alloc(256)
+        defer _sov_free(target)
+        qn: web_dns_name(packet, size, 12, current)
+        if qn is 0 or 12 + qn + 4 > size
+            return 0
+        expected: _sov_heap_alloc(512)
+        defer _sov_free(expected)
+        en: web_dns_query(name, expected, ident)
+        if en is 0 or web_dns_name(expected, en, 12, decoded) is 0 or str_eq(current, decoded) is 0
+            return 0
+        if web_be16(packet, 12 + qn) is not 1 or web_be16(packet, 14 + qn) is not 1
+            return 0
+        start: 16 + qn
+        # Validate every RR, including authority/additional, before accepting A.
+        at: start
+        record: 0
+        as long as record < total
+            step: web_dns_name(packet, size, at, decoded)
+            if step is 0 or at + step + 10 > size
+                return 0
+            at: at + step
+            length: web_be16(packet, at + 8)
+            at: at + 10 + length
+            if at > size
+                return 0
+            record: record + 1
+        if at is not size
+            return 0
+        chain: 0
+        as long as chain < 8
+            at: start
+            record: 0
+            changed: 0
+            as long as record < answers
+                step: web_dns_name(packet, size, at, decoded)
+                at: at + step
+                typ: web_be16(packet, at)
+                cls: web_be16(packet, at + 2)
+                length: web_be16(packet, at + 8)
+                body: at + 10
+                if cls is 1 and str_eq(decoded, current) is 1
+                    if typ is 1 and length is 4
+                        return web_ip_text(packet + body)
+                    if typ is 5
+                        used: web_dns_name(packet, size, body, target)
+                        if used is not length or str_len(target) is 0
+                            return 0
+                        mem_copy(current, target, str_len(target) + 1)
+                        changed: 1
+                at: body + length
+                record: record + 1
+            if changed is 0
+                return 0
+            chain: chain + 1
+        return 0
+# Connected UDP binds a reply to the configured resolver address/port.
+web_dns_lookup_at name resolver port:
+    unsafe:
+        raw: _sov_heap_alloc(4)
+        defer _sov_free(raw)
+        if web_ipv4(resolver, raw) is 0 or port < 1 or port > 65535
+            return 0
+        fd: sys_socket(2, 2, 0)
+        if fd < 0
+            return 0
+        defer sys_close(fd)
+        if web_socket_limits(fd, 1000) is 0
+            return 0
+        addr: sock_addr4(peek_byte(raw, 0), peek_byte(raw, 1), peek_byte(raw, 2), peek_byte(raw, 3), port)
+        defer _sov_free(addr)
+        if sys_connect(fd, addr, 16) is not 0
+            return 0
+        query: _sov_heap_alloc(512)
+        defer _sov_free(query)
+        if sys_getrandom(query, 2) is not 2
+            return 0
+        ident: web_be16(query, 0)
+        size: web_dns_query(name, query, ident)
+        if size is 0 or sys_send(fd, query, size) is not size
+            return 0
+        packet: _sov_heap_alloc(4097)
+        defer _sov_free(packet)
+        got: sys_recv(fd, packet, 4097)
+        return web_dns_answer(packet, got, ident, name)
+web_lookup name:
+    unsafe:
+        raw: _sov_heap_alloc(4)
+        defer _sov_free(raw)
+        if web_ipv4(name, raw) is 1
+            return web_ip_text(raw)
+        # A bounded resolver file read requires filesystem capability.
+        fd: sys_open("/etc/resolv.conf", 0)
+        if fd < 0
+            return 0
+        defer sys_close(fd)
+        config: _sov_heap_alloc(4097)
+        defer _sov_free(config)
+        got: sys_read(fd, config, 4096)
+        if got < 1 or got >= 4096
+            return 0
+        poke_byte(config, got, 0)
+        pos: 0
+        as long as pos < got
+            end: pos
+            as long as end < got and peek_byte(config, end) is not 10
+                end: end + 1
+            at: pos
+            as long as at < end and (peek_byte(config, at) is 32 or peek_byte(config, at) is 9)
+                at: at + 1
+            if end - at > 11
+                if web_dns_equal(config + at, "nameserver", 10) is 1 and (peek_byte(config, at + 10) is 32 or peek_byte(config, at + 10) is 9)
+                    at: at + 10
+                    as long as at < end and (peek_byte(config, at) is 32 or peek_byte(config, at) is 9)
+                        at: at + 1
+                    server_end: at
+                    as long as server_end < end and peek_byte(config, server_end) > 32 and peek_byte(config, server_end) is not 35
+                        server_end: server_end + 1
+                    server: str_cut(config, at, server_end)
+                    if web_ipv4(server, raw) is 1
+                        return web_dns_lookup_at(name, server, 53)
+            pos: end + 1
+        return 0
+
+web_dns_equal a b n:
+    unsafe:
+        i: 0
+        as long as i < n
+            if peek_byte(a, i) is not peek_byte(b, i)
+                return 0
+            i: i + 1
+        return 1
+
+web_tcp_connect host port:
+    unsafe:
+        ip: web_lookup(host)
+        if ip is 0
+            return 0 - 1
+        raw: _sov_heap_alloc(4)
+        defer _sov_free(raw)
+        if web_ipv4(ip, raw) is 0
+            return 0 - 1
+        fd: sys_socket(2, 2049, 0)
+        if fd < 0
+            return 0 - 1
+        addr: sock_addr4(peek_byte(raw, 0), peek_byte(raw, 1), peek_byte(raw, 2), peek_byte(raw, 3), port)
+        defer _sov_free(addr)
+        result: sys_connect(fd, addr, 16)
+        if result is 0 - 115
+            p: _sov_heap_alloc(16)
+            defer _sov_free(p)
+            mem_zero(p, 16)
+            poke_i32(p, 0, fd)
+            poke_u16(p, 4, 4)
+            result: sys_poll(p, 1, 2000)
+            if result > 0
+                sn: 55
+                if arch_arm64() is 1
+                    sn: 209
+                poke_i32(p, 8, 4)
+                result: syscall(sn, fd, 1, 4, p, p + 8, 0)
+                if result is 0
+                    result: peek_i32(p, 0)
+            if not
+                result: 0 - 1
+        if result is not 0
+            sys_close(fd)
+            return 0 - 1
+        fn: 72
+        if arch_arm64() is 1
+            fn: 25
+        if syscall(fn, fd, 4, 0, 0, 0, 0) is not 0 or web_socket_limits(fd, 1000) is 0
+            sys_close(fd)
+            return 0 - 1
+        return fd

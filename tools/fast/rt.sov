@@ -224,6 +224,8 @@ _sov_seccomp:
         i: _sov_bpf_ins(f, i, 116, 0, 0, 5)
         # Syscall IDs 0..31; capability words combine by union.
         bits: 534773547
+        if rt_allow_net is 1
+            bits: bor(bits, 128)
         if rt_allow_fs is 1
             bits: bor(bits, 2097236)
         i: _sov_bpf_mask(f, i, 0, bits, 49)

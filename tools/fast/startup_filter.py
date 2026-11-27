@@ -30,15 +30,16 @@ SOURCE='''_sov_probe:
 # Freeze the preceding exact sets independently of the compacted emitter.
 CORE_ALLOW = frozenset([0, 1, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 32, 33, 35, 36, 38, 39, 56, 57, 58, 60, 61, 62, 63, 72, 73, 74, 75, 77, 91, 93, 96, 97, 98, 99, 102, 104, 107, 108, 110, 111, 112, 131, 149, 150, 157, 158, 186, 200, 202, 218, 228, 229, 230, 231, 232, 233, 234, 270, 271, 273, 281, 283, 286, 289, 290, 291, 292, 293, 302, 317, 318, 319, 334, 435, 436])
 FS_ALLOW = frozenset([2, 4, 6, 21, 59, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 92, 94, 95, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 316, 322, 332, 437])
-NET_ALLOW = frozenset([41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307])
+NET_ALLOW = frozenset([7, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307])
 
-def bpf_result(program, number):
+def bpf_result(program, number, pid=0, arch=0xc000003e):
     accumulator, index, pc, scratch = 0, 0, 0, [0] * 16
     for _ in range(len(program) + 1):
         code, jt, jf, k = program[pc]
         if code == 32:
-            assert k == 0
-            accumulator = number & 0xffffffff
+            values={0:number & 0xffffffff,4:arch,16:pid & 0xffffffff,20:(pid >> 32) & 0xffffffff}
+            assert k in values,k
+            accumulator = values[k]
         elif code == 0:
             accumulator = k
         elif code == 2:
@@ -101,10 +102,16 @@ main:
         for net in (False,True):
             count=struct.unpack_from('<Q',raw,at)[0];at+=8
             program=list(struct.iter_unpack('<HBBI',raw[at:at+count*8]));at+=count*8
-            allowed=CORE_ALLOW | (FS_ALLOW if fs else frozenset()) | (NET_ALLOW if net else frozenset())
+            allowed=CORE_ALLOW | {203,204} | (FS_ALLOW if fs else frozenset()) | (NET_ALLOW if net else frozenset())
             for number in numbers:
                 assert bpf_result(program,number)==(0x7fff0000 if number in allowed else 0x50001),(fs,net,number)
-            rows.append(dict(filesystem=fs,network=net,instructions=count,checked_syscall_numbers=len(numbers),allowed_ids=sorted(allowed)))
+            for number in (203,204):
+                for pid in (1,127,0xffffffff,0x100000000,0x100000001,0xffffffffffffffff):
+                    assert bpf_result(program,number,pid=pid)==0x50001,(number,pid)
+            for number in numbers:
+                assert bpf_result(program,number,arch=0x40000003)==0x50001,number
+                assert bpf_result(program,number,arch=0xc00000b7)==0x50001,number
+            rows.append(dict(filesystem=fs,network=net,instructions=count,checked_syscall_numbers=len(numbers),allowed_ids=sorted(allowed),affinity_only_pid_zero=True,wrong_architectures_denied=True))
     assert at==len(raw)
     return rows
 
@@ -127,17 +134,18 @@ def main():
             actual=run(['strace','-qq','-e','trace=mmap,munmap,prctl,write','-o',trace,image]).stdout
             assert actual==f'0\n{fs}\n{net}\nready\n1\n'.encode(),(fs,net,actual)
             log=trace.read_text()
-            # Two successful installs each own one temporary page. Heap
+            # The live TLS page precedes two temporary filter pages. Heap
             # initialization happens only after the lazy-state observations.
             import re
             pages=re.findall(r'mmap\(NULL, 4096, PROT_READ\|PROT_WRITE, MAP_PRIVATE\|MAP_ANONYMOUS, -1, 0\)\s+= (0x[0-9a-f]+)',log)
-            assert len(pages)>=2,log
+            assert len(pages)>=3,log
             before=log.split('ready',1)[0]
             sizes=[int(n) for n in re.findall(r'mmap\(NULL, ([0-9]+),',before)]
-            assert sizes==[4096,4096],before
-            for page in pages[:2]:assert f'munmap({page}, 4096)' in log,log
+            assert sizes==[4096,4096,4096],before
+            for page in pages[1:3]:assert f'munmap({page}, 4096)' in log,log
+            assert f'munmap({pages[0]}, 4096)' not in log,log
             assert log.count('PR_SET_SECCOMP, SECCOMP_MODE_FILTER')==2,log
-            rows.append(dict(filesystem=bool(fs),network=bool(net),heap_lazy_before_program_allocation=True,repeat_install_passed=True,buffered_print_relocation_passed=True,temporary_pages_unmapped=2))
+            rows.append(dict(filesystem=bool(fs),network=bool(net),heap_lazy_before_program_allocation=True,repeat_install_passed=True,buffered_print_relocation_passed=True,temporary_pages_unmapped=2,live_thread_local_page=1))
     report=dict(passed=True,compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),runtime_sha256=hashlib.sha256((ROOT/'tools/fast/rt.sov').read_bytes()).hexdigest(),checks=rows,filter_oracle=filters)
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
     print('4 exact BPF allow sets over 65,545 syscall numbers each; two installs, lazy heap and temporary-page cleanup')

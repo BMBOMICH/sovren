@@ -4,7 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 import signal
 import subprocess
 import time
@@ -19,9 +22,14 @@ def constrain():
     def terminated(signum, frame):
         raise SystemExit(124)
     signal.signal(signal.SIGTERM, terminated)
-    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-    resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if resource is None:
+        from native_windows import memory_job
+        global _memory_job
+        _memory_job = memory_job()
+    else:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 def sha(data):
@@ -61,7 +69,7 @@ def pins(paths=INPUTS):
             if p.is_file() and not {"evidence", "__pycache__"}.intersection(p.parts) and (
                     base == "tests" or p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in", ".h", ".md")):
                 audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
-    for name in ("bootstrap.sh", ".github/workflows/ci.yml", "tools/install_local.py", "tools/release_pins.py",
+    for name in ("bootstrap.sh", ".github/workflows/ci.yml", ".github/workflows/verify-fleet.yml", "tools/install_local.py", "tools/release_pins.py",
                  "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = sha("\\n".join(audit).encode())
@@ -70,8 +78,25 @@ def pins(paths=INPUTS):
 def run(command, cwd=ROOT, env=None):
     start = time.monotonic()
     try:
-        p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
-                           cwd=cwd, env=env, capture_output=True, timeout=18)
+        if os.name == "nt":
+            from native_windows import run as windows_run
+            result = windows_run(command)
+            return dict(result, seconds=round(time.monotonic() - start, 6))
+        import shutil
+        if shutil.which("timeout"):
+            p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
+                               cwd=cwd, env=env, capture_output=True, timeout=18)
+        else:
+            # BSD/macOS do not ship GNU timeout. Kill the fresh process group.
+            process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            try:
+                stdout, stderr = process.communicate(timeout=15)
+                p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                stdout, stderr = process.communicate(timeout=2)
+                p = subprocess.CompletedProcess(command, 124, stdout, stderr)
         return {"rc": p.returncode, "stdout": p.stdout.decode("utf-8", "replace"),
                 "stderr": p.stderr.decode("utf-8", "replace"),
                 "seconds": round(time.monotonic() - start, 6)}

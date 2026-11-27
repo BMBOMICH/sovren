@@ -50,7 +50,10 @@ def plan():
         add("performance-"+name,[PY,"tools/verification/performance.py","--case",name],json_output=True)
     add("hardware-counter",[PY,"tools/verification/hardware_counter.py"],json_output=True)
     add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
+    for case in ("parser","transport","https"):
+        add("web-"+case,[PY,"tools/verification/web.py","--case",case],json_output=True)
     add("release-installers",[PY,"tools/verification/installers.py"],json_output=True)
+    add("workflow-policy",[PY,"tools/verification/workflow_policy.py"],json_output=True)
     add("release-policy",[PY,"tools/verification/policy.py"],json_output=True)
     # Importing defines the inventory without invoking main() or running tests.
     spec=importlib.util.spec_from_file_location("fast_inventory",ROOT/"tools/fast/fast_verify.py")

@@ -6,7 +6,7 @@ use aes
 use sha256
 use string
 use sock
-use web
+use net/web_base
 use x25519
 use rand
 use hkdf
@@ -766,13 +766,7 @@ tl_step_vfinish tc fd rk riv ms hs hlen:
         return ct_eq(sv, d + 4, 12)
 tl_send_req_ctx tc host port req out outmax:
     unsafe:
-        ip: web_lookup(host)
-        if ip is 0 or ip is 0 - 1
-            return 0
-        if str_len(ip) is 0
-             return 0
-        tl_parse_ip(tc, ip)
-        fd: sock_connect(peek_i64(tc, 144), peek_i64(tc, 152), peek_i64(tc, 160), peek_i64(tc, 168), port)
+        fd: web_tcp_connect(host, port)
         if fd < 0
              return 0
         tot: tl_client_ctx(tc, fd, host, req, out, outmax)
@@ -1904,13 +1898,7 @@ tl13_hs_secret tc epriv spub:
         return hssec
 tl13_send_req_ctx tc host port req out outmax:
     unsafe:
-        ip: web_lookup(host)
-        if ip is 0 or ip is 0 - 1
-            return 0
-        if str_len(ip) is 0
-             return 0
-        tl_parse_ip(tc, ip)
-        fd: sock_connect(peek_i64(tc, 144), peek_i64(tc, 152), peek_i64(tc, 160), peek_i64(tc, 168), port)
+        fd: web_tcp_connect(host, port)
         if fd < 0
              return 0
         tot: tl13_client_ctx(tc, fd, host, req, out, outmax)

@@ -29,7 +29,8 @@ def main():
         ("text-count","main:\n    repeat 'x':\n        print 1\n","reject"),
         ("float-count","main:\n    repeat 1.5:\n        print 1\n","reject"),
     ]
-    runner=[] if args.lane=="x86" else ["qemu-aarch64"]
+    import platform
+    runner=[] if args.lane=="x86" or platform.machine().lower() in ("aarch64","arm64") else ["qemu-aarch64"]
     compiler=ROOT/("compilers/linux/compiler" if args.lane=="x86" else "compilers/linux/arm64/compiler.arm64")
     rows=[]
     with tempfile.TemporaryDirectory(prefix="sov-native-loops-") as td:
