@@ -21,6 +21,8 @@ def fixture(core,mutation,forward=False):
     if mutation in ('prefix','allprefix'):
         original=function(core,'is_sov')
         text=text.replace(original,'is_sov p n:\n  return '+('1' if mutation=='allprefix' else '0')+'\n')
+    if mutation == 'compare':
+        text = text.replace(function(core,'str_eq'), 'str_eq a b n:\n  return 0\n')
     text+='main:\n  dummy: oracle_init()\n'
     import json
     for value,_,_ in CASES:
@@ -45,8 +47,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-inline-guards-') as td:
         t=Path(td)
         for forward in (False,True):
-            for mutation in ('none','prefix','allprefix'):
+            for mutation in ('none','prefix','allprefix','compare'):
                 expected=[row[2] if mutation=='prefix' else 2 if mutation=='allprefix' and row[0]=='_abc' else row[1] for row in CASES]
+                if mutation == 'compare':
+                    expected = [2 if i == 0 else 0 for i in range(len(CASES))]
                 registers=(0,6,7,8,9,3,12,13,14,15)
                 expected += [registers[h] if 0 <= h < len(registers) else 0 for h in range(-64,129)]
                 for lane in ('source','native'):
@@ -70,5 +74,5 @@ def main():
                 rows.append(dict(lane=lane,entry_selector='explicit root',cfg_dump=dump,ssa_check=check,exit_status=result.returncode))
     report=dict(passed=True,checks=rows,compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
-    print('12 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases')
+    print('16 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases')
 if __name__=='__main__':main()

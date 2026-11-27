@@ -111,24 +111,32 @@ def compile_kernels():
     return result
 
 
+def guard_record(tag, body, name=""):
+    """A body guard uses exact u32 length and u64 fingerprint fields."""
+    return (tag.encode() + (bytes([len(name)]) + name.encode() if name else b"")
+            + struct.pack("<IQH", len(body), fingerprint(body), 0))
+
+
 def metadata(relocs):
+    """Bounded binary relocation groups; names remain exact source bytes."""
     groups = {}
     for at, kind, value in relocs:
         key = (kind, value[0] if kind == "data" else value if kind == "call" else None)
         groups.setdefault(key, []).append((at, value[1] if kind == "data" else value if kind == "cookie" else 0))
-    result = ""
+    result = bytearray()
     for (kind, symbol), sites in groups.items():
-        result += dict(data="D", call="C", cookie="K", trap="T")[kind]
+        result += dict(data=b"D", call=b"C", cookie=b"K", trap=b"T")[kind]
         if kind in ("data", "call"):
             name, argc = (symbol, 0) if kind == "data" else symbol
-            result += f"{len(name):02x}" + name
-            if kind == "call": result += f"{argc:02x}"
-        result += f"{len(sites):04x}"
+            assert len(name) < 256 and 0 <= argc < 256
+            result += bytes([len(name)]) + name.encode()
+            if kind == "call": result += bytes([argc])
+        result += struct.pack("<H", len(sites))
         for at, delta in sites:
             assert 0 <= at < 65536 and -4 <= delta <= 0
-            result += f"{at:04x}"
-            if kind in ("data", "cookie"): result += f"{-delta:02x}"
-    return result
+            result += struct.pack("<H", at)
+            if kind in ("data", "cookie"): result += bytes([-delta])
+    return bytes(result)
 
 
 def body_bytes(source, name):
@@ -293,20 +301,20 @@ native_reloc m n start owner dry:
     nr_tag: peek_byte(m,nr_i)
     nr_i: nr_i + 1
     if nr_tag is 71
-      nr_len: native_hex(m + nr_i,8)
-      nr_hash: native_hex(m + nr_i + 8,16)
-      nr_i: nr_i + 24
+      nr_len: peek_i32(m,nr_i)
+      nr_hash: peek_i64(m,nr_i + 4)
+      nr_i: nr_i + 12
       if dry is not 0
         if native_bodyok(owner,nr_len,nr_hash) is 0
           return 0
     if nr_tag is 66
-      nr_nn: native_hex(m + nr_i,2)
-      nr_i: nr_i + 2
+      nr_nn: peek_byte(m,nr_i)
+      nr_i: nr_i + 1
       nr_name: m + nr_i
       nr_i: nr_i + nr_nn
-      nr_len: native_hex(m + nr_i,8)
-      nr_hash: native_hex(m + nr_i + 8,16)
-      nr_i: nr_i + 24
+      nr_len: peek_i32(m,nr_i)
+      nr_hash: peek_i64(m,nr_i + 4)
+      nr_i: nr_i + 12
       if dry is 2
         nr_slot: dce_findat(dce_slot(nr_name,nr_nn),nr_name,nr_nn)
         if nr_slot < 0
@@ -327,8 +335,8 @@ native_reloc m n start owner dry:
     nr_ref: 0
     nr_argc: 0
     if nr_tag is 68 or nr_tag is 67
-      nr_len: native_hex(m + nr_i,2)
-      nr_i: nr_i + 2
+      nr_len: peek_byte(m,nr_i)
+      nr_i: nr_i + 1
       if nr_tag is 68
         if dry is 2
           if native_graphdata(m + nr_i,nr_len) is 0
@@ -349,19 +357,19 @@ native_reloc m n start owner dry:
             return 0
       nr_i: nr_i + nr_len
       if nr_tag is 67
-        nr_argc: native_hex(m + nr_i,2)
-        nr_i: nr_i + 2
+        nr_argc: peek_byte(m,nr_i)
+        nr_i: nr_i + 1
     if nr_tag is 75
       if dry is 0
         nr_ref: canary_data()
-    nr_count: native_hex(m + nr_i,4)
-    nr_i: nr_i + 4
+    nr_count: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
+    nr_i: nr_i + 2
     as long as nr_count > 0
-      nr_at: native_hex(m + nr_i,4)
-      nr_i: nr_i + 4
+      nr_at: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
+      nr_i: nr_i + 2
       if nr_tag is 68 or nr_tag is 75
-        nr_delta: native_hex(m + nr_i,2)
-        nr_i: nr_i + 2
+        nr_delta: peek_byte(m,nr_i)
+        nr_i: nr_i + 1
         if dry is 0
           dummy: rf_at(start + nr_at,nr_ref - nr_delta)
       if nr_tag is 67
@@ -415,11 +423,11 @@ native_init:
         meta = metadata(relocs)
         if key != "bodyok":
             body = bodies[name]
-            meta = f"G{len(body):08x}{fingerprint(body):016x}0000" + meta
+            meta = guard_record("G", body) + meta
             if key.startswith("auto_"):
                 for dependency in sorted(dependencies.get(name,set())):
                     body = bodies[dependency]
-                    meta = f"B{len(dependency):02x}{dependency}{len(body):08x}{fingerprint(body):016x}0000" + meta
+                    meta = guard_record("B", body, dependency) + meta
         entries.append((name, data.hex(), len(data), meta))
     # Existing assembly implementations are still emitted by their audited
     # dispatcher. Exact source bodies can skip redundant source optimization;
@@ -432,15 +440,15 @@ native_init:
         fields = [field for i, field in enumerate(PASS_FIELDS, 1)
                   if (0x7f060000 + i).to_bytes(4, "little") in data]
         body = bodies[name]
-        meta = f"G{len(body):08x}{fingerprint(body):016x}0000"
-        meta += "".join(f"D{len(field):02x}{field}0000" for field in fields)
+        meta = guard_record("G", body)
+        meta += b"".join(b"D" + bytes([len(field)]) + field.encode() + bytes(2) for field in fields)
         entries.append((name, "", 0, meta))
     # Linkable implementation bytes and relocation records remain source data.
     # One literal plus one ordinary loop avoids compiling hundreds of copies
     # of the same six-argument initialization call during every bootstrap.
     blob = b"".join(bytes([len(name)]) + size.to_bytes(4, "little") +
                     len(meta).to_bytes(4, "little") + name.encode() +
-                    bytes.fromhex(code) + meta.encode()
+                    bytes.fromhex(code) + meta
                     for name, code, size, meta in entries)
     assert len(entries) < 1024, "bounded native implementation index"
     encoded = packed(blob)

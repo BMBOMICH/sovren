@@ -22,9 +22,13 @@ def stamp_oracle(core, directory, compiler):
     from keyword_ids import function
     # Force an owner stamp to equal a real definition position. Sharing the
     # fields would silently omit the edge and invalidate forward body guards.
-    source = "arena: 0\nDCE_HASH: 0\nDCE_IDS: 524288\nDCE_EDGE: 600000\nDCE_QUEUE: 800000\n"
+    from compiler_rows import support
+    from compiler_native import longest_signature
+    from gen_compiler_native import compile_kernels
+    source = support(core) + "arena: 0\nDCE_HASH: 0\nDCE_IDS: 524288\nDCE_EDGE: 600000\nDCE_QUEUE: 800000\n"
     source += function(core, 'dce_add')
     source += """main:
+  dummy: oracle_init()
   arena: syscall(9,0,1048576,3,34,0 - 1,0)
   if arena < 0
     return 3
@@ -48,16 +52,22 @@ def stamp_oracle(core, directory, compiler):
   return 0
 """
     src, image = directory/'stamp.sov', directory/'stamp'
-    src.write_text(source)
-    result = run([compiler, src, '-o', image, '--unsafe', '--allow-fs'])
-    assert result.returncode == 0, result.stderr
-    result = run([image])
+    data, relocs = compile_kernels()['auto_dce_add']
+    signature = longest_signature(data, relocs)
     expected = []
     for target in range(3, 259):
         position = 42 + (target - 3) * 997
         expected += [1, 1, 2, position, 41, target, 42, target]
-    assert result.returncode == 0 and list(map(int, result.stdout.split())) == expected, ('DCE body/stamp slabs', result)
-    return dict(name='disjoint-body-and-owner-stamps', passed=True, cases=256, colliding_position=42)
+    lanes = {}
+    for lane in ('source', 'native'):
+        src.write_text(source if lane == 'native' else source.replace('compile_src', 'probe_compile'))
+        result = run([compiler, src, '-o', image, '--unsafe', '--allow-fs'])
+        assert result.returncode == 0, result.stderr
+        assert (signature in image.read_bytes()) == (lane == 'native'), ('DCE stamp selection', lane)
+        result = run([image])
+        assert result.returncode == 0 and list(map(int, result.stdout.split())) == expected, ('DCE body/stamp slabs', lane, result)
+        lanes[lane] = dict(cases=256, stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
+    return dict(name='disjoint-body-and-owner-stamps', passed=True, cases=256, colliding_position=42, lanes=lanes)
 
 
 def main():

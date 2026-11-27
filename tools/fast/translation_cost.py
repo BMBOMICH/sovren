@@ -17,7 +17,8 @@ import tempfile
 
 from build_noopt import CORE, ROOT, SEED, build_control, measure, run
 
-PASSES = ["source_lines", "dce_scan", "compile_src", "cfg_dominators", "ir_verify",
+PASSES = ["load_file", "sov_mark", "native_init", "native_unpack",
+          "native_reloc", "native_spanok", "source_lines", "dce_scan", "compile_src", "cfg_dominators", "ir_verify",
           "optimize_task", "lir_x_features", "lir_x_cnst", "ips_run", "lir_x_sforward",
           "lir_x_bforward", "lir_x_cse", "lir_x_sr", "lir_x_bce", "lir_x_copies",
           "lir_x_deadstores", "lir_x_dce", "lir_x_unroll", "lir_x_licm",

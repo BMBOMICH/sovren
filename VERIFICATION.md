@@ -1,5 +1,74 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 packed dispatch and bounded frontend kernels
+
+**Task 2 remains open; no environmental blocker is established.** Production
+self-build and hello remain above their hard time limits. All profitable
+production optimization passes remain enabled; acceptance thresholds and the
+single public mode are unchanged.
+
+The x86 compiler is 773,219 bytes,
+`b186a97c5a28e42ba5f4567469c5a72fdfcd5c36461817ef1f6dc4fd1d5a6245`.
+The core is 1,055,139 bytes,
+`6be0342926c98c828896877db0f3e93e11740d0a9e628946dedfe49ad1bba412`.
+The ARM64 canary compiler, both protected legacy compiler hashes and assembler
+sources are unchanged.
+
+Packed statement/intrinsic dispatch now uses a deterministic collision-free
+index followed by exact length and packed-byte comparisons. IDs and guarded
+token-boundary results remain unchanged. Generated native algorithms inline
+frequently nested graph operations and bounded literal comparisons while
+retaining transitive exact-source dependency guards. The expanded mutation
+oracle passes 16 preceding/forward source/native lanes and six explicit-root
+cases.
+
+A baseline-SSE2 candidate scanner skips ordinary bytes before applying the
+exact runtime-reference predicates. Its independent oracle checks 4,942
+guarded inputs in each source/native lane, including all 256 byte values,
+word boundaries, escapes, comments and quoted spans. Relocation groups now
+store bounded binary lengths, offsets and fingerprints instead of repeatedly
+parsing ASCII hexadecimal fields. LZ4 short-period matches construct repeated
+words only from initialized bytes. The full malformed-input and overlapping
+decoder oracle remains green.
+
+There are 609 sequenced native integer algorithms. Native initialization,
+source I/O and image writing preserve ordered syscall operands and the source
+fallbacks. Graph edge deduplication is now independently compared in both
+source and native lanes at 256 body-position/stamp collisions. The portable
+SHA-256 kernel adds an SSSE3 packed message schedule gated by SSSE3 and BMI2.
+The scalar, BMI2-only, packed-schedule and SHA-NI paths retain their guards,
+state clearing and full-input hashlib oracles.
+
+The [complete fresh sweep](tools/fast/evidence/agent1-vector-frontend-full-2026-11-27.json)
+returns nonzero: **107/108 checks pass in 196.28 seconds**. Its sole failure is
+the production speed row. Both ISA bootstrap chains reproduce shipped == gen1
+== gen2 == gen3; conformance is 58/58 and Goose is 16/16. All correctness,
+generator, privacy, security, resource and no-cache gates pass.
+
+| Fresh full-sweep measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 16.818 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.615 ms | <= 0.6 ms | FAIL |
+| Source throughput | 62.74 MB/s | >= 50 MB/s | PASS |
+
+The [private attribution run](tools/fast/evidence/agent1-vector-frontend-cost-2026-11-27.json)
+verifies complete target-byte equality and records production/private-noopt
+medians of 14.672/20.700 ms.
+Inclusive rows overlap and include instrumentation overhead; they must not
+be added or confused with the sweep's normal production measurement. Additional
+rows attribute source loading, reference scanning, template initialization,
+decompression, relocation and source-body verification. An initial clock
+attempt before arena initialization failed with exit 91; that failure is
+recorded separately and corrected by starting arena-backed pass clocks after
+initialization. Startup remains included in every fresh-process wall sample.
+
+All earlier misses and noisy samples remain in evidence. A serial eight-CPU
+scheduling diagnostic records wall/CPU time gaps but does not establish a
+hardware blocker or excuse a miss. Release pins and manifest hashes were
+refreshed. Every compiler/test/benchmark invocation uses the shared lock,
+1 GiB address-space cap and bounded children; lock timeouts are retried.
+Further performance work continues immediately after this checkpoint.
+
 ## 2026-11-27 Agent 1 exact template decoding and disjoint graph state
 
 **Task 2 remains open; no environmental blocker is established.** This is a
