@@ -6274,6 +6274,9 @@ do_call wp wl:
     # P1.3b: monotonic cycle counter.  rdtsc returns EDX:EAX; the upper halves
     # are zeroed by the architecture, so (rdx << 32) | rax is the 64-bit count.
     if kw_is(wp, "hw_cycles", 9) is 1
+      # The volatile counter has no value/effect row in the current IR.
+      # Preserve these bytes instead of lowering an unrelated prior ir_cur.
+      hi: 1
       ep: ep + 1
       eskip()
       if peek_byte(src,ep) is 41

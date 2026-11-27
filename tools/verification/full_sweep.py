@@ -40,6 +40,7 @@ def plan():
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
     for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):
         add("performance-"+name,[PY,"tools/verification/performance.py","--case",name],json_output=True)
+    add("hardware-counter",[PY,"tools/verification/hardware_counter.py"],json_output=True)
     add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
     add("release-installers",[PY,"tools/verification/installers.py"],json_output=True)
     add("release-policy",[PY,"tools/verification/policy.py"],json_output=True)

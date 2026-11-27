@@ -492,57 +492,17 @@ def c_p19_inventory() -> tuple[str, str]:
 
 
 def c_p14_canary(tmp: Path) -> tuple[str, str]:
-    """Corrupt the emitted frame canary and require the target trap."""
-    src = tmp / "canary-fault.sov"
-    src.write_text(
-        "wide n:\n"
-        "    a: n + 1\n"
-        "    b: a + 1\n"
-        "    c: b + 1\n"
-        "    d: c + 1\n"
-        "    e: d + 1\n"
-        "    f: e + 1\n"
-        "    g: f + 1\n"
-        "    h: g + 1\n"
-        "    return h\n"
-        "main:\n"
-        "    print wide(1)\n"
-        "    return 0\n"
-    )
-    cases = [
-        ("x86-64", ROOT / "compilers/linux/compiler",
-         bytes.fromhex("4889e8b9dec0175a4831c8488985"), 4, b"\xdf"),
-        ("arm64", ROOT / "compilers/linux/arm64/compiler.arm64",
-         bytes.fromhex("ca1b98d2"), 0, bytes.fromhex("ea1b98d2")),
-    ]
-    notes = []
-    for label, cc, needle, off, repl in cases:
-        if label == "arm64" and not shutil.which("qemu-aarch64"):
-            return FAIL, "ARM64 canary fault test requires qemu-aarch64"
-        img = tmp / f"canary-{label}"
-        rc, _, err = run([cc, src, "-o", img, "--unsafe"], timeout=300)
-        if rc != 0 or not img.is_file():
-            return FAIL, f"{label} canary compile rc={rc} {err.strip()[:80]}"
-        img.chmod(img.stat().st_mode | 0o100)
-        rc, out, err = run([img], timeout=60)
-        if rc != 0 or out.strip() != "9":
-            return FAIL, f"{label} control rc={rc} out={out.strip()!r}"
-        data = bytearray(img.read_bytes())
-        pos = data.find(needle)
-        if pos < 0:
-            return FAIL, f"{label} canary store pattern not found"
-        if len(repl) == 1:
-            data[pos + off] = repl[0]
-        else:
-            data[pos + off:pos + off + len(repl)] = repl
-        bad = tmp / f"canary-{label}-fault"
-        bad.write_bytes(data)
-        bad.chmod(bad.stat().st_mode | 0o100)
-        frc, fout, ferr = run([bad], timeout=60)
-        if frc == 0:
-            return FAIL, f"{label} corrupted canary returned 0 output={fout.strip()!r}"
-        notes.append(f"{label} control=9 fault_rc={frc}")
-    return PASS, "; ".join(notes)
+    """Verify the current entropy seed/check contract on both native backends."""
+    evidence = tmp / "canary-entropy.json"
+    rc, out, err = run([sys.executable, ROOT / "tools/fast/canary_entropy.py",
+                        "--output", evidence], timeout=15)
+    if rc != 0 or not evidence.is_file():
+        return FAIL, f"canary entropy rc={rc}: {(out + err)[-300:]}"
+    payload = json.loads(evidence.read_bytes())
+    if payload.get("passed") is not True or len(payload.get("lanes", [])) != 2:
+        return FAIL, "missing both-ISA entropy evidence"
+    return PASS, "; ".join(out.strip().splitlines())
+
 
 
 def c_corpus(tmp: Path) -> tuple[str, str]:
