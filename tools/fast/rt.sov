@@ -146,6 +146,18 @@ _sov_seccomp:
     if f is 0
         return 0 - 1
     i: 0
+    # Cold compiler workers may place themselves on inherited CPUs. Restrict
+    # the two affinity calls to pid 0: programs cannot target another task.
+    # The kernel still enforces the inherited/cgroup CPU set.
+    i: _sov_bpf_ins(f, i, 32, 0, 0, 0)
+    i: _sov_bpf_ins(f, i, 21, 1, 0, 203)
+    i: _sov_bpf_ins(f, i, 21, 0, 6, 204)
+    i: _sov_bpf_ins(f, i, 32, 0, 0, 16)
+    i: _sov_bpf_ins(f, i, 21, 0, 3, 0)
+    i: _sov_bpf_ins(f, i, 32, 0, 0, 20)
+    i: _sov_bpf_ins(f, i, 21, 0, 1, 0)
+    i: _sov_bpf_ins(f, i, 6, 0, 0, 2147418112)
+    i: _sov_bpf_ins(f, i, 6, 0, 0, 327681)
     i: _sov_bpf_ins(f, i, 32, 0, 0, 0)
     # Core memory, process, signal, time, randomness, descriptor and stdio ABI.
     i: _sov_bpf_allow(f, i, 0)

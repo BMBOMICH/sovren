@@ -42,7 +42,7 @@ or executable; the program arguments start at index 1.
 
 | form | meaning |
 |---|---|
-| `task_name param param:` | task definition (up to 7 parameters) |
+| `task_name param param:` | task definition; parameter limits depend on the target, as described below |
 | `if <expr>` | conditional block; `if not` is the else-branch of the nearest `if` |
 | `as long as <expr>` | loop block, retested at the top |
 | `enum Name:` | enum declaration with one variant per indented line |
@@ -50,13 +50,34 @@ or executable; the program arguments start at index 1.
 | `as long as 1` | loop forever (`leave` exits) |
 | `scoped` | block whose arena cursor is restored on exit |
 | `use <module>` | import `library/<module>.sov` (column 0 only) |
+| `mod <module>` | native Linux x86-64 import beside the current file (column 0 only) |
+| `pub <declaration>` | native Linux x86-64 export of a top-level task or global |
+| `private <declaration>` | keep a top-level task or global inside its module |
 | `include <path> [start count]` | textual include (column 0 only) |
 | `name: <expr>` | declare or assign a local/global |
 | `secret name: <expr>` | declare a task local that is locked, non-dumpable, wiped on exit, and forbidden in output |
 | `name:` | task call used as a statement, or a label |
 
-`use` and `include` are file-scoped directives and must start in column 0.
-They are not statements and cannot appear indented inside a task.
+`use`, `mod` and `include` are file-scoped directives and must start in column 0.
+They are not statements and cannot appear indented inside a task. `mod` and
+`pub` are implemented by the native Linux x86-64 compiler; they do not certify
+support in the ARM64 or other parsers.
+
+The native Linux x86-64 compiler accepts more than seven task parameters and
+uses growable parameter and argument storage. The first six integer arguments
+use the System V registers; subsequent arguments use stack slots. Source
+argument order is unchanged. Cases through 64 parameters are covered by the Phase 3 scale
+harness. The compact IR still has representational limits, recorded in
+[tools/fast/PHASE3_STATUS.md](tools/fast/PHASE3_STATUS.md); this is not an unlimited
+arity guarantee for every target.
+
+```sov
+sum9 a b c d e f g h i:
+    return a + b + c + d + e + f + g + h + i
+
+main:
+    print sum9(1, 2, 3, 4, 5, 6, 7, 8, 9)
+```
 
 ## Statements
 
@@ -78,8 +99,8 @@ pointer-class checks for the statements it contains.
 
 ```
 literal      123   -7   9223372036854775807   'text'   "text"
-name         x, task_name
-call         f(a, b), f()
+name         x, task_name, peer.answer  (qualified names: native Linux x86-64)
+call         f(a, b), f(), peer.answer()
 index/offset peek_byte(p, i), peek_i64(p, i * 8), bounds_i64(p, i, len)
 cast         v as text, v as ptr        (reinterpret; the value is unchanged)
 unary        - x, not x
@@ -118,9 +139,10 @@ arms and variants belonging to another enum are errors. An integer match
 requires `_:`. A corrupted enum value outside its declared variants traps
 when there is no catch-all. Inline arm bodies are rejected.
 
-The current x86-64 implementation accepts up to 64 arms and 16 nested matches.
-Numeric spans of at most 256 values use a bounds-checked O(1) relative jump
-table; wider spans use a compare chain. This grammar is parsed directly and
+The native x86-64 implementation grows arm and nesting storage as needed;
+the scale suite covers 300 arms and 33 nested matches. Numeric spans of at most
+256 values use a bounds-checked O(1) relative jump table; wider spans use a
+compare chain. This grammar is parsed directly and
 does not rewrite source text. ARM64 implementation is pending the sync stage.
 
 ## Casts
@@ -145,12 +167,55 @@ implicit conversion in either direction.
 
 ## Modules and includes
 
-`use <module>` starts a module: its top-level names are visible to the importing
-file and `private` names stay inside it. `include <path>` is a textual splice:
-the included lines belong to the *including* file's module, so a global constant
-declared by the includer is visible in the included text and vice versa. That is
-why `library/os/sys.sov` can declare `CAP_PROC` and `library/os/sys_linux.sov`
-can use it after `include sys_linux.sov`.
+On native Linux x86-64, `mod peer` loads `peer.sov` beside the importing file
+and binds the file-local alias `peer`. A file loaded through `mod` has its own
+namespace. Its declarations are private by default; `pub` exports a task or
+global for qualified access. `private` makes the default explicit.
+
+```sov
+# peer.sov
+private adjust value:
+    return value + 1
+
+pub answer:
+    return adjust(41)
+```
+
+```sov
+# main.sov
+mod peer
+
+main:
+    print peer.answer()
+```
+
+A qualified name contains one alias and one member: `peer.answer`. The alias
+comes from the final path component, with an optional `.sov` suffix removed.
+An unknown alias, missing member or access to another module's private member
+is an error. Unrelated modules can use the same private name. Duplicate
+definitions in one module, conflicting aliases and aliases colliding with
+local declarations are errors, including in unused code. An imported `main`
+does not replace the root entry point.
+
+Legacy `use <module>` loads `library/<module>.sov`. Its declarations retain
+their owner namespace, while public names remain available without qualification
+through the importing file's `use` closure. Current-owner declarations resolve
+first. An unqualified reference with several visible public providers is an
+error that names both source paths; qualification selects one provider. Locals
+and parameters can shadow task spellings. `private` names stay inside their
+owner. Native Linux x86-64 permits qualified access through the `use` alias,
+including facade re-exports. The same file cannot be imported through both
+`use` and `mod`, whose public namespace rules differ.
+
+`include <path>` is a textual splice: the included lines belong to the
+*including* file's module, so a global constant declared by the includer is
+visible in the included text and vice versa. That is why `library/os/sys.sov`
+can declare `CAP_PROC` and `library/os/sys_linux.sov` can use it after
+`include sys_linux.sov`. These directives and qualifiers are parsed directly;
+no source-name rewriting is involved. See
+[tools/fast/PHASE3_MODULES.md](tools/fast/PHASE3_MODULES.md) for implementation
+notes and [tools/fast/PHASE3_STATUS.md](tools/fast/PHASE3_STATUS.md) for target and
+verification limits.
 
 ## Capability flags
 
@@ -190,7 +255,7 @@ There is no assignment expression and no `=` operator: `=` is comparison, and
 
 * No sugar tokens survive scanning: `->`, `;;` and `use:` are diagnosed at
   their exact line and column.
-* `use`/`include` must be at column 0.
+* `use`/`mod`/`include` must be at column 0; `mod` requires native Linux x86-64.
 * A block header never carries a body on the same line.
 * One statement per line; a second statement on a line is a syntax error.
 * A `secret` local cannot be passed directly to `print`; the compiler reports

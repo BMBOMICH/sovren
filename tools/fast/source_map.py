@@ -55,8 +55,13 @@ def main():
                        + "    print total\n")
         img.unlink(missing_ok=True)
         p = run(*cc, src, "-o", img)
-        assert p.returncode == 2 and b"global symbols (limit 4095)" in p.stderr, p.stderr
-        assert not img.exists()
+        if args.arm64:
+            assert p.returncode == 2 and b"global symbols (limit 4095)" in p.stderr, p.stderr
+            assert not img.exists()
+        else:
+            assert p.returncode == 0, p.stderr
+            p = run(img)
+            assert (p.returncode, p.stdout) == (0, f"{sum(range(4100))}\n".encode()), p
         if args.arm64:
             src.write_text("main argc argv:\n    a: 0\n"
                            + "    a: a + argc\n" * 28_000 + "    print a\n")

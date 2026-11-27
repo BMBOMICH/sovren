@@ -62,10 +62,13 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core = CORE.read_text()
-    guard = '    if CFG_DUMP is 0 and SSA_CHECK is 0\n'
+    # Both normal and diagnostic builds now keep the declaration index,
+    # dependency scan and verifier. Only runtime-tail scheduling differs.
+    assert core.count('  p3_mod_index(nlen)\n') == 1
+    assert core.count('  dummy: dce_scan(nlen)\n') == 1
     tail = '      if root_tail > 0\n'
-    assert core.count(guard) == core.count(tail) == 1
-    forced = core.replace(guard, '    if 0 is 1\n', 1).replace(tail, '      if 1 is 1\n', 1)
+    assert core.count(tail) == 1
+    forced = core.replace(tail, '      if 1 is 1\n', 1)
     cases = [
         ('runtime-free', 'main argc argv:\n    print argc + 6\n', b'7\n'),
         ('no-final-newline', 'main:\n    print 42', b'42\n'),
@@ -91,7 +94,7 @@ main argc argv:
         for name, text, expected in cases:
             src = tmp / (name + '.sov'); src.write_text(text)
             images, hashes = [], {}
-            for lane, cc in [('shipped', CC), ('forced-full-pipeline-and-tail', eager)]:
+            for lane, cc in [('shipped', CC), ('forced-runtime-tail', eager)]:
                 out = tmp / (name + '.' + lane)
                 p = run([cc, src, '-o', out]); assert p.returncode == 0, (name, lane, p.stderr)
                 images.append(executable_sha(out))
