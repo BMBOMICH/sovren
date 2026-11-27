@@ -1,0 +1,631 @@
+.intel_syntax noprefix
+.text
+.global smallcat
+smallcat:
+    endbr64
+    cmp rdi,4096
+    jl .Lslow
+    cmp rsi,4096
+    jl .Lslow
+    mov rcx,[rip+rt_base]
+    test rcx,rcx
+    jz .Lslow
+    cmp rdi,[rip+rt_last]
+    je .Lslow
+    mov eax,edi
+    and eax,4095
+    cmp eax,4080
+    ja .Lslow
+    mov eax,esi
+    and eax,4095
+    cmp eax,4080
+    ja .Lslow
+    pxor xmm0,xmm0
+    movdqu xmm1,[rdi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb r8d,xmm1
+    test r8d,r8d
+    jz .Lslow
+    bsf r8d,r8d
+    movdqu xmm1,[rsi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb r9d,xmm1
+    test r9d,r9d
+    jz .Lslow
+    bsf r9d,r9d
+    lea edx,[r8d+r9d+1]
+    xor r10d,r10d
+    cmp edx,16
+    seta r10b
+    mov rax,[rcx+r10*8]
+    test rax,rax
+    jz .Lslow
+    mov rdx,[rax-16]
+    mov [rcx+r10*8],rdx
+    mov rdx,[rip+RT_MAGIC]
+    mov [rax-8],rdx
+    mov [rip+rt_last],rax
+    mov r11,rax
+    mov r10,rdi
+    mov ecx,r8d
+.macro copy tag
+    test cl,8
+    je .Lfour\tag
+    mov rdx,[r10]
+    mov [r11],rdx
+    add r10,8
+    add r11,8
+.Lfour\tag:
+    test cl,4
+    je .Ltwo\tag
+    mov edx,[r10]
+    mov [r11],edx
+    add r10,4
+    add r11,4
+.Ltwo\tag:
+    test cl,2
+    je .Lone\tag
+    mov dx,[r10]
+    mov [r11],dx
+    add r10,2
+    add r11,2
+.Lone\tag:
+    test cl,1
+    je .Ldone\tag
+    mov dl,[r10]
+    mov [r11],dl
+    inc r11
+.Ldone\tag:
+.endm
+    copy A
+    mov r10,rsi
+    mov ecx,r9d
+    copy B
+    mov byte ptr [r11],0
+    ret
+.Lslow:
+
+.section .text.smallfree,"ax",@progbits
+.global smallfree
+smallfree:
+    endbr64
+    test rdi,rdi
+    jz .Lfzero
+    test dil,15
+    jnz .Lfslow
+    mov rax,[rip+rt_base]
+    test rax,rax
+    jz .Lfzero
+    mov r8,[rip+RT_MAGIC]
+    cmp [rdi-8],r8
+    jne .Lfslow
+    mov rcx,[rdi-24]
+    cmp rcx,1
+    ja .Lfslow
+    mov edx,16
+    shl rdx,cl
+    cmp [rdi-32],rdx
+    jne .Lfslow
+    pxor xmm0,xmm0
+    movdqu [rdi],xmm0
+    test ecx,ecx
+    jz .Lfwiped
+    movdqu [rdi+16],xmm0
+.Lfwiped:
+    mov r8,[rip+RT_MAGIC_DEAD]
+    mov [rdi-8],r8
+    mov rdx,[rax+rcx*8]
+    mov [rdi-16],rdx
+    mov [rax+rcx*8],rdi
+    cmp [rip+rt_last],rdi
+    jne .Lfzero
+    mov qword ptr [rip+rt_last],0
+.Lfzero:
+    xor eax,eax
+    ret
+.Lfslow:
+
+.section .text.smalllen,"ax",@progbits
+.global smalllen
+smalllen:
+    endbr64
+    cmp rdi,4096
+    jl .Llzero
+    mov eax,edi
+    and eax,4095
+    cmp eax,4080
+    ja .Llslow
+    pxor xmm0,xmm0
+    movdqu xmm1,[rdi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb eax,xmm1
+    test eax,eax
+    jz .Llslow
+    bsf eax,eax
+    ret
+.Llzero:
+    xor eax,eax
+    ret
+.Llslow:
+
+.section .text.smallalloc,"ax",@progbits
+.global smallalloc
+smallalloc:
+    endbr64
+    cmp rdi,256
+    jg .Laslow
+    mov rax,[rip+rt_base]
+    test rax,rax
+    jz .Laslow
+    xor ecx,ecx
+    cmp rdi,16
+    jle .Laclass
+    lea edx,[rdi-1]
+    bsr ecx,edx
+    sub ecx,3
+.Laclass:
+    mov rdx,[rax+rcx*8]
+    test rdx,rdx
+    jz .Laslow
+    mov r8,[rdx-16]
+    mov [rax+rcx*8],r8
+    mov r8,[rip+RT_MAGIC]
+    mov [rdx-8],r8
+    mov [rip+rt_last],rdx
+    mov rax,rdx
+    ret
+.Laslow:
+
+# Baseline SSE2: a complete, exact probe for keys with a NUL in 16 bytes.
+# All three ABI inputs survive every slow exit. No metadata or key is written.
+.macro dictprobe name slot
+.section .text.\name,"ax",@progbits
+.global \name
+\name:
+    endbr64
+    mov r9d,edx
+    and r9d,4095
+    cmp r9d,4080
+    ja .Lslow\name
+    pxor xmm1,xmm1
+    movdqu xmm0,[rdx]
+    pcmpeqb xmm1,xmm0
+    pmovmskb r9d,xmm1
+    test r9d,r9d
+    jz .Lslow\name
+    bsf ecx,r9d
+    mov r9d,2
+    shl r9d,cl
+    dec r9d
+    movabs r8,1469598103934665603
+    movabs rcx,1099511628211
+    xor r11d,r11d
+.Lhash\name:
+    movzx r10d,byte ptr [rdx+r11]
+    test r10d,r10d
+    jz .Lhashed\name
+    xor r8,r10
+    imul r8,rcx
+    inc r11
+    jmp .Lhash\name
+.Lhashed\name:
+    btr r8,63
+    mov rcx,[rdi+8]
+    and r8,rcx
+.Lprobe\name:
+    mov rax,[rdi+r8*8+16]
+    test rax,rax
+    jz .Lempty\name
+    sub rax,1
+    jo .Ltrap\name
+    cmp qword ptr [rsi+8],0
+    jl .Ltrap\name
+    cmp rax,[rsi+8]
+    jae .Ltrap\name
+    mov r10,[rsi+rax*8+16]
+    cmp r10,rdx
+    je .Lfound\name
+    mov r11d,r10d
+    and r11d,4095
+    cmp r11d,4080
+    ja .Lslow\name
+    movdqu xmm2,[r10]
+    pcmpeqb xmm2,xmm0
+    pmovmskb r11d,xmm2
+    not r11d
+    test r11d,r9d
+    jz .Lfound\name
+    inc r8
+    and r8,rcx
+    jmp .Lprobe\name
+.Lempty\name:
+.if \slot
+    mov rax,r8
+.else
+    mov rax,-1
+.endif
+    ret
+.Lfound\name:
+.if \slot
+    mov rax,r8
+.endif
+    ret
+.Ltrap\name:
+    ud2
+.Lslow\name:
+.endm
+dictprobe dictprobe,0
+dictprobe dictslot,1
+
+.section .text.smallnum,"ax",@progbits
+.global smallnum
+smallnum:
+    endbr64
+    test rdi,rdi
+    jle .Lnslow
+    push rbx
+    push r12
+    sub rsp,40
+    mov rax,rdi
+    movabs rcx,0xcccccccccccccccd
+    lea r9,[rsp+32]
+.Ldigit:
+    mov r8,rax
+    mul rcx
+    shr rdx,3
+    lea rax,[rdx+rdx*4]
+    add rax,rax
+    sub r8,rax
+    add r8d,48
+    dec r9
+    mov [r9],r8b
+    mov rax,rdx
+    test rax,rax
+    jnz .Ldigit
+    lea r12,[rsp+32]
+    sub r12,r9
+    mov rbx,r9
+    lea rdi,[r12+1]
+    call _sov_class_alloc
+    mov r9,rbx
+    mov r10,r12
+    mov r12,rax
+    mov r11,rax
+    test r10b,16
+    jz .Ln8
+    movdqu xmm0,[r9]
+    movdqu [r11],xmm0
+    add r9,16
+    add r11,16
+.Ln8:
+    test r10b,8
+    jz .Ln4
+    mov rax,[r9]
+    mov [r11],rax
+    add r9,8
+    add r11,8
+.Ln4:
+    test r10b,4
+    jz .Ln2
+    mov eax,[r9]
+    mov [r11],eax
+    add r9,4
+    add r11,4
+.Ln2:
+    test r10b,2
+    jz .Ln1
+    mov ax,[r9]
+    mov [r11],ax
+    add r9,2
+    add r11,2
+.Ln1:
+    test r10b,1
+    jz .Lnend
+    mov al,[r9]
+    mov [r11],al
+    inc r11
+.Lnend:
+    mov byte ptr [r11],0
+    mov rax,r12
+    add rsp,40
+    pop r12
+    pop rbx
+    ret
+.Lnslow:
+
+.section .text.dictset,"ax",@progbits
+.global dictset
+dictset:
+    endbr64
+    cmp qword ptr [rdi+8],3
+    jl .Lddecline
+    push r12
+    push r13
+    push r14
+    mov r12,[rdi+32]
+    test r12,r12
+    jz .Ldno
+    mov r13,[rdi+16]
+    mov r14,[rdi+24]
+    mov rcx,[r12]
+    cmp rcx,64
+    jl .Ldno
+    cmp rcx,1073741824
+    jg .Ldno
+    dec rcx
+    cmp rcx,[r12+8]
+    jne .Ldno
+    lea rax,[rcx+1]
+    test rax,rcx
+    jnz .Ldno
+    mov r9d,esi
+    and r9d,4095
+    cmp r9d,4080
+    ja .Ldno
+    pxor xmm1,xmm1
+    movdqu xmm0,[rsi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb r9d,xmm1
+    test r9d,r9d
+    jz .Ldno
+    bsf ecx,r9d
+    mov r9d,2
+    shl r9d,cl
+    dec r9d
+    movabs r8,1469598103934665603
+    movabs rcx,1099511628211
+    xor r11d,r11d
+.Ldhash:
+    movzx r10d,byte ptr [rsi+r11]
+    test r10d,r10d
+    jz .Ldhashed
+    xor r8,r10
+    imul r8,rcx
+    inc r11
+    jmp .Ldhash
+.Ldhashed:
+    mov rcx,[r12+8]
+    and r8,rcx
+.Ldprobe:
+    mov rax,[r12+r8*8+16]
+    test rax,rax
+    jz .Ldempty
+    sub rax,1
+    jo .Ldno
+    cmp qword ptr [r13+8],0
+    jl .Ldno
+    cmp rax,[r13+8]
+    jae .Ldno
+    mov r10,[r13+rax*8+16]
+    cmp r10,rsi
+    je .Ldfound
+    mov r11d,r10d
+    and r11d,4095
+    cmp r11d,4080
+    ja .Ldno
+    movdqu xmm2,[r10]
+    pcmpeqb xmm2,xmm0
+    pmovmskb r11d,xmm2
+    not r11d
+    test r11d,r9d
+    jz .Ldfound
+    inc r8
+    and r8,rcx
+    jmp .Ldprobe
+.Ldfound:
+    cmp qword ptr [r14+8],0
+    jl .Ldno
+    cmp rax,[r14+8]
+    jae .Ldno
+    mov [r14+rax*8+16],rdx
+    jmp .Ldyes
+.Ldempty:
+    mov rax,[r13+8]
+    cmp rax,[r14+8]
+    jne .Ldno
+    test rax,rax
+    js .Ldno
+    cmp rax,[r13]
+    jge .Ldno
+    cmp rax,[r14]
+    jge .Ldno
+    cmp rax,1073741823
+    jg .Ldno
+    lea r10,[rax+1]
+    lea r11,[rcx+1]
+    lea r11,[r11+r11*2]
+    shl r10,2
+    cmp r10,r11
+    jg .Ldno
+    mov [r13+rax*8+16],rsi
+    mov [r14+rax*8+16],rdx
+    inc rax
+    mov [r13+8],rax
+    mov [r14+8],rax
+    mov [r12+r8*8+16],rax
+.Ldyes:
+    mov rax,rdi
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Ldno:
+    pop r14
+    pop r13
+    pop r12
+.Lddecline:
+    xor eax,eax
+    ret
+
+.section .text.dictdispatch,"ax",@progbits
+.global dictdispatch
+dictdispatch:
+    endbr64
+    cmp qword ptr [rdi+8],3
+    jl .Ldispatchdecline
+    push r12
+    push r13
+    push r14
+    mov r12,[rdi+32]
+    test r12,r12
+    jz .Ldispatchno
+    mov r13,[rdi+16]
+    mov r14,[rdi+24]
+    mov rcx,[r12]
+    cmp rcx,64
+    jl .Ldispatchno
+    cmp rcx,1073741824
+    jg .Ldispatchno
+    dec rcx
+    cmp rcx,[r12+8]
+    jne .Ldispatchno
+    lea rax,[rcx+1]
+    test rax,rcx
+    jnz .Ldispatchno
+    mov r9d,esi
+    and r9d,4095
+    cmp r9d,4080
+    ja .Ldispatchno
+    pxor xmm1,xmm1
+    movdqu xmm0,[rsi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb r9d,xmm1
+    test r9d,r9d
+    jz .Ldispatchno
+    bsf ecx,r9d
+    mov r9d,2
+    shl r9d,cl
+    dec r9d
+    movabs r8,1469598103934665603
+    movabs rcx,1099511628211
+    xor r11d,r11d
+.Ldispatchhash:
+    movzx r10d,byte ptr [rsi+r11]
+    test r10d,r10d
+    jz .Ldispatchhashed
+    xor r8,r10
+    imul r8,rcx
+    inc r11
+    jmp .Ldispatchhash
+.Ldispatchhashed:
+    mov rcx,[r12+8]
+    and r8,rcx
+.Ldispatchprobe:
+    mov rax,[r12+r8*8+16]
+    test rax,rax
+    jz .Ldispatchempty
+    sub rax,1
+    jo .Ldispatchno
+    cmp qword ptr [r13+8],0
+    jl .Ldispatchno
+    cmp rax,[r13+8]
+    jae .Ldispatchno
+    mov r10,[r13+rax*8+16]
+    cmp r10,rsi
+    je .Ldispatchfound
+    mov r11d,r10d
+    and r11d,4095
+    cmp r11d,4080
+    ja .Ldispatchno
+    movdqu xmm2,[r10]
+    pcmpeqb xmm2,xmm0
+    pmovmskb r11d,xmm2
+    not r11d
+    test r11d,r9d
+    jz .Ldispatchfound
+    inc r8
+    and r8,rcx
+    jmp .Ldispatchprobe
+.Ldispatchfound:
+    cmp qword ptr [r14+8],0
+    jl .Ldispatchno
+    cmp rax,[r14+8]
+    jae .Ldispatchno
+    mov [r14+rax*8+16],rdx
+    jmp .Ldispatchyes
+.Ldispatchempty:
+    mov rax,[r13+8]
+    cmp rax,[r14+8]
+    jne .Ldispatchno
+    test rax,rax
+    js .Ldispatchno
+    cmp rax,[r13]
+    jge .Ldispatchno
+    cmp rax,[r14]
+    jge .Ldispatchno
+    cmp rax,1073741823
+    jg .Ldispatchno
+    lea r10,[rax+1]
+    lea r11,[rcx+1]
+    lea r11,[r11+r11*2]
+    shl r10,2
+    cmp r10,r11
+    jg .Ldispatchno
+    mov [r13+rax*8+16],rsi
+    mov [r14+rax*8+16],rdx
+    inc rax
+    mov [r13+8],rax
+    mov [r14+8],rax
+    mov [r12+r8*8+16],rax
+.Ldispatchyes:
+    mov rax,rdi
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Ldispatchno:
+    pop r14
+    pop r13
+    pop r12
+.Ldispatchdecline:
+
+.section .text.dictget,"ax",@progbits
+.global dictget
+dictget:
+    endbr64
+    cmp qword ptr [rdi+8],3
+    jl .Lgslow
+    cmp qword ptr [rdi+32],0
+    je .Lgslow
+    push rdi
+    push rsi
+    sub rsp,8
+    mov rdx,rsi
+    mov rsi,[rdi+16]
+    mov rdi,[rdi+32]
+    call _sov_dict_probe
+    add rsp,8
+    pop rsi
+    pop rdi
+    test rax,rax
+    js .Lgmissing
+    mov rcx,[rdi+24]
+    cmp qword ptr [rcx+8],0
+    jl .Lgslow
+    cmp rax,[rcx+8]
+    jae .Lgslow
+    mov rax,[rcx+rax*8+16]
+    ret
+.Lgmissing:
+    xor eax,eax
+    ret
+.Lgslow:
+
+# Allocation-free publication fast rejection. Real heap values keep the exact
+# mark walk in the source fallback. Signed comparisons mirror source semantics.
+.section .text.smallkeep,"ax",@progbits
+.global smallkeep
+smallkeep:
+    endbr64
+    cmp rdi,[rip+rt_base]
+    jl .Lkeepzero
+    mov rax,[rip+rt_base]
+    add rax,[rip+rt_off]
+    jo .Lkeepslow
+    cmp rdi,rax
+    jge .Lkeepzero
+    jmp .Lkeepslow
+.Lkeepzero:
+    xor eax,eax
+    ret
+.Lkeepslow:

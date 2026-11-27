@@ -671,6 +671,9 @@ _sov_arena_task_end rv:
 # struct field) raises the owning mark, so reclamation becomes conservative
 # exactly where escape is observed.
 _sov_keep_if_heap v:
+    return _sov_keep_if_heap_slow(v)
+
+_sov_keep_if_heap_slow v:
     if v < rt_base 
          return 0
     if v >= rt_base + rt_off 
@@ -1119,3 +1122,82 @@ _sov_secret_last_byte:
     if rt_secret_last is 0
         return 0 - 1
     return peek_byte(rt_secret_last, 0)
+
+# Dictionary ABI keeps its public list/index representation. The native
+# short-key probes use identical hashing, bounds traps and equality; larger
+# or guarded-page keys use these complete source bodies.
+_sov_dict_hash k:
+    h: 1469598103934665603
+    i: 0
+    b: peek_byte(k, 0)
+    as long as b is not 0
+        h: wrap_mul(bxor(h, b), 1099511628211)
+        i: i + 1
+        b: peek_byte(k, i)
+    return band(h, 9223372036854775807)
+_sov_dict_probe idx ks k:
+    return _sov_dict_probe_slow(idx,ks,k)
+_sov_dict_slot idx ks k:
+    return _sov_dict_slot_slow(idx,ks,k)
+_sov_dict_probe_slow idx ks k:
+    cap: peek_i64(idx, 0)
+    msk: peek_i64(idx, 8)
+    h: band(_sov_dict_hash(k), msk)
+    v: peek_i64(idx, 16 + h * 8)
+    as long as v is not 0
+        if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+             return v - 1
+        h: band(h + 1, msk)
+        v: peek_i64(idx, 16 + h * 8)
+    return 0 - 1
+_sov_dict_slot_slow idx ks k:
+    msk: peek_i64(idx, 8)
+    h: band(_sov_dict_hash(k), msk)
+    v: peek_i64(idx, 16 + h * 8)
+    as long as v is not 0
+        if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+             return h
+        h: band(h + 1, msk)
+        v: peek_i64(idx, 16 + h * 8)
+    return h
+
+# General decimal formatting: all signed values, one class-owned text block.
+# A short native positive lane is selected automatically on x86.
+_sov_num_text n:
+    return _sov_num_text_slow(n)
+_sov_num_text_slow n:
+    if n is 0
+        return "0"
+    if n is 0 - 9223372036854775807 - 1
+        return "-9223372036854775808"
+    neg: 0
+    x: n
+    if x < 0
+        neg: 1
+        x: 0 - x
+    out: _sov_heap_alloc(24)
+    i: 0
+    as long as x > 0
+        poke_byte(out,i,(x % 10) + 48)
+        i: i + 1
+        x: x / 10
+    if neg is 1
+        poke_byte(out,i,45)
+        i: i + 1
+    poke_byte(out,i,0)
+    j: 0
+    k: i - 1
+    as long as j < k
+        digit: peek_byte(out,j)
+        poke_byte(out,j,peek_byte(out,k))
+        poke_byte(out,k,digit)
+        j: j + 1
+        k: k - 1
+    return out
+
+
+# Zero asks the public dictionary body to execute its full slow path.
+_sov_dict_set_fast d k v:
+    return _sov_dict_set_fast_slow(d,k,v)
+_sov_dict_set_fast_slow d k v:
+    return 0

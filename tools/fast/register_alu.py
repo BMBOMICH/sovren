@@ -37,7 +37,11 @@ def emitter_probe(cc,t,core):
         return core[match.start():match.end()+end.start()]
     source='code: 0\nclen: 0\narena: 0\nloc_n: 2\nIR_VLOC_AT: 0\nIR_VSPILL_AT: 16\n'
     source+='safe_checks:\n  return 1\nlir_x_xhom v:\n  return 0\nlir_x_x2r r h:\n  return 0\n'
-    source+=''.join(task(n) for n in ('rr_rex','rr_me','imul_rr','overflow_guard','lir_x_lreg','lir_x_vslot','lir_x_vreg','lir_x_movrr','lir_x_getr','lir_x_dalu'))
+    # Force the real helper's label-capacity fallback in this isolated
+    # instruction encoder. The full cold-label path has a separate executable
+    # gate; these 8100 encodings also keep testing every inline overflow trap.
+    source+='cfg_n: 1\nCFG_MAX: 2\nlir_cold_n: 0\nlir_x_jcc_cc lab cc:\n  return 0\n'
+    source+=''.join(task(n) for n in ('rr_rex','rr_me','imul_rr','overflow_guard','lir_x_cold_overflow','lir_x_lreg','lir_x_vslot','lir_x_vreg','lir_x_movrr','lir_x_getr','lir_x_dalu'))
     body=['main:','  code: _sov_alloc(128)','  arena: _sov_alloc(32)','  poke_i32(arena,20,2)','  poke_i32(arena,24,3)','  hs: _sov_alloc(80)','  ops: _sov_alloc(72)']
     body += [f'  poke_i64(hs,{i*8},{v})' for i,v in enumerate(HOMES)]
     body += [f'  poke_i64(ops,{i*8},{v})' for i,v in enumerate(OPS)]

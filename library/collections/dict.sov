@@ -6,14 +6,7 @@ use string
 # 2-element dicts still work: find falls back to a linear scan and set
 # grows the index slot lazily.
 dictx_hash k:
-    h: 1469598103934665603
-    i: 0
-    b: peek_byte(k, 0)
-    as long as b is not 0
-        h: wrap_mul(bxor(h, b), 1099511628211)
-        i: i + 1
-        b: peek_byte(k, i)
-    return band(h, 9223372036854775807)
+    return _sov_dict_hash(k)
 dict_new:
     d: _sov_alloc(40)
     poke_i64(d, 0, 3)
@@ -31,26 +24,9 @@ dictx_idx d:
         return 0
     return bounds_i64(d + 16, 2, peek_i64(d, 8))
 dictx_probe idx ks k:
-    cap: peek_i64(idx, 0)
-    msk: peek_i64(idx, 8)
-    h: band(dictx_hash(k), msk)
-    v: peek_i64(idx, 16 + h * 8)
-    as long as v is not 0
-        if str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
-             return v - 1
-        h: band(h + 1, msk)
-        v: peek_i64(idx, 16 + h * 8)
-    return 0 - 1
+    return _sov_dict_probe(idx,ks,k)
 dictx_slot idx ks k:
-    msk: peek_i64(idx, 8)
-    h: band(dictx_hash(k), msk)
-    v: peek_i64(idx, 16 + h * 8)
-    as long as v is not 0
-        if str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
-             return h
-        h: band(h + 1, msk)
-        v: peek_i64(idx, 16 + h * 8)
-    return h
+    return _sov_dict_slot(idx,ks,k)
 dictx_rebuild d ncap:
     ks: dict_keys(d)
     p: _sov_heap_alloc(16 + ncap * 8)
@@ -82,6 +58,10 @@ dict_find d k:
         i: i + 1
     return 0 - 1
 dict_set d k v:
+    return _sov_dict_set(d,k,v)
+_sov_dict_set d k v:
+    return _sov_dict_set_slow(d,k,v)
+_sov_dict_set_slow d k v:
     ks: dict_keys(d)
     vs: dict_vals(d)
     idx: dictx_idx(d)
@@ -97,6 +77,23 @@ dict_set d k v:
     if i >= 0
         list_set(vs, i, v)
         return d
+    # Both vectors and the index have spare room on the common insertion
+    # path. Preserve lengths and the stable public three-list representation;
+    # legacy dictionaries and all growth paths retain the full helpers below.
+    if idx is not 0
+        dn: peek_i64(ks,8)
+        dc: peek_i64(idx,0)
+        if dn >= 0 and dn < 2305843009213693950
+            if dc >= 0 and dc <= 3074457345618258602
+                if dn is peek_i64(vs,8)
+                    if dn < peek_i64(ks,0) and dn < peek_i64(vs,0)
+                        if (dn + 1) * 4 <= dc * 3
+                            poke_i64(ks,16 + dn * 8,k)
+                            poke_i64(vs,16 + dn * 8,v)
+                            poke_i64(ks,8,dn + 1)
+                            poke_i64(vs,8,dn + 1)
+                            poke_i64(idx,16 + h * 8,dn + 1)
+                            return d
     ks: list_add(ks, k)
     vs: list_add(vs, v)
     list_set(d, 0, ks)
@@ -112,6 +109,10 @@ dict_set d k v:
     poke_i64(idx, 16 + h * 8, cnt)
     return d
 dict_get d k:
+    return _sov_dict_get(d,k)
+_sov_dict_get d k:
+    return _sov_dict_get_slow(d,k)
+_sov_dict_get_slow d k:
     i: dict_find(d, k)
     if i < 0 
          return 0

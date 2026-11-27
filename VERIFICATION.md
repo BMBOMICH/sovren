@@ -4958,3 +4958,33 @@ All **10/10 numeric ceilings** in the current section 4A.4 inventory are met, in
 These are new pinned domain benchmarks. TLS timings are not complete RFC/PKIX certification, and the pthread host is not a public Sovren spawn API. Measured domain performance gaps are retained. In particular, verified TLS handshakes/transport can be substantially slower than OpenSSL. The audited domain benchmark inventory is complete for these named fixtures.
 
 Compiler SHA-256: x86-64 `0c16cba78ce51588e2813ed62307b37056af6b69792e37ba0d78ddacc64a0718`; ARM64 `77ea269012efcbd65851764011f6c280c7907bb1d6294503230f5e04fd5feaa9`. Native ARM64 throughput remains unverified because this environment exposes x86-64 hardware and ARM64 QEMU only.
+
+## 2026-11-27 — Agent 2 checked lowering, guarded vectors and runtime follow-up
+
+This fresh batch supersedes the preceding Agent 2 measurements. It does not close absent November 17 fixtures. The complete default sweep passes **98/98** with source-rebuilt test images. Both compiler generations reproduce. Math, blur, integer/floating matmul, memory set/copy and find remain green.
+
+The bounded inliner now preserves ordered memory/global stores and unknown branches, including checked exceptions and module wrappers. Constant branch cleanup rebuilds CFG reachability before removing unreachable blocks. Call fixup tables have disjoint guarded storage, cover more than 8,192 call sites, and retain diagnostics through cloning. Immutable integer parameters can use three preserved registers; global publication is a hidden call barrier. Allocation-free arena wrappers can skip complete balanced argument saves/restores. Forward overflow branches share a cold per-task trap; tail-entry labels remain distinct.
+
+SSE2 byte equality/inequality reductions retain guard-page and overflow behavior. FNV uniform-byte blocks validate every input byte before applying exact 256-step affine composition; arbitrary data and checked multiplication retain scalar execution. The independent oracle covers every byte/low-state pair and multiple full-width states. Short string and dictionary runtime paths preserve page boundaries, checked indices and source fallbacks. Single-use materialized text can be released only after an exact closed-entry lifetime proof; allocations and copies still occur. Decimal text uses compact allocations. Native assembly is generated reproducibly from checked-in assembly sources.
+
+| Current fixture | Sovren ms | GCC ms | old-cport ms | Sovren/GCC |
+| --- | ---: | ---: | ---: | ---: |
+| lcg | 109.715 | 200.476 | 293.878 | 0.547 |
+| fnv | 24.274 | 31.735 | 105.890 | 0.765 |
+| fib | 2.542 | 12.544 | 36.666 | 0.203 |
+| tak | 2.555 | 4.072 | 7.068 | 0.627 |
+| bintrees18 | 430.220 | 153.479 | unavailable | 2.803 |
+| sortqs | 70.206 | 111.808 | 86.960 | 0.628 |
+| findscan | 30.559 | 210.941 | 3302.763 | 0.145 |
+| dict100k | 34.880 | 14.961 | unavailable | 2.331 |
+| divbench | 185.259 | 385.941 | 430.867 | 0.480 |
+| loopsum | 5.414 | 23.235 | 58.444 | 0.233 |
+| alloc | 26.837 | 45.135 | 351.619 | 0.595 |
+| strcat | 90.891 | 521.050 | unavailable | 0.174 |
+| io | 36.388 | 29.719 | unavailable | 1.224 |
+
+Ten of thirteen current integer fixtures meet GCC parity. Trees, dictionary and I/O remain measured misses. Warm public AES/SHA/ChaCha, FP dot and buffer throughput also retain their measured gaps; no broad parity completion is claimed. Missing historical fixture comparisons and native ARM64 timings remain unverified for the reasons above.
+
+All 10/10 currently auditable numeric roofline ceilings pass; logical work, transformed dependence graphs, kernel/process timing scopes and hardware model qualifications remain explicit in agent2-roofline-inventory.json. The regex/LZ4/HTTP/TLS/contention audit continues to execute actual pinned implementations and independent oracles.
+
+Compiler SHA-256: x86-64 `1a3cfbce235c28a5f08269a37b7c8b204060b37a3fc3ea8fcb1666c41475a2e0`; ARM64 `d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2`. Exact source pins, complete bytes/hashes and fresh serial alternating samples are checked by tools/fast/agent2_report.py. The locked old-cport and assembler were untouched. No public optimization flags, disk caches or gates were added or weakened. All test activity uses the shared WSL lock, 1-GiB cap and 15-second bounded individual children.

@@ -15,7 +15,7 @@ from intervals import DEFS, reference
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 MASK=(1<<64)-1
-CALLS={41,58,59,60}
+CALLS={28,41,58,59,60}
 TRACE='''  print 951
   print task_id
   print f

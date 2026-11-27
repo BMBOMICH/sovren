@@ -339,8 +339,11 @@ B_START: 16782336
 PL: 16783360
 LV: 16816128
 RT: 16848896
-CF_POS: 17408000
-CF_ID: 17472000
+# Five disjoint 1-MiB site tables in the unused post-code window.
+# The old 64,000-byte strides overlapped before their 8,192-entry guard.
+CF_MAX: 131072
+CF_POS: 202000000
+CF_ID: 203048576
 DPOS_AT: 18432000
 LOC_PTR: 17825792
 # Wave 4F: per-function fixup arena.  Each of the seven lanes is FX_MAX
@@ -391,9 +394,10 @@ NAME_AT: 62918656
 DEF_MAX: 128
 B_DFR: 16779776
 B_AR: 16780800
-CF_ARGC: 17536000
-CF_FROM: 17600000
-CF_SRC: 17734000
+CF_ARGC: 204097152
+CF_FROM: 205145728
+CF_SRC: 206194304
+CF_WRAP: 207242880
 REACH: 17668608
 # §4.0.2 test-only switch: 1 compiles the optimization passes out of the build so
 # compiler.noopt can measure T_noopt against T_opt.  A source constant, never a
@@ -410,6 +414,7 @@ NOOPT: 0
 # fallback.
 DCE_HASH: 40000000
 DCE_EDGE: 40600000
+DCE_MAX: 131072
 PSN: 17684992
 # N31: enum variant tables and match end-jump holes (free gap before LOC_PTR)
 ENUM_AT: 17700000
@@ -1979,12 +1984,13 @@ addr_task id:
   poke_byte(code,clen+1,141)
   poke_byte(code,clen+2,5)
   clen: clen+7
-  if cf_n < 8192
+  if cf_n < CF_MAX
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,255)
     poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,epos)
+    poke_i64(arena + CF_WRAP,cf_n * 8,0)
     cf_n: cf_n + 1
   if not 
        bad: 31
@@ -2081,12 +2087,13 @@ call_task id argc:
   pos: clen + 1
   poke_i64(code,clen,232)
   clen: clen+5
-  if cf_n < 8192
+  if cf_n < CF_MAX
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
     poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,epos)
+    poke_i64(arena + CF_WRAP,cf_n * 8,0)
     cf_n: cf_n + 1
   if not 
        bad: 31
@@ -8111,6 +8118,22 @@ arl_nop i:
   p: peek_i64(cf_pos, i * 8) - 1
   if peek_byte(code,p) is not 232
        return 0
+  aw: peek_i64(arena + CF_WRAP,i * 8)
+  if aw > 0
+    aw_start: bshr(aw,8)
+    aw_len: band(aw,255)
+    if aw_len >= 7 and aw_len <= 129
+      if aw_start <= p and p + 5 <= aw_start + aw_len
+        # Only the lowering owner records these complete, balanced wrappers.
+        # An allocation-free task can skip argument saves and restores too.
+        # A short jump preserves every register and flag at the boundaries.
+        poke_byte(code,aw_start,235)
+        poke_byte(code,aw_start + 1,aw_len - 2)
+        aw_i: 2
+        as long as aw_i < aw_len
+          poke_byte(code,aw_start + aw_i,144)
+          aw_i: aw_i + 1
+        return 0
   poke_byte(code, p, 144)
   poke_byte(code, p + 1, 144)
   poke_byte(code, p + 2, 144)
@@ -9156,13 +9179,15 @@ lir_lab_clear n:
 # is always correct and costs only the load the slot form already emitted.  Step
 # 4 gives those values a callee-saved home instead.
 
-# C3b-2: a printer row calls the prelude, so it clobbers the caller-saved
-# half exactly as a CALL row does and the interval scan must treat it as one.
+# Printers and arena-protected global publication can call runtime helpers.
+# Treat every global store as a call barrier before register allocation:
+# keep_if_heap_code clobbers argument registers even when its value is an
+# integer. Forwarded SSA values crossing publication need preserved homes.
 lir_x_iscall op:
   # One bit per opcode replaces repeated branch-chain classification.
   if op < 0 or op > 63
     return 0
-  return band(bshr(2017614832085237760,op),1)
+  return band(bshr(2017614832353673216,op),1)
 # P2.4 step 1 -- live intervals, per task, before anything is emitted.
 #
 # Every row defines at most one value and names at most two, so a value's life is
@@ -9855,7 +9880,8 @@ lir_x_cnst2 op a b:
 #-- C3b-2b-2: pure-task IR summaries, specialization and body inlining --------
 # A summary contains at most 120 rows / 120 values / 32 locals. Read-only
 # memory/global rows retain their exact call-site ordering and checked traps.
-# Stores, addresses of locals, opaque intrinsics and resource effects are
+# Ordered memory/global stores may be cloned, but never evaluated.
+# Addresses of locals, opaque intrinsics and scoped resource effects are
 # rejected. Calls may target this task or an already validated pure summary. Pure binary64 rows are cloned without integer evaluation.  Parameters are raw local slots, never value ids.
 # Forward-only control flow may be evaluated for known arguments. A branch
 # may be cloned away only when its condition is known after substituting the
@@ -9898,6 +9924,10 @@ ips_save f n:
   if task_id >= 8192
     return 0
   poke_i64(arena + IPS_TAB,task_id * 16,0)
+  # The guarded matrix lowering is cheaper than cloning its scalar loops.
+  # Keep the semantic IR idiom callable so callers retain that native body.
+  if lir_x_matrix(f,n) is 1
+    return 0
   if hi is not 0
     return 0
   if hc_at is not 0
@@ -9973,7 +10003,9 @@ ips_save f n:
       ipss_ok: 1
     if ips_freads(ipss_op) > 0
       ipss_ok: 1
-    if ipss_op is IROP_LD_GLOB
+    if ipss_op is IROP_LD_GLOB or ipss_op is IROP_ST_GLOB
+      ipss_ok: 1
+    if ipss_op is IROP_LEA_GLOB
       ipss_ok: 1
     if ipss_op is IROP_CALL and ipss_i is not ipss_mark
       if IPS_RECUR is 0
@@ -9983,11 +10015,39 @@ ips_save f n:
         return 0
       if ipss_target is not task_id
         if peek_i64(arena + IPS_TAB,ipss_target * 16) is 0
-          return 0
-    if ipss_op is IROP_MEM_LD or ipss_op is IROP_CALL
+          # Fixed read-only or heap-owned result ABIs are independent of
+          # an elided wrapper arena. Scoped allocation/list growth is not.
+          ipss_fixed: 0
+          if ipss_target is sym_find("_sov_strcat",11)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_strlen",11)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_num_text",13)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_str_eq",11)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_starts_with",16)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_list_len",13)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_list_get",13)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_dict_hash",14)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_dict_probe",15)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_dict_slot",14)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_dict_set",13)
+            ipss_fixed: 1
+          if ipss_target is sym_find("_sov_dict_get",13)
+            ipss_fixed: 1
+          if ipss_fixed is 0
+            return 0
+    if ipss_op is IROP_MEM_LD or ipss_op is IROP_MEM_ST or ipss_op is IROP_CALL
       ipss_pk: band(bshr(ipss_w1,32),16777215) - 1
       ipss_an: band(ipss_pk,15)
-      if ipss_op is IROP_MEM_LD
+      if ipss_op is IROP_MEM_LD or ipss_op is IROP_MEM_ST
         if ipss_an < 2 or ipss_an > 4
           return 0
       if ipss_an > 7
@@ -10050,7 +10110,7 @@ ips_save f n:
     if ipss_op is IROP_JMP
       ipss_w1: ipss_w1 - ir_lab_base * 256
     if ipss_i is not ipss_mark
-      if ipss_op is IROP_MEM_LD or ipss_op is IROP_CALL
+      if ipss_op is IROP_MEM_LD or ipss_op is IROP_MEM_ST or ipss_op is IROP_CALL
         ipss_pk: band(bshr(ipss_w1,32),16777215) - 1
         ipss_aj: band(ipss_pk,15)
         ipss_ak: bshr(ipss_pk,4)
@@ -10107,7 +10167,7 @@ ips_eval at count mode block out:
     ipse_op: band(ipse_w0,255)
     # A load may fault or observe a call-site mutation. Never evaluate or
     # discard it while specializing even when its result is dead.
-    if ipse_op is IROP_MEM_LD or ipse_op is IROP_LD_GLOB or ipse_op is IROP_CALL
+    if ipse_op is IROP_MEM_LD or ipse_op is IROP_LD_GLOB or ipse_op is IROP_LEA_GLOB or ipse_op is IROP_CALL
       return 0 - 1
     if ipse_op is IROP_MEM_ST or ipse_op is IROP_ST_GLOB
       return 0 - 1
@@ -10527,7 +10587,8 @@ ips_clone id at count block out:
             if ipc_op is IROP_ST_LOC
               ipc_d: ipc_d + ipc_slots
             if not
-              ipc_d: ipc_d + ipc_base
+              if ipc_op is not IROP_ST_GLOB
+                ipc_d: ipc_d + ipc_base
           if ipc_op is IROP_LABEL or ipc_op is IROP_JMP or ipc_op is IROP_BR
             ipc_a: ipc_a + ir_lab_base + ipc_labels
             if ipc_op is IROP_BR
@@ -10536,7 +10597,7 @@ ips_clone id at count block out:
             if ipc_op is IROP_LD_LOC
               ipc_a: ipc_a + ipc_slots
             if not
-              if ipc_op is IROP_MEM_LD or ipc_op is IROP_CALL
+              if ipc_op is IROP_MEM_LD or ipc_op is IROP_MEM_ST or ipc_op is IROP_CALL
                 ipc_an: band(ipc_b - 1,15)
                 ipc_saved: ir_arg_head
                 ir_arg_head: 0 - 1
@@ -10550,7 +10611,7 @@ ips_clone id at count block out:
                 if ipc_op is IROP_CALL
                   poke_i32(arena + IR_VSRC_AT,ipc_d * 4,peek_i32(arena + IPS_MEM,(at + ipc_i) * 32 + 28))
               if not
-                if ipc_op is not IROP_LD_GLOB
+                if ipc_op is not IROP_LD_GLOB and ipc_op is not IROP_LEA_GLOB
                   if ipc_op is not IROP_CONST_I and ipc_op is not IROP_CONST_F
                     ipc_a: ipc_a + ipc_base
                     if ipc_op >= 3 and ipc_op <= 24
@@ -11051,12 +11112,13 @@ lir_x_call id argc:
   lir_c_pos: clen + 1
   poke_i64(code,clen,232)
   clen: clen + 5
-  if cf_n < 8192
+  if cf_n < CF_MAX
     poke_i64(cf_pos,cf_n * 8,lir_c_pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
     poke_i64(cf_from,cf_n * 8,lir_cf_from)
     poke_i64(cf_src,cf_n * 8,0)
+    poke_i64(arena + CF_WRAP,cf_n * 8,0)
     cf_n: cf_n + 1
   if not
        bad: 31
@@ -12944,6 +13006,10 @@ lir_x_ipval v s up:
   return 0
 # 1 when pool home h has an unrelated live interval over [beg,end].
 lir_x_ipbusy h beg end s up:
+  # A negative owner reserves a whole-task immutable local home.
+  if h > 0 and h <= LIR_REGN
+    if peek_i64(arena + IR_ROCC_AT,(h - 1) * 8) < 0
+      return 1
   lib_top: ir_vn + 1
   if lib_top > IR_VMAX
     lib_top: IR_VMAX
@@ -13183,6 +13249,62 @@ lir_x_copies f n:
     lir_iv_ok: 0
   return lcp_changed
 
+# Immutable parameters are stable across every branch, loop and call. Reserve
+# callee-saved homes before the SSA scan, then map every load to that home.
+# A mutable/secret parameter or any address-taken frame keeps memory semantics.
+# Three homes leave two preserved registers for ordinary live-through values.
+lir_x_pprom f n:
+  lpp_i: f
+  as long as lpp_i < n
+    if band(peek_i64(ir_base + lpp_i * 16,0),255) is IROP_LEA_LOC
+      return 0
+    lpp_i: lpp_i + 1
+  lpp_count: 0
+  lpp_i: f
+  as long as lpp_i < n
+    lpp_p: ir_base + lpp_i * 16
+    lpp_w0: peek_i64(lpp_p,0)
+    lpp_w1: peek_i64(lpp_p,8)
+    if band(lpp_w0,255) is IROP_PARAM
+      lpp_s: band(bshr(lpp_w0,48),65535) + band(lpp_w1,255) * 65536 - 1
+      if lpp_s >= 0 and lpp_s < loc_n and lpp_s < 4096
+        if band(peek_byte(loc_t,lpp_s),10) is 0
+          if lir_x_lhom(lpp_s) is 0
+            lpp_reads: 0
+            lpp_mut: 0
+            lpp_j: f
+            as long as lpp_j < n
+              lpp_q: ir_base + lpp_j * 16
+              lpp_q0: peek_i64(lpp_q,0)
+              lpp_q1: peek_i64(lpp_q,8)
+              lpp_op: band(lpp_q0,255)
+              if lpp_op is IROP_ST_LOC
+                if band(bshr(lpp_q0,48),65535) + band(lpp_q1,255) * 65536 is lpp_s + 1
+                  lpp_mut: 1
+              if lpp_op is IROP_LD_LOC
+                if band(bshr(lpp_q1,8),16777215) is lpp_s + 1
+                  lpp_reads: lpp_reads + 1
+              lpp_j: lpp_j + 1
+            if lpp_mut is 0 and lpp_reads >= 2
+              lpp_h: 5 + lpp_count
+              poke_i32(arena + IR_LHOM_AT,lpp_s * 4,lpp_h)
+              poke_i64(arena + IR_ROCC_AT,(lpp_h - 1) * 8,0 - 1)
+              lcr_mask: bor(lcr_mask,bshl(1,lpp_h - 5))
+              lpp_j: f
+              as long as lpp_j < n
+                lpp_q: ir_base + lpp_j * 16
+                if band(peek_i64(lpp_q,0),255) is IROP_LD_LOC
+                  if band(bshr(peek_i64(lpp_q,8),8),16777215) is lpp_s + 1
+                    lpp_v: band(bshr(peek_i64(lpp_q,0),48),65535) + band(peek_i64(lpp_q,8),255) * 65536
+                    if lpp_v > 0 and lpp_v <= IR_VMAX
+                      poke_i32(arena + IR_VLOC_AT,lpp_v * 4,lpp_h)
+                lpp_j: lpp_j + 1
+              lpp_count: lpp_count + 1
+              if lpp_count is 3
+                return lpp_count
+    lpp_i: lpp_i + 1
+  return lpp_count
+
 lir_x_alloc f n:
   lcr_mask: 0
   lcr_pad: 0
@@ -13208,6 +13330,7 @@ lir_x_alloc f n:
     poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
     lxa_r: lxa_r + 1
   dummy: lir_x_lprom(f,n)
+  dummy: lir_x_pprom(f,n)
   dummy: lir_x_fvals(f,n)
   # first call row at or after f; advanced in step with the row walk below
   lxa_nc: f
@@ -13525,6 +13648,7 @@ lir_x_ret cs:
   # a task that carries the marker.  rax holds the return value, so two pushes
   # keep it and keep rsp sixteen-byte aligned across the call.
   if lir_ret_arb is 2
+    lra_start: clen
     poke_byte(code,clen,80)
     poke_byte(code,clen + 1,80)
     poke_byte(code,clen + 2,72)
@@ -13535,6 +13659,8 @@ lir_x_ret cs:
     poke_byte(code,clen,88)
     poke_byte(code,clen + 1,88)
     clen: clen + 2
+    if cf_n > 0
+      poke_i64(arena + CF_WRAP,(cf_n - 1) * 8,lra_start * 256 + clen - lra_start)
   if cs >= 0
     dummy: emit_canary_check(cs)
   poke_byte(code,clen,201)
@@ -13801,6 +13927,16 @@ rr_slo oc v:
 # shifts want cl and div/mod want rdx:rax, so those keep the rax/rcx shape.
 # A comparison ends in cmp_tail, whose setcc leaves the flag result in rax --
 # which is where a spilled destination is stored from anyway.
+# Forward-taken only on overflow: ordinary checked arithmetic falls through.
+# The lowered function owns a single cold ud2 after all normal epilogues.
+lir_cold_n: 0
+lir_x_cold_overflow:
+  if safe_checks() is 0
+    return 0
+  if cfg_n + 1 >= CFG_MAX
+    return overflow_guard()
+  lir_cold_n: lir_cold_n + 1
+  return lir_x_jcc_cc(cfg_n + 1,0)
 lir_x_binm op u0 u1:
   if op >= 3
     if op <= 10
@@ -13823,17 +13959,17 @@ lir_x_binm op u0 u1:
   if op is 16
     lir_x_getr(0,u0)
     dummy: rr_slo(3,u1)
-    dummy: overflow_guard()
+    dummy: lir_x_cold_overflow()
     return 1
   if op is 17
     lir_x_getr(0,u0)
     dummy: rr_slo(43,u1)
-    dummy: overflow_guard()
+    dummy: lir_x_cold_overflow()
     return 1
   if op is 18
     lir_x_getr(0,u0)
     dummy: imul_slo(u1)
-    dummy: overflow_guard()
+    dummy: lir_x_cold_overflow()
     return 1
   if op is 22
     lir_x_getr(0,u0)
@@ -13890,7 +14026,7 @@ lir_x_dalu op dv u0 u1:
     dummy: rr_me(lda_oc,lda_r,dv)
   if op >= 16
     if op <= 18
-      dummy: overflow_guard()
+      dummy: lir_x_cold_overflow()
   return 1
 
 # Constant div/mod in the IR allocator's scratch bank only. The parser's
@@ -14065,12 +14201,12 @@ lir_x_dimm op d u0 v:
       dummy: lir_x_getr(lir_x_vreg((d)),u0)
       dummy: lir_x_aimm(lir_x_vreg((d)),lxi_dg,v)
       if lxi_gu is 1
-        dummy: overflow_guard()
+        dummy: lir_x_cold_overflow()
       return 1
     dummy: lir_x_getr(0,u0)
     dummy: lir_x_aimm(0,lxi_dg,v)
     if lxi_gu is 1
-      dummy: overflow_guard()
+      dummy: lir_x_cold_overflow()
     lir_x_put(d)
     return 1
   if op is 18
@@ -14082,16 +14218,16 @@ lir_x_dimm op d u0 v:
       if not
         dummy: lir_x_getr(0,u0)
         dummy: lir_x_imul_imm(0,0,v)
-      dummy: overflow_guard()
+      dummy: lir_x_cold_overflow()
       return 1
     if lir_x_vreg((d)) > 0
       dummy: lir_x_getr(lir_x_vreg((d)),u0)
       dummy: lir_x_imul_imm(lir_x_vreg((d)),lir_x_vreg((d)),v)
-      dummy: overflow_guard()
+      dummy: lir_x_cold_overflow()
       return 1
     dummy: lir_x_getr(0,u0)
     dummy: lir_x_imul_imm(0,0,v)
-    dummy: overflow_guard()
+    dummy: lir_x_cold_overflow()
     lir_x_put(d)
     return 1
   lxi_dr: lir_x_vreg(d)
@@ -14592,6 +14728,7 @@ lir_vec_k: 0
 lir_vec_m0: 0 - 1
 lir_vec_m1: 0 - 1
 lir_vec_scale: 3
+lir_vec_byte: 0
 lir_x_vdef v:
   lvf_j: 0
   as long as lvf_j < 8
@@ -14654,8 +14791,12 @@ lir_x_vec_mem v head edge:
     return 0 - 1
   if band(bshr(lvm_w0,8),255) is TW_PTR
     return 0 - 1
-  if band(bshr(lvm_w0,8),255) is MW_BYTE
-    return 0 - 1
+  if lir_vec_scale is 0
+    if band(bshr(lvm_w0,8),255) is not MW_BYTE
+      return 0 - 1
+  if lir_vec_scale is not 0
+    if band(bshr(lvm_w0,8),255) is MW_BYTE
+      return 0 - 1
   if lir_vec_scale is 2
     if band(bshr(lvm_w0,8),255) is not MW_I32
       return 0 - 1
@@ -14664,7 +14805,8 @@ lir_x_vec_mem v head edge:
       return 0 - 1
   lvm_sp: band(bshr(lvm_w1,56),255)
   if lvm_sp is not 16 + lir_vec_scale
-    return 0 - 1
+    if lir_vec_scale is not 0 or lvm_sp is not 0
+      return 0 - 1
   lvm_pk: band(bshr(lvm_w1,32),16777215) - 1
   if band(lvm_pk,15) is not 2
     return 0 - 1
@@ -14694,7 +14836,7 @@ lir_x_vec_mem v head edge:
   lir_vec_m1: lvm_r
   lir_vec_b: lvm_s
   return 1
-lir_x_vec_match head n:
+lir_x_vec_linear head n:
   lir_vec_k: 0
   lir_vec_i: 0 - 1
   lir_vec_s: 0 - 1
@@ -14780,7 +14922,8 @@ lir_x_vec_match head n:
   lvx_ns: lir_x_srslot(lir_vec_n)
   if lvx_ns < 0
     if lir_x_imv(lir_vec_n) < 0
-      return 0
+      if lir_x_vec_base(lir_vec_n,head,lvx_edge) < 0
+        return 0
   if lvx_ns is lir_vec_i
     return 0
   if lvx_ns is lir_vec_s
@@ -14800,8 +14943,26 @@ lir_x_vec_match head n:
     lvx_r1: peek_i64(lvx_rp,8)
     lvx_a: band(bshr(lvx_r1,8),16777215)
     lvx_b: band(bshr(lvx_r1,32),16777215)
-    if lir_x_srslot(lvx_a) is not lir_vec_s
-      return 0
+    # FNV-1a is a wrapping XOR/multiply reduction. A guarded uniform-run
+    # prefix composes its 256-step affine transition; arbitrary bytes retain
+    # the scalar recurrence and every byte is still read.
+    if lvx_rop is 24
+      if lir_x_uconst(lvx_b) is 1099511628211
+        lvx_xor: lir_x_vdef(lvx_a)
+        if lvx_xor > lvx_br and lvx_xor < lvx_root
+          lvx_xp: ir_base + lvx_xor * 16
+          if band(peek_i64(lvx_xp,0),255) is 12
+            lvx_x1: peek_i64(lvx_xp,8)
+            lvx_xa: band(bshr(lvx_x1,8),16777215)
+            lvx_xb: band(bshr(lvx_x1,32),16777215)
+            if lir_x_srslot(lvx_xa) is lir_vec_s
+              lir_vec_k: 14
+              lir_vec_scale: 0
+              lvx_mul: lvx_xor
+              lvx_b: lvx_xb
+    if lir_vec_k is not 14
+      if lir_x_srslot(lvx_a) is not lir_vec_s
+        return 0
     if lvx_rop is 22
       lir_vec_k: 1
     if lvx_rop is 16
@@ -14944,6 +15105,12 @@ lir_x_vec_match head n:
     if lvx_ok is 0
       lir_vec_k: 0
       return 0
+    if lir_vec_k is 14
+      if lir_x_defs(lvx_op) is 1
+        lvx_v: band(bshr(lvx_w0,48),65535) + band(lvx_w1,255) * 65536
+        if peek_i64(arena + IR_VLU_AT,lvx_v * 8) > lvx_edge
+          lir_vec_k: 0
+          return 0
     if lvx_j < lvx_br
       if lvx_op is not IROP_CONST_I
         if lvx_op is not IROP_LD_LOC
@@ -14987,6 +15154,189 @@ lir_x_vec_match head n:
       lir_vec_k: 0
       return 0
   return lir_vec_k
+# Byte predicate reductions retain the scalar loop as their checked tail.
+# The proof admits exactly one invariant-address byte read, one conditional
+# unit counter update, one induction update and the two controlling branches.
+lir_x_vec_byte head n:
+  lir_vec_k: 0
+  lir_vec_i: 0 - 1
+  lir_vec_s: 0 - 1
+  lir_vec_a: 0 - 1
+  lir_vec_b: 0 - 1
+  lir_vec_d: 0 - 1
+  lvb_lab: band(bshr(peek_i64(ir_base + head * 16,8),8),16777215)
+  lvb_edge: head + 1
+  as long as lvb_edge < n
+    lvb_op: band(peek_i64(ir_base + lvb_edge * 16,0),255)
+    if lvb_edge - head > 64
+      return 0
+    if lvb_op is IROP_JMP
+      if band(bshr(peek_i64(ir_base + lvb_edge * 16,8),8),16777215) is lvb_lab
+        leave
+      return 0
+    lvb_edge: lvb_edge + 1
+  if lvb_edge >= n
+    return 0
+  if lir_x_ipup(lvb_edge - 1) is 0
+    return 0
+  lir_vec_i: lir_ip_slot
+  lvb_up: lir_x_vdef(lir_ip_src)
+  lvb_br: 0 - 1
+  lvb_if: 0 - 1
+  lvb_store: 0 - 1
+  lvb_j: head + 1
+  as long as lvb_j < lvb_edge
+    lvb_p: ir_base + lvb_j * 16
+    lvb_w0: peek_i64(lvb_p,0)
+    lvb_w1: peek_i64(lvb_p,8)
+    lvb_op: band(lvb_w0,255)
+    if lvb_op is IROP_BR
+      if band(bshr(lvb_w0,16),255) is not F_IFZ
+        return 0
+      if lvb_br < 0
+        lvb_br: lvb_j
+      if not
+        if lvb_if >= 0
+          return 0
+        lvb_if: lvb_j
+    if lvb_op is IROP_ST_LOC
+      if lvb_j is not lvb_edge - 1
+        if lvb_store >= 0
+          return 0
+        if lir_x_ipup(lvb_j) is 0
+          return 0
+        lir_vec_s: lir_ip_slot
+        lvb_root: lir_x_vdef(lir_ip_src)
+        lvb_store: lvb_j
+    lvb_j: lvb_j + 1
+  if lvb_br < 0 or lvb_if < 0 or lvb_store < 0
+    return 0
+  if lir_vec_i is lir_vec_s
+    return 0
+  lvb_exit: band(bshr(peek_i64(ir_base + lvb_br * 16,8),8),16777215) - ir_lab_base
+  lvb_skip: band(bshr(peek_i64(ir_base + lvb_if * 16,8),8),16777215) - ir_lab_base
+  if lvb_exit < 1 or lvb_exit > cfg_n or lvb_skip < 1 or lvb_skip > cfg_n
+    return 0
+  if peek_i64(arena + IR_LROW_AT,lvb_exit * 8) is not lvb_edge + 1
+    return 0
+  if peek_i64(arena + IR_LROW_AT,lvb_skip * 8) is not lvb_store + 1
+    return 0
+  if lvb_store <= lvb_if or lvb_root <= lvb_if
+    return 0
+  lvb_cmp: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_br * 16,8),32),16777215))
+  if lvb_cmp <= head or lvb_cmp >= lvb_br
+    return 0
+  lvb_cp: ir_base + lvb_cmp * 16
+  if band(peek_i64(lvb_cp,0),255) is not 9
+    return 0
+  lvb_cw: peek_i64(lvb_cp,8)
+  if lir_x_srslot(band(bshr(lvb_cw,8),16777215)) is not lir_vec_i
+    return 0
+  lir_vec_n: band(bshr(lvb_cw,32),16777215)
+  lvb_ns: lir_x_vec_base(lir_vec_n,head,lvb_edge)
+  if lvb_ns < 0
+    if lir_x_imv(lir_vec_n) < 0
+      return 0
+  if lvb_ns is lir_vec_i or lvb_ns is lir_vec_s
+    return 0
+  lvb_pred: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_if * 16,8),32),16777215))
+  if lvb_pred <= lvb_br or lvb_pred >= lvb_if
+    return 0
+  lvb_pp: ir_base + lvb_pred * 16
+  lvb_po: band(peek_i64(lvb_pp,0),255)
+  if lvb_po < 3 or lvb_po > 6
+    return 0
+  lvb_pw: peek_i64(lvb_pp,8)
+  lvb_mv: band(bshr(lvb_pw,8),16777215)
+  lvb_byte: lir_x_imv(band(bshr(lvb_pw,32),16777215))
+  if lvb_byte < 0
+    lvb_byte: lir_x_imv(lvb_mv)
+    lvb_mv: band(bshr(lvb_pw,32),16777215)
+  if lvb_byte < 0 or lvb_byte > 255
+    return 0
+  lir_vec_byte: lvb_byte
+  lvb_mem: lir_x_vdef(lvb_mv)
+  if lvb_mem <= lvb_br or lvb_mem >= lvb_pred
+    return 0
+  lvb_mp: ir_base + lvb_mem * 16
+  lvb_mw: peek_i64(lvb_mp,0)
+  if band(lvb_mw,255) is not IROP_MEM_LD
+    return 0
+  if band(bshr(lvb_mw,8),255) is not MW_BYTE
+    return 0
+  if band(bshr(lvb_mw,16),255) is not 0
+    return 0
+  lvb_m1: peek_i64(lvb_mp,8)
+  lvb_meta: band(bshr(lvb_m1,56),255)
+  if lvb_meta is not 0 and lvb_meta is not 16
+    return 0
+  lvb_pk: band(bshr(lvb_m1,32),16777215) - 1
+  if band(lvb_pk,15) is not 2
+    return 0
+  lvb_t: bshr(lvb_pk,4)
+  if lvb_t >= 65536
+    return 0
+  if lir_x_srslot(peek_i32(arena + IR_ARG_AT,lvb_t * 4) + 1) is not lir_vec_i
+    return 0
+  lvb_t: peek_i32(arena + IR_ARG_PV,lvb_t * 4) - 1
+  if lvb_t < 0 or lvb_t >= 65536
+    return 0
+  lir_vec_a: lir_x_vec_base(peek_i32(arena + IR_ARG_AT,lvb_t * 4) + 1,head,lvb_edge)
+  if lir_vec_a < 0 or lir_vec_a is lir_vec_i or lir_vec_a is lir_vec_s
+    return 0
+  lvb_j: head + 1
+  as long as lvb_j < lvb_edge
+    lvb_p: ir_base + lvb_j * 16
+    lvb_w0: peek_i64(lvb_p,0)
+    lvb_w1: peek_i64(lvb_p,8)
+    lvb_op: band(lvb_w0,255)
+    lvb_ok: 0
+    if lvb_j is lvb_br or lvb_j is lvb_if or lvb_j is lvb_cmp or lvb_j is lvb_pred
+      lvb_ok: 1
+    if lvb_j is lvb_mem or lvb_j is lvb_store or lvb_j is lvb_root or lvb_j is lvb_up or lvb_j is lvb_edge - 1
+      lvb_ok: 1
+    if lvb_op is IROP_LABEL or lvb_op is IROP_CONST_I or lvb_op is IROP_MOV or lvb_op is IROP_LD_LOC
+      lvb_ok: 1
+    if lvb_ok is 0
+      return 0
+    if lvb_j < lvb_br
+      if lvb_op is not IROP_LABEL and lvb_op is not IROP_CONST_I and lvb_op is not IROP_LD_LOC and lvb_j is not lvb_cmp
+        return 0
+    if lvb_op is IROP_ST_LOC
+      lvb_slot: band(bshr(lvb_w0,48),65535) + band(lvb_w1,255) * 65536 - 1
+      if lvb_j is lvb_edge - 1
+        if lvb_slot is not lir_vec_i
+          return 0
+    if lir_x_defs(lvb_op) is 1
+      lvb_v: band(bshr(lvb_w0,48),65535) + band(lvb_w1,255) * 65536
+      if peek_i64(arena + IR_VLU_AT,lvb_v * 8) > lvb_edge
+        return 0
+    lvb_j: lvb_j + 1
+  # No alternate entry may bypass a prefix or enter a conditional update.
+  lvb_j: ir_fn_start
+  as long as lvb_j < n
+    lvb_p: ir_base + lvb_j * 16
+    lvb_op: band(peek_i64(lvb_p,0),255)
+    if lvb_op is IROP_LEA_LOC
+      return 0
+    if lvb_op is IROP_BR or lvb_op is IROP_JMP
+      if lvb_j is not lvb_if and lvb_j is not lvb_edge
+        lvb_t: band(bshr(peek_i64(lvb_p,8),8),16777215) - ir_lab_base
+        if lvb_t >= 1 and lvb_t <= cfg_n
+          lvb_r: peek_i64(arena + IR_LROW_AT,lvb_t * 8)
+          if lvb_r >= head and lvb_r <= lvb_edge
+            return 0
+    lvb_j: lvb_j + 1
+  if band(peek_byte(loc_t,lir_vec_i),10) is not 0 or band(peek_byte(loc_t,lir_vec_s),10) is not 0
+    return 0
+  lir_vec_k: 12
+  if lvb_po is 3 or lvb_po is 5
+    lir_vec_k: 13
+  return lir_vec_k
+lir_x_vec_match head n:
+  if lir_x_vec_linear(head,n) > 0
+    return lir_vec_k
+  return lir_x_vec_byte(head,n)
 # The cost gate may choose lowering for an integer task only when all of its
 # loops have a vector prefix.  One copy inside a large scalar loop nest is not
 # a reason to override the existing spill-cost decision for the whole task.
@@ -15714,6 +16064,150 @@ lir_x_vec_code11:
   clen: clen + 1
   return 0
 
+lir_x_vec_code12:
+  poke_i64(code,clen,153416497268045)
+  clen: clen + 8
+  poke_i64(code,clen,36747945591786752)
+  clen: clen + 8
+  poke_i64(code,clen,14999605626345947136)
+  clen: clen + 8
+  poke_i64(code,clen,9604056480600326985)
+  clen: clen + 8
+  poke_i64(code,clen,18446743769976043712)
+  clen: clen + 8
+  poke_i64(code,clen,13918735837958242303)
+  clen: clen + 8
+  poke_i64(code,clen,1100116769118435660)
+  clen: clen + 8
+  poke_i64(code,clen,7419223054844622446)
+  clen: clen + 8
+  poke_i64(code,clen,8074748965421125445)
+  clen: clen + 8
+  poke_i64(code,clen,7421778319867511030)
+  clen: clen + 8
+  poke_i64(code,clen,1100397902187007809)
+  clen: clen + 8
+  poke_i64(code,clen,10182016361147334503)
+  clen: clen + 8
+  poke_i64(code,clen,1658572674117660995)
+  clen: clen + 8
+  poke_i64(code,clen,1099272786591826278)
+  clen: clen + 8
+  poke_i64(code,clen,5217070480919807963)
+  clen: clen + 8
+  poke_i64(code,clen,637385857258585615)
+  clen: clen + 8
+  poke_i64(code,clen,14411880282738083942)
+  clen: clen + 8
+  poke_i64(code,clen,5553152209682694472)
+  clen: clen + 8
+  poke_i64(code,clen,3464282681)
+  clen: clen + 4
+  return 0
+lir_x_vec_code13:
+  poke_i64(code,clen,162212590290253)
+  clen: clen + 8
+  poke_i64(code,clen,38999745405472000)
+  clen: clen + 8
+  poke_i64(code,clen,14999605626345947136)
+  clen: clen + 8
+  poke_i64(code,clen,9604065276693349193)
+  clen: clen + 8
+  poke_i64(code,clen,18446743769976043712)
+  clen: clen + 8
+  poke_i64(code,clen,13918735837958242303)
+  clen: clen + 8
+  poke_i64(code,clen,1100116803478174028)
+  clen: clen + 8
+  poke_i64(code,clen,7419223054844622446)
+  clen: clen + 8
+  poke_i64(code,clen,8074748965421125445)
+  clen: clen + 8
+  poke_i64(code,clen,7421778319867511030)
+  clen: clen + 8
+  poke_i64(code,clen,1100397902187007809)
+  clen: clen + 8
+  poke_i64(code,clen,10182016361147334503)
+  clen: clen + 8
+  poke_i64(code,clen,1658572674117660995)
+  clen: clen + 8
+  poke_i64(code,clen,1099272786591826278)
+  clen: clen + 8
+  poke_i64(code,clen,5217070480919807963)
+  clen: clen + 8
+  poke_i64(code,clen,637385857258585615)
+  clen: clen + 8
+  poke_i64(code,clen,15060398629079435366)
+  clen: clen + 8
+  poke_i64(code,clen,14567253634543784122)
+  clen: clen + 8
+  poke_i64(code,clen,5553152209682694472)
+  clen: clen + 8
+  poke_i64(code,clen,3330064953)
+  clen: clen + 4
+  return 0
+
+lir_x_vec_code14:
+  poke_i64(code,clen,240277915862349)
+  clen: clen + 8
+  poke_i64(code,clen,5318796574246653184)
+  clen: clen + 8
+  poke_i64(code,clen,10092285289977411713)
+  clen: clen + 8
+  poke_i64(code,clen,1140318133530132679)
+  clen: clen + 8
+  poke_i64(code,clen,13118776807321026190)
+  clen: clen + 8
+  poke_i64(code,clen,7418112548083734292)
+  clen: clen + 8
+  poke_i64(code,clen,6993885054852140869)
+  clen: clen + 8
+  poke_i64(code,clen,5476648108035499766)
+  clen: clen + 8
+  poke_i64(code,clen,1149527602345399945)
+  clen: clen + 8
+  poke_i64(code,clen,14300071490370339951)
+  clen: clen + 8
+  poke_i64(code,clen,18446736934548475750)
+  clen: clen + 8
+  poke_i64(code,clen,564873068544)
+  clen: clen + 8
+  poke_i64(code,clen,8990936704953516872)
+  clen: clen + 8
+  poke_i64(code,clen,1456926015169842397)
+  clen: clen + 8
+  poke_i64(code,clen,17432245582401926455)
+  clen: clen + 8
+  poke_i64(code,clen,479091937610057)
+  clen: clen + 8
+  poke_i64(code,clen,72261003689132032)
+  clen: clen + 8
+  poke_i64(code,clen,12614381140305248256)
+  clen: clen + 8
+  poke_i64(code,clen,124773633763180483)
+  clen: clen + 8
+  poke_i64(code,clen,5530061968606345476)
+  clen: clen + 8
+  poke_i64(code,clen,2974851506614356361)
+  clen: clen + 8
+  poke_i64(code,clen,5609384302942439624)
+  clen: clen + 8
+  poke_i64(code,clen,9893292277194412073)
+  clen: clen + 8
+  poke_i64(code,clen,17438299534735263942)
+  clen: clen + 8
+  poke_i64(code,clen,1102264203625952833)
+  clen: clen + 8
+  poke_i64(code,clen,14594276095618042799)
+  clen: clen + 8
+  poke_i64(code,clen,5246976453029859144)
+  clen: clen + 8
+  poke_i64(code,clen,16174089622355947279)
+  clen: clen + 8
+  poke_i64(code,clen,13142348)
+  clen: clen + 3
+  return 0
+
 lir_x_vec_emit head n:
   if lir_x_vec_match(head,n) is 0
     return 0
@@ -15725,7 +16219,10 @@ lir_x_vec_emit head n:
   if lve_ns >= 0
     dummy: lir_x_vec_get(lve_ns)
   if not
-    dummy: lir_x_immr(0,lir_x_imv(lir_vec_n))
+    if lir_x_imv(lir_vec_n) >= 0
+      dummy: lir_x_immr(0,lir_x_imv(lir_vec_n))
+    if not
+      dummy: lir_x_vec_get(lir_x_vec_base(lir_vec_n,head,n))
   poke_byte(code,clen,80)
   clen: clen + 1
   if lir_vec_s >= 0
@@ -15737,6 +16234,8 @@ lir_x_vec_emit head n:
   clen: clen + 1
   if lir_vec_b >= 0
     dummy: lir_x_vec_get(lir_vec_b)
+  if lir_vec_k is 12 or lir_vec_k is 13
+    dummy: lir_x_immr(0,lir_vec_byte)
   poke_byte(code,clen,80)
   clen: clen + 1
   if lir_vec_d >= 0
@@ -15766,6 +16265,12 @@ lir_x_vec_emit head n:
     dummy: lir_x_vec_code10()
   if lir_vec_k is 11
     dummy: lir_x_vec_code11()
+  if lir_vec_k is 12
+    dummy: lir_x_vec_code12()
+  if lir_vec_k is 13
+    dummy: lir_x_vec_code13()
+  if lir_vec_k is 14
+    dummy: lir_x_vec_code14()
   dummy: lir_x_vec_restore()
   dummy: lir_x_vec_put(lir_vec_i,0)
   if lir_vec_s >= 0
@@ -17357,17 +17862,21 @@ lower_ir_x64:
     dummy: lir_x_stom(0,stencil_cpu)
     dummy: lir_x_vec_restore()
   lir_fx_n: 0
+  lir_cold_n: 0
   lir_lab_ok: 1
-  dummy: lir_lab_clear(cfg_n + 1)
+  dummy: lir_lab_clear(cfg_n + 2)
   # Arena setup is an entry effect, before the tail-entry label. Preserve
   # rdi/rsi/rdx/rcx/r8/r9 across its call; six pushes keep rsp aligned, and
   # restoring rsp also leaves the seventh stack argument at [rbp+16].
   if lxo_arb is 2
+    lxo_astart: clen
     poke_i64(code,clen,5855049232025802327)
     clen: clen + 8
     dummy: lir_x_call(lxo_begid,0)
     poke_i64(code,clen,6872029421193222465)
     clen: clen + 8
+    if cf_n > 0
+      poke_i64(arena + CF_WRAP,(cf_n - 1) * 8,lxo_astart * 256 + clen - lxo_astart)
   # A self tail call rebinds its parameters on the current frame, after the
   # single arena begin. cfg_n is one past the last block's ordinary label.
   lxo_skip: 0
@@ -17857,11 +18366,16 @@ lower_ir_x64:
     poke_i32(code,lir_slp_fix,clen - lir_slp_fix - 4)
     lir_slp_fix: 0 - 1
   dummy: lir_x_rf_keep(ir_fn_clen,lxo_rf0,rf_n)
-  dummy: lir_fix_resolve()
   poke_byte(code,clen,49)
   poke_byte(code,clen + 1,192)
   clen: clen + 2
   lir_x_ret(lxo_can)
+  if lir_cold_n > 0
+    dummy: lir_lab_set(cfg_n + 1)
+    poke_byte(code,clen,15)
+    poke_byte(code,clen + 1,11)
+    clen: clen + 2
+  dummy: lir_fix_resolve()
   task_id: lxo_tid
   lir_cf_from: lxo_tid
   lir_ret_tid: 0
@@ -18459,6 +18973,81 @@ lir_x_affine f n:
     la_root: la_root - 1
   return n
 
+# Must-initialize analysis for scalar records across joins and back edges.
+# Facts decrease from top; every predecessor intersects, and each execution
+# of the allocation starts a new empty object. Unreachable predecessors do
+# not fabricate initialized fields.
+lir_x_record_flow f n alloc ptr bytes:
+  lrf_all: bshl(1,bytes / 8) - 1
+  lrf_out: arena + IPS_TMP
+  lrf_in: lrf_out + 4096
+  lrf_b: 0
+  as long as lrf_b < cfg_n
+    poke_i64(lrf_out,lrf_b * 8,lrf_all)
+    poke_i64(lrf_in,lrf_b * 8,0)
+    lrf_b: lrf_b + 1
+  lrf_change: 1
+  lrf_round: 0
+  as long as lrf_change is 1
+    lrf_change: 0
+    lrf_round: lrf_round + 1
+    if lrf_round > cfg_n + 2
+      return 0
+    lrf_b: 0
+    as long as lrf_b < cfg_n
+      if peek_i32(cfg_base + 843776,lrf_b * 4) is 1
+        lrf_mask: lrf_all
+        if lrf_b is 0
+          lrf_mask: 0
+        lrf_e: peek_i32(cfg_base + 24576,lrf_b * 4)
+        as long as lrf_e is not NONE32
+          lrf_pr: peek_i32(cfg_base + 32768,lrf_e * 4)
+          if peek_i32(cfg_base + 843776,lrf_pr * 4) is 1
+            lrf_mask: band(lrf_mask,peek_i64(lrf_out,lrf_pr * 8))
+          lrf_e: peek_i32(cfg_base + 557056,lrf_e * 4)
+        poke_i64(lrf_in,lrf_b * 8,lrf_mask)
+        lrf_i: f
+        as long as lrf_i < n
+          lrf_q: ir_base + lrf_i * 16
+          lrf_w0: peek_i64(lrf_q,0)
+          if band(bshr(lrf_w0,24),16777215) is lrf_b
+            if lrf_i is alloc
+              lrf_mask: 0
+            if band(lrf_w0,255) is IROP_MEM_ST
+              lrf_k: bshr(band(bshr(peek_i64(lrf_q,8),32),16777215) - 1,4)
+              lrf_k: peek_i32(arena + IR_ARG_PV,lrf_k * 4) - 1
+              lrf_ix: peek_i32(arena + IR_ARG_AT,lrf_k * 4) + 1
+              lrf_mask: bor(lrf_mask,bshl(1,lir_x_uconst(lrf_ix) / 8))
+          lrf_i: lrf_i + 1
+        if peek_i64(lrf_out,lrf_b * 8) is not lrf_mask
+          poke_i64(lrf_out,lrf_b * 8,lrf_mask)
+          lrf_change: 1
+      lrf_b: lrf_b + 1
+  lrf_i: f
+  as long as lrf_i < n
+    lrf_q: ir_base + lrf_i * 16
+    lrf_w0: peek_i64(lrf_q,0)
+    lrf_b: band(bshr(lrf_w0,24),16777215)
+    if peek_i32(cfg_base + 843776,lrf_b * 4) is 1
+      lrf_mask: peek_i64(lrf_in,lrf_b * 8)
+      if lrf_i is alloc
+        lrf_mask: 0
+      lrf_op: band(lrf_w0,255)
+      if lrf_op is IROP_MEM_ST or lrf_op is IROP_MEM_LD
+        lrf_k: bshr(band(bshr(peek_i64(lrf_q,8),32),16777215) - 1,4)
+        if lrf_op is IROP_MEM_ST
+          lrf_k: peek_i32(arena + IR_ARG_PV,lrf_k * 4) - 1
+        lrf_ix: peek_i32(arena + IR_ARG_AT,lrf_k * 4) + 1
+        lrf_bit: bshl(1,lir_x_uconst(lrf_ix) / 8)
+        if lrf_op is IROP_MEM_LD
+          if band(lrf_mask,lrf_bit) is 0
+            return 0
+        if not
+          lrf_mask: bor(lrf_mask,lrf_bit)
+      poke_i64(lrf_in,lrf_b * 8,lrf_mask)
+    lrf_i: lrf_i + 1
+  return 1
+
 # Prove that a small allocation is used only as a fixed i64 record. Its
 # pointer may not be returned, printed, stored, compared, passed to a call,
 # used as an index/value, or observed through an address alias. Each field
@@ -18531,6 +19120,10 @@ lir_x_record f n row ptr:
         if lre_base is ptr
           if lre_i <= row
             return 0
+          lre_ab: band(bshr(peek_i64(ir_base + row * 16,0),24),16777215)
+          lre_ub: band(bshr(lre_w0,24),16777215)
+          if lir_x_dominates(lre_ab,lre_ub) is 0
+            return 0
           if band(bshr(lre_w0,8),255) is not TW_I64
             return 0
           if band(bshr(lre_w0,16),F_CHK) is not 0
@@ -18555,12 +19148,16 @@ lir_x_record f n row ptr:
           if lre_op is IROP_MEM_ST
             lre_init: bor(lre_init,lre_bit)
           if not
-            if band(lre_init,lre_bit) is 0
-              return 0
+            if cfg_n <= 2
+              if band(lre_init,lre_bit) is 0
+                return 0
           lre_used: 1
     lre_i: lre_i + 1
   if lre_used is 0
     return 0
+  if cfg_n > 2
+    if lir_x_record_flow(f,n,row,ptr,lre_size) is 0
+      return 0
   return lre_size
 lir_x_record_set row op d a:
   lrs_p: ir_base + row * 16
@@ -18574,7 +19171,7 @@ lir_x_record_set row op d a:
 # forwarding, DCE and allocation then scalar-replace/register-allocate fields.
 # No heap pointer, hidden allocation flag or persisted specialization exists.
 lir_x_records f n:
-  if cfg_n > 2 or n - f > 512
+  if cfg_n > 256 or n - f > 512
     return 0
   # Only the process entry has no later caller that could observe heap
   # metadata. A single allocation also preserves observable address spacing
@@ -18645,6 +19242,261 @@ lir_x_records f n:
     lrp_i: lrp_i + 1
   return 0
 
+# Fold proved conditions, then remove only unreachable CFG blocks. A parser
+# BR may follow its body's label while logically belonging to its predecessor:
+# move a taken replacement jump before that label, retaining the label itself.
+lir_x_deadbranches f n:
+  if n - f > IR_MAX
+    return n
+  ldb_out: 0
+  ldb_changed: 0
+  ldb_i: f
+  as long as ldb_i < n
+    ldb_p: ir_base + ldb_i * 16
+    ldb_w0: peek_i64(ldb_p,0)
+    ldb_w1: peek_i64(ldb_p,8)
+    ldb_keep: 1
+    if band(ldb_w0,255) is IROP_BR
+      ldb_cv: ips_value(band(bshr(ldb_w1,32),16777215))
+      ldb_fl: band(bshr(ldb_w0,16),255)
+      if ldb_cv >= 0 and (ldb_fl is F_IFZ or ldb_fl is F_IFNZ)
+        ldb_taken: 0
+        if ldb_fl is F_IFZ and ldb_cv is 0
+          ldb_taken: 1
+        if ldb_fl is F_IFNZ and ldb_cv is not 0
+          ldb_taken: 1
+        ldb_changed: 1
+        if ldb_taken is 0
+          ldb_keep: 0
+        if not
+          ldb_b: band(bshr(ldb_w0,24),16777215)
+          ldb_w0: IROP_JMP + ldb_b * 16777216
+          ldb_w1: band(bshr(ldb_w1,8),16777215) * 256
+          if ldb_out > 0
+            ldb_prev: arena + IPS_TMP + (ldb_out - 1) * 16
+            ldb_v0: peek_i64(ldb_prev,0)
+            if band(ldb_v0,255) is IROP_LABEL
+              if band(bshr(ldb_v0,24),16777215) is not ldb_b
+                ldb_v1: peek_i64(ldb_prev,8)
+                poke_i64(ldb_prev,0,ldb_w0)
+                poke_i64(ldb_prev,8,ldb_w1)
+                ldb_w0: ldb_v0
+                ldb_w1: ldb_v1
+    if ldb_keep is 1
+      ldb_out: ips_put(arena + IPS_TMP,ldb_out,ldb_w0,ldb_w1)
+    ldb_i: ldb_i + 1
+  if ldb_changed is 0
+    return n
+  # An unconditional transfer makes physical fallthrough dead until
+  # the next label; retain every label because it may be an external edge.
+  ldb_i: 0
+  ldb_live: 1
+  ldb_compact: 0
+  as long as ldb_i < ldb_out
+    ldb_src: arena + IPS_TMP + ldb_i * 16
+    ldb_op: band(peek_i64(ldb_src,0),255)
+    if ldb_op is IROP_LABEL
+      ldb_live: 1
+    if ldb_live is 1
+      dummy: ips_put(arena + IPS_TMP,ldb_compact,peek_i64(ldb_src,0),peek_i64(ldb_src,8))
+      ldb_compact: ldb_compact + 1
+    if ldb_op is IROP_JMP or ldb_op is IROP_RET
+      ldb_live: 0
+    ldb_i: ldb_i + 1
+  ldb_out: ldb_compact
+  ldb_i: 0
+  as long as ldb_i < ldb_out
+    poke_i64(ir_base + (f + ldb_i) * 16,0,peek_i64(arena + IPS_TMP,ldb_i * 16))
+    poke_i64(ir_base + (f + ldb_i) * 16,8,peek_i64(arena + IPS_TMP,ldb_i * 16 + 8))
+    ldb_i: ldb_i + 1
+  n: f + ldb_out
+  dummy: ips_recfg(f,n)
+  ldb_out: f
+  ldb_i: f
+  as long as ldb_i < n
+    ldb_p: ir_base + ldb_i * 16
+    ldb_w0: peek_i64(ldb_p,0)
+    ldb_b: band(bshr(ldb_w0,24),16777215)
+    if peek_i32(cfg_base + 843776 + ldb_b * 4,0) is 1
+      poke_i64(ir_base + ldb_out * 16,0,ldb_w0)
+      poke_i64(ir_base + ldb_out * 16,8,peek_i64(ldb_p,8))
+      ldb_out: ldb_out + 1
+    ldb_i: ldb_i + 1
+  dummy: ips_recfg(f,ldb_out)
+  lir_iv_ok: 0
+  return ldb_out
+
+# Reclaim a bounded temporary whose address has exactly one use: strlen.
+# The closed process entry permits no allocator/global/raw-memory observers,
+# and concatenation arguments must be immutable addresses. The allocation
+# and all byte materialization still occur; only its dead lifetime is ended.
+# A single-predecessor, forward-only path makes release execute exactly once
+# per allocation, even when the surrounding counted loop executes repeatedly.
+lir_x_textlife f n:
+  if task_id is not sym_find("main",4)
+    return n
+  if main_addr is 0 or val_of(task_id) is not main_addr
+    return n
+  if n - f > 512 or n + 1 >= IR_MAX
+    return n
+  if ir_vn + 2 >= IR_VMAX or ir_arg_n + 1 >= 65536
+    return n
+  ltl_cat: sym_find("_sov_strcat",11)
+  ltl_len: sym_find("_sov_strlen",11)
+  ltl_free: sym_intern("_sov_free",9)
+  if ltl_cat < 1 or ltl_len < 1 or ltl_free < 1
+    return n
+  dummy: lir_x_ivals(f,n)
+  ltl_alloc: 0 - 1
+  ltl_ptr: 0
+  ltl_read: 0 - 1
+  ltl_i: f
+  as long as ltl_i < n
+    ltl_p: ir_base + ltl_i * 16
+    ltl_w0: peek_i64(ltl_p,0)
+    ltl_w1: peek_i64(ltl_p,8)
+    ltl_op: band(ltl_w0,255)
+    if ltl_op is IROP_LD_GLOB or ltl_op is IROP_ST_GLOB or ltl_op is IROP_LEA_LOC
+      return n
+    if ltl_op is IROP_MEM_LD or ltl_op is IROP_MEM_ST or ltl_op is IROP_INTR or ltl_op is IROP_SYSCALL
+      return n
+    if ltl_op is IROP_PSTR or ltl_op is IROP_WRITE
+      return n
+    if ltl_op is IROP_CALL
+      ltl_id: band(bshr(ltl_w1,8),16777215) - 1
+      if ltl_id is not ltl_cat and ltl_id is not ltl_len
+        return n
+      if ltl_id is ltl_cat
+        if ltl_alloc >= 0
+          return n
+        ltl_pk: band(bshr(ltl_w1,32),16777215) - 1
+        if band(ltl_pk,15) is not 2
+          return n
+        ltl_k: bshr(ltl_pk,4)
+        ltl_j: 0
+        as long as ltl_j < 2
+          if ltl_k < 0 or ltl_k >= ir_arg_n
+            return n
+          ltl_v: peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1
+          ltl_r: lir_x_vdef(ltl_v)
+          if ltl_r < f or ltl_r >= ltl_i
+            return n
+          if band(peek_i64(ir_base + ltl_r * 16,0),255) is not IROP_LEA_GLOB
+            return n
+          ltl_k: peek_i32(arena + IR_ARG_PV,ltl_k * 4) - 1
+          ltl_j: ltl_j + 1
+        if ltl_k is not 0 - 1
+          return n
+        ltl_alloc: ltl_i
+        ltl_ptr: band(bshr(ltl_w0,48),65535) + band(ltl_w1,255) * 65536
+    ltl_i: ltl_i + 1
+  if ltl_alloc < 0 or ltl_ptr < 1
+    return n
+  ltl_i: f
+  as long as ltl_i < n
+    ltl_p: ir_base + ltl_i * 16
+    ltl_w0: peek_i64(ltl_p,0)
+    ltl_w1: peek_i64(ltl_p,8)
+    ltl_op: band(ltl_w0,255)
+    ltl_a: band(bshr(ltl_w1,8),16777215)
+    ltl_b: band(bshr(ltl_w1,32),16777215)
+    ltl_rd: lir_x_reads(ltl_op)
+    if band(ltl_rd,1) is 1 and ltl_a is ltl_ptr
+      return n
+    if band(ltl_rd,2) is 2 and ltl_b is ltl_ptr
+      return n
+    if ltl_op is IROP_CALL
+      ltl_pk: ltl_b - 1
+      ltl_k: bshr(ltl_pk,4)
+      ltl_j: band(ltl_pk,15)
+      as long as ltl_j > 0
+        if ltl_k < 0 or ltl_k >= ir_arg_n
+          return n
+        if peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1 is ltl_ptr
+          if ltl_a - 1 is not ltl_len or ltl_j is not 1 or band(ltl_pk,15) is not 1
+            return n
+          if ltl_read >= 0 or ltl_i <= ltl_alloc
+            return n
+          ltl_read: ltl_i
+        if ltl_a - 1 is ltl_len
+          ltl_av: peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1
+          if ltl_av is not ltl_ptr
+            ltl_ar: lir_x_vdef(ltl_av)
+            if ltl_ar < f or ltl_ar >= ltl_i
+              return n
+            if band(peek_i64(ir_base + ltl_ar * 16,0),255) is not IROP_LEA_GLOB
+              return n
+        ltl_k: peek_i32(arena + IR_ARG_PV,ltl_k * 4) - 1
+        ltl_j: ltl_j - 1
+    ltl_i: ltl_i + 1
+  if ltl_read < 0
+    return n
+  ltl_prev: band(bshr(peek_i64(ir_base + ltl_alloc * 16,0),24),16777215)
+  ltl_i: ltl_alloc + 1
+  as long as ltl_i < ltl_read
+    ltl_p: ir_base + ltl_i * 16
+    ltl_w0: peek_i64(ltl_p,0)
+    ltl_op: band(ltl_w0,255)
+    ltl_blk: band(bshr(ltl_w0,24),16777215)
+    ltl_ok: 0
+    if ltl_op is IROP_LABEL
+      ltl_ed: peek_i32(cfg_base + 24576,ltl_blk * 4)
+      if ltl_ed is NONE32
+        return n
+      if peek_i32(cfg_base + 557056,ltl_ed * 4) is not NONE32
+        return n
+      if peek_i32(cfg_base + 32768,ltl_ed * 4) is not ltl_prev
+        return n
+      ltl_ok: 1
+    if ltl_op is IROP_JMP
+      if ltl_i + 1 >= ltl_read
+        return n
+      if band(peek_i64(ir_base + (ltl_i + 1) * 16,0),255) is not IROP_LABEL
+        return n
+      if band(bshr(peek_i64(ltl_p,8),8),16777215) is not band(bshr(peek_i64(ir_base + (ltl_i + 1) * 16,8),8),16777215)
+        return n
+      ltl_ok: 1
+    if ltl_op is IROP_LD_LOC or ltl_op is IROP_CONST_I or ltl_op is IROP_MOV
+      ltl_ok: 1
+    if ltl_ok is 0
+      return n
+    ltl_prev: ltl_blk
+    ltl_i: ltl_i + 1
+  ltl_v: 0
+  as long as ltl_v < loc_n
+    if band(peek_byte(loc_t,ltl_v),8) is not 0
+      return n
+    ltl_v: ltl_v + 1
+  ltl_saved: ir_arg_head
+  ir_arg_head: 0 - 1
+  dummy: ir_arg_push(ltl_ptr - 1)
+  ltl_args: ir_arg_head * 16 + 2
+  ir_arg_head: ltl_saved
+  ir_vn: ir_vn + 1
+  ltl_def: ir_vn + 1
+  poke_i64(arena + IR_KNOWN_AT,ltl_def * 8,0 - 1)
+  poke_i32(arena + IR_VSRC_AT,ltl_def * 4,0)
+  ltl_out: 0
+  ltl_i: f
+  as long as ltl_i < n
+    ltl_w0: peek_i64(ir_base + ltl_i * 16,0)
+    ltl_w1: peek_i64(ir_base + ltl_i * 16,8)
+    ltl_out: ips_put(arena + IPS_TMP,ltl_out,ltl_w0,ltl_w1)
+    if ltl_i is ltl_read
+      ltl_blk: band(bshr(ltl_w0,24),16777215)
+      ltl_c0: IROP_CALL + TW_I64 * 256 + ltl_blk * 16777216
+      ltl_c0: bor(ltl_c0,bshl(band(ltl_def,65535),48))
+      ltl_c1: bshr(ltl_def,16) + (ltl_free + 1) * 256 + bshl(ltl_args,32)
+      ltl_out: ips_put(arena + IPS_TMP,ltl_out,ltl_c0,ltl_c1)
+    ltl_i: ltl_i + 1
+  ltl_i: 0
+  as long as ltl_i < ltl_out
+    poke_i64(ir_base + (f + ltl_i) * 16,0,peek_i64(arena + IPS_TMP,ltl_i * 16))
+    poke_i64(ir_base + (f + ltl_i) * 16,8,peek_i64(arena + IPS_TMP,ltl_i * 16 + 8))
+    ltl_i: ltl_i + 1
+  lir_iv_ok: 0
+  return f + ltl_out
+
 # Every lowering candidate runs the same full optimization pipeline. An
 # opaque byte emitter cannot consume its result, and ips_save rejects its
 # summary too. Keep the full walk in diagnostic builds for CFG/SSA coverage.
@@ -18673,6 +19525,8 @@ optimize_task:
     if opt_summary > 0
       poke_i64(arena + IPS_TAB,task_id * 16,opt_summary)
       poke_i64(arena + IPS_TAB,task_id * 16 + 8,opt_desc)
+  ir_body_n: lir_x_deadbranches(ir_fn_start,ir_body_n)
+  ir_n: ir_body_n
   dummy: lir_x_sforward(ir_fn_start,ir_body_n)
   dummy: lir_x_bforward(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
@@ -18699,6 +19553,9 @@ optimize_task:
       if DCE_PASS is 1
         ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
         ir_n: ir_body_n
+  if ESCAPE_PASS is 1
+    ir_body_n: lir_x_textlife(ir_fn_start,ir_body_n)
+    ir_n: ir_body_n
   # Hoist before considering expansion, so native loop idioms see their
   # canonical preheaders. Expansion invalidates liveness for allocation.
   if LICM_PASS is 1
@@ -18726,6 +19583,10 @@ optimize_task:
       if DCE_PASS is 1
         ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
         ir_n: ir_body_n
+  # Cleanup may reveal a native loop idiom that was not visible when its
+  # original summary was saved. Retire that scalar summary for later callers.
+  if lir_x_matrix(ir_fn_start,ir_body_n) is 1
+    poke_i64(arena + IPS_TAB,task_id * 16,0)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n)
   dummy: lir_x_jhome(ir_fn_start,ir_body_n)
   return 0
@@ -19510,7 +20371,10 @@ dce_scan n:
               gn: dce_findat(ph, src + ps, pl)
               if gn >= 0
                 if peek_byte(base, gn * 32 + 27) is 1
-                  if en < 8192
+                  if en >= DCE_MAX
+                    bad: 31
+                    return 0
+                  if en < DCE_MAX
                     poke_i64(eb, en * 16, cur)
                     poke_i64(eb, en * 16 + 8, gn)
                     en: en + 1
@@ -19519,7 +20383,10 @@ dce_scan n:
               an: dce_putat(ph, src + ps, pl)
               if an < 0 
                    return 0
-              if en < 8192
+              if en >= DCE_MAX
+                bad: 31
+                return 0
+              if en < DCE_MAX
                 poke_i64(eb, en * 16, cur)
                 poke_i64(eb, en * 16 + 8, an)
                 en: en + 1
@@ -19540,7 +20407,10 @@ dce_scan n:
                   wn: dce_putat(ph, src + ps, pl)
                   if wn < 0 
                        return 0
-                  if en < 8192
+                  if en >= DCE_MAX
+                    bad: 31
+                    return 0
+                  if en < DCE_MAX
                     poke_i64(eb, en * 16, cur)
                     poke_i64(eb, en * 16 + 8, wn)
                     en: en + 1
@@ -19591,7 +20461,10 @@ dce_scan n:
                     gis: dce_findat(dce_slot(src + gia, gin), src + gia, gin)
                     if gis >= 0
                       if peek_byte(base, gis * 32 + 27) is 1
-                        if en < 8192
+                        if en >= DCE_MAX
+                          bad: 31
+                          return 0
+                        if en < DCE_MAX
                           poke_i64(eb, en * 16, cur)
                           poke_i64(eb, en * 16 + 8, gis)
                           en: en + 1
@@ -19799,16 +20672,29 @@ hot_st_rcx off:
   clen: clen + 3
   rf_add(off)
   return 0
+hot_fix_task pos id owner argc:
+  if cf_n >= CF_MAX
+    bad: 31
+    return 0
+  poke_i64(cf_pos,cf_n * 8,pos)
+  poke_i64(cf_id,cf_n * 8,id)
+  poke_i64(cf_argc,cf_n * 8,argc)
+  poke_i64(cf_from,cf_n * 8,owner)
+  poke_i64(cf_src,cf_n * 8,0)
+  poke_i64(arena + CF_WRAP,cf_n * 8,0)
+  cf_n: cf_n + 1
+  return 0
 hot_jmp_task id owner argc:
   pos: clen + 1
   poke_byte(code,clen,233)
   clen: clen + 5
-  if cf_n < 8192
+  if cf_n < CF_MAX
     poke_i64(cf_pos,cf_n * 8,pos)
     poke_i64(cf_id,cf_n * 8,id)
     poke_i64(cf_argc,cf_n * 8,argc)
     poke_i64(cf_from,cf_n * 8,owner)
     poke_i64(cf_src,cf_n * 8,0)
+    poke_i64(arena + CF_WRAP,cf_n * 8,0)
     cf_n: cf_n + 1
   if not
        bad: 31
@@ -20041,6 +20927,754 @@ emit_rt_hot:
   poke_byte(code,clen + 2,195)
   clen: clen + 3
   return 0
+# BEGIN generated small runtime
+emit_rt_small:
+  if need_rt is 0
+    return 0
+  es_cat: sym_find("_sov_strcat",11)
+  es_cat_slow: sym_find("_sov_strcat_slow",16)
+  if es_cat > 0 and es_cat_slow > 0
+    if kind_of(es_cat) is 1 and kind_of(es_cat_slow) is 1
+      es_cat_at: clen
+      dummy: set_val(es_cat,clen)
+      poke_i64(code,clen,71918269495119859)
+      clen: clen + 8
+      poke_i64(code,clen,390928174940176)
+      clen: clen + 8
+      poke_i64(code,clen,17596455929856)
+      clen: clen + 8
+      poke_i64(code,clen,10036271769617599503)
+      clen: clen + 8
+      poke_i64(code,clen,14521091738363232269)
+      clen: clen + 8
+      poke_i64(code,clen,4271664246582313999)
+      clen: clen + 8
+      poke_i64(code,clen,4144454049762115645)
+      clen: clen + 8
+      poke_i64(code,clen,1152681779010732033)
+      clen: clen + 8
+      poke_i64(code,clen,1080863979023958016)
+      clen: clen + 8
+      poke_i64(code,clen,2733835606906972039)
+      clen: clen + 8
+      poke_i64(code,clen,4486269434335231)
+      clen: clen + 8
+      poke_i64(code,clen,7349874596524789504)
+      clen: clen + 8
+      poke_i64(code,clen,7354218830824009487)
+      clen: clen + 8
+      poke_i64(code,clen,13967649555769488399)
+      clen: clen + 8
+      poke_i64(code,clen,276544618530117)
+      clen: clen + 8
+      poke_i64(code,clen,8002883071975048448)
+      clen: clen + 8
+      poke_i64(code,clen,1100117220111902222)
+      clen: clen + 8
+      poke_i64(code,clen,16250130713658378711)
+      clen: clen + 8
+      poke_i64(code,clen,7478715429993578496)
+      clen: clen + 8
+      poke_i64(code,clen,15145962892560731459)
+      clen: clen + 8
+      poke_i64(code,clen,5387034196060469891)
+      clen: clen + 8
+      poke_i64(code,clen,9516036216341988491)
+      clen: clen + 8
+      poke_i64(code,clen,17316493708593463488)
+      clen: clen + 8
+      poke_i64(code,clen,6064119372613962)
+      clen: clen + 8
+      poke_i64(code,clen,5258041115503755264)
+      clen: clen + 8
+      poke_i64(code,clen,9892438056496006537)
+      clen: clen + 8
+      poke_i64(code,clen,17780643733189511619)
+      clen: clen + 8
+      poke_i64(code,clen,5265424060240890049)
+      clen: clen + 8
+      poke_i64(code,clen,9460102123787719561)
+      clen: clen + 8
+      poke_i64(code,clen,4687811825922083011)
+      clen: clen + 8
+      poke_i64(code,clen,14016126813563064971)
+      clen: clen + 8
+      poke_i64(code,clen,198710358901475588)
+      clen: clen + 8
+      poke_i64(code,clen,4712474449396764788)
+      clen: clen + 8
+      poke_i64(code,clen,9460095526717952905)
+      clen: clen + 8
+      poke_i64(code,clen,4686404438153626307)
+      clen: clen + 8
+      poke_i64(code,clen,14123087304696337034)
+      clen: clen + 8
+      poke_i64(code,clen,13976580084995361097)
+      clen: clen + 8
+      poke_i64(code,clen,9892458445931443208)
+      clen: clen + 8
+      poke_i64(code,clen,14088184361316993299)
+      clen: clen + 8
+      poke_i64(code,clen,10034317336216991240)
+      clen: clen + 8
+      poke_i64(code,clen,342980871517192466)
+      clen: clen + 8
+      poke_i64(code,clen,8359457120739099465)
+      clen: clen + 8
+      poke_i64(code,clen,9890298486514083344)
+      clen: clen + 8
+      poke_i64(code,clen,14088184335547189523)
+      clen: clen + 8
+      poke_i64(code,clen,9962254244570592770)
+      clen: clen + 8
+      poke_i64(code,clen,4738911922249285906)
+      clen: clen + 8
+      poke_byte(code,clen,198)
+      clen: clen + 1
+      poke_byte(code,clen,3)
+      clen: clen + 1
+      poke_byte(code,clen,0)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: rf_at(es_cat_at + 33,hot_data("rt_base",7) + (0))
+      dummy: rf_at(es_cat_at + 49,hot_data("rt_last",7) + (0))
+      dummy: rf_at(es_cat_at + 191,hot_data("RT_MAGIC",8) + (0))
+      dummy: rf_at(es_cat_at + 202,hot_data("rt_last",7) + (0))
+      dummy: hot_jmp_task(es_cat_slow,es_cat,2)
+  es_free: sym_find("_sov_free",9)
+  es_free_slow: sym_find("_sov_free_slow",14)
+  if es_free > 0 and es_free_slow > 0
+    if kind_of(es_free) is 1 and kind_of(es_free_slow) is 1
+      es_free_at: clen
+      dummy: set_val(es_free,clen)
+      poke_i64(code,clen,8430603575941271539)
+      clen: clen + 8
+      poke_i64(code,clen,5219800678762168435)
+      clen: clen + 8
+      poke_i64(code,clen,9603926205367584139)
+      clen: clen + 8
+      poke_i64(code,clen,6095840048320)
+      clen: clen + 8
+      poke_i64(code,clen,6302216238362525696)
+      clen: clen + 8
+      poke_i64(code,clen,142289212397292360)
+      clen: clen + 8
+      poke_i64(code,clen,5188146771011456375)
+      clen: clen + 8
+      poke_i64(code,clen,4572807661892461267)
+      clen: clen + 8
+      poke_i64(code,clen,540168019896110950)
+      clen: clen + 8
+      poke_i64(code,clen,5151854035178146181)
+      clen: clen + 8
+      poke_i64(code,clen,93015056)
+      clen: clen + 8
+      poke_i64(code,clen,14417301452639144268)
+      clen: clen + 8
+      poke_i64(code,clen,14428558252551145800)
+      clen: clen + 8
+      poke_i64(code,clen,8430738502441580872)
+      clen: clen + 8
+      poke_i64(code,clen,96946187)
+      clen: clen + 8
+      poke_byte(code,clen,0)
+      clen: clen + 1
+      poke_byte(code,clen,0)
+      clen: clen + 1
+      poke_byte(code,clen,0)
+      clen: clen + 1
+      poke_byte(code,clen,0)
+      clen: clen + 1
+      poke_byte(code,clen,49)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: rf_at(es_free_at + 18,hot_data("rt_base",7) + (0))
+      dummy: rf_at(es_free_at + 30,hot_data("RT_MAGIC",8) + (0))
+      dummy: rf_at(es_free_at + 84,hot_data("RT_MAGIC_DEAD",13) + (0))
+      dummy: rf_at(es_free_at + 107,hot_data("rt_last",7) + (0))
+      dummy: rf_at(es_free_at + 116,hot_data("rt_last",7) + (-4))
+      dummy: hot_jmp_task(es_free_slow,es_free,1)
+  es_len: sym_find("_sov_strlen",11)
+  es_len_slow: sym_find("_sov_strlen_slow",16)
+  if es_len > 0 and es_len_slow > 0
+    if kind_of(es_len) is 1 and kind_of(es_len_slow) is 1
+      es_len_at: clen
+      dummy: set_val(es_len,clen)
+      poke_i64(code,clen,71918269495119859)
+      clen: clen + 8
+      poke_i64(code,clen,2736087572009713680)
+      clen: clen + 8
+      poke_i64(code,clen,4486269434335231)
+      clen: clen + 8
+      poke_i64(code,clen,17564301396161558272)
+      clen: clen + 8
+      poke_i64(code,clen,7406297196696399631)
+      clen: clen + 8
+      poke_i64(code,clen,1082962605632509711)
+      clen: clen + 8
+      poke_byte(code,clen,188)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_byte(code,clen,49)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: hot_jmp_task(es_len_slow,es_len,1)
+  es_alloc: sym_find("_sov_class_alloc",16)
+  es_alloc_slow: sym_find("_sov_class_alloc_slow",21)
+  if es_alloc > 0 and es_alloc_slow > 0
+    if kind_of(es_alloc) is 1 and kind_of(es_alloc_slow) is 1
+      es_alloc_at: clen
+      dummy: set_val(es_alloc,clen)
+      poke_i64(code,clen,71918269495119859)
+      clen: clen + 8
+      poke_i64(code,clen,399492450978103297)
+      clen: clen + 8
+      poke_i64(code,clen,8412870648212226048)
+      clen: clen + 8
+      poke_i64(code,clen,9084041387733233976)
+      clen: clen + 8
+      poke_i64(code,clen,9496610640670199049)
+      clen: clen + 8
+      poke_i64(code,clen,9604146195929236457)
+      clen: clen + 8
+      poke_i64(code,clen,5544004307338032338)
+      clen: clen + 8
+      poke_i64(code,clen,6095846769801)
+      clen: clen + 8
+      poke_i64(code,clen,9892429546174283776)
+      clen: clen + 8
+      poke_i64(code,clen,15026620796535570453)
+      clen: clen + 8
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: rf_at(es_alloc_at + 16,hot_data("rt_base",7) + (0))
+      dummy: rf_at(es_alloc_at + 62,hot_data("RT_MAGIC",8) + (0))
+      dummy: rf_at(es_alloc_at + 73,hot_data("rt_last",7) + (0))
+      dummy: hot_jmp_task(es_alloc_slow,es_alloc,1)
+  es_dictprobe: sym_find("_sov_dict_probe",15)
+  es_dictprobe_slow: sym_find("_sov_dict_probe_slow",20)
+  if es_dictprobe > 0 and es_dictprobe_slow > 0
+    if kind_of(es_dictprobe) is 1 and kind_of(es_dictprobe_slow) is 1
+      es_dictprobe_at: clen
+      dummy: set_val(es_dictprobe,clen)
+      poke_i64(code,clen,4742722799059996659)
+      clen: clen + 8
+      poke_i64(code,clen,9313725504647324033)
+      clen: clen + 8
+      poke_i64(code,clen,14305419234041131257)
+      clen: clen + 8
+      poke_i64(code,clen,17566834670950154240)
+      clen: clen + 8
+      poke_i64(code,clen,7406297196695547663)
+      clen: clen + 8
+      poke_i64(code,clen,1137586915673313092)
+      clen: clen + 8
+      poke_i64(code,clen,13551121272036961412)
+      clen: clen + 8
+      poke_i64(code,clen,4683743612511011273)
+      clen: clen + 8
+      poke_i64(code,clen,9491417346603082195)
+      clen: clen + 8
+      poke_i64(code,clen,5193887388324306179)
+      clen: clen + 8
+      poke_i64(code,clen,281474976822201)
+      clen: clen + 8
+      poke_i64(code,clen,1492397123519464704)
+      clen: clen + 8
+      poke_i64(code,clen,3552509376952878362)
+      clen: clen + 8
+      poke_i64(code,clen,14123088052671696080)
+      clen: clen + 8
+      poke_i64(code,clen,5206144376174668523)
+      clen: clen + 8
+      poke_i64(code,clen,10037054764833329035)
+      clen: clen + 8
+      poke_i64(code,clen,5653355110929057604)
+      clen: clen + 8
+      poke_i64(code,clen,9459900558801929032)
+      clen: clen + 8
+      poke_i64(code,clen,5060718091026040958)
+      clen: clen + 8
+      poke_i64(code,clen,1208746507252298504)
+      clen: clen + 8
+      poke_i64(code,clen,15242790526887541065)
+      clen: clen + 8
+      poke_i64(code,clen,4683743681182925121)
+      clen: clen + 8
+      poke_i64(code,clen,2987856878051064705)
+      clen: clen + 8
+      poke_i64(code,clen,8363015262409015795)
+      clen: clen + 8
+      poke_i64(code,clen,17816762218063357648)
+      clen: clen + 8
+      poke_i64(code,clen,18395252246788261331)
+      clen: clen + 8
+      poke_i64(code,clen,14359913142499232192)
+      clen: clen + 8
+      poke_i64(code,clen,1135967035306540992)
+      clen: clen + 8
+      poke_byte(code,clen,11)
+      clen: clen + 1
+      dummy: hot_jmp_task(es_dictprobe_slow,es_dictprobe,3)
+  es_dictslot: sym_find("_sov_dict_slot",14)
+  es_dictslot_slow: sym_find("_sov_dict_slot_slow",19)
+  if es_dictslot > 0 and es_dictslot_slow > 0
+    if kind_of(es_dictslot) is 1 and kind_of(es_dictslot_slow) is 1
+      es_dictslot_at: clen
+      dummy: set_val(es_dictslot,clen)
+      poke_i64(code,clen,4742722799059996659)
+      clen: clen + 8
+      poke_i64(code,clen,9313725504647324033)
+      clen: clen + 8
+      poke_i64(code,clen,14233361640003203321)
+      clen: clen + 8
+      poke_i64(code,clen,17566834670950154240)
+      clen: clen + 8
+      poke_i64(code,clen,7406297196695547663)
+      clen: clen + 8
+      poke_i64(code,clen,1137586915673313092)
+      clen: clen + 8
+      poke_i64(code,clen,13551121272036961156)
+      clen: clen + 8
+      poke_i64(code,clen,4683743612511011273)
+      clen: clen + 8
+      poke_i64(code,clen,9491417346603082195)
+      clen: clen + 8
+      poke_i64(code,clen,5193887388324306179)
+      clen: clen + 8
+      poke_i64(code,clen,281474976822201)
+      clen: clen + 8
+      poke_i64(code,clen,1492397123519464704)
+      clen: clen + 8
+      poke_i64(code,clen,3552509376952878362)
+      clen: clen + 8
+      poke_i64(code,clen,14123088052671696080)
+      clen: clen + 8
+      poke_i64(code,clen,5206144376174668523)
+      clen: clen + 8
+      poke_i64(code,clen,10037054764833329035)
+      clen: clen + 8
+      poke_i64(code,clen,5653355110929057604)
+      clen: clen + 8
+      poke_i64(code,clen,9459899459290301256)
+      clen: clen + 8
+      poke_i64(code,clen,5060718086731073662)
+      clen: clen + 8
+      poke_i64(code,clen,1208746507252232968)
+      clen: clen + 8
+      poke_i64(code,clen,15242790509707671881)
+      clen: clen + 8
+      poke_i64(code,clen,4683743681182925121)
+      clen: clen + 8
+      poke_i64(code,clen,2915799284013136769)
+      clen: clen + 8
+      poke_i64(code,clen,8363015262409015795)
+      clen: clen + 8
+      poke_i64(code,clen,17816762218063357648)
+      clen: clen + 8
+      poke_i64(code,clen,18395247848741750227)
+      clen: clen + 8
+      poke_i64(code,clen,9893468212054542784)
+      clen: clen + 8
+      poke_i64(code,clen,797070890772513728)
+      clen: clen + 8
+      dummy: hot_jmp_task(es_dictslot_slow,es_dictslot,3)
+  es_num: sym_find("_sov_num_text",13)
+  es_num_slow: sym_find("_sov_num_text_slow",18)
+  if es_num > 0 and es_num_slow > 0
+    if kind_of(es_num) is 1 and kind_of(es_num_slow) is 1
+      es_num_at: clen
+      dummy: set_val(es_num,clen)
+      poke_i64(code,clen,1152786578110550003)
+      clen: clen + 8
+      poke_i64(code,clen,6071225032137299086)
+      clen: clen + 8
+      poke_i64(code,clen,5258103507972293448)
+      clen: clen + 8
+      poke_i64(code,clen,14757395258967641529)
+      clen: clen + 8
+      poke_i64(code,clen,9892473396771245260)
+      clen: clen + 8
+      poke_i64(code,clen,282250445436963008)
+      clen: clen + 8
+      poke_i64(code,clen,5314248971496230216)
+      clen: clen + 8
+      poke_i64(code,clen,18395287756365479977)
+      clen: clen + 8
+      poke_i64(code,clen,5246844508242986441)
+      clen: clen + 8
+      poke_i64(code,clen,2622376244258652293)
+      clen: clen + 8
+      poke_i64(code,clen,5317494747976781088)
+      clen: clen + 8
+      poke_i64(code,clen,996451581069)
+      clen: clen + 8
+      poke_i64(code,clen,5323968676960487680)
+      clen: clen + 8
+      poke_i64(code,clen,14048488395706582153)
+      clen: clen + 8
+      poke_i64(code,clen,103318092378174480)
+      clen: clen + 8
+      poke_i64(code,clen,13944069150634623475)
+      clen: clen + 8
+      poke_i64(code,clen,14048487627884284176)
+      clen: clen + 8
+      poke_i64(code,clen,9892439754233771016)
+      clen: clen + 8
+      poke_i64(code,clen,14088184361300216067)
+      clen: clen + 8
+      poke_i64(code,clen,4687811825938874632)
+      clen: clen + 8
+      poke_i64(code,clen,13944069150805655947)
+      clen: clen + 8
+      poke_i64(code,clen,14048487576344676612)
+      clen: clen + 8
+      poke_i64(code,clen,7350309179846849538)
+      clen: clen + 8
+      poke_i64(code,clen,5260980084332005697)
+      clen: clen + 8
+      poke_i64(code,clen,8359176746284794755)
+      clen: clen + 8
+      poke_i64(code,clen,5261198602478960905)
+      clen: clen + 8
+      poke_i64(code,clen,9893282497637237759)
+      clen: clen + 8
+      poke_i64(code,clen,6583208398660258016)
+      clen: clen + 8
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      es_link: sym_intern("_sov_class_alloc",16)
+      dummy: hot_fix_task(es_num_at + 93,es_link,es_num,1)
+      dummy: hot_jmp_task(es_num_slow,es_num,1)
+  es_dictset: sym_find("_sov_dict_set_fast",18)
+  es_dictset_slow: sym_find("_sov_dict_set_fast_slow",23)
+  if es_dictset > 0 and es_dictset_slow > 0
+    if kind_of(es_dictset) is 1 and kind_of(es_dictset_slow) is 1
+      es_dictset_at: clen
+      dummy: set_val(es_dictset,clen)
+      poke_i64(code,clen,612352423802834931)
+      clen: clen + 8
+      poke_i64(code,clen,4683743619520925443)
+      clen: clen + 8
+      poke_i64(code,clen,7461141141016363348)
+      clen: clen + 8
+      poke_i64(code,clen,111327819594026272)
+      clen: clen + 8
+      poke_i64(code,clen,10037415740766420992)
+      clen: clen + 8
+      poke_i64(code,clen,9459850653586757751)
+      clen: clen + 8
+      poke_i64(code,clen,1604372611321)
+      clen: clen + 8
+      poke_i64(code,clen,1098878309094752584)
+      clen: clen + 8
+      poke_i64(code,clen,14555431685522024591)
+      clen: clen + 8
+      poke_i64(code,clen,6522636162959162185)
+      clen: clen + 8
+      poke_i64(code,clen,5188500320761675777)
+      clen: clen + 8
+      poke_i64(code,clen,1432456513669)
+      clen: clen + 8
+      poke_i64(code,clen,1152887974903515457)
+      clen: clen + 8
+      poke_i64(code,clen,4487079056703488)
+      clen: clen + 8
+      poke_i64(code,clen,7349874597078437632)
+      clen: clen + 8
+      poke_i64(code,clen,7351685556034203407)
+      clen: clen + 8
+      poke_i64(code,clen,14544110308072911887)
+      clen: clen + 8
+      poke_i64(code,clen,312828502836549)
+      clen: clen + 8
+      poke_i64(code,clen,196260393466675456)
+      clen: clen + 8
+      poke_i64(code,clen,18393230650602684416)
+      clen: clen + 8
+      poke_i64(code,clen,12714678811417397705)
+      clen: clen + 8
+      poke_i64(code,clen,479083336328463)
+      clen: clen + 8
+      poke_i64(code,clen,15794481234467422208)
+      clen: clen + 8
+      poke_i64(code,clen,15169606915366195014)
+      clen: clen + 8
+      poke_i64(code,clen,12614385538352090228)
+      clen: clen + 8
+      poke_i64(code,clen,10036811542898362817)
+      clen: clen + 8
+      poke_i64(code,clen,10037336239810028620)
+      clen: clen + 8
+      poke_i64(code,clen,8247428496294462532)
+      clen: clen + 8
+      poke_i64(code,clen,55028422403457864)
+      clen: clen + 8
+      poke_i64(code,clen,1080873245735452672)
+      clen: clen + 8
+      poke_i64(code,clen,4988661276591831180)
+      clen: clen + 8
+      poke_i64(code,clen,5548434743848275720)
+      clen: clen + 8
+      poke_i64(code,clen,8426860838740382859)
+      clen: clen + 8
+      poke_i64(code,clen,18438723419106788661)
+      clen: clen + 8
+      poke_i64(code,clen,1148694437539348495)
+      clen: clen + 8
+      poke_i64(code,clen,607856295936)
+      clen: clen + 8
+      poke_i64(code,clen,8363015262409015795)
+      clen: clen + 8
+      poke_i64(code,clen,17816762218063357648)
+      clen: clen + 8
+      poke_i64(code,clen,18395243450695239123)
+      clen: clen + 8
+      poke_i64(code,clen,9460260630710798784)
+      clen: clen + 8
+      poke_i64(code,clen,5060719319386687614)
+      clen: clen + 8
+      poke_i64(code,clen,1208746498613998344)
+      clen: clen + 8
+      poke_i64(code,clen,4271954816320229867)
+      clen: clen + 8
+      poke_i64(code,clen,8701101025730562118)
+      clen: clen + 8
+      poke_i64(code,clen,5280045053253470540)
+      clen: clen + 8
+      poke_i64(code,clen,18446529979278493243)
+      clen: clen + 8
+      poke_i64(code,clen,94730950696452095)
+      clen: clen + 8
+      poke_i64(code,clen,6565277727263919436)
+      clen: clen + 8
+      poke_i64(code,clen,9212738990663450953)
+      clen: clen + 8
+      poke_i64(code,clen,9892456496745761060)
+      clen: clen + 8
+      poke_i64(code,clen,9892650259154257492)
+      clen: clen + 8
+      poke_i64(code,clen,9893010105493424197)
+      clen: clen + 8
+      poke_i64(code,clen,6791982981554684996)
+      clen: clen + 8
+      poke_i64(code,clen,4710274567598333249)
+      clen: clen + 8
+      poke_byte(code,clen,93)
+      clen: clen + 1
+      poke_byte(code,clen,65)
+      clen: clen + 1
+      poke_byte(code,clen,92)
+      clen: clen + 1
+      poke_byte(code,clen,49)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: hot_jmp_task(es_dictset_slow,es_dictset,3)
+  es_dictdispatch: sym_find("_sov_dict_set",13)
+  es_dictdispatch_slow: sym_find("_sov_dict_set_slow",18)
+  if es_dictdispatch > 0 and es_dictdispatch_slow > 0
+    if kind_of(es_dictdispatch) is 1 and kind_of(es_dictdispatch_slow) is 1
+      es_dictdispatch_at: clen
+      dummy: set_val(es_dictdispatch,clen)
+      poke_i64(code,clen,612352423802834931)
+      clen: clen + 8
+      poke_i64(code,clen,4683743619520925443)
+      clen: clen + 8
+      poke_i64(code,clen,7461141141016363348)
+      clen: clen + 8
+      poke_i64(code,clen,111327819594026272)
+      clen: clen + 8
+      poke_i64(code,clen,10037415740766420992)
+      clen: clen + 8
+      poke_i64(code,clen,9459850653586757751)
+      clen: clen + 8
+      poke_i64(code,clen,1604372611321)
+      clen: clen + 8
+      poke_i64(code,clen,1098878309094752584)
+      clen: clen + 8
+      poke_i64(code,clen,14555431685522024591)
+      clen: clen + 8
+      poke_i64(code,clen,6522636162959162185)
+      clen: clen + 8
+      poke_i64(code,clen,5188500320761675777)
+      clen: clen + 8
+      poke_i64(code,clen,1432456513669)
+      clen: clen + 8
+      poke_i64(code,clen,1152887974903515457)
+      clen: clen + 8
+      poke_i64(code,clen,4487079056703488)
+      clen: clen + 8
+      poke_i64(code,clen,7349874597078437632)
+      clen: clen + 8
+      poke_i64(code,clen,7351685556034203407)
+      clen: clen + 8
+      poke_i64(code,clen,14544110308072911887)
+      clen: clen + 8
+      poke_i64(code,clen,312828502836549)
+      clen: clen + 8
+      poke_i64(code,clen,196260393466675456)
+      clen: clen + 8
+      poke_i64(code,clen,18393230650602684416)
+      clen: clen + 8
+      poke_i64(code,clen,12714678811417397705)
+      clen: clen + 8
+      poke_i64(code,clen,479083336328463)
+      clen: clen + 8
+      poke_i64(code,clen,15794481234467422208)
+      clen: clen + 8
+      poke_i64(code,clen,15169606915366195014)
+      clen: clen + 8
+      poke_i64(code,clen,12614385538352090228)
+      clen: clen + 8
+      poke_i64(code,clen,10036811542898362817)
+      clen: clen + 8
+      poke_i64(code,clen,10037336239810028620)
+      clen: clen + 8
+      poke_i64(code,clen,8247428496294462532)
+      clen: clen + 8
+      poke_i64(code,clen,55028422403457864)
+      clen: clen + 8
+      poke_i64(code,clen,1080873245735452672)
+      clen: clen + 8
+      poke_i64(code,clen,4988661276591831180)
+      clen: clen + 8
+      poke_i64(code,clen,5548434743848275720)
+      clen: clen + 8
+      poke_i64(code,clen,8426860838740382859)
+      clen: clen + 8
+      poke_i64(code,clen,18438723419106788661)
+      clen: clen + 8
+      poke_i64(code,clen,1148694437539348495)
+      clen: clen + 8
+      poke_i64(code,clen,607856295936)
+      clen: clen + 8
+      poke_i64(code,clen,8363015262409015795)
+      clen: clen + 8
+      poke_i64(code,clen,17816762218063357648)
+      clen: clen + 8
+      poke_i64(code,clen,18395243450695239123)
+      clen: clen + 8
+      poke_i64(code,clen,9460260630710798784)
+      clen: clen + 8
+      poke_i64(code,clen,5060719319386687614)
+      clen: clen + 8
+      poke_i64(code,clen,1208746498613998344)
+      clen: clen + 8
+      poke_i64(code,clen,4271954816320229867)
+      clen: clen + 8
+      poke_i64(code,clen,8701101025730562118)
+      clen: clen + 8
+      poke_i64(code,clen,5280045053253470540)
+      clen: clen + 8
+      poke_i64(code,clen,18446529979278493243)
+      clen: clen + 8
+      poke_i64(code,clen,94730950696452095)
+      clen: clen + 8
+      poke_i64(code,clen,6565277727263919436)
+      clen: clen + 8
+      poke_i64(code,clen,9212738990663450953)
+      clen: clen + 8
+      poke_i64(code,clen,9892456496745761060)
+      clen: clen + 8
+      poke_i64(code,clen,9892650259154257492)
+      clen: clen + 8
+      poke_i64(code,clen,9893010105493424197)
+      clen: clen + 8
+      poke_i64(code,clen,6791982981554684996)
+      clen: clen + 8
+      poke_i64(code,clen,4710274567598333249)
+      clen: clen + 8
+      poke_byte(code,clen,93)
+      clen: clen + 1
+      poke_byte(code,clen,65)
+      clen: clen + 1
+      poke_byte(code,clen,92)
+      clen: clen + 1
+      dummy: hot_jmp_task(es_dictdispatch_slow,es_dictdispatch,3)
+  es_dictget: sym_find("_sov_dict_get",13)
+  es_dictget_slow: sym_find("_sov_dict_get_slow",18)
+  if es_dictget > 0 and es_dictget_slow > 0
+    if kind_of(es_dictget) is 1 and kind_of(es_dictget_slow) is 1
+      es_dictget_at: clen
+      dummy: set_val(es_dictget,clen)
+      poke_i64(code,clen,612352423802834931)
+      clen: clen + 8
+      poke_i64(code,clen,9147401084500995)
+      clen: clen + 8
+      poke_i64(code,clen,643033193516579700)
+      clen: clen + 8
+      poke_i64(code,clen,5192781810466195784)
+      clen: clen + 8
+      poke_i64(code,clen,3894443915)
+      clen: clen + 8
+      poke_i64(code,clen,9604031062846243656)
+      clen: clen + 8
+      poke_i64(code,clen,5194989629800413376)
+      clen: clen + 8
+      poke_i64(code,clen,4271681271811832195)
+      clen: clen + 8
+      poke_i64(code,clen,13926409089248856129)
+      clen: clen + 8
+      poke_byte(code,clen,16)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_byte(code,clen,49)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      es_link: sym_intern("_sov_dict_probe",15)
+      dummy: hot_fix_task(es_dictget_at + 36,es_link,es_dictget,3)
+      dummy: hot_jmp_task(es_dictget_slow,es_dictget,2)
+  es_keep: sym_find("_sov_keep_if_heap",17)
+  es_keep_slow: sym_find("_sov_keep_if_heap_slow",22)
+  if es_keep > 0 and es_keep_slow > 0
+    if kind_of(es_keep) is 1 and kind_of(es_keep_slow) is 1
+      es_keep_at: clen
+      dummy: set_val(es_keep,clen)
+      poke_i64(code,clen,17235158199308275)
+      clen: clen + 8
+      poke_i64(code,clen,399492257654243328)
+      clen: clen + 8
+      poke_i64(code,clen,1410982656081920)
+      clen: clen + 8
+      poke_i64(code,clen,14355584496886087680)
+      clen: clen + 8
+      poke_byte(code,clen,125)
+      clen: clen + 1
+      poke_byte(code,clen,2)
+      clen: clen + 1
+      poke_byte(code,clen,235)
+      clen: clen + 1
+      poke_byte(code,clen,3)
+      clen: clen + 1
+      poke_byte(code,clen,49)
+      clen: clen + 1
+      poke_byte(code,clen,192)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      dummy: rf_at(es_keep_at + 7,hot_data("rt_base",7) + (0))
+      dummy: rf_at(es_keep_at + 16,hot_data("rt_base",7) + (0))
+      dummy: rf_at(es_keep_at + 23,hot_data("rt_off",6) + (0))
+      dummy: hot_jmp_task(es_keep_slow,es_keep,1)
+  return 0
+# END generated small runtime
 emit_comp_hot:
   # These four leaf scanners dominate the compiler front end.  Emit their
   # bodies after globals are laid out so calls can share compact register-only
@@ -20284,6 +21918,7 @@ compile_src n:
   close_task()
   close_all()
   dummy: emit_rt_hot()
+  dummy: emit_rt_small()
   dummy: emit_comp_hot()
   resolve_calls()
   dummy: arl_closure()

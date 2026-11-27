@@ -32,7 +32,7 @@ def traits(tmp, core):
     definitions = set(range(3, 25)) | {27, 29, 30, 31, 32, 33, 36, 37, 38, 41, 45, 46} | set(range(48, 58))
     pure = set(range(3, 16)) | set(range(21, 25)) | {27, 29, 31, 32, 33, 34, 35, 36, 37, 38, 44} | set(range(52, 58))
     barrier = {1, 2, 25, 26, 28, 30, 34, 39, 40, 41, 42, 43, 47, 59, 60}
-    call = {41, 58, 59, 60}
+    call = {28, 41, 58, 59, 60}
     zero = {1, 2, 27, 29, 30, 31, 32, 33, 34, 35, 40, 41, 46, 47}
     one = {25, 26, 28, 36, 37, 38, 59, 60}
     sets = {'lir_x_defs': definitions, 'lir_x_pure': pure, 'lir_x_cse_bar': barrier,
