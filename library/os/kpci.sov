@@ -145,20 +145,20 @@ kpci_scope_resolve nodes capacity scope:
             if band(peek_raw64(current_record + 16, 0), KPCI_NODE_BRIDGE) is 0
                  return 0 - 1
             wanted: peek_raw8(scope + 32 + step, 0)
-            match: 0 - 1
+            scope_match: 0 - 1
             index: 0
             as long as index < capacity
                 record: nodes + index * KPCI_NODE_STRIDE
                 if band(peek_raw64(record + 16, 0), KPCI_NODE_PRESENT) is not 0
                     if peek_raw64(record + 8, 0) is current + 1
                         if peek_raw64(record, 0) % 256 is wanted
-                            if match >= 0
+                            if scope_match >= 0
                                  return 0 - 1
-                            match: index
+                            scope_match: index
                 index: index + 1
-            if match < 0
+            if scope_match < 0
                  return 0 - 1
-            current: match
+            current: scope_match
             step: step + 1
         return current
 kpci_node_descends nodes capacity index ancestor:
@@ -239,19 +239,19 @@ kpci_dmar_unit_for_requester table maximum nodes capacity scope_record drhd_reco
                          return 0 - 1
                     typ: peek_raw64(scope_record, 0)
                     if typ is 1
-                        match: kpci_scope_matches(nodes, capacity, scope_record, requester)
-                        if match < 0
+                        scope_match: kpci_scope_matches(nodes, capacity, scope_record, requester)
+                        if scope_match < 0
                              return 0 - 1
-                        if match is 1
+                        if scope_match is 1
                             if explicit >= 0
                                 if explicit is not index
                                      return 0 - 1
                             explicit: index
                     if typ is 2
-                        match: kpci_scope_matches(nodes, capacity, scope_record, requester)
-                        if match < 0
+                        scope_match: kpci_scope_matches(nodes, capacity, scope_record, requester)
+                        if scope_match < 0
                              return 0 - 1
-                        if match is 1
+                        if scope_match is 1
                             if explicit >= 0
                                 if explicit is not index
                                      return 0 - 1

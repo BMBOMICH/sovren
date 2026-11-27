@@ -5319,6 +5319,21 @@ do_call wp wl:
     if kw_is(wp, "hw_crc_have", 11) is 1
       dummy: one_args_empty()
       return arm_cap(7)
+    if kw_is(wp, "hw_fma_have", 11) is 1
+      dummy: one_args_empty()
+      return arm_cap(0)           # HWCAP_FP includes scalar fused FMADD.
+    if kw_is(wp, "hw_fma", 6) is 1
+      # The library ABI passes raw binary64 bits in integer argument cells.
+      # FMADD rounds the product plus addend exactly once.
+      hi: 1
+      dummy: three_args()
+      dummy: emit4(2657550336)    # fmov d0,x0
+      dummy: emit4(2657550369)    # fmov d1,x1
+      dummy: emit4(2657550402)    # fmov d2,x2
+      dummy: emit4(524355584)     # fmadd d0,d0,d1,d2
+      dummy: emit4(2657484800)    # fmov x0,d0
+      ex_k: 0
+      return 0
     if kw_is(wp, "hw_crc32", 8) is 1
       return simd_call3(arm_crc_addr)
     if kw_is(wp, "hw_sha256", 9) is 1
@@ -8947,9 +8962,14 @@ definite_assignment:
           da_bit: bshl(1,da_s % 64)
           da_v: peek_i64(da_mem,da_o)
           if da_read is 1
-            if band(da_v,da_bit) is 0
+            if band(da_v,da_bit) is 0 and bad is 0
               bad: 67
               bad_at: task_src
+              unres_p: peek_i64(loc_ptr,da_s * 8)
+              unres_n: peek_i64(loc_len,da_s * 8)
+              unres_id: task_id
+              if unres_n > 0
+                bad_at: unres_p - src
           if not
             poke_i64(da_mem,da_o,bor(da_v,da_bit))
     da_i: da_i + 1
@@ -9817,6 +9837,10 @@ resolve_calls:
         if not
           if argc != peek_byte(params,id) 
                bad: 38
+               bad_at: peek_i64(cf_src,i * 8)
+               unres_id: id
+               unres_p: 0
+               unres_n: 0
           a64_patch26(pos,t)
       if not
         if peek_byte(id_sov,id) is 1
@@ -10979,8 +11003,14 @@ report code:
     o: o + 1
     ewrite(b, o)
     return 2
+  if code is 38
+    o: cat_lit("argument count mismatch for '", 29, b, o)
+    o: o + sym_text(unres_id, b + o)
+    o: cat_lit("'\n", 2, b, o)
+    ewrite(b,o)
+    return 2
   if code is 69
-    o: cat_lit("inconsistent text kind or missing text return", 44, b, o)
+    o: cat_lit("inconsistent text kind or missing text return", 45, b, o)
     poke_byte(b,o,10)
     ewrite(b,o + 1)
     return 2
@@ -10993,6 +11023,14 @@ report code:
     return 2
   if code is 67
     o: cat_lit("local may be read before initialization", 39, b, o)
+    if unres_n > 0
+      o: cat_lit(": '",3,b,o)
+      o: o + copy_str(unres_p,unres_n,b + o)
+      o: cat_lit("'",1,b,o)
+    if unres_id > 0
+      o: cat_lit(" in task '",10,b,o)
+      o: o + sym_text(unres_id,b + o)
+      o: cat_lit("'",1,b,o)
     poke_byte(b,o,10)
     ewrite(b,o + 1)
     return 2

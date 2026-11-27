@@ -301,6 +301,9 @@ tl_step_send tc fd sk civ req out outmax:
         return 1
 tl_step_read tc fd rk riv out outmax:
     unsafe:
+        d: _sov_heap_alloc(20000)
+        defer _sov_free(d)
+        defer _sov_wipe(d, 20000)
         tot: 0
         ss: peek_i64(tc, 256)
         more: 1
@@ -314,9 +317,6 @@ tl_step_read tc fd rk riv out outmax:
                  more: 0
             if not
                 if peek_i64(tc, 128) is 23
-                    d: _sov_heap_alloc(20000)
-                    defer _sov_free(d)
-                    defer _sov_wipe(d, 20000)
                     poke_i64(tc, 256, ss)
                     ok: tl_rec_dec(tc, peek_i64(tc, 120), peek_i64(tc, 136), peek_i64(tc, 128), d, rk, riv)
                     ss: peek_i64(tc, 256)

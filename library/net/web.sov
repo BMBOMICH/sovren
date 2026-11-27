@@ -29,15 +29,16 @@ web_find_helper:
 # Bound blocking sends/receives on an already connected Linux socket. A failed
 # timeout setup is fatal; no process-global HTTP/TLS settings are used.
 web_socket_limits fd timeout_ms:
-    if fd < 0 or timeout_ms < 1 or timeout_ms > 30000
-        return 0
-    tv: _sov_heap_alloc(16)
-    poke_i64(tv, 0, timeout_ms / 1000)
-    poke_i64(tv, 8, (timeout_ms % 1000) * 1000)
-    sn: 54
-    if arch_arm64() is 1
-        sn: 208
-    a: syscall(sn, fd, 1, 20, tv, 16, 0)
-    b: syscall(sn, fd, 1, 21, tv, 16, 0)
-    _sov_free(tv)
-    return a is 0 and b is 0
+    unsafe:
+        if fd < 0 or timeout_ms < 1 or timeout_ms > 30000
+            return 0
+        tv: _sov_heap_alloc(16)
+        poke_i64(tv, 0, timeout_ms / 1000)
+        poke_i64(tv, 8, (timeout_ms % 1000) * 1000)
+        sn: 54
+        if arch_arm64() is 1
+            sn: 208
+        a: syscall(sn, fd, 1, 20, tv, 16, 0)
+        b: syscall(sn, fd, 1, 21, tv, 16, 0)
+        _sov_free(tv)
+        return a is 0 and b is 0

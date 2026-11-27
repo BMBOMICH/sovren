@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-STATEMENTS = "if as do defer leave return stop scoped secret unsafe match print wipe".split()
+STATEMENTS = "if as forever defer leave return stop scoped secret unsafe match print wipe repeat".split()
 INTRINSICS = "cfunc clz lzcnt ctz tzcnt bounds_i64 bounds_byte bounds_poke bounds_poke_byte peek_byte poke_i64 poke_i32 poke_byte peek_i64 peek_i32 peek_ptr popcnt popcount bor bshl band bxor bshr bsar bnot bits_of_float bits_to_f64 keep arch_arm64 atomic_add atomic_load atomic_store atomic_swap atomic_cas atomic_fence dot_product_i64 dot_product_f64 dot_product trap wrap_add wrap_sub wrap_mul array_sum_i64 array_sum_f64 array_sum arena_alloc sw_sha256 sqrt sqrt_f64 syscall simd_strlen simd_copy simd_find simd_memmem simd_set simd_eq hw_cycles hw_have hw_sha_have hw_crc32 hw_sha256 hw_ecb_enc hw_ecb_dec hw_aesctr hw_chacha20 hw_avx2_have hw_fma_have hw_matmul_f64 hw_sin_fma hw_exp_fma hw_fma f64_add f64_sub f64_mul f64_div f64_sqrt f64_cmp f64_lt f64_eq f64_from_i64 f64_to_i64 f64_to_bits float_of_bits".split()
 
 

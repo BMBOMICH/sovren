@@ -35,6 +35,12 @@ def plan():
     library_count=len(list((ROOT/"library").glob("*.sov")))+len(list((ROOT/"library/nonportable").glob("*.sov")))
     for part in range(1,library_count+1):
         add(f"libraries-{part:03}",[PY,"tools/verification/libraries.py","--shard",f"{part}/{library_count}"],json_output=True)
+    for lane in ("x86","arm64"):
+        for part in range(1,17):
+            add(f"library-public-surface-{lane}-{part:02}",
+                [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
+        add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
+        add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
     workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
     for part in range(1,workload_count+1):
         add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)

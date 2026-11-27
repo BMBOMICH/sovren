@@ -8,35 +8,36 @@ from common import ROOT,constrain,pins,report,run,sha
 SOURCE='''use arena
 use mem
 main:
-    print arn_depth()
-    arn_begin()
-    print arn_depth()
-    before: arn_used()
-    p: mem_new(128)
-    poke_byte(p,0,165)
-    print arn_used() > before
-    arn_end()
-    print arn_used() is before
-    print peek_byte(p,0)
-    print arn_depth()
-    arn_begin()
-    arn_begin()
-    print arn_depth()
-    arn_end()
-    print arn_depth()
-    arn_end()
-    print arn_depth()
-    i: 0
-    as long as i < 5000
+    unsafe:
+        print arn_depth()
         arn_begin()
-        i: i + 1
-    print arn_depth()
-    print _sov_arena_capacity() > 4096
-    as long as i > 0
+        print arn_depth()
+        before: arn_used()
+        p: mem_new(128)
+        poke_byte(p,0,165)
+        print arn_used() > before
         arn_end()
-        i: i - 1
-    print arn_depth()
-    print arn_used() is before
+        print arn_used() is before
+        print peek_byte(p,0)
+        print arn_depth()
+        arn_begin()
+        arn_begin()
+        print arn_depth()
+        arn_end()
+        print arn_depth()
+        arn_end()
+        print arn_depth()
+        i: 0
+        as long as i < 5000
+            arn_begin()
+            i: i + 1
+        print arn_depth()
+        print _sov_arena_capacity() > 4096
+        as long as i > 0
+            arn_end()
+            i: i - 1
+        print arn_depth()
+        print arn_used() is before
 '''
 EXPECTED='0\n1\n1\n1\n0\n0\n2\n1\n0\n5000\n1\n0\n1\n'
 

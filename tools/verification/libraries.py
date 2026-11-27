@@ -11,6 +11,8 @@ from pathlib import Path
 import shlex
 import tempfile
 from common import ROOT, constrain, pins, report, run, sha
+from library_classification import classification, INTEGRATIONS
+from library_surface import public_surface
 
 FACADE_REASONS = {
     "a64run": "standalone emulator entry point; not an importable library",
@@ -56,17 +58,23 @@ def main():
             if facade and not reason and ("carm" in f.stem or "cx86" in f.stem or f.stem in {"ccore", "cx86"}):
                 reason = "retired compiler backend facade; not standard library"
             qualified = bool(execution and (execution["rc"], execution["stdout"], execution["stderr"]) == (0, "1\n", ""))
-            passed = bool(reason) if facade else qualified
+            category=None
+            if not facade:
+                _,closure=public_surface(f)
+                category=classification(f.stem,"\n".join((ROOT/name).read_text() for name in closure))
+            passed = bool(reason) if facade else qualified and (category is None or category["valid"])
             row = dict(path=f.relative_to(ROOT).as_posix(), source_sha256=sha(f.read_bytes()),
-                       classification="non-stdlib facade" if facade else "standard library",
-                       classification_reason=reason, qualified_import=qualified,
+                       classification="non-stdlib facade" if facade else category["category"] if category else "standard library",
+                       provider_classification=category,
+                       classification_reason=reason or (category["reason"] if category else None), qualified_import=qualified,
                        build=build, execute=execution, passed=passed)
             rows.append(row)
             if not passed:
                 print(f"FAIL {module}: {(execution or build)}", flush=True)
     return report("library-qualification", rows, a.output, before, shard=a.shard,
                   inventory_total=len(files), minimum_required=240, runner=a.runner,
-                  compiler_sha256=sha(a.compiler.read_bytes()), standard_library=len(modules),
+                  compiler_sha256=sha(a.compiler.read_bytes()), standard_library=sum(f.stem not in INTEGRATIONS for f in modules),
+                  provider_integrations=sum(f.stem in INTEGRATIONS for f in modules),
                   non_stdlib_facades=len(facades),
                   qualified_imports=sum(r["qualified_import"] for r in rows),
                   classified_facades=sum(r["classification"] == "non-stdlib facade" and r["passed"] for r in rows))

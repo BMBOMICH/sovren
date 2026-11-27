@@ -70,3 +70,22 @@ It covers primitive precedence and shifts, immutable bindings, forward text
 results, pointer calls, invalid low-page text traps, recursive/nested exception
 unwinding, deferred effects, catch scope, and canonical syntax refusals. This
 extends the retained corpus and does not replace any of its 233 entries.
+
+## Public body and provider scope
+
+The complete module qualification population includes explicit provider
+classifications from `library_classification.py`. Shared compiler includes,
+privileged kernel test helpers, and generated SovrenOS ABI bindings are not
+claimed as runnable host standard-library APIs. Their required provider markers
+are checked against their complete import closure. Their import smoke result is
+recorded separately.
+
+`library_surface.py` additionally takes the address of every public task in every
+host library's closure and reads its ISA landing pad in a fresh process. This
+forces bodies and fixups to materialize, including code that an unused import
+would discard. It establishes emitted-body coverage, not general API runtime
+correctness. `library_regressions.py` and the dedicated security, crypto and
+collection gates execute concrete APIs with independent expected results.
+
+The immutable assembler under `sovren-assembler/` is the byte-locked baseline
+supplied with this workspace, retained for independent translation-speed checks.

@@ -1,13 +1,15 @@
 use fixed
 use vec
+use sort
 st_sum v:
-    return vec_sum(v)
+    unsafe:
+        return st_sum_values(v)
 st_mean v:
     unsafe:
         n: vec_len(v)
         if n is 0
              return 0
-        return fx_div(fx_from(vec_sum(v)), fx_from(n))
+        return fx_div(fx_from(st_sum_values(v)), fx_from(n))
 st_min v:
     unsafe:
         n: vec_len(v)
@@ -61,9 +63,18 @@ st_median v:
         as long as i < n
             c: vec_push(c, vec_get(v, i))
             i: i + 1
-        c: vec_sort(c)
+        c: sort_ints(c)
         if n % 2 is 1
              return fx_from(vec_get(c, n / 2))
         a: vec_get(c, n / 2 - 1)
         b: vec_get(c, n / 2)
         return fx_div(fx_from(a + b), fx_from(2))
+
+st_sum_values v:
+    unsafe:
+        total: 0
+        i: 0
+        as long as i < vec_len(v)
+            total: total + vec_get(v, i)
+            i: i + 1
+        return total

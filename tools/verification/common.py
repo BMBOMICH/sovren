@@ -42,7 +42,7 @@ def pins(paths=INPUTS):
         drivers.update(row.get("path") for row in entry.get("native_host_executables", []))
     release = json.loads((ROOT / "release-files.json").read_bytes())
     drivers.update(release["files"])
-    drivers.add("sovren-assembler/sa")
+    drivers.update(("sovren-assembler/sa","sovren-assembler/sa.asm"))
     for name in sorted(n for n in drivers if n):
         path = ROOT / name
         result[name] = sha(path.read_bytes()) if path.is_file() else "MISSING"

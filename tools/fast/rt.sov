@@ -145,6 +145,30 @@ _sov_argv_get i:
         if i >= g_argc
              return blank
         return peek_i64(g_argv, i * 8)
+# Explicit process-argument APIs. The compiler never enumerates values.
+_sov_argv_base:
+    unsafe:
+        return g_argv
+_sov_env_ptr i:
+    unsafe:
+        if i < 0 or i >= 1048576
+            return 0
+        base: g_argv + (g_argc + 1) * 8
+        j: 0
+        as long as j <= i
+            p: peek_i64(base, j * 8)
+            if p is 0
+                return 0
+            if j is i
+                return p
+            j: j + 1
+        return 0
+_sov_env_at i:
+    unsafe:
+        p: _sov_env_ptr(i)
+        if p is 0
+            return blank
+        return as text p
 _sov_byte_at s i:
     unsafe:
         return peek_byte(s, i)
@@ -1199,7 +1223,7 @@ _sov_arena_task_end rv:
             if rt_tdepth > 0
                 rt_tdepth: rt_tdepth - 1
             return rv
-        dummy: _sov_keep_if_heap(rv)
+        dummy: _sov_task_keep(rv)
         base: peek_i64(rt_marks, (i - 1) * 8)
         dummy: _sov_arena_rewind(base)
         rt_mtop: i - 1
@@ -1209,6 +1233,29 @@ _sov_arena_task_end rv:
 
     # Each mark carries both cursors. An escaped allocation promotes every owner
     # that could otherwise release its bytes, across reservation rollovers too.
+_sov_task_keep v:
+    unsafe:
+        owned: 0
+        if v >= rt_base + 256 and v < rt_base + rt_off
+            owned: 1
+        j: 0
+        as long as owned is 0 and j < rt_over_count
+            p: peek_i64(rt_overflow, j * 8)
+            if p > 0
+                if v >= p and v - p < peek_i64(p, -32)
+                    owned: 1
+            j: j + 1
+        if owned is 0
+            return 0
+        i: rt_mtop - 1
+        as long as i >= 0
+            if peek_i64(rt_marks, i * 8) is 0 - 1
+                if i > 0
+                    poke_i64(rt_marks, (i - 1) * 8, _sov_arena_cursor())
+                return 0
+            i: i - 1
+        return 0
+
 _sov_keep_if_heap v:
     unsafe:
         o: 0 - 1

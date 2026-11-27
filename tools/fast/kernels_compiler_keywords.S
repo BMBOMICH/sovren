@@ -8,7 +8,7 @@ k_compiler_stmtid:
     xor eax,eax
     cmp rsi,2
     jl .Lstmtid_done
-    cmp rsi,6
+    cmp rsi,7
     jg .Lstmtid_done
     mov r9,[rip+0x7f060015] /* src */
     add r9,rdi
@@ -65,7 +65,7 @@ k_compiler_stmtid:
 .Lstmtid_search:
     lea r9,[rip+.Lstmtid_table]
     xor edi,edi
-    mov edx,13
+    mov edx,14
 .Lstmtid_probe:
     cmp rdi,rdx
     jae .Lstmtid_absent
@@ -98,7 +98,6 @@ k_compiler_stmtid:
 .p2align 3
 .Lstmtid_table:
     .quad 2,26217,0,1
-    .quad 2,28516,0,3
     .quad 2,29537,0,2
     .quad 4,1701865847,0,13
     .quad 4,1886352499,0,7
@@ -109,7 +108,9 @@ k_compiler_stmtid:
     .quad 6,110386840822643,0,8
     .quad 6,111490396024437,0,10
     .quad 6,121437875889522,0,6
+    .quad 6,127961662514546,0,14
     .quad 6,127979059635571,0,9
+    .quad 7,32199706527559526,0,3
 .size k_compiler_stmtid,.-k_compiler_stmtid
 
 .global k_compiler_intrinsicid
