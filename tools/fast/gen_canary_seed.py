@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Assemble AT_RANDOM seed stubs and check embedded relocation-free bytes."""
+from compact_emitters import compact
 import argparse
 from pathlib import Path
 import re
@@ -39,7 +40,7 @@ def generate(isa):
                     lines.extend([f"  poke_byte(code,clen,{byte})", "  clen: clen + 1"])
         lines.append(f"  dummy: rf_at(seed_at + {slot},canary_data())")
     lines += ["  return 0", "# END generated canary seed"]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" if arm else compact("\n".join(lines) + "\n")
 
 
 def main():

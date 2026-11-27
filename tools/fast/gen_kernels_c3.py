@@ -12,6 +12,7 @@ per kernel, ready to paste in place of the previous blocks.
 Requires binutils (as, objcopy, nm). Nothing here runs during a build.
 """
 import re
+from compact_emitters import compact, instruction_bytes
 import subprocess
 import sys
 import tempfile
@@ -106,13 +107,11 @@ def main():
         for j, field in enumerate(fields):
             start = core.index('  '+field+': clen\n')
             end = core.index('  '+fields[j+1]+': clen\n',start) if j+1<len(fields) else core.index('\nemit_reduce:',start)
-            actual = bytearray()
-            for size,value in re.findall(r'poke_(i64|i32|byte)\(code,clen,(\d+)\)',core[start:end]):
-                actual.extend(int(value).to_bytes({'i64':8,'i32':4,'byte':1}[size],'little'))
+            actual = instruction_bytes(core[start:end])
             assert actual == checked[field], field+' emitter is stale'
         print('2/2 ChaCha20 and CPU-state instruction emitters verified')
     else:
-        sys.stdout.write("\n".join(lines))
+        sys.stdout.write(compact("\n".join(lines)))
 
 
 if __name__ == "__main__":

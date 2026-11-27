@@ -6,6 +6,7 @@ including stores made before a checked trap, is compared to a Python oracle.
 No benchmark names or source offsets participate in production recognition.
 """
 import argparse
+from compact_emitters import compact
 import hashlib
 import json
 import os
@@ -188,7 +189,7 @@ def emitted(blob):
         chunk=blob[at:at+8]
         assert len(chunk)==8
         lines += [f'  poke_i64(code,clen,{int.from_bytes(chunk,"little")})','  clen: clen + 8']
-    return '\n'.join(lines)+'\n'
+    return compact('\n'.join(lines)+'\n')
 
 
 def main():

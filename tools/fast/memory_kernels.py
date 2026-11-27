@@ -13,6 +13,7 @@ space limit. The harness uses protected pages on both sides of each buffer.
 from __future__ import annotations
 
 import argparse
+from compact_emitters import instruction_bytes
 import hashlib
 import json
 import os
@@ -232,11 +233,7 @@ def embedded_functions() -> dict[str, bytes]:
     for name, (start, end) in spans.items():
         assert core.count(start) == core.count(end) == 1, (name, 'emitter anchor')
         body = core.split(start, 1)[1].split(end, 1)[0]
-        pieces = re.findall(r'poke_(i32|byte)\(code,clen,(\d+)\)', body)
-        data = bytearray()
-        for kind, value in pieces:
-            nbytes = 4 if kind == 'i32' else 1
-            data.extend(int(value).to_bytes(nbytes, 'little'))
+        data = instruction_bytes(body)
         assert data, (name, 'empty embedded emitter')
         result[name] = bytes(data)
     return result
