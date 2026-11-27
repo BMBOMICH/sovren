@@ -99,6 +99,11 @@ int main(void){
    CHECK(strcmp((char*)out,expected)==0);
    for(size_t j=strlen(expected)+1;j<64;j++)CHECK(out[j]==0xa5);
  }
+ for(long v=1;v<=100001;v++){
+   char expected[32];snprintf(expected,sizeof(expected),"%ld",v);memset(out,0xa5,64);
+   CHECK(smallnum(v)==out&&strcmp((char*)out,expected)==0);
+   for(size_t j=strlen(expected)+1;j<64;j++)CHECK(out[j]==0xa5);
+ }
  rejected=0;CHECK(smallnum(0)==(void*)123&&smallnum(-1)==(void*)123&&rejected==2);
  uint64_t idx[66]={64,63},ks[66]={64,0},vs[66]={64,0},d[5]={3,3,(uintptr_t)ks,(uintptr_t)vs,(uintptr_t)idx};
  char keys[32][16];

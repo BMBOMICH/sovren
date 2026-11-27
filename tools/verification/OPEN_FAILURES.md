@@ -1,6 +1,9 @@
-# Fresh baseline defects exposed by the release gates
+# Historical baseline defects exposed by the release gates
 
-These are failures, not waivers.
+These describe the initial baseline, not the current integrated artifacts.
+Current failures are recorded by fresh exact-input full-sweep evidence and
+FINAL_VERIFICATION_MATRIX.md. No item in this historical list grants a waiver.
+A prior observation must not be presented as a fresh result.
 
 * fuzz/rejection-5: source "main:\n    print (((1\n" compiles and prints 1.
   The parser must diagnose the missing closing parentheses.

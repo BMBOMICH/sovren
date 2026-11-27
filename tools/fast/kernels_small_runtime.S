@@ -281,6 +281,62 @@ smallnum:
     push rbx
     push r12
     sub rsp,40
+    cmp rdi,100000
+    jae .Lnwide
+    mov rbx,rdi
+    mov r12d,1
+    cmp edi,10
+    jb .Lnsmall_alloc
+    inc r12d
+    cmp edi,100
+    jb .Lnsmall_alloc
+    inc r12d
+    cmp edi,1000
+    jb .Lnsmall_alloc
+    inc r12d
+    cmp edi,10000
+    jb .Lnsmall_alloc
+    inc r12d
+.Lnsmall_alloc:
+    lea edi,[r12+1]
+    call _sov_class_alloc
+    mov rdi,rax
+    lea rsi,[rax+r12]
+    mov byte ptr [rsi],0
+    lea r10,[rip+.Lnpairs]
+    mov eax,ebx
+    cmp eax,100
+    jb .Lnsmall_tail
+.Lnpair:
+    mov edx,eax
+    imul rdx,rdx,0x51eb851f
+    shr rdx,37
+    imul ecx,edx,100
+    sub eax,ecx
+    movzx ecx,word ptr [r10+rax*2]
+    mov [rsi-2],cx
+    sub rsi,2
+    mov eax,edx
+    cmp eax,100
+    jae .Lnpair
+.Lnsmall_tail:
+    cmp eax,10
+    jb .Lnsmall_one
+    movzx ecx,word ptr [r10+rax*2]
+    mov [rsi-2],cx
+    jmp .Lnsmall_ret
+.Lnsmall_one:
+    add eax,48
+    mov [rsi-1],al
+.Lnsmall_ret:
+    mov rax,rdi
+    add rsp,40
+    pop r12
+    pop rbx
+    ret
+.Lnpairs:
+    .ascii "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+.Lnwide:
     mov rax,rdi
     movabs rcx,0xcccccccccccccccd
     lea r9,[rsp+32]

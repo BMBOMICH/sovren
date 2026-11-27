@@ -25,9 +25,9 @@ runtime source rewriting is used. Reports distinguish accepted programs,
 expected rejections and checked runtime traps. --policy historical preserves
 the earlier oracle and exposes its conflict with the zero-sugar contract.
 
-The historical direct library population has grown from 240 to 243 entries:
-225 standard import modules and 18 explicitly named non-stdlib facades in
-the starting checkout. Every current entry is checked. Transitive source
+The historical minimum is 240 direct library entries. The coordinator derives
+the entire current root-module and nonportable-facade population from the tree;
+new modules are required automatically and are never silently sampled. Every current entry is checked. Transitive source
 files are separately Git-commit and SHA-256 pinned in sovren-libraries.
 Facade classification is not import qualification or execution certification.
 
@@ -104,3 +104,17 @@ evidence block is excluded to avoid circular evidence dependencies.
 Every Python gate runs through bounded_python.py. The 15-second watchdog's
 SIGTERM unwinds Python finally blocks, including gates that temporarily create
 raw ABI fixture modules outside TMPDIR. This does not extend any deadline.
+
+The native Windows identity covers every ZIP member, including LICENSE and the
+generated package documents. The independent Windows evidence file retains the
+tested archive digest. That digest is not inserted into an archive member,
+which would create a circular self-hash. After final rendering, run the Windows
+probe, render its results, then repeat the probe and require render --check;
+the stable documents and the exact final ZIP are then covered by the same pins.
+
+New constant-address and parallel-AES fixtures declare their raw ABI scopes.
+The memory encoder still checks all 15,360 encodings against binutils, and AES
+still checks the original scalar ABI, overlaps, guard pages and complete OpenSSL
+outputs. Both compact and explicit instruction-template spellings are decoded
+in source order for the scalar-byte reference. This is fixture extraction;
+no product source transformation or optimization mode is added.
