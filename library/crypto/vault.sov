@@ -8,64 +8,67 @@ use mem
 use secret
 use sys
 vault_save path data pass iters:
-    # F-12: enforce a work-factor floor; 1-iteration PBKDF2 is a footgun.
-    if iters < 100000 
-         return 0
-    if iters > 10000000 
-         return 0
-    n: _sov_strlen(data)
-    if n > 16777216
-        return 0
-    buf: _sov_heap_alloc(52 + n + 8)
-    defer _sov_free(buf)
-    poke_i64(buf, 0, iters)
-    rb: _sov_heap_alloc(28)
-    defer _sov_wipe(rb, 28)
-    rand_bytes_into(rb, 28)
-    defer _sov_free(rb)
-    _sov_mem_copy(buf + 8, rb, 28)
-    key: _sov_heap_alloc(32)
-    defer _sov_free(key)
-    defer _sov_wipe(key, 32)
-    pbkdf2_sha256(pass, _sov_strlen(pass), buf + 8, 16, iters, 32, key)
-    tag: cp_seal(key, buf + 24, buf, 36, data, n, buf + 52)
-    _sov_mem_copy(buf + 36, tag, 16)
-    _sov_free(tag)
-    secret_wipe_bytes(key, 32)
-    return file_write_secret_bytes(path, buf, 52 + n)
-vault_load path pass:
-    sz: file_size(path)
-    if sz < 52 or sz > 16777268
-         return 0
-    fd: file_open_read(path)
-    if fd < 0 
-         return 0
-    buf: _sov_heap_alloc(sz + 8)
-    defer _sov_free(buf)
-    got: sys_read(fd, buf, sz)
-    sys_close(fd)
-    if got is not sz 
-         return 0
-    iters: peek_i64(buf, 0)
-    if iters < 100000 
-         return 0
-    if iters > 10000000 
-         return 0
-    key: _sov_heap_alloc(32)
-    defer _sov_free(key)
-    defer _sov_wipe(key, 32)
-    pbkdf2_sha256(pass, _sov_strlen(pass), buf + 8, 16, iters, 32, key)
-    n: sz - 52
-    ok: cp_verify(key, buf + 24, buf, 36, buf + 52, n, buf + 36)
-    if ok is 0
+    unsafe:
+        # F-12: enforce a work-factor floor; 1-iteration PBKDF2 is a footgun.
+        if iters < 100000
+             return 0
+        if iters > 10000000
+             return 0
+        n: _sov_strlen(data)
+        if n > 16777216
+            return 0
+        buf: _sov_heap_alloc(52 + n + 8)
+        defer _sov_free(buf)
+        poke_i64(buf, 0, iters)
+        rb: _sov_heap_alloc(28)
+        defer _sov_wipe(rb, 28)
+        rand_bytes_into(rb, 28)
+        defer _sov_free(rb)
+        _sov_mem_copy(buf + 8, rb, 28)
+        key: _sov_heap_alloc(32)
+        defer _sov_free(key)
+        defer _sov_wipe(key, 32)
+        pbkdf2_sha256(pass, _sov_strlen(pass), buf + 8, 16, iters, 32, key)
+        tag: cp_seal(key, buf + 24, buf, 36, data, n, buf + 52)
+        _sov_mem_copy(buf + 36, tag, 16)
+        _sov_free(tag)
         secret_wipe_bytes(key, 32)
-        return 0
-    out: _sov_heap_alloc(n + 1)
-    cc_crypt(key, buf + 24, 1, buf + 52, n, out)
-    poke_byte(out, n, 0)
-    secret_wipe_bytes(key, 32)
-    return out
+        return file_write_secret_bytes(path, buf, 52 + n)
+vault_load path pass:
+    unsafe:
+        sz: file_size(path)
+        if sz < 52 or sz > 16777268
+             return 0
+        fd: file_open_read(path)
+        if fd < 0
+             return 0
+        buf: _sov_heap_alloc(sz + 8)
+        defer _sov_free(buf)
+        got: sys_read(fd, buf, sz)
+        sys_close(fd)
+        if got is not sz
+             return 0
+        iters: peek_i64(buf, 0)
+        if iters < 100000
+             return 0
+        if iters > 10000000
+             return 0
+        key: _sov_heap_alloc(32)
+        defer _sov_free(key)
+        defer _sov_wipe(key, 32)
+        pbkdf2_sha256(pass, _sov_strlen(pass), buf + 8, 16, iters, 32, key)
+        n: sz - 52
+        ok: cp_verify(key, buf + 24, buf, 36, buf + 52, n, buf + 36)
+        if ok is 0
+            secret_wipe_bytes(key, 32)
+            return 0
+        out: _sov_heap_alloc(n + 1)
+        cc_crypt(key, buf + 24, 1, buf + 52, n, out)
+        poke_byte(out, n, 0)
+        secret_wipe_bytes(key, 32)
+        return out
 vault_delete path pass:
-    if vault_load(path, pass) is 0 
-         return 0
-    return file_shred(path)
+    unsafe:
+        if vault_load(path, pass) is 0
+             return 0
+        return file_shred(path)

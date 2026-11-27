@@ -6,31 +6,33 @@ sc c:
              leave
     port_out8(1016, c)
 sputs s:
-    i: 0
-    as long as 1 is 1
-        c: peek_byte(s, i)
-        if c is 0 
-             leave
-        sc(c)
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as 1 is 1
+            c: peek_byte(s, i)
+            if c is 0
+                 leave
+            sc(c)
+            i: i + 1
 snum v:
-    if v < 0
-        sc(45)
-        v: 0 - v
-    if v is 0
-        sc(48)
-        return 0
-    d: 1000000000000000000
-    started: 0
-    as long as d is not 0
-        q: v / d
-        q: q % 10
-        if q is not 0 
-             started: 1
-        if started is 1 
-             sc(q + 48)
-        v: v % d
-        d: d / 10
+    unsafe:
+        if v < 0
+            sc(45)
+            v: 0 - v
+        if v is 0
+            sc(48)
+            return 0
+        d: 1000000000000000000
+        started: 0
+        as long as d is not 0
+            q: v / d
+            q: q % 10
+            if q is not 0
+                 started: 1
+            if started is 1
+                 sc(q + 48)
+            v: v % d
+            d: d / 10
 sinit:
     port_out8(1017, 0)
     port_out8(1019, 128)

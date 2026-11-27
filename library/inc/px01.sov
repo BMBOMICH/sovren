@@ -67,11 +67,13 @@ return 0
 
 load_glob("heap_end")
 emit:
-    72 57 %1
+    unsafe:
+        72 57 %1
 %2: jae()
 
 emit:
-    72 %1 %2
+    unsafe:
+        72 %1 %2
 %3()
 %4()
 
@@ -126,6 +128,7 @@ if _sov_str_eq(op, "%3") = 1
 put(%2, %3 - (%4 + 4))
 patch(%5)
 emit:
+    unsafe:
 
 %1(%2):
     %3
@@ -169,7 +172,8 @@ if pure_mul_atom(%9) = 0
 
 %1(%2)
 emit:
-    72 %3 %4 %5
+    unsafe:
+        72 %3 %4 %5
 return %6
 
 if %1 = %2 
@@ -180,7 +184,8 @@ if %1 = %2
 
 loadv(%1)
 emit:
-    72 %2 %3 %4
+    unsafe:
+        72 %2 %3 %4
 %5()
 
 cflush(%1)
@@ -228,7 +233,8 @@ if _sov_str_eq(name, "%1") = 1
         %4: peek_i64(argl, 32)
 
 emit:
-    72 %1 %2 247
+    unsafe:
+        72 %1 %2 247
 if tvd = 0 
      mov_rax_rdi()
 return 1
@@ -1181,9 +1187,10 @@ as long as %3 != %4
     return peek_raw64(%6 + (c * %7) + %8, 0)
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    %2(%3)
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        %2(%3)
 
 %1 %2:
     atomic_store(%3, %4)
@@ -1202,9 +1209,10 @@ PDPT: %2
 PD0:  %3
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    %2: fn_addr('%3')
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        %2: fn_addr('%3')
 
 poke_byte(%1, 2, band(%2, 255))
 poke_byte(%3, 3, band(bshr(%4, 8), 255))

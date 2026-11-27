@@ -5,182 +5,200 @@ use aes
 use mem
 use constant
 gi_ld64 p o:
-    r: 0
-    i: 0
-    as long as i < 8
-        r: bor(bshl(r, 8), peek_byte(p, o + i))
-        i: i + 1
-    return r
+    unsafe:
+        r: 0
+        i: 0
+        as long as i < 8
+            r: bor(bshl(r, 8), peek_byte(p, o + i))
+            i: i + 1
+        return r
 gi_st64 p o v:
-    i: 7
-    as long as i >= 0
-        poke_byte(p, o + i, band(v, 255))
-        v: bshr(v, 8)
-        i: i - 1
-    return 0
-# cx: schedule[240], nr@240, J0@248, H@264, GHASH@280.
+    unsafe:
+        i: 7
+        as long as i >= 0
+            poke_byte(p, o + i, band(v, 255))
+            v: bshr(v, 8)
+            i: i - 1
+        return 0
+    # cx: schedule[240], nr@240, J0@248, H@264, GHASH@280.
 gi_begin key klen iv:
-    if klen is not 16 and klen is not 24 and klen is not 32
-        return 0
-    cx: _sov_heap_alloc(296)
-    mem_zero(cx, 296)
-    nr: ae_expand_k(key, klen, cx)
-    poke_i64(cx, 240, nr)
-    mem_copy(cx + 248, iv, 12)
-    poke_byte(cx, 263, 1)
-    z: _sov_heap_alloc(16)
-    mem_zero(z, 16)
-    ae_ecb_enc(cx, nr, z, cx + 264, 1)
-    _sov_free(z)
-    return cx
-# Fixed 128-step GHASH, no branches or table accesses on H or accumulator.
+    unsafe:
+        if klen is not 16 and klen is not 24 and klen is not 32
+            return 0
+        cx: _sov_heap_alloc(296)
+        mem_zero(cx, 296)
+        nr: ae_expand_k(key, klen, cx)
+        poke_i64(cx, 240, nr)
+        mem_copy(cx + 248, iv, 12)
+        poke_byte(cx, 263, 1)
+        z: _sov_heap_alloc(16)
+        mem_zero(z, 16)
+        ae_ecb_enc(cx, nr, z, cx + 264, 1)
+        _sov_free(z)
+        return cx
+    # Fixed 128-step GHASH, no branches or table accesses on H or accumulator.
 gi_mul cx:
-    xh: peek_i64(cx, 280)
-    xl: peek_i64(cx, 288)
-    ph: gi_ld64(cx, 264)
-    pl: gi_ld64(cx, 272)
-    rh: 0
-    rl: 0
-    i: 0
-    as long as i < 128
-        m: 0 - bshr(xh, 63)
-        rh: bxor(rh, band(ph, m))
-        rl: bxor(rl, band(pl, m))
-        xh: bor(bshl(xh, 1), bshr(xl, 63))
-        xl: bshl(xl, 1)
-        m: 0 - band(pl, 1)
-        pl: bor(bshr(pl, 1), bshl(ph, 63))
-        ph: bxor(bshr(ph, 1), band(m, 16212958658533785600))
-        i: i + 1
-    poke_i64(cx, 280, rh)
-    poke_i64(cx, 288, rl)
-    return 0
+    unsafe:
+        xh: peek_i64(cx, 280)
+        xl: peek_i64(cx, 288)
+        ph: gi_ld64(cx, 264)
+        pl: gi_ld64(cx, 272)
+        rh: 0
+        rl: 0
+        i: 0
+        as long as i < 128
+            m: 0 - bshr(xh, 63)
+            rh: bxor(rh, band(ph, m))
+            rl: bxor(rl, band(pl, m))
+            xh: bor(bshl(xh, 1), bshr(xl, 63))
+            xl: bshl(xl, 1)
+            m: 0 - band(pl, 1)
+            pl: bor(bshr(pl, 1), bshl(ph, 63))
+            ph: bxor(bshr(ph, 1), band(m, 16212958658533785600))
+            i: i + 1
+        poke_i64(cx, 280, rh)
+        poke_i64(cx, 288, rl)
+        return 0
 gi_blk cx p:
-    poke_i64(cx, 280, bxor(peek_i64(cx, 280), gi_ld64(p, 0)))
-    poke_i64(cx, 288, bxor(peek_i64(cx, 288), gi_ld64(p, 8)))
-    return gi_mul(cx)
+    unsafe:
+        poke_i64(cx, 280, bxor(peek_i64(cx, 280), gi_ld64(p, 0)))
+        poke_i64(cx, 288, bxor(peek_i64(cx, 288), gi_ld64(p, 8)))
+        return gi_mul(cx)
 gi_mem cx p n:
-    i: 0
-    as long as n - i >= 16
-        gi_blk(cx, p + i)
-        i: i + 16
-    if i < n
-        last: _sov_heap_alloc(16)
-        mem_zero(last, 16)
-        mem_copy(last, p + i, n - i)
-        gi_blk(cx, last)
-        _sov_free(last)
-    return 0
+    unsafe:
+        i: 0
+        as long as n - i >= 16
+            gi_blk(cx, p + i)
+            i: i + 16
+        if i < n
+            last: _sov_heap_alloc(16)
+            mem_zero(last, 16)
+            mem_copy(last, p + i, n - i)
+            gi_blk(cx, last)
+            _sov_free(last)
+        return 0
 gi_tag cx aad an ct n:
-    poke_i64(cx, 280, 0)
-    poke_i64(cx, 288, 0)
-    gi_mem(cx, aad, an)
-    gi_mem(cx, ct, n)
-    last: _sov_heap_alloc(16)
-    gi_st64(last, 0, an * 8)
-    gi_st64(last, 8, n * 8)
-    gi_blk(cx, last)
-    out: _sov_heap_alloc(16)
-    ae_ecb_enc(cx, peek_i64(cx, 240), cx + 248, out, 1)
-    gi_st64(last, 0, peek_i64(cx, 280))
-    gi_st64(last, 8, peek_i64(cx, 288))
-    i: 0
-    as long as i < 16
-        poke_byte(out, i, bxor(peek_byte(out, i), peek_byte(last, i)))
-        i: i + 1
-    _sov_free(last)
-    return out
+    unsafe:
+        poke_i64(cx, 280, 0)
+        poke_i64(cx, 288, 0)
+        gi_mem(cx, aad, an)
+        gi_mem(cx, ct, n)
+        last: _sov_heap_alloc(16)
+        gi_st64(last, 0, an * 8)
+        gi_st64(last, 8, n * 8)
+        gi_blk(cx, last)
+        out: _sov_heap_alloc(16)
+        ae_ecb_enc(cx, peek_i64(cx, 240), cx + 248, out, 1)
+        gi_st64(last, 0, peek_i64(cx, 280))
+        gi_st64(last, 8, peek_i64(cx, 288))
+        i: 0
+        as long as i < 16
+            poke_byte(out, i, bxor(peek_byte(out, i), peek_byte(last, i)))
+            i: i + 1
+        _sov_free(last)
+        return out
 gi_ctr cx in n out:
-    cb: _sov_heap_alloc(4096)
-    defer _sov_free(cb)
-    ks: _sov_heap_alloc(4096)
-    defer _sov_free(ks)
-    defer _sov_wipe(ks, 4096)
-    counter: 2
-    i: 0
-    as long as i < n
-        take: 4096
-        if n - i < take
-            take: n - i
-        blocks: (take + 15) / 16
-        j: 0
-        as long as j < blocks
-            base: j * 16
-            mem_copy(cb + base, cx + 248, 12)
-            poke_byte(cb, base + 12, band(bshr(counter, 24), 255))
-            poke_byte(cb, base + 13, band(bshr(counter, 16), 255))
-            poke_byte(cb, base + 14, band(bshr(counter, 8), 255))
-            poke_byte(cb, base + 15, band(counter, 255))
-            counter: counter + 1
-            j: j + 1
-        ae_ecb_enc(cx, peek_i64(cx, 240), cb, ks, blocks)
-        j: 0
-        as long as j < take
-            poke_byte(out, i + j, bxor(peek_byte(in, i + j), peek_byte(ks, j)))
-            j: j + 1
-        i: i + take
-    return out
+    unsafe:
+        cb: _sov_heap_alloc(4096)
+        defer _sov_free(cb)
+        ks: _sov_heap_alloc(4096)
+        defer _sov_free(ks)
+        defer _sov_wipe(ks, 4096)
+        counter: 2
+        i: 0
+        as long as i < n
+            take: 4096
+            if n - i < take
+                take: n - i
+            blocks: (take + 15) / 16
+            j: 0
+            as long as j < blocks
+                base: j * 16
+                mem_copy(cb + base, cx + 248, 12)
+                poke_byte(cb, base + 12, band(bshr(counter, 24), 255))
+                poke_byte(cb, base + 13, band(bshr(counter, 16), 255))
+                poke_byte(cb, base + 14, band(bshr(counter, 8), 255))
+                poke_byte(cb, base + 15, band(counter, 255))
+                counter: counter + 1
+                j: j + 1
+            ae_ecb_enc(cx, peek_i64(cx, 240), cb, ks, blocks)
+            j: 0
+            as long as j < take
+                poke_byte(out, i + j, bxor(peek_byte(in, i + j), peek_byte(ks, j)))
+                j: j + 1
+            i: i + take
+        return out
 gi_drop cx:
-    _sov_wipe(cx, 296)
-    _sov_free(cx)
-    return 0
+    unsafe:
+        _sov_wipe(cx, 296)
+        _sov_free(cx)
+        return 0
 gi_lengths an n:
-    return an >= 0 and an <= 16777216 and n >= 0 and n <= 16777216
+    unsafe:
+        return an >= 0 and an <= 16777216 and n >= 0 and n <= 16777216
 gm_enc key iv aad an pt n ct:
-    if gi_lengths(an, n) is 0
-        return 0
-    cx: gi_begin(key, 16, iv)
-    gi_ctr(cx, pt, n, ct)
-    tag: gi_tag(cx, aad, an, ct, n)
-    gi_drop(cx)
-    return tag
-# Key-size variant: lens points to two i64 lengths [aad length, text length].
+    unsafe:
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, 16, iv)
+        gi_ctr(cx, pt, n, ct)
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
+    # Key-size variant: lens points to two i64 lengths [aad length, text length].
 gm_enc_k key klen iv aad lens pt ct:
-    an: peek_i64(lens, 0)
-    n: peek_i64(lens, 8)
-    if gi_lengths(an, n) is 0
-        return 0
-    cx: gi_begin(key, klen, iv)
-    if cx is 0
-        return 0
-    gi_ctr(cx, pt, n, ct)
-    tag: gi_tag(cx, aad, an, ct, n)
-    gi_drop(cx)
-    return tag
+    unsafe:
+        an: peek_i64(lens, 0)
+        n: peek_i64(lens, 8)
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        gi_ctr(cx, pt, n, ct)
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
 gm_tag_of key iv aad an ct n:
-    return gm_tag_of_k(key, 16, iv, aad, an, ct, n)
+    unsafe:
+        return gm_tag_of_k(key, 16, iv, aad, an, ct, n)
 gm_tag_of_k key klen iv aad an ct n:
-    if gi_lengths(an, n) is 0
-        return 0
-    cx: gi_begin(key, klen, iv)
-    if cx is 0
-        return 0
-    tag: gi_tag(cx, aad, an, ct, n)
-    gi_drop(cx)
-    return tag
-# Raw CTR is a low-level primitive. Protocol callers must use gm_open.
+    unsafe:
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
+    # Raw CTR is a low-level primitive. Protocol callers must use gm_open.
 gm_ctr_dec key iv ct n pt:
-    return gm_ctr_dec_k(key, 16, iv, ct, n, pt)
+    unsafe:
+        return gm_ctr_dec_k(key, 16, iv, ct, n, pt)
 gm_ctr_dec_k key klen iv ct n pt:
-    if gi_lengths(0, n) is 0
-        return 0
-    cx: gi_begin(key, klen, iv)
-    if cx is 0
-        return 0
-    gi_ctr(cx, ct, n, pt)
-    gi_drop(cx)
-    return pt
+    unsafe:
+        if gi_lengths(0, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        gi_ctr(cx, ct, n, pt)
+        gi_drop(cx)
+        return pt
 gm_verify key iv aad an ct n tag:
-    want: gm_tag_of(key, iv, aad, an, ct, n)
-    if want is 0
-        return 0
-    ok: ct_eq(want, tag, 16)
-    _sov_free(want)
-    return ok
+    unsafe:
+        want: gm_tag_of(key, iv, aad, an, ct, n)
+        if want is 0
+            return 0
+        ok: ct_eq(want, tag, 16)
+        _sov_free(want)
+        return ok
 gm_open key iv aad an ct n pt:
-    if gi_lengths(an, n) is 0
-        return 0
-    if gm_verify(key, iv, aad, an, ct, n, ct + n) is 0
-        return 0
-    gm_ctr_dec(key, iv, ct, n, pt)
-    return 1
+    unsafe:
+        if gi_lengths(an, n) is 0
+            return 0
+        if gm_verify(key, iv, aad, an, ct, n, ct + n) is 0
+            return 0
+        gm_ctr_dec(key, iv, ct, n, pt)
+        return 1

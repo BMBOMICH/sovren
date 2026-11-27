@@ -44,14 +44,14 @@ def main():
         case('standalone-200k-integers',loop,b''.join(str(i).encode()+b'\n' for i in range(200000)),loads=[6,5])
         small=loop.replace('200000','3')
         case('loop-helper','show x:\n    print x\n'+small.replace('print i','show(i)'),b'0\n1\n2\n',loads=[6,5])
-        raw='    syscall(1, 1, "raw\\n", 4, 0, 0, 0)\n'
+        raw='    unsafe:\n        syscall(1, 1, "raw\\n", 4, 0, 0, 0)\n'
         case('raw-write-after',small+raw,b'0\n1\n2\nraw\n')
         case('raw-write-before',small.replace('    i: 0\n',raw+'    i: 0\n'),b'raw\n0\n1\n2\n')
         case('raw-dynamic-number',(small+raw).replace('main:','main argc argv:').replace('syscall(1,','syscall(argc,'),b'0\n1\n2\nraw\n')
         case('raw-dynamic-fd',(small+raw).replace('main:','main argc argv:').replace('syscall(1, 1,','syscall(1, argc,'),b'0\n1\n2\nraw\n')
         case('raw-number-expression',(small+raw).replace('syscall(1,','syscall(0 + 1,'),b'0\n1\n2\nraw\n')
         case('stderr-independent',(small+raw).replace('syscall(1, 1,','syscall(1, 2,'),b'0\n1\n2\n',stderr=b'raw\n')
-        case('write-out-order','use os/sys\n'+small+'    write_out("raw\\n")\n',b'0\n1\n2\nraw\n')
+        case('write-out-order','use os/sys\n'+small+'    unsafe:\n        write_out("raw\\n")\n',b'0\n1\n2\nraw\n')
         case('zero-iterations',loop.replace('200000','0'),b'',loads=[6,5])
         case('stop-flush',small+'    stop\n',b'0\n1\n2\n')
         long='z'*18000

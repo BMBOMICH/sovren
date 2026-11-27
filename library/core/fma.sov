@@ -7,180 +7,187 @@ use core/f64
 # Every integer sum stays below 2^33. Scratch belongs to this call and is freed.
 private fm_cap: 0 - 1
 private fm_add_word p pos value:
-    as long as value > 0
-        old: peek_i64(p, pos * 8)
-        sum: old + band(value, 4294967295)
-        poke_i64(p, pos * 8, band(sum, 4294967295))
-        value: bshr(value, 32) + bshr(sum, 32)
-        pos: pos + 1
-    return 0
+    unsafe:
+        as long as value > 0
+            old: peek_i64(p, pos * 8)
+            sum: old + band(value, 4294967295)
+            poke_i64(p, pos * 8, band(sum, 4294967295))
+            value: bshr(value, 32) + bshr(sum, 32)
+            pos: pos + 1
+        return 0
 private fm_place p mant shift:
-    pos: shift / 32
-    rem: shift % 32
-    w0: band(bshl(mant, rem), 4294967295)
-    w1: bshr(mant, 32)
-    w2: 0
-    if rem > 0
-        w1: band(bshr(mant, 32 - rem), 4294967295)
-        w2: bshr(mant, 64 - rem)
-    fm_add_word(p, pos, w0)
-    fm_add_word(p, pos + 1, w1)
-    fm_add_word(p, pos + 2, w2)
-    return 0
+    unsafe:
+        pos: shift / 32
+        rem: shift % 32
+        w0: band(bshl(mant, rem), 4294967295)
+        w1: bshr(mant, 32)
+        w2: 0
+        if rem > 0
+            w1: band(bshr(mant, 32 - rem), 4294967295)
+            w2: bshr(mant, 64 - rem)
+        fm_add_word(p, pos, w0)
+        fm_add_word(p, pos + 1, w1)
+        fm_add_word(p, pos + 2, w2)
+        return 0
 private fm_bit p bit:
-    word: bit / 32
-    return band(bshr(peek_i64(p, word * 8), bit % 32), 1)
+    unsafe:
+        word: bit / 32
+        return band(bshr(peek_i64(p, word * 8), bit % 32), 1)
 private fm_round p sign:
-    i: 131
-    as long as i >= 0
-        if peek_i64(p, i * 8) is not 0
-            leave
-        i: i - 1
-    sb: bshl(sign, 63)
-    if i < 0
-        return sb
-    h: i * 32 + f64_top(peek_i64(p, i * 8))
-    shift: h - 52
-    if shift < 1074
-        shift: 1074
-    q: 0
-    j: h
-    as long as j >= shift
-        q: q * 2 + fm_bit(p, j)
-        j: j - 1
-    guard: fm_bit(p, shift - 1)
-    sticky: 0
-    whole: (shift - 1) / 32
-    rem: (shift - 1) % 32
-    i: 0
-    as long as i < whole
-        if peek_i64(p, i * 8) is not 0
-            sticky: 1
-        i: i + 1
-    mask: bshl(1, rem) - 1
-    if band(peek_i64(p, whole * 8), mask) is not 0
-        sticky: 1
-    if guard is 1
-        if sticky is 1 or band(q, 1) is 1
-            q: q + 1
-    e: shift - 2096
-    if q >= 9007199254740992
-        q: bshr(q, 1)
-        e: e + 1
-    if q < 4503599627370496
-        return bor(sb, q)
-    if e > 1023
-        return bor(sb, 9218868437227405312)
-    eb: bshl(e + 1023, 52)
-    return bor(bor(sb, eb), q - 4503599627370496)
-private fm_finite a b c scratch:
-    pa: scratch
-    pc: scratch + 1056
-    i: 0
-    as long as i < 264
-        poke_i64(scratch, i * 8, 0)
-        i: i + 1
-    ax: band(a, 9223372036854775807)
-    bx: band(b, 9223372036854775807)
-    cx: band(c, 9223372036854775807)
-    ma: band(ax, 4503599627370495)
-    mb: band(bx, 4503599627370495)
-    mc: band(cx, 4503599627370495)
-    ea: bshr(ax, 52)
-    eb: bshr(bx, 52)
-    ec: bshr(cx, 52)
-    if ea > 0
-        ma: bor(ma, 4503599627370496)
-    if not
-        ea: 1
-    if eb > 0
-        mb: bor(mb, 4503599627370496)
-    if not
-        eb: 1
-    if ec > 0
-        mc: bor(mc, 4503599627370496)
-    if not
-        ec: 1
-    # (ea-1075)+(eb-1075)+2148 = ea+eb-2.
-    offset: ea + eb - 2
-    j: 0
-    as long as mb > 0
-        if band(mb, 1) is 1
-            at: offset + j
-            fm_place(pa, ma, at)
-        mb: bshr(mb, 1)
-        j: j + 1
-    offset: ec + 1073
-    fm_place(pc, mc, offset)
-    sp: bxor(bshr(a, 63), bshr(b, 63))
-    sc: bshr(c, 63)
-    sign: sp
-    if sp is not sc
+    unsafe:
         i: 131
-        cmp: 0
         as long as i >= 0
-            av: peek_i64(pa, i * 8)
-            cv: peek_i64(pc, i * 8)
-            if av > cv
-                cmp: 1
-                leave
-            if av < cv
-                cmp: 0 - 1
+            if peek_i64(p, i * 8) is not 0
                 leave
             i: i - 1
-        if cmp is 0
-            return 0
-        if cmp < 0
-            swap: pa
-            pa: pc
-            pc: swap
-            sign: sc
-        borrow: 0
+        sb: bshl(sign, 63)
+        if i < 0
+            return sb
+        h: i * 32 + f64_top(peek_i64(p, i * 8))
+        shift: h - 52
+        if shift < 1074
+            shift: 1074
+        q: 0
+        j: h
+        as long as j >= shift
+            q: q * 2 + fm_bit(p, j)
+            j: j - 1
+        guard: fm_bit(p, shift - 1)
+        sticky: 0
+        whole: (shift - 1) / 32
+        rem: (shift - 1) % 32
         i: 0
-        as long as i < 132
-            value: peek_i64(pa, i * 8) - peek_i64(pc, i * 8) - borrow
+        as long as i < whole
+            if peek_i64(p, i * 8) is not 0
+                sticky: 1
+            i: i + 1
+        mask: bshl(1, rem) - 1
+        if band(peek_i64(p, whole * 8), mask) is not 0
+            sticky: 1
+        if guard is 1
+            if sticky is 1 or band(q, 1) is 1
+                q: q + 1
+        e: shift - 2096
+        if q >= 9007199254740992
+            q: bshr(q, 1)
+            e: e + 1
+        if q < 4503599627370496
+            return bor(sb, q)
+        if e > 1023
+            return bor(sb, 9218868437227405312)
+        eb: bshl(e + 1023, 52)
+        return bor(bor(sb, eb), q - 4503599627370496)
+private fm_finite a b c scratch:
+    unsafe:
+        pa: scratch
+        pc: scratch + 1056
+        i: 0
+        as long as i < 264
+            poke_i64(scratch, i * 8, 0)
+            i: i + 1
+        ax: band(a, 9223372036854775807)
+        bx: band(b, 9223372036854775807)
+        cx: band(c, 9223372036854775807)
+        ma: band(ax, 4503599627370495)
+        mb: band(bx, 4503599627370495)
+        mc: band(cx, 4503599627370495)
+        ea: bshr(ax, 52)
+        eb: bshr(bx, 52)
+        ec: bshr(cx, 52)
+        if ea > 0
+            ma: bor(ma, 4503599627370496)
+        if not
+            ea: 1
+        if eb > 0
+            mb: bor(mb, 4503599627370496)
+        if not
+            eb: 1
+        if ec > 0
+            mc: bor(mc, 4503599627370496)
+        if not
+            ec: 1
+        # (ea-1075)+(eb-1075)+2148 = ea+eb-2.
+        offset: ea + eb - 2
+        j: 0
+        as long as mb > 0
+            if band(mb, 1) is 1
+                at: offset + j
+                fm_place(pa, ma, at)
+            mb: bshr(mb, 1)
+            j: j + 1
+        offset: ec + 1073
+        fm_place(pc, mc, offset)
+        sp: bxor(bshr(a, 63), bshr(b, 63))
+        sc: bshr(c, 63)
+        sign: sp
+        if sp is not sc
+            i: 131
+            cmp: 0
+            as long as i >= 0
+                av: peek_i64(pa, i * 8)
+                cv: peek_i64(pc, i * 8)
+                if av > cv
+                    cmp: 1
+                    leave
+                if av < cv
+                    cmp: 0 - 1
+                    leave
+                i: i - 1
+            if cmp is 0
+                return 0
+            if cmp < 0
+                swap: pa
+                pa: pc
+                pc: swap
+                sign: sc
             borrow: 0
-            if value < 0
-                value: value + 4294967296
-                borrow: 1
-            poke_i64(pa, i * 8, value)
-            i: i + 1
-    if not
-        carry: 0
-        i: 0
-        as long as i < 132
-            value: peek_i64(pa, i * 8) + peek_i64(pc, i * 8) + carry
-            poke_i64(pa, i * 8, band(value, 4294967295))
-            carry: bshr(value, 32)
-            i: i + 1
-    return fm_round(pa, sign)
+            i: 0
+            as long as i < 132
+                value: peek_i64(pa, i * 8) - peek_i64(pc, i * 8) - borrow
+                borrow: 0
+                if value < 0
+                    value: value + 4294967296
+                    borrow: 1
+                poke_i64(pa, i * 8, value)
+                i: i + 1
+        if not
+            carry: 0
+            i: 0
+            as long as i < 132
+                value: peek_i64(pa, i * 8) + peek_i64(pc, i * 8) + carry
+                poke_i64(pa, i * 8, band(value, 4294967295))
+                carry: bshr(value, 32)
+                i: i + 1
+        return fm_round(pa, sign)
 private f64_fma_soft a b c:
-    ax: band(a, 9223372036854775807)
-    bx: band(b, 9223372036854775807)
-    cx: band(c, 9223372036854775807)
-    sp: bxor(bshr(a, 63), bshr(b, 63))
-    if ax > 9218868437227405312 or bx > 9218868437227405312 or cx > 9218868437227405312
-        return 9221120237041090560
-    if ax is 9218868437227405312 or bx is 9218868437227405312
-        if ax is 0 or bx is 0
+    unsafe:
+        ax: band(a, 9223372036854775807)
+        bx: band(b, 9223372036854775807)
+        cx: band(c, 9223372036854775807)
+        sp: bxor(bshr(a, 63), bshr(b, 63))
+        if ax > 9218868437227405312 or bx > 9218868437227405312 or cx > 9218868437227405312
             return 9221120237041090560
-        if cx is 9218868437227405312
-            if sp is not bshr(c, 63)
+        if ax is 9218868437227405312 or bx is 9218868437227405312
+            if ax is 0 or bx is 0
                 return 9221120237041090560
-        return bor(bshl(sp, 63), 9218868437227405312)
-    if cx is 9218868437227405312
-        return c
-    if ax is 0 or bx is 0
-        if cx is 0
-            return bshl(band(sp, bshr(c, 63)), 63)
-        return c
-    scratch: _sov_heap_alloc(2112)
-    result: fm_finite(a, b, c, scratch)
-    _sov_free(scratch)
-    return result
+            if cx is 9218868437227405312
+                if sp is not bshr(c, 63)
+                    return 9221120237041090560
+            return bor(bshl(sp, 63), 9218868437227405312)
+        if cx is 9218868437227405312
+            return c
+        if ax is 0 or bx is 0
+            if cx is 0
+                return bshl(band(sp, bshr(c, 63)), 63)
+            return c
+        scratch: _sov_heap_alloc(2112)
+        result: fm_finite(a, b, c, scratch)
+        _sov_free(scratch)
+        return result
 f64_fma a b c:
-    if fm_cap < 0
-        fm_cap: hw_fma_have()
-    if fm_cap is 1
-        return hw_fma(a, b, c)
-    return f64_fma_soft(a, b, c)
+    unsafe:
+        if fm_cap < 0
+            fm_cap: hw_fma_have()
+        if fm_cap is 1
+            return hw_fma(a, b, c)
+        return f64_fma_soft(a, b, c)

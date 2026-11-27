@@ -1,235 +1,259 @@
 # Full-write contract: short writes are progress; zero/error is failure.
 file_write_fd fd data n:
-    if n < 0
-        return 0
-    used: 0
-    as long as used < n
-        got: sys_write(fd, data + used, n - used)
-        if got > 0
-            used: used + got
-        if got is 0
+    unsafe:
+        if n < 0
             return 0
-        if got < 0 and got is not 0 - 4
-            return 0
-    return 1
+        used: 0
+        as long as used < n
+            got: sys_write(fd, data + used, n - used)
+            if got > 0
+                used: used + got
+            if got is 0
+                return 0
+            if got < 0 and got is not 0 - 4
+                return 0
+        return 1
 file_finish_write fd data n:
-    ok: file_write_fd(fd, data, n)
-    closed: sys_close(fd)
-    if closed is not 0
-        return 0
-    return ok
+    unsafe:
+        ok: file_write_fd(fd, data, n)
+        closed: sys_close(fd)
+        if closed is not 0
+            return 0
+        return ok
 
-# pad line so main is not first
+    # pad line so main is not first
 use sys
 use string
 file_open_read path:
-    return sys_open(path, 0)
+    unsafe:
+        return sys_open(path, 0)
 file_open_write path:
-    return sys_open(path, 577)
+    unsafe:
+        return sys_open(path, 577)
 file_close fd:
-    return sys_close(fd)
+    unsafe:
+        return sys_close(fd)
 file_size path:
-    fd: file_open_read(path)
-    if fd < 0
-        return 0 - 1
-    n: sys_seek(fd, 0, 2)
-    sys_close(fd)
-    return n
-# NULL is the documented error result; callers must check before reading.
-# Read until EOF, retry EINTR, and grow rather than truncate stream inputs.
+    unsafe:
+        fd: file_open_read(path)
+        if fd < 0
+            return 0 - 1
+        n: sys_seek(fd, 0, 2)
+        sys_close(fd)
+        return n
+    # NULL is the documented error result; callers must check before reading.
+    # Read until EOF, retry EINTR, and grow rather than truncate stream inputs.
 file_read_all path:
-    fd: file_open_read(path)
-    if fd < 0
-        return 0
-    cap: 8192
-    buf: _sov_heap_alloc(cap)
-    used: 0
-    as long as 1
-        if used >= cap - 1
-            if cap > 4611686018427387903
+    unsafe:
+        fd: file_open_read(path)
+        if fd < 0
+            return 0
+        cap: 8192
+        buf: _sov_heap_alloc(cap)
+        used: 0
+        as long as 1
+            if used >= cap - 1
+                if cap > 4611686018427387903
+                    sys_close(fd)
+                    _sov_free(buf)
+                    return 0
+                bigger: _sov_heap_alloc(cap * 2)
+                _sov_mem_copy(bigger, buf, used)
+                _sov_free(buf)
+                buf: bigger
+                cap: cap * 2
+            got: sys_read(fd, buf + used, cap - 1 - used)
+            if got is 0
+                poke_byte(buf, used, 0)
+                if sys_close(fd) is not 0
+                    _sov_free(buf)
+                    return 0
+                return as text buf
+            if got > 0
+                used: used + got
+            if got < 0 and got is not 0 - 4
                 sys_close(fd)
                 _sov_free(buf)
                 return 0
-            bigger: _sov_heap_alloc(cap * 2)
-            _sov_mem_copy(bigger, buf, used)
-            _sov_free(buf)
-            buf: bigger
-            cap: cap * 2
-        got: sys_read(fd, buf + used, cap - 1 - used)
-        if got is 0
-            poke_byte(buf, used, 0)
-            if sys_close(fd) is not 0
-                _sov_free(buf)
-                return 0
-            return as text buf
-        if got > 0
-            used: used + got
-        if got < 0 and got is not 0 - 4
-            sys_close(fd)
-            _sov_free(buf)
-            return 0
-    return 0
+        return 0
 
 file_write_all path data:
-    return file_write_bytes(path, data, _sov_strlen(data))
+    unsafe:
+        return file_write_bytes(path, data, _sov_strlen(data))
 
 file_write_bytes path data n:
-    if n < 0
-        return 0
-    fd: file_open_write(path)
-    if fd < 0
-        return 0
-    return file_finish_write(fd, data, n)
+    unsafe:
+        if n < 0
+            return 0
+        fd: file_open_write(path)
+        if fd < 0
+            return 0
+        return file_finish_write(fd, data, n)
 
 file_read_bytes path:
-    return file_read_all(path)
+    unsafe:
+        return file_read_all(path)
 file_append path data:
-    fd: sys_open(path, 1089)
-    if fd < 0
-        return 0
-    return file_finish_write(fd, data, _sov_strlen(data))
+    unsafe:
+        fd: sys_open(path, 1089)
+        if fd < 0
+            return 0
+        return file_finish_write(fd, data, _sov_strlen(data))
 
 file_exists path:
-    fd: file_open_read(path)
-    if fd < 0
-        return 0
-    sys_close(fd)
-    return 1
-file_delete path:
-    if sys_unlink(path) is 0
+    unsafe:
+        fd: file_open_read(path)
+        if fd < 0
+            return 0
+        sys_close(fd)
         return 1
+file_delete path:
+    unsafe:
+        if sys_unlink(path) is 0
+            return 1
 file_read_max path cap:
-    if cap < 0 or cap >= 9223372036854775807
-        return 0
-    fd: file_open_read(path)
-    if fd < 0
-        return 0
-    buf: _sov_heap_alloc(cap + 1)
-    used: 0
-    as long as used < cap
-        got: sys_read(fd, buf + used, cap - used)
-        if got is 0
-            leave
-        if got > 0
-            used: used + got
-        if got < 0 and got is not 0 - 4
-            sys_close(fd)
+    unsafe:
+        if cap < 0 or cap >= 9223372036854775807
+            return 0
+        fd: file_open_read(path)
+        if fd < 0
+            return 0
+        buf: _sov_heap_alloc(cap + 1)
+        used: 0
+        as long as used < cap
+            got: sys_read(fd, buf + used, cap - used)
+            if got is 0
+                leave
+            if got > 0
+                used: used + got
+            if got < 0 and got is not 0 - 4
+                sys_close(fd)
+                _sov_free(buf)
+                return 0
+        poke_byte(buf, used, 0)
+        if sys_close(fd) is not 0
             _sov_free(buf)
             return 0
-    poke_byte(buf, used, 0)
-    if sys_close(fd) is not 0
-        _sov_free(buf)
-        return 0
-    return as text buf
+        return as text buf
 
 file_rename a b:
-    if sys_rename(a, b) is 0
-        return 1
+    unsafe:
+        if sys_rename(a, b) is 0
+            return 1
 file_copy a b:
-    d: file_read_all(a)
-    if d is 0
-        return 0
-    return file_write_all(b, d)
-# Best-effort overwrite of this inode. Filesystem snapshots, SSD remapping
-# and other copies cannot be erased by this API; failures are reported.
+    unsafe:
+        d: file_read_all(a)
+        if d is 0
+            return 0
+        return file_write_all(b, d)
+    # Best-effort overwrite of this inode. Filesystem snapshots, SSD remapping
+    # and other copies cannot be erased by this API; failures are reported.
 file_shred path:
-    fd: sys_open(path, 4098)
-    if fd < 0
-        return 0
-    n: sys_seek(fd, 0, 2)
-    if n < 0 or sys_seek(fd, 0, 0) < 0
-        sys_close(fd)
-        return 0
-    z: _sov_heap_alloc(4096)
-    _sov_wipe(z, 4096)
-    left: n
-    ok: 1
-    as long as left > 0
-        take: 4096
-        if left < take
-            take: left
-        if file_write_fd(fd, z, take) is 0
+    unsafe:
+        fd: sys_open(path, 4098)
+        if fd < 0
+            return 0
+        n: sys_seek(fd, 0, 2)
+        if n < 0 or sys_seek(fd, 0, 0) < 0
+            sys_close(fd)
+            return 0
+        z: _sov_heap_alloc(4096)
+        _sov_wipe(z, 4096)
+        left: n
+        ok: 1
+        as long as left > 0
+            take: 4096
+            if left < take
+                take: left
+            if file_write_fd(fd, z, take) is 0
+                ok: 0
+                leave
+            left: left - take
+        _sov_free(z)
+        if ok is 1
+            if sys_sync_fd(fd) is not 0
+                ok: 0
+        if ok is 1
+            if sys_truncate_fd(fd, 0) is not 0
+                ok: 0
+        if ok is 1
+            if sys_sync_fd(fd) is not 0
+                ok: 0
+        if sys_close(fd) is not 0
             ok: 0
-            leave
-        left: left - take
-    _sov_free(z)
-    if ok is 1
-        if sys_sync_fd(fd) is not 0
-            ok: 0
-    if ok is 1
-        if sys_truncate_fd(fd, 0) is not 0
-            ok: 0
-    if ok is 1
-        if sys_sync_fd(fd) is not 0
-            ok: 0
-    if sys_close(fd) is not 0
-        ok: 0
-    if ok is 0
-        return 0
-    if sys_unlink(path) is not 0
-        return 0
-    parent: file_dirname(path)
-    dfd: sys_open(parent, 65536)
-    if dfd < 0
-        return 0
-    ok: sys_sync_fd(dfd)
-    closed: sys_close(dfd)
-    if ok is not 0 or closed is not 0
-        return 0
-    return 1
+        if ok is 0
+            return 0
+        if sys_unlink(path) is not 0
+            return 0
+        parent: file_dirname(path)
+        dfd: sys_open(parent, 65536)
+        if dfd < 0
+            return 0
+        ok: sys_sync_fd(dfd)
+        closed: sys_close(dfd)
+        if ok is not 0 or closed is not 0
+            return 0
+        return 1
 
 file_dirname path:
-    n: _sov_strlen(path)
-    i: n - 1
-    as long as i > 0
-        if peek_byte(path, i) is 47
-            if i is 1
-                return "/"
-            return as text str_cut(path, 0, i)
-        i: i - 1
-    return "."
+    unsafe:
+        n: _sov_strlen(path)
+        i: n - 1
+        as long as i > 0
+            if peek_byte(path, i) is 47
+                if i is 1
+                    return "/"
+                return as text str_cut(path, 0, i)
+            i: i - 1
+        return "."
 file_open_secret path:
-    fd: sys_open_mode(path, 4673, 384)
-    if fd < 0
+    unsafe:
+        fd: sys_open_mode(path, 4673, 384)
+        if fd < 0
+            return fd
+        if sys_mode_fd(fd, 384) is not 0
+            sys_close(fd)
+            return 0 - 1
         return fd
-    if sys_mode_fd(fd, 384) is not 0
-        sys_close(fd)
-        return 0 - 1
-    return fd
 
 file_write_secret_all path data:
-    return file_write_secret_bytes(path, data, _sov_strlen(data))
+    unsafe:
+        return file_write_secret_bytes(path, data, _sov_strlen(data))
 
 file_write_secret_bytes path data n:
-    if n < 0
-        return 0
-    fd: file_open_secret(path)
-    if fd < 0
-        return 0
-    return file_finish_write(fd, data, n)
+    unsafe:
+        if n < 0
+            return 0
+        fd: file_open_secret(path)
+        if fd < 0
+            return 0
+        return file_finish_write(fd, data, n)
 
 file_append_secret path data:
-    fd: sys_open_mode(path, 5185, 384)
-    if fd < 0
-        return 0
-    if sys_mode_fd(fd, 384) is not 0
-        sys_close(fd)
-        return 0
-    return file_finish_write(fd, data, _sov_strlen(data))
+    unsafe:
+        fd: sys_open_mode(path, 5185, 384)
+        if fd < 0
+            return 0
+        if sys_mode_fd(fd, 384) is not 0
+            sys_close(fd)
+            return 0
+        return file_finish_write(fd, data, _sov_strlen(data))
 
 sov_stamp_buf buf n tag:
-    if n < 512
-        return 0
-    i: 0
-    as long as i < 20
-        if peek_byte(buf, 488 + i) is not 0
+    unsafe:
+        if n < 512
             return 0
-        i: i + 1
-    i: 0
-    as long as peek_byte(tag, i) is not 0
-        dummy: poke_byte(buf, 488 + i, peek_byte(tag, i))
-        i: i + 1
-    return 0
+        i: 0
+        as long as i < 20
+            if peek_byte(buf, 488 + i) is not 0
+                return 0
+            i: i + 1
+        i: 0
+        as long as peek_byte(tag, i) is not 0
+            dummy: poke_byte(buf, 488 + i, peek_byte(tag, i))
+            i: i + 1
+        return 0
 sov_stamp_append p tag:
-    file_append_secret(p, tag)
-    return 0
+    unsafe:
+        file_append_secret(p, tag)
+        return 0

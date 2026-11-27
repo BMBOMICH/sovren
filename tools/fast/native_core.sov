@@ -522,6 +522,7 @@ tco_pend: 0
 fwd_last: 0
 fwd_ok: 0
 task_def: 0
+task_ret_kind: 0 - 1
 task_body_at: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
@@ -579,6 +580,7 @@ pre_w: 0
 # and the exit stub's flush call site, patched once the prelude is placed.
 pw_addr: 0
 pf_addr: 0
+po_addr: 0
 pbuf_off: 0
 pbuf_fix: 0
 hw_tab: 0
@@ -2163,18 +2165,24 @@ call_task id argc:
   return 0
 #-- source inclusion --
 load_into path buf max:
-  fd: syscall(2, path, 0, 0, 0, 0, 0)
-  if fd < 0 
-       return 0 - 1
+  fd: syscall(2,path,0,0,0,0,0)
+  if fd < 0
+    return 0 - 1
   n: 0
-  got: 1
-  as long as got > 0
-    got: syscall(0, fd, buf + n, max - n, 0, 0, 0)
-    if got > 0 
-         n: n + got
-  syscall(3, fd, 0, 0, 0, 0, 0)
-  poke_byte(buf,n,0)
-  return n
+  as long as n < max
+    got: syscall(0,fd,buf + n,max - n,0,0,0)
+    if got is 0
+      if syscall(3,fd,0,0,0,0,0) is not 0
+        return 0 - 1
+      poke_byte(buf,n,0)
+      return n
+    if got is not 0 - 4
+      if got < 0
+        syscall(3,fd,0,0,0,0,0)
+        return 0 - 1
+      n: n + got
+  syscall(3,fd,0,0,0,0,0)
+  return 0 - 2
 # A mapped source occupies one module slot. Reserve an anonymous guard
 # after the file so the lexer can inspect an EOF sentinel on aligned files.
 # Streams and mapping failures use the existing bounded read window.
@@ -2283,8 +2291,31 @@ copy_str s n dst:
     i: i + 1
   poke_byte(dst,i,0)
   return i
-# Resolve only from the explicit entry argv[0] and its ancestors. No proc,
-# environment, host identity or configuration probe participates in a build.
+# AT_EXECFN is supplied by the kernel at exec, including PATH launches with
+# a bare argv[0]. Walk only the environment pointer terminator; never read
+# an environment name/value. No proc/config/path environment lookup occurs.
+startup_exec argc argv:
+  p: argv + (argc + 1) * 8
+  count: 0
+  as long as peek_i64(p,0) is not 0
+    if count >= 1048576
+      return peek_ptr(argv,0)
+    p: p + 8
+    count: count + 1
+  p: p + 8
+  count: 0
+  as long as count < 128
+    tag: peek_i64(p,0)
+    if tag is 0
+      return peek_ptr(argv,0)
+    if tag is 31
+      value: peek_i64(p,8)
+      if value > 0
+        return value
+    p: p + 16
+    count: count + 1
+  return peek_ptr(argv,0)
+# Resolve from the explicit exec filename and its ancestors.
 resolve_paths exe:
   rtpath: "tools/fast/rt.sov"
   libprefix: "library/"
@@ -2602,6 +2633,11 @@ has_sov p n:
 # runtime matcher.  Word boundaries come from kw_at, so a user task called
 # my_syscall or a local named keeper does not count.
 has_rt_word p n:
+  i: 0
+  as long as i < n
+    if kw_at(p,i,"bounds_i64",10) is 1 or kw_at(p,i,"bounds_byte",11) is 1 or kw_at(p,i,"bounds_poke",11) is 1 or kw_at(p,i,"bounds_poke_byte",16) is 1
+      return 1
+    i: i + 1
   i: 0
   as long as i < n
     if peek_byte(p,i) is 107
@@ -5731,6 +5767,9 @@ primary:
   ex_k: 0
   eskip()
   as long as kw_is(ep, "as", 2) is 1
+    if safe_checks() is 1
+      bad: 68
+      bad_at: ep
     ep: ep + 2
     eskip()
     if kw_is(ep, "text", 4) is 1 
@@ -5817,6 +5856,9 @@ spill s:
   dm3: 1
   return 0
 addr_name wp wl:
+  if safe_checks() is 1
+    bad: 68
+    bad_at: wp
   s: loc_find(src + wp, wl)
   if s >= 0
     if tx_scope_allowed(s) is 0
@@ -5837,7 +5879,7 @@ addr_name wp wl:
     poke_i64(code,clen,bor(8752456,bshl(0-(s+1)*8,24)))
     clen: clen+7
     return 0
-  id: sym_find(src + wp, wl)
+  id: sym_intern(src + wp, wl)
   if id > 0
     if peek_byte(n_priv,id) is 1 and peek_byte(n_mod,id) is not cur_mod
       return tx_error()
@@ -6239,10 +6281,50 @@ bounds_lir_guard:
   poke_byte(code,clen + 3,11)
   clen: clen + 4
   return 0
+# A semantic CALL proves non-nullness, live ownership, extent and scale.
+# It is independent of F_CHK: BCE may remove the loop index check, but never
+# this effectful validation. Operands and parser registers are preserved.
+bounds_validate tw base length:
+  if safe_checks() is 0
+    return base
+  width: 1
+  if tw is TW_I64
+    width: 8
+  dummy: ir_arg_save()
+  dummy: ir_arg_push(base)
+  dummy: ir_arg_push(length)
+  dummy: ir_arg_push(ir_const_i(width))
+  ir_arg_h: ir_arg_head
+  dummy: ir_arg_restore()
+  poke_byte(code,clen,80)
+  poke_byte(code,clen + 1,81)
+  poke_byte(code,clen + 2,82)
+  poke_byte(code,clen + 3,65)
+  poke_byte(code,clen + 4,80)
+  clen: clen + 5
+  dummy: mov_rr(7,2)
+  dummy: mov_rr(6,8)
+  poke_byte(code,clen,186)
+  poke_i32(code,clen + 1,width)
+  clen: clen + 5
+  dummy: call_task(sym_intern("_sov_check_slice",16),3)
+  result: ir_cur
+  # Saved layout: r8, base, index, value. Replace saved base with address.
+  poke_i32(code,clen,608471368)
+  poke_byte(code,clen + 4,8)
+  clen: clen + 5
+  poke_byte(code,clen,65)
+  poke_byte(code,clen + 1,88)
+  poke_byte(code,clen + 2,90)
+  poke_byte(code,clen + 3,89)
+  poke_byte(code,clen + 4,88)
+  clen: clen + 5
+  return result
 bounds_lir_load tw:
   three_args()
-  dummy: ir_mem3(IROP_MEM_LD,tw,F_CHK,t3_a,t3_b,t3_c)
   w3(73,137,192)
+  base: bounds_validate(tw,t3_a,t3_c)
+  dummy: ir_mem3(IROP_MEM_LD,tw,F_CHK,base,t3_b,t3_c)
   dummy: bounds_lir_guard()
   if tw is TW_I64
     w3(72,193,225)
@@ -6254,7 +6336,8 @@ bounds_lir_load tw:
   return mem_i64()
 bounds_lir_store tw:
   four_args()
-  dummy: ir_mem4(IROP_MEM_ST,tw,F_CHK,t4_a,t4_b,t4_c,t4_d)
+  base: bounds_validate(tw,t4_a,t4_c)
+  dummy: ir_mem4(IROP_MEM_ST,tw,F_CHK,base,t4_b,t4_c,t4_d)
   dummy: bounds_lir_guard()
   if tw is TW_I64
     w3(72,193,225)
@@ -6652,6 +6735,57 @@ intrinsic_id q n:
     return 0
   return 0
 do_call wp wl:
+  dummy: raw_check(src + wp,wl)
+  if kw_is(wp, "rt_fault_exit", 13) is 1
+    # Last signal action: wipe the entire alternate stack, including the
+    # kernel's user-space register frame, without reading that stack again.
+    hi: 1
+    dummy: two_args()
+    poke_byte(code,clen,72)
+    clen: clen + 1
+    poke_byte(code,clen,137)
+    clen: clen + 1
+    poke_byte(code,clen,199)
+    clen: clen + 1
+    poke_byte(code,clen,49)
+    clen: clen + 1
+    poke_byte(code,clen,192)
+    clen: clen + 1
+    poke_byte(code,clen,252)
+    clen: clen + 1
+    poke_byte(code,clen,243)
+    clen: clen + 1
+    poke_byte(code,clen,170)
+    clen: clen + 1
+    poke_byte(code,clen,184)
+    clen: clen + 1
+    poke_byte(code,clen,231)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,191)
+    clen: clen + 1
+    poke_byte(code,clen,78)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,15)
+    clen: clen + 1
+    poke_byte(code,clen,5)
+    clen: clen + 1
+    poke_byte(code,clen,15)
+    clen: clen + 1
+    poke_byte(code,clen,11)
+    clen: clen + 1
+    return 0
   if kw_is(wp,"iabs",4) is 1
     hi: 1
     argument: ep + 1
@@ -7431,10 +7565,16 @@ sov_txt p n:
 is_text q lim:
   a: skip_space(q, lim)
   c: peek_byte(src,a)
-  if c is 39 
-       return 1
-  if c is 34 
-       return 1
+  if c is 39
+    if safe_checks() is 1 and text_tail(quote_end(a,lim) + 1,lim) is 0
+      bad: 68
+      bad_at: a
+    return 1
+  if c is 34
+    if safe_checks() is 1 and text_tail(quote_end(a,lim) + 1,lim) is 0
+      bad: 68
+      bad_at: a
+    return 1
   if kw_is(a, "blank", 5) is 1 
        return text_tail(a + 5, lim)
   # `as text` / `as ptr` are casts, not type-changing operators: the value is
@@ -7498,6 +7638,7 @@ emit_print_int:
 emit_print_bytes:
   if buf_on is 1
     poke_byte(code,clen,232)
+    dummy: fx_site(3,clen + 1,5,pw_addr)
     poke_i32(code,clen + 1,pw_addr - clen - 5)
     dummy: fx_site(3,clen + 1,5,pw_addr)
     clen: clen + 5
@@ -7505,9 +7646,12 @@ emit_print_bytes:
     poke_byte(code,clen + 1,144)
     clen: clen + 2
   if not
-    poke_i64(code,clen,184 + SYS_WRITE * 256)
+    poke_byte(code,clen,232)
+    dummy: fx_site(3,clen + 1,5,po_addr)
+    poke_i32(code,clen + 1,po_addr - clen - 5)
     clen: clen + 5
-    poke_i32(code,clen,1295)
+    poke_byte(code,clen,144)
+    poke_byte(code,clen + 1,144)
     clen: clen + 2
   return 0
 emit_print_text a lim:
@@ -7641,6 +7785,13 @@ fwd_target a lim:
   return i
 st_return q lim:
   a: skip_space(q + 6, lim)
+  if safe_checks() is 1
+    kind: is_text(a,lim)
+    if task_ret_kind < 0
+      task_ret_kind: kind
+    if task_ret_kind is not kind
+      bad: 69
+      bad_at: q
   if a < lim
     if secret_expr(a,lim) is 1
       poke_byte(id_t,task_id,bor(peek_byte(id_t,task_id),8))
@@ -8180,6 +8331,226 @@ mx_arm q:
   bad: 1
   return 1
 
+# The only safe raw-runtime entry points expose checked handles or scalar
+# diagnostics. All other raw memory/FFI and transitive wrappers require a
+# lexical unsafe block. Name ambiguity conservatively joins unsafe effects.
+raw_state: 0
+raw_safe p n:
+  # These spellings are always scalar compiler intrinsics, even though
+  # bootstrap runtimes provide compatibility task definitions.
+  if str_eq_n(p,n,"wrap_add",8) is 1
+    return 1
+  if str_eq_n(p,n,"wrap_sub",8) is 1
+    return 1
+  if str_eq_n(p,n,"wrap_mul",8) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_slice_new",14) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_slice_len",14) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_slice_sub",14) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_slice_free",15) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_secret_active",18) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_secret_last_word",21) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_secret_last_byte",21) is 1
+    return 1
+  if str_eq_n(p,n,"_sov_secret_wipe_failures",25) is 1
+    return 1
+  return 0
+raw_builtin p n:
+  if str_eq_n(p,n,"rt_fault_exit",13) is 1
+    return 1
+  if raw_safe(p,n) is 1
+    return 0
+  if n >= 5 and str_eq(p,"_sov_",5) is 1
+    return 1
+  if str_eq_n(p,n,"peek_byte",9) is 1
+    return 1
+  if str_eq_n(p,n,"peek_i64",8) is 1
+    return 1
+  if str_eq_n(p,n,"peek_i32",8) is 1
+    return 1
+  if str_eq_n(p,n,"peek_ptr",8) is 1
+    return 1
+  if str_eq_n(p,n,"poke_byte",9) is 1
+    return 1
+  if str_eq_n(p,n,"poke_i64",8) is 1
+    return 1
+  if str_eq_n(p,n,"poke_i32",8) is 1
+    return 1
+  if str_eq_n(p,n,"cfunc",5) is 1
+    return 1
+  if str_eq_n(p,n,"syscall",7) is 1
+    return 1
+  if str_eq_n(p,n,"addr_of",7) is 1
+    return 1
+  if str_eq_n(p,n,"arena_alloc",11) is 1
+    return 1
+  if str_eq_n(p,n,"atomic_add",10) is 1
+    return 1
+  if str_eq_n(p,n,"atomic_load",11) is 1
+    return 1
+  if str_eq_n(p,n,"atomic_store",12) is 1
+    return 1
+  if str_eq_n(p,n,"atomic_swap",11) is 1
+    return 1
+  if str_eq_n(p,n,"atomic_cas",10) is 1
+    return 1
+  if str_eq_n(p,n,"array_sum",9) is 1
+    return 1
+  if str_eq_n(p,n,"array_sum_i64",13) is 1
+    return 1
+  if str_eq_n(p,n,"array_sum_f64",13) is 1
+    return 1
+  if str_eq_n(p,n,"dot_product",11) is 1
+    return 1
+  if str_eq_n(p,n,"dot_product_i64",15) is 1
+    return 1
+  if str_eq_n(p,n,"dot_product_f64",15) is 1
+    return 1
+  if str_eq_n(p,n,"simd_strlen",11) is 1
+    return 1
+  if str_eq_n(p,n,"simd_copy",9) is 1
+    return 1
+  if str_eq_n(p,n,"simd_find",9) is 1
+    return 1
+  if str_eq_n(p,n,"simd_memmem",11) is 1
+    return 1
+  if str_eq_n(p,n,"simd_set",8) is 1
+    return 1
+  if str_eq_n(p,n,"simd_eq",7) is 1
+    return 1
+  if str_eq_n(p,n,"sw_sha256",9) is 1
+    return 1
+  if str_eq_n(p,n,"hw_crc32",8) is 1
+    return 1
+  if str_eq_n(p,n,"hw_sha256",9) is 1
+    return 1
+  if str_eq_n(p,n,"hw_ecb_enc",10) is 1
+    return 1
+  if str_eq_n(p,n,"hw_ecb_dec",10) is 1
+    return 1
+  if str_eq_n(p,n,"hw_aesctr",9) is 1
+    return 1
+  if str_eq_n(p,n,"hw_chacha20",11) is 1
+    return 1
+  if str_eq_n(p,n,"hw_matmul_f64",13) is 1
+    return 1
+  if str_eq_n(p,n,"hw_sin_fma",10) is 1
+    return 1
+  return 0
+raw_node p n:
+  h: band(dce_slot(p,n),32767)
+  tries: 0
+  as long as tries < 32768
+    b: raw_state + h * 24
+    if peek_i64(b,0) is 0
+      poke_i64(b,0,p)
+      poke_i64(b,8,n)
+      return h
+    if peek_i64(b,8) is n and str_eq(peek_i64(b,0),p,n) is 1
+      return h
+    h: band(h + 1,32767)
+    tries: tries + 1
+  bad: 68
+  return 0
+raw_required p n:
+  if raw_safe(p,n) is 1
+    return 0
+  if raw_builtin(p,n) is 1
+    return 1
+  if raw_state is 0
+    return 0
+  return peek_i64(raw_state + raw_node(p,n) * 24,16)
+raw_check p n:
+  if safe_checks() is 1
+    if raw_required(p,n) is 1
+      bad: 68
+      bad_at: p - src
+      unres_p: p
+      unres_n: n
+  return 0
+raw_analyze n:
+  if cli_unsafe is 1
+    return 0
+  raw_state: syscall(9,0,1835008,3,34,0 - 1,0)
+  if raw_state < 0
+    raw_state: 0
+    bad: 68
+    return 0
+  edges: raw_state + 786432
+  ec: 0
+  owner: 0 - 1
+  p: 0
+  as long as p < n
+    le: line_end(p,n)
+    q: skip_space(p,le)
+    if q < le and peek_byte(src,q) is not 35
+      if q is p
+        owner: 0 - 1
+        if kw_is(q,"private",7) is 1
+          q: skip_space(q + 7,le)
+        wl: word_len(q,le)
+        r: q + wl
+        as long as r < le and peek_byte(src,r) is not 58
+          r: r + 1
+        if r < le
+          tail: skip_space(r + 1,le)
+          if tail >= le or peek_byte(src,tail) is 35
+            if kw_is(q,"enum",4) is 0
+              if raw_safe(src + q,wl) is 0
+                owner: raw_node(src + q,wl)
+      if not
+        if owner >= 0
+          i: q
+          as long as i < le
+            c: peek_byte(src,i)
+            if c is 35
+              leave
+            if c is 34 or c is 39
+              i: quote_end(i,le) + 1
+            if not
+              wl: word_len(i,le)
+              if wl > 0
+                r: skip_space(i + wl,le)
+                if kw_is(i,"unsafe",6) is 1 or kw_is(i,"addr_of",7) is 1 or kw_is(i,"wipe",4) is 1
+                  poke_i64(raw_state + owner * 24,16,1)
+                if kw_is(i,"as",2) is 1
+                  if kw_is(r,"text",4) is 1 or kw_is(r,"ptr",3) is 1
+                    poke_i64(raw_state + owner * 24,16,1)
+                if r < le and peek_byte(src,r) is 40
+                  if raw_builtin(src + i,wl) is 1
+                    poke_i64(raw_state + owner * 24,16,1)
+                  if raw_safe(src + i,wl) is 0
+                    if ec >= 131072
+                      bad: 68
+                      return 0
+                    callee: raw_node(src + i,wl)
+                    poke_i64(edges,ec * 8,owner + bshl(callee,32))
+                    ec: ec + 1
+                i: i + wl
+              if not
+                i: i + 1
+    p: le + 1
+  changed: 1
+  as long as changed is 1
+    changed: 0
+    i: 0
+    as long as i < ec
+      edge: peek_i64(edges,i * 8)
+      callee: bshr(edge,32)
+      owner: band(edge,4294967295)
+      if peek_i64(raw_state + callee * 24,16) is 1
+        if peek_i64(raw_state + owner * 24,16) is 0
+          poke_i64(raw_state + owner * 24,16,1)
+          changed: 1
+      i: i + 1
+  return 0
+
 # Conservative, context-insensitive whole-program secret flow. The table is
 # per compilation, anonymous, and monotone. No source rewriting or disk cache.
 # Layout: header [changed,depth], then 32768 nodes of 48 bytes:
@@ -8504,6 +8875,11 @@ st_decl q lim wl:
       return tx_error()
     tx_secrecy: bor(tx_secrecy,band(peek_byte(loc_t,s),8))
     tx_prev: peek_i32(arena + TX_LOCAL,s * 4)
+    if safe_checks() is 1 and band(peek_byte(loc_t,s),1) is not tf
+      bad: 69
+      bad_at: q
+    if band(peek_byte(loc_t,s),8) is 8
+      secret_lock_slot(s)
     evaluate(v, lim)
     if tx_prev is not tx_type
       bad: 66
@@ -8512,12 +8888,13 @@ st_decl q lim wl:
     eid: enum_of(v,lim)
     poke_byte(loc_t,s,bor(bor(tx_secrecy,band(peek_byte(loc_t,s),8)),bor(bor(tf,bshl(ff,1)),bshl(eid,4))))
     st_lod(s)
-    if band(peek_byte(loc_t,s),8) is 8
-      secret_lock_slot(s)
     return ep
   id: sym_find(src + q, wl)
   if id > 0
     if kind_of(id) is 3
+      if safe_checks() is 1 and band(peek_byte(id_t,id),1) is not tf
+        bad: 69
+        bad_at: q
       evaluate(v, lim)
       if tx_type is not peek_i32(arena + TX_GLOBAL,id * 4)
         dummy: tx_error()
@@ -8535,32 +8912,48 @@ st_decl q lim wl:
       if not
         st_abs(val_of(id))
       return ep
-  evaluate(v, lim)
   s2: loc_new(src + q, wl)
+  if band(peek_byte(loc_t,s2),8) is 8
+    secret_lock_slot(s2)
+  evaluate(v, lim)
   poke_i32(arena + TX_LOCAL,s2 * 4,tx_type)
   ff2: band(ex_k,1)
   eid2: enum_of(v,lim)
   poke_byte(loc_t,s2,bor(bor(tx_secrecy,band(peek_byte(loc_t,s2),8)),bor(bor(tf,bshl(ff2,1)),bshl(eid2,4))))
   st_lod(s2)
-  if band(peek_byte(loc_t,s2),8) is 8
-    secret_lock_slot(s2)
   return ep
 secret_expr q lim:
   if sec_state > 0
     return sec_expr(task_def + 1,q,lim)
   return 0
+# A secret frame registers its complete allocation, including compiler
+# temporaries/spills, rather than just source-visible words. Fixups use the
+# final frame size; duplicate declarations register the same owner once.
+secret_frame_fixes: 0
+secret_frame_count: 0
 secret_lock_slot s:
-  d: 0 - (s + 1) * 8
-  poke_byte(code,clen,72)
-  poke_byte(code,clen+1,141)
-  poke_byte(code,clen+2,189)
-  poke_i32(code,clen+3,d)
-  clen: clen+7
+  if secret_frame_fixes is 0
+    secret_frame_fixes: syscall(9,0,1048576,3,34,0 - 1,0)
+    if secret_frame_fixes < 0
+      bad: 61
+      return 0
+  if secret_frame_count >= 65536
+    bad: 61
+    return 0
+  fix: clen + 3
+  w3(72,141,189)
+  poke_i32(code,clen,0)
+  clen: clen + 4
   poke_byte(code,clen,190)
-  poke_i32(code,clen+1,8)
-  clen: clen+5
-  id: sym_intern(arena + NAME_AT + 288, 20)
+  clen: clen + 1
+  fixn: clen
+  poke_i32(code,clen,0)
+  clen: clen + 4
+  id: sym_intern(arena + NAME_AT + 288,20)
   call_task(id,2)
+  poke_i64(secret_frame_fixes,secret_frame_count * 16,fix)
+  poke_i64(secret_frame_fixes,secret_frame_count * 16 + 8,fixn)
+  secret_frame_count: secret_frame_count + 1
   return 0
 st_secret q lim:
   a: skip_space(q + 6, lim)
@@ -8812,6 +9205,9 @@ st_forever q lim:
 # name: <expr> in a task: declare or assign
 # `wipe x` zeroes the string the expression points at (byte loop).
 st_wipe q lim:
+  if safe_checks() is 1
+    bad: 68
+    bad_at: q
   a: skip_space(q + 4, lim)
   evaluate(a, lim)
   poke_i32(code,clen,51505)
@@ -9680,7 +10076,9 @@ open_task q wl np_pos colon ln:
   frame_n: 0
   spill_hi: 0 - 1
   task_src: q
+  secret_frame_count: 0
   task_def: q
+  task_ret_kind: 0 - 1
   mx_depth: 0
   # first token of the body: skip the colon, then blank space *and* newlines
   # (skip_space stops at LF, and a one-statement body sits on the next line)
@@ -18693,6 +19091,201 @@ optimize_task:
       dummy: lir_x_jhome(ir_fn_start,ir_body_n)
   return 0
 
+# Definite assignment is a forward must analysis over the unoptimized CFG.
+# Intersect predecessor OUT sets at joins. Initialize non-entry blocks to top,
+# then converge monotonically; loops cannot invent an initialized value.
+# Check reads in row order only after the fixed point, including address-takes.
+definite_assignment:
+  if cli_unsafe is 1 or (loc_n is 0 and task_ret_kind is not 1)
+    return 0
+  da_stride: ((loc_n + 63) / 64) * 8
+  da_plane: da_stride * cfg_n
+  da_size: da_plane * 3 + cfg_n * 32 + (ir_vn + 2) * 8
+  da_mem: syscall(9,0,da_size,3,34,0 - 1,0)
+  if da_mem < 0
+    bad: 67
+    bad_at: task_src
+    return 0
+  da_gen: da_mem + da_plane
+  da_out: da_gen + da_plane
+  da_reach: da_mem + da_plane * 3 + cfg_n * 8
+  da_queue: da_reach + cfg_n * 8
+  da_choice: da_queue + cfg_n * 8
+  da_truth: da_choice + cfg_n * 8
+  da_i: ir_fn_start
+  as long as da_i < ir_n
+    da_p: ir_base + da_i * 16
+    da_w0: peek_i64(da_p,0)
+    da_w1: peek_i64(da_p,8)
+    da_op: band(da_w0,255)
+    da_b: band(bshr(da_w0,24),16777215)
+    # Only literal/immutable-copy facts prune an edge. Unknown conditions
+    # still meet both paths; a loop cannot manufacture initialization.
+    da_dest: band(bshr(da_w0,48),65535) + band(da_w1,255) * 65536 - 1
+    da_u0: band(bshr(da_w1,8),16777215) - 1
+    da_u1: band(bshr(da_w1,32),16777215) - 1
+    if da_dest >= 0 and da_dest <= ir_vn
+      if da_op is IROP_CONST_I
+        da_value: da_u0
+        if band(bshr(da_w0,16),F_SIDE) is F_SIDE
+          da_value: peek_i64(ir_side_base,da_u1 * 8)
+        da_fact: 1
+        if da_value is not 0
+          da_fact: 2
+        poke_i64(da_truth,da_dest * 8,bor(da_fact,bshl(da_b,2)))
+      if da_op is IROP_MOV and da_u0 >= 0 and da_u0 <= ir_vn
+        poke_i64(da_truth,da_dest * 8,bor(band(peek_i64(da_truth,da_u0 * 8),3),bshl(da_b,2)))
+    if da_op is IROP_BR and da_b < cfg_n and da_u1 >= 0 and da_u1 <= ir_vn
+      da_rawfact: peek_i64(da_truth,da_u1 * 8)
+      da_fact: band(da_rawfact,3)
+      da_owner: bshr(da_rawfact,2)
+      if da_fact > 0
+        da_jump: 0
+        da_fl: band(bshr(da_w0,16),255)
+        if band(da_fl,F_IFZ) is F_IFZ and da_fact is 1
+          da_jump: 1
+        if band(da_fl,F_IFNZ) is F_IFNZ and da_fact is 2
+          da_jump: 1
+        da_pick: da_u0 - ir_lab_base + 1
+        if da_jump is 1
+          da_pick: 0 - da_pick
+        poke_i64(da_choice,da_owner * 8,da_pick)
+    if da_op is IROP_RET and da_b < cfg_n
+      poke_i64(da_mem + da_plane * 3,da_b * 8,1)
+    if da_op is IROP_ST_LOC or da_op is IROP_PARAM
+      da_s: band(bshr(da_w0,48),65535) + band(da_w1,255) * 65536 - 1
+      if da_s >= 0 and da_s < loc_n and da_b < cfg_n
+        da_o: da_b * da_stride + (da_s / 64) * 8
+        poke_i64(da_gen,da_o,bor(peek_i64(da_gen,da_o),bshl(1,da_s % 64)))
+    da_i: da_i + 1
+  poke_i64(da_reach,0,1)
+  poke_i64(da_queue,0,0)
+  da_head: 0
+  da_tail: 1
+  as long as da_head < da_tail
+    da_b: peek_i64(da_queue,da_head * 8)
+    da_head: da_head + 1
+    da_succ: peek_i32(cfg_base + 16384 + da_b * 4,0)
+    da_j: 0
+    da_pick: peek_i64(da_choice,da_b * 8)
+    as long as da_j < da_succ
+      da_next: peek_i32(cfg_base + da_b * 16 + da_j * 4,0)
+      da_allow: 1
+      if da_pick > 0 and da_next + 1 is da_pick
+        da_allow: 0
+      if da_pick < 0 and da_next + 1 is not 0 - da_pick
+        da_allow: 0
+      if da_next < cfg_n and da_allow is 1
+        if peek_i64(da_reach,da_next * 8) is 0
+          poke_i64(da_reach,da_next * 8,1)
+          poke_i64(da_queue,da_tail * 8,da_next)
+          da_tail: da_tail + 1
+      da_j: da_j + 1
+  da_b: 0
+  as long as da_b < cfg_n
+    da_w: 0
+    as long as da_w < da_stride
+      da_v: 0 - 1
+      if da_b is 0
+        da_v: 0
+      poke_i64(da_mem,da_b * da_stride + da_w,da_v)
+      poke_i64(da_out,da_b * da_stride + da_w,bor(da_v,peek_i64(da_gen,da_b * da_stride + da_w)))
+      da_w: da_w + 8
+    da_b: da_b + 1
+  da_changed: 1
+  as long as da_changed is 1
+    da_changed: 0
+    da_b: 1
+    as long as da_b < cfg_n
+      if peek_i64(da_reach,da_b * 8) is 1
+        da_w: 0
+        as long as da_w < da_stride
+          da_v: 0 - 1
+          da_e: peek_i32(cfg_base + 24576 + da_b * 4,0)
+          as long as da_e is not NONE32
+            da_pred: peek_i32(cfg_base + 32768 + da_e * 4,0)
+            da_pick: peek_i64(da_choice,da_pred * 8)
+            da_allow: 1
+            if da_pick > 0 and da_b + 1 is da_pick
+              da_allow: 0
+            if da_pick < 0 and da_b + 1 is not 0 - da_pick
+              da_allow: 0
+            if peek_i64(da_reach,da_pred * 8) is 1 and da_allow is 1
+              da_v: band(da_v,peek_i64(da_out,da_pred * da_stride + da_w))
+            da_e: peek_i32(cfg_base + 557056 + da_e * 4,0)
+          da_o: da_b * da_stride + da_w
+          poke_i64(da_mem,da_o,da_v)
+          da_v: bor(da_v,peek_i64(da_gen,da_o))
+          if da_v is not peek_i64(da_out,da_o)
+            poke_i64(da_out,da_o,da_v)
+            da_changed: 1
+          da_w: da_w + 8
+      da_b: da_b + 1
+  # IN is now scratch for the per-block, statement-ordered transfer.
+  da_i: ir_fn_start
+  as long as da_i < ir_n
+    da_p: ir_base + da_i * 16
+    da_w0: peek_i64(da_p,0)
+    da_w1: peek_i64(da_p,8)
+    da_op: band(da_w0,255)
+    da_b: band(bshr(da_w0,24),16777215)
+    if da_b < cfg_n
+      if peek_i64(da_reach,da_b * 8) is 1
+        da_s: 0 - 1
+        da_read: 0
+        if da_op is IROP_ST_LOC or da_op is IROP_PARAM
+          da_s: band(bshr(da_w0,48),65535) + band(da_w1,255) * 65536 - 1
+        if da_op is IROP_LD_LOC or da_op is IROP_LEA_LOC
+          da_s: band(bshr(da_w1,8),16777215) - 1
+          da_read: 1
+        if da_s >= 0 and da_s < loc_n
+          da_o: da_b * da_stride + (da_s / 64) * 8
+          da_bit: bshl(1,da_s % 64)
+          da_v: peek_i64(da_mem,da_o)
+          if da_read is 1
+            if band(da_v,da_bit) is 0
+              bad: 67
+              bad_at: task_src
+          if not
+            poke_i64(da_mem,da_o,bor(da_v,da_bit))
+    da_i: da_i + 1
+  if task_ret_kind is 1
+    da_visited: da_mem + da_plane * 3 + cfg_n * 8
+    da_queue: da_visited + cfg_n * 8
+    da_b: 0
+    as long as da_b < cfg_n
+      poke_i64(da_visited,da_b * 8,0)
+      da_b: da_b + 1
+    poke_i64(da_visited,0,1)
+    poke_i64(da_queue,0,0)
+    da_head: 0
+    da_tail: 1
+    as long as da_head < da_tail
+      da_b: peek_i64(da_queue,da_head * 8)
+      da_head: da_head + 1
+      if da_b is 1
+        bad: 69
+        bad_at: task_src
+      if peek_i64(da_mem + da_plane * 3,da_b * 8) is 0
+        da_succ: peek_i32(cfg_base + 16384 + da_b * 4,0)
+        da_j: 0
+        as long as da_j < da_succ
+          da_next: peek_i32(cfg_base + da_b * 16 + da_j * 4,0)
+          da_pick: peek_i64(da_choice,da_b * 8)
+          da_allow: 1
+          if da_pick > 0 and da_next + 1 is da_pick
+            da_allow: 0
+          if da_pick < 0 and da_next + 1 is not 0 - da_pick
+            da_allow: 0
+          if da_next < cfg_n and da_allow is 1
+            if peek_i64(da_visited,da_next * 8) is 0
+              poke_i64(da_visited,da_next * 8,1)
+              poke_i64(da_queue,da_tail * 8,da_next)
+              da_tail: da_tail + 1
+          da_j: da_j + 1
+  dummy: syscall(11,da_mem,da_size,0,0,0,0)
+  return 0
+
 close_task:
   if task_id is 0 
        return 0
@@ -18719,6 +19312,7 @@ close_task:
       poke_i32(cfg_base + 843780,0,1)
       poke_i32(cfg_base + 7243012,0,1)
       poke_i32(cfg_base + 7275780,0,3)
+  dummy: definite_assignment()
   # Rows past this point are the SSA checker's phi nodes, not the program: the
   # lowering slice reads the body's own rows, so its output cannot depend on
   # whether the checker ran.
@@ -18806,6 +19400,34 @@ close_task:
     dummy: emit_canary_check(can_slot)
   if not
     dummy: fx_insr(6,can_pos,18,0)
+  # Canary/arena teardown has finished. Release the complete frame before
+  # restoring saved registers; no source slot is read after this barrier.
+  sfsize: (frame_n * 8 + 15) / 16 * 16
+  sf: 0
+  as long as sf < secret_frame_count
+    poke_i32(code,peek_i64(secret_frame_fixes,sf * 16),0 - sfsize)
+    poke_i32(code,peek_i64(secret_frame_fixes,sf * 16 + 8),sfsize)
+    sf: sf + 1
+  if secret_frame_count > 0
+    poke_byte(code,clen,80)
+    poke_byte(code,clen + 1,80)
+    clen: clen + 2
+    w3(72,141,189)
+    poke_i32(code,clen,0 - sfsize)
+    clen: clen + 4
+    poke_byte(code,clen,190)
+    poke_i32(code,clen + 1,sfsize)
+    clen: clen + 5
+    call_task(sym_intern(arena + NAME_AT + 320,19),2)
+    poke_byte(code,clen,89)
+    poke_byte(code,clen + 1,88)
+    clen: clen + 2
+    if peek_byte(params,task_id) >= 7
+      # x86's seventh value is the one incoming stack argument.
+      w3(72,199,69)
+      poke_byte(code,clen,16)
+      poke_i32(code,clen + 1,0)
+      clen: clen + 5
   po_15: clen
   poke_i32(code,clen,24385)
   clen: clen+2
@@ -19571,6 +20193,10 @@ dce_scan n:
                 poke_i64(eb, en * 16, cur)
                 poke_i64(eb, en * 16 + 8, an)
                 en: en + 1
+            # Address-taking is an edge at the next word, including when
+            # spaces separate the operator and operand.
+            if po is 1
+              op: 1
             if pl > 4
               if str_eq(src + ps, "_sov_", 5) is 1
                 sn: dce_putat(ph, src + ps, pl)
@@ -19599,9 +20225,7 @@ dce_scan n:
                     poke_i64(eb, en * 16, cur)
                     poke_i64(eb, en * 16 + 8, wn)
                     en: en + 1
-                if not
-                  if po is 1 
-                       op: 1
+
           if c is 58
                colon: k
       if eol is 1
@@ -19736,6 +20360,7 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 224, 6)
     dummy: dce_seed(arena + NAME_AT + 256, 12)
     dummy: dce_seed("_sov_exit",9)
+    dummy: dce_seed("_sov_check_slice",16)
     dummy: dce_seed(arena + NAME_AT + 288, 20)
     dummy: dce_seed(arena + NAME_AT + 320, 19)
     dummy: dce_flood()
@@ -20939,14 +21564,10 @@ emit_print_str:
     poke_byte(code,clen+6,144)
     clen: clen+7
   if buf_on is 0
-    poke_byte(code,clen,191)
-    poke_i32(code,clen + 1,1)
-    clen: clen+5
-    poke_byte(code,clen,184)
-    poke_i32(code,clen + 1,SYS_WRITE)
-    clen: clen+5
-    poke_i32(code,clen,1295)
-    clen: clen+2
+    dummy: emit_print_bytes()
+    poke_byte(code,clen,144)
+    poke_i32(code,clen + 1,2425393296)
+    clen: clen + 5
   # write(1, "\n", 1): mov edi,1 ; lea rsi,[rip+nl] ; mov edx,1 ; mov eax,1 ; syscall
   # C3a-2: a buffered image keeps the newline pair (rsi, rdx) and skips the
   # dead `mov edi,1`; the twelve-byte write slot becomes call plus nops.
@@ -20973,11 +21594,7 @@ emit_print_str:
     poke_byte(code,clen+1,144)
     clen: clen+2
   if buf_on is 0
-    poke_byte(code,clen,184)
-    poke_i32(code,clen + 1,SYS_WRITE)
-    clen: clen+5
-    poke_i32(code,clen,1295)
-    clen: clen+2
+    dummy: emit_print_bytes()
   # Epilogue: print_str entered with `push rbp; mov rbp,rsp`, so it must
   # leave the frame and return instead of falling into the next routine.
   poke_byte(code,clen,201)
@@ -21516,152 +22133,145 @@ emit_canary_seed:
   dummy: rf_at(seed_at + 61,canary_data())
   return 0
 # END generated canary seed
+emit_print_direct:
+  po_addr: clen
+  poke_byte(code,clen,86)
+  poke_byte(code,clen + 1,82)
+  clen: clen + 2
+  loop: clen
+  w3(72,133,210)
+  done: hot_jcc(132)
+  poke_byte(code,clen,191)
+  poke_i32(code,clen + 1,1)
+  poke_byte(code,clen + 5,184)
+  poke_i32(code,clen + 6,1)
+  clen: clen + 10
+  poke_byte(code,clen,15)
+  poke_byte(code,clen + 1,5)
+  clen: clen + 2
+  w3(72,131,248)
+  poke_byte(code,clen,252)
+  clen: clen + 1
+  retry: hot_jcc(132)
+  poke_i32(code,retry,loop - retry - 4)
+  w3(72,133,192)
+  fail: hot_jcc(142)
+  w3(72,1,198)
+  w3(72,41,194)
+  poke_byte(code,clen,233)
+  poke_i32(code,clen + 1,loop - clen - 5)
+  clen: clen + 5
+  hot_patch(done)
+  poke_byte(code,clen,90)
+  poke_byte(code,clen + 1,94)
+  poke_byte(code,clen + 2,195)
+  clen: clen + 3
+  hot_patch(fail)
+  poke_byte(code,clen,191)
+  poke_i32(code,clen + 1,76)
+  clen: clen + 5
+  if need_rt is 1
+    dummy: call_task(sym_intern("_sov_exit",9),1)
+  poke_byte(code,clen,184)
+  poke_i32(code,clen + 1,231)
+  poke_byte(code,clen + 5,15)
+  poke_byte(code,clen + 6,5)
+  poke_byte(code,clen + 7,15)
+  poke_byte(code,clen + 8,11)
+  clen: clen + 9
+  return 0
 emit_prelude:
-  # C3a-2: buffered print group.  One blob carries both entry points: the
-  # append pump at pw_addr and the flush at pw_addr + 204.  Its four
-  # placeholder displacements name the buffer-pointer cell, and the fill
-  # level is the qword at cell+8192 inside the same anonymous map.
+  if pre_p is 1
+    dummy: emit_print_direct()
+  # Generated from buffered_print_x64.S. Internal branches are relative;
+  # only the four pointer-cell operands and the fatal runtime call relocate.
   if buf_on is 1
     pw_addr: clen
-    poke_i32(code,clen,265454920)
-    clen: clen+4
-    poke_i32(code,clen,41348)
-    clen: clen+4
-    poke_i32(code,clen,4202776576)
-    clen: clen+4
-    poke_i32(code,clen,8192)
-    clen: clen+4
-    poke_i32(code,clen,9799439)
-    clen: clen+4
-    poke_i32(code,clen,1381367808)
-    clen: clen+4
-    poke_i32(code,clen,34442060)
-    clen: clen+4
-    poke_i32(code,clen,1300168704)
-    clen: clen+4
-    poke_i32(code,clen,913688965)
-    clen: clen+4
-    poke_i32(code,clen,4281422422)
-    clen: clen+4
-    poke_i32(code,clen,3145918)
-    clen: clen+4
-    poke_i32(code,clen,244224)
-    clen: clen+4
-    poke_i32(code,clen,3124822016)
-    clen: clen+4
-    poke_i32(code,clen,34)
-    clen: clen+4
-    poke_i32(code,clen,4290824009)
-    clen: clen+4
-    poke_i32(code,clen,1174405119)
-    clen: clen+4
-    poke_i32(code,clen,163105073)
-    clen: clen+4
-    poke_i32(code,clen,251658240)
-    clen: clen+4
-    poke_i32(code,clen,1214142981)
-    clen: clen+4
-    poke_i32(code,clen,1836630149)
-    clen: clen+4
-    poke_i32(code,clen,50694472)
-    clen: clen+4
-    poke_i32(code,clen,1233059840)
-    clen: clen+4
-    poke_i32(code,clen,2337128841)
-    clen: clen+4
-    poke_i32(code,clen,2097281)
-    clen: clen+4
-    poke_i32(code,clen,536918272)
-    clen: clen+4
-    poke_i32(code,clen,692846592)
-    clen: clen+4
-    poke_i32(code,clen,3510192321)
-    clen: clen+4
-    poke_i32(code,clen,1508380531)
-    clen: clen+4
-    poke_i32(code,clen,1157627904)
-    clen: clen+4
-    poke_i32(code,clen,2337062961)
-    clen: clen+4
-    poke_i32(code,clen,525)
-    clen: clen+4
-    poke_i32(code,clen,1281251967)
-    clen: clen+4
-    poke_i32(code,clen,21811081)
-    clen: clen+4
-    poke_i32(code,clen,3247000775)
-    clen: clen+4
-    poke_i32(code,clen,1238434120)
-    clen: clen+4
-    poke_i32(code,clen,536906121)
-    clen: clen+4
-    poke_i32(code,clen,2303197184)
-    clen: clen+4
-    poke_i32(code,clen,3380955345)
-    clen: clen+4
-    poke_i32(code,clen,3054440564)
-    clen: clen+4
-    poke_i32(code,clen,1208453126)
-    clen: clen+4
-    poke_i32(code,clen,4282959615)
-    clen: clen+4
-    poke_i32(code,clen,3388950727)
-    clen: clen+4
-    poke_i32(code,clen,3905155189)
-    clen: clen+4
-    poke_i32(code,clen,28)
-    clen: clen+4
-    poke_i32(code,clen,447)
-    clen: clen+4
-    poke_i32(code,clen,112640)
-    clen: clen+4
-    poke_i32(code,clen,84869120)
-    clen: clen+4
-    poke_i32(code,clen,3210631875)
-    clen: clen+4
-    poke_i32(code,clen,1)
-    clen: clen+4
-    poke_i32(code,clen,440)
-    clen: clen+4
-    poke_i32(code,clen,3271888640)
-    clen: clen+4
-    poke_i32(code,clen,2337034838)
-    clen: clen+4
-    poke_i32(code,clen,269)
-    clen: clen+4
-    poke_i32(code,clen,3380956543)
-    clen: clen+4
-    poke_i32(code,clen,2336826996)
-    clen: clen+4
-    poke_i32(code,clen,2097297)
-    clen: clen+4
-    poke_i32(code,clen,3531950080)
-    clen: clen+4
-    poke_i32(code,clen,2303466100)
-    clen: clen+4
-    poke_i32(code,clen,114638)
-    clen: clen+4
-    poke_i32(code,clen,28835840)
-    clen: clen+4
-    poke_i32(code,clen,251658240)
-    clen: clen+4
-    poke_i32(code,clen,2177321221)
-    clen: clen+4
-    poke_i32(code,clen,8192)
-    clen: clen+4
-    poke_i32(code,clen,0)
-    clen: clen+4
-    poke_byte(code,clen,90)
-    clen: clen+1
-    poke_byte(code,clen,94)
-    clen: clen+1
-    poke_byte(code,clen,195)
-    clen: clen+1
-    dummy: rf_at(pw_addr + 27,pbuf_off)
-    dummy: rf_at(pw_addr + 83,pbuf_off)
-    dummy: rf_at(pw_addr + 121,pbuf_off)
-    dummy: rf_at(pw_addr + 209,pbuf_off)
-    pf_addr: pw_addr + 204
+    poke_i64(code,clen,144603224376648)
+    clen: clen + 8
+    poke_i64(code,clen,35188574865408)
+    clen: clen + 8
+    poke_i64(code,clen,75869928650341751)
+    clen: clen + 8
+    poke_i64(code,clen,3636033848539545600)
+    clen: clen + 8
+    poke_i64(code,clen,13402712697225543473)
+    clen: clen + 8
+    poke_i64(code,clen,9774937543802883)
+    clen: clen + 8
+    poke_i64(code,clen,18446743802175094784)
+    clen: clen + 8
+    poke_i64(code,clen,10689254082047)
+    clen: clen + 8
+    poke_i64(code,clen,5005962664493780736)
+    clen: clen + 8
+    poke_i64(code,clen,5295951686844909896)
+    clen: clen + 8
+    poke_i64(code,clen,9007755642651017)
+    clen: clen + 8
+    poke_i64(code,clen,2975753454321973504)
+    clen: clen + 8
+    poke_i64(code,clen,16721710540111169729)
+    clen: clen + 8
+    poke_i64(code,clen,5530474514833473578)
+    clen: clen + 8
+    poke_i64(code,clen,6798886225446112651)
+    clen: clen + 8
+    poke_i64(code,clen,1156454549020249419)
+    clen: clen + 8
+    poke_i64(code,clen,5188146908178778441)
+    clen: clen + 8
+    poke_i64(code,clen,16743920260942647689)
+    clen: clen + 8
+    poke_i64(code,clen,5932983344982654978)
+    clen: clen + 8
+    poke_i64(code,clen,5584182063030700876)
+    clen: clen + 8
+    poke_i64(code,clen,40967017799666053)
+    clen: clen + 8
+    poke_i64(code,clen,1401976853899509792)
+    clen: clen + 8
+    poke_i64(code,clen,64035391820)
+    clen: clen + 8
+    poke_i64(code,clen,137447458633)
+    clen: clen + 8
+    poke_i64(code,clen,9604141015371874304)
+    clen: clen + 8
+    poke_i64(code,clen,7501477074)
+    clen: clen + 8
+    poke_i64(code,clen,5189570638288781752)
+    clen: clen + 8
+    poke_i64(code,clen,13872574416186833027)
+    clen: clen + 8
+    poke_i64(code,clen,13990793732665379198)
+    clen: clen + 8
+    poke_i64(code,clen,329634799989)
+    clen: clen + 8
+    poke_i64(code,clen,65223029764136719)
+    clen: clen + 8
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,0)
+    clen: clen + 1
+    poke_byte(code,clen,15)
+    clen: clen + 1
+    poke_byte(code,clen,5)
+    clen: clen + 1
+    poke_byte(code,clen,15)
+    clen: clen + 1
+    poke_byte(code,clen,11)
+    clen: clen + 1
+    dummy: rf_at(pw_addr + 23,pbuf_off)
+    dummy: rf_at(pw_addr + 75,pbuf_off)
+    dummy: rf_at(pw_addr + 114,pbuf_off)
+    dummy: rf_at(pw_addr + 155,pbuf_off)
+    pf_addr: pw_addr + 150
+    if need_rt is 1
+      # This call executes only after a failed write. _sov_exit wipes secrets.
+      saved_clen: clen
+      clen: pw_addr + 240
+      dummy: call_task(sym_intern("_sov_exit",9),1)
+      clen: saved_clen
   if pre_p is 1
   # P4.2: the decimal printer, its digit loop and print_str are one group.
   # A program that never names print carries none of them, and the digit
@@ -21746,8 +22356,12 @@ emit_prelude:
       poke_byte(code,clen+6,144)
       clen: clen+7
     if buf_on is 0
-      poke_i64(code,clen,1423867557970360)     # mov eax,1 ; syscall
-      clen: clen+7
+      poke_byte(code,clen,232)
+      poke_i32(code,clen + 1,po_addr - clen - 5)
+      clen: clen + 5
+      poke_byte(code,clen,144)
+      poke_byte(code,clen + 1,144)
+      clen: clen + 2
       poke_byte(code,clen,144)
       poke_byte(code,clen+1,144)
       poke_byte(code,clen+2,144)
@@ -22186,11 +22800,30 @@ write_image_fd fd csz dsz:
         poke_i64(current,0,peek_i64(current,0) + w)
         poke_i64(current,8,peek_i64(current,8) - w)
   return 0
+
+same_input_inode out input:
+  sb: arena + DIAG_AT
+  if syscall(262,0 - 100,out,sb,0,0,0) is not 0
+    return 0
+  dev: peek_i64(sb,0)
+  ino: peek_i64(sb,8)
+  if syscall(262,0 - 100,input,sb,0,0,0) is not 0
+    return 0
+  return dev is peek_i64(sb,0) and ino is peek_i64(sb,8)
 flush_image out csz dsz:
-  # N27: write a fresh temp file (O_EXCL|O_NOFOLLOW, never through a symlink or
-  # over an existing inode) and rename it into place, so a failed or concurrent
-  # compile can never truncate someone else's binary.
+  if same_input_inode(out,in_path) is 1
+    return 1
+  if same_input_inode(out,rtpath) is 1
+    return 1
+  oi: 0
+  as long as oi < exp_nf
+    if same_input_inode(out,fpath_tab + oi * 320) is 1
+      return 1
+    oi: oi + 1
   tp: arena + TEMPBUF
+  olen: path_len(out)
+  if olen > 4000
+    return 1
   ot: copy_str(out, path_len(out), tp)
   dummy: cat_lit(".sovtmp.",8,tp,ot)
   ot: ot + 8
@@ -22419,6 +23052,23 @@ report code:
     o: o + 1
     ewrite(b, o)
     return 2
+  if code is 69
+    o: cat_lit("inconsistent text kind or missing text return", 44, b, o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
+  if code is 68
+    o: cat_lit("raw memory or FFI requires lexical unsafe: ", 43, b, o)
+    if unres_n > 0
+      o: o + copy_str(unres_p,unres_n,b + o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
+  if code is 67
+    o: cat_lit("local may be read before initialization", 39, b, o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
   if code is 1
     o: cat_lit("syntax error", 12, b, o)
   if not
@@ -22575,7 +23225,7 @@ main argc argv:
   if core_init() != 0
     print "arena failed"
     return 1
-  dummy: resolve_paths(peek_ptr(argv,0))
+  dummy: resolve_paths(startup_exec(argc,argv))
   if lib_missing is 1
     return cli_err("cannot locate library/sys.sov next to the executable or in the working directory")
   build_classes()
@@ -22728,6 +23378,8 @@ main argc argv:
   dummy: text_prescan(nlen)
   dummy: dce_scan(nlen)
   dummy: sec_analyze(nlen)
+  if bad is 0
+    dummy: raw_analyze(nlen)
   if bad is not 0
     return report(bad)
   if nt_enabled is 1

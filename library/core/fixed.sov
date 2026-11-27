@@ -60,25 +60,27 @@ fx_max a b:
          return a
     return b
 fx_pad6 n:
-    out: _sov_alloc(8)
-    v: n
-    i: 5
-    as long as i >= 0
-        poke_byte(out, i, 48 + v % 10)
-        v: v / 10
-        i: i - 1
-    poke_byte(out, 6, 0)
-    return as text out
+    unsafe:
+        out: _sov_alloc(8)
+        v: n
+        i: 5
+        as long as i >= 0
+            poke_byte(out, i, 48 + v % 10)
+            v: v / 10
+            i: i - 1
+        poke_byte(out, 6, 0)
+        return as text out
 fx_text a:
-    w: fx_whole(a)
-    f: fx_frac(a)
-    sign: ""
-    if a < 0
-        if w is 0 
-             sign: "-"
-    body: str_cat(num_text(w), ".")
-    body: str_cat(body, fx_pad6(f))
-    return as text str_cat(sign, body)
+    unsafe:
+        w: fx_whole(a)
+        f: fx_frac(a)
+        sign: ""
+        if a < 0
+            if w is 0
+                 sign: "-"
+        body: str_cat(num_text(w), ".")
+        body: str_cat(body, fx_pad6(f))
+        return as text str_cat(sign, body)
 fx_sqrt a:
     if a <= 0 
          return 0

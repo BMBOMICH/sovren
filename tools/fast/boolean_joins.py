@@ -73,6 +73,9 @@ loop{i} x y z:
             source += f'        print {kind}{i}(x,y,z)\n'
     source += '        i: i + 1\n'
     expected = b''.join(f'{int(fn(*triple))}\n'.encode() for triple in triples for _, fn in expressions for _ in range(3))
+    # Raw byte transport is outside the checked expression functions.
+    prefix,transport=source.split('main:\n',1)
+    source=prefix+'main:\n    unsafe:\n'+''.join('    '+line+'\n' for line in transport.splitlines())
     return source, payload, expected, len(triples) * len(expressions) * 3
 
 

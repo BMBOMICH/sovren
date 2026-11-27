@@ -7,19 +7,20 @@ use num
 use string
 
 f64_print x:
-    sgn: ""
-    if bshr(x, 63) is 1
-        sgn: "-"
-        x: f64_neg(x)
-    ip: f64_to_i64(x)
-    fr: f64_sub(x, f64_from_i64(ip))
-    fp: f64_to_i64(f64_mul(fr, f64_from_i64(1000000)))
-    if fp < 0 
-         fp: 0 - fp
-    if fp > 999999 
-         fp: 999999
-    fs: num_text(fp)
-    as long as str_len(fs) < 6
-        fs: str_cat("0", fs)
-    print str_cat(str_cat(sgn, num_text(ip)), str_cat(".", fs))
-    return 0
+    unsafe:
+        sgn: ""
+        if bshr(x, 63) is 1
+            sgn: "-"
+            x: f64_neg(x)
+        ip: f64_to_i64(x)
+        fr: f64_sub(x, f64_from_i64(ip))
+        fp: f64_to_i64(f64_mul(fr, f64_from_i64(1000000)))
+        if fp < 0
+             fp: 0 - fp
+        if fp > 999999
+             fp: 999999
+        fs: num_text(fp)
+        as long as str_len(fs) < 6
+            fs: str_cat("0", fs)
+        print str_cat(str_cat(sgn, num_text(ip)), str_cat(".", fs))
+        return 0

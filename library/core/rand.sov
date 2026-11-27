@@ -1,39 +1,44 @@
 use sys
 rand_bytes_into p n:
-    # Fill exactly n bytes or die loudly.  Every caller (keys, salts,
-    # nonces, tokens) is silently broken by short/failed entropy -
-    # on a target whose syscall bridge lacks getrandom this used to
-    # return zeros forever (audit F-58).
-    off: 0
-    bad: 0
-    as long as off < n
-        r: sys_getrandom(p + off, n - off)
-        if r > 0
-            off: off + r
-            bad: 0
-        if not
-            bad: bad + 1
-            if bad > 7
-                print "FATAL: getrandom failed"
-                sys_exit(1)
-    return n
+    unsafe:
+        # Fill exactly n bytes or die loudly.  Every caller (keys, salts,
+        # nonces, tokens) is silently broken by short/failed entropy -
+        # on a target whose syscall bridge lacks getrandom this used to
+        # return zeros forever (audit F-58).
+        off: 0
+        bad: 0
+        as long as off < n
+            r: sys_getrandom(p + off, n - off)
+            if r > 0
+                off: off + r
+                bad: 0
+            if not
+                bad: bad + 1
+                if bad > 7
+                    print "FATAL: getrandom failed"
+                    sys_exit(1)
+        return n
 rand_bytes n:
-    buf: _sov_alloc(n + 1)
-    dummy_rb: rand_bytes_into(buf, n)
-    poke_byte(buf, n, 0)
-    return buf
+    unsafe:
+        buf: _sov_alloc(n + 1)
+        dummy_rb: rand_bytes_into(buf, n)
+        poke_byte(buf, n, 0)
+        return buf
 rand_u8:
-    b: rand_bytes(1)
-    return peek_byte(b, 0)
+    unsafe:
+        b: rand_bytes(1)
+        return peek_byte(b, 0)
 rand_u32:
-    b: rand_bytes(4)
-    return peek_byte(b, 0) + peek_byte(b, 1) * 256 + peek_byte(b, 2) * 65536 + peek_byte(b, 3) * 16777216
+    unsafe:
+        b: rand_bytes(4)
+        return peek_byte(b, 0) + peek_byte(b, 1) * 256 + peek_byte(b, 2) * 65536 + peek_byte(b, 3) * 16777216
 rand_u64:
-    b: rand_bytes(8)
-    return peek_i64(b, 0)
-# unsigned 64-bit compare without a 128-bit type: both operands are
-# non-negative once shifted right by one, so the halves compare exactly and the
-# low bits only matter on a tie.
+    unsafe:
+        b: rand_bytes(8)
+        return peek_i64(b, 0)
+    # unsigned 64-bit compare without a 128-bit type: both operands are
+    # non-negative once shifted right by one, so the halves compare exactly and the
+    # low bits only matter on a tie.
 u_lt a b:
     ha: bshr(a, 1)
     hb: bshr(b, 1)
@@ -46,28 +51,30 @@ u_lt a b:
              return 1
     return 0
 rand_below n:
-    if n < 2 
-         return 0
-    # N14: the old threshold was computed in 32 bits, so any n above 2^32 made
-    # `lim` zero and the loop below never terminated (rand_below(2^40) hung).
-    # Rejection now draws a 64-bit value masked to the bit width of n-1, which
-    # is unbiased for every n <= 2^64 and terminates on the first try with
-    # probability better than 1/2.
-    bits: 0
-    t: n - 1
-    as long as t > 0
-        bits: bits + 1
-        t: t / 2
-    mask: bnot(0)
-    if bits < 64 
-         mask: bshl(1, bits) - 1
-    as long as 1 = 1
-        v: band(rand_u64(), mask)
-        if u_lt(v, n) is 1 
-             return v
-    return 0
+    unsafe:
+        if n < 2
+             return 0
+        # N14: the old threshold was computed in 32 bits, so any n above 2^32 made
+        # `lim` zero and the loop below never terminated (rand_below(2^40) hung).
+        # Rejection now draws a 64-bit value masked to the bit width of n-1, which
+        # is unbiased for every n <= 2^64 and terminates on the first try with
+        # probability better than 1/2.
+        bits: 0
+        t: n - 1
+        as long as t > 0
+            bits: bits + 1
+            t: t / 2
+        mask: bnot(0)
+        if bits < 64
+             mask: bshl(1, bits) - 1
+        as long as 1 = 1
+            v: band(rand_u64(), mask)
+            if u_lt(v, n) is 1
+                 return v
+        return 0
 rand_range lo hi:
-    span: hi - lo + 1
-    if span < 1 
-         return lo
-    return lo + rand_below(span)
+    unsafe:
+        span: hi - lo + 1
+        if span < 1
+             return lo
+        return lo + rand_below(span)
