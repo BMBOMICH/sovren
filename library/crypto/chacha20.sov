@@ -61,6 +61,8 @@ chacha_block key counter nonce out:
         poke_byte(out, i * 4 + 2, wand(shr(v, 16), 255))
         poke_byte(out, i * 4 + 3, wand(shr(v, 24), 255))
         i: i + 1
+    _sov_wipe(init, 128)
+    _sov_wipe(st, 128)
     _sov_free(init)
     _sov_free(st)
     return 0
@@ -72,6 +74,7 @@ cc_core key nonce counter pt n ct:
              chacha_block(key, counter + j / 64, nonce, ks)
         poke_byte(ct, j, wxor(peek_byte(pt, j), peek_byte(ks, j % 64)))
         j: j + 1
+    _sov_wipe(ks, 64)
     _sov_free(ks)
     return ct
 cc_state key nonce counter st:
@@ -92,19 +95,9 @@ cc_state key nonce counter st:
     poke_i32(st, 56, cc_le32(nonce, 4))
     poke_i32(st, 60, cc_le32(nonce, 8))
     return st
+# Both compiler targets must resolve this module. ARM64 currently has no
+# hw_avx2_have/hw_chacha20 intrinsic, so use the audited portable core.
 cc_crypt key nonce counter pt n ct:
-    if hw_avx2_have() is 1 
-         if n >= 128
-            st: _sov_heap_alloc(64)
-            cc_state(key, nonce, counter, st)
-            nb: n / 128 * 128
-            hw_chacha20(st, pt, ct, nb, 0)
-            _sov_free(st)
-            if n > nb
-                rt: pt + nb
-                ro: ct + nb
-                rc: counter + nb / 64
-                rn: n - nb
-                cc_core(key, nonce, rc, rt, rn, ro)
-            return ct
+    if n < 0 or n > 16777216 or counter < 0 or counter > 4294705151
+        return 0
     return cc_core(key, nonce, counter, pt, n, ct)

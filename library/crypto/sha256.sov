@@ -153,28 +153,18 @@ sha_k i:
     if i is 63 
          return 3329325298
     return 0
-# one shared K table; sha_k stays as the source of truth for the values
-sha_ktab: 0
-# the SHA-NI kernel wants the constants as a dense 64 x u32 array
-sha_k32: 0
+# Build a private dense constant table; the caller owns the allocation.
 sha_kinit:
-    if sha_ktab is not 0 
-         return 0
-    t: _sov_heap_alloc(512)
     u: _sov_heap_alloc(256)
     i: 0
     as long as i < 64
-        poke_i64(t, i * 8, sha_k(i))
         poke_i32(u, i * 4, sha_k(i))
         i: i + 1
-    sha_ktab: t
-    sha_k32: u
-    return 0
+    return u
 # software compression over tot bytes (multiple of 64); state in st as 8 host
 # order u32 words
 sha_sw st buf tot:
-    sha_kinit()
-    w: _sov_alloc(64 * 8)
+    w: _sov_heap_alloc(64 * 8)
     blk: 0
     as long as blk < tot
         t: 0
@@ -205,7 +195,7 @@ sha_sw st buf tot:
         as long as t < 64
             s1: bxor(bxor(band(bor(bshr(e, 6), bshl(e, 26)), 4294967295), band(bor(bshr(e, 11), bshl(e, 21)), 4294967295)), band(bor(bshr(e, 25), bshl(e, 7)), 4294967295))
             ch: bxor(band(e, f), band(bxor(e, 4294967295), g))
-            t1: band(hh + s1 + ch + peek_i64(sha_ktab, t * 8) + peek_i64(w, t * 8), 4294967295)
+            t1: band(hh + s1 + ch + sha_k(t) + peek_i64(w, t * 8), 4294967295)
             s0: bxor(bxor(band(bor(bshr(a, 2), bshl(a, 30)), 4294967295), band(bor(bshr(a, 13), bshl(a, 19)), 4294967295)), band(bor(bshr(a, 22), bshl(a, 10)), 4294967295))
             maj: bxor(bxor(band(a, b), band(a, c)), band(b, c))
             t2: band(s0 + maj, 4294967295)
@@ -258,7 +248,7 @@ sha256_bytes data n out:
     poke_i32(st, 20, 2600822924)
     poke_i32(st, 24, 528734635)
     poke_i32(st, 28, 1541459225)
-    sha_kinit()
+    sha_k32: sha_kinit()
     if hw_sha_have() is 1
         if blocks > 0
             hw_sha256(st, data, blocks, sha_k32)
@@ -275,6 +265,7 @@ sha256_bytes data n out:
         poke_byte(out, i * 4 + 2, band(w / 256, 255))
         poke_byte(out, i * 4 + 3, band(w, 255))
         i: i + 1
+    _sov_free(sha_k32)
     _sov_free(st)
     _sov_free(buf)
     return out
@@ -295,4 +286,4 @@ sha256_hex text:
         i: i + 1
     poke_byte(out, 64, 0)
     _sov_free(hs)
-    return as text out
+    return out

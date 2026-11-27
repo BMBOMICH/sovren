@@ -29,7 +29,9 @@ auth_num s:
         return 0
     return v
 auth_mix salt pass iters:
-    o: _sov_alloc(32)
+    o: _sov_heap_alloc(32)
+    defer _sov_free(o)
+    defer _sov_wipe(o, 32)
     pbkdf2_sha256(pass, _sov_strlen(pass), salt, _sov_strlen(salt), iters, 32, o)
     r: hex_from_bytes(o, 32)
     secret_wipe_bytes(o, 32)
@@ -41,7 +43,7 @@ auth_line name pass iters:
     b: str_cat(a, "|")
     c: str_cat(b, num_text(iters))
     d: str_cat(c, "|")
-    return as text str_cat(d, h)
+    return str_cat(d, h)
 auth_add_iters path name pass iters:
     if iters < 100000 
          return 0
@@ -109,7 +111,9 @@ auth_check path name pass:
     if hexn is not 64 
          return 0
     want: hex_to_bytes(want_hex)
-    o: _sov_alloc(32)
+    o: _sov_heap_alloc(32)
+    defer _sov_free(o)
+    defer _sov_wipe(o, 32)
     pbkdf2_sha256(pass, _sov_strlen(pass), salt, _sov_strlen(salt), iters, 32, o)
     r: ct_eq(want, o, 32)
     secret_wipe_bytes(o, 32)

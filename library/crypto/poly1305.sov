@@ -11,7 +11,7 @@ p13_2pow n:
 p13_le32 p off:
     return peek_byte(p, off) + peek_byte(p, off + 1) * 256 + peek_byte(p, off + 2) * 65536 + peek_byte(p, off + 3) * 16777216
 p1305 key msg mlen tag:
-    rb: _sov_alloc(16)
+    rb: _sov_heap_alloc(16)
     i: 16
     mem_copy(rb, key, 16)
     poke_byte(rb, 3, wand(peek_byte(rb, 3), 15))
@@ -50,7 +50,7 @@ p1305 key msg mlen tag:
     h2: 0
     h3: 0
     h4: 0
-    blk: _sov_alloc(16)
+    blk: _sov_heap_alloc(17)
     i: 0
     as long as i < mlen
         take: 16
@@ -177,3 +177,7 @@ p1305 key msg mlen tag:
         poke_byte(tag, byte, peek_byte(tag, byte) + bit * p13_2pow(i % 8))
         i: i + 1
     secret_wipe_bytes(rb, 16)
+    _sov_free(rb)
+    secret_wipe_bytes(blk, 17)
+    _sov_free(blk)
+    return tag

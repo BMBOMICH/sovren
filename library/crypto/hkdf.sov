@@ -11,12 +11,13 @@ hkdf_extract salt salt_n ikm ikm_n prk:
     hmac_raw(salt, salt_n, ikm, ikm_n, prk)
     return 1
 hkdf_expand prk info info_n n okm:
+    if info_n < 0 or info_n > 16384 or n < 0 or n > 8160
+        return 0
     blk: _sov_heap_alloc(33 + info_n)
     t: _sov_heap_alloc(32)
     have_t: 0
     done: 0
     i: 1
-    private
     as long as done < n
         blen: 0
         if have_t is 1
@@ -43,4 +44,6 @@ hkdf_expand prk info info_n n okm:
         i: i + 1
     hkdf_wipe(t, 32)
     hkdf_wipe(blk, 33 + info_n)
+    _sov_free(t)
+    _sov_free(blk)
     return 1

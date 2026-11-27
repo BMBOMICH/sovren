@@ -1,3 +1,5 @@
+use rsa
+use constant
 use mem
 use bigint
 use bit32
@@ -9,11 +11,6 @@ use p256
 use string
 use sock
 use time
-tl_vstart: 0
-tl_clen: 0
-tl_cur_host: 0
-tl13_only: 0
-tl_vend: 0
 tl_wipe p n:
     if p is 0 
          return 0
@@ -50,117 +47,147 @@ tl10_wipe ctx rcrs pm ep rb ret:
     tl_wipe(ep, 32)
     tl_wipe(rb, 32)
     return ret
-tl_len p i:
+tl_len tc p i:
+    n: tl_span(tc, p)
+    if i < 0 or i >= n
+        poke_i64(tc, 232, 1)
+        poke_i64(tc, 0, 0)
+        poke_i64(tc, 32, n)
+        return 0 - 1
+    size: tl_der_size(p + i, n - i)
+    if size is 0
+        poke_i64(tc, 232, 1)
+        poke_i64(tc, 0, i)
+        poke_i64(tc, 32, n)
+        return 0 - 1
+    head: 2
     l: peek_byte(p, i + 1)
-    if l < 128
-        tl_vstart: i + 2
-        tl_vend: i + 2 + l
+    if l >= 128
+        head: 2 + l - 128
+    poke_i64(tc, 0, i + head)
+    poke_i64(tc, 32, i + size)
+    return 0
+tl_child tc p i k:
+    if tl_len(tc, p, i) < 0 or k < 0 or k > 16
         return 0
-    if l is 129
-        tl_vstart: i + 3
-        tl_vend: i + 3 + peek_byte(p, i + 2)
-        return 0
-    if l is 130
-        tl_vstart: i + 4
-        tl_vend: i + 4 + peek_byte(p, i + 2) * 256 + peek_byte(p, i + 3)
-        return 0
-    return 0 - 1
-tl_child p i k:
-    tl_len(p, i)
-    at: tl_vstart
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
     c: 0
     as long as c < k
-        tl_len(p, at)
-        at: tl_vend
+        if at >= end or tl_len(tc, p, at) < 0
+            poke_i64(tc, 232, 1)
+            return 0
+        at: peek_i64(tc, 32)
         c: c + 1
+    if at >= end or tl_len(tc, p, at) < 0 or peek_i64(tc, 32) > end
+        poke_i64(tc, 232, 1)
+        return 0
     return at
-tl_integer p i out:
-    tl_len(p, i)
-    a: tl_vstart
-    n: tl_vend - tl_vstart
+tl_integer tc p i out:
+    tl_len(tc, p, i)
+    a: peek_i64(tc, 0)
+    n: peek_i64(tc, 32) - peek_i64(tc, 0)
     if n > 1
         if peek_byte(p, a) is 0
             a: a + 1
             n: n - 1
+    if n < 1 or n > 512
+        return 0
     j: 0
     as long as j < n
         poke_byte(out, j, peek_byte(p, a + j))
         j: j + 1
     return n
-tl_mod: 0
-tl_modlen: 0
-tl_exp: 0
-tl_explen: 0
-TL_PUBTYPE: 0
-TL_PUB: 0
-TL_LAST_CERT: 0
-tl_oid_ec p off:
-    tl_len(p, off)
-    if tl_vend - tl_vstart is not 7 
+tl_oid_ec tc p off:
+    tl_len(tc, p, off)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) is not 7
          return 0
-    if peek_byte(p, tl_vstart) is not 42 
+    if peek_byte(p, peek_i64(tc, 0)) is not 42
          return 0
-    if peek_byte(p, tl_vstart + 1) is not 134 
+    if peek_byte(p, peek_i64(tc, 0) + 1) is not 134
          return 0
-    if peek_byte(p, tl_vstart + 2) is not 72 
+    if peek_byte(p, peek_i64(tc, 0) + 2) is not 72
          return 0
-    if peek_byte(p, tl_vstart + 3) is not 206 
+    if peek_byte(p, peek_i64(tc, 0) + 3) is not 206
          return 0
-    if peek_byte(p, tl_vstart + 4) is not 61 
+    if peek_byte(p, peek_i64(tc, 0) + 4) is not 61
          return 0
-    if peek_byte(p, tl_vstart + 5) is not 2 
+    if peek_byte(p, peek_i64(tc, 0) + 5) is not 2
          return 0
-    if peek_byte(p, tl_vstart + 6) is not 1 
+    if peek_byte(p, peek_i64(tc, 0) + 6) is not 1
          return 0
     return 1
-tl_oid_ed p off:
-    tl_len(p, off)
-    if tl_vend - tl_vstart is not 3 
+tl_oid_ed tc p off:
+    tl_len(tc, p, off)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) is not 3
          return 0
-    if peek_byte(p, tl_vstart) is not 43 
+    if peek_byte(p, peek_i64(tc, 0)) is not 43
          return 0
-    if peek_byte(p, tl_vstart + 1) is not 101 
+    if peek_byte(p, peek_i64(tc, 0) + 1) is not 101
          return 0
-    if peek_byte(p, tl_vstart + 2) is not 112 
+    if peek_byte(p, peek_i64(tc, 0) + 2) is not 112
          return 0
     return 1
-tl_cert_key cert clen:
-    tbs: tl_child(cert, 0, 0)
-    spki: tl_child(cert, tbs, 6)
-    bs: tl_child(cert, spki, 1)
-    alg: tl_child(cert, spki, 0)
-    alg: tl_child(cert, alg, 0)
-    if tl_oid_ed(cert, alg) is 1
-        if TL_PUB is 0 
-             TL_PUB: _sov_heap_alloc(64)
-        tl_len(cert, bs)
+tl_cert_key tc cert clen:
+    if clen is 0
+        clen: tl_span(tc, cert)
+    if clen > 0
+        if tl_cert_register(tc, cert, clen) is 0
+            return 0 - 1
+    if tl_cert_shape(tc, cert, clen) is 0
+        return 0 - 1
+    tbs: tl_child(tc, cert, 0, 0)
+    spki: tl_child(tc, cert, tbs, 6)
+    bs: tl_child(tc, cert, spki, 1)
+    algseq: tl_child(tc, cert, spki, 0)
+    alg: tl_child(tc, cert, algseq, 0)
+    if tl_spki_alg_ok(tc, cert, algseq) is 0
+        return 0 - 1
+    if tl_oid_ed(tc, cert, alg) is 1
+        if peek_i64(tc, 80) is 0
+             poke_i64(tc, 80, _sov_heap_alloc(80))
+        tl_len(tc, cert, bs)
+        if peek_i64(tc, 32) - peek_i64(tc, 0) is not 33 or peek_byte(cert, peek_i64(tc, 0)) is not 0
+            return 0 - 1
         j: 0
         as long as j < 32
-            poke_byte(TL_PUB, j, peek_byte(cert, tl_vstart + 1 + j))
+            poke_byte(peek_i64(tc, 80), j, peek_byte(cert, peek_i64(tc, 0) + 1 + j))
             j: j + 1
-        TL_PUBTYPE: 1
+        poke_i64(tc, 72, 1)
         return 0
-    if tl_oid_ec(cert, alg) is 1
-        if TL_PUB is 0 
-             TL_PUB: _sov_heap_alloc(80)
-        tl_len(cert, bs)
+    if tl_oid_ec(tc, cert, alg) is 1
+        if peek_i64(tc, 80) is 0
+             poke_i64(tc, 80, _sov_heap_alloc(80))
+        tl_len(tc, cert, bs)
+        if peek_i64(tc, 32) - peek_i64(tc, 0) is not 66 or peek_byte(cert, peek_i64(tc, 0)) is not 0
+            return 0 - 1
         j: 0
         as long as j < 65
-            poke_byte(TL_PUB, j, peek_byte(cert, tl_vstart + 1 + j))
+            poke_byte(peek_i64(tc, 80), j, peek_byte(cert, peek_i64(tc, 0) + 1 + j))
             j: j + 1
-        TL_PUBTYPE: 2
+        poke_i64(tc, 72, 2)
         return 0
-    TL_PUBTYPE: 0
-    tl_len(cert, bs)
-    rsa: tl_vstart + 1
-    modi: tl_child(cert, rsa, 0)
-    expi: tl_child(cert, rsa, 1)
-    if tl_mod is 0 
-         tl_mod: _sov_alloc(512)
-    if tl_exp is 0 
-         tl_exp: _sov_alloc(8)
-    tl_modlen: tl_integer(cert, modi, tl_mod)
-    tl_explen: tl_integer(cert, expi, tl_exp)
+    poke_i64(tc, 72, 0)
+    tl_len(tc, cert, bs)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) < 2 or peek_byte(cert, peek_i64(tc, 0)) is not 0
+        return 0 - 1
+    rsa: peek_i64(tc, 0) + 1
+    modi: tl_child(tc, cert, rsa, 0)
+    expi: tl_child(tc, cert, rsa, 1)
+    if peek_i64(tc, 40) is 0
+         poke_i64(tc, 40, _sov_heap_alloc(512))
+    if peek_i64(tc, 56) is 0
+         poke_i64(tc, 56, _sov_heap_alloc(8))
+    poke_i64(tc, 48, tl_integer(tc, cert, modi, peek_i64(tc, 40)))
+    if peek_i64(tc, 48) < 256 or peek_i64(tc, 48) > 512
+        return 0 - 1
+    if tl_len(tc, cert, expi) < 0
+        return 0 - 1
+    if peek_i64(tc, 32) - peek_i64(tc, 0) > 8
+        return 0 - 1
+    poke_i64(tc, 64, tl_integer(tc, cert, expi, peek_i64(tc, 56)))
+    if peek_i64(tc, 64) < 1 or peek_i64(tc, 64) > 4
+        return 0 - 1
     return 0
 ROOT_N: 7
 ROOT_HA_DIGICERT_ROOT: "E23BE11172DEA8A4D3A357AA50A28F0B7790C9A2A5EE12CE965B010920CC0193A74E30B753F743C46900579DE28D22DD870640008109CECE1B83BFDFCD3B7146E2D666C705B37627168F7B9E1E957DEEB748A308DAD6AF7A0C3906657F4A5D1FBC17F8ABBEEE28D7747F7A78995985686E5C23324BBF4EC0E85A6DE370BF7710"
@@ -191,7 +218,6 @@ ROOT_HA_AAA: "BE409DF46EE1EA76871C4D45448EBE46C883069DC12AFE181F8EE402FAF3AB5D50
 ROOT_HB_AAA: "91C766B5EB78620356F08A1A13EA31A31EA099FD38F6F62732586F07F56BB8FB142BAFB7AACCD6635F738CDA0599A838A8CB17783651ACE99EF4783A8DCF0FD942E2980CAB2F9F0E01DEEF9F9949F12DDFAC744D1B98B547C5E529D1F99018C7629CBE83C7267B3E8A25C7C0DD9DE6356810209D8FD8DED2C3849C0D5EE82FC9"
 ROOT_NB_6: 17881920
 ROOT_NA_6: 31031999 
-ROOT_KEYS: 0
 tl_root_hex i:
     if i is 0 
          return str_cat(ROOT_HA_DIGICERT_ROOT, ROOT_HB_DIGICERT_ROOT)
@@ -240,14 +266,15 @@ tl_hexv c:
     if c >= 65 
          return c - 55
     return c - 48
-tl_roots_build:
-    if ROOT_KEYS is not 0 
+tl_roots_build tc:
+    if peek_i64(tc, 96) is not 0
          return 0
-    ROOT_KEYS: _sov_heap_alloc(ROOT_N * 600)
+    poke_i64(tc, 96, _sov_heap_alloc(ROOT_N * 640))
+    mem_zero(peek_i64(tc, 96), ROOT_N * 640)
     r: 0
     as long as r < ROOT_N
         h: tl_root_hex(r)
-        slot: ROOT_KEYS + r * 600
+        slot: peek_i64(tc, 96) + r * 640
         hn: str_len(h)
         nb: hn / 2
         j: 0
@@ -272,59 +299,83 @@ tl_days_civil y m d:
     doy: (153 * mp + 2) / 5 + d - 1
     doe: yoe * 365 + yoe / 4 - yoe / 100 + doy
     return era * 146097 + doe - 719468
-tl_ztime p i:
-    tl_len(p, i)
-    a: tl_vstart
-    n: tl_vend - a
+tl_ztime tc p i:
+    if tl_len(tc, p, i) < 0
+        return 0 - 1
+    a: peek_i64(tc, 0)
+    n: peek_i64(tc, 32) - a
     yi: 2
-    if n > 13 
-         yi: 4
-    v: 0
+    tag: peek_byte(p, i)
+    if tag is 24 and n is 15
+        yi: 4
+    if not
+        if tag is not 23 or n is not 13
+            return 0 - 1
+    if peek_byte(p, a + n - 1) is not 90
+        return 0 - 1
+    j: 0
+    as long as j < n - 1
+        c: peek_byte(p, a + j)
+        if c < 48 or c > 57
+            return 0 - 1
+        j: j + 1
+    yr: 0
     j: 0
     as long as j < yi
-        v: v * 10 + peek_byte(p, a + j) - 48
+        yr: yr * 10 + peek_byte(p, a + j) - 48
         j: j + 1
-    yr: v + 2000
-    if yi is 4 
-         yr: v
-    if v >= 50
-        if yi is 2 
-             yr: v + 1900
+    if yi is 2
+        if yr < 50
+            yr: yr + 2000
+        if not
+            yr: yr + 1900
     mo: (peek_byte(p, a + yi) - 48) * 10 + peek_byte(p, a + yi + 1) - 48
     da: (peek_byte(p, a + yi + 2) - 48) * 10 + peek_byte(p, a + yi + 3) - 48
     hh: (peek_byte(p, a + yi + 4) - 48) * 10 + peek_byte(p, a + yi + 5) - 48
     mi: (peek_byte(p, a + yi + 6) - 48) * 10 + peek_byte(p, a + yi + 7) - 48
-    return tl_days_civil(yr, mo, da) * 1440 + hh * 60 + mi
-tl_cert_valid cert:
-    tbs: tl_child(cert, 0, 0)
-    val: tl_child(cert, tbs, 4)
-    nb: tl_child(cert, val, 0)
-    na: tl_child(cert, val, 1)
-    nowmin: time_now() / 60
-    if nowmin < tl_ztime(cert, nb) 
-         return 0
-    if nowmin > tl_ztime(cert, na) 
-         return 0
+    ss: (peek_byte(p, a + yi + 8) - 48) * 10 + peek_byte(p, a + yi + 9) - 48
+    if mo < 1 or mo > 12 or da < 1 or hh > 23 or mi > 59 or ss > 59
+        return 0 - 1
+    days: 31
+    if mo is 4 or mo is 6 or mo is 9 or mo is 11
+        days: 30
+    if mo is 2
+        days: 28
+        if yr % 4 is 0 and (yr % 100 is not 0 or yr % 400 is 0)
+            days: 29
+    if da > days
+        return 0 - 1
+    return tl_days_civil(yr, mo, da) * 86400 + hh * 3600 + mi * 60 + ss
+tl_cert_valid tc cert:
+    tbs: tl_child(tc, cert, 0, 0)
+    val: tl_child(tc, cert, tbs, 4)
+    nb: tl_child(tc, cert, val, 0)
+    na: tl_child(tc, cert, val, 1)
+    start: tl_ztime(tc, cert, nb)
+    end: tl_ztime(tc, cert, na)
+    now: time_now()
+    return start >= 0 and end >= start and now >= start and now <= end
+tl_key_of tc cert mb:
+    if tl_cert_key(tc, cert, 0) < 0
+        return 0
+    mem_zero(mb, 640)
+    kind: peek_i64(tc, 72)
+    poke_i64(mb, 624, kind)
+    if kind is 0
+        mem_copy(mb, peek_i64(tc, 40), peek_i64(tc, 48))
+        mem_copy(mb + 520, peek_i64(tc, 56), peek_i64(tc, 64))
+        poke_i64(mb, 512, peek_i64(tc, 48))
+        poke_i64(mb, 528, peek_i64(tc, 64))
+    if kind is 1
+        mem_copy(mb + 544, peek_i64(tc, 80), 32)
+    if kind is 2
+        mem_copy(mb + 544, peek_i64(tc, 80), 65)
     return 1
-tl_key_of cert mb:
-    TL_LAST_CERT: cert
-    tl_cert_key(cert, 0)
-    mem_copy(mb, tl_mod, tl_modlen)
-    eb: mb + 520
-    mem_copy(eb, tl_exp, tl_explen)
-    poke_i64(mb, 512, tl_modlen)
-    poke_i64(mb, 528, tl_explen)
-    poke_i64(mb, 576, TL_PUBTYPE)
-    if TL_PUBTYPE is 1
-        j: 0
-        as long as j < 32
-            poke_byte(mb, 544 + j, peek_byte(TL_PUB, j))
-            j: j + 1
-tl_tbs_digest cert which out:
-    tbs: tl_child(cert, 0, 0)
-    tl_len(cert, tbs)
+tl_tbs_digest tc cert which out:
+    tbs: tl_child(tc, cert, 0, 0)
+    tl_len(tc, cert, tbs)
     start: cert + tbs
-    n: tl_vend - tbs
+    n: peek_i64(tc, 32) - tbs
     if which is 1
         sw: sha1_bytes(start, n)
         j: 0
@@ -340,51 +391,51 @@ tl_tbs_digest cert which out:
 tl_rsa_enc m mlen out mod modlen exp explen:
     bi_mont_pow(m, mlen, out, mod, modlen, exp, explen)
     return 0
-tl_oid_ecdsa p off:
-    tl_len(p, off)
-    if tl_vend - tl_vstart is not 8 
+tl_oid_ecdsa tc p off:
+    tl_len(tc, p, off)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) is not 8
          return 0
-    if peek_byte(p, tl_vstart) is not 42 
+    if peek_byte(p, peek_i64(tc, 0)) is not 42
          return 0
-    if peek_byte(p, tl_vstart + 1) is not 134 
+    if peek_byte(p, peek_i64(tc, 0) + 1) is not 134
          return 0
-    if peek_byte(p, tl_vstart + 2) is not 72 
+    if peek_byte(p, peek_i64(tc, 0) + 2) is not 72
          return 0
-    if peek_byte(p, tl_vstart + 3) is not 206 
+    if peek_byte(p, peek_i64(tc, 0) + 3) is not 206
          return 0
-    if peek_byte(p, tl_vstart + 4) is not 61 
+    if peek_byte(p, peek_i64(tc, 0) + 4) is not 61
          return 0
-    if peek_byte(p, tl_vstart + 5) is not 4 
+    if peek_byte(p, peek_i64(tc, 0) + 5) is not 4
          return 0
-    if peek_byte(p, tl_vstart + 6) is not 3 
+    if peek_byte(p, peek_i64(tc, 0) + 6) is not 3
          return 0
-    if peek_byte(p, tl_vstart + 7) is not 2 
-         return 0
-    return 1
-tl_oid_pss p off:
-    tl_len(p, off)
-    if tl_vend - tl_vstart is not 9 
-         return 0
-    if peek_byte(p, tl_vstart) is not 42 
-         return 0
-    if peek_byte(p, tl_vstart + 1) is not 134 
-         return 0
-    if peek_byte(p, tl_vstart + 2) is not 72 
-         return 0
-    if peek_byte(p, tl_vstart + 3) is not 134 
-         return 0
-    if peek_byte(p, tl_vstart + 4) is not 247 
-         return 0
-    if peek_byte(p, tl_vstart + 5) is not 13 
-         return 0
-    if peek_byte(p, tl_vstart + 6) is not 1 
-         return 0
-    if peek_byte(p, tl_vstart + 7) is not 1 
-         return 0
-    if peek_byte(p, tl_vstart + 8) is not 10 
+    if peek_byte(p, peek_i64(tc, 0) + 7) is not 2
          return 0
     return 1
-tl_pss_verify ck k cert mode:
+tl_oid_pss tc p off:
+    tl_len(tc, p, off)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) is not 9
+         return 0
+    if peek_byte(p, peek_i64(tc, 0)) is not 42
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 1) is not 134
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 2) is not 72
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 3) is not 134
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 4) is not 247
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 5) is not 13
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 6) is not 1
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 7) is not 1
+         return 0
+    if peek_byte(p, peek_i64(tc, 0) + 8) is not 10
+         return 0
+    return 1
+tl_pss_verify tc ck k cert mode:
     hlen: 32
     dbl: k - hlen - 1
     if dbl < hlen + 1 
@@ -393,9 +444,15 @@ tl_pss_verify ck k cert mode:
          return 0
     h: ck + k - hlen - 1
     db: _sov_heap_alloc(k)
+    defer _sov_free(db)
     mask: _sov_heap_alloc(k)
+    defer _sov_free(mask)
     buf: _sov_heap_alloc(128)
+    defer _sov_free(buf)
+    defer _sov_wipe(buf, 128)
     dg: _sov_heap_alloc(64)
+    defer _sov_free(dg)
+    defer _sov_wipe(dg, 64)
     j: 0
     as long as j < dbl
         poke_byte(db, j, peek_byte(ck, j))
@@ -428,7 +485,7 @@ tl_pss_verify ck k cert mode:
         j: j + 1
     if peek_byte(db, z) is not 1 
          return 0
-    tl_tbs_digest(cert, 0, dg)
+    tl_tbs_digest(tc, cert, 0, dg)
     salt: db + dbl - hlen
     j: 0
     as long as j < 8
@@ -449,7 +506,7 @@ tl_pss_verify ck k cert mode:
              return 0
         j: j + 1
     return 1
-tl_pss384_verify ck k cert:
+tl_pss384_verify tc ck k cert:
     hlen: 48
     dbl: k - hlen - 1
     if dbl < hlen + 1 
@@ -458,9 +515,15 @@ tl_pss384_verify ck k cert:
          return 0
     h: ck + k - hlen - 1
     db: _sov_heap_alloc(k)
+    defer _sov_free(db)
     mask: _sov_heap_alloc(k)
+    defer _sov_free(mask)
     buf: _sov_heap_alloc(160)
+    defer _sov_free(buf)
+    defer _sov_wipe(buf, 160)
     dg: _sov_heap_alloc(64)
+    defer _sov_free(dg)
+    defer _sov_wipe(dg, 64)
     j: 0
     as long as j < dbl
         poke_byte(db, j, peek_byte(ck, j))
@@ -493,9 +556,9 @@ tl_pss384_verify ck k cert:
         j: j + 1
     if peek_byte(db, z) is not 1 
          return 0
-    tbs: tl_child(cert, 0, 0)
-    tl_len(cert, tbs)
-    sha384_bytes(cert + tbs, tl_vend - tbs, dg)
+    tbs: tl_child(tc, cert, 0, 0)
+    tl_len(tc, cert, tbs)
+    sha384_bytes(cert + tbs, peek_i64(tc, 32) - tbs, dg)
     salt: db + dbl - hlen
     j: 0
     as long as j < 8
@@ -516,120 +579,86 @@ tl_pss384_verify ck k cert:
              return 0
         j: j + 1
     return 1
-tl_cert_signed cert mb:
-    sigtag: tl_child(cert, 0, 2)
-    tl_len(cert, sigtag)
-    sg: cert + tl_vstart + 1
-    sl: tl_vend - tl_vstart - 1
+tl_cert_signed tc cert mb:
+    sigtag: tl_child(tc, cert, 0, 2)
+    tl_len(tc, cert, sigtag)
+    sg: cert + peek_i64(tc, 0) + 1
+    sl: peek_i64(tc, 32) - peek_i64(tc, 0) - 1
+    if sl < 1 or sl > 512
+        return 0
     k: peek_i64(mb, 512)
-    salg: tl_child(cert, 0, 1)
-    salg: tl_child(cert, salg, 0)
-    if tl_oid_ed(cert, salg) is 1
-        if peek_i64(mb, 576) is not 1 
-             return 0
-    if tl_oid_ecdsa(cert, salg) is 1
-        if peek_i64(mb, 576) is not 2 
-             return 0
-    if tl_oid_pss(cert, salg) is 1
-        if peek_i64(mb, 576) is not 0 
-             return 0
-    if peek_i64(mb, 576) is 2
-        if TL_LAST_CERT is 0 
-             return 0
-        tl_cert_key(TL_LAST_CERT, 0)
-        rb: _sov_heap_alloc(64)
-        sb: _sov_heap_alloc(64)
-        p2_zero(rb, 8)
-        p2_zero(sb, 8)
-        ri: tl_child(sg, 0, 0)
-        si: tl_child(sg, 0, 1)
-        tl_integer(sg, ri, rb)
-        tl_integer(sg, si, sb)
+    salg: tl_child(tc, cert, 0, 1)
+    salg: tl_child(tc, cert, salg, 0)
+    kind: peek_i64(mb, 624)
+    if kind is 0
+        if k < 256 or k > 512 or sl is not k
+            return 0
+        if tl_oid_rsa256(tc, cert, salg) is 0
+            return 0
+    if kind is 1
+        if sl is not 64 or tl_oid_ed(tc, cert, salg) is 0
+            return 0
+    if kind is 2
+        if tl_oid_ecdsa(tc, cert, salg) is 0
+            return 0
+    if kind < 0 or kind > 2
+        return 0
+    if peek_i64(mb, 624) is 2
+        rl: _sov_heap_alloc(64)
+        defer _sov_free(rl)
+        defer _sov_wipe(rl, 64)
+        slimb: _sov_heap_alloc(64)
+        defer _sov_free(slimb)
+        defer _sov_wipe(slimb, 64)
+        if p2_sig_parse(sg, sl, rl, slimb) is 0
+            return 0
+        rb: _sov_heap_alloc(32)
+        defer _sov_free(rb)
+        defer _sov_wipe(rb, 32)
+        sb: _sov_heap_alloc(32)
+        defer _sov_free(sb)
+        defer _sov_wipe(sb, 32)
+        j: 0
+        as long as j < 32
+            sh: (3 - j % 4) * 8
+            off: (7 - j / 4) * 8
+            poke_byte(rb, j, band(bshr(peek_i64(rl, off), sh), 255))
+            poke_byte(sb, j, band(bshr(peek_i64(slimb, off), sh), 255))
+            j: j + 1
         dg: _sov_heap_alloc(64)
-        tl_tbs_digest(cert, 0, dg)
-        return p2_check(TL_PUB, rb, sb, dg)
-    if peek_i64(mb, 576) is 1
-        if TL_LAST_CERT is 0 
-             return 0
-        tl_cert_key(TL_LAST_CERT, 0)
-        tbs: tl_child(cert, 0, 0)
-        tl_len(cert, tbs)
-        return ed_verify(TL_PUB, cert + tbs, tl_vend - tbs, sg)
-    if tl_oid_pss(cert, salg) is 1
-        dg2: _sov_heap_alloc(64)
-        ck2: _sov_heap_alloc(1200)
-        tl_rsa_enc(sg, sl, ck2, mb, k, mb + 520, peek_i64(mb, 528))
-        if tl_pss384_verify(ck2, k, cert) is 1 
-             return 1
-        return tl_pss_verify(ck2, k, cert, 0)
+        defer _sov_free(dg)
+        defer _sov_wipe(dg, 64)
+        tl_tbs_digest(tc, cert, 0, dg)
+        return p2_check(mb + 544, rb, sb, dg)
+    if peek_i64(mb, 624) is 1
+        tbs: tl_child(tc, cert, 0, 0)
+        tl_len(tc, cert, tbs)
+        return ed_verify(mb + 544, cert + tbs, peek_i64(tc, 32) - tbs, sg)
     dg: _sov_heap_alloc(32)
-    ck: _sov_heap_alloc(1200)
-    expd: _sov_heap_alloc(1200)
-    tl_tbs_digest(cert, 0, dg)
-    j: 0
-    as long as j < k
-        poke_byte(expd, j, 255)
-        j: j + 1
-    poke_byte(expd, 0, 0)
-    poke_byte(expd, 1, 1)
-    poke_byte(expd, k - 52, 0)
-    poke_byte(expd, k - 51, 48)
-    poke_byte(expd, k - 50, 49)
-    poke_byte(expd, k - 49, 48)
-    poke_byte(expd, k - 48, 13)
-    poke_byte(expd, k - 47, 6)
-    poke_byte(expd, k - 46, 9)
-    poke_byte(expd, k - 45, 96)
-    poke_byte(expd, k - 44, 134)
-    poke_byte(expd, k - 43, 72)
-    poke_byte(expd, k - 42, 1)
-    poke_byte(expd, k - 41, 101)
-    poke_byte(expd, k - 40, 3)
-    poke_byte(expd, k - 39, 4)
-    poke_byte(expd, k - 38, 2)
-    poke_byte(expd, k - 37, 1)
-    poke_byte(expd, k - 36, 5)
-    poke_byte(expd, k - 35, 0)
-    poke_byte(expd, k - 34, 4)
-    poke_byte(expd, k - 33, 32)
-    j: 0
-    as long as j < 32
-        poke_byte(expd, k - 32 + j, peek_byte(dg, j))
-        j: j + 1
-    tl_rsa_enc(sg, sl, ck, mb, k, mb + 520, peek_i64(mb, 528))
-    j: 0
-    as long as j < k
-        if peek_byte(ck, j) is not peek_byte(expd, j) 
-             return 0
-        j: j + 1
-    return 1
-tl_key_is_root mb:
-    tl_roots_build()
+    tl_tbs_digest(tc, cert, 0, dg)
+    ok: rsa_pkcs1_sha256(mb, k, mb + 520, peek_i64(mb, 528), sg, sl, dg)
+    return ok
+tl_key_is_root tc mb:
+    tl_roots_build(tc)
     r: 0
     as long as r < ROOT_N
-        slot: ROOT_KEYS + r * 600
+        slot: peek_i64(tc, 96) + r * 640
         k: peek_i64(slot, 512)
-        if k is peek_i64(mb, 512)
-            same: 1
-            j: 0
-            as long as j < k
-                if peek_byte(slot, j) is not peek_byte(mb, j) 
-                     same: 0
-                j: j + 1
-            if same is 1
-                nowmin: time_now() / 60
-                if nowmin >= tl_root_nb(r)
-                    if nowmin <= tl_root_na(r) 
-                         return 1
+        if tl_key_eq(slot, mb) is 1
+            nowmin: time_now() / 60
+            if nowmin >= tl_root_nb(r) and nowmin <= tl_root_na(r)
+                return 1
         r: r + 1
     return 0
-tl_ev: 0
-tl_evlen: 0
 tl_host_len host:
+    if host is 0
+        return 0
     n: 0
-    as long as peek_byte(host, n) is not 0
+    as long as n < 254
+        if peek_byte(host, n) is 0
+            return n
         n: n + 1
-    return n
+    return 0
 tl_lc b:
     if b >= 65
         if b <= 90 
@@ -668,49 +697,147 @@ tl_name_match pat plen host:
                      return 0
                 return tl_name_eq(pat + 1, plen - 1, host, d, hlen - d)
     return tl_name_eq(pat, plen, host, 0, hlen)
-tl_oid3 p off a b c:
-    tl_len(p, off)
-    if tl_vend - tl_vstart is not 3 
+tl_oid3 tc p off a b c:
+    tl_len(tc, p, off)
+    if peek_i64(tc, 32) - peek_i64(tc, 0) is not 3
          return 0
-    if peek_byte(p, tl_vstart) is not a 
+    if peek_byte(p, peek_i64(tc, 0)) is not a
          return 0
-    if peek_byte(p, tl_vstart + 1) is not b 
+    if peek_byte(p, peek_i64(tc, 0) + 1) is not b
          return 0
-    if peek_byte(p, tl_vstart + 2) is not c 
+    if peek_byte(p, peek_i64(tc, 0) + 2) is not c
          return 0
     return 1
-tl_ip4_eq san host:
-    a: 0
-    b: 0
-    c: 0
-    d: 0
+# Reference identities are classified before SAN matching. Numeric addresses
+# never match dNSName; IP SANs contain raw network-order address bytes.
+tl_host_kind host:
+    n: tl_host_len(host)
+    numeric: 1
+    dot: 0
+    i: 0
+    as long as i < n
+        c: peek_byte(host, i)
+        if c is 58
+            return 2
+        if c is 46
+            dot: 1
+        if not
+            if c < 48 or c > 57
+                numeric: 0
+        i: i + 1
+    return band(numeric, dot)
+tl_ip4_parse host out:
+    n: tl_host_len(host)
     part: 0
+    digits: 0
     v: 0
     i: 0
-    n: tl_host_len(host)
-    as long as i < n
-        ch: peek_byte(host, i)
-        if ch is 46
-            if part is 0 
-                 a: v
-            if part is 1 
-                 b: v
-            if part is 2 
-                 c: v
+    as long as i <= n
+        c: 46
+        if i < n
+            c: peek_byte(host, i)
+        if c is 46
+            if digits is 0 or part >= 4
+                return 0
+            poke_byte(out, part, v)
             part: part + 1
+            digits: 0
             v: 0
         if not 
-             v: v * 10 + ch - 48
+            if c < 48 or c > 57 or digits >= 3
+                return 0
+            if digits > 0 and v is 0
+                return 0
+            v: v * 10 + c - 48
+            if v > 255
+                return 0
+            digits: digits + 1
         i: i + 1
-    d: v
-    if part is not 3 
-         return 0
-    if peek_byte(san, 0) is a
-        if peek_byte(san, 1) is b
-            if peek_byte(san, 2) is c
-                if peek_byte(san, 3) is d 
-                     return 1
-    return 0
+    return part is 4
+tl_ip6_parse host out:
+    n: tl_host_len(host)
+    if n < 2 or n > 39
+        return 0
+    mem_zero(out, 16)
+    i: 0
+    count: 0
+    gap: 0 - 1
+    if peek_byte(host, 0) is 58
+        if peek_byte(host, 1) is not 58
+            return 0
+        gap: 0
+        i: 2
+    as long as i < n
+        if count >= 8
+            return 0
+        v: 0
+        digits: 0
+        as long as i < n
+            c: peek_byte(host, i)
+            if c is 58
+                leave
+            d: tl_hexv(c)
+            if d < 0 or d > 15 or digits >= 4
+                return 0
+            if c < 48 or c > 102 or (c > 57 and c < 65) or (c > 70 and c < 97)
+                return 0
+            v: v * 16 + d
+            digits: digits + 1
+            i: i + 1
+        if digits is 0
+            return 0
+        poke_byte(out, count * 2, v / 256)
+        poke_byte(out, count * 2 + 1, v % 256)
+        count: count + 1
+        if i < n
+            i: i + 1
+            if i is n
+                return 0
+            if peek_byte(host, i) is 58
+                if gap >= 0
+                    return 0
+                gap: count
+                i: i + 1
+    if gap < 0
+        return count is 8
+    if count >= 8
+        return 0
+    j: count - 1
+    as long as j >= gap
+        poke_byte(out, (j + 8 - count) * 2, peek_byte(out, j * 2))
+        poke_byte(out, (j + 8 - count) * 2 + 1, peek_byte(out, j * 2 + 1))
+        j: j - 1
+    j: gap * 2
+    as long as j < (gap + 8 - count) * 2
+        poke_byte(out, j, 0)
+        j: j + 1
+    return 1
+tl_dns_valid p n wild:
+    if n < 1 or n > 253
+        return 0
+    i: 0
+    if wild is 1 and n > 2
+        if peek_byte(p, 0) is 42 and peek_byte(p, 1) is 46
+            i: 2
+    label: 0
+    last: 0
+    as long as i < n
+        c: tl_lc(peek_byte(p, i))
+        if c is 46
+            if label < 1 or last is 45
+                return 0
+            label: 0
+        if not
+            if (c < 97 or c > 122) and (c < 48 or c > 57) and c is not 45
+                return 0
+            if label is 0 and c is 45
+                return 0
+            label: label + 1
+            if label > 63
+                return 0
+        last: c
+        i: i + 1
+    return label > 0 and last is not 45
 tl_dots p n:
     d: 0
     i: 0
@@ -720,103 +847,103 @@ tl_dots p n:
         i: i + 1
     return d
 
-tl_cert_host_ok cert host:
+tl_cert_host_ok tc cert host:
     if host is 0 
          return 0
     if peek_byte(host, 0) is 0 
          return 0
-    tbs: tl_child(cert, 0, 0)
-    tl_len(cert, tbs)
-    at: tl_vstart
-    tend: tl_vend
+    kind: tl_host_kind(host)
+    ip: _sov_heap_alloc(16)
+    defer _sov_free(ip)
+    if kind is 0
+        if tl_dns_valid(host, tl_host_len(host), 0) is 0
+            return 0
+    if kind is 1
+        if tl_ip4_parse(host, ip) is 0
+            return 0
+    if kind is 2
+        if tl_ip6_parse(host, ip) is 0
+            return 0
+    tbs: tl_child(tc, cert, 0, 0)
+    tl_len(tc, cert, tbs)
+    at: peek_i64(tc, 0)
+    tend: peek_i64(tc, 32)
     ext: 0 - 1
     as long as at < tend
         if peek_byte(cert, at) is 163 
              ext: at
-        tl_len(cert, at)
-        at: tl_vend
+        tl_len(tc, cert, at)
+        at: peek_i64(tc, 32)
     if ext >= 0
-        tl_len(cert, ext)
-        seq: tl_vstart
-        tl_len(cert, seq)
-        e: tl_vstart
-        eend: tl_vend
+        tl_len(tc, cert, ext)
+        seq: peek_i64(tc, 0)
+        tl_len(tc, cert, seq)
+        e: peek_i64(tc, 0)
+        eend: peek_i64(tc, 32)
         as long as e < eend
-            tl_len(cert, e)
-            xend: tl_vend
-            oid: tl_vstart
-            if tl_oid3(cert, oid, 85, 29, 17) is 1
-                v: tl_vend
+            tl_len(tc, cert, e)
+            xend: peek_i64(tc, 32)
+            oid: peek_i64(tc, 0)
+            if tl_oid3(tc, cert, oid, 85, 29, 17) is 1
+                v: peek_i64(tc, 32)
                 if peek_byte(cert, v) is 1
-                    tl_len(cert, v)
-                    v: tl_vend
-                tl_len(cert, v)
-                san: cert + tl_vstart
-                tl_len(san, 0)
-                g: tl_vstart
-                gend: tl_vend
+                    tl_len(tc, cert, v)
+                    v: peek_i64(tc, 32)
+                tl_len(tc, cert, v)
+                san: cert + peek_i64(tc, 0)
+                tl_len(tc, san, 0)
+                g: peek_i64(tc, 0)
+                gend: peek_i64(tc, 32)
                 as long as g < gend
                     tag: peek_byte(san, g)
-                    tl_len(san, g)
-                    vs: tl_vstart
-                    ve: tl_vend
-                    if tag is 130
+                    tl_len(tc, san, g)
+                    vs: peek_i64(tc, 0)
+                    ve: peek_i64(tc, 32)
+                    if tag is 130 and kind is 0
+                        if tl_dns_valid(san + vs, ve - vs, 1) is 0
+                            return 0
                         if tl_name_match(san + vs, ve - vs, host) is 1 
-                             return 1
+                            return 1
                     if tag is 135
-                        if ve - vs is 4
-                            if tl_ip4_eq(san + vs, host) is 1 
-                                 return 1
+                        if (kind is 1 and ve - vs is 4) or (kind is 2 and ve - vs is 16)
+                            if ct_eq(san + vs, ip, ve - vs) is 1
+                                return 1
                     g: ve
                 return 0
             e: xend
     return 0
-    subj: tl_child(cert, tbs, 5)
-    tl_len(cert, subj)
-    r: tl_vstart
-    rend: tl_vend
-    as long as r < rend
-        tl_len(cert, r)
-        nrdn: tl_vend
-        s2: tl_vstart
-        send: tl_vend
-        as long as s2 < send
-            tl_len(cert, s2)
-            aend: tl_vend
-            aoid: tl_vstart
-            if tl_oid3(cert, aoid, 85, 4, 3) is 1
-                vv: tl_vend
-                tl_len(cert, vv)
-                if tl_name_match(cert + tl_vstart, tl_vend - tl_vstart, host) is 1 
-                     return 1
-            s2: aend
-        r: nrdn
-    return 0
-tl_rb: 0
-tl_rtype: 0
-tl_rlen: 0
-tl_recv fd:
-    hdr: _sov_alloc(8)
+tl_recv tc fd:
+    hdr: _sov_heap_alloc(5)
+    defer _sov_free(hdr)
+    defer _sov_wipe(hdr, 5)
     got: 0
     as long as got < 5
+        if peek_i64(tc, 320) > 0 and time_now() > peek_i64(tc, 320)
+            return 0 - 1
         n: sock_recv_raw(fd, hdr + got, 5 - got)
         if n < 1 
-             return 0 - 1
+            return 0 - 1
         got: got + n
-    tl_rtype: peek_byte(hdr, 0)
+    poke_i64(tc, 128, peek_byte(hdr, 0))
     l: peek_byte(hdr, 3) * 256 + peek_byte(hdr, 4)
-    tl_rlen: l
-    if tl_rb is 0 
-         tl_rb: _sov_alloc(20000)
+    if peek_byte(hdr, 1) is not 3 or peek_byte(hdr, 2) is not 3 or l > 16640
+        return 0 - 1
+    if peek_i64(tc, 120) is 0
+        poke_i64(tc, 120, _sov_heap_alloc(16640))
     got: 0
     as long as got < l
-        n: sock_recv_raw(fd, tl_rb + got, l - got)
+        if peek_i64(tc, 320) > 0 and time_now() > peek_i64(tc, 320)
+            return 0 - 1
+        n: sock_recv_raw(fd, peek_i64(tc, 120) + got, l - got)
         if n < 1 
-             return 0 - 1
+            return 0 - 1
         got: got + n
+    poke_i64(tc, 136, l)
     return 0
-tl_hslen: 0
-tl_hs_add hs at typ body blen:
+tl_hs_add tc hs at typ body blen:
+    if at < 0 or at > 20000 or blen < 0 or blen > 19996 - at
+        poke_i64(tc, 304, 0)
+        return 0
     poke_byte(hs, at, typ)
     poke_byte(hs, at + 1, blen / 65536)
     poke_byte(hs, at + 2, (blen / 256) % 256)
@@ -825,20 +952,16 @@ tl_hs_add hs at typ body blen:
     as long as i < blen
         poke_byte(hs, at + 4 + i, peek_byte(body, i))
         i: i + 1
-    tl_hslen: at + 4 + blen
-tl_a0: 0
-tl_a1: 0
-tl_a2: 0
-tl_a3: 0
-tl_parse_ip s:
+    poke_i64(tc, 304, at + 4 + blen)
+tl_parse_ip tc s:
     a: 0
     b: 0
     c: 0
     d: 0
-    tl_a0: 0
-    tl_a1: 0
-    tl_a2: 0
-    tl_a3: 0
+    poke_i64(tc, 144, 0)
+    poke_i64(tc, 152, 0)
+    poke_i64(tc, 160, 0)
+    poke_i64(tc, 168, 0)
     n: str_len(s)
     v: 0
     part: 0
@@ -847,189 +970,192 @@ tl_parse_ip s:
         ch: peek_byte(s, i)
         if ch is 46
             if part is 0 
-                 tl_a0: v
+                 poke_i64(tc, 144, v)
             if part is 1 
-                 tl_a1: v
+                 poke_i64(tc, 152, v)
             if part is 2 
-                 tl_a2: v
+                 poke_i64(tc, 160, v)
             part: part + 1
             v: 0
         if not 
              v: v * 10 + ch - 48
         i: i + 1
-    tl_a3: v
-tl_ext_find cert a b c:
-    tbs: tl_child(cert, 0, 0)
-    tl_len(cert, tbs)
-    at: tl_vstart
-    tend: tl_vend
+    poke_i64(tc, 168, v)
+tl_ext_find tc cert a b c:
+    tbs: tl_child(tc, cert, 0, 0)
+    tl_len(tc, cert, tbs)
+    at: peek_i64(tc, 0)
+    tend: peek_i64(tc, 32)
     ext: 0 - 1
     as long as at < tend
         if peek_byte(cert, at) is 163 
              ext: at
-        tl_len(cert, at)
-        at: tl_vend
+        tl_len(tc, cert, at)
+        at: peek_i64(tc, 32)
     if ext < 0 
          return 0
-    tl_len(cert, ext)
-    seq: tl_vstart
-    tl_len(cert, seq)
-    e: tl_vstart
-    eend: tl_vend
+    tl_len(tc, cert, ext)
+    seq: peek_i64(tc, 0)
+    tl_len(tc, cert, seq)
+    e: peek_i64(tc, 0)
+    eend: peek_i64(tc, 32)
     as long as e < eend
-        tl_len(cert, e)
-        xend: tl_vend
-        oid: tl_vstart
-        if tl_oid3(cert, oid, a, b, c) is 1
-            v: tl_vend
+        tl_len(tc, cert, e)
+        xend: peek_i64(tc, 32)
+        oid: peek_i64(tc, 0)
+        if tl_oid3(tc, cert, oid, a, b, c) is 1
+            v: peek_i64(tc, 32)
             if peek_byte(cert, v) is 1
-                tl_len(cert, v)
-                v: tl_vend
-            tl_len(cert, v)
-            tl_ev: cert + tl_vstart
-            tl_evlen: tl_vend - tl_vstart
+                tl_len(tc, cert, v)
+                v: peek_i64(tc, 32)
+            tl_len(tc, cert, v)
+            poke_i64(tc, 104, cert + peek_i64(tc, 0))
+            poke_i64(tc, 112, peek_i64(tc, 32) - peek_i64(tc, 0))
             return 1
         e: xend
     return 0
-tl_bc_ca: 0
-tl_bc_path: 0 - 1
-tl_bcx cert:
-    tl_bc_ca: 0
-    tl_bc_path: 0 - 1
-    if tl_ext_find(cert, 85, 29, 19) is 0 
-         return 0
-    p: tl_ev
-    if peek_byte(p, 0) is not 48 
-         return 0 - 1
-    tl_len(p, 0)
-    a: tl_vstart
-    e: tl_vend
-    as long as a < e
-        t: peek_byte(p, a)
-        tl_len(p, a)
-        vs: tl_vstart
-        ve: tl_vend
-        if t is 1
-            if peek_byte(p, vs) is not 0 
-                 tl_bc_ca: 1
-        if t is 2
-            v: 0
-            j: vs
-            as long as j < ve
-                v: v * 256 + peek_byte(p, j)
-                j: j + 1
-            tl_bc_path: v
-        a: ve
+tl_bcx tc cert:
+    poke_i64(tc, 176, 0)
+    poke_i64(tc, 184, 0 - 1)
+    if tl_ext_find(tc, cert, 85, 29, 19) is 0
+        return 0
+    p: peek_i64(tc, 104)
+    if peek_byte(p, 0) is not 48 or tl_len(tc, p, 0) < 0
+        return 0 - 1
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    if at < end
+        if peek_byte(p, at) is 1
+            if tl_len(tc, p, at) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 1
+                return 0 - 1
+            if peek_byte(p, peek_i64(tc, 0)) is not 255
+                return 0 - 1
+            poke_i64(tc, 176, 1)
+            at: peek_i64(tc, 32)
+    if at < end
+        if peek_i64(tc, 176) is not 1 or peek_byte(p, at) is not 2 or tl_len(tc, p, at) < 0
+            return 0 - 1
+        n: peek_i64(tc, 32) - peek_i64(tc, 0)
+        if n < 1 or n > 4 or peek_byte(p, peek_i64(tc, 0)) >= 128
+            return 0 - 1
+        j: peek_i64(tc, 0)
+        v: 0
+        as long as j < peek_i64(tc, 32)
+            v: v * 256 + peek_byte(p, j)
+            j: j + 1
+        poke_i64(tc, 184, v)
+        at: peek_i64(tc, 32)
+    if at is not end
+        return 0 - 1
     return 1
-tl_ku_bits: 0
-tl_kux cert:
-    tl_ku_bits: 0
-    if tl_ext_find(cert, 85, 29, 15) is 0 
-         return 0
-    p: tl_ev
-    if peek_byte(p, 0) is not 3 
-         return 0 - 1
-    tl_len(p, 0)
-    a: tl_vstart
-    if tl_vend - a < 2 
-         return 0 - 1
-    tl_ku_bits: peek_byte(p, a + 1)
+tl_kux tc cert:
+    poke_i64(tc, 192, 0)
+    if tl_ext_find(tc, cert, 85, 29, 15) is 0
+        return 0
+    p: peek_i64(tc, 104)
+    if peek_byte(p, 0) is not 3 or tl_len(tc, p, 0) < 0
+        return 0 - 1
+    a: peek_i64(tc, 0)
+    n: peek_i64(tc, 32) - a
+    if n < 2 or n > 3
+        return 0 - 1
+    unused: peek_byte(p, a)
+    if unused > 7
+        return 0 - 1
+    if band(peek_byte(p, a + n - 1), bshl(1, unused) - 1) is not 0
+        return 0 - 1
+    poke_i64(tc, 192, peek_byte(p, a + 1))
     return 1
-tl_cert_ca_ok cert want below:
-    r: tl_bcx(cert)
+tl_cert_ca_ok tc cert want below:
+    r: tl_bcx(tc, cert)
     if r < 0 
          return 0
-    ca: tl_bc_ca
+    ca: peek_i64(tc, 176)
     if want is 1
         if r is 0 
              return 0
         if ca is 0 
              return 0
-        if tl_bc_path >= 0
-            if tl_bc_path < below 
+        if peek_i64(tc, 184) >= 0
+            if peek_i64(tc, 184) < below
                  return 0
     if want is 0
         if ca is 1 
              return 0
-    k: tl_kux(cert)
+    k: tl_kux(tc, cert)
     if k < 0 
          return 0
     if k is 1
         if want is 1
-            if band(tl_ku_bits, 4) is 0 
+            if band(peek_i64(tc, 192), 4) is 0
                  return 0
         if want is 0
-            if band(tl_ku_bits, 128) is 0
-                if band(tl_ku_bits, 32) is 0 
-                     return 0
+            if band(peek_i64(tc, 192), 128) is 0
+                return 0
     return 1
 tl_key_eq a b:
-    if peek_i64(a, 576) is not peek_i64(b, 576) 
+    kind: peek_i64(a, 624)
+    if kind is not peek_i64(b, 624)
+        return 0
+    if kind is 1
+        return ct_eq(a + 544, b + 544, 32)
+    if kind is 2
+        return ct_eq(a + 544, b + 544, 65)
+    if kind is not 0
+        return 0
+    n: peek_i64(a, 512)
+    en: peek_i64(a, 528)
+    if n < 256 or n > 512 or en < 1 or en > 4 or n is not peek_i64(b, 512) or en is not peek_i64(b, 528)
+        return 0
+    return ct_eq(a, b, n) and ct_eq(a + 520, b + 520, en)
+tl_trust_add tc cert n:
+    if tl_cert_register(tc, cert, n) is 0
+        return 0
+    if peek_i64(tc, 208) is 0
+         poke_i64(tc, 208, _sov_heap_alloc(64))
+    if peek_i64(tc, 200) >= 8
          return 0
-    if peek_i64(a, 576) is 1
-        j: 0
-        as long as j < 32
-            if peek_byte(a, 544 + j) is not peek_byte(b, 544 + j) 
-                 return 0
-            j: j + 1
-        return 1
-    if peek_i64(a, 576) is 2 
-         return 0
-    if peek_i64(a, 512) is not peek_i64(b, 512) 
-         return 0
-    j: 0
-    as long as j < peek_i64(a, 512)
-        if peek_byte(a, j) is not peek_byte(b, j) 
-             return 0
-        j: j + 1
+    poke_i64(peek_i64(tc, 208), peek_i64(tc, 200) * 8, cert)
+    poke_i64(tc, 200, peek_i64(tc, 200) + 1)
     return 1
-TL_TRUST_N: 0
-TL_TRUST_PTR: 0
-tl_trust_add cert:
-    if TL_TRUST_PTR is 0 
-         TL_TRUST_PTR: _sov_heap_alloc(64)
-    if TL_TRUST_N >= 8 
+tl_trust_key tc cert mb:
+    if tl_cert_ca_ok(tc, cert, 1, 0) is 0
          return 0
-    poke_i64(TL_TRUST_PTR, TL_TRUST_N * 8, cert)
-    TL_TRUST_N: TL_TRUST_N + 1
-    return 1
-tl_trust_key cert mb:
-    if tl_cert_ca_ok(cert, 1, 0) is 0 
+    if tl_cert_valid(tc, cert) is 0
          return 0
-    if tl_cert_valid(cert) is 0 
-         return 0
-    tl_key_of(cert, mb)
-    return 1
-tl_chain_valid offs n:
+    return tl_key_of(tc, cert, mb)
+tl_chain_valid tc offs n:
     if n < 1 
          return 0
     i: 0
     as long as i < n
-        if tl_cert_valid(peek_i64(offs, i * 8)) is 0 
+        if tl_cert_valid(tc, peek_i64(offs, i * 8)) is 0
              return 0
         i: i + 1
     return 1
-tl_chain_cas offs n:
-    if tl_cert_ca_ok(peek_i64(offs, 0), 0, 0) is 0 
+tl_chain_cas tc offs n:
+    if tl_cert_ca_ok(tc, peek_i64(offs, 0), 0, 0) is 0
          return 0
     i: 1
     as long as i < n
-        if tl_cert_ca_ok(peek_i64(offs, i * 8), 1, i - 1) is 0 
+        if tl_cert_ca_ok(tc, peek_i64(offs, i * 8), 1, i - 1) is 0
              return 0
         i: i + 1
     return 1
-tl_chain_trusted topcert topkey:
+tl_chain_trusted tc topcert topkey:
     trusted: 0
-    if tl_key_is_root(topkey) is 1 
+    if tl_key_is_root(tc, topkey) is 1
          trusted: 1
     if trusted is 0
         r: 0
-        as long as r < TL_TRUST_N
-            tk: _sov_heap_alloc(600)
-            tcert: peek_i64(TL_TRUST_PTR, r * 8)
-            if tl_trust_key(tcert, tk) is 1
-                if tl_cert_signed(topcert, tk) is 1 
-                     trusted: 1
+        as long as r < peek_i64(tc, 200)
+            tk: _sov_heap_alloc(640)
+            defer _sov_free(tk)
+            tcert: peek_i64(peek_i64(tc, 208), r * 8)
+            if tl_trust_key(tc, tcert, tk) is 1
+                if tl_name_link(tc, topcert, tcert) is 1
+                    if tl_cert_signed(tc, topcert, tk) is 1
+                        trusted: 1
                 if trusted is 0
                     if tl_key_eq(tk, topkey) is 1 
                          trusted: 1
@@ -1037,86 +1163,433 @@ tl_chain_trusted topcert topkey:
     if trusted is 0
         r: 0
         as long as r < ROOT_N
-            rk: peek_i64(ROOT_KEYS + r * 600, 512)
+            rk: peek_i64(peek_i64(tc, 96) + r * 640, 512)
             if rk <= 512
-                if tl_cert_signed(topcert, ROOT_KEYS + r * 600) is 1
+                if tl_cert_signed(tc, topcert, peek_i64(tc, 96) + r * 640) is 1
                     nowmin: time_now() / 60
                     if nowmin >= tl_root_nb(r)
                         if nowmin <= tl_root_na(r) 
                              trusted: 1
             r: r + 1
     return trusted
-tl_chain_ok offs n:
-    tl_roots_build()
+tl_chain_ok tc offs n:
+    tl_roots_build(tc)
     if n < 1 
          return 0
     i: 0
     as long as i < n
         vcert: peek_i64(offs, i * 8)
-        if tl_cert_valid(vcert) is 0 
+        if tl_cert_valid(tc, vcert) is 0
              return 0
         i: i + 1
     leaf: peek_i64(offs, 0)
-    if tl_cert_ca_ok(leaf, 0, 0) is 0 
+    if tl_extensions_ok(tc, leaf) is 0
+        return 0
+    if tl_cert_ca_ok(tc, leaf, 0, 0) is 0
          return 0
     i: 1
     as long as i < n
         icert: peek_i64(offs, i * 8)
-        if tl_cert_ca_ok(icert, 1, i - 1) is 0 
+        if tl_extensions_ok(tc, icert) is 0
+            return 0
+        if tl_cert_ca_ok(tc, icert, 1, i - 1) is 0
              return 0
         i: i + 1
-    topkey: _sov_heap_alloc(600)
+    topkey: _sov_heap_alloc(640)
+    defer _sov_free(topkey)
     topcert: peek_i64(offs, (n - 1) * 8)
-    tl_key_of(topcert, topkey)
-    if tl_chain_trusted(topcert, topkey) is 0 
+    if tl_key_of(tc, topcert, topkey) is 0
+        return 0
+    if tl_chain_trusted(tc, topcert, topkey) is 0
          return 0
     i: 0
     as long as i < n - 1
-        upper: _sov_heap_alloc(600)
+        upper: _sov_heap_alloc(640)
+        defer _sov_free(upper)
         upcert: peek_i64(offs, (i + 1) * 8)
         locert: peek_i64(offs, i * 8)
-        tl_key_of(upcert, upper)
-        if tl_cert_signed(locert, upper) is 0 
+        if tl_name_link(tc, locert, upcert) is 0
+            return 0
+        if tl_key_of(tc, upcert, upper) is 0
+            return 0
+        if tl_cert_signed(tc, locert, upper) is 0
              return 0
         i: i + 1
-    if tl_cert_host_ok(leaf, tl_cur_host) is 0 
+    if tl_cert_host_ok(tc, leaf, peek_i64(tc, 16)) is 0
          return 0
+    if peek_i64(tc, 232) is 1
+        return 0
     return 1
-tl_chain_check offs n host:
-    tl_cur_host: host
-    return tl_chain_ok(offs, n)
-tl_chain12 cbody:
-    offs: _sov_alloc(64)
+tl_chain_check tc offs n host:
+    poke_i64(tc, 16, host)
+    if n < 1 or peek_i64(tc, 232) is 1
+        return 0
+    return tl_chain_ok(tc, offs, n)
+tl_chain12 tc cbody size:
+    if size < 6 or size > 16384
+        return 0
     listlen: peek_byte(cbody, 0) * 65536 + peek_byte(cbody, 1) * 256 + peek_byte(cbody, 2)
-    endp: cbody + 3 + listlen
-    p: cbody + 3
+    if listlen is not size - 3
+        return 0
+    offs: _sov_heap_alloc(64)
+    defer _sov_free(offs)
+    defer _sov_wipe(offs, 64)
+    at: 3
     n: 0
-    as long as n < 8
-        if p + 3 > endp 
-             leave
-        tlen: peek_byte(p, 0) * 65536 + peek_byte(p, 1) * 256 + peek_byte(p, 2)
-        if p + 3 + tlen > endp 
-             leave
-        poke_i64(offs, n * 8, p + 3)
+    as long as at < size
+        if size - at < 3 or n >= 8
+            return 0
+        clen: peek_byte(cbody, at) * 65536 + peek_byte(cbody, at + 1) * 256 + peek_byte(cbody, at + 2)
+        at: at + 3
+        if clen < 2 or clen > size - at
+            return 0
+        cert: cbody + at
+        if tl_der_tree(cert, clen, 0) is 0
+            return 0
+        if tl_cert_register(tc, cert, clen) is 0
+            return 0
+        poke_i64(offs, n * 8, cert)
+        at: at + clen
         n: n + 1
-        p: p + 3 + tlen
-    if n is 0 
-         return 0
-    return tl_chain_ok(offs, n)
-tl_chain13 body:
-    offs: _sov_alloc(64)
+    if n < 1 or peek_i64(tc, 232) is 1
+        return 0
+    return tl_chain_ok(tc, offs, n)
+tl_chain13 tc body size:
+    if size < 9 or size > 16384
+        return 0
+    if peek_byte(body, 0) is not 0
+        return 0
     listlen: peek_byte(body, 1) * 65536 + peek_byte(body, 2) * 256 + peek_byte(body, 3)
-    endp: body + 4 + listlen
-    p: body + 4
+    if listlen is not size - 4
+        return 0
+    offs: _sov_heap_alloc(64)
+    defer _sov_free(offs)
+    defer _sov_wipe(offs, 64)
+    at: 4
     n: 0
-    as long as n < 8
-        if p + 4 > endp 
-             leave
-        clen: peek_byte(p, 0) * 65536 + peek_byte(p, 1) * 256 + peek_byte(p, 2)
-        poke_i64(offs, n * 8, p + 3)
+    as long as at < size
+        if size - at < 5 or n >= 8
+            return 0
+        clen: peek_byte(body, at) * 65536 + peek_byte(body, at + 1) * 256 + peek_byte(body, at + 2)
+        at: at + 3
+        if clen < 2 or clen > size - at - 2
+            return 0
+        cert: body + at
+        if tl_der_tree(cert, clen, 0) is 0
+            return 0
+        if tl_cert_register(tc, cert, clen) is 0
+            return 0
+        poke_i64(offs, n * 8, cert)
+        at: at + clen
+        extlen: peek_byte(body, at) * 256 + peek_byte(body, at + 1)
+        at: at + 2
+        if extlen > size - at
+            return 0
+        # This client sends no per-certificate extensions.
+        if extlen is not 0
+            return 0
+        at: at + extlen
         n: n + 1
-        extlen: peek_byte(p, 3 + clen) * 256 + peek_byte(p, 4 + clen)
-        p: p + 3 + clen + 2 + extlen
-    if n is 0 
-         return 0
-    return tl_chain_ok(offs, n)
+    if n < 1 or peek_i64(tc, 232) is 1
+        return 0
+    return tl_chain_ok(tc, offs, n)
+tl_der_size p n:
+    if n < 2 or n > 16384
+        return 0
+    l: peek_byte(p, 1)
+    head: 2
+    if l >= 128
+        nb: l - 128
+        if nb < 1 or nb > 2 or nb > n - 2
+            return 0
+        if peek_byte(p, 2) is 0
+            return 0
+        l: peek_byte(p, 2)
+        head: 3
+        if nb is 2
+            l: l * 256 + peek_byte(p, 3)
+            head: 4
+            if l < 256
+                return 0
+        if l < 128
+            return 0
+    if l > n - head
+        return 0
+    return head + l
+tl_der_tree p n depth:
+    if n < 2 or depth > 16 or tl_der_size(p, n) is not n
+        return 0
+    tag: peek_byte(p, 0)
+    if band(tag, 31) is 31
+        return 0
+    if tag is 16 or tag is 17 or tag is 34 or tag is 35 or tag is 36 or tag is 38
+        return 0
+    if band(tag, 32) is 0
+        head: 2
+        l: peek_byte(p, 1)
+        if l >= 128
+            head: 2 + l - 128
+        size: n - head
+        if tag is 2
+            if size < 1
+                return 0
+            if size > 1
+                a: peek_byte(p, head)
+                b: peek_byte(p, head + 1)
+                if a is 0 and b < 128
+                    return 0
+                if a is 255 and b >= 128
+                    return 0
+        if tag is 1
+            if size is not 1
+                return 0
+            if peek_byte(p, head) is not 0 and peek_byte(p, head) is not 255
+                return 0
+        if tag is 3
+            if size < 1 or peek_byte(p, head) > 7
+                return 0
+        return 1
+    head: 2
+    l: peek_byte(p, 1)
+    if l >= 128
+        head: 2 + l - 128
+    at: head
+    as long as at < n
+        part: tl_der_size(p + at, n - at)
+        if part is 0
+            return 0
+        if tl_der_tree(p + at, part, depth + 1) is 0
+            return 0
+        at: at + part
+    return at is n
+
+tl_cert_register tc cert n:
+    if n < 2 or n > 16384
+        return 0
+    if tl_der_tree(cert, n, 0) is 0
+        return 0
+    if peek_i64(tc, 216) is 0
+        poke_i64(tc, 216, _sov_heap_alloc(256))
+        mem_zero(peek_i64(tc, 216), 256)
+    i: 0
+    as long as i < peek_i64(tc, 224)
+        if peek_i64(peek_i64(tc, 216), i * 16) is cert
+            return peek_i64(peek_i64(tc, 216), i * 16 + 8) is n
+        i: i + 1
+    if peek_i64(tc, 224) >= 16
+        return 0
+    poke_i64(peek_i64(tc, 216), peek_i64(tc, 224) * 16, cert)
+    poke_i64(peek_i64(tc, 216), peek_i64(tc, 224) * 16 + 8, n)
+    poke_i64(tc, 224, peek_i64(tc, 224) + 1)
+    ok: tl_cert_shape(tc, cert, n)
+    if ok is 0
+        poke_i64(tc, 224, peek_i64(tc, 224) - 1)
+    return ok
+tl_span tc p:
+    i: 0
+    as long as i < peek_i64(tc, 224)
+        start: peek_i64(peek_i64(tc, 216), i * 16)
+        n: peek_i64(peek_i64(tc, 216), i * 16 + 8)
+        if p >= start and p - start < n
+            return n - (p - start)
+        i: i + 1
+    return 0
+
+# Every TLS connection and certificate verification owns a context. Trust
+# additions are explicit and affect only this context; there is no global
+# current host, sequence number, record buffer, parse cursor or root table.
+tl_context_new:
+    tc: _sov_heap_alloc(336)
+    mem_zero(tc, 336)
+    poke_i64(tc, 24, 1)
+    poke_i64(tc, 184, 0 - 1)
+    return tc
+tl_context_free tc:
+    _sov_free(peek_i64(tc, 40))
+    _sov_free(peek_i64(tc, 56))
+    _sov_free(peek_i64(tc, 80))
+    _sov_free(peek_i64(tc, 96))
+    _sov_free(peek_i64(tc, 216))
+    _sov_free(peek_i64(tc, 208))
+    _sov_free(peek_i64(tc, 120))
+    _sov_wipe(tc, 336)
+    _sov_free(tc)
+    return 0
+
+tl_oid_rsa256 tc p off:
+    if tl_len(tc, p, off) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 9
+        return 0
+    a: peek_i64(tc, 0)
+    return peek_byte(p, a) is 42 and peek_byte(p, a + 1) is 134 and peek_byte(p, a + 2) is 72 and peek_byte(p, a + 3) is 134 and peek_byte(p, a + 4) is 247 and peek_byte(p, a + 5) is 13 and peek_byte(p, a + 6) is 1 and peek_byte(p, a + 7) is 1 and peek_byte(p, a + 8) is 11
+tl_der_same tc p a q b:
+    if tl_len(tc, p, a) < 0
+        return 0
+    n: peek_i64(tc, 32) - a
+    if tl_len(tc, q, b) < 0 or peek_i64(tc, 32) - b is not n
+        return 0
+    return ct_eq(p + a, q + b, n)
+tl_name_link tc child issuer:
+    ctbs: tl_child(tc, child, 0, 0)
+    itbs: tl_child(tc, issuer, 0, 0)
+    cname: tl_child(tc, child, ctbs, 3)
+    iname: tl_child(tc, issuer, itbs, 5)
+    return tl_der_same(tc, child, cname, issuer, iname)
+tl_cert_shape tc cert n:
+    if n < 4 or tl_der_tree(cert, n, 0) is 0 or peek_byte(cert, 0) is not 48
+        return 0
+    tbs: tl_child(tc, cert, 0, 0)
+    alg: tl_child(tc, cert, 0, 1)
+    sig: tl_child(tc, cert, 0, 2)
+    if peek_byte(cert, tbs) is not 48 or peek_byte(cert, alg) is not 48 or peek_byte(cert, sig) is not 3
+        return 0
+    if tl_len(tc, cert, sig) < 0 or peek_i64(tc, 32) is not n
+        return 0
+    if peek_i64(tc, 32) - peek_i64(tc, 0) < 2 or peek_byte(cert, peek_i64(tc, 0)) is not 0
+        return 0
+    v: tl_child(tc, cert, tbs, 0)
+    if peek_byte(cert, v) is not 160
+        return 0
+    if tl_len(tc, cert, v) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 3
+        return 0
+    a: peek_i64(tc, 0)
+    if peek_byte(cert, a) is not 2 or peek_byte(cert, a + 1) is not 1 or peek_byte(cert, a + 2) is not 2
+        return 0
+    serial: tl_child(tc, cert, tbs, 1)
+    if peek_byte(cert, serial) is not 2 or tl_len(tc, cert, serial) < 0
+        return 0
+    if peek_i64(tc, 32) - peek_i64(tc, 0) < 1 or peek_i64(tc, 32) - peek_i64(tc, 0) > 20 or peek_byte(cert, peek_i64(tc, 0)) >= 128
+        return 0
+    inner: tl_child(tc, cert, tbs, 2)
+    if tl_sig_alg_ok(tc, cert, alg) is 0
+        return 0
+    if tl_der_same(tc, cert, inner, cert, alg) is 0
+        return 0
+    j: 3
+    as long as j <= 6
+        a: tl_child(tc, cert, tbs, j)
+        if peek_byte(cert, a) is not 48
+            return 0
+        j: j + 1
+    return peek_i64(tc, 232) is 0
+tl_extensions_ok tc cert:
+    tbs: tl_child(tc, cert, 0, 0)
+    spki: tl_child(tc, cert, tbs, 6)
+    if tl_len(tc, cert, tbs) < 0
+        return 0
+    end: peek_i64(tc, 32)
+    tl_len(tc, cert, spki)
+    at: peek_i64(tc, 32)
+    if at is end
+        return 1
+    if peek_byte(cert, at) is not 163 or tl_len(tc, cert, at) < 0 or peek_i64(tc, 32) is not end
+        return 0
+    seq: peek_i64(tc, 0)
+    if peek_byte(cert, seq) is not 48 or tl_len(tc, cert, seq) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    first: at
+    count: 0
+    as long as at < end
+        count: count + 1
+        if count > 32 or peek_byte(cert, at) is not 48 or tl_len(tc, cert, at) < 0
+            return 0
+        next: peek_i64(tc, 32)
+        oid: peek_i64(tc, 0)
+        if peek_byte(cert, oid) is not 6 or tl_len(tc, cert, oid) < 0
+            return 0
+        v: peek_i64(tc, 32)
+        prev: first
+        as long as prev < at
+            poid: tl_child(tc, cert, prev, 0)
+            if tl_der_same(tc, cert, oid, cert, poid) is 1
+                return 0
+            tl_len(tc, cert, prev)
+            prev: peek_i64(tc, 32)
+        critical: 0
+        if v < next
+            if peek_byte(cert, v) is 1
+                if tl_len(tc, cert, v) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 1
+                    return 0
+                if peek_byte(cert, peek_i64(tc, 0)) is not 255
+                    return 0
+                critical: 1
+                v: peek_i64(tc, 32)
+        if v >= next or peek_byte(cert, v) is not 4 or tl_len(tc, cert, v) < 0 or peek_i64(tc, 32) is not next
+            return 0
+        value: peek_i64(tc, 0)
+        size: next - value
+        if size < 2
+            return 0
+        known: 0
+        id: 0
+        if tl_len(tc, cert, oid) < 0
+            return 0
+        a: peek_i64(tc, 0)
+        if peek_i64(tc, 32) - a is 3
+            if peek_byte(cert, a) is 85 and peek_byte(cert, a + 1) is 29
+                id: peek_byte(cert, a + 2)
+        if id is 19 or id is 15 or id is 17 or id is 37
+            known: 1
+            if tl_der_tree(cert + value, size, 0) is 0
+                return 0
+        if id is 30
+            return 0
+        if critical is 1 and known is 0
+            return 0
+        if id is 37
+            if tl_eku_server(tc, cert, value) is 0
+                return 0
+        at: next
+    return at is end and peek_i64(tc, 232) is 0
+tl_eku_server tc cert off:
+    if peek_byte(cert, off) is not 48 or tl_len(tc, cert, off) < 0
+        return 0
+    at: peek_i64(tc, 0)
+    end: peek_i64(tc, 32)
+    ok: 0
+    as long as at < end
+        if peek_byte(cert, at) is not 6 or tl_len(tc, cert, at) < 0
+            return 0
+        a: peek_i64(tc, 0)
+        n: peek_i64(tc, 32) - a
+        if n is 8
+            if peek_byte(cert, a) is 43 and peek_byte(cert, a + 1) is 6 and peek_byte(cert, a + 2) is 1 and peek_byte(cert, a + 3) is 5 and peek_byte(cert, a + 4) is 5 and peek_byte(cert, a + 5) is 7 and peek_byte(cert, a + 6) is 3 and peek_byte(cert, a + 7) is 1
+                ok: 1
+        at: peek_i64(tc, 32)
+    return ok
+
+# AlgorithmIdentifier parameters are part of the key/signature contract.
+tl_spki_alg_ok tc cert seq:
+    if tl_len(tc, cert, seq) < 0
+        return 0
+    end: peek_i64(tc, 32)
+    oid: peek_i64(tc, 0)
+    if peek_byte(cert, oid) is not 6 or tl_len(tc, cert, oid) < 0
+        return 0
+    param: peek_i64(tc, 32)
+    if tl_oid_ed(tc, cert, oid) is 1
+        return param is end
+    if tl_oid_ec(tc, cert, oid) is 1
+        if end - param is not 10
+            return 0
+        return peek_byte(cert, param) is 6 and peek_byte(cert, param + 1) is 8 and peek_byte(cert, param + 2) is 42 and peek_byte(cert, param + 3) is 134 and peek_byte(cert, param + 4) is 72 and peek_byte(cert, param + 5) is 206 and peek_byte(cert, param + 6) is 61 and peek_byte(cert, param + 7) is 3 and peek_byte(cert, param + 8) is 1 and peek_byte(cert, param + 9) is 7
+    if tl_len(tc, cert, oid) < 0 or peek_i64(tc, 32) - peek_i64(tc, 0) is not 9
+        return 0
+    a: peek_i64(tc, 0)
+    if peek_byte(cert, a) is not 42 or peek_byte(cert, a + 1) is not 134 or peek_byte(cert, a + 2) is not 72 or peek_byte(cert, a + 3) is not 134 or peek_byte(cert, a + 4) is not 247 or peek_byte(cert, a + 5) is not 13 or peek_byte(cert, a + 6) is not 1 or peek_byte(cert, a + 7) is not 1 or peek_byte(cert, a + 8) is not 1
+        return 0
+    return end - param is 2 and peek_byte(cert, param) is 5 and peek_byte(cert, param + 1) is 0
+tl_sig_alg_ok tc cert seq:
+    if tl_len(tc, cert, seq) < 0
+        return 0
+    end: peek_i64(tc, 32)
+    oid: peek_i64(tc, 0)
+    if peek_byte(cert, oid) is not 6 or tl_len(tc, cert, oid) < 0
+        return 0
+    param: peek_i64(tc, 32)
+    if tl_oid_rsa256(tc, cert, oid) is 1
+        return end - param is 2 and peek_byte(cert, param) is 5 and peek_byte(cert, param + 1) is 0
+    if tl_oid_ed(tc, cert, oid) is 1 or tl_oid_ecdsa(tc, cert, oid) is 1
+        return param is end
+    return 0

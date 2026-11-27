@@ -3,16 +3,8 @@ use string
 
 # IEEE 802.3 CRC-32 (reflected, polynomial 0xEDB88320), table-driven.
 #
-# The table is *built once* on first use and cached in the runtime heap; it is
-# allocated through `_sov_class_alloc`, which never touches a scoped arena, so
-# the cache survives `scoped`/task arena restore.  Entries are 8 bytes wide so
-# the hot loop is one aligned load per input byte with no 32-bit sign
-# extension to undo (P0.6: the bit-serial loop cost ~8 task calls per byte).
-crc_tab: 0
-
+# Each software call owns its public table. There is no lazy shared cache.
 crc32_init:
-    if crc_tab is not 0 
-         return crc_tab
     t: _sov_class_alloc(2048)
     if t is 0 
          return 0
@@ -28,7 +20,6 @@ crc32_init:
             b: b + 1
         dummy: poke_i64(t, k * 8, r)
         k: k + 1
-    crc_tab: t
     return t
 
 # one bit-serial step, kept for callers that drive single bytes themselves
@@ -63,6 +54,7 @@ crc32_bytes p n:
         as long as i < n
             c: bxor(bshr(c, 8), peek_i64(t, bshl(band(bxor(c, peek_byte(p, i)), 255), 3)))
             i: i + 1
+        _sov_free(t)
         return bxor(c, 4294967295)
     as long as i < n
         c: crc32_step(bxor(c, peek_byte(p, i)))

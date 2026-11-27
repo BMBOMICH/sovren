@@ -17,11 +17,11 @@ pbkdf2_sha256 pw pw_n salt salt_n iters n out:
     # The four-byte block index must never wrap back to block zero.
     if n > 137438953440
         return 0
-    sb: _sov_alloc(salt_n + 4)
+    sb: _sov_heap_alloc(salt_n + 4)
     j: salt_n
     mem_copy(sb, salt, salt_n)
-    u: _sov_alloc(32)
-    t: _sov_alloc(32)
+    u: _sov_heap_alloc(32)
+    t: _sov_heap_alloc(32)
     done: 0
     i: 1
     as long as done < n
@@ -49,6 +49,8 @@ pbkdf2_sha256 pw pw_n salt salt_n iters n out:
             j: j + 1
         done: done + take
         i: i + 1
+    _sov_wipe(u, 32)
+    _sov_wipe(t, 32)
     _sov_free(u)
     _sov_free(t)
     _sov_free(sb)
