@@ -34,7 +34,7 @@ case('secret-return','get:\n    secret a: array(u8,1)\n    return a\n'+body('a: 
 case('secret-reassign',body('secret a: array(u8,1)\na: array(u8,2)'),reject=True)
 case('secret-nested-alias',PAIR+'struct Box:\n    pair Pair\n'+body('p: Pair(42)\nsecret b: Box(p)'),reject=True)
 case('secret-nested-fresh',PAIR+'struct Box:\n    pair Pair\n'+body('secret b: Box(Pair(42))\nprint 42'),'42\n')
-WATCH='start: 0\nfinish: 0\nseal:\n    start: _sov_heap_base() + _sov_heap_len()\n    secret a: array(u8,32)\n    a[0]: u8(42)\n    finish: _sov_heap_base() + _sov_heap_len()\n    return 0\n'
+WATCH='start: 0\nfinish: 0\nseal:\n    unsafe:\n        start: _sov_heap_base() + _sov_heap_len()\n        secret a: array(u8,32)\n        a[0]: u8(42)\n        finish: _sov_heap_base() + _sov_heap_len()\n        return 0\n'
 case('secret-entire-allocation-wiped',WATCH+body('unsafe:\n    dummy: _sov_heap_base()\n    seal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
 case('iterator-array',body('a: array(u8,2)\na[0]: u8(20)\na[1]: u8(22)\nit: iter(a)\ntotal: 0\nas long as it.more\n    total: total + i64(next(it))\nprint total\nprint it.more'),'42\n0\n')
 case('iterator-exhaustion',body('it: iter(array(u8,0))\nx: next(it)'),rc=81)
