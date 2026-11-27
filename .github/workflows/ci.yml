@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - name: Install verification dependencies
@@ -29,7 +29,7 @@ jobs:
           git diff --exit-code -- SYNTAX.md TARGETS.md FINAL_VERIFICATION_MATRIX.md MULTI_TARGET_ROLLOUT.md FINAL_SHA256_MANIFEST.md THREAT_MODEL.md README.md VERIFICATION.md release-files.json sovren-libraries.lock sovren-libraries/registry.json
       - name: Retain actual verification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: full-verification-evidence
           path: tools/fast/evidence/final-suite.json
@@ -41,14 +41,14 @@ jobs:
     steps:
       - name: Preserve exact repository bytes
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - name: Native PowerShell installation and PE execution
         run: python -B tools/verification/native_windows.py --output native-windows.json
       - name: Retain native Windows evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-windows-package-evidence
           path: native-windows.json

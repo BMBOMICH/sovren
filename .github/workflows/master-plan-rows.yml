@@ -1,0 +1,28 @@
+name: master-plan-row-evidence
+on:
+  push:
+    branches: ['item/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install validators and engines with exact release hashes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          python3 -B tools/verification/install_wasm_verifiers.py
+      - name: Fresh complete Wasm capability matrix
+        run: python3 -B tools/verification/wasm_capabilities.py --output row-evidence/r16.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: master-plan-wasm
+          path: row-evidence/
+          if-no-files-found: error
