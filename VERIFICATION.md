@@ -1,5 +1,62 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
+## 2026-11-27 Agent 1 dense optimizer row kernels
+
+The x86 compiler is 567,129 bytes,
+`b9ed62d28491b6ac90c0d48212e9ad85a7fbd30dbf379ea2093f191f6a11bfa8`; the core is
+674,948 bytes, `99f2d9697b4a5846941d5face43b3589578d8ebf74f2938228e48fb0c0ed3f38`.
+This verified increment keeps task 2 open. The ARM64 and protected images
+remain unchanged.
+
+Six relocation-free kernels implement the existing exact feature, dead-store,
+immutable-copy, dead-row, reaching-constant and basic-block CSE transformations.
+They load the current region descriptors, preserve source generation/overflow
+semantics and retain the source implementations. No transformation was removed.
+The [independent state oracle](tools/fast/evidence/agent1-dense-oracle-2026-11-27.json)
+compares 480 cases in each source/native lane, with every row, argument node,
+scratch byte, untouched sentinel and reported state checked. It includes all
+byte opcodes, metadata fields, empty bodies and 32-bit generation boundaries.
+The native instructions' actual presence is asserted in the native lane.
+All 16 Goose output images matched the preceding compiler before promotion;
+gen1 == gen2 == gen3 held after the dispatch transition generation.
+
+The [full sweep](tools/fast/evidence/agent1-fast-dense-2026-11-27.json)
+returned nonzero: 94/96 passed in 203.64 seconds. Bootstrap on both ISAs,
+58/58 conformance, 16/16 Goose and all four stencil shards passed. Sizes failed
+its actual speed requirements. The source-only copy trace had been bypassed
+by native replacement, so it reported no rows and correctly failed its minimum
+propagation assertion. Its trace now uses a separate source entry, retaining
+complete normal/native == source-trace == SSA image equality and all positive
+minimums. The [targeted repair run](tools/fast/evidence/agent1-dense-copies-2026-11-27.json)
+passed (18 fixtures). Across the sweep and repair, only sizes remains failed;
+this is not a claim that the original full sweep passed.
+
+The private pass timer now bootstraps its instrumented dispatcher, redirects
+the timed body rather than bypassing the wrapper, and asserts nonzero native
+pass counts. [Fresh pass attribution](tools/fast/evidence/agent1-pass-cost-dense-2026-11-27.json)
+verified complete production output equality. Inclusive optimize_task is
+23.245 ms; cnst 1.492, CSE 0.666, copies 0.664 and DCE 0.731 ms. Earlier
+zero native-pass counts were missing attribution, not free passes. Nested
+rows overlap, and fine-grained parser timings include clock-call overhead.
+Paired production/private noopt wall medians were 60.939/28.183 ms.
+
+The [paired first-four-kernel run](tools/fast/evidence/agent1-dense-paired-2026-11-27.json)
+measured self-build 62.172 ms versus 67.117 ms for the preceding compiler on
+the same source. Its process-only floor was 0.128 ms; that result establishes
+no environmental reason that the requested translation targets cannot be met.
+Full-sweep fresh-process acceptance still fails:
+
+| Measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 57.705 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.999 ms | <= 0.6 ms | FAIL |
+| Source throughput | 11.70 MB/s | >= 50 MB/s | FAIL |
+
+The hard CI gate retains all three thresholds and returns nonzero. No
+production flag, cache, syntax, security reduction or REP arena loop was added.
+All compiler/test/benchmark invocations used the shared lock, 1 GiB cap and
+15-second watchdogs. Remaining speed work continues after this commit.
+
 ## 2026-11-27 Agent 1 streamed build IDs and bounded native leaves
 
 This is another verified increment, with the hard translation targets still

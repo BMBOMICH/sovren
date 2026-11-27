@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK")
+PASS_NAMES = {"features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse"}
 BEGIN = "# BEGIN generated compiler scanners\n"
 END = "# END generated compiler scanners\n"
 
@@ -19,13 +21,16 @@ def main():
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="sov-compiler-scanners-") as td:
         obj = Path(td) / "scanner.o"
-        run("as", "--64", "-o", obj, ROOT / "kernels_compiler_scan.S")
+        run("as", "--64", "-o", obj, ROOT / "kernels_compiler_scan.S", ROOT / "kernels_compiler_pass.S")
         assert b"There are no relocations" in run("readelf", "-r", obj)
         blob = run("objcopy", "-O", "binary", "--only-section=.text", obj, "/dev/stdout")
         emitters = []
+        pass_blobs = {}
         for line in run("nm", "-S", "--defined-only", obj).decode().splitlines():
             offset, size, _, name = line.split()
             data = blob[int(offset, 16):int(offset, 16) + int(size, 16)]
+            if name.removeprefix("k_compiler_") in PASS_NAMES:
+                pass_blobs[name.removeprefix("k_compiler_")] = data
             rows = [name.replace("k_compiler_", "emit_compiler_", 1) + ":"]
             for start in range(0, len(data), 8):
                 chunk = data[start:start + 8]
@@ -41,6 +46,8 @@ def main():
                 "k_compiler_symprobe": (0x7f010000, ("syms", "nsym", "id_sov", "bad", "epos", "bad_at")),
                 "k_compiler_ivforward": (0x7f020000, ("arena", "ir_base", "IR_VDEF_AT", "IR_VLU_AT", "IR_LROW_AT", "ir_lab_base", "cfg_n", "IR_VMAX", "IR_ARG_AT", "IR_ARG_PV")),
             }
+            if name.removeprefix("k_compiler_") in PASS_NAMES:
+                relocations[name] = (0x7f060000, PASS_FIELDS)
             if name in relocations:
                 rows.insert(1, "  ecs_at: clen")
                 base, fields = relocations[name]
@@ -57,6 +64,22 @@ def main():
                 site = data.index(magic)
                 rows.append(f"  poke_i32(code,ecs_at + {site},old - ecs_at - {site + 4})")
             emitters.append("\n".join([*rows, "  return 0", ""]))
+    dispatch = ["emit_compiler_passes:"]
+    for key, name in PASS_NAMES.items():
+        dispatch += [f'  ec_pass: sym_find("{name}",{len(name)})',
+                     "  if ec_pass > 0", "    ec_passok: 1"]
+        for field in PASS_FIELDS:
+            magic = (0x7f060000 + PASS_FIELDS.index(field) + 1).to_bytes(4, "little")
+            # Each kernel is independently guarded by exactly its own cells.
+            # Assemble-derived field use is also checked by the oracle.
+            if magic in pass_blobs[key]:
+                dispatch += [f'    if hot_data("{field}",{len(field)}) < 0',
+                             "      ec_passok: 0"]
+        dispatch += ["    if ec_passok is 1", "      dummy: hot_endbr()",
+                     "      dummy: set_val(ec_pass,clen - 4)",
+                     f"      dummy: emit_compiler_{key}()"]
+    dispatch += ["  return 0", ""]
+    emitters.append("\n".join(dispatch))
     core = ROOT / "native_core.sov"
     source = core.read_text()
     lo, hi = source.index(BEGIN), source.index(END) + len(END)
