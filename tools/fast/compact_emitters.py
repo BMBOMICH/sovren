@@ -14,14 +14,28 @@ WIDTH = {"i64": 8, "i32": 4, "byte": 1}
 
 def compact(source):
     def pack(match):
-        pairs = list(PAIR.finditer(match.group()))
-        if any(WIDTH[p[1]] != int(p[3]) for p in pairs):
-            return match.group()
-        data = b"".join(int(p[2]).to_bytes(WIDTH[p[1]], "little") for p in pairs)
-        if len(data) < 32:
-            return match.group()
-        return "".join(f'  dummy: emit_hex("{data[i:i+256].hex()}",{len(data[i:i+256])})\n'
-                       for i in range(0, len(data), 256))
+        result, pending = [], []
+        def flush():
+            if not pending:
+                return
+            data = b"".join(int(p[2]).to_bytes(WIDTH[p[1]], "little") for p in pending)
+            if len(data) < 32:
+                result.extend(p.group() for p in pending)
+            else:
+                result.extend(f'  dummy: emit_hex("{data[i:i+256].hex()}",{len(data[i:i+256])})\n'
+                              for i in range(0, len(data), 256))
+            pending.clear()
+        for pair in PAIR.finditer(match.group()):
+            if WIDTH[pair[1]] != int(pair[3]):
+                # A wider write can intentionally overlap the following bytes.
+                # Preserve that store/increment exactly and pack only its
+                # independent neighboring runs.
+                flush()
+                result.append(pair.group())
+            else:
+                pending.append(pair)
+        flush()
+        return "".join(result)
     return GROUP.sub(pack, source)
 
 
