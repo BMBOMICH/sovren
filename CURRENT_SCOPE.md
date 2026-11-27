@@ -20,3 +20,15 @@ dynamic owned-memory hardening are covered by the final Agent 4 gates.
 Binary16/binary32 are library bit-pattern APIs; native scalar float lowering
 remains binary64. See AGENT4_RUNTIME_AUDIT.md and the current section of
 VERIFICATION.md. Hardware CET/BTI enforcement remains unverified here.
+
+The Linux x86-64 canonical core additionally implements the bounded P5 typed
+language, generic/trait specialization, owned closures and iterators, UTF-8,
+exceptions, clone/futex threads and typed channels, native async state machines,
+and scalar System V C ABI/dynamic linking. The checked grammar and limits are
+in [SYNTAX.md](SYNTAX.md) and [tools/fast/P5_NATIVE_VALUES.md](tools/fast/P5_NATIVE_VALUES.md).
+Agent 7's fresh semantic suites passed 374/374 cases and retained gates 76/76.
+The eight-thread CPU throughput target remains failed/unverified on the
+available shared four-core/eight-SMT-CPU WSL2 host; blocking scaling is measured
+separately. [VERIFICATION.md](VERIFICATION.md) records the exact evidence and
+unavailable hardware qualification. New P5 behavior on other target backends
+is not certified by their retained bootstrap/container checks.

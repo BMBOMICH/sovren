@@ -14,6 +14,7 @@ v.GATE_SOURCE=Path(__file__)
 v.GATE_SCOPE='Linux x86-64 scalar SysV C ABI, .so linking and GNU_RELRO/BIND_NOW'
 C = r'''#define _GNU_SOURCE
 #include <stdint.h>
+#include <stdlib.h>
 #include <link.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -31,7 +32,14 @@ double c_double(double a, double b) { return a+b; }
 double c_mix(int64_t a, double b, float c, uint8_t d) { return a+b+c+d; }
 int64_t c_six(int64_t a,int64_t b,int64_t c,int64_t d,int64_t e,int64_t f) { return a+b+c+d+e+f; }
 int64_t c_mutate(int64_t *p) { *p=42; return 0; }
+int64_t send(int64_t value) { return value+1; }
 int64_t c_callback(int64_t (*f)(int64_t), int64_t x) { return f(x); }
+static _Thread_local int64_t thread_value;
+int64_t c_tls(int64_t value) { thread_value=value; usleep(10000); return thread_value; }
+int64_t c_malloc(int64_t value) { int64_t *p=malloc(sizeof *p); if(!p) return -1; *p=value; int64_t result=*p; free(p); return result; }
+
+float c_cbfloat(float (*f)(float,float)) { return f(20.5f,21.5f); }
+double c_cbmix(double (*f)(int32_t,float,double)) { return f(10,11.5f,20.5); }
 static int probe(struct dl_phdr_info *p, size_t n, void *arg) {
  (void)n;
  if(p->dlpi_name && p->dlpi_name[0]) return 0;
@@ -68,12 +76,22 @@ def main():
   s,o=sample('c_six','a i64 b i64 c i64 d i64 e i64 f i64','i64','1 + c_six(1,2,3,4,5,26)','42\n');v.case('C-six-in-nested-expression',s,o)
   s,o=sample('c_mutate','p i64','i64','c_mutate(addr_of value)','0\n42\n');s=s.replace('    unsafe:', '    value: 1\n    unsafe:')+'    print value\n';v.case('C-mutates-spilled-local',s,o)
   v.case('C-callback',decl('c_callback','callback i64 value i64','i64')+'add value:\n    return value + 1\nmain:\n    unsafe:\n        print c_callback(addr_of add,41)\n','42\n')
+  v.case('C-float-callback',decl('c_cbfloat','callback i64','f32')+'add a f32 b f32:\n    return a + b\nmain:\n    unsafe:\n        print c_cbfloat(cfn(add)) is f32(42)\n','1\n')
+  v.case('C-mixed-callback',decl('c_cbmix','callback i64','f64')+'add a i32 b f32 c f64:\n    return f64(a) + f64(b) + c\nmain:\n    unsafe:\n        print c_cbmix(cfn(add)) is f64(42)\n','1\n')
   s,o=sample('c_relro','','i64','c_relro()','1\n');v.case('loader-enforces-RELRO',s,o)
   v.case('extern-needs-unsafe',decl('c_i64','a i64','i64')+v.main_body('print c_i64(42)'),reject=True)
   v.case('extern-exact-parameter-type',decl('c_i8','a i8','i8')+'main:\n    unsafe:\n        print c_i8(42)\n',reject=True)
   v.case('extern-exact-arity',decl('c_i64','a i64','i64')+'main:\n    unsafe:\n        print c_i64()\n',reject=True)
   v.case('extern-no-secret',decl('c_i64','a i64','i64')+'main:\n    secret value: 42\n    unsafe:\n        print c_i64(value)\n',reject=True)
   v.case('extern-declaration-in-task','main:\n    '+decl('c_i64','a i64','i64'),reject=True)
+  v.case('C-async-call',decl('c_i32','a i32','i32')+'async child:\n    yield\n    unsafe:\n        return c_i32(i32(42))\nmain:\n    f: child()\n    print await(f)\n','42\n')
+  v.case('C-worker-call',decl('c_i64','a i64','i64')+'worker value:\n    unsafe:\n        return c_i64(value)\nmain:\n    t: spawn(worker,42)\n    print join(t)\n','42\n')
+  v.case('C-thread-TLS-isolation',decl('c_tls','a i64','i64')+'worker value:\n    unsafe:\n        return c_tls(value)\nmain:\n'+''.join(f'    t{i}: spawn(worker,{i})\n' for i in range(8))+'    print '+' + '.join(f'join(t{i})' for i in range(8))+'\n','28\n')
+  v.case('C-thread-malloc',decl('c_malloc','a i64','i64')+'worker value:\n    unsafe:\n        return c_malloc(value)\nmain:\n    a: spawn(worker,20)\n    b: spawn(worker,22)\n    print join(a) + join(b)\n','42\n')
+  v.case('C-thread-exception',decl('c_i64','a i64','i64')+'worker value:\n    unsafe:\n        x: c_i64(value)\n    raise x\n    return 0\nmain:\n    t: spawn(worker,42)\n    try\n        print join(t)\n    except e\n        print e\n','42\n')
+  v.case('C-callback-nested-malloc',decl('c_callback','callback i64 value i64','i64')+decl('c_malloc','a i64','i64')+'native value:\n    unsafe:\n        return c_malloc(value)\nmain:\n    unsafe:\n        print c_callback(cfn(native),42)\n','42\n')
+  v.case('C-primitive-name-binding',decl('send','value i64','i64')+v.main_body('unsafe:\n    print send(41)'),'42\n')
+  v.case('C-standard-pthread-declaration','extern "libc.so.6" pthread_join thread i64 result i64 returns i32\n'+decl('c_i64','a i64','i64')+'worker value:\n    unsafe:\n        return c_i64(value)\nmain:\n    t: spawn(worker,42)\n    print join(t)\n','42\n')
   # Structural checks use a fresh image, then actual loader protection is
   # independently exercised above by a child attempting a RELRO write.
   compiler=v.ROOT/'compilers/linux/compiler'

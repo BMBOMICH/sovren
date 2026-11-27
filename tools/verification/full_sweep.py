@@ -57,7 +57,11 @@ def plan():
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     for cid,desc,cmd,_ in mod.CHECKS:
         if cid in {"selfhost","goose","conformance"}:continue
-        add("fast-"+cid,cmd,description=desc)
+        if cid in {"p5_values","p5_composites","p5_effects","p5_threads","p5_ffi","p5_generics","p5_async"}:
+            for shard in range(1,9):
+                add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/8"],description=desc)
+        else:
+            add("fast-"+cid,cmd,description=desc)
     for name in ("sum","push","strlist","records","tree","interp","graph","words",
                  "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
         add("goose-"+name,[PY,"tools/fast/goose.py","--only",name,"--verify-only"],json_output=True)

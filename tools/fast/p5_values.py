@@ -138,13 +138,22 @@ case('closure-register-budget','sum a b c d e f:\n    return a + b + c + d + e +
 case('closure-all-captured','sum a b:\n    return a + b\n'+main_body('f: closure(sum,20,22)\nprint f()'),'42\n')
 case('function-reference-arity','plus x:\n    return x + 1\n'+main_body('f: fn(plus)\nprint f()'),reject=True)
 case('closure-type-reject','add a u8 b u8:\n    return a + b\n'+main_body('f: closure(add,7)'),reject=True)
-case('closure-aggregate-reject','head a array[u8]:\n    return a[0]\n'+main_body('a: array(u8,1)\nf: closure(head,a)'),reject=True)
+case('closure-aggregate-capture','head a array[u8]:\n    return a[0]\n'+main_body('a: array(u8,1)\na[0]: u8(42)\nf: closure(head,a)\nprint f()'),'42\n')
 case('secret-typed-output',main_body('secret a: 42\nprint u8(a)'),reject=True)
 case('secret-copy-output',main_body('secret a: 42\nb: a\nprint b'),reject=True)
 case('secret-closure-capture','add a b:\n    return a + b\n'+main_body('secret a: 42\nf: closure(add,a)'),reject=True)
 case('secret-array-store',main_body('secret a: 42\nb: array(i64,1)\nb[0]: a'),reject=True)
-case('secret-aggregate-refused',main_body('secret a: array(u8,1)'),reject=True)
+case('secret-aggregate-fresh',main_body('secret a: array(u8,1)\na[0]: u8(42)\nprint 42'),'42\n')
 
+case('reserved-constructor-slice','slice value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-array','array value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-utf8','utf8 value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-iter','iter value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-fn','fn value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-chan','chan value:\n    return value\n'+main_body('print 1'),reject=True)
+case('reserved-constructor-future','future value:\n    return value\n'+main_body('print 1'),reject=True)
+case('ordinary-send-binding','send value:\n    return value + 1\n'+main_body('print send(41)'),'42\n')
+case('ordinary-send-reference','inc value:\n    return value + 1\n'+main_body('send: fn(inc)\nprint send(41)'),'42\n')
 case('reserved-type-task','f32 x:\n    return x\n'+main_body('print 1'),reject=True)
 case('reserved-type-struct','struct u8:\n    x i64\n'+main_body('print 1'),reject=True)
 case('aggregate-print-rejected',main_body('a: array(u8,1)\nprint a'),reject=True)
@@ -155,6 +164,8 @@ case('question-nested-operator',OPTION_NESTED+'calc x:\n    return Some(22 + get
 case('question-nested-call',OPTION_NESTED+'add a b:\n    return a + b\ncalc x:\n    return Some(add(22,get(x)?))\n'+main_body('show(calc(1))\nshow(calc(0))'),'42\n0\n')
 case('question-with-defer',OPTION_NESTED+'note:\n    print 7\ncalc x:\n    defer note()\n    return Some(22 + get(x)?)\n'+main_body('show(calc(1))\nshow(calc(0))'),'7\n42\n7\n0\n')
 case('enum-duplicate-type','enum Same:\n    A\nenum Same:\n    B\n'+main_body('print 1'),reject=True)
+case('enum-type-not-foreign-call','enum Plain:\n    First\n    Last\n'+main_body('unsafe:\n    value: Plain()'),reject=True)
+case('sum-type-not-foreign-call',PACKET+main_body('unsafe:\n    value: Packet()'),reject=True)
 
 case('struct-after-many-symbols',''.join(f'prior_{i}:\n    return 0\n' for i in range(1100))+STRUCT+main_body('r: Record(u8(1),42,i16(2))\nprint r.value'),'42\n')
 case('function-field-rejected','plus x:\n    return x + 1\n'+main_body('f: fn(plus)\nprint f.absent'),reject=True)
@@ -193,7 +204,11 @@ for name,body in [
 case('exported-function-capability','use WT7_MODULE\n'+main_body('f: exposed_fn()\nprint f(41)'),'42\n')
 
 
+case('secret-function-reference','get_secret:\n    secret value: 42\n    return value\n'+main_body('f: fn(get_secret)\nprint f()'),reject=True)
+case('array-iterator-type-domain',main_body('it: iter(array(u8,1))\na: array(iter[u8],1,it)\nprint a[0].more'),reject=True)
+
 def main():
+    signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(SystemExit(124)))
     parser=argparse.ArgumentParser()
     parser.add_argument('--compiler',default='compilers/linux/compiler')
     parser.add_argument('--shard',default='1/1')

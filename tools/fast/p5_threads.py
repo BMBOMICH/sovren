@@ -27,5 +27,17 @@ case('join-double','worker:\n    return 42\n'+body('t: spawn(worker)\nprint join
 case('join-type',body('print join(42)'),reject=True)
 case('chan-float',body('c: chan(f32,1)\nsend(c,f32(1.5))\nprint recv(c) is f32(1.5)'),'1\n')
 case('thread-exception','worker:\n    raise 42\n    return 0\n'+body('t: spawn(worker)\ntry\n    print join(t)\nexcept e\n    print e'),'42\n')
+
+case('spawn-runtime-prefix-not-privilege','g: 42\n_sov_fake:\n    return g\nworker:\n    return _sov_fake()\n'+body('t: spawn(worker)\nprint join(t)'),reject=True)
+case('thread-async-local','async child value:\n    yield\n    return value + 1\nworker value:\n    f: child(value)\n    return await(f)\n'+body('a: spawn(worker,19)\nb: spawn(worker,21)\nprint join(a) + join(b)'),'42\n')
+case('thread-u64','worker value u64:\n    return value\n'+body('t: spawn(worker,u64(18446744073709551615))\nprint join(t)'),'18446744073709551615\n')
+case('thread-f64','worker value f64:\n    return value + f64(1)\n'+body('t: spawn(worker,f64(41))\nprint join(t) is f64(42)'),'1\n')
+case('chan-i8',body('c: chan(i8,1)\nsend(c,i8(-42))\nprint recv(c)'),'-42\n')
+
+
+case('thread-secret-result','worker:\n    secret value: 42\n    return value\n'+body('t: spawn(worker)\nprint join(t)'),reject=True)
+
+case('eight-live-MPMC-barrier','worker id ready chan[i64] release chan[i64] result chan[i64]:\n    send(ready,id)\n    value: recv(release)\n    repeat 100:\n        send(result,id + value)\n    return id\n'+body('ready: chan(i64,8)\nrelease: chan(i64,8)\nresult: chan(i64,3)\n'+'\n'.join(f't{i}: spawn(worker,{i},ready,release,result)' for i in range(8))+'\ntotal: 0\nrepeat 8:\n    total: total + recv(ready)\nprint total\nrepeat 8:\n    send(release,1)\ntotal: 0\nrepeat 800:\n    total: total + recv(result)\nprint total\nprint '+' + '.join(f'join(t{i})' for i in range(8))),'28\n3600\n28\n')
+
 if __name__=='__main__':
     raise SystemExit(v.main())
