@@ -5055,3 +5055,41 @@ The current tree, dictionary and I/O fixtures still miss GCC parity. Missing Nov
 The domain benchmark audit was rebuilt and executed again: regex, standard LZ4 interoperability, authenticated TLS records/HKDF, verified loopback HTTP/TLS and actual pthread contention. Its performance gaps remain visible. Native ARM64 performance and original missing fixtures remain unavailable here; QEMU correctness is not native throughput.
 
 Compiler SHA-256: x86-64 502f6a3d286318eea940849a5d88d85f8cc11ef122a91f778accc565fafc606e; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. All evidence is pinned to these compiler/source hashes and checked by tools/fast/agent2_report.py. Runs use the shared WSL lock, 1 GiB address-space cap, fresh bounded children and no persisted translation cache or public optimization mode. Locked old-cport and the assembler remain untouched.
+
+## 2026-11-27 — Agent 2 checked loop proofs, read-only call motion and SHA schedules
+
+Fresh full default sweep: **109/109**. The entire evidence refresh and hash/source/protected-baseline inventory completed successfully. Both compiler generations reproduce; all protected math, blur, matrix, memory and find gates pass. All **10/10** currently auditable numeric roofline ceilings pass. The broader optimization and parity assignment continues after this implementation batch.
+
+BCE now proves nonnegative starts, positive checked strides and immutable runtime bounds, including negative-bound zero-trip cases. An induction update must use the current iteration's snapshot; stale preheader values retain checks. The older whole-inner-loop motion explicitly keeps its zero-start/unit-step entry proof. Its new nonzero-start regressions verify that an invalid inner read is never speculated into an empty outer loop. The stride gate passes 34 cases in four compiler lanes.
+
+A read-only summarized call can move before a definitely entered counted loop only when its arguments are invariant and no memory/global write, second call, observer, extra branch or earlier independent fault can be crossed. Complete floating inner loops retain exact operation order. Twenty-three cases in four compiler lanes verify positive motion, zero/runtime/nonzero starts, aliases, effects, precise trap ordering and IEEE result bits. Eighteen additional four-lane frame cases cover surviving physical locals, joins, live spills, recursion and secret fallbacks. Compaction preserves the original canary eligibility threshold.
+
+The unchanged FP dot fixture measures **1.704 ms versus 4.374 ms GCC (0.390x)**. Its 300 identical read-only dot calls are reduced to one ordered computation. This is a reduction in executed work, not a claim that the machine physically executes 300 dot products at the resulting logical rate. The fixture and stdout remain pinned.
+
+Global-load CSE snapshots survive private local stores but are invalidated by calls, global stores and raw writes; an independent 4,096-row/64-stream oracle passes. Closed entry-owned record summaries now expose scalar replacement across a task boundary while heap/metadata observers retain allocations; the expanded gate passes 30 cases in four lanes.
+
+The SHA software path transposes eight complete blocks into an AVX2 schedule instead of gathering individual words, then feeds compression states forward in original order. All 9,317 independent state/K/count/alignment/overlap cases pass. Public scalar/software/no-AVX2/baseline lanes each pass 151 digest/guard cases, including hashlib comparisons, a 512 MiB+1 length case and QEMU SHA-NI coverage. Native dictionary rebuilding preserves FNV64, exact byte equality, linear probing and duplicate overwrite order; 248 scalar-oracle/guard/decline cases, mutation controls and complete source-fallback comparisons pass. Medium index growth amortizes rebuilds with checked power-of-two quadrupling.
+
+Intentional-trap fixtures explicitly disable process dumps. WSL's piped crash collector ignores the ordinary core-size limit and had consumed most of several gate deadlines. The original fifteen-second deadline, 1 GiB cap, trap assertions, matrix oracle cases and source-disabled lanes remain in place. The matrix gate now finishes in about two seconds. The range gate now requires the two newly proved stride-two arithmetic guards to disappear while retaining its negative-start and mutation controls.
+
+| Current fixture | Sovren ms | GCC ms | Sovren/GCC |
+| --- | ---: | ---: | ---: |
+| lcg | 109.028 | 195.649 | 0.557 |
+| fnv | 20.506 | 29.968 | 0.684 |
+| fib | 2.493 | 12.578 | 0.198 |
+| tak | 2.563 | 4.096 | 0.626 |
+| bintrees18 | 381.238 | 150.574 | 2.532 |
+| sortqs | 66.353 | 111.047 | 0.598 |
+| findscan | 29.463 | 202.759 | 0.145 |
+| dict100k | 17.368 | 11.895 | 1.460 |
+| divbench | 173.143 | 374.736 | 0.462 |
+| loopsum | 5.037 | 22.533 | 0.224 |
+| alloc | 25.315 | 43.919 | 0.576 |
+| strcat | 86.944 | 501.466 | 0.173 |
+| io | 34.359 | 29.431 | 1.167 |
+
+Tree, dictionary and I/O GCC parity remain measured software misses. Fresh public-operation ratios are: cold print 0.375, cold buf 1.239, cold aes128ecb 0.345, warm aes128ecb 0.984, cold chacha20 0.352, warm chacha20 1.352, cold sha256 0.815, warm sha256 1.188. Warm ChaCha20/SHA and buffer parity remain open. These misses are not classified as environmental blockers.
+
+The broader domain audit is complete for its declared fixtures: regex, standard LZ4 cross-decoding, authenticated TLS records/HKDF, verified HTTP/TLS loopback and actual 1/2/4/8-worker contention. Its measured throughput gaps remain recorded. Missing original November 17 external fixtures and native ARM64 performance remain unverified; substitutes and QEMU do not close those historical/hardware rows. General optimizer breadth beyond the proved bounded summaries, record shapes and vector idioms remains open in the inventory.
+
+Compiler SHA-256: x86-64 af02baf2781a147128311308418e62ae60652cdeac6f12f31a79e46331978f54; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 798509 bytes. Evidence is pinned in tools/fast/evidence/agent2-roofline-inventory.json and its referenced reports. All measured images were freshly compiled and executed serially under the shared lock. No public mode, persisted translation cache, old-cport edit or assembler edit was introduced.

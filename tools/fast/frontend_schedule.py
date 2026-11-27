@@ -36,7 +36,7 @@ def traits(tmp, core):
     zero = {1, 2, 27, 29, 30, 31, 32, 33, 34, 35, 40, 41, 46, 47}
     one = {25, 26, 28, 36, 37, 38, 59, 60}
     sets = {'lir_x_defs': definitions, 'lir_x_pure': pure, 'lir_x_cse_bar': barrier,
-            'lir_x_cse_pure': (set(range(3, 25)) - {19, 20}) | {27},
+            'lir_x_cse_pure': (set(range(3, 25)) - {19, 20}) | {27, 29},
             'lir_x_iscall': call, 'lir_x_fcls': set(range(52, 58))}
     names = [*sets, 'lir_x_reads']
     source = 'main:\n  op: 0 - 1\n  as long as op < 257\n'

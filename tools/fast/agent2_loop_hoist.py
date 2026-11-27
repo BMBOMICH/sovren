@@ -56,6 +56,8 @@ def main():
         case('read-address-depends-on-outer',mem.replace('_sov_alloc(8)','_sov_alloc(32)').replace('    n: argc','    poke_i64(p,8,3)\n    poke_i64(p,16,4)\n    poke_i64(p,24,5)\n    n: argc').replace('s + peek_i64(p,0)','s + peek_i64(p,r * 8)'),'126\n',False)
         case('checked-inner-overflow',base.replace('s: 0','s: 9223372036854775807').replace('s + i * i','s + 1'),'',True,True)
         case('trap-before-inner-retains-order',base.replace('        s: 0','        ignored: 1 / (argc - 1)\n        s: 0'),'',True,True)
+        case('nonzero-outer-at-bound-retains-zero-trip',mem.replace('r: 0','r: 4').replace('s + peek_i64(p,0)','s + peek_i64(1,0)'),'0\n',False)
+        case('nonzero-outer-above-bound-retains-zero-trip',mem.replace('r: 0','r: 9').replace('s + peek_i64(p,0)','s + peek_i64(1,0)'),'0\n',False)
         case('canonical-loopsum',(ROOT/'tests/exec/loopsum.sov').read_text(),'162593417420\n',True)
     report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),cases=rows,checks=len(rows),lanes=4,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')

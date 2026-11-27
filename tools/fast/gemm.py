@@ -5,6 +5,7 @@ from pathlib import Path
 from matrix_kernel import TASK
 ROOT=Path(__file__).resolve().parents[2];SIZE=1048576;CAP=bytes.fromhex('f7c320000000');MIN,MAX=-(1<<63),(1<<63)-1
 MAIN='''map_input:
+    dump_off: syscall(157,4,0,0,0,0,0)
     return syscall(9,0,1048576,3,1,0,0)
 main:
     p: map_input()
