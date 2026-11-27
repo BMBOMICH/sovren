@@ -12,8 +12,9 @@ HARNESS=r"""
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
-uint64_t rt_base,rt_last,rt_off,RT_MAGIC=3544415697643130707ull,RT_MAGIC_DEAD=3472358103605202771ull;
-static uint64_t heads[20];static int rejected;
+uint64_t rt_base,rt_last,rt_off,rt_over_count,RT_MAGIC=3544415697643130707ull,RT_MAGIC_DEAD=3472358103605202771ull;
+static uint64_t heads[20];static int rejected;static void *owned;
+long _sov_block_owned(void *p){return p==owned;}
 extern long smallkeep(long);
 long smallkeep_slow(long v){(void)v;rejected++;return 77;}
 extern char *smallcat(char *,char *);extern int smallfree(void *);
@@ -39,7 +40,7 @@ int main(void){
  CHECK(mprotect(a,4096,0)==0&&mprotect(a+8192,4096,0)==0);
  CHECK(mprotect(b,4096,0)==0&&mprotect(b+8192,4096,0)==0);
  rt_base=(uintptr_t)heads;
- unsigned char *out=pool+64;
+ unsigned char *out=pool+64;owned=out;
  for(int la=0;la<16;la++)for(int lb=0;lb<16;lb++)for(int end=0;end<2;end++){
    char *sa=(char*)a+(end?8192-la-1:4096+17);
    char *sb=(char*)b+(end?8192-lb-1:4096+23);
@@ -126,7 +127,11 @@ int main(void){
    rejected=0;int inside=pubs[i]>=4096&&pubs[i]<4224;
    CHECK(smallkeep(pubs[i])==(inside?77:0)&&rejected==inside);
  }
- rt_base=0;rejected=0;CHECK(smallfree(out)==0&&rejected==0);
+ rt_over_count=1;rejected=0;
+ CHECK(smallkeep(123)==77&&rejected==1);
+ rt_over_count=0;
+ owned=0;rejected=0;CHECK(smallfree(out)==91&&rejected==1);
+ rt_base=0;rejected=0;CHECK(smallfree(out)==91&&rejected==1);
  munmap(a,12288);munmap(b,12288);munmap(pool,4096);puts("guarded small runtime passed");return 0;
 }
 """
@@ -136,30 +141,31 @@ def main():
     cc=ROOT/a.compiler;asm=(ROOT/'tools/fast/kernels_small_runtime.S').read_text();rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-small-') as td:
         t=Path(td);c=t/'check.c';c.write_text(HARNESS)
-        for name,src in [('native',asm),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
+        for name,src in [('native',asm),('missing-block-ownership',asm.replace('    call _sov_block_owned','    mov eax,1',1)),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-overflow-ownership',asm.replace('    jne .Lkeepslow\n','    nop\n',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
             path=t/(name+'.S');path.write_text(src.replace('call _sov_dict_probe','call dictprobe')+'\n.section .text.smallkeep,\"ax\",@progbits\njmp smallkeep_slow\n.section .text.dictdispatch,"ax",@progbits\nxor eax,eax\nret\n.section .text.dictget,"ax",@progbits\nxor eax,eax\nret\n.text\njmp smallcat_slow\n.section .text.smallfree,"ax",@progbits\njmp smallfree_slow\n.section .text.smalllen,"ax",@progbits\njmp smalllen_slow\n.section .text.smallalloc,"ax",@progbits\njmp smallalloc_slow\n.section .text.smallnum,"ax",@progbits\njmp smallnum_slow\n.section .text.dictprobe,"ax",@progbits\njmp dictprobe_slow\n.section .text.dictslot,"ax",@progbits\njmp dictslot_slow\n.section .note.GNU-stack,"",@progbits\n')
             out=t/name;p=run(['gcc','-O2','-no-pie',c,path,'-o',out]);assert p.returncode==0,(name,p.stderr)
             p=run([out]);assert (p.returncode==0)==(name=='native'),(name,p.returncode,p.stdout,p.stderr)
             rows.append(dict(name=name,expected_rejection=name!='native',passed=True))
         source='''use string
 main:
-    p: _sov_class_alloc(16)
-    i: 0
-    as long as i < 16
-        poke_byte(p,i,123)
-        i: i + 1
-    _sov_free(p)
-    i: 0
-    sum: 0
-    as long as i < 16
-        sum: sum + peek_byte(p,i)
-        i: i + 1
-    print sum
-    print _sov_class_alloc(16) is p
-    a: str_cat("hello", " world")
-    print str_len(a)
-    _sov_free(a)
-    print _sov_class_alloc(16) is a
+    unsafe:
+        p: _sov_class_alloc(16)
+        i: 0
+        as long as i < 16
+            poke_byte(p,i,123)
+            i: i + 1
+        _sov_free(p)
+        i: 0
+        sum: 0
+        as long as i < 16
+            sum: sum + peek_byte(p,i)
+            i: i + 1
+        print sum
+        print _sov_class_alloc(16) is p
+        a: str_cat("hello", " world")
+        print str_len(a)
+        _sov_free(a)
+        print _sov_class_alloc(16) is a
 '''
         s=t/'integration.sov';s.write_text(source);out=t/'integration'
         p=run([cc,s,'-o',out]);assert p.returncode==0,p.stderr
@@ -167,35 +173,36 @@ main:
         rows.append(dict(name='compiled-runtime-wipe-and-last',passed=True))
         s.write_text('''use dict
 main:
-    d: dict_new()
-    i: 0
-    as long as i < 17
-        d: dict_set(d,"prefix" + "",i)
-        i: i + 1
-    d: dict_set(d,"a",1)
-    d: dict_set(d,"b",2)
-    d: dict_set(d,"c",3)
-    d: dict_set(d,"d",4)
-    d: dict_set(d,"e",5)
-    d: dict_set(d,"f",6)
-    d: dict_set(d,"g",7)
-    d: dict_set(d,"h",8)
-    d: dict_set(d,"i",9)
-    d: dict_set(d,"j",10)
-    d: dict_set(d,"k",11)
-    d: dict_set(d,"l",12)
-    d: dict_set(d,"m",13)
-    d: dict_set(d,"n",14)
-    d: dict_set(d,"o",15)
-    print _sov_dict_set_fast(d,"p",16) is d
-    print dict_get(d,"p")
+    unsafe:
+        d: dict_new()
+        i: 0
+        as long as i < 17
+            d: dict_set(d,"prefix" + "",i)
+            i: i + 1
+        d: dict_set(d,"a",1)
+        d: dict_set(d,"b",2)
+        d: dict_set(d,"c",3)
+        d: dict_set(d,"d",4)
+        d: dict_set(d,"e",5)
+        d: dict_set(d,"f",6)
+        d: dict_set(d,"g",7)
+        d: dict_set(d,"h",8)
+        d: dict_set(d,"i",9)
+        d: dict_set(d,"j",10)
+        d: dict_set(d,"k",11)
+        d: dict_set(d,"l",12)
+        d: dict_set(d,"m",13)
+        d: dict_set(d,"n",14)
+        d: dict_set(d,"o",15)
+        print _sov_dict_set_fast(d,"p",16) is d
+        print dict_get(d,"p")
 '''.replace('"prefix" + ""','"prefix"'))
         p=run([cc,s,'-o',out]);assert p.returncode==0,p.stderr
         p=run([out]);assert p.returncode==0 and p.stdout==b'1\n16\n',(p.returncode,p.stdout,p.stderr)
         rows.append(dict(name='compiled-native-dictionary-success',passed=True))
 
         for name,edit,code in [('misaligned','_sov_free(p + 1)',71),('double','_sov_free(p)\n    _sov_free(p)',73),('magic','poke_i64(p,0 - 8,0)\n    _sov_free(p)',72),('capacity','poke_i64(p,0 - 32,32)\n    _sov_free(p)',74),('class','poke_i64(p,0 - 24,20)\n    _sov_free(p)',74)]:
-            s.write_text('main:\n    p: _sov_class_alloc(16)\n    '+edit+'\n');p=run([cc,s,'-o',out]);assert p.returncode==0,(name,p.stderr)
+            s.write_text('main:\n    unsafe:\n        p: _sov_class_alloc(16)\n        '+edit.replace('\n    ','\n        ')+'\n');p=run([cc,s,'-o',out]);assert p.returncode==0,(name,p.stderr)
             p=run([out]);assert p.returncode==code,(name,p.returncode,p.stdout,p.stderr)
             rows.append(dict(name='diagnostic-'+name,exit=code,passed=True))
     report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),assembly_sha256=hashlib.sha256(asm.encode()).hexdigest(),cases=rows,passed=True)

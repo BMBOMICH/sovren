@@ -26,55 +26,60 @@ def main():
     c: 0
     i: start
     as long as i < n
-        if peek_byte(p,i) is 10
+        unsafe:
+            byte: peek_byte(p,i)
+        if byte is 10
             c: c + 1
         i: i + 1
     return c
 """
         source=loop+"""main argc argv:
-    p: _sov_alloc(4096)
-    i: 0
-    as long as i < 4096
-        poke_byte(p,i,band(i,255))
-        i: i + 1
-    i: 0
-    as long as i < 130
-        print count(p,i,argc - 1)
-        i: i + 1
-    print count(p,4096,argc)
+    unsafe:
+        p: _sov_alloc(4096)
+        i: 0
+        as long as i < 4096
+            poke_byte(p,i,band(i,255))
+            i: i + 1
+        i: 0
+        as long as i < 130
+            print count(p,i,argc - 1)
+            i: i + 1
+        print count(p,4096,argc)
 """
         want=''.join(str(sum((j&255)==10 for j in range(n)))+'\n' for n in range(130))+'16\n'
         case('runtime-zero-short-odd-and-many-vectors',source,want,True)
         want_ne=''.join(str(sum((j&255)!=10 for j in range(n)))+'\n' for n in range(130))+'4079\n'
         case('not-equal-and-nonzero-origin',source.replace(' is 10',' is not 10'),want_ne,True)
-        case('commuted-byte-predicate',source.replace('peek_byte(p,i) is 10','10 is peek_byte(p,i)'),want,True)
+        case('commuted-byte-predicate',source.replace('byte is 10','10 is byte'),want,True)
         guard=loop+"""main argc argv:
-    p: syscall(9,0,12288,3,34,0 - 1,0)
-    unused: syscall(10,p,4096,0,0,0,0)
-    unused: syscall(10,p + 8192,4096,0,0,0,0)
-    i: 0
-    as long as i < 4096
-        poke_byte(p + 4096,i,10)
-        i: i + 1
-    print count(p + 8192 - 127,127,argc - 1)
-    print count(p + 8192,0,argc - 1)
-    unused: syscall(11,p,12288,0,0,0,0)
+    unsafe:
+        p: syscall(9,0,12288,3,34,0 - 1,0)
+        unused: syscall(10,p,4096,0,0,0,0)
+        unused: syscall(10,p + 8192,4096,0,0,0,0)
+        i: 0
+        as long as i < 4096
+            poke_byte(p + 4096,i,10)
+            i: i + 1
+        print count(p + 8192 - 127,127,argc - 1)
+        print count(p + 8192,0,argc - 1)
+        unused: syscall(11,p,12288,0,0,0,0)
 """
         case('guard-pages-exact-end-and-zero-no-read',guard,'127\n0\n',True)
         base=loop+"""main argc argv:
-    p: _sov_alloc(128)
-    i: 0
-    as long as i < 128
-        poke_byte(p,i,10)
-        i: i + 1
-    print count(p,argc + 64,0)
+    unsafe:
+        p: _sov_alloc(128)
+        i: 0
+        as long as i < 128
+            poke_byte(p,i,10)
+            i: i + 1
+        print count(p,argc + 64,0)
 """
         case('literal-zero-trip',base.replace('argc + 64','0'),'0\n',True)
         case('negative-bound',base.replace('argc + 64','0 - argc'),'0\n',True)
         case('overflow-falls-back-to-original-trap',base.replace('c: 0','c: 9223372036854775806'),'',True,True)
         case('negative-accumulator',base.replace('c: 0','c: 0 - 100'),'-35\n',True)
         case('float-local-survives-prefix',base.replace('    c: 0','    f: 1.25\n    c: 0').replace('    return c','    print f + 2.0\n    return c'),'4614500768194494464\n65\n',True)
-        case('extra-observable-memory-store',base.replace('        i: i + 1\n    return','        poke_byte(p,127,3)\n        i: i + 1\n    return'),'65\n',False)
+        case('extra-observable-memory-store',base.replace('        i: i + 1\n    return','        unsafe:\n            poke_byte(p,127,3)\n        i: i + 1\n    return'),'65\n',False)
         case('extra-unused-checked-trap',base.replace('        i: i + 1\n    return','        unused: 9223372036854775807 + i\n        i: i + 1\n    return'),'',False,True)
         case('extra-counter-update',base.replace('        i: i + 1\n    return','        c: c + 1\n        i: i + 1\n    return'),'130\n',False)
         case('byte-constant-outside-range',base.replace(' is 10',' is 256'),'0\n',False)

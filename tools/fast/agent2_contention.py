@@ -53,6 +53,9 @@ def entry(data):
         seed=args+5+struct.unpack_from('<i',data,args+1)[0]
         assert 0<=seed<len(data) and data[seed:seed+4]==bytes.fromhex('f30f1efa')
         args+=5
+    elif data[args:args+5]==bytes.fromhex('0f1f440000'):
+        # Exact five-byte NOP emitted when no live task needs a seed.
+        args+=5
     reload=bytes.fromhex('488b3c24488d742408')
     assert data[args:args+9]==reload,data[ep:ep+50].hex()
     call=args+9

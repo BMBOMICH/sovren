@@ -87,17 +87,21 @@ main argc argv:
 ''','',True,True)
         case('text-type-marker-and-wrappers','''use string
 main:
-    print str_cat("hello", " world")
-    print str_len(str_cat("", "abcd"))
+    unsafe:
+        print str_cat("hello", " world")
+        print str_len(str_cat("", "abcd"))
 ''','hello world\n4\n',True)
         case('seven-args-float-and-readonly-data','''use string
 choose a b c d e f g:
     if a is 0
-        return str_len("hello") + b + c
+        unsafe:
+            length: str_len("hello")
+        return length + b + c
     return d + e + f + g
 main argc argv:
-    print choose(0,argc,3,4,5,6,7)
-    print choose(1,argc,3,4,5,6,7)
+    unsafe:
+        print choose(0,argc,3,4,5,6,7)
+        print choose(1,argc,3,4,5,6,7)
 ''','9\n22\n')
     report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')

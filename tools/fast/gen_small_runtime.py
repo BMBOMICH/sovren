@@ -19,7 +19,7 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--write',action='store_true');a=ap.parse_args()
     lines=['emit_rt_small:','  if need_rt is 0','    return 0']
     with tempfile.TemporaryDirectory(prefix='sov-small-runtime-') as td:
-        obj=Path(td)/'a.o';run('as','--64','-o',obj,ROOT/'kernels_small_runtime.S')
+        obj=Path(td)/'a.o';run('gcc','-c','-x','assembler-with-cpp','-DSOV_TLS_RUNTIME','-o',obj,ROOT/'kernels_small_runtime.S')
         for name,section,target,slow,argc in [('cat','.text','_sov_strcat','_sov_strcat_slow',2),('free','.text.smallfree','_sov_free','_sov_free_slow',1),('len','.text.smalllen','_sov_strlen','_sov_strlen_slow',1),('alloc','.text.smallalloc','_sov_class_alloc','_sov_class_alloc_slow',1),('dictprobe','.text.dictprobe','_sov_dict_probe','_sov_dict_probe_slow',3),('dictslot','.text.dictslot','_sov_dict_slot','_sov_dict_slot_slow',3),('num','.text.smallnum','_sov_num_text','_sov_num_text_slow',1),('dictset','.text.dictset','_sov_dict_set_fast','_sov_dict_set_fast_slow',3),('dictdispatch','.text.dictdispatch','_sov_dict_set','_sov_dict_set_slow',3),('dictget','.text.dictget','_sov_dict_get','_sov_dict_get_slow',2),('keep','.text.smallkeep','_sov_keep_if_heap','_sov_keep_if_heap_slow',1)]:
             blob=run('objcopy','-O','binary','--only-section='+section,obj,'/dev/stdout')
             relocs=[];active=False

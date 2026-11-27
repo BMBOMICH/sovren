@@ -34,10 +34,14 @@ TASK = '''multiply left right result dimension:
             as long as inner < dimension
                 first: row * dimension + inner
                 second: inner * dimension + column
-                total: total + peek_i64(left,first * 8) * peek_i64(right,second * 8)
+                unsafe:
+                    lhs: peek_i64(left,first * 8)
+                    rhs: peek_i64(right,second * 8)
+                total: total + lhs * rhs
                 inner: inner + 1
             output: row * dimension + column
-            poke_i64(result,output * 8,total)
+            unsafe:
+                poke_i64(result,output * 8,total)
             column: column + 1
         row: row + 1
     return 0

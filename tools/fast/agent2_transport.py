@@ -16,7 +16,7 @@ IO='''readn p n:
                 return 0
             i: i + r
         return 1
-send p n:
+transport_write p n:
     unsafe:
         i: 0
         as long as i < n
@@ -75,9 +75,9 @@ SOV='use tls\n'+IO+'''main:
         elapsed: now(ts) - start
         poke_i64(h,0,elapsed)
         poke_i64(h,8,n)
-        send(h,16)
+        transport_write(h,16)
         if n > 0 and n <= cap
-            send(out,n)
+            transport_write(out,n)
         if n <= 0
             return 6
 '''

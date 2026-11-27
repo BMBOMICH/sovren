@@ -1,3 +1,12 @@
+#ifdef SOV_TLS_RUNTIME
+#define RT_BASE gs:[8]
+#define RT_OFF gs:[16]
+#define RT_LAST gs:[40]
+#else
+#define RT_BASE [rip+rt_base]
+#define RT_OFF [rip+rt_off]
+#define RT_LAST [rip+rt_last]
+#endif
 .intel_syntax noprefix
 .text
 .global smallcat
@@ -7,10 +16,10 @@ smallcat:
     jl .Lslow
     cmp rsi,4096
     jl .Lslow
-    mov rcx,[rip+rt_base]
+    mov rcx,RT_BASE
     test rcx,rcx
     jz .Lslow
-    cmp rdi,[rip+rt_last]
+    cmp rdi,RT_LAST
     je .Lslow
     mov eax,edi
     and eax,4095
@@ -44,7 +53,7 @@ smallcat:
     mov [rcx+r10*8],rdx
     mov rdx,[rip+RT_MAGIC]
     mov [rax-8],rdx
-    mov [rip+rt_last],rax
+    mov RT_LAST,rax
     mov r11,rax
     mov r10,rdi
     mov ecx,r8d
@@ -93,9 +102,15 @@ smallfree:
     jz .Lfzero
     test dil,15
     jnz .Lfslow
-    mov rax,[rip+rt_base]
+    mov rax,RT_BASE
     test rax,rax
-    jz .Lfzero
+    jz .Lfslow
+    push rdi
+    call _sov_block_owned
+    pop rdi
+    test rax,rax
+    jz .Lfslow
+    mov rax,RT_BASE
     mov r8,[rip+RT_MAGIC]
     cmp [rdi-8],r8
     jne .Lfslow
@@ -117,9 +132,9 @@ smallfree:
     mov rdx,[rax+rcx*8]
     mov [rdi-16],rdx
     mov [rax+rcx*8],rdi
-    cmp [rip+rt_last],rdi
+    cmp RT_LAST,rdi
     jne .Lfzero
-    mov qword ptr [rip+rt_last],0
+    mov qword ptr RT_LAST,0
 .Lfzero:
     xor eax,eax
     ret
@@ -154,7 +169,7 @@ smallalloc:
     endbr64
     cmp rdi,256
     jg .Laslow
-    mov rax,[rip+rt_base]
+    mov rax,RT_BASE
     test rax,rax
     jz .Laslow
     xor ecx,ecx
@@ -171,7 +186,7 @@ smallalloc:
     mov [rax+rcx*8],r8
     mov r8,[rip+RT_MAGIC]
     mov [rdx-8],r8
-    mov [rip+rt_last],rdx
+    mov RT_LAST,rdx
     mov rax,rdx
     ret
 .Laslow:
@@ -619,10 +634,10 @@ smallkeep:
     endbr64
     cmp qword ptr [rip+rt_over_count],0
     jne .Lkeepslow
-    cmp rdi,[rip+rt_base]
+    cmp rdi,RT_BASE
     jl .Lkeepzero
-    mov rax,[rip+rt_base]
-    add rax,[rip+rt_off]
+    mov rax,RT_BASE
+    add rax,RT_OFF
     jo .Lkeepslow
     cmp rdi,rax
     jge .Lkeepzero

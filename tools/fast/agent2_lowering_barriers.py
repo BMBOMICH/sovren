@@ -29,28 +29,35 @@ rr_rex g e:
         x: bor(x,4)
     if e >= 8
         x: bor(x,1)
-    poke_byte(code,clen,x)
+    unsafe:
+        poke_byte(code,clen,x)
     clen: clen + 1
     return 0
 rr_me op g e:
-    dummy: rr_rex(g,e)
-    poke_byte(code,clen,op)
-    poke_byte(code,clen + 1,bor(192,bor(bshl(band(g,7),3),band(e,7))))
+    unsafe:
+        dummy: rr_rex(g,e)
+    unsafe:
+        poke_byte(code,clen,op)
+        poke_byte(code,clen + 1,bor(192,bor(bshl(band(g,7),3),band(e,7))))
     clen: clen + 2
     return 0
 mov_rr d s:
-    return rr_me(137,s,d)
+    unsafe:
+        result: rr_me(137,s,d)
+    return result
 main argc argv:
-    code: _sov_alloc(4096)
+    unsafe:
+        code: _sov_alloc(4096)
     d: 0
     as long as d < 16
         s: 0
         as long as s < 16
             clen: 0
-            mov_rr(d,s)
-            print peek_byte(code,0)
-            print peek_byte(code,1)
-            print peek_byte(code,2)
+            unsafe:
+                mov_rr(d,s)
+                print peek_byte(code,0)
+                print peek_byte(code,1)
+                print peek_byte(code,2)
             print clen
             s: s + 1
         d: d + 1
@@ -92,31 +99,39 @@ main argc argv:
             print('ok',name,flush=True)
         case('all-256-register-encodings-cross-publication',rr,expected)
         case('native-matrix-cost-survives-summary-cleanup',MATRIX_TASK+"""main:
-    a: _sov_alloc(72)
-    b: _sov_alloc(72)
-    c: _sov_alloc(72)
+    unsafe:
+        a: _sov_alloc(72)
+        b: _sov_alloc(72)
+        c: _sov_alloc(72)
     i: 0
     as long as i < 9
-        poke_i64(a,i * 8,1)
-        poke_i64(b,i * 8,1)
+        unsafe:
+            poke_i64(a,i * 8,1)
+            poke_i64(b,i * 8,1)
         i: i + 1
-    multiply(a,b,c,3)
-    print peek_i64(c,0)
-    print peek_i64(c,64)
+    unsafe:
+        multiply(a,b,c,3)
+        print peek_i64(c,0)
+        print peek_i64(c,64)
 """,'3\n3\n',matrix=True)
 
         case('seven-live-arguments-and-heap-mark', '''published: 0
 work a b c d e f g:
-    p: _sov_alloc(32)
+    unsafe:
+        p: _sov_alloc(32)
     x: a + 10
     y: b + 20
     z: c + 30
     published: p
-    poke_i64(p,0,x + y + z)
-    return peek_i64(p,0) + d + e + f + g
+    value: x + y + z
+    unsafe:
+        poke_i64(p,0,value)
+        got: peek_i64(p,0)
+    return got + d + e + f + g
 main argc argv:
-    print work(argc,2,3,4,5,6,7)
-    print work(argc + 100,2,3,4,5,6,7)
+    unsafe:
+        print work(argc,2,3,4,5,6,7)
+        print work(argc + 100,2,3,4,5,6,7)
 ''','88\n188\n',cold=True)
         arithmetic='''calc x y:
     a: x + y
@@ -161,13 +176,16 @@ work p n:
     i: 0
     as long as i < n
         g: i
-        poke_i64(p,0,total)
-        total: total + n + peek_i64(p,0)
+        unsafe:
+            poke_i64(p,0,total)
+            got: peek_i64(p,0)
+        total: total + n + got
         i: i + 1
     return total + n
 main argc argv:
-    p: _sov_alloc(16)
-    print work(p,argc + 4)
+    unsafe:
+        p: _sov_alloc(16)
+        print work(p,argc + 4)
 """,'160\n',cold=True)
         case('untaken-cold-branch', '''calc x y:
     if x > 1

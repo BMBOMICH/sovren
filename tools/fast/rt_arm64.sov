@@ -858,7 +858,11 @@ _sov_block_owned p:
         # Slabs never unmap. Reuse the last validated slab range on churn, while
         # retaining the exact slot boundary check before touching p's header.
         if rt_free_span > 0
+            if p is rt_free_span + 32
+                return 1
             k: peek_i64(rt_free_span, 8)
+            if k < 0 or k > 19
+                return 0
             cap: bshl(16, k)
             slot: cap + 32
             size: 4096
@@ -885,6 +889,10 @@ _sov_block_owned p:
             b: peek_i64(rt_sr, 16 + i * 16)
             n: peek_i64(rt_sr, 24 + i * 16)
             if p >= b + 32 and p < b + n
+                # Registry provenance establishes the first payload without
+                # trusting its mutable header; free validates the header next.
+                if p is b + 32
+                    return 1
                 k: peek_i64(b, 8)
                 if k is 0 - 2
                     return p is b + 32

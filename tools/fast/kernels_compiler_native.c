@@ -123,7 +123,7 @@ I k_compiler_sr(I f,I n){
   return 0;
 }
 static inline __attribute__((always_inline)) int iscall(I op){
-  return op>=0&&op<64&&(((U)2017614832085237760>>op)&1);
+  return op>=0&&op<64&&(((U)2017614832353673216>>op)&1);
 }
 static inline __attribute__((always_inline)) int defs(I op){
   return op<64&&(((U)288057151161630712>>op)&1);
