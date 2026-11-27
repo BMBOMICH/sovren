@@ -2,19 +2,22 @@ p5_dynamic: 0
 arm_ex_type: 0
 pw_addr: 0
 P3_ENUMCAP: 64
-TX_LOCAL: 523000000
-TX_RESULT: 523262144
-TX_PARAM: 523278528
-TX_STRUCT: 523409600
-TX_FIELD: 523475136
-TX_GLOBAL: 523573440
-TX_VARIANT: 523589824
-TX_ENUM: 523622592
-TX_BIND: 523623000
-TX_SCOPE: 523700000
-TX_EPOCH: 523962144
-TX_ENUM_NAMES: 523962208
-TX_CHECK: 524050000
+# P5 tables occupy 413..432 MiB, after the optimizer/exception tables.
+# Keep this slab compact so native compilation with imports fits the same
+# 1 GiB process cap under QEMU, without changing any table capacity.
+TX_LOCAL: 413000000
+TX_RESULT: 413262144
+TX_PARAM: 413278528
+TX_STRUCT: 413409600
+TX_FIELD: 413475136
+TX_GLOBAL: 413573440
+TX_VARIANT: 413589824
+TX_ENUM: 413622592
+TX_BIND: 413623000
+TX_SCOPE: 413700000
+TX_EPOCH: 413962144
+TX_ENUM_NAMES: 413962208
+TX_CHECK: 414050000
 TX_CHECKCAP: 16384
 tx_checks: 0
 tx_saved_bytes: 0
@@ -23,27 +26,27 @@ tx_state: 0
 tx_fields: 0
 tx_type: 0
 tx_call_id: 0
-TX_TLS: 524320000
-EX_BLOCK: 524340000
-EX_JUMP: 524342048
+TX_TLS: 414320000
+EX_BLOCK: 414340000
+EX_JUMP: 414342048
 ex_enabled: 0
 ex_slot: 0
 ex_jumps: 0
 ex_defer: 0
-EX_MAY: 524474000
-EX_DCALL: 524491000
+EX_MAY: 414474000
+EX_DCALL: 414491000
 ex_dcalls: 0
-EX_EDGE: 524560000
+EX_EDGE: 414560000
 ex_edges: 0
 nt_enabled: 0
 nt_cabi: 0
-NT_ROOT: 524830000
-NT_EFFECT: 524847000
-NT_GLOBAL: 524864000
-NT_EDGE: 524881000
+NT_ROOT: 414830000
+NT_EFFECT: 414847000
+NT_GLOBAL: 414864000
+NT_EDGE: 414881000
 nt_edges: 0
-FF_DECL: 526000000
-FF_LIB: 526400000
+FF_DECL: 416000000
+FF_LIB: 416400000
 ff_libs: 0
 ff_used: 0
 ff_str: 0
@@ -56,18 +59,18 @@ ff_dyn: 0
 ff_dynsz: 0
 ff_ro: 0
 ff_done: 0
-TX_REGIONS: 526410000
+TX_REGIONS: 416410000
 tx_typing: 0
-SEC_META: 526420000
-TR_END: 527470000
-TR_SEEN: 527473000
+SEC_META: 416420000
+TR_END: 417470000
+TR_SEEN: 417473000
 sec_build: 0
 ITER_BASE: 1073741824
 sec_frame: 0
-GP_DECL: 538000000
-GP_NODES: 529100000
-GP_IMPL: 533300000
-GP_INST: 533400000
+GP_DECL: 428000000
+GP_NODES: 419100000
+GP_IMPL: 423300000
+GP_INST: 423400000
 gp_open: 0
 gp_mode: 0
 gp_nodes: 0
@@ -75,20 +78,20 @@ gp_decl: 0
 gp_impls: 0
 gp_instances: 0
 gp_depth: 0
-GE_DECL: 534000000
-GE_VARS: 535100000
-GE_VARIANT: 535200000
-GE_INST: 535400000
-GE_MATCH: 535401000
+GE_DECL: 424000000
+GE_VARS: 425100000
+GE_VARIANT: 425200000
+GE_INST: 425400000
+GE_MATCH: 425401000
 ge_open: 0
 ge_variants: 0
-AF_DECL: 537000000
-AF_PATCH: 537300000
+AF_DECL: 427000000
+AF_PATCH: 427300000
 FUT_BASE: 262144
 af_task: 0
 af_pending: 0
 af_patches: 0
-GP_SCHEMA: 539600000
+GP_SCHEMA: 429600000
 gp_schemas: 0
 gp_propagate: 0
 p3_sym_enum: 0
@@ -130,9 +133,9 @@ arm_ex_defer: 0
 IROP_F2I: 54
 
 MX_STATE: 401000000
-MX_ARMS: 541000000
-MX_HOLES: 541100000
-MX_JUMPS: 541200000
+MX_ARMS: 431000000
+MX_HOLES: 431100000
+MX_JUMPS: 431200000
 mx_depth: 0
 
 # ARM64 optimizer scratch: anonymous memory, never a persisted cache.
@@ -198,7 +201,7 @@ BASE: 4194304
 # into DATA_AT (N34).  Code, raw input and the normalised stream each own a
 # separate window above the old arena end, so they can never overlap.  Only
 # touched pages cost RAM.
-ARENA_LEN: 545259520
+ARENA_LEN: 436207616
 CODE_AT: 134217728
 CODE_CAP: 67108864
 # P2.1-P2.3 substrate: per-function CFG and SSA scratch, then the linear IR and
@@ -884,8 +887,8 @@ core_init:
   cf_n: 0
   psn_n: 0
   loc_n: 0
-  p3_sym_enum: arena + 540000000
-  p3_loc_enum: arena + 540300000
+  p3_sym_enum: arena + 430000000
+  p3_loc_enum: arena + 430300000
   p3_enum_counts: arena + ENUM_AT
   bad: 0
   return 0
@@ -5011,10 +5014,10 @@ intr_syscall:
   gp: 0
   gl: 0
   if gn is 198
-    gp: arena + NAME_AT + 352
+    gp: "_sov_net_allowed"
     gl: 16
   if gn is 56
-    gp: arena + NAME_AT + 384
+    gp: "_sov_fs_allowed"
     gl: 15
   if gp is not 0
     call_name(gp, gl, 0)
