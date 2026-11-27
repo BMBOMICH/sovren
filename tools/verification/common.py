@@ -29,6 +29,15 @@ def sha(data):
 
 def pins(paths=INPUTS):
     result = {p: sha((ROOT / p).read_bytes()) for p in paths}
+    # The authored grammar is authoritative input. The renderer-owned block
+    # depends on this report, so exclude only that block to avoid a hash cycle.
+    import re
+    grammar = (ROOT / "SYNTAX.md").read_bytes()
+    begin, end = b"<!-- FINAL-EVIDENCE:BEGIN -->", b"<!-- FINAL-EVIDENCE:END -->"
+    if grammar.count(begin) != grammar.count(end) or grammar.count(begin) > 1:
+        raise ValueError("invalid generated grammar evidence boundaries")
+    grammar = re.sub(re.escape(begin) + rb".*?" + re.escape(end), b"", grammar, flags=re.S)
+    result["@syntax-authority"] = sha(grammar.rstrip() + b"\n")
     library = sorted((ROOT / "library").rglob("*.sov"))
     inventory = "\\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library)
     result["@library-tree"] = sha(inventory.encode())

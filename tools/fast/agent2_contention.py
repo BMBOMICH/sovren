@@ -8,12 +8,13 @@ import argparse,hashlib,json,os,resource,statistics,struct,subprocess,tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 SOV='''main p n:
-    i: 0
-    sum: 0
-    as long as i < n
-        sum: sum + atomic_add(p,1)
-        i: i + 1
-    return sum
+    unsafe:
+        i: 0
+        sum: 0
+        as long as i < n
+            sum: sum + atomic_add(p,1)
+            i: i + 1
+        return sum
 '''
 C=r'''#define _GNU_SOURCE
 #include <elf.h>
@@ -44,15 +45,22 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def entry(data):
     ep=struct.unpack_from('<Q',data,24)[0]
-    # Resolve only documented entry instruction sequences; do not scan for a
-    # coincidental call byte in immediate data. Both entries reload ABI args.
-    prefix=bytes.fromhex('f30f1efa488b3c24488d742408')
-    assert data[ep:ep+len(prefix)]==prefix,data[ep:ep+40].hex()
-    if data[ep+13]==0xe8 and data[ep+18:ep+28]==bytes.fromhex('488b3c24488d742408e8'):
-        call=ep+27
+    # Decode only the documented straight-line startup instructions. A new
+    # CSPRNG seed call may precede the two ABI argument reloads.
+    assert data[ep:ep+4]==bytes.fromhex('f30f1efa'),data[ep:ep+40].hex()
+    args=ep+4
+    if data[args]==0xe8:
+        seed=args+5+struct.unpack_from('<i',data,args+1)[0]
+        assert 0<=seed<len(data) and data[seed:seed+4]==bytes.fromhex('f30f1efa')
+        args+=5
+    reload=bytes.fromhex('488b3c24488d742408')
+    assert data[args:args+9]==reload,data[ep:ep+50].hex()
+    call=args+9
+    if data[call]==0xe8 and data[call+5:call+14]==reload and data[call+14]==0xe8:
+        call+=14
     else:
-        assert data[ep+13:ep+16]==bytes.fromhex('5756e8') and data[ep+20:ep+23]==bytes.fromhex('5e5fe8'),data[ep:ep+40].hex()
-        call=ep+22
+        assert data[call:call+3]==bytes.fromhex('5756e8') and data[call+7:call+10]==bytes.fromhex('5e5fe8'),data[ep:ep+50].hex()
+        call+=9
     at=call+5+struct.unpack_from('<i',data,call+1)[0]
     assert data[at:at+4]==bytes.fromhex('f30f1efa') and bytes.fromhex('f0480fc1') in data[at:]
     return at

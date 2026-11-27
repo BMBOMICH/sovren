@@ -196,7 +196,8 @@ def main():
     output("THREAT_MODEL.md","\n".join(threat),a.check)
     syntax=["## Verification scope",summary,"",
             "The grammar above remains the language authority. The 233-case retained",
-            "corpus keeps its source bytes; the canonical policy reports retired mode",
+            "corpus retains explicit migration records and exact independent oracles;",
+            "the canonical policy reports retired mode",
             "flags and removed syntax as explicit negative tests. Those rejection cases",
             "are counted separately from accepted execution and checked runtime traps.",
             "Unsupported native constructs remain failures; no source rewriting is used.",

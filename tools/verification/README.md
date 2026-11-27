@@ -18,7 +18,10 @@ policy changes retired CLI modes and removed syntax into rejection cases.
 Explicit per-fixture canonical oracles reconcile the historical numeric
 text-cast and uncaught-exception expectations with the documented pointer
 cast and private exception contracts; both historical and canonical results
-are reported. Source bytes are never rewritten. Reports distinguish accepted programs,
+are reported. The corpus records explicit source migrations, including lexical unsafe blocks
+on raw-ABI fixtures and identifier-only updates for reserved constructors. It
+retains prior hashes and the exact original output/exit oracles. No compiler or
+runtime source rewriting is used. Reports distinguish accepted programs,
 expected rejections and checked runtime traps. --policy historical preserves
 the earlier oracle and exposes its conflict with the zero-sugar contract.
 
@@ -89,3 +92,15 @@ collection gates execute concrete APIs with independent expected results.
 
 The immutable assembler under `sovren-assembler/` is the byte-locked baseline
 supplied with this workspace, retained for independent translation-speed checks.
+
+
+Domain acceptance reads only temporary measurements produced earlier in the
+same coordinator invocation. It requires every named regex/LZ4/HTTP/TLS/thread
+row, at least three paired fresh samples, independent oracle success and the
+original parity ceilings. Historical owner reports cannot qualify a domain.
+The authored portion of SYNTAX.md is hashed as an input; only its renderer-owned
+evidence block is excluded to avoid circular evidence dependencies.
+
+Every Python gate runs through bounded_python.py. The 15-second watchdog's
+SIGTERM unwinds Python finally blocks, including gates that temporarily create
+raw ABI fixture modules outside TMPDIR. This does not extend any deadline.

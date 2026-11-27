@@ -8,72 +8,77 @@ import argparse,hashlib,json,os,resource,socket,ssl,statistics,struct,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 IO='''readn p n:
-    i: 0
-    as long as i < n
-        r: syscall(0,0,p + i,n - i,0,0,0)
-        if r <= 0
-            return 0
-        i: i + r
-    return 1
+    unsafe:
+        i: 0
+        as long as i < n
+            r: syscall(0,0,p + i,n - i,0,0,0)
+            if r <= 0
+                return 0
+            i: i + r
+        return 1
 send p n:
-    i: 0
-    as long as i < n
-        r: syscall(1,1,p + i,n - i,0,0,0)
-        if r <= 0
-            return 0
-        i: i + r
-    return 1
+    unsafe:
+        i: 0
+        as long as i < n
+            r: syscall(1,1,p + i,n - i,0,0,0)
+            if r <= 0
+                return 0
+            i: i + r
+        return 1
 now p:
-    syscall(228,1,p,0,0,0,0)
-    return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
+    unsafe:
+        syscall(228,1,p,0,0,0,0)
+        return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
 '''
 SOV='use tls\n'+IO+'''main:
-    h: _sov_alloc(32)
-    readn(h,32)
-    port: peek_i64(h,0)
-    mode: peek_i64(h,8)
-    cap: peek_i64(h,16)
-    cn: peek_i64(h,24)
-    if port < 1 or port > 65535 or cap < 1 or cap > 2097152 or cn < 0 or cn > 16384
-        return 2
-    cert: _sov_alloc(cn + 1)
-    readn(cert,cn)
-    if mode > 0
-        if tl_trust_add(cert) is not 1
-            return 3
-    out: _sov_alloc(cap + 1)
-    ts: _sov_alloc(16)
-    start: now(ts)
-    fd: sock_connect(127,0,0,1,port)
-    if fd < 0
-        return 4
-    req: "GET /audit HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n"
-    n: 0
-    if mode is 0
-        sent: 0
-        as long as sent < 40
-            r: sock_send_raw(fd,req + sent,40 - sent)
-            if r <= 0
-                return 5
-            sent: sent + r
-        as long as n < cap
-            r: sock_recv_raw(fd,out + n,cap - n)
-            if r <= 0
-                leave
-            n: n + r
-    if mode is 1
-        n: tl_client(fd,"localhost",req,out,cap)
-    if mode is 2
-        n: tl13_client(fd,"localhost",req,out,cap)
-    sock_close(fd)
-    elapsed: now(ts) - start
-    poke_i64(h,0,elapsed)
-    poke_i64(h,8,n)
-    send(h,16)
-    if n > 0 and n <= cap
-        send(out,n)
-    if n <= 0
-        return 6
+    unsafe:
+        h: _sov_alloc(32)
+        readn(h,32)
+        port: peek_i64(h,0)
+        mode: peek_i64(h,8)
+        cap: peek_i64(h,16)
+        cn: peek_i64(h,24)
+        if port < 1 or port > 65535 or cap < 1 or cap > 2097152 or cn < 0 or cn > 16384
+            return 2
+        cert: _sov_alloc(cn + 1)
+        readn(cert,cn)
+        tc: tl_new()
+        if mode > 0
+            if tl_trust_add(tc,cert,cn) is not 1
+                return 3
+        out: _sov_alloc(cap + 1)
+        ts: _sov_alloc(16)
+        start: now(ts)
+        fd: sock_connect(127,0,0,1,port)
+        if fd < 0
+            return 4
+        req: "GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n"
+        n: 0
+        if mode is 0
+            sent: 0
+            as long as sent < 40
+                r: sock_send_raw(fd,req + sent,40 - sent)
+                if r <= 0
+                    return 5
+                sent: sent + r
+            as long as n < cap
+                r: sock_recv_raw(fd,out + n,cap - n)
+                if r <= 0
+                    leave
+                n: n + r
+        if mode is 1
+            n: tl_client_ctx(tc,fd,"localhost",req,out,cap)
+        if mode is 2
+            n: tl13_client_ctx(tc,fd,"localhost",req,out,cap)
+        sock_close(fd)
+        elapsed: now(ts) - start
+        poke_i64(h,0,elapsed)
+        poke_i64(h,8,n)
+        send(h,16)
+        if n > 0 and n <= cap
+            send(out,n)
+        if n <= 0
+            return 6
 '''
 C=r'''/* Opaque public libssl ABI: the runtime is installed without dev headers. */
 typedef struct ssl_ctx_st SSL_CTX;

@@ -42,7 +42,7 @@ def command(profile, target):
     if profile.startswith("loop-"):
         return tool("loop_bench", "--only", profile[5:], "--repeat", "3")
     if profile == "domain-inventory":
-        return tool("agent2_domain_audit", "--inventory-only")
+        raise ValueError("domain inventory requires same-sweep aggregation")
     if profile == "cfi-hardware":
         return tool("cfi_hardware")
     raise ValueError(profile)
@@ -104,10 +104,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--aggregate", type=Path, help="coordinator-owned same-sweep domain measurements")
     args = parser.parse_args()
     constrain()
     before = pins()
     rows = []
+    if args.profile == "domain-inventory":
+        from domains import aggregate
+        try:
+            if args.aggregate is None:
+                raise ValueError("same-sweep domain measurements are required; historical reports cannot qualify")
+            rows = aggregate(args.aggregate, before)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            rows = [dict(name="complete-fresh-domain-evidence", passed=False, error=str(error))]
+        return report("strict-domain-inventory", rows, args.output, before,
+                      policy="all exact fresh domain rows and original parity ceilings; no historical report reuse")
+    if args.aggregate:
+        parser.error("--aggregate is reserved for domain inventory")
     with tempfile.TemporaryDirectory(prefix="sov-strict-metrics-") as td:
         target = Path(td) / "measurement.json"
         cmd = command(args.profile, target)

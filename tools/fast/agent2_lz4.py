@@ -4,72 +4,77 @@ import argparse,ctypes,hashlib,json,os,random,resource,statistics,struct,subproc
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 IO='''readn p n:
-    i: 0
-    as long as i < n
-        r: syscall(0,0,p + i,n - i,0,0,0)
-        if r <= 0
-            return 0
-        i: i + r
-    return 1
+    unsafe:
+        i: 0
+        as long as i < n
+            r: syscall(0,0,p + i,n - i,0,0,0)
+            if r <= 0
+                return 0
+            i: i + r
+        return 1
 send p n:
-    i: 0
-    as long as i < n
-        r: syscall(1,1,p + i,n - i,0,0,0)
-        if r <= 0
-            return 0
-        i: i + r
-    return 1
+    unsafe:
+        i: 0
+        as long as i < n
+            r: syscall(1,1,p + i,n - i,0,0,0)
+            if r <= 0
+                return 0
+            i: i + r
+        return 1
 now p:
-    syscall(228,1,p,0,0,0,0)
-    return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
+    unsafe:
+        syscall(228,1,p,0,0,0,0)
+        return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
 '''
 SOV='use lz4\n'+IO+'''main:
-    h: _sov_alloc(32)
-    readn(h,16)
-    n: peek_i64(h,0)
-    cn: peek_i64(h,8)
-    if n < 0 or n > 2097152 or cn < 0 or cn > 2110000
-        return 2
-    p: _sov_alloc(n + 1)
-    cp: _sov_alloc(cn + 1)
-    readn(p,n)
-    readn(cp,cn)
-    bound: lz4_bound(n)
-    packed: _sov_alloc(bound)
-    plain: _sov_alloc(n + 1)
-    cross: _sov_alloc(n + 1)
-    ts: _sov_alloc(16)
-    start: now(ts)
-    z: lz4_pack(p,n,packed,bound)
-    if z < 0
-        return 3
-    d: lz4_unpack(packed,z,plain,n)
-    elapsed: now(ts) - start
-    c: lz4_unpack(cp,cn,cross,n)
-    poke_i64(h,0,elapsed)
-    poke_i64(h,8,z)
-    poke_i64(h,16,d)
-    poke_i64(h,24,c)
-    send(h,32)
-    send(packed,z)
-    if d >= 0
-        send(plain,d)
-    if c >= 0
-        send(cross,c)
+    unsafe:
+        h: _sov_alloc(32)
+        readn(h,16)
+        n: peek_i64(h,0)
+        cn: peek_i64(h,8)
+        if n < 0 or n > 2097152 or cn < 0 or cn > 2110000
+            return 2
+        p: _sov_alloc(n + 1)
+        cp: _sov_alloc(cn + 1)
+        readn(p,n)
+        readn(cp,cn)
+        bound: lz4_bound(n)
+        packed: _sov_alloc(bound)
+        plain: _sov_alloc(n + 1)
+        cross: _sov_alloc(n + 1)
+        ts: _sov_alloc(16)
+        start: now(ts)
+        z: lz4_pack(p,n,packed,bound)
+        if z < 0
+            return 3
+        d: lz4_unpack(packed,z,plain,n)
+        elapsed: now(ts) - start
+        c: lz4_unpack(cp,cn,cross,n)
+        poke_i64(h,0,elapsed)
+        poke_i64(h,8,z)
+        poke_i64(h,16,d)
+        poke_i64(h,24,c)
+        send(h,32)
+        send(packed,z)
+        if d >= 0
+            send(plain,d)
+        if c >= 0
+            send(cross,c)
 '''
 INVALID='use lz4\n'+IO+'''main:
-    h: _sov_alloc(16)
-    readn(h,16)
-    n: peek_i64(h,0)
-    cap: peek_i64(h,8)
-    if n < 0 or n > 10000 or cap < 0 or cap > 10000
-        return 2
-    p: _sov_alloc(n + 1)
-    out: _sov_alloc(cap + 1)
-    readn(p,n)
-    result: lz4_unpack(p,n,out,cap)
-    poke_i64(h,0,result)
-    send(h,8)
+    unsafe:
+        h: _sov_alloc(16)
+        readn(h,16)
+        n: peek_i64(h,0)
+        cap: peek_i64(h,8)
+        if n < 0 or n > 10000 or cap < 0 or cap > 10000
+            return 2
+        p: _sov_alloc(n + 1)
+        out: _sov_alloc(cap + 1)
+        readn(p,n)
+        result: lz4_unpack(p,n,out,cap)
+        poke_i64(h,0,result)
+        send(h,8)
 '''
 C=r'''#include <stdint.h>
 #include <stdlib.h>

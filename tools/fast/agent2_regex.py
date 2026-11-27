@@ -5,37 +5,38 @@ from pathlib import Path
 from agent2_lz4 import IO
 ROOT=Path(__file__).resolve().parents[2]
 SOV='use regex\n'+IO+'''main:
-    h: _sov_alloc(24)
-    readn(h,24)
-    pn: peek_i64(h,0)
-    n: peek_i64(h,8)
-    repeat: peek_i64(h,16)
-    if pn < 0 or pn > 1024 or n < 0 or n > 1048576 or repeat < 1 or repeat > 10000
-        return 2
-    p: _sov_alloc(pn + 1)
-    text: _sov_alloc(n + 1)
-    readn(p,pn)
-    poke_byte(p,pn,0)
-    readn(text,n)
-    rx: rx_compile(p)
-    if rx is 0
-        poke_i64(h,0,0)
-        poke_i64(h,8,0)
-        poke_i64(h,16,0)
+    unsafe:
+        h: _sov_alloc(24)
+        readn(h,24)
+        pn: peek_i64(h,0)
+        n: peek_i64(h,8)
+        iterations: peek_i64(h,16)
+        if pn < 0 or pn > 1024 or n < 0 or n > 1048576 or iterations < 1 or iterations > 10000
+            return 2
+        p: _sov_alloc(pn + 1)
+        text: _sov_alloc(n + 1)
+        readn(p,pn)
+        poke_byte(p,pn,0)
+        readn(text,n)
+        rx: rx_compile(p)
+        if rx is 0
+            poke_i64(h,0,0)
+            poke_i64(h,8,0)
+            poke_i64(h,16,0)
+            send(h,24)
+            return 0
+        ts: _sov_alloc(16)
+        start: now(ts)
+        count: 0
+        i: 0
+        as long as i < iterations
+            count: count + rx_contains(rx,text,n)
+            i: i + 1
+        elapsed: now(ts) - start
+        poke_i64(h,0,elapsed)
+        poke_i64(h,8,count)
+        poke_i64(h,16,1)
         send(h,24)
-        return 0
-    ts: _sov_alloc(16)
-    start: now(ts)
-    count: 0
-    i: 0
-    as long as i < repeat
-        count: count + rx_contains(rx,text,n)
-        i: i + 1
-    elapsed: now(ts) - start
-    poke_i64(h,0,elapsed)
-    poke_i64(h,8,count)
-    poke_i64(h,16,1)
-    send(h,24)
 '''
 C=r'''#include <stdint.h>
 #include <stdlib.h>

@@ -26,8 +26,8 @@ def plan():
     add("environment-inventory",[PY,"tools/verification/environment.py"],json_output=True)
     add("verification-coordinator",[PY,"tools/verification/coordinator.py"],json_output=True)
     for lane,compiler,runner,parts in [
-        ("x86","compilers/linux/compiler","",233),
-        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",233)]:
+        ("x86","compilers/linux/compiler","",16),
+        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",16)]:
         for part in range(1,parts+1):
             add(f"conformance233-{lane}-{part:02}",
                 [PY,"tools/verification/conformance.py","--compiler",ROOT/compiler,
@@ -92,10 +92,15 @@ def plan():
         for part in range(1,5):
             add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
                 "--lane",lane,"--shard",f"{part}/4"],json_output=True)
+    from domains import TOOLS
+    for domain in TOOLS:
+        add("domain-measure-" + domain, [PY, "tools/verification/domains.py", "--case", domain],
+            json_output=True)
     from strict_metrics import PROFILES
     for profile in PROFILES:
         add("acceptance-" + profile,
-            [PY, "tools/verification/strict_metrics.py", "--profile", profile], json_output=True)
+            [PY, "tools/verification/strict_metrics.py", "--profile", profile], json_output=True,
+            aggregate_domains=profile == "domain-inventory")
     vector_root=ROOT/"tests/gates/fixtures/crypto"
     populations={}
     for profile, filename in (("gcm","aes_gcm_test.json"), ("chacha","chacha20_poly1305_test.json"),
@@ -199,7 +204,16 @@ def main():
                 samples.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
                     checks={r["id"]:r for r in rows if r["id"].startswith("security-dudect-")})))
                 command.extend(["--aggregate", str(samples)])
+            if check.get("aggregate_domains"):
+                current = d/"current-domain-samples.json"
+                current.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
+                    checks={r["id"]:r for r in rows if r["id"].startswith("domain-measure-")})))
+                command.extend(["--aggregate", str(current)])
             if check.get("json_output"):command.extend(["--output",str(evidence)])
+            # Legacy owner gates may create scoped fixture modules outside TMPDIR.
+            # Unwind their finally blocks on the standard watchdog's SIGTERM.
+            if command[0] == PY and len(command) > 1 and command[1].endswith(".py"):
+                command = [PY, "-B", "tools/verification/bounded_python.py", *command[1:]]
             # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
             scratch=d/"scratch";scratch.mkdir(exist_ok=True)
             shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
@@ -258,7 +272,7 @@ def main():
                      pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
                      guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
                                      timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
-                                     result_cache=False),git_commit=initial_commit)
+                                     result_cache=False,python_sigterm_cleanup=True),git_commit=initial_commit)
             if drift:
                 doc["aborted_reason"]=input_error or "verification inputs changed during the sweep"
             if len(rows)%25==0 or len(rows)==len(checks) or drift:

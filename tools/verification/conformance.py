@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Execute every retained 233-case oracle without rewriting its source.
+"""Execute every retained 233-case oracle from its committed fixture source.
 
 Canonical policy makes removed syntax and retired CLI modes explicit rejection
 cases, and applies individually documented canonical contract oracles.
 Historical policy keeps the old acceptance oracle.
 Both totals are reported; rejection is never counted as successful execution.
+Explicit fixture migrations retain prior source bytes/hashes and exact oracles.
+The compiler never rewrites a fixture into another grammar.
 """
 import argparse
 import json

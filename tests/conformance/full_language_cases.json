@@ -276,8 +276,8 @@
   },
   {
     "name": "language/unicode",
-    "source": "main:\n    print 'Salam, Az\u0259rbaycan \u2014 \u4f60\u597d'\n",
-    "stdout": "Salam, Az\u0259rbaycan \u2014 \u4f60\u597d\n",
+    "source": "main:\n    print 'Salam, Azərbaycan — 你好'\n",
+    "stdout": "Salam, Azərbaycan — 你好\n",
     "rc": 0,
     "args": [],
     "flags": []
@@ -520,14 +520,19 @@
   },
   {
     "name": "language/c07_argv.sov",
-    "source": "use arg\nmain:\n    print arg_count()\n    print arg_at(1)\n    print arg_at(2)\n",
+    "source": "use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n        print arg_at(2)\n",
     "stdout": "3\nalpha\nbeta\n",
     "rc": 0,
     "args": [
       "alpha",
       "beta"
     ],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "6d89677a77afc1035e27ca527a7a4be844b0e67a1631be14a66b651152bc496c",
+      "prior_source": "use arg\nmain:\n    print arg_count()\n    print arg_at(1)\n    print arg_at(2)\n"
+    }
   },
   {
     "name": "language/c08_text.sov",
@@ -547,11 +552,16 @@
   },
   {
     "name": "language/c10_records.sov",
-    "source": "REC: 32\nrec_get r off:\n    return peek_i64(r, off)\nrec_set r off v:\n    poke_i64(r, off, v)\n    return 0\nmain:\n    a: _sov_alloc(REC)\n    b: _sov_alloc(REC)\n    rec_set(a, 0, 111)\n    rec_set(a, 8, 22)\n    rec_set(b, 0, rec_get(a, 0) * 2)\n    print rec_get(b, 0)\n    print rec_get(a, 8) + rec_get(b, 0)\n",
+    "source": "REC: 32\nrec_get r off:\n    unsafe:\n        return peek_i64(r, off)\nrec_set r off v:\n    unsafe:\n        poke_i64(r, off, v)\n        return 0\nmain:\n    unsafe:\n        a: _sov_alloc(REC)\n        b: _sov_alloc(REC)\n        rec_set(a, 0, 111)\n        rec_set(a, 8, 22)\n        rec_set(b, 0, rec_get(a, 0) * 2)\n        print rec_get(b, 0)\n        print rec_get(a, 8) + rec_get(b, 0)\n",
     "stdout": "222\n244\n",
     "rc": 0,
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "b241d77063cb2a6c1195ed8319259ef4493f5d32bf40692c03561dfc20755933",
+      "prior_source": "REC: 32\nrec_get r off:\n    return peek_i64(r, off)\nrec_set r off v:\n    poke_i64(r, off, v)\n    return 0\nmain:\n    a: _sov_alloc(REC)\n    b: _sov_alloc(REC)\n    rec_set(a, 0, 111)\n    rec_set(a, 8, 22)\n    rec_set(b, 0, rec_get(a, 0) * 2)\n    print rec_get(b, 0)\n    print rec_get(a, 8) + rec_get(b, 0)\n"
+    }
   },
   {
     "name": "language/c11_pointers.sov",
@@ -571,23 +581,33 @@
   },
   {
     "name": "language/c13_imports.sov",
-    "source": "use string\nuse num\nmain:\n    print num_text(4252)\n    print str_cat(num_text(7), 'bits')\n",
+    "source": "use string\nuse num\nmain:\n    unsafe:\n        print num_text(4252)\n        print str_cat(num_text(7), 'bits')\n",
     "stdout": "4252\n7bits\n",
     "rc": 0,
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "42d62ce79ee235b9a3a2002eae9d11ae31427cb4960b23b2bc1f6e23d3788955",
+      "prior_source": "use string\nuse num\nmain:\n    print num_text(4252)\n    print str_cat(num_text(7), 'bits')\n"
+    }
   },
   {
     "name": "language/c14_platform.sov",
-    "source": "use file\nmain:\n    fdw: file_open_write('/tmp/sovren_conf.tmp')\n    sys_write(fdw, 'platform ok', 11)\n    file_close(fdw)\n    fdr: file_open_read('/tmp/sovren_conf.tmp')\n    buf: _sov_alloc(32)\n    got: sys_read(fdr, buf, 32)\n    file_close(fdr)\n    print got\n    print str_cut(buf, 0, 11)\n",
+    "source": "use file\nmain:\n    unsafe:\n        fdw: file_open_write('/tmp/sovren_conf.tmp')\n        sys_write(fdw, 'platform ok', 11)\n        file_close(fdw)\n        fdr: file_open_read('/tmp/sovren_conf.tmp')\n        buf: _sov_alloc(32)\n        got: sys_read(fdr, buf, 32)\n        file_close(fdr)\n        print got\n        print str_cut(buf, 0, 11)\n",
     "stdout": "11\nplatform ok\n",
     "rc": 0,
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "d1ff617ccd5e4c748441591dd999f7576006187c7c99a8e679487a3a4a3505fe",
+      "prior_source": "use file\nmain:\n    fdw: file_open_write('/tmp/sovren_conf.tmp')\n    sys_write(fdw, 'platform ok', 11)\n    file_close(fdw)\n    fdr: file_open_read('/tmp/sovren_conf.tmp')\n    buf: _sov_alloc(32)\n    got: sys_read(fdr, buf, 32)\n    file_close(fdr)\n    print got\n    print str_cut(buf, 0, 11)\n"
+    }
   },
   {
     "name": "language/c15_float.sov",
-    "source": "# c15 \u2014 floating-point feature: f64 soft-float library, exact IEEE binary64.\nuse f64\nmain:\n    print f64_to_i64(f64_add(f64_from_i64(9007199254740992), f64_from_i64(1)))\n    print f64_to_i64(f64_mul(f64_from_i64(3), f64_from_i64(7)))\n    print f64_to_i64(f64_div(f64_from_i64(1), f64_from_i64(3)))\n    print f64_to_i64(f64_sub(f64_from_i64(1), f64_from_i64(3)))\n    print f64_cmp(f64_from_i64(-5), f64_from_i64(2))\n    print f64_to_i64(f64_mul(f64_from_i64(3037000500), f64_from_i64(3037000500)))\n    print f64_to_i64(f64_div(f64_from_i64(1), f64_from_i64(0)))\n    print f64_to_i64(f64_from_frac(22, 7))\n    print f64_to_i64(f64_add(f64_from_i64(9200000000000000000), f64_from_i64(700000000000000000)))\n",
+    "source": "# c15 — floating-point feature: f64 soft-float library, exact IEEE binary64.\nuse f64\nmain:\n    print f64_to_i64(f64_add(f64_from_i64(9007199254740992), f64_from_i64(1)))\n    print f64_to_i64(f64_mul(f64_from_i64(3), f64_from_i64(7)))\n    print f64_to_i64(f64_div(f64_from_i64(1), f64_from_i64(3)))\n    print f64_to_i64(f64_sub(f64_from_i64(1), f64_from_i64(3)))\n    print f64_cmp(f64_from_i64(-5), f64_from_i64(2))\n    print f64_to_i64(f64_mul(f64_from_i64(3037000500), f64_from_i64(3037000500)))\n    print f64_to_i64(f64_div(f64_from_i64(1), f64_from_i64(0)))\n    print f64_to_i64(f64_from_frac(22, 7))\n    print f64_to_i64(f64_add(f64_from_i64(9200000000000000000), f64_from_i64(700000000000000000)))\n",
     "stdout": "9007199254740992\n21\n0\n-2\n-1\n9223372036854775807\n9223372036854775807\n3\n9223372036854775807\n",
     "rc": 0,
     "args": [],
@@ -595,11 +615,16 @@
   },
   {
     "name": "language/c16_abi.sov",
-    "source": "use string\nmany a b c d e f g:\n    return a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g\nmix a s n p:\n    return a + str_len(s) * 100 + n * 10 + peek_byte(p, 0)\nmain:\n    print many(1, 2, 3, 4, 5, 6, 7)\n    p: _sov_alloc(4)\n    poke_byte(p, 0, 7)\n    print mix(100, 'abc', 10, p)\n",
+    "source": "use string\nmany a b c d e f g:\n    unsafe:\n        return a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g\nmix a s n p:\n    unsafe:\n        return a + str_len(s) * 100 + n * 10 + peek_byte(p, 0)\nmain:\n    unsafe:\n        print many(1, 2, 3, 4, 5, 6, 7)\n        p: _sov_alloc(4)\n        poke_byte(p, 0, 7)\n        print mix(100, 'abc', 10, p)\n",
     "stdout": "1234567\n507\n",
     "rc": 0,
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "ebb19e0ddafbcb5df0bd7cd59af2b4da21fe0eef1a63d77a88ff76d6e3cda366",
+      "prior_source": "use string\nmany a b c d e f g:\n    return a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g\nmix a s n p:\n    return a + str_len(s) * 100 + n * 10 + peek_byte(p, 0)\nmain:\n    print many(1, 2, 3, 4, 5, 6, 7)\n    p: _sov_alloc(4)\n    poke_byte(p, 0, 7)\n    print mix(100, 'abc', 10, p)\n"
+    }
   },
   {
     "name": "language/try no raise[]",
@@ -1285,19 +1310,29 @@
   },
   {
     "name": "language/function-pointer",
-    "source": "double n:\n    return n * 2\nmain:\n    print cfunc(addr_of double, 21, 0, 0, 0, 0, 0)\n",
+    "source": "double n:\n    unsafe:\n        return n * 2\nmain:\n    unsafe:\n        print cfunc(addr_of double, 21, 0, 0, 0, 0, 0)\n",
     "stdout": "42\n",
     "rc": 0,
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "aaf631d7968c2c4a91558c52fac15f91a2dd5c6f2e95795fe7e1bdd9fc1244ba",
+      "prior_source": "double n:\n    return n * 2\nmain:\n    print cfunc(addr_of double, 21, 0, 0, 0, 0, 0)\n"
+    }
   },
   {
     "name": "suite/unsafe block syntax runs its lines",
-    "source": "main:\n    p: _sov_alloc(8)\n    print \"start\"\n    unsafe:\n        poke_raw64(p, 0, 42)\n        v: peek_raw64(p, 0)\n    print v\n    print \"end\"\n",
+    "source": "main:\n    unsafe:\n        p: _sov_alloc(8)\n        print \"start\"\n        unsafe:\n            poke_raw64(p, 0, 42)\n            v: peek_raw64(p, 0)\n        print v\n        print \"end\"\n",
     "rc": 0,
     "stdout": "start\n42\nend\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "2f94f19a8ff7db11e17613bb0582690f13c96076ca99f5e103badeba92b94ea4",
+      "prior_source": "main:\n    p: _sov_alloc(8)\n    print \"start\"\n    unsafe:\n        poke_raw64(p, 0, 42)\n        v: peek_raw64(p, 0)\n    print v\n    print \"end\"\n"
+    }
   },
   {
     "name": "suite/add",
@@ -1389,19 +1424,29 @@
   },
   {
     "name": "suite/native raw 16 and 32 bit memory widths",
-    "source": "# unsafe-module\nmain:\n    p: _sov_alloc(8)\n    poke_raw32(p, 0, 287454020)\n    print peek_raw16(p, 0)\n    print peek_raw16(p, 2)\n    poke_raw16(p, 2, 43981)\n    print peek_raw32(p, 0)\n    print peek_raw8(p, 2)\n    print peek_raw8(p, 3)\n",
+    "source": "# unsafe-module\nmain:\n    unsafe:\n        p: _sov_alloc(8)\n        poke_raw32(p, 0, 287454020)\n        print peek_raw16(p, 0)\n        print peek_raw16(p, 2)\n        poke_raw16(p, 2, 43981)\n        print peek_raw32(p, 0)\n        print peek_raw8(p, 2)\n        print peek_raw8(p, 3)\n",
     "rc": 0,
     "stdout": "13124\n4386\n2882351940\n205\n171\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "aecd63f336731ac17c4e221e86e791871fec9d31e351d6952bebc8ae3a26aaac",
+      "prior_source": "# unsafe-module\nmain:\n    p: _sov_alloc(8)\n    poke_raw32(p, 0, 287454020)\n    print peek_raw16(p, 0)\n    print peek_raw16(p, 2)\n    poke_raw16(p, 2, 43981)\n    print peek_raw32(p, 0)\n    print peek_raw8(p, 2)\n    print peek_raw8(p, 3)\n"
+    }
   },
   {
     "name": "suite/native atomics",
-    "source": "main:\n    p: _sov_alloc(8)\n    poke_i64(p, 0, 0)\n    print atomic_add(p, 5)\n    print atomic_add(p, 7)\n    print peek_i64(p, 0)\n    print atomic_swap(p, 99)\n    print peek_i64(p, 0)\n    atomic_store(p, 3)\n    print atomic_cas(p, 3, 8)\n    print peek_i64(p, 0)\n    print atomic_cas(p, 3, 9)\n    print peek_i64(p, 0)\n    print atomic_load(p)\n",
+    "source": "main:\n    unsafe:\n        p: _sov_alloc(8)\n        poke_i64(p, 0, 0)\n        print atomic_add(p, 5)\n        print atomic_add(p, 7)\n        print peek_i64(p, 0)\n        print atomic_swap(p, 99)\n        print peek_i64(p, 0)\n        atomic_store(p, 3)\n        print atomic_cas(p, 3, 8)\n        print peek_i64(p, 0)\n        print atomic_cas(p, 3, 9)\n        print peek_i64(p, 0)\n        print atomic_load(p)\n",
     "rc": 0,
     "stdout": "0\n5\n12\n12\n99\n3\n8\n8\n8\n8\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "e82b64e3a0161f993c2368761afbf8dae6c1609fba35b1262c4aa971f5802437",
+      "prior_source": "main:\n    p: _sov_alloc(8)\n    poke_i64(p, 0, 0)\n    print atomic_add(p, 5)\n    print atomic_add(p, 7)\n    print peek_i64(p, 0)\n    print atomic_swap(p, 99)\n    print peek_i64(p, 0)\n    atomic_store(p, 3)\n    print atomic_cas(p, 3, 8)\n    print peek_i64(p, 0)\n    print atomic_cas(p, 3, 9)\n    print peek_i64(p, 0)\n    print atomic_load(p)\n"
+    }
   },
   {
     "name": "suite/set in untaken if",
@@ -1533,19 +1578,29 @@
   },
   {
     "name": "suite/raw peek compare fusion",
-    "source": "# unsafe-module\nmain:\n    a: _sov_alloc(80)\n    i: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i * 7)\n        i: i + 1\n    c: 0\n    d: 0\n    i: 0\n    as long as i < 9\n        if peek_raw64(a, i * 8) < peek_raw64(a, (i + 1) * 8)\n            c: c + 1\n        if peek_raw64(a, i * 8) > peek_raw64(a, (i + 1) * 8)\n            d: d + 1\n        i: i + 1\n    print c\n    print d\n",
+    "source": "# unsafe-module\nmain:\n    unsafe:\n        a: _sov_alloc(80)\n        i: 0\n        as long as i < 10\n            poke_raw64(a, i * 8, i * 7)\n            i: i + 1\n        c: 0\n        d: 0\n        i: 0\n        as long as i < 9\n            if peek_raw64(a, i * 8) < peek_raw64(a, (i + 1) * 8)\n                c: c + 1\n            if peek_raw64(a, i * 8) > peek_raw64(a, (i + 1) * 8)\n                d: d + 1\n            i: i + 1\n        print c\n        print d\n",
     "rc": 0,
     "stdout": "9\n0\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "53a386a388b4bb23ef5867f4199fc50493727efb1d6e016b797576060c073aa9",
+      "prior_source": "# unsafe-module\nmain:\n    a: _sov_alloc(80)\n    i: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i * 7)\n        i: i + 1\n    c: 0\n    d: 0\n    i: 0\n    as long as i < 9\n        if peek_raw64(a, i * 8) < peek_raw64(a, (i + 1) * 8)\n            c: c + 1\n        if peek_raw64(a, i * 8) > peek_raw64(a, (i + 1) * 8)\n            d: d + 1\n        i: i + 1\n    print c\n    print d\n"
+    }
   },
   {
     "name": "suite/raw poke value forms, r12 base",
-    "source": "# unsafe-module\nmain:\n    junk: 5\n    a: _sov_alloc(96)\n    t: 77\n    i: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 5)\n        i: i + 1\n    e: 9\n    poke_raw64(a, 0, t)\n    poke_raw64(a, e * 8, peek_raw64(a, 0))\n    i: 3\n    poke_raw64(a, (e - 1) * 8, peek_raw64(a, i * 8))\n    print peek_raw64(a, 0)\n    print peek_raw64(a, 9 * 8)\n    print peek_raw64(a, 8 * 8)\n",
+    "source": "# unsafe-module\nmain:\n    unsafe:\n        junk: 5\n        a: _sov_alloc(96)\n        t: 77\n        i: 0\n        as long as i < 10\n            poke_raw64(a, i * 8, i + 5)\n            i: i + 1\n        e: 9\n        poke_raw64(a, 0, t)\n        poke_raw64(a, e * 8, peek_raw64(a, 0))\n        i: 3\n        poke_raw64(a, (e - 1) * 8, peek_raw64(a, i * 8))\n        print peek_raw64(a, 0)\n        print peek_raw64(a, 9 * 8)\n        print peek_raw64(a, 8 * 8)\n",
     "rc": 0,
     "stdout": "77\n77\n8\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "0dd5bbf928d959288a90a805be9fc80682130d0573ccfefe6455c0c0e1b7ec73",
+      "prior_source": "# unsafe-module\nmain:\n    junk: 5\n    a: _sov_alloc(96)\n    t: 77\n    i: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 5)\n        i: i + 1\n    e: 9\n    poke_raw64(a, 0, t)\n    poke_raw64(a, e * 8, peek_raw64(a, 0))\n    i: 3\n    poke_raw64(a, (e - 1) * 8, peek_raw64(a, i * 8))\n    print peek_raw64(a, 0)\n    print peek_raw64(a, 9 * 8)\n    print peek_raw64(a, 8 * 8)\n"
+    }
   },
   {
     "name": "suite/fib small",
@@ -1749,7 +1804,7 @@
   },
   {
     "name": "suite/as text on a number",
-    "source": "main:\n    x: 65\n    print as text x\n",
+    "source": "main:\n    x: 65\n    unsafe:\n        text: as text x\n    print text\n",
     "rc": 0,
     "stdout": "65\n",
     "args": [],
@@ -1757,6 +1812,11 @@
     "canonical_oracle": {
       "kind": "checked trap",
       "reason": "as text is a pointer reinterpretation, not decimal conversion. These values point into the unmapped low page and must take the checked invalid-text trap before dereferencing."
+    },
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "ec875c9c63d54bb8fa447e5cb0ed9d11bf5bea96a63ab813a4e95781264f7e43",
+      "prior_source": "main:\n    x: 65\n    print as text x\n"
     }
   },
   {
@@ -1809,7 +1869,7 @@
   },
   {
     "name": "suite/print fn result",
-    "source": "mk n:\n    return as text n\nmain:\n    print mk(7)\n",
+    "source": "mk n:\n    unsafe:\n        return as text n\nmain:\n    unsafe:\n        text: mk(7)\n    print text\n",
     "rc": 0,
     "stdout": "7\n",
     "args": [],
@@ -1817,6 +1877,11 @@
     "canonical_oracle": {
       "kind": "checked trap",
       "reason": "as text is a pointer reinterpretation, not decimal conversion. These values point into the unmapped low page and must take the checked invalid-text trap before dereferencing."
+    },
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "d5b5e41fdc6e6501d8f7496298175ae2bc65e6a7467b8f95b5032afee2e94213",
+      "prior_source": "mk n:\n    return as text n\nmain:\n    print mk(7)\n"
     }
   },
   {
@@ -1908,11 +1973,16 @@
   },
   {
     "name": "suite/global inc across alloc and recursion",
-    "source": "g: 0\nhit n:\n    g: g + 1\n    if n > 1\n        hit(n - 1)\n    return 0\nmain:\n    b: _sov_alloc(64)\n    hit(6)\n    print g\n",
+    "source": "g: 0\nhit n:\n    unsafe:\n        g: g + 1\n        if n > 1\n            hit(n - 1)\n        return 0\nmain:\n    unsafe:\n        b: _sov_alloc(64)\n        hit(6)\n        print g\n",
     "rc": 0,
     "stdout": "6\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "d2af642af44c43fd75b1ee663827460109f361c51354e90f332fa510d2890586",
+      "prior_source": "g: 0\nhit n:\n    g: g + 1\n    if n > 1\n        hit(n - 1)\n    return 0\nmain:\n    b: _sov_alloc(64)\n    hit(6)\n    print g\n"
+    }
   },
   {
     "name": "suite/deep spill inc dec",
@@ -1924,27 +1994,42 @@
   },
   {
     "name": "suite/accumulate-add slot form",
-    "source": "# unsafe-module\nmain:\n    a: _sov_alloc(80)\n    i: 0\n    x1: 1\n    x2: 2\n    x3: 3\n    s: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 10)\n        i: i + 1\n    i: 0\n    as long as i < 10\n        s: s + peek_raw64(a, i * 8)\n        i: i + 1\n    print s\n",
+    "source": "# unsafe-module\nmain:\n    unsafe:\n        a: _sov_alloc(80)\n        i: 0\n        x1: 1\n        x2: 2\n        x3: 3\n        s: 0\n        as long as i < 10\n            poke_raw64(a, i * 8, i + 10)\n            i: i + 1\n        i: 0\n        as long as i < 10\n            s: s + peek_raw64(a, i * 8)\n            i: i + 1\n        print s\n",
     "rc": 0,
     "stdout": "145\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "719c84f443aba8f2b9533a4bcd1eefad74188d2bf3f6152444a4aa0e6f159d7a",
+      "prior_source": "# unsafe-module\nmain:\n    a: _sov_alloc(80)\n    i: 0\n    x1: 1\n    x2: 2\n    x3: 3\n    s: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 10)\n        i: i + 1\n    i: 0\n    as long as i < 10\n        s: s + peek_raw64(a, i * 8)\n        i: i + 1\n    print s\n"
+    }
   },
   {
     "name": "suite/accumulate-add abs form",
-    "source": "# unsafe-module\nmain:\n    a: _sov_alloc(88)\n    i: 0\n    x1: 1\n    x2: 2\n    x3: 3\n    s: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 10)\n        i: i + 1\n    poke_raw64(a, 80, 1000)\n    s: s + peek_raw64(a, 0)\n    s: s + peek_raw64(a, 80)\n    print s\n",
+    "source": "# unsafe-module\nmain:\n    unsafe:\n        a: _sov_alloc(88)\n        i: 0\n        x1: 1\n        x2: 2\n        x3: 3\n        s: 0\n        as long as i < 10\n            poke_raw64(a, i * 8, i + 10)\n            i: i + 1\n        poke_raw64(a, 80, 1000)\n        s: s + peek_raw64(a, 0)\n        s: s + peek_raw64(a, 80)\n        print s\n",
     "rc": 0,
     "stdout": "1010\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "1113b901557d90fe1a6bf9739824344da14c3026078be58a9545751bd535961f",
+      "prior_source": "# unsafe-module\nmain:\n    a: _sov_alloc(88)\n    i: 0\n    x1: 1\n    x2: 2\n    x3: 3\n    s: 0\n    as long as i < 10\n        poke_raw64(a, i * 8, i + 10)\n        i: i + 1\n    poke_raw64(a, 80, 1000)\n    s: s + peek_raw64(a, 0)\n    s: s + peek_raw64(a, 80)\n    print s\n"
+    }
   },
   {
     "name": "suite/mul small forms",
-    "source": "main:\n    a: _sov_alloc(64)\n    k: 7\n    x: 8\n    r: 1\n    as long as x > 0\n        r: r * 2 + 1\n        x: x - 1\n    j: 11\n    m: 1000003\n    p: 2654435761\n    n: 0 - 7\n    acc: 0\n    acc: acc + r - 511\n    acc: acc + k * 3 - 21\n    acc: acc + k * 5 - 35\n    acc: acc + k * 9 - 63\n    acc: acc + j * 4 - 44\n    acc: acc + j * 8 - 88\n    acc: acc + m * 16 - 16000048\n    acc: acc + p * 32 - 84941944352\n    acc: acc + n * 5 + 35\n    acc: acc + n * 2 + 14\n    print acc\n",
+    "source": "main:\n    unsafe:\n        a: _sov_alloc(64)\n        k: 7\n        x: 8\n        r: 1\n        as long as x > 0\n            r: r * 2 + 1\n            x: x - 1\n        j: 11\n        m: 1000003\n        p: 2654435761\n        n: 0 - 7\n        acc: 0\n        acc: acc + r - 511\n        acc: acc + k * 3 - 21\n        acc: acc + k * 5 - 35\n        acc: acc + k * 9 - 63\n        acc: acc + j * 4 - 44\n        acc: acc + j * 8 - 88\n        acc: acc + m * 16 - 16000048\n        acc: acc + p * 32 - 84941944352\n        acc: acc + n * 5 + 35\n        acc: acc + n * 2 + 14\n        print acc\n",
     "rc": 0,
     "stdout": "0\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "3084329ab259cf94c84927ef3e0124a2682b80c3a289fb69a789c1cf21ea3552",
+      "prior_source": "main:\n    a: _sov_alloc(64)\n    k: 7\n    x: 8\n    r: 1\n    as long as x > 0\n        r: r * 2 + 1\n        x: x - 1\n    j: 11\n    m: 1000003\n    p: 2654435761\n    n: 0 - 7\n    acc: 0\n    acc: acc + r - 511\n    acc: acc + k * 3 - 21\n    acc: acc + k * 5 - 35\n    acc: acc + k * 9 - 63\n    acc: acc + j * 4 - 44\n    acc: acc + j * 8 - 88\n    acc: acc + m * 16 - 16000048\n    acc: acc + p * 32 - 84941944352\n    acc: acc + n * 5 + 35\n    acc: acc + n * 2 + 14\n    print acc\n"
+    }
   },
   {
     "name": "suite/mul by two just fits",
@@ -1964,35 +2049,55 @@
   },
   {
     "name": "suite/slot move chain",
-    "source": "main:\n    a: _sov_alloc(8)\n    x: 7\n    y: x\n    z: y\n    w: z\n    print w * 100 + y * 10 + x\n",
+    "source": "main:\n    unsafe:\n        a: _sov_alloc(8)\n        x: 7\n        y: x\n        z: y\n        w: z\n        print w * 100 + y * 10 + x\n",
     "rc": 0,
     "stdout": "777\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "eb1d2509cbbd5a2f9c30406639d75a0a372e3da8b9d9ca0efbb57bd6847e3221",
+      "prior_source": "main:\n    a: _sov_alloc(8)\n    x: 7\n    y: x\n    z: y\n    w: z\n    print w * 100 + y * 10 + x\n"
+    }
   },
   {
     "name": "suite/slot doubling lea",
-    "source": "main:\n    a: _sov_alloc(8)\n    i: 3\n    r: i * 2 + 1\n    as long as r < 100\n        r: r * 2 + 1\n    print r\n",
+    "source": "main:\n    unsafe:\n        a: _sov_alloc(8)\n        i: 3\n        r: i * 2 + 1\n        as long as r < 100\n            r: r * 2 + 1\n        print r\n",
     "rc": 0,
     "stdout": "127\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "f6b4e1a3a8a75ab2c6692d0ddc0f3901b2e9a6bc63e1ab171e256ab9f25b9220",
+      "prior_source": "main:\n    a: _sov_alloc(8)\n    i: 3\n    r: i * 2 + 1\n    as long as r < 100\n        r: r * 2 + 1\n    print r\n"
+    }
   },
   {
     "name": "suite/loop else tail threading",
-    "source": "main:\n    a: _sov_alloc(64)\n    i: 0\n    s: 0\n    as long as i < 10\n        if i % 2 is 0\n            s: s + i\n        if not\n            s: s + 1\n        i: i + 1\n    print s\n",
+    "source": "main:\n    unsafe:\n        a: _sov_alloc(64)\n        i: 0\n        s: 0\n        as long as i < 10\n            if i % 2 is 0\n                s: s + i\n            if not\n                s: s + 1\n            i: i + 1\n        print s\n",
     "rc": 0,
     "stdout": "25\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "c9bf0c2065f6a261e26277b0f9675c594159597901143f845334de39c579dffa",
+      "prior_source": "main:\n    a: _sov_alloc(64)\n    i: 0\n    s: 0\n    as long as i < 10\n        if i % 2 is 0\n            s: s + i\n        if not\n            s: s + 1\n        i: i + 1\n    print s\n"
+    }
   },
   {
     "name": "suite/nested loop else tail",
-    "source": "main:\n    a: _sov_alloc(64)\n    i: 0\n    s: 0\n    as long as i < 4\n        j: 0\n        as long as j < 3\n            if j is 1\n                s: s + 10\n            if not\n                s: s + 1\n            j: j + 1\n        i: i + 1\n    print s\n",
+    "source": "main:\n    unsafe:\n        a: _sov_alloc(64)\n        i: 0\n        s: 0\n        as long as i < 4\n            j: 0\n            as long as j < 3\n                if j is 1\n                    s: s + 10\n                if not\n                    s: s + 1\n                j: j + 1\n            i: i + 1\n        print s\n",
     "rc": 0,
     "stdout": "48\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "2f495d77a5f59719b95d702fa5e3319ee45dfe9b09207f963363bd10dddf7deb",
+      "prior_source": "main:\n    a: _sov_alloc(64)\n    i: 0\n    s: 0\n    as long as i < 4\n        j: 0\n        as long as j < 3\n            if j is 1\n                s: s + 10\n            if not\n                s: s + 1\n            j: j + 1\n        i: i + 1\n    print s\n"
+    }
   },
   {
     "name": "suite/forward text return",
@@ -2036,19 +2141,29 @@
   },
   {
     "name": "suite/leaf scratch registers",
-    "source": "g: 0\nwalk:\n    a: 1\n    b: 2\n    c: 3\n    d: 4\n    e: 5\n    f: 6\n    h: 7\n    k: 8\n    t: 9\n    f: f + 10\n    h: h * 2\n    k: k - 3\n    k: k + 1\n    f: f - 1\n    if f is 15\n        h: h + 100\n    t: t + f + h + k\n    poke_i64(g, 0, t)\nmain:\n    g: _sov_alloc(64)\n    walk()\n    print peek_i64(g, 0)\n",
+    "source": "g: 0\nwalk:\n    unsafe:\n        a: 1\n        b: 2\n        c: 3\n        d: 4\n        e: 5\n        f: 6\n        h: 7\n        k: 8\n        t: 9\n        f: f + 10\n        h: h * 2\n        k: k - 3\n        k: k + 1\n        f: f - 1\n        if f is 15\n            h: h + 100\n        t: t + f + h + k\n        poke_i64(g, 0, t)\nmain:\n    unsafe:\n        g: _sov_alloc(64)\n        walk()\n        print peek_i64(g, 0)\n",
     "rc": 0,
     "stdout": "144\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "b65bbe39929eb9396aa44e6dfd19c5146b5d80aa43647d89e8a34ed78c7cd2fc",
+      "prior_source": "g: 0\nwalk:\n    a: 1\n    b: 2\n    c: 3\n    d: 4\n    e: 5\n    f: 6\n    h: 7\n    k: 8\n    t: 9\n    f: f + 10\n    h: h * 2\n    k: k - 3\n    k: k + 1\n    f: f - 1\n    if f is 15\n        h: h + 100\n    t: t + f + h + k\n    poke_i64(g, 0, t)\nmain:\n    g: _sov_alloc(64)\n    walk()\n    print peek_i64(g, 0)\n"
+    }
   },
   {
     "name": "suite/leaf scratch loop",
-    "source": "g: 0\nwalk:\n    z: 0\n    i: 0\n    a: 1\n    b: 2\n    c: 3\n    d: 4\n    e: 5\n    f: 6\n    as long as i < 6\n        poke_i64(g, i * 8, i)\n        i: i + 1\n    i: 0\n    as long as i < 6\n        z: z + peek_i64(g, i * 8)\n        i: i + 1\n    f: f * 2\n    z: z + f\n    poke_i64(g, 0, z)\nmain:\n    g: _sov_alloc(64)\n    walk()\n    print peek_i64(g, 0)\n",
+    "source": "g: 0\nwalk:\n    unsafe:\n        z: 0\n        i: 0\n        a: 1\n        b: 2\n        c: 3\n        d: 4\n        e: 5\n        f: 6\n        as long as i < 6\n            poke_i64(g, i * 8, i)\n            i: i + 1\n        i: 0\n        as long as i < 6\n            z: z + peek_i64(g, i * 8)\n            i: i + 1\n        f: f * 2\n        z: z + f\n        poke_i64(g, 0, z)\nmain:\n    unsafe:\n        g: _sov_alloc(64)\n        walk()\n        print peek_i64(g, 0)\n",
     "rc": 0,
     "stdout": "27\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "0831193a7b1bc5512ef2a619a5dcb6c5abe49b14f4ea3177c29b5f28e9eb16b0",
+      "prior_source": "g: 0\nwalk:\n    z: 0\n    i: 0\n    a: 1\n    b: 2\n    c: 3\n    d: 4\n    e: 5\n    f: 6\n    as long as i < 6\n        poke_i64(g, i * 8, i)\n        i: i + 1\n    i: 0\n    as long as i < 6\n        z: z + peek_i64(g, i * 8)\n        i: i + 1\n    f: f * 2\n    z: z + f\n    poke_i64(g, 0, z)\nmain:\n    g: _sov_alloc(64)\n    walk()\n    print peek_i64(g, 0)\n"
+    }
   },
   {
     "name": "suite/bit operators are in the grammar",
@@ -2092,10 +2207,15 @@
   },
   {
     "name": "suite/alloc with a call argument reserves the size",
-    "source": "sz n:\n    return n * 8\nmain:\n    a: _sov_alloc(sz(4))\n    b: _sov_alloc(32)\n    poke_byte(a, 31, 65)\n    poke_byte(b, 31, 66)\n    print peek_byte(a, 31)\n    print peek_byte(b, 31)\n",
+    "source": "sz n:\n    unsafe:\n        return n * 8\nmain:\n    unsafe:\n        a: _sov_alloc(sz(4))\n        b: _sov_alloc(32)\n        poke_byte(a, 31, 65)\n        poke_byte(b, 31, 66)\n        print peek_byte(a, 31)\n        print peek_byte(b, 31)\n",
     "rc": 0,
     "stdout": "65\n66\n",
     "args": [],
-    "flags": []
+    "flags": [],
+    "source_migration": {
+      "reason": "Explicit lexical raw-ABI boundaries required by the canonical memory contract; the algorithm and exact stdout/exit oracle are retained. Invalid-text fixtures still print outside unsafe so their checked trap remains required.",
+      "prior_source_sha256": "1912fb388a8df5a08cd6176b03f5e1aaba17aaedf42fc7a14d797689ff46f58a",
+      "prior_source": "sz n:\n    return n * 8\nmain:\n    a: _sov_alloc(sz(4))\n    b: _sov_alloc(32)\n    poke_byte(a, 31, 65)\n    poke_byte(b, 31, 66)\n    print peek_byte(a, 31)\n    print peek_byte(b, 31)\n"
+    }
   }
 ]

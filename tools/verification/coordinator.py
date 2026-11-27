@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
-from common import constrain,pins,report
+from common import ROOT,constrain,pins,report,run
 import full_sweep as sweep
 
 def main():
@@ -43,6 +43,20 @@ def main():
                 good=good and code==1 and attempts==1 and not evidence['pass_all'] and not evidence['complete_sweep'] and evidence['input_drift'] and bool(evidence['aborted_reason']) and evidence['required_checks']==['executed','never-ran']
             good=good and not output.with_name(output.name+'.writing').exists()
             rows.append(dict(name=event,passed=good,simulated_process_attempts=attempts,executed_checks=evidence['total'],lock_retries=evidence['checks'][0]['lock_retries']))
+    # This real child cancels itself; it checks cleanup behavior without a
+    # long timeout or an unbounded background process.
+    with tempfile.TemporaryDirectory(prefix="sov-python-cancel-") as td:
+        d=Path(td);marker=d/"owned-module";unreachable=d/"after-cancel"
+        source=d/"cancel.py"
+        source.write_text("import os, signal\nfrom pathlib import Path\n"
+            + "try:\n    Path(" + repr(str(marker)) + ").write_text('owned')\n"
+            + "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            + "finally:\n    Path(" + repr(str(marker)) + ").unlink(missing_ok=True)\n"
+            + "Path(" + repr(str(unreachable)) + ").write_text('unexpected')\n")
+        result=run([sys.executable,"-B",ROOT/"tools/verification/bounded_python.py",source])
+        rows.append(dict(name="python-cancellation-cleans-owned-module",
+                         passed=result["rc"]==124 and not marker.exists() and not unreachable.exists(),
+                         result=result))
     return report('verification-coordinator-accounting',rows,args.output,before,
-                  scope='simulated scheduler events only; no compiler or runtime qualification')
+                  scope='simulated scheduler accounting and real Python cancellation cleanup; no compiler or runtime qualification')
 if __name__=='__main__':raise SystemExit(main())

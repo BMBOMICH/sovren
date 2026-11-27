@@ -100,30 +100,17 @@ def sources(name):
     return sov,c,request*count,count,'HTTP/1.0 POST request serialization and result copy; allocations included; no sockets, TLS handshake or transport'
 
 def inventory(compiler):
-    """Require actual fresh, hash-matched benchmark rows for every domain."""
-    expected=sha(compiler.read_bytes()); rows=[]
-    for name,evidence,minimum in [
-        ('broader-regex','agent2-regex',6),
-        ('lz4-block-throughput','agent2-lz4',2),
-        ('http-and-tls-transport','agent2-transport',6),
-        ('multithread-contention','agent2-contention',8),
-    ]:
-        path=ROOT/'tools/fast/evidence'/(evidence+'.json')
-        if not path.exists():
-            rows.append(dict(name=name,status='unverified',reason='Fresh executable evidence is absent',evidence=str(path.relative_to(ROOT))))
-            continue
-        data=json.loads(path.read_text())
-        measured=data.get('rows',[])
-        ok=data.get('compiler_sha256')==expected and data.get('passed') is True and len(measured)>=minimum
-        ok=ok and all(len(r.get('samples_ns',{}).get('sov',[]))>=3 and len(r.get('samples_ns',{}).get('gcc',[]))>=3 for r in measured)
-        if name=='http-and-tls-transport':
-            ok=ok and {r['name'] for r in measured}=={'http-loopback','tls12-loopback','tls13-loopback'}
-            ok=ok and all(r.get('status')=='verified' for r in measured)
-        if name=='multithread-contention':
-            ok=ok and {(r['threads'],r['shared']) for r in measured}=={(n,shared) for n in (1,2,4,8) for shared in (False,True)}
-            ok=ok and all(r.get('unique_ticket_sum_verified') is True for r in measured)
-        rows.append(dict(name=name,status='verified' if ok else 'unverified',evidence=str(path.relative_to(ROOT)),scope=data.get('scope'),rows=len(measured),historical_row_closed=False))
-    return rows
+    """Describe open rows without ever reading persisted qualification results.
+
+    Complete measured domain acceptance is performed by the final coordinator
+    using its own temporary same-invocation samples in verification/domains.py.
+    """
+    return [dict(name=name, status="unverified",
+                 reason="Fresh same-sweep measurement is required; persisted reports are audit output only.",
+                 historical_row_closed=False)
+            for name in ("broader-regex", "lz4-block-throughput",
+                         "http-and-tls-transport", "multithread-contention")]
+
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--only',choices=['lz-repetitive','lz-random','http-serialize']);ap.add_argument('--repeat',type=int,choices=range(1,8),default=3);ap.add_argument('--inventory-only',action='store_true');ap.add_argument('--output');a=ap.parse_args()
