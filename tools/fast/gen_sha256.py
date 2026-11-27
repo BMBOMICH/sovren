@@ -12,7 +12,9 @@ def main():
     lines=['# BEGIN generated portable SHA-256','  sw_sha_addr: clen']
     with tempfile.TemporaryDirectory(prefix='sov-sha-gen-') as td:
         tmp=Path(td);obj=tmp/'sha.o';out=tmp/'sha.bin'
-        subprocess.run(['as','--64',ROOT/'tools/fast/kernels_sha256.S','-o',obj],check=True,timeout=3)
+        source=tmp/'sha.S'
+        source.write_text((ROOT/'tools/fast/kernels_sha256_avx2.S').read_text()+(ROOT/'tools/fast/kernels_sha256.S').read_text())
+        subprocess.run(['as','--64',source,'-o',obj],check=True,timeout=3)
         reloc=subprocess.run(['readelf','-r',obj],capture_output=True,text=True,check=True,timeout=3).stdout
         assert 'There are no relocations' in reloc,reloc
         subprocess.run(['objcopy','-O','binary','-j','.text.k_sha256_sw',obj,out],check=True,timeout=3)

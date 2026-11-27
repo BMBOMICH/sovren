@@ -702,3 +702,91 @@ smallkeep:
     xor eax,eax
     ret
 .Lkeepslow:
+
+# Rebuild a dictionary's index in one native leaf. This has the same
+# linear-probe/duplicate overwrite order as dictx_slot for every key byte.
+# The complete source implementation remains available on all declines.
+.section .text.dictreindex,"ax",@progbits
+.global dictreindex
+dictreindex:
+    endbr64
+    mov rcx,[rdi]
+    cmp rcx,64
+    jl .Lri_no
+    cmp rcx,1073741824
+    jg .Lri_no
+    lea rax,[rcx-1]
+    cmp rax,[rdi+8]
+    jne .Lri_no
+    test rax,rcx
+    jnz .Lri_no
+    mov rdx,[rsi+8]
+    test rdx,rdx
+    js .Lri_no
+    cmp rdx,rcx
+    jae .Lri_no
+    cmp rdx,[rsi]
+    jg .Lri_no
+    push rbx
+    push r12
+    push r13
+    push r14
+    movabs r12,1099511628211
+    xor r13d,r13d
+    mov r14,rdx
+.Lri_next:
+    cmp r13,r14
+    jae .Lri_yes
+    mov rbx,[rsi+r13*8+16]
+    mov r10,rbx
+    movabs r8,1469598103934665603
+.Lri_hash:
+    movzx r9d,byte ptr [r10]
+    test r9d,r9d
+    jz .Lri_hashed
+    xor r8,r9
+    imul r8,r12
+    inc r10
+    jmp .Lri_hash
+.Lri_hashed:
+    and r8,[rdi+8]
+.Lri_probe:
+    mov rax,[rdi+r8*8+16]
+    test rax,rax
+    jz .Lri_empty
+    # The source's bounds_i64 rejects corrupt positions, before key access.
+    dec rax
+    cmp rax,r14
+    jae .Lri_trap
+    mov r10,[rsi+rax*8+16]
+    cmp r10,rbx
+    je .Lri_empty
+    xor r11d,r11d
+.Lri_equal:
+    movzx eax,byte ptr [rbx+r11]
+    cmp al,[r10+r11]
+    jne .Lri_collision
+    test al,al
+    jz .Lri_empty
+    inc r11
+    jmp .Lri_equal
+.Lri_collision:
+    inc r8
+    and r8,[rdi+8]
+    jmp .Lri_probe
+.Lri_empty:
+    inc r13
+    mov [rdi+r8*8+16],r13
+    jmp .Lri_next
+.Lri_yes:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    mov eax,1
+    ret
+.Lri_trap:
+    ud2
+.Lri_no:
+    xor eax,eax
+    ret

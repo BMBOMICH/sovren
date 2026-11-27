@@ -42,11 +42,12 @@ dictx_rebuild d ncap:
         dummy: poke_i64(p, 0, ncap)
         dummy: poke_i64(p, 8, ncap - 1)
         n: peek_i64(ks, 8)
-        i: 0
-        as long as i < n
-            h: dictx_slot(p, ks, bounds_i64(ks + 16, i, peek_i64(ks, 8)))
-            dummy: poke_i64(p, 16 + h * 8, i + 1)
-            i: i + 1
+        if _sov_dict_reindex(p,ks) is 0
+            i: 0
+            as long as i < n
+                h: dictx_slot(p, ks, bounds_i64(ks + 16, i, peek_i64(ks, 8)))
+                dummy: poke_i64(p, 16 + h * 8, i + 1)
+                i: i + 1
         if list_len(d) < 3
             d: list_add(d, p)
             return d
@@ -117,6 +118,11 @@ _sov_dict_set_slow d k v:
             return d
         cap: peek_i64(idx, 0)
         if cnt * 4 > cap * 3
+            # Quadrupling amortizes rebuild/hash work at small and medium sizes.
+            # Keep the same power-of-two index and its stable public layout.
+            # Very large metadata retains the original checked doubling path.
+            if cap <= 536870912
+                return dictx_rebuild(d, cap * 4)
             return dictx_rebuild(d, cap * 2)
         poke_i64(idx, 16 + h * 8, cnt)
         return d
@@ -129,14 +135,23 @@ _sov_dict_get d k:
 _sov_dict_get_slow d k:
     unsafe:
         i: dict_find(d, k)
-        if i < 0
+        if i < 0 
              return 0
         vs: dict_vals(d)
         return bounds_i64(vs + 16, i, peek_i64(vs, 8))
 dict_has d k:
     unsafe:
-        if dict_find(d, k) > 0 - 1
+        if dict_find(d, k) > 0 - 1 
              return 1
 dict_len d:
     unsafe:
         return list_len(dict_keys(d))
+
+# Internal index rebuild ABI. Native implementations return one only after
+# rebuilding every key in source order. Other targets use the caller's loop.
+_sov_dict_reindex p ks:
+    unsafe:
+        return _sov_dict_reindex_slow(p,ks)
+_sov_dict_reindex_slow p ks:
+    unsafe:
+        return 0

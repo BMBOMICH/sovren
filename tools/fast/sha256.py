@@ -19,6 +19,7 @@ ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name
 SHA_CAP=bytes.fromhex('c1e81d83e001')
 BMI2_CAP=bytes.fromhex('f7c300010000')
 SSSE3_CAP=bytes.fromhex('f7c100020000')
+AVX2_CAP=bytes.fromhex('81fb20010000')
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
@@ -77,10 +78,12 @@ main:
         assert image.count(BMI2_CAP)==1,image.count(BMI2_CAP)
         assert image.count(SSSE3_CAP)==1,image.count(SSSE3_CAP)
         soft=image.replace(SHA_CAP,SHA_CAP[:-1]+b'\0')
-        scalar=soft.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
-        bmi2=soft.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
+        assert image.count(AVX2_CAP)==1,image.count(AVX2_CAP)
+        noavx=soft.replace(AVX2_CAP,bytes.fromhex('81fbffffff7f'))
+        scalar=noavx.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
+        bmi2=noavx.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
         results={}
-        for lane,data in [('native',image),('forced-software',soft),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
+        for lane,data in [('native',image),('forced-software',soft),('forced-no-avx2',noavx),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
             binary=tmp/lane;binary.write_bytes(data);binary.chmod(0o755)
             got=run([binary])
             assert got==expected,(lane,len(got),len(expected),next((i for i,(x,y) in enumerate(zip(got,expected)) if x!=y),None))
@@ -117,7 +120,7 @@ main:
         src=tmp/'hex.sov';src.write_text(unsafe_tasks('use crypto/sha256\nmain:\n    print sha256_hex("")\n    print sha256_hex("abc")\n'))
         out=tmp/'hex';run([cc,src,'-o',out])
         assert run([out])==b''.join(hashlib.sha256(x).hexdigest().encode()+b'\n' for x in (b'',b'abc'))
-        result={'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['library/crypto/sha256.sov','tools/fast/kernels_sha256.S']},'lanes':results,'qemu_sha_ni':qemu,'length_high_word_bytes':536870913,'hex_vectors':2}
+        result={'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['library/crypto/sha256.sov','tools/fast/kernels_sha256.S','tools/fast/kernels_sha256_avx2.S']},'lanes':results,'qemu_sha_ni':qemu,'length_high_word_bytes':536870913,'hex_vectors':2}
         print(json.dumps(result,indent=2))
         if a.output:Path(a.output).write_text(json.dumps(result,indent=2)+'\n')
 

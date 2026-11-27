@@ -10,6 +10,13 @@ import os,resource,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 JOBS=[
+ ('agent2_call_hoist.py','call-hoist',[]),
+ ('agent2_frame_compact.py','frame-compact',[]),
+ ('agent2_dict_reindex.py','dict-reindex',[]),
+ ('agent2_bce_strides.py','bce-strides',[]),
+ ('agent2_global_snapshots.py','global-snapshots',[]),
+ ('agent2_sha_schedule.py','sha-schedule',[]),
+ ('sha256.py','sha-public',[]),
  ('agent2_addressing.py','addressing',[]),
  ('agent2_aes_parallel.py','aes-parallel',[]),
  ('agent2_div_width.py','div-width',[]),

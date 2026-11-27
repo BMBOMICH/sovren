@@ -119,7 +119,7 @@ def main():
         i: i + {step}
     print total
 '''
-            case(label, source, str(sum(i*8 for i in range(start, stop, step)))+'\n', exact=0)
+            case(label, source, str(sum(i*8 for i in range(start, stop, step)))+'\n', exact=2 if step==2 else 0)
         unknown = '''f n:
     total: 0
     i: 0
