@@ -16,97 +16,98 @@ s384_iv i:
          return 0 - 2662702644619276377
     return 5167115440072839076
 sha384_bytes data n out:
-    tot: n + 17
-    as long as tot % 128 is not 0
-        tot: tot + 1
-    buf: _sov_alloc(tot + 16)
-    mem_copy(buf, data, n)
-    poke_byte(buf, n, 128)
-    i: n + 1
-    as long as i < tot
-        poke_byte(buf, i, 0)
-        i: i + 1
-    bits: n * 8
-    i: 0
-    as long as i < 8
-        poke_byte(buf, tot - 1 - i, (bits / bshl(1, i * 8)) % 256)
-        i: i + 1
-    h0: s384_iv(0)
-    h1: s384_iv(1)
-    h2: s384_iv(2)
-    h3: s384_iv(3)
-    h4: s384_iv(4)
-    h5: s384_iv(5)
-    h6: s384_iv(6)
-    h7: s384_iv(7)
-    w: _sov_alloc(80 * 8)
-    blk: 0
-    as long as blk < tot
-        t: 0
-        as long as t < 16
-            v: 0
+    unsafe:
+        tot: n + 17
+        as long as tot % 128 is not 0
+            tot: tot + 1
+        buf: _sov_alloc(tot + 16)
+        mem_copy(buf, data, n)
+        poke_byte(buf, n, 128)
+        i: n + 1
+        as long as i < tot
+            poke_byte(buf, i, 0)
+            i: i + 1
+        bits: n * 8
+        i: 0
+        as long as i < 8
+            poke_byte(buf, tot - 1 - i, (bits / bshl(1, i * 8)) % 256)
+            i: i + 1
+        h0: s384_iv(0)
+        h1: s384_iv(1)
+        h2: s384_iv(2)
+        h3: s384_iv(3)
+        h4: s384_iv(4)
+        h5: s384_iv(5)
+        h6: s384_iv(6)
+        h7: s384_iv(7)
+        w: _sov_alloc(80 * 8)
+        blk: 0
+        as long as blk < tot
+            t: 0
+            as long as t < 16
+                v: 0
+                j: 0
+                as long as j < 8
+                    v: wrap_add(wrap_mul(v, 256), peek_byte(buf, blk + t * 8 + j))
+                    j: j + 1
+                poke_i64(w, t * 8, v)
+                t: t + 1
+            t: 16
+            as long as t < 80
+                v1: s64_ss1(peek_i64(w, (t - 2) * 8))
+                v2: peek_i64(w, (t - 7) * 8)
+                v3: s64_ss0(peek_i64(w, (t - 15) * 8))
+                v4: peek_i64(w, (t - 16) * 8)
+                poke_i64(w, t * 8, wrap_add(wrap_add(wrap_add(v1, v2), v3), v4))
+                t: t + 1
+            a: h0
+            b: h1
+            c: h2
+            dd: h3
+            e: h4
+            f: h5
+            g: h6
+            hh: h7
+            t: 0
+            as long as t < 80
+                s1: s64_bs1(e)
+                ch: s64_ch(e, f, g)
+                t1: wrap_add(wrap_add(wrap_add(wrap_add(hh, s1), ch), s64_k(t)), peek_i64(w, t * 8))
+                s0: s64_bs0(a)
+                mj: s64_maj(a, b, c)
+                t2: wrap_add(s0, mj)
+                hh: g
+                g: f
+                f: e
+                e: wrap_add(dd, t1)
+                dd: c
+                c: b
+                b: a
+                a: wrap_add(t1, t2)
+                t: t + 1
+            h0: wrap_add(h0, a)
+            h1: wrap_add(h1, b)
+            h2: wrap_add(h2, c)
+            h3: wrap_add(h3, dd)
+            h4: wrap_add(h4, e)
+            h5: wrap_add(h5, f)
+            h6: wrap_add(h6, g)
+            h7: wrap_add(h7, hh)
+            blk: blk + 128
+        hs: _sov_alloc(64)
+        poke_i64(hs, 0, h0)
+        poke_i64(hs, 8, h1)
+        poke_i64(hs, 16, h2)
+        poke_i64(hs, 24, h3)
+        poke_i64(hs, 32, h4)
+        poke_i64(hs, 40, h5)
+        poke_i64(hs, 48, h6)
+        poke_i64(hs, 56, h7)
+        i: 0
+        as long as i < 6
+            v: peek_i64(hs, i * 8)
             j: 0
             as long as j < 8
-                v: wrap_add(wrap_mul(v, 256), peek_byte(buf, blk + t * 8 + j))
+                poke_byte(out, i * 8 + j, bshr(v, 56 - j * 8) % 256)
                 j: j + 1
-            poke_i64(w, t * 8, v)
-            t: t + 1
-        t: 16
-        as long as t < 80
-            v1: s64_ss1(peek_i64(w, (t - 2) * 8))
-            v2: peek_i64(w, (t - 7) * 8)
-            v3: s64_ss0(peek_i64(w, (t - 15) * 8))
-            v4: peek_i64(w, (t - 16) * 8)
-            poke_i64(w, t * 8, wrap_add(wrap_add(wrap_add(v1, v2), v3), v4))
-            t: t + 1
-        a: h0
-        b: h1
-        c: h2
-        dd: h3
-        e: h4
-        f: h5
-        g: h6
-        hh: h7
-        t: 0
-        as long as t < 80
-            s1: s64_bs1(e)
-            ch: s64_ch(e, f, g)
-            t1: wrap_add(wrap_add(wrap_add(wrap_add(hh, s1), ch), s64_k(t)), peek_i64(w, t * 8))
-            s0: s64_bs0(a)
-            mj: s64_maj(a, b, c)
-            t2: wrap_add(s0, mj)
-            hh: g
-            g: f
-            f: e
-            e: wrap_add(dd, t1)
-            dd: c
-            c: b
-            b: a
-            a: wrap_add(t1, t2)
-            t: t + 1
-        h0: wrap_add(h0, a)
-        h1: wrap_add(h1, b)
-        h2: wrap_add(h2, c)
-        h3: wrap_add(h3, dd)
-        h4: wrap_add(h4, e)
-        h5: wrap_add(h5, f)
-        h6: wrap_add(h6, g)
-        h7: wrap_add(h7, hh)
-        blk: blk + 128
-    hs: _sov_alloc(64)
-    poke_i64(hs, 0, h0)
-    poke_i64(hs, 8, h1)
-    poke_i64(hs, 16, h2)
-    poke_i64(hs, 24, h3)
-    poke_i64(hs, 32, h4)
-    poke_i64(hs, 40, h5)
-    poke_i64(hs, 48, h6)
-    poke_i64(hs, 56, h7)
-    i: 0
-    as long as i < 6
-        v: peek_i64(hs, i * 8)
-        j: 0
-        as long as j < 8
-            poke_byte(out, i * 8 + j, bshr(v, 56 - j * 8) % 256)
-            j: j + 1
-        i: i + 1
+            i: i + 1

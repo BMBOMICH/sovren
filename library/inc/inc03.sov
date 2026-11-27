@@ -3,9 +3,10 @@ pause n:
     as long as t < n 
          t: t + 1
 main:
-    sinit()
-    port_out8(33, 255)
-    port_out8(161, 255)
+    unsafe:
+        sinit()
+        port_out8(33, 255)
+        port_out8(161, 255)
 lns: lines_of(map)
 n: _sov_list_len(lns)
 i: 0
@@ -74,8 +75,9 @@ ocd: ocput2:
     72
     137
 emit:
-    rx
-    139
+    unsafe:
+        rx
+        139
 sys
 num
 string
@@ -161,17 +163,20 @@ if owner = 0
 use sys
 b: 0
 main:
-    a: _sov_heap_alloc(8000)
-    r: 2
+    unsafe:
+        a: _sov_heap_alloc(8000)
+        r: 2
 print peek_i64(b, 0)
 print peek_i64(b, 8)
 print peek_i64(b, 16)
 use sys
 main:
-    a: 3
+    unsafe:
+        a: 3
 use sys
 main:
-    a: _sov_heap_alloc(80)
+    unsafe:
+        a: _sov_heap_alloc(80)
 m: new_at()
 x_xset(m, 0, D_35, 0)
 x_xset(m, 1, D_125, 0)
@@ -216,16 +221,19 @@ h1: wadd(h1, b)
 h2: wadd(h2, c)
 h3: wadd(h3, d)
 emit:
-    72 137 20 55
+    unsafe:
+        72 137 20 55
 mov_rax_rdi()
 return
 put(ag, here() - (ag + 4))
 dl: here()
 emit:
-    49 210 72 247 241 131 194 48 72 255
+    unsafe:
+        49 210 72 247 241 131 194 48 72 255
 emit4(4096)
 emit:
-    65 185
+    unsafe:
+        65 185
 emit4(4096)
 sa: 0
 if gc + 1 < length(s) 
@@ -368,10 +376,11 @@ as long as cursor < address + rounded
      pte_address: user_pt + (cursor - USER_VA) / 4096 * 8
     pte: peek_raw64(pte_address, 0)
 zero_pt base:
-    i: 0
-    as long as i < 4096 
-         poke_raw64(base, i, 0)
-        i: i + 8
+    unsafe:
+        i: 0
+        as long as i < 4096
+             poke_raw64(base, i, 0)
+            i: i + 8
 b: poke_i64:
     8 
          30
@@ -417,18 +426,22 @@ as long as sl8 % 8 != 0
 str_off: dfoff - hdr
 glob_off: dfoff + sl8 - hdr
 emit:
-    72 141 21
+    unsafe:
+        72 141 21
 pw1: here()
 emit4(0)
 addp(pw1, 'grel', 'g_slide')
 emit:
+    unsafe:
 if sg = 11 
      cwn: '_sov_cw_11'
 addp(cph, 'fnaddr', cwn)
 emit:
-    72 137 4 36
+    unsafe:
+        72 137 4 36
 rdi_imm(sg)
 emit:
+    unsafe:
 if _sov_str_eq(sd_k, 'glob') = 1 
      sd_v: peek_i64(patch_val, 16 + sd_i * 8)
     if _sov_str_eq(sd_v, 'g_argc') = 1 
@@ -520,22 +533,24 @@ if sg_match(e, i, op) = 1
     if fhit = 1 
          f: i
 find_last_sp text:
-    i: length(text) - 1
-    as long as i > 0 - 1 
-         if _sov_byte_at(text, i) = 32 = 1
-            return i
-        i: i - 1
-    return 0 - 1
+    unsafe:
+        i: length(text) - 1
+        as long as i > 0 - 1
+             if _sov_byte_at(text, i) = 32 = 1
+                return i
+            i: i - 1
+        return 0 - 1
 len_check s:
-    if s < 4096 
-         return 1
-    n: 0
-    as long as _sov_byte_at(s, n) != 0 
-         n: n + 1
-        if n > 100000000 
-             return 0
-    if n = length(s) 
-         return 1
+    unsafe:
+        if s < 4096
+             return 1
+        n: 0
+        as long as _sov_byte_at(s, n) != 0
+             n: n + 1
+            if n > 100000000
+                 return 0
+        if n = length(s)
+             return 1
 if _sov_str_eq(o, "*") = 1 
      bin(cut(e, 0, p), cut(e, p + 1, length(e)), "mul")
     return 0
@@ -810,13 +825,14 @@ if band(i, 7) = 4
 if band(i, 7) = 0 
      poke_byte(TP + 0, 0, bxor(peek_byte(SB + k1, 0), rcon))
 tx_send len:
-    l: len
-    if l < 60 
-         i: l
-        as long as i < 60 
-             poke_raw8(TXBUF + i, 0, 0)
-            i: i + 1
-        l: 60
+    unsafe:
+        l: len
+        if l < 60
+             i: l
+            as long as i < 60
+                 poke_raw8(TXBUF + i, 0, 0)
+                i: i + 1
+            l: 60
 mmio: peek_raw64(MMIO_STATE, 0)
 w32(mmio + 14360, 1)
 t: 0
@@ -842,17 +858,21 @@ sbug v:
              sc(55 + d)
         i: i - 1
 now_secs:
-    ts: _sov_heap_alloc(16)
-    syscall(228, 0, ts, 0, 0, 0, 0)
-    return peek_i64(ts, 0)
+    unsafe:
+        ts: _sov_heap_alloc(16)
+        syscall(228, 0, ts, 0, 0, 0, 0)
+        return peek_i64(ts, 0)
 wait_to pid secs:
-    st: _sov_heap_alloc(8)
+    unsafe:
+        st: _sov_heap_alloc(8)
 aadd buf n s:
-    poke_i64(buf, n * 8, s)
-    return n + 1
+    unsafe:
+        poke_i64(buf, n * 8, s)
+        return n + 1
 aend buf n:
-    poke_i64(buf, n * 8, 0)
-    return n
+    unsafe:
+        poke_i64(buf, n * 8, 0)
+        return n
 av2: _sov_heap_alloc(32)
 n2: 0
 n2: aadd(av2, n2, bb)
@@ -860,12 +880,14 @@ n2: aadd(av2, n2, img)
 n2: aadd(av2, n2, dsk)
 aend(av2, n2)
 ev_drain:
-    q2: ev_pop()
-    as long as q2 != 0 
-         ev_handle(q2)
+    unsafe:
         q2: ev_pop()
+        as long as q2 != 0
+             ev_handle(q2)
+            q2: ev_pop()
 main:
-    sinit()
+    unsafe:
+        sinit()
 if c >= 48 
      if c <= 57
         return c - 48
@@ -876,12 +898,13 @@ if c >= 65
      if c <= 70
         return c - 55
 cmpn a b n:
-    i: 0
-    as long as i < n 
-         if peek_byte(a + i, 0) != peek_byte(b + i, 0)
-            return 0
-        i: i + 1
-    return 1
+    unsafe:
+        i: 0
+        as long as i < n
+             if peek_byte(a + i, 0) != peek_byte(b + i, 0)
+                return 0
+            i: i + 1
+        return 1
 off: g_row * 160 + g_col * 2
 poke_byte(753664, off, c)
 poke_byte(753664, off + 1, 7)
@@ -986,11 +1009,12 @@ if atomic_load(N0_FREE) > 0
     return 0
 return 0 - 1
 main:
-    dx: 3
-    dy: 4
-    dz: 12
-    d: dx * dx + dy * dy + dz * dz
-    print d
+    unsafe:
+        dx: 3
+        dy: 4
+        dz: 12
+        d: dx * dx + dy * dy + dz * dz
+        print d
 bi: _sov_list_add(bi, ind)
 bj: _sov_list_add(bj, z)
 bs: _sov_list_add(bs, st)
@@ -1012,16 +1036,18 @@ emitw(4181721418)
 emitw(3592356160)
 put_here(zz)
 so_name s flat at:
-    i: 0
-    as long as i < length(s) 
-         dummy: _sov_set_byte(flat, at + i, _sov_byte_at(s, i))
-        i: i + 1
-    dummy: _sov_set_byte(flat, at + i, 0)
-# unsafe-module
+    unsafe:
+        i: 0
+        as long as i < length(s)
+             dummy: _sov_set_byte(flat, at + i, _sov_byte_at(s, i))
+            i: i + 1
+        dummy: _sov_set_byte(flat, at + i, 0)
+    # unsafe-module
 use carm
 stmt_join_op:
-    calln('_sov_thread_join')
-    return 0
+    unsafe:
+        calln('_sov_thread_join')
+        return 0
 sl8: sl
 as long as sl8 % 8 != 0 
      sl8: sl8 + 1
@@ -1034,10 +1060,11 @@ g: h6
 hh: h7
 t: 0
 emit_nodump:
-    rax_imm(157)
-    rdi_imm(4)
-    emit:
-        49 246
+    unsafe:
+        rax_imm(157)
+        rdi_imm(4)
+        emit:
+            49 246
 oc_from_list(sd_no)
 sd_i: 0
 as long as sd_i < _sov_list_len(fn_offs) 
@@ -1046,12 +1073,14 @@ as long as sd_i < _sov_list_len(fn_offs)
 want_args: 0
 pop_rax()
 emit:
-    72 137 247 72 137 214 76 137 218
+    unsafe:
+        72 137 247 72 137 214 76 137 218
 sysc()
 return
 emit4(4294963200)
 emit:
-    65 185
+    unsafe:
+        65 185
 emit4(16384)
 hw_loop: here()
 leaf8: leaf8_scan(tops)
@@ -1060,10 +1089,12 @@ body(tops)
 in_main_now: 0
 cflush_all()
 emit:
-    72 141 116 36 192 65 184
+    unsafe:
+        72 141 116 36 192 65 184
 emit4(28)
 emit:
-    72 137 249 72 137 242 72 184
+    unsafe:
+        72 137 249 72 137 242 72 184
 0:
     lo
     i
@@ -1078,16 +1109,18 @@ w: i / 32
 k: i % 32
 old: peek_i64(b, 8 + w * 8)
 addp at kind val:
-    patch_at: _sov_list_add(patch_at, at)
-    patch_kind: _sov_list_add(patch_kind, kind)
-    patch_val: _sov_list_add(patch_val, val)
-    patch_line: _sov_list_add(patch_line, err_line)
+    unsafe:
+        patch_at: _sov_list_add(patch_at, at)
+        patch_kind: _sov_list_add(patch_kind, kind)
+        patch_val: _sov_list_add(patch_val, val)
+        patch_line: _sov_list_add(patch_line, err_line)
 slot name:
-    i: list_idx(locals, name)
-    if i > 0 - 1 
-         return i
-    locals: _sov_list_add(locals, name)
-    return _sov_list_len(locals) - 1
+    unsafe:
+        i: list_idx(locals, name)
+        if i > 0 - 1
+             return i
+        locals: _sov_list_add(locals, name)
+        return _sov_list_len(locals) - 1
 if c = 42 = 1 
      f: i
 if not 
@@ -1097,13 +1130,14 @@ if not
          if c = 37 = 1
             f: i
 is_task_hdr s:
-    n: length(s)
-    if n < 2 
-         return 0
-    if peek_byte(s, 0) = 35 
-         return 0
-    if peek_byte(s, n - 1) = 58 
-         return 1
+    unsafe:
+        n: length(s)
+        if n < 2
+             return 0
+        if peek_byte(s, 0) = 35
+             return 0
+        if peek_byte(s, n - 1) = 58
+             return 1
 if starts(e, "-") = 1 
      if length(e) > 1
         if digitb(_sov_byte_at(e, 1)) = 1 
@@ -1494,16 +1528,18 @@ poke_byte(b, 1, (v / 65536) % 256)
 poke_byte(b, 2, (v / 256) % 256)
 poke_byte(b, 3, v % 256)
 set_key:
-    p: 0
-    as long as p < 16 
-         poke_byte(WK + p, 0, peek_byte(16777216 + p, 0))
-        p: p + 1
-    expand_key()
+    unsafe:
+        p: 0
+        as long as p < 16
+             poke_byte(WK + p, 0, peek_byte(16777216 + p, 0))
+            p: p + 1
+        expand_key()
 store_le addr v:
-    poke_byte(addr, 0, band(v, 255))
-    poke_byte(addr + 1, 0, band(bshr(v, 8), 255))
-    poke_byte(addr + 2, 0, band(bshr(v, 16), 255))
-    poke_byte(addr + 3, 0, band(bshr(v, 24), 255))
+    unsafe:
+        poke_byte(addr, 0, band(v, 255))
+        poke_byte(addr + 1, 0, band(bshr(v, 8), 255))
+        poke_byte(addr + 2, 0, band(bshr(v, 16), 255))
+        poke_byte(addr + 3, 0, band(bshr(v, 24), 255))
 r0: band(x0, 67108863)
 r1: band(bor(bshr(x0, 26), bshl(x1, 6)), 67108611)
 r2: band(bor(bshr(x1, 20), bshl(x2, 12)), 67092735)
@@ -1551,11 +1587,12 @@ ledit_key(38, LINEBUF + 63)
 ledit_key(38, LINEBUF + 63)
 ledit_key(24, LINEBUF + 63)
 init_k:
-    p: 0
-    as long as p < 64 
-         poke_raw64(K + p * 8, 0, 0)
-        p: p + 1
-    K: poke_raw64 i * 8, 0: 1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298
+    unsafe:
+        p: 0
+        as long as p < 64
+             poke_raw64(K + p * 8, 0, 0)
+            p: p + 1
+        K: poke_raw64 i * 8, 0: 1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298
 i: 0
 as long as i < 64 
      poke_raw64(K32 + i*8, 0, 0)
@@ -1648,12 +1685,13 @@ if t = RD - 1
      if h = 0
         return 1
 derive_secret secret lbl lbl_n msgs msgs_len out:
-    if msgs_len = 0 
-         mem_copy(CTXB, EMPH, 32)
-    if not 
-         sha256_std(msgs, msgs_len, CTXB)
-    hkdf_expand_label(secret, lbl, lbl_n, CTXB, 32, 32, out)
-    return 1
+    unsafe:
+        if msgs_len = 0
+             mem_copy(CTXB, EMPH, 32)
+        if not
+             sha256_std(msgs, msgs_len, CTXB)
+        hkdf_expand_label(secret, lbl, lbl_n, CTXB, 32, 32, out)
+        return 1
 phex(OUT, 32)
 sputs('sent ')
 phex(SENT, 32)
@@ -1677,7 +1715,8 @@ use sys
 b: 0
 gi: 1
 main:
-    b: _sov_heap_alloc(640)
+    unsafe:
+        b: _sov_heap_alloc(640)
 args: _sov_heap_alloc(40)
 poke_i64(args, 0, gcc)
 poke_i64(args, 8, '-static')
@@ -1689,15 +1728,17 @@ p1: str_cat(':', num_text(d))
 poke_i64(args, 8, p1)
 poke_i64(args, 16, '-screen')
 call_args name argc:
-    if argc = 1 
-         pop_rax()
-        mov_reg(0, 0)
+    unsafe:
+        if argc = 1
+             pop_rax()
+            mov_reg(0, 0)
 print err_line
 had_err: 1
 return
 poke2 p off v:
-    dummy: _sov_set_byte(p, off, v % 256)
-    dummy: _sov_set_byte(p, off + 1, (v / 256) % 256)
+    unsafe:
+        dummy: _sov_set_byte(p, off, v % 256)
+        dummy: _sov_set_byte(p, off + 1, (v / 256) % 256)
 moff: 0
 if thin_main = 1 
      mi: list_idx(fn_names, 'main')
@@ -1720,7 +1761,8 @@ emit4(0)
 addp(at, 'rel', 'main')
 sysc()
 emit:
-    72 133 192
+    unsafe:
+        72 133 192
 err_line: file_ln(li)
 print err_line
 had_err: 1
@@ -1788,6 +1830,7 @@ if has_vm = 1
      return
 used_tr: 1
 emit:
+    unsafe:
 sub_rax_rcx()
 test_rax()
 sk: jle()
@@ -1799,6 +1842,7 @@ patch(sk)
 mov_rsi_rax()
 chk_mem(1)
 emit:
+    unsafe:
 w: sys_write(fd, data, n)
 sys_close(fd)
 if w = n 
@@ -1862,7 +1906,8 @@ i: i + 1
     i
     s
 rotr x n:
-    return bor(bshr(x, n), bshl(x, 64 - n))
+    unsafe:
+        return bor(bshr(x, n), bshl(x, 64 - n))
 load_be64 base:
 u: 8
 as long as u < 16 
@@ -1882,7 +1927,8 @@ ev_push(2, 30, 60)
 ev_push(3, 30, 60)
 ev_drain()
 rotr x n:
-    return bor(bshr(x, n), bshl(x, 32 - n))
+    unsafe:
+        return bor(bshr(x, n), bshl(x, 32 - n))
 load_be base:
 dma_unpin_range_unlocked(address, length)
 dma_pin_release()
@@ -2011,12 +2057,15 @@ if sxe_mode = 1
 if not 
      sysc()
 emit:
-    72 137 231 72 129 231
+    unsafe:
+        72 137 231 72 129 231
 emit4(4294963200)
 emit:
+    unsafe:
 emit4(4294963200)
 emit:
-    72 137 250 73 137 208 65 185
+    unsafe:
+        72 137 250 73 137 208 65 185
 emit4(16384)
 emit(190)
 emit4(4096)
@@ -2048,9 +2097,11 @@ patch(_):
 'syscall(186, 0, 0, 0, 0, 0, 0)' 
      '0'
 emit:
-    255 16 72 139 141
+    unsafe:
+        255 16 72 139 141
 emit4(0 - 1168)
 emit:
+    unsafe:
 a0: peek_byte(st, c * 4)
 a1: peek_byte(st, c * 4 + 1)
 a2: peek_byte(st, c * 4 + 2)
@@ -2090,30 +2141,34 @@ file_ln li:
          return n - src_base
     return n
 cflush name:
-    ci: list_idx(cnms, name)
-    if ci < 0 
-         return
-    if peek_i64(cemt, 16 + ci * 8) = 1 
-         return
+    unsafe:
+        ci: list_idx(cnms, name)
+        if ci < 0
+             return
+        if peek_i64(cemt, 16 + ci * 8) = 1
+             return
 expr(nstr)
 storev("__pt_c")
 xor_rax()
 storev("__pt_i")
 digit c:
-    b: _sov_byte_at(c, 0)
-    if b >= 48 
-         if b <= 57
-            return 1
+    unsafe:
+        b: _sov_byte_at(c, 0)
+        if b >= 48
+             if b <= 57
+                return 1
 expr e0:
-    ex_depth: ex_depth + 1
-    if ex_depth > 150 
-         if had_err = 0
-            print "Error: expression too long, split it up"
+    unsafe:
+        ex_depth: ex_depth + 1
+        if ex_depth > 150
+             if had_err = 0
+                print "Error: expression too long, split it up"
 expr_body e0:
-    e: strip(e0)
-    if len_check(e) = 0 
-         print "Error: torn text reached the parser"
-        _sov_print(e0)
+    unsafe:
+        e: strip(e0)
+        if len_check(e) = 0
+             print "Error: torn text reached the parser"
+            _sov_print(e0)
 axi: list_idx(ar_names, name)
 if axi > 0 - 1 
      if peek_i64(ar_cnt, 16 + axi * 8) != argc
@@ -2145,10 +2200,11 @@ if _sov_str_eq(rhs, join(var, " - 1")) = 1
      dec_var(var)
     return
 popblk:
-    last: _sov_list_len(bk) - 1
-    k: peek_i64(bk, 16 + last * 8)
-    if _sov_str_eq(k, "while") = 1 
-         st: peek_i64(bs, 16 + last * 8)
+    unsafe:
+        last: _sov_list_len(bk) - 1
+        k: peek_i64(bk, 16 + last * 8)
+        if _sov_str_eq(k, "while") = 1
+             st: peek_i64(bs, 16 + last * 8)
 if not 
      if _sov_str_eq(k, "try") = 1
         tb2: peek_i64(bs, 16 + last * 8)
@@ -2176,13 +2232,15 @@ if look(s, "peek_i64(") > 0 - 1
 if good = 0 
      ok: 0
 emit_canary_fail:
-    fn_names: _sov_list_add(fn_names, "_sov_canary_fail")
-    fn_offs: _sov_list_add(fn_offs, here())
-    emit_write_lit("stack\n")
+    unsafe:
+        fn_names: _sov_list_add(fn_names, "_sov_canary_fail")
+        fn_offs: _sov_list_add(fn_offs, here())
+        emit_write_lit("stack\n")
 emit_trap_stub:
-    fn_names: _sov_list_add(fn_names, "_sov_trap")
-    fn_offs: _sov_list_add(fn_offs, here())
-    emit_write_lit("trap\n")
+    unsafe:
+        fn_names: _sov_list_add(fn_names, "_sov_trap")
+        fn_offs: _sov_list_add(fn_offs, here())
+        emit_write_lit("trap\n")
 want3: join("return ", join(nm, join("(", join(p, " - 1)"))))
 want3b: join(want3, join(" + ", join(nm, join("(", join(p, " - 2)")))))
 if _sov_str_eq(l3, want3b) = 0 
@@ -2231,12 +2289,14 @@ return 0
 cflush(name)
 of: loc_off(sl)
 emit:
-    72 255
+    unsafe:
+        72 255
 if sn > 7 
      rex: rex + 1
 emit:
-    rex
-    141
+    unsafe:
+        rex
+        141
 err_where()
 had_err: 1
 xor_rax()

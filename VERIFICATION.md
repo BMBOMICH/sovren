@@ -1,3 +1,76 @@
+# Agent 4 — verified runtime hardening (2026-11-27)
+
+This section supersedes the Agent 4 software blockers recorded at commit
+6f837fc. Historical sections and non-final evidence below retain their
+original scope and hashes. The detailed execution model and reproducible
+gates are in [AGENT4_RUNTIME_AUDIT.md](AGENT4_RUNTIME_AUDIT.md).
+
+| Current artifact | SHA-256 |
+| --- | --- |
+| Linux x86-64 compiler | af85a3808b323a5f8d05ff4b04f93a1f57b1daee2db92be5cfdb51b996a17aa8 |
+| Linux ARM64 compiler | 422eefa90c773430847a7fd064403b6b52cf47ace127521422a15fd6b24c2701 |
+
+Both shipped compilers equal three fresh generations, with deterministic
+seed rebuild and launcher verification. Native semantics pass **58/58 on
+each ISA**, and the retained language corpus passes **16/16 on each ISA**.
+The ARM lane executes under QEMU. Raw semantic corpus transports now spell
+their lexical unsafe boundary; expected outputs, checked expression bodies,
+trap assertions and mutation checks remain intact.
+
+The final runtime evidence contains **218 assertions/cases across both
+lanes**: whole-program secret flow and wide frames/stack arguments; dynamic
+lockdown, 6,000 marks, nested keep, ownership and wiping; binary64 IEEE;
+file/random/lock failures; privacy/syscall checks; default initialization,
+text/non-null checked slices and lexical unsafe; arena rollovers; catchable
+fault/stack-exhaustion cleanup; binary16/binary32 interchange operations;
+compiler output aliases/concurrency and actual short-write/EINTR/EIO faults.
+Each section is an assertion gate, not an audit-only report. The final
+manifest records the exact inputs and evidence hashes.
+
+Additional fresh gates pass: 520-span secret-memory ownership/copy cleanup;
+**761 x86 and 529 ARM task/ELF landing entries**; all-exponent native float
+negation with a rejected missing-XOR mutant; checked boolean joins in four
+compiler variants and two rejected mutants; print buffering/order and
+assembly/emitter identity; allocator/escape checks; diagnostics; canonical
+syntax; compiler flags; no-cache policy; and release pin verification.
+The new runtime sections and print-emitter check are registered in the
+ordinary fast verification sweep.
+
+The stdout fault oracle found and closed an additional large-literal
+relocation error: branch relaxation now relocates the shared printer call.
+Its short-write injector restores input registers on syscall exit so it
+does not mistake its own altered count for a runtime failure. Successful
+and failed writes observe a zeroed shared secret before process exit.
+
+## Unverified hardware/environment requirements
+
+- **Actual x86 CET enforcement: unavailable on this CPU/kernel exposure.**
+  The fresh CPUID probe reports IBT=0 and SHSTK=0; an indirect call to a RET
+  without ENDBR64 returns normally. Landing pads and GNU properties pass,
+  but hardware enforcement is **not** claimed.
+- **Native ARM64 BTI and kernel security behavior: unverified.** This machine
+  supplies QEMU user execution, not an ARM64 CPU/kernel. The ARM semantic
+  results and translated stdout faults do not qualify native mlock, seccomp,
+  dumpability or BTI enforcement.
+- **Native macOS qualification: unverified.** No native macOS machine is
+  available here. Other unshipped target drivers are outside the two native
+  backends assigned to this change.
+
+Software cleanup covers the compiler-managed protected frame allocations and
+owned heap spans. SIGKILL/power loss, hostile kernels, external copies,
+immutable executable literals and microarchitectural state cannot be given
+a universal userspace erasure proof. Arbitrary unsafe/foreign/concurrent
+operations require their own audit. These execution-model limits are
+explicitly excluded from the passing hardware claims. See the detailed
+audit for trusted-directory and best-effort shred limits.
+
+No global translation/lightness target is promoted by this verification.
+Earlier misses remain misses. All compile/test runs use the shared WSL lock,
+retry lock timeouts, use 1 GiB/15-second process bounds, and disable disk
+caches. The prohibited master-gate quick mode was not run.
+
+---
+
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
 ## 2026-11-27 resolved CFI landing pads

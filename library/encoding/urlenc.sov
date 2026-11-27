@@ -23,23 +23,24 @@ ue_safe c:
     if c is 126 
          return 1
 ue_encode s:
-    n: str_len(s)
-    out: _sov_alloc(n * 3 + 1)
-    o: 0
-    i: 0
-    as long as i < n
-        c: peek_byte(s, i)
-        if ue_safe(c) is 1
-            poke_byte(out, o, c)
-            o: o + 1
-        if not
-            poke_byte(out, o, 37)
-            poke_byte(out, o + 1, ue_hexd(c / 16))
-            poke_byte(out, o + 2, ue_hexd(c % 16))
-            o: o + 3
-        i: i + 1
-    poke_byte(out, o, 0)
-    return as text out
+    unsafe:
+        n: str_len(s)
+        out: _sov_alloc(n * 3 + 1)
+        o: 0
+        i: 0
+        as long as i < n
+            c: peek_byte(s, i)
+            if ue_safe(c) is 1
+                poke_byte(out, o, c)
+                o: o + 1
+            if not
+                poke_byte(out, o, 37)
+                poke_byte(out, o + 1, ue_hexd(c / 16))
+                poke_byte(out, o + 2, ue_hexd(c % 16))
+                o: o + 3
+            i: i + 1
+        poke_byte(out, o, 0)
+        return as text out
 ue_unhex c:
     if c >= 48
         if c <= 57 
@@ -51,25 +52,26 @@ ue_unhex c:
         if c <= 102 
              return c - 87
 ue_decode s:
-    n: str_len(s)
-    out: _sov_alloc(n + 1)
-    o: 0
-    i: 0
-    as long as i < n
-        c: peek_byte(s, i)
-        if c is 37
-            if i + 2 < n
-                poke_byte(out, o, ue_unhex(peek_byte(s, i + 1)) * 16 + ue_unhex(peek_byte(s, i + 2)))
+    unsafe:
+        n: str_len(s)
+        out: _sov_alloc(n + 1)
+        o: 0
+        i: 0
+        as long as i < n
+            c: peek_byte(s, i)
+            if c is 37
+                if i + 2 < n
+                    poke_byte(out, o, ue_unhex(peek_byte(s, i + 1)) * 16 + ue_unhex(peek_byte(s, i + 2)))
+                    o: o + 1
+                    i: i + 3
+                if not
+                     i: n
+            if not
+                if c is 43
+                     poke_byte(out, o, 32)
+                if not
+                     poke_byte(out, o, c)
                 o: o + 1
-                i: i + 3
-            if not 
-                 i: n
-        if not
-            if c is 43 
-                 poke_byte(out, o, 32)
-            if not 
-                 poke_byte(out, o, c)
-            o: o + 1
-            i: i + 1
-    poke_byte(out, o, 0)
-    return as text out
+                i: i + 1
+        poke_byte(out, o, 0)
+        return as text out

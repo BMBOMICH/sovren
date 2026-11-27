@@ -71,17 +71,19 @@ checksum_fix(dmar, 80, 9)
 # unsafe-module
 use ktest_a
 main:
-    sinit()
+    unsafe:
+        sinit()
 b: 0
 as long as b < 4 
      poke_byte(WK + i * 4 + b, 0, bxor(peek_byte(WK + (i - 8) * 4 + b, 0), peek_byte(TP + b, 0)))
     b: b + 1
 i: i + 1
 scmp a b:
-    i: 0
-    as long as 1 = 1 
-         ca: peek_byte(a, i)
-        cb: peek_byte(b, i)
+    unsafe:
+        i: 0
+        as long as 1 = 1
+             ca: peek_byte(a, i)
+            cb: peek_byte(b, i)
 st16n(ui + 2, dport)
 st16n(ui + 4, 8 + paylen)
 st16n(ui + 6, 0)
@@ -91,15 +93,17 @@ mmio: peek_raw64(MMIO_STATE, 0)
 w32(mmio + 10264, ri)
 poke_raw64(RXI_STATE, 0, band(ri + 1, 31))
 sha512_blk:
-    i: 0
-    as long as i < 16 
-         poke_raw64(W + i * 8, 0, load_be64(BLK + i * 8))
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < 16
+             poke_raw64(W + i * 8, 0, load_be64(BLK + i * 8))
+            i: i + 1
 z_clear p n:
-    i: 0
-    as long as i < n 
-         poke_byte(p + i, 0, 0)
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < n
+             poke_byte(p + i, 0, 0)
+            i: i + 1
 v: v + peek_byte(p + o + 1, 0) * 256
 v: v + peek_byte(p + o + 2, 0) * 65536
 v: v + peek_byte(p + o + 3, 0) * 16777216
@@ -115,14 +119,16 @@ as long as i != 2
     atomic_store(JRN + (i * 16) + 8, 0)
     i: i + 1
 spawn_cd dir argv secs:
-    pid: sys_fork()
-    if pid = 0 
-         sys_chdir(dir)
-        nfd: sys_open('/dev/null', 1)
+    unsafe:
+        pid: sys_fork()
+        if pid = 0
+             sys_chdir(dir)
+            nfd: sys_open('/dev/null', 1)
 ev_handle q:
-    t: ev_t(q)
-    x: ev_x(q)
-    y: ev_y(q)
+    unsafe:
+        t: ev_t(q)
+        x: ev_x(q)
+        y: ev_y(q)
 if nx3 < 0 
      nx3: 0
 if ny3 < 30 
@@ -166,10 +172,11 @@ if peek_byte(RESP + p, 0) = 67
                         if peek_byte(RESP + p + 6, 0) = 116 
                              if peek_byte(RESP + p + 7, 0) = 45
 memset0 base len:
-    i: 0
-    as long as i < len 
-         poke_byte(base, i, 0)
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < len
+             poke_byte(base, i, 0)
+            i: i + 1
 ioa: 4273995776
 poke_raw32(ioa, 0, 0)
 ioapic_id: band(bshr(peek_raw32(ioa + 16, 0), 24), 255)
@@ -321,10 +328,11 @@ port_out8(100, 32)
 wait_ob()
 cb: port_in8(96)
 memcpy dst src n:
-    i: 0
-    as long as i != n 
-         poke_raw64(dst + (i * 8), 0, peek_raw64(src + (i * 8), 0))
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i != n
+             poke_raw64(dst + (i * 8), 0, peek_raw64(src + (i * 8), 0))
+            i: i + 1
 if atomic_load(N1_FREE) > 0 
      atomic_add(N1_FREE, 0 - 1)
     atomic_add(REMOTE, 1)
@@ -464,22 +472,26 @@ fw_on
 fw_done
 fw_pos
 sha_ss1 x:
-    return wxor(wxor(rotr(x, 17), rotr(x, 19)), shr(x, 10))
+    unsafe:
+        return wxor(wxor(rotr(x, 17), rotr(x, 19)), shr(x, 10))
 sha_k i:
 hh: g
 g: f
 f: e
 plat_canary:
-    if can_used = 1 
-         emit_canary_fail()
+    unsafe:
+        if can_used = 1
+             emit_canary_fail()
 leave_reload:
 canary_die:
-    emit(191)
-    emit4(101)
+    unsafe:
+        emit(191)
+        emit4(101)
 emit_pie_walk:
-    if list_idx(glob_names, 'g_slide') = 0 - 1 
-         glob_names: _sov_list_add(glob_names, 'g_slide')
-    emit:
+    unsafe:
+        if list_idx(glob_names, 'g_slide') = 0 - 1
+             glob_names: _sov_list_add(glob_names, 'g_slide')
+        emit:
 emit(184)
 emit4(10)
 sysc()
@@ -487,7 +499,8 @@ try_sbss var rhs:
     return 0
 plat_used:
 emit:
-    72 131 196 32 91
+    unsafe:
+        72 131 196 32 91
 ret()
 emit(184)
 emit4(33554506)
@@ -497,14 +510,17 @@ if rt = 0
     fail()
 rt: repl:
 emit:
-    106 60 88
+    unsafe:
+        106 60 88
 sysc()
 emit:
-    106 1 88
+    unsafe:
+        106 1 88
 sysc()
 emit4(0 - 1176)
 emit:
-    72 184
+    unsafe:
+        72 184
 noff: name_off
 ni: 0
 as long as ni < nimp 
@@ -551,8 +567,9 @@ as long as more = 1
      cl_skip()
     b: cl_peek()
 emit n:
-    x: band(n, 255)
-    # neg-fix dead after band (band always 0-255); removed
+    unsafe:
+        x: band(n, 255)
+        # neg-fix dead after band (band always 0-255); removed
 if not 
      dummy: _sov_set_byte(r, j, b)
     j: j + 1
@@ -566,9 +583,10 @@ if g > 0 - 1
     return
 store_loc(slot(name))
 drop_str name:
-    di: list_idx(str_vars, name)
-    if di > 0 - 1 
-         str_vars: _sov_list_set(str_vars, di, "")
+    unsafe:
+        di: list_idx(str_vars, name)
+        if di > 0 - 1
+             str_vars: _sov_list_set(str_vars, di, "")
 if c = _sov_byte_at(a, 0) = 1 
      f: i
 if not 
@@ -579,10 +597,11 @@ if ins = 0
         return i
 i: i + 1
 ends_times s:
-    if length(s) < 6 
-         return 0
-    if sg_match(s, length(s) - 6, " times") = 1 
-         return 1
+    unsafe:
+        if length(s) < 6
+             return 0
+        if sg_match(s, length(s) - 6, " times") = 1
+             return 1
 do_print_one(what)
 inc_var("__pt_i")
 jb: jmp()
@@ -645,10 +664,11 @@ store_loc(rs)
 st: peek_i64(bs, 16 + last * 8)
 at: jmp()
 try_alloc_imm var rhs:
-    if starts(rhs, "_sov_heap_alloc(") = 0 
-         return 0
-    if _sov_str_eq(var, skip_al) = 1 
-         return 1
+    unsafe:
+        if starts(rhs, "_sov_heap_alloc(") = 0
+             return 0
+        if _sov_str_eq(var, skip_al) = 1
+             return 1
 one: strip(cut(p, start, n))
 if length(one) > 0 
      lst: _sov_list_add(lst, one)
@@ -671,14 +691,17 @@ if cspl <= 0
          cspl: pm
         cvop: 32
 emit_strlen:
-    fn_names: _sov_list_add(fn_names, "_sov_strlen")
-    fn_offs: _sov_list_add(fn_offs, here())
+    unsafe:
+        fn_names: _sov_list_add(fn_names, "_sov_strlen")
+        fn_offs: _sov_list_add(fn_offs, here())
 emit_streq:
-    fn_names: _sov_list_add(fn_names, "_sov_str_eq")
-    fn_offs: _sov_list_add(fn_offs, here())
+    unsafe:
+        fn_names: _sov_list_add(fn_names, "_sov_str_eq")
+        fn_offs: _sov_list_add(fn_offs, here())
 emit_alloc_mark:
-    fn_names: _sov_list_add(fn_names, "alloc_mark")
-    fn_offs: _sov_list_add(fn_offs, here())
+    unsafe:
+        fn_names: _sov_list_add(fn_names, "alloc_mark")
+        fn_offs: _sov_list_add(fn_offs, here())
 if not 
      if starts(s, "except") = 1
         last: _sov_list_len(bk) - 1
@@ -691,9 +714,10 @@ res: join(res, join(alias, join("__", w)))
 j: e
 d: 1
 err_where:
-    if length(src_name) > 0 
-         _sov_print(src_name)
-    print err_line
+    unsafe:
+        if length(src_name) > 0
+             _sov_print(src_name)
+        print err_line
 n: _sov_strlen(s)
 o: _sov_heap_alloc(n + 1)
 i: 0
@@ -722,16 +746,19 @@ if not
     j: j + 1
 i: i + 1
 emit:
-    rexx(h)
-    1
+    unsafe:
+        rexx(h)
+        1
 loadv(src)
 sl: list_idx(locals, dest)
 if sl = 0
 emit:
-    72 153
+    unsafe:
+        72 153
 idiv_reg(sl)
 emit:
-    72 137 216
+    unsafe:
+        72 137 216
 mov_rdi_rax()
 rs: reg_slot(var)
 if rs > 0 - 1 
@@ -753,15 +780,17 @@ return 0
     dl_sh
     dl_ri
 emit:
-    12 + nd * 64
-    192 + (i2 + 3) * 8 + bs + 3
+    unsafe:
+        12 + nd * 64
+        192 + (i2 + 3) * 8 + bs + 3
 sn: 11 + sl
 if sl = 0 
      sn: 3
 rex: 72
 emit:
-    rx
-    141
+    unsafe:
+        rx
+        141
 mov_rdi_rax()
 emit(185)
 emit4(kv)
@@ -771,6 +800,7 @@ return
 align32()
 lp: here()
 emit:
+    unsafe:
 rx: 72
 if d > 7 
      rx: rx + 4
@@ -802,10 +832,12 @@ if starts(L, "\"") = 1
     push_rax()
     expr(L)
 emit:
-    72 131 240 1
+    unsafe:
+        72 131 240 1
 return 0
 emit:
-    72 137 194
+    unsafe:
+        72 137 194
 chk_mem(8)
 body: "{\"content\":"
 body: str_cat:
@@ -1231,7 +1263,8 @@ if not
     write_out(' got ')
 use suite
 main:
-    tr_use('./sovren')
+    unsafe:
+        tr_use('./sovren')
 write_out('ok   ')
 write_out(name)
 write_out("\n")
@@ -1285,8 +1318,9 @@ pci_w32 bdf reg v:
     port_out32(3320, bor(bor(2147483648, bdf), band(reg, 252)))
     port_out32(3324, v)
 wait_rx_enable:
-    cli()
-    poke_raw64(WAIT_TICKS, 0, 0)
+    unsafe:
+        cli()
+        poke_raw64(WAIT_TICKS, 0, 0)
 WAIT_PTR: poke_byte 0 + i: 15 2
 poke_raw64(WAIT_PTR + 2, 0, WAIT_IDT)
 lidt(WAIT_PTR)
@@ -1348,9 +1382,10 @@ ts: _sov_heap_alloc(16)
 ts: poke_i64 0 + 8 * i: 0 100000000
 sys_nanosleep(ts)
 spawn argv secs:
-    pid: sys_fork()
-    if pid = 0 
-         nfd: sys_open('/dev/null', 1)
+    unsafe:
+        pid: sys_fork()
+        if pid = 0
+             nfd: sys_open('/dev/null', 1)
 img: str_cat(ARTD, str_cat('/', str_cat(name, '.img')))
 dsk: str_cat(ARTD, str_cat('/', str_cat(name, '-disk.img')))
 log: str_cat(ARTD, str_cat('/', str_cat(name, '.log')))
@@ -1647,8 +1682,9 @@ sputs('ipi init/sipi to apic id ')
 snum(id)
 sc(10)
 main:
-    sinit()
-    sputs("SOVREN SOCK\n")
+    unsafe:
+        sinit()
+        sputs("SOVREN SOCK\n")
 if PRESENT = 0 
      return 0
 if sector >= CAP 
@@ -1673,8 +1709,9 @@ if ca = 0
         leave
 k: k + 1
 main:
-    sinit()
-    cli()
+    unsafe:
+        sinit()
+        cli()
 cur: cs
 idx: 0
 as long as cur < ce 
@@ -1687,10 +1724,12 @@ write_out(name)
 write_out("\n")
 # unsafe-module
 main:
-    arr: _sov_heap_alloc(8000)
+    unsafe:
+        arr: _sov_heap_alloc(8000)
 main:
-    arr: _sov_heap_alloc(8000)
-    r: 1
+    unsafe:
+        arr: _sov_heap_alloc(8000)
+        r: 1
 use sys
 g: 0
 lf:
@@ -1704,8 +1743,9 @@ use sys
 b: 0
 w:
 main:
-    b: _sov_heap_alloc(640)
-    print w()
+    unsafe:
+        b: _sov_heap_alloc(640)
+        print w()
 if peek_raw64(a, r * 8) < peek_raw64(a, (r + 1) * 8) 
      r: r + 1
 print r
@@ -1724,7 +1764,8 @@ g: poke_i64:
          5
 use sys
 main:
-    a: 7
+    unsafe:
+        a: 7
 r: 3
 if peek_raw64(a, r * 8) < peek_raw64(a, (r + 1) * 8) 
      r: r + 1

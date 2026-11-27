@@ -188,8 +188,9 @@ as long as i < tot
     i: i + 1
 bits: n * 8
 emit:
-    rx
-    137
+    unsafe:
+        rx
+        137
 nd: 0
 if bs = 2 
      nd: 1
@@ -229,27 +230,29 @@ if ca = 0
      return 0
 i: i + 1
 ide_gate vec hoff dpl:
-    d: IDT + vec * 16
-    poke_byte(d, 0, band(hoff, 255))
-    poke_byte(d, 1, band(bshr(hoff, 8), 255))
-    d: poke_byte 2 + i: 24 0 0 dpl
+    unsafe:
+        d: IDT + vec * 16
+        poke_byte(d, 0, band(hoff, 255))
+        poke_byte(d, 1, band(bshr(hoff, 8), 255))
+        d: poke_byte 2 + i: 24 0 0 dpl
 sputs('damage rects: ')
 snum(peek_raw64(DMG, 0))
 sputs(' presents: ')
 snum(peek_raw64(PRES, 0))
 sputs("\n")
 bytes_same a b:
-    na: file_size(a)
-    nb: file_size(b)
-    if na != nb 
-         return 0
-    da: file_read_all(a)
-    db: file_read_all(b)
-    i: 0
-    as long as i < na 
-         if _sov_byte_at(da, i) != _sov_byte_at(db, i)
-            return 0
-        i: i + 1
+    unsafe:
+        na: file_size(a)
+        nb: file_size(b)
+        if na != nb
+             return 0
+        da: file_read_all(a)
+        db: file_read_all(b)
+        i: 0
+        as long as i < na
+             if _sov_byte_at(da, i) != _sov_byte_at(db, i)
+                return 0
+            i: i + 1
 mov_rdi_rax()
 test_rax()
 wsk: jz()
@@ -363,54 +366,62 @@ dummy: _sov_set_byte(flat, 115, 65)
 dummy: _sov_set_byte(flat, 116, 84)
 dummy: _sov_set_byte(flat, 117, 65)
 sha_ch x y z:
-    return wxor(wand(x, y), wand(wnot(x), z))
+    unsafe:
+        return wxor(wand(x, y), wand(wnot(x), z))
 sha_maj x y z:
     return wxor(wxor(wand(x, y), wand(x, z)), wand(y, z))
 sha_bs0 x:
-    return wxor(wxor(rotr(x, 2), rotr(x, 13)), rotr(x, 22))
+    unsafe:
+        return wxor(wxor(rotr(x, 2), rotr(x, 13)), rotr(x, 22))
 sha_bs1 x:
-    return wxor(wxor(rotr(x, 6), rotr(x, 11)), rotr(x, 25))
+    unsafe:
+        return wxor(wxor(rotr(x, 6), rotr(x, 11)), rotr(x, 25))
 sha_ss0 x:
-    return wxor(wxor(rotr(x, 7), rotr(x, 18)), shr(x, 3))
+    unsafe:
+        return wxor(wxor(rotr(x, 7), rotr(x, 18)), shr(x, 3))
 spawn_arg ai:
-    if ai = 0 
-         mov_rdi_rax()
-    if ai = 1 
-         mov_rsi_rax()
-    if ai = 2
-        emit(72)
-        emit(137)
-        emit(194)
-    if ai = 3 
-         mov_rcx_rax()
-    if ai = 4
-        emit(73)
-        emit(137)
-        emit(192)
-    if ai = 5
-        emit(73)
-        emit(137)
-        emit(193)
+    unsafe:
+        if ai = 0
+             mov_rdi_rax()
+        if ai = 1
+             mov_rsi_rax()
+        if ai = 2
+            emit(72)
+            emit(137)
+            emit(194)
+        if ai = 3
+             mov_rcx_rax()
+        if ai = 4
+            emit(73)
+            emit(137)
+            emit(192)
+        if ai = 5
+            emit(73)
+            emit(137)
+            emit(193)
 spawn_finish name:
-    emit:
-        76 137 200 73 137 194 77 137 193 73
-        137 200 72 137 209 72 137 242 72 137
-        254 72 191
-    fn_at: here()
-    emit8(0)
-    addp(fn_at, 'fnaddr', name)
-    calln('_sov_thread_spawn')
-    return 0
+    unsafe:
+        emit:
+            76 137 200 73 137 194 77 137 193 73
+            137 200 72 137 209 72 137 242 72 137
+            254 72 191
+        fn_at: here()
+        emit8(0)
+        addp(fn_at, 'fnaddr', name)
+        calln('_sov_thread_spawn')
+        return 0
 emit(185)
 pw2: here()
 emit4(0)
 addp(pw2, 'rel_n', 0)
 emit:
-    73 186
+    unsafe:
+        73 186
 pw3: here()
 emit8(0)
 addp(pw3, 'rel_a', 0)
 emit:
+    unsafe:
 as long as csi < 5 
      sg: peek_i64(csigs, 16 + csi * 8)
     emit:
@@ -457,8 +468,9 @@ stmt_reset_small:
 stmt_mark_print:
     return 0
 stmt_join_op:
-    mov_rdi_rax()
-    calln('_sov_thread_join')
+    unsafe:
+        mov_rdi_rax()
+        calln('_sov_thread_join')
 stmt_leave_op:
 if sy > 7 
      sy: 7
@@ -504,15 +516,16 @@ if _sov_str_eq(name, 'cli') = 1
     im_names
     im_skip
 copyargs n:
-    if n > 0 
-         mov_rax_rdi()
-        store_loc(0)
-    if n > 1
-        emit(72)
-        emit(137)
-        emit(240)
-        store_loc(1)
-    if n > 2
+    unsafe:
+        if n > 0
+             mov_rax_rdi()
+            store_loc(0)
+        if n > 1
+            emit(72)
+            emit(137)
+            emit(240)
+            store_loc(1)
+        if n > 2
 if n > 3
     emit(72)
     emit(137)
@@ -530,39 +543,44 @@ if n > 5
     store_loc(5)
 if n > 6
 emit_write_lit s:
-    n: length(s)
-    emit:
-        106 1 95
-    off: intern_nz(s)
-    emit:
-        72 141 53
-    at: here()
-    emit4(0)
-    addp(at, 'ripstr', off)
+    unsafe:
+        n: length(s)
+        emit:
+            106 1 95
+        off: intern_nz(s)
+        emit:
+            72 141 53
+        at: here()
+        emit4(0)
+        addp(at, 'ripstr', off)
 emit_stack_wipe:
-    if list_idx(glob_names, 'heap_ptr') > 0 - 1
-        emit(72)
-        emit(184)
-        hp_at: here()
-        emit8(0)
-        addp(hp_at, 'glob', 'heap_ptr')
-        emit:
-        emit(72)
-        emit(139)
-        emit(0)
-        emit(72)
-        emit(133)
-        emit(192)
-        hp_sk: jz()
-        emit:
+    unsafe:
+        if list_idx(glob_names, 'heap_ptr') > 0 - 1
+            emit(72)
+            emit(184)
+            hp_at: here()
+            emit8(0)
+            addp(hp_at, 'glob', 'heap_ptr')
+            emit:
+            emit(72)
+            emit(139)
+            emit(0)
+            emit(72)
+            emit(133)
+            emit(192)
+            hp_sk: jz()
+            emit:
 emit:
-    49 192 185
+    unsafe:
+        49 192 185
 emit4(512)
 emit:
-    252 243 72 171 72 129 239
+    unsafe:
+        252 243 72 171 72 129 239
 emit4(8192)
 emit:
-    65 255 201
+    unsafe:
+        65 255 201
 hw_cap: jz()
 hw_back: jmp()
 if _sov_str_eq(nm, 'main') = 1 
@@ -579,70 +597,76 @@ if not
             leave()
             ret()
 unesc s:
-    n: length(s)
-    r: _sov_heap_alloc(n + 1)
-    0:
-        j
-        i
-    as long as i < n 
-         b: _sov_byte_at(s, i)
-        if b = 92 
-             if i + 1 < n
-                nxt: _sov_byte_at(s, i + 1)
-                out: nxt
+    unsafe:
+        n: length(s)
+        r: _sov_heap_alloc(n + 1)
+        0:
+            j
+            i
+        as long as i < n
+             b: _sov_byte_at(s, i)
+            if b = 92
+                 if i + 1 < n
+                    nxt: _sov_byte_at(s, i + 1)
+                    out: nxt
 cflush_all:
-    i: 0
-    as long as i < _sov_list_len(cnms) 
-         if peek_i64(cemt, 16 + i * 8) = 0
-            cflush(peek_i64(cnms, 16 + i * 8))
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < _sov_list_len(cnms)
+             if peek_i64(cemt, 16 + i * 8) = 0
+                cflush(peek_i64(cnms, 16 + i * 8))
+            i: i + 1
 cflush_globs:
-    i: 0
-    as long as i < _sov_list_len(cnms) 
-         nm: peek_i64(cnms, 16 + i * 8)
-        if peek_i64(cemt, 16 + i * 8) = 0 
-             if list_find(glob_names, nm) > 0 - 1
-                if list_idx(locals, nm) < 0 
-                     cflush(nm)
+    unsafe:
+        i: 0
+        as long as i < _sov_list_len(cnms)
+             nm: peek_i64(cnms, 16 + i * 8)
+            if peek_i64(cemt, 16 + i * 8) = 0
+                 if list_find(glob_names, nm) > 0 - 1
+                    if list_idx(locals, nm) < 0
+                         cflush(nm)
 loadv name:
-    cflush(name)
-    g: list_idx(glob_names, name)
-    if g > 0 - 1 
-         if list_idx(locals, name) < 0
-            load_glob(name)
+    unsafe:
+        cflush(name)
+        g: list_idx(glob_names, name)
+        if g > 0 - 1
+             if list_idx(locals, name) < 0
+                load_glob(name)
+                return
+        i: list_idx(locals, name)
+        if i > 0 - 1
+             load_loc(i)
             return
-    i: list_idx(locals, name)
-    if i > 0 - 1 
-         load_loc(i)
-        return
-    if g > 0 - 1 
-         load_glob(name)
+        if g > 0 - 1
+             load_glob(name)
 storev name:
-    ci: list_idx(cnms, name)
-    if ci > 0 - 1 
-         cemt: _sov_list_set(cemt, ci, 1)
-    g: list_idx(glob_names, name)
-    if g > 0 - 1 
-         if list_idx(locals, name) < 0
-            store_glob(name)
+    unsafe:
+        ci: list_idx(cnms, name)
+        if ci > 0 - 1
+             cemt: _sov_list_set(cemt, ci, 1)
+        g: list_idx(glob_names, name)
+        if g > 0 - 1
+             if list_idx(locals, name) < 0
+                store_glob(name)
+                return
+        i: list_idx(locals, name)
+        if i > 0 - 1
+             store_loc(i)
             return
-    i: list_idx(locals, name)
-    if i > 0 - 1 
-         store_loc(i)
-        return
 repl text old new:
-    if _sov_find_text(text, old) < 0 
-         return text
-    n: length(text)
-    o: length(old)
-    gn: length(new)
-    r: _sov_heap_alloc(n + gn + 8)
-    0:
-        p
-        j
-        ins
-    as long as p < n 
-         b: _sov_byte_at(text, p)
+    unsafe:
+        if _sov_find_text(text, old) < 0
+             return text
+        n: length(text)
+        o: length(old)
+        gn: length(new)
+        r: _sov_heap_alloc(n + gn + 8)
+        0:
+            p
+            j
+            ins
+        as long as p < n
+             b: _sov_byte_at(text, p)
 if ins = 1 
      if b = 92
         poke_byte(r, j, b)
@@ -672,47 +696,50 @@ if not
                 if _sov_byte_at(text, p + rp_k) = _sov_byte_at(old, rp_k) 
                      dummy: 0
 dec_txt v:
-    if v = 0 
-         return "0\n"
-    neg: 0
-    dv: v
-    if dv < 0 
-         neg: 1
-    r: ""
-    as long as dv != 0 
-         d: dv % 10
-        if d < 0 
-             d: 0 - d
-        r: join(cut("0123456789", d, d + 1), r)
-        dv: dv / 10
+    unsafe:
+        if v = 0
+             return "0\n"
+        neg: 0
+        dv: v
+        if dv < 0
+             neg: 1
+        r: ""
+        as long as dv != 0
+             d: dv % 10
+            if d < 0
+                 d: 0 - d
+            r: join(cut("0123456789", d, d + 1), r)
+            dv: dv / 10
 print_const arg:
-    0:
-        v
-        ok
-    if is_imm(arg) = 1 
-         v: num_of(arg)
-        ok: 1
-    if ok = 0 
-         if starts(arg, "-") = 1
-            if length(arg) > 1 
-                 tail: cut(arg, 1, length(arg))
-                    if is_imm(tail) = 1 
-                         v: 0 - num_of(tail)
-                            ok: 1
+    unsafe:
+        0:
+            v
+            ok
+        if is_imm(arg) = 1
+             v: num_of(arg)
+            ok: 1
+        if ok = 0
+             if starts(arg, "-") = 1
+                if length(arg) > 1
+                     tail: cut(arg, 1, length(arg))
+                        if is_imm(tail) = 1
+                             v: 0 - num_of(tail)
+                                ok: 1
 do_print_one arg:
-    if length(arg) > 1 
-         if _sov_byte_at(arg, 0) = 34
-            if _sov_byte_at(arg, length(arg) - 1) = 34 = 1 
-                 lit: unesc(cut(arg, 1, length(arg) - 1))
-                emit_write_lit(join(lit, "\n"))
-                return
-    typ: expr(arg)
-    mov_rdi_rax()
-    if typ = 1 
-         used_pr: 1
-        calln("_sov_print")
-    if not 
-         used_pi: 1
+    unsafe:
+        if length(arg) > 1
+             if _sov_byte_at(arg, 0) = 34
+                if _sov_byte_at(arg, length(arg) - 1) = 34 = 1
+                     lit: unesc(cut(arg, 1, length(arg) - 1))
+                    emit_write_lit(join(lit, "\n"))
+                    return
+        typ: expr(arg)
+        mov_rdi_rax()
+        if typ = 1
+             used_pr: 1
+            calln("_sov_print")
+        if not
+             used_pi: 1
 st: here()
 loadv("__pt_i")
 push_rax()
@@ -912,38 +939,41 @@ if has_vm = 0
              emit_mmap_k(asz)
             storev(var)
 tname line:
-    s: strip(line)
-    if is_task_hdr(s) = 1 
-         s: strip(cut(s, 0, length(s) - 1))
-        if starts(s, "task ") = 1 
-             s: strip(cut(s, 5, length(s)))
-        wp: look(s, " with ")
-        if wp > 0 - 1 
-             return repl(strip(cut(s, 0, wp)), " ", "_")
-        sp: look(s, " ")
-        if sp > 0 - 1 
-             return strip(cut(s, 0, sp))
-        return s
-    rest: strip(cut(line, 5, length(line)))
+    unsafe:
+        s: strip(line)
+        if is_task_hdr(s) = 1
+             s: strip(cut(s, 0, length(s) - 1))
+            if starts(s, "task ") = 1
+                 s: strip(cut(s, 5, length(s)))
+            wp: look(s, " with ")
+            if wp > 0 - 1
+                 return repl(strip(cut(s, 0, wp)), " ", "_")
+            sp: look(s, " ")
+            if sp > 0 - 1
+                 return strip(cut(s, 0, sp))
+            return s
+        rest: strip(cut(line, 5, length(line)))
 tparams_g th line:
-    if th = 0 
-         return _sov_list_new()
-    return tparams(line)
+    unsafe:
+        if th = 0
+             return _sov_list_new()
+        return tparams(line)
 tparams line:
-    lst: _sov_list_new()
-    s: strip(line)
-    if is_task_hdr(s) = 1 
-         s: strip(cut(s, 0, length(s) - 1))
-        if starts(s, "task ") = 1 
-             s: strip(cut(s, 5, length(s)))
-        wp: look(s, " with ")
-        if wp > 0 - 1 
-             s: strip(cut(s, wp + 6, length(s)))
-        if not 
-             sp: look(s, " ")
-            if sp < 0 
-                 return lst
-            s: strip(cut(s, sp + 1, length(s)))
+    unsafe:
+        lst: _sov_list_new()
+        s: strip(line)
+        if is_task_hdr(s) = 1
+             s: strip(cut(s, 0, length(s) - 1))
+            if starts(s, "task ") = 1
+                 s: strip(cut(s, 5, length(s)))
+            wp: look(s, " with ")
+            if wp > 0 - 1
+                 s: strip(cut(s, wp + 6, length(s)))
+            if not
+                 sp: look(s, " ")
+                if sp < 0
+                     return lst
+                s: strip(cut(s, sp + 1, length(s)))
 p: repl(s, ",", " ")
 p: repl(p, " and ", " ")
 0:
@@ -978,19 +1008,20 @@ if length(one) > 0
      lst: _sov_list_add(lst, one)
 return lst
 dead_iota lines:
-    an: blank
-    i: 0
-    as long as i < _sov_list_len(lines) 
-         s: strip(peek_i64(lines, 16 + i * 8))
-        if starts(s, "<-- ") = 1 
-             if look(s, "_sov_heap_alloc(") > 0 - 1
-                rest: cut(s, 4, length(s))
-                t: find_sep(rest)
-                if t > 0 - 1 
-                     an: repl(strip(cut(rest, 0, t)), " ", "_")
-        i: i + 1
-    if length(an) = 0 
-         return blank
+    unsafe:
+        an: blank
+        i: 0
+        as long as i < _sov_list_len(lines)
+             s: strip(peek_i64(lines, 16 + i * 8))
+            if starts(s, "<-- ") = 1
+                 if look(s, "_sov_heap_alloc(") > 0 - 1
+                    rest: cut(s, 4, length(s))
+                    t: find_sep(rest)
+                    if t > 0 - 1
+                         an: repl(strip(cut(rest, 0, t)), " ", "_")
+            i: i + 1
+        if length(an) = 0
+             return blank
 hits: 0
 ok: 1
 i: 0
@@ -1006,58 +1037,62 @@ as long as i < _sov_list_len(lines)
          hits: hits + 1
         good: 0
 i2s n:
-    r: ""
-    v: n
-    if v = 0 
-         return "0\n"
-    neg: 0
-    if v < 0 
-         neg: 1
-    as long as v != 0 
-         d: v % 10
-        if d < 0 
-             d: 0 - d
-        r: join(cut("0123456789", d, d + 1), r)
-        v: v / 10
+    unsafe:
+        r: ""
+        v: n
+        if v = 0
+             return "0\n"
+        neg: 0
+        if v < 0
+             neg: 1
+        as long as v != 0
+             d: v % 10
+            if d < 0
+                 d: 0 - d
+            r: join(cut("0123456789", d, d + 1), r)
+            v: v / 10
 tidy_path s:
-    r: unquote(s)
-    n: length(r)
-    if n > 2 
-         if _sov_byte_at(r, 1) = 58
-            r: cut(r, 2, n)
-            n: n - 2
-    o: _sov_heap_alloc(n + 1)
-    i: 0
-    as long as i < n 
-         b: _sov_byte_at(r, i)
-        if b = 92 
-             b: 47
+    unsafe:
+        r: unquote(s)
+        n: length(r)
+        if n > 2
+             if _sov_byte_at(r, 1) = 58
+                r: cut(r, 2, n)
+                n: n - 2
+        o: _sov_heap_alloc(n + 1)
+        i: 0
+        as long as i < n
+             b: _sov_byte_at(r, i)
+            if b = 92
+                 b: 47
 dirname p:
-    n: length(p)
-    if n = 0 
-         return "."
-    i: n
-    as long as i > 0 
-         i: i - 1
-        b: _sov_byte_at(p, i)
-        if b = 92 
-             b: 47
-        if b = 47 
-             if i = 0
-                return "/"
-            return cut(p, 0, i)
+    unsafe:
+        n: length(p)
+        if n = 0
+             return "."
+        i: n
+        as long as i > 0
+             i: i - 1
+            b: _sov_byte_at(p, i)
+            if b = 92
+                 b: 47
+            if b = 47
+                 if i = 0
+                    return "/"
+                return cut(p, 0, i)
 prep_main names params bodies:
-    thin_main: 0
-    blank:
-        skip_al
-        fib_nm
-    0:
-        fib_drop
-        fi
-    as long as fi < _sov_list_len(names) 
-         if _sov_str_eq(peek_i64(names, 16 + fi * 8), "main") = 1
-            if _sov_list_len(peek_i64(params, 16 + fi * 8)) = 0 
-                 thin_main: 1
+    unsafe:
+        thin_main: 0
+        blank:
+            skip_al
+            fib_nm
+        0:
+            fib_drop
+            fi
+        as long as fi < _sov_list_len(names)
+             if _sov_str_eq(peek_i64(names, 16 + fi * 8), "main") = 1
+                if _sov_list_len(peek_i64(params, 16 + fi * 8)) = 0
+                     thin_main: 1
 if length(fib_nm) > 0 
      fib_drop: 1
     fi: 0
@@ -1073,38 +1108,40 @@ if length(fib_nm) > 0
                 bi: bi + 1
         fi: fi + 1
 warn_unused:
-    ui: 0 
-     w_hitn: 0 
-     w_hit: 0 
-     w_built: 0
-    as long as ui < _sov_list_len(names) 
-         nm: peek_i64(names, 16 + ui * 8)
-        do_w: 0
-        if length(nm) > 0 
-             if _sov_str_eq(nm, "main") = 0
-                if starts(nm, "_sov_") = 0 
-                     if _sov_str_eq(nm, "spawn_emit") = 0
-                        if peek_i64(task_user, 16 + ui * 8) = 1 
-                             do_w: 1
-        if do_w = 1 
-             if fib_drop = 1
-                if _sov_str_eq(nm, fib_nm) = 1 
-                     do_w: 0
-        if do_w = 1 
-             0:
+    unsafe:
+        ui: 0
+         w_hitn: 0
+         w_hit: 0
+         w_built: 0
+        as long as ui < _sov_list_len(names)
+             nm: peek_i64(names, 16 + ui * 8)
+            do_w: 0
+            if length(nm) > 0
+                 if _sov_str_eq(nm, "main") = 0
+                    if starts(nm, "_sov_") = 0
+                         if _sov_str_eq(nm, "spawn_emit") = 0
+                            if peek_i64(task_user, 16 + ui * 8) = 1
+                                 do_w: 1
+            if do_w = 1
+                 if fib_drop = 1
+                    if _sov_str_eq(nm, fib_nm) = 1
+                         do_w: 0
+            if do_w = 1
+                 0:
 dce:
-    if had_err = 1 
-         return
-    n: _sov_list_len(fn_names)
-    if n < 2 
-         return
-    clen: oc_n
-    _sov_list_new():
-        dro
-        dri
-    i: 0
-    as long as i < n 
-         nm: peek_i64(fn_names, 16 + i * 8)
+    unsafe:
+        if had_err = 1
+             return
+        n: _sov_list_len(fn_names)
+        if n < 2
+             return
+        clen: oc_n
+        _sov_list_new():
+            dro
+            dri
+        i: 0
+        as long as i < n
+             nm: peek_i64(fn_names, 16 + i * 8)
 nr: _sov_list_len(dro)
 if nr < 2 
      return
@@ -1195,95 +1232,103 @@ as long as pp < pn
     if o = 0 - 1 
          keep: 1
 use_one name:
-    tail: join(name, ".sov")
-    path: join("library/", tail)
-    r: load_file(path)
-    if r != 0 
-         return splice_inc(r, "library/")
-    path: join(self_dir, join("/library/", tail))
-    r: load_file(path)
-    if r != 0 
-         return splice_inc(r, dir_of(path))
-    path: join(dirname(self_dir), join("/library/", tail))
-    r: load_file(path)
+    unsafe:
+        tail: join(name, ".sov")
+        path: join("library/", tail)
+        r: load_file(path)
+        if r != 0
+             return splice_inc(r, "library/")
+        path: join(self_dir, join("/library/", tail))
+        r: load_file(path)
+        if r != 0
+             return splice_inc(r, dir_of(path))
+        path: join(dirname(self_dir), join("/library/", tail))
+        r: load_file(path)
 load_file path:
-    fd: _sov_open(path, 0)
-    if fd < 0 
-         return 0
-    _sov_lseek(fd, 0, 0)
-    if sz < 1 
-         _sov_close(fd)
-        return 0
-    buf: _sov_heap_alloc(sz + 1)
-    got: _sov_read(fd, buf, sz)
-    _sov_close(fd)
-fiblike nm ps blines:
-    if _sov_str_eq(nm, "main") = 1 
-         return 0
-    if _sov_list_len(ps) != 1 
-         return 0
-    p: peek_i64(ps, 16)
-    if _sov_list_len(blines) != 3 
-         return 0
-    l1: strip(peek_i64(blines, 16))
-    l2: strip(peek_i64(blines, 24))
-    l3: strip(peek_i64(blines, 32))
-    if _sov_str_eq(l1, join("if ", join(p, " < 2"))) = 0 
-         return 0
-    if _sov_str_eq(l2, join("return ", p)) = 0 
-         return 0
-is_imm s:
-    n: length(s)
-    if n = 0 
-         return 0
-    i: 0
-    if starts(s, "-") = 1 
-         i: 1
-    if i >= n 
-         return 0
-    as long as i < n 
-         if digitb(_sov_byte_at(s, i)) = 0
+    unsafe:
+        fd: _sov_open(path, 0)
+        if fd < 0
+             return 0
+        _sov_lseek(fd, 0, 0)
+        if sz < 1
+             _sov_close(fd)
             return 0
-        i: i + 1
-    return 1
+        buf: _sov_heap_alloc(sz + 1)
+        got: _sov_read(fd, buf, sz)
+        _sov_close(fd)
+fiblike nm ps blines:
+    unsafe:
+        if _sov_str_eq(nm, "main") = 1
+             return 0
+        if _sov_list_len(ps) != 1
+             return 0
+        p: peek_i64(ps, 16)
+        if _sov_list_len(blines) != 3
+             return 0
+        l1: strip(peek_i64(blines, 16))
+        l2: strip(peek_i64(blines, 24))
+        l3: strip(peek_i64(blines, 32))
+        if _sov_str_eq(l1, join("if ", join(p, " < 2"))) = 0
+             return 0
+        if _sov_str_eq(l2, join("return ", p)) = 0
+             return 0
+is_imm s:
+    unsafe:
+        n: length(s)
+        if n = 0
+             return 0
+        i: 0
+        if starts(s, "-") = 1
+             i: 1
+        if i >= n
+             return 0
+        as long as i < n
+             if digitb(_sov_byte_at(s, i)) = 0
+                return 0
+            i: i + 1
+        return 1
 lcut lst n:
-    out: _sov_list_new()
-    i: 0
-    as long as i < n 
-         out: _sov_list_add(out, peek_i64(lst, 16 + i * 8))
-        i: i + 1
-    return out
+    unsafe:
+        out: _sov_list_new()
+        i: 0
+        as long as i < n
+             out: _sov_list_add(out, peek_i64(lst, 16 + i * 8))
+            i: i + 1
+        return out
 cnum s:
-    e: strip(s)
-    if length(e) = 0 
-         return 0
-    i: 0
+    unsafe:
+        e: strip(s)
+        if length(e) = 0
+             return 0
+        i: 0
 cwrap s:
-    e: strip(s)
-    n: length(e)
-    if n < 2 
-         return 0
-    if _sov_byte_at(e, 0) = 40 = 0 
-         return 0
-    if _sov_byte_at(e, n - 1) = 41 = 0 
-         return 0
-    1:
-        d
-        i
-    as long as i < n - 1 
-         if _sov_byte_at(e, i) = 40 = 1
+    unsafe:
+        e: strip(s)
+        n: length(e)
+        if n < 2
+             return 0
+        if _sov_byte_at(e, 0) = 40 = 0
+             return 0
+        if _sov_byte_at(e, n - 1) = 41 = 0
+             return 0
+        1:
+            d
+            i
+        as long as i < n - 1
+             if _sov_byte_at(e, i) = 40 = 1
 ceval2 ls rs op2:
-    cstk: _sov_list_add:
-        ls
-        rs
-        op2
-    if ceval(peek_i64(cstk, 16 + (_sov_list_len(cstk) - 3) * 8)) = 0 
-         cstk: lcut(cstk, _sov_list_len(cstk) - 3)
-        return 0
-    cstk: _sov_list_add(cstk, cval)
-    if ceval(peek_i64(cstk, 16 + (_sov_list_len(cstk) - 3) * 8)) = 0 
-         cstk: lcut(cstk, _sov_list_len(cstk) - 4)
-        return 0
+    unsafe:
+        cstk: _sov_list_add:
+            ls
+            rs
+            op2
+        if ceval(peek_i64(cstk, 16 + (_sov_list_len(cstk) - 3) * 8)) = 0
+             cstk: lcut(cstk, _sov_list_len(cstk) - 3)
+            return 0
+        cstk: _sov_list_add(cstk, cval)
+        if ceval(peek_i64(cstk, 16 + (_sov_list_len(cstk) - 3) * 8)) = 0
+             cstk: lcut(cstk, _sov_list_len(cstk) - 4)
+            return 0
 lv: peek_i64(cstk, 16 + (_sov_list_len(cstk) - 1) * 8)
 rv: cval
 o2: peek_i64(cstk, 16 + (_sov_list_len(cstk) - 2) * 8)
@@ -1333,20 +1378,21 @@ if not
                          return 0
                 cval: lv % rv
 ceval s:
-    e: strip(s)
-    if length(e) = 0 
-         return 0
-    if starts(e, "const(") = 1 
-         if _sov_byte_at(e, length(e) - 1) = 41 = 1
-            return ceval(cut(e, 6, length(e) - 1))
-    if cnum(e) = 1 
-         return 1
-    if cwrap(e) = 1 
-         return ceval(cut(e, 1, length(e) - 1))
-    if _sov_byte_at(e, 0) = 45 = 1 
-         if ceval(cut(e, 1, length(e))) = 1
-            cval: 0 - cval
-            return 1
+    unsafe:
+        e: strip(s)
+        if length(e) = 0
+             return 0
+        if starts(e, "const(") = 1
+             if _sov_byte_at(e, length(e) - 1) = 41 = 1
+                return ceval(cut(e, 6, length(e) - 1))
+        if cnum(e) = 1
+             return 1
+        if cwrap(e) = 1
+             return ceval(cut(e, 1, length(e) - 1))
+        if _sov_byte_at(e, 0) = 45 = 1
+             if ceval(cut(e, 1, length(e))) = 1
+                cval: 0 - cval
+                return 1
 op: fop(e, "==")
 cvop: 10
 if op < 0 
@@ -1402,18 +1448,19 @@ fib_of n:
         i: i + 1
     return b
 fib_call_var line nm:
-    mark: join(nm, "(")
-    ln: length(line)
-    pos: 0
-    as long as pos < ln 
-         p: look(cut(line, pos, ln), mark)
-        if p < 0 
-             return 0
-        p: p + pos
-        inn: cut(line, p + length(mark), ln)
-        c: look(inn, ")")
-        if c < 0 
-             return 0
+    unsafe:
+        mark: join(nm, "(")
+        ln: length(line)
+        pos: 0
+        as long as pos < ln
+             p: look(cut(line, pos, ln), mark)
+            if p < 0
+                 return 0
+            p: p + pos
+            inn: cut(line, p + length(mark), ln)
+            c: look(inn, ")")
+            if c < 0
+                 return 0
 "str_cat"
 "str_cut"
 "str_trim"
@@ -1425,21 +1472,22 @@ fib_call_var line nm:
 "repl"
 "letter"
 compound s:
-    if cfind1(s, 61) < 0 
-         return s
-    i: 0
-    n: length(s)
-    intext: 0
-    as long as i + 1 < n 
-         c: _sov_byte_at(s, i)
-        if c = 34 
-             if intext = 0
-                intext: 1
-            if not 
-                 intext: 0
-        if intext = 0 
-             if _sov_byte_at(s, i + 1) = 61
-                op: 0
+    unsafe:
+        if cfind1(s, 61) < 0
+             return s
+        i: 0
+        n: length(s)
+        intext: 0
+        as long as i + 1 < n
+             c: _sov_byte_at(s, i)
+            if c = 34
+                 if intext = 0
+                    intext: 1
+                if not
+                     intext: 0
+            if intext = 0
+                 if _sov_byte_at(s, i + 1) = 61
+                    op: 0
 if c = 43 
      op: 1
 if c = 45 
@@ -1460,47 +1508,50 @@ if op = 1
     if length(lhs) > 0 
          if length(rhs) > 0
 dir_of path:
-    d: 0 - 1
-    i: 0
-    as long as i < length(path) 
-         if _sov_byte_at(path, i) = 47 = 1
-            d: i
-        i: i + 1
-    if d < 0 
-         return blank
-    return cut(path, 0, d + 1)
+    unsafe:
+        d: 0 - 1
+        i: 0
+        as long as i < length(path)
+             if _sov_byte_at(path, i) = 47 = 1
+                d: i
+            i: i + 1
+        if d < 0
+             return blank
+        return cut(path, 0, d + 1)
 sp_is_include line:
-    # native first-token probe for splice_inc: the exact same answer as
-    # strip(line) + starts(t, "include ") on every line. the ws run walks
-    # every byte below 33 (strip's exact leading-trim set) and stops on the
-    # NUL terminator, so no read ever passes the line's own bytes.
-    pk: peek_byte(line, 0)
-    k: 0
-    as long as pk < 33
-        if pk is 0
+    unsafe:
+        # native first-token probe for splice_inc: the exact same answer as
+        # strip(line) + starts(t, "include ") on every line. the ws run walks
+        # every byte below 33 (strip's exact leading-trim set) and stops on the
+        # NUL terminator, so no read ever passes the line's own bytes.
+        pk: peek_byte(line, 0)
+        k: 0
+        as long as pk < 33
+            if pk is 0
+                return 0
+            k: k + 1
+            pk: peek_byte(line, k)
+        if pk is not 105
             return 0
-        k: k + 1
-        pk: peek_byte(line, k)
-    if pk is not 105
-        return 0
-    if peek_byte(line, k + 1) is not 110
-        return 0
-    if peek_byte(line, k + 2) is not 99
-        return 0
-    if peek_byte(line, k + 3) is not 108
-        return 0
-    if peek_byte(line, k + 4) is not 117
-        return 0
-    if peek_byte(line, k + 5) is not 100
-        return 0
-    if peek_byte(line, k + 6) is not 101
-        return 0
-    if peek_byte(line, k + 7) is not 32
-        return 0
-    return 1
+        if peek_byte(line, k + 1) is not 110
+            return 0
+        if peek_byte(line, k + 2) is not 99
+            return 0
+        if peek_byte(line, k + 3) is not 108
+            return 0
+        if peek_byte(line, k + 4) is not 117
+            return 0
+        if peek_byte(line, k + 5) is not 100
+            return 0
+        if peek_byte(line, k + 6) is not 101
+            return 0
+        if peek_byte(line, k + 7) is not 32
+            return 0
+        return 1
 
 splice_inc src base:
-    b: base
+    unsafe:
+        b: base
 lst: lines_of(src)
 pass: 0
 go: 1
@@ -1581,7 +1632,8 @@ wordchar b:
          if b < 123
             return 1
 ren_word old nw text:
-    out: blank
+    unsafe:
+        out: blank
 i: 0
 n: length(text)
 q: 0
@@ -1626,30 +1678,32 @@ if d = 0
             i: i + ol
             d: 1
 topdefs t:
-    lst: _sov_list_new()
-    lns: lines_of(t)
-    i: 0
-    n: _sov_list_len(lns)
-    as long as i < n 
-         l: peek_i64(lns, 16 + i * 8)
-        if length(l) > 0 
-             b0: _sov_byte_at(l, 0)
-            if b0 != 35 
-                 if b0 != 32
-                    if b0 != 9 
-                         j: 0
-                        w: blank
+    unsafe:
+        lst: _sov_list_new()
+        lns: lines_of(t)
+        i: 0
+        n: _sov_list_len(lns)
+        as long as i < n
+             l: peek_i64(lns, 16 + i * 8)
+            if length(l) > 0
+                 b0: _sov_byte_at(l, 0)
+                if b0 != 35
+                     if b0 != 32
+                        if b0 != 9
+                             j: 0
+                            w: blank
 qualify text alias:
-    lns: lines_of(text)
-    n: _sov_list_len(lns)
-    bt: 0
-    acc: _sov_list_new()
-    i: 0
-    as long as i < n 
-         ln: peek_i64(lns, 16 + i * 8)
-        m: length(ln)
-        al: length(alias)
-        res: blank
+    unsafe:
+        lns: lines_of(text)
+        n: _sov_list_len(lns)
+        bt: 0
+        acc: _sov_list_new()
+        i: 0
+        as long as i < n
+             ln: peek_i64(lns, 16 + i * 8)
+            m: length(ln)
+            al: length(alias)
+            res: blank
 0:
     j
     q
@@ -1693,19 +1747,20 @@ if d = 0
             as long as k < m 
                  if wordchar(_sov_byte_at(ln, k)) = 1
 apply_aliases src:
-    if length(alias_pairs) = 0 
-         return src
-    i: 0
-    n: length(alias_pairs)
-    cur: blank
-    as long as i < n 
-         if _sov_byte_at(alias_pairs, i) = 124 = 1
-            if length(cur) > 0 
-                 src: qualify(src, cur)
-                cur: blank
-        if not 
-             cur: join(cur, letter(alias_pairs, i))
-        i: i + 1
+    unsafe:
+        if length(alias_pairs) = 0
+             return src
+        i: 0
+        n: length(alias_pairs)
+        cur: blank
+        as long as i < n
+             if _sov_byte_at(alias_pairs, i) = 124 = 1
+                if length(cur) > 0
+                     src: qualify(src, cur)
+                    cur: blank
+            if not
+                 cur: join(cur, letter(alias_pairs, i))
+            i: i + 1
 cp: look(t, ': ')
 if cp > 0 - 1 
      left: strip(cut(t, 0, cp))
@@ -1870,19 +1925,20 @@ if generation = 0
 atomic_store(entry + 8, generation)
 atomic_store(entry + 16, owner)
 snum v:
-    if v < 0 
-         sc(45)
-        v: 0 - v
-    if v = 0 
-         sc(48)
-        return 0
-    d: 1000000000000000000
-    started: 0
-    as long as d != 0 
-         q: v / d
-        q: q % 10
-        if q != 0 
-             started: 1
+    unsafe:
+        if v < 0
+             sc(45)
+            v: 0 - v
+        if v = 0
+             sc(48)
+            return 0
+        d: 1000000000000000000
+        started: 0
+        as long as d != 0
+             q: v / d
+            q: q % 10
+            if q != 0
+                 started: 1
 poke_byte(out, 0, n % 256)
 poke_byte(out, 1, (n / 256) % 256)
 poke_byte(out, 2, (n / 65536) % 256)
@@ -2376,17 +2432,18 @@ sputs("\n")
 if ok = 48 
      sputs("AESGCM OK\n")
 set_key:
-    p: 0
-    as long as p < 32 
-         poke_byte(WK + p, 0, peek_byte(KA + p, 0))
-        p: p + 1
-    i: 8
-    rcon: 1
-    as long as i < 60 
-         k0: peek_byte(WK + (i - 1) * 4 + 0, 0)
-        k1: peek_byte(WK + (i - 1) * 4 + 1, 0)
-        k2: peek_byte(WK + (i - 1) * 4 + 2, 0)
-        k3: peek_byte(WK + (i - 1) * 4 + 3, 0)
+    unsafe:
+        p: 0
+        as long as p < 32
+             poke_byte(WK + p, 0, peek_byte(KA + p, 0))
+            p: p + 1
+        i: 8
+        rcon: 1
+        as long as i < 60
+             k0: peek_byte(WK + (i - 1) * 4 + 0, 0)
+            k1: peek_byte(WK + (i - 1) * 4 + 1, 0)
+            k2: peek_byte(WK + (i - 1) * 4 + 2, 0)
+            k3: peek_byte(WK + (i - 1) * 4 + 3, 0)
 port_out8(CMD, 48)
 wait_rdy()
 i: 0
@@ -2400,15 +2457,16 @@ as long as 1 = 1
      if band(port_in8(STS), 128) = 0
         leave
 qr4 ia ib ic id:
-    a: peek_raw64(ST + ia * 8, 0)
-    b: peek_raw64(ST + ib * 8, 0)
-    c: peek_raw64(ST + ic * 8, 0)
-    d: peek_raw64(ST + id * 8, 0)
-    a: band(a + b, 4294967295)
-    d: rotl(bxor(d, a), 16)
-    c: band(c + d, 4294967295)
-    b: rotl(bxor(b, c), 12)
-    a: band(a + b, 4294967295)
+    unsafe:
+        a: peek_raw64(ST + ia * 8, 0)
+        b: peek_raw64(ST + ib * 8, 0)
+        c: peek_raw64(ST + ic * 8, 0)
+        d: peek_raw64(ST + id * 8, 0)
+        a: band(a + b, 4294967295)
+        d: rotl(bxor(d, a), 16)
+        c: band(c + d, 4294967295)
+        b: rotl(bxor(b, c), 12)
+        a: band(a + b, 4294967295)
 r: 0
 as long as r < 10 
      qr4(0, 4, 8, 12)
@@ -2421,19 +2479,24 @@ as long as r < 10
     qr4(3, 4, 9, 14)
     r: r + 1
 rd16 a:
-    hi: peek_raw8(a, 0)
-    lo: peek_raw8(a + 1, 0)
-    return hi * 256 + lo
+    unsafe:
+        hi: peek_raw8(a, 0)
+        lo: peek_raw8(a + 1, 0)
+        return hi * 256 + lo
 st16 a v:
-    poke_raw8(a, 0, band(v, 255))
-    poke_raw8(a + 1, 0, band(v / 256, 255))
+    unsafe:
+        poke_raw8(a, 0, band(v, 255))
+        poke_raw8(a + 1, 0, band(v / 256, 255))
 st16n a v:
-    poke_raw8(a, 0, band(v / 256, 255))
-    poke_raw8(a + 1, 0, band(v, 255))
+    unsafe:
+        poke_raw8(a, 0, band(v / 256, 255))
+        poke_raw8(a + 1, 0, band(v, 255))
 w32 a v:
-    poke_raw32(a, 0, v)
+    unsafe:
+        poke_raw32(a, 0, v)
 r32 a:
-    return peek_raw32(a, 0)
+    unsafe:
+        return peek_raw32(a, 0)
 RXDES:  20971520
 RXBUF:  20972032
 TXDES:  21037568
@@ -2450,19 +2513,21 @@ WAIT_TICKS: 21039936
 WAIT_IDT: 2097152
 WAIT_PTR: 2105344
 wait_timer_ih:
-    poke_raw64(WAIT_TICKS, 0, peek_raw64(WAIT_TICKS, 0) + 1)
+    unsafe:
+        poke_raw64(WAIT_TICKS, 0, peek_raw64(WAIT_TICKS, 0) + 1)
 ipck a:
-    0:
-        s
-        i
-    as long as i < 10 
-         s: s + rd16(a + i * 2)
-        i: i + 1
-    as long as 1 = 1 
-         s: band(s, 65535) + bshr(s, 16)
-        if bshr(s, 16) = 0 
-             leave
-    return band(65535 - s, 65535)
+    unsafe:
+        0:
+            s
+            i
+        as long as i < 10
+             s: s + rd16(a + i * 2)
+            i: i + 1
+        as long as 1 = 1
+             s: band(s, 65535) + bshr(s, 16)
+            if bshr(s, 16) = 0
+                 leave
+        return band(65535 - s, 65535)
 udp_build buf dstmac srcmac sport dport paylen:
 i: 0
 as long as i < 6 
@@ -2489,15 +2554,17 @@ st16n(ui, sport)
 MMIO_STATE: 21039840
 RXI_STATE: 21039848
 rx_poll:
-    ri: peek_raw64(RXI_STATE, 0)
-    i: 0
-    as long as i < 4000 
-         st: peek_raw8(RXDES + ri * 16 + 12, 0)
-        if band(st, 1) = 1 
-             return rd16(RXDES + ri * 16 + 8)
-        i: i + 1
+    unsafe:
+        ri: peek_raw64(RXI_STATE, 0)
+        i: 0
+        as long as i < 4000
+             st: peek_raw8(RXDES + ri * 16 + 12, 0)
+            if band(st, 1) = 1
+                 return rd16(RXDES + ri * 16 + 8)
+            i: i + 1
 rx_done:
-    ri: peek_raw64(RXI_STATE, 0)
+    unsafe:
+        ri: peek_raw64(RXI_STATE, 0)
 pci_w32(BDF, 4, bor(pci_r32(BDF, 4), 6))
 ctrl: r32(mmio)
 w32(mmio, bor(ctrl, 67108864))
@@ -2583,14 +2650,15 @@ if atype = 1
     snum(peek_raw8(ANS + 15, 0))
     sputs("\n")
 fexp base expbuf nbits out:
-    copyfe(1, out)
-    t: nbits - 1
-    as long as t >= 0 
-         mont2(out, out, out)
-        bt: fbit(expbuf, t)
-        if bt = 1 
-             mont2(out, base, out)
-        t: t - 1
+    unsafe:
+        copyfe(1, out)
+        t: nbits - 1
+        as long as t >= 0
+             mont2(out, out, out)
+            bt: fbit(expbuf, t)
+            if bt = 1
+                 mont2(out, base, out)
+            t: t - 1
 padd p q o:
     fesub(p + 1, p, 30)
     fesub(q + 1, q, 31)

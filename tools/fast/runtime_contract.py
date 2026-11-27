@@ -22,9 +22,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(cmd, *, cwd=ROOT, data=None, preexec_fn=None):
+def run(cmd, *, cwd=ROOT, data=None, preexec_fn=None, env=None):
     return subprocess.run(['timeout', '-k', '2s', '15s', *map(str, cmd)],
-                          cwd=cwd, input=data, capture_output=True, timeout=18, preexec_fn=preexec_fn)
+                          cwd=cwd, input=data, capture_output=True, timeout=18, preexec_fn=preexec_fn, env=env)
 
 
 def main():
@@ -100,6 +100,16 @@ main:
     print _sov_secret_wipe_failures()
     return 0
 ''', b'0\n0\n0\n0\n')
+            # Many simultaneously live secret-derived locals force homes and
+            # spill slots; seven parameters exercise both target stack ABIs.
+            source='combine a b c d e f g:\n    return a + b + c + d + e + f + g\nchild:\n    secret seed: 123\n'
+            for index in range(128):
+                source+=f'    v{index}: seed + {index}\n'
+            source+='    total: combine(v0,v21,v42,v63,v84,v105,v127)\n'
+            for index in range(128):
+                source+=f'    total: total + v{index}\n'
+            source+='    return 0\nmain:\n    child()\n    print _sov_secret_last_word()\n    print _sov_secret_last_byte()\n    print _sov_secret_active()\n    print _sov_secret_wipe_failures()\n    return 0\n'
+            case('wide-secret-frames-and-seven-arguments',source,b'0\n0\n0\n0\n')
             case('literal-and-comment', '''main:
     # secret ignored: "unterminated comment
     print "secret token: 7"
@@ -163,6 +173,18 @@ main:
     print _sov_secret_wipe_failures()
     return 0
 """, b'1\n0\n0\n0\n0\n0\n', flags=('--unsafe',))
+            case('overlapping-registration-keeps-full-extent', '''main:
+    unsafe:
+        p: _sov_bump_alloc(32)
+        _sov_secret_lockdown(p,8)
+        _sov_secret_lockdown(p,32)
+        print _sov_secret_active()
+        _sov_secret_release(p,8)
+        print _sov_secret_active()
+        _sov_secret_release(p,32)
+        print _sov_secret_active()
+        return 0
+''', b'1\n1\n0\n')
             # A shared observation slot survives child exit, proving stores
             # occurred before normal, explicit, stop and allocator-error exits.
             mmap_nr = 9 if args.lane == 'x86' else 222
@@ -427,13 +449,13 @@ main:
     print 1
 ''', b'1\n', flags=('--unsafe',))
         elif args.section == 'contract':
-            # Record outstanding contract gaps as audit findings, rather than
-            # labelling successful compilation a completed safety guarantee.
+            # Default safe-memory assertions: rejection or a deliberate checked
+            # failure is required; a host segmentation fault is never a pass.
             probes = {
                 'definite-initialization': 'main:\n    if 0\n        value: 7\n    print value\n',
                 'raw-access-without-lexical-unsafe': 'main:\n    p: _sov_alloc(8)\n    poke_i64(p,0,42)\n    print peek_i64(p,0)\n',
                 'checked-null-base': 'main:\n    print bounds_i64(0,0,1)\n',
-                'checked-scale-wrap': 'main:\n    p: _sov_alloc(8)\n    poke_i64(p,0,42)\n    print bounds_i64(p,2305843009213693952,2305843009213693953)\n',
+                'checked-scale-wrap': 'use core/slice\nmain:\n    p: slice_new(8)\n    print bounds_i64(p,2305843009213693952,2305843009213693953)\n',
             }
             for name, source in probes.items():
                 src,out=td/(name+'.sov'),td/name
@@ -445,8 +467,43 @@ main:
                     p=run([*prefix,out])
                     row.update(runtime_exit=p.returncode,stdout=p.stdout.decode(errors='replace'))
                     # A host SIGSEGV is not a deliberate checked-memory trap.
-                    row['contract_satisfied'] = name.startswith('checked-') and p.returncode in (-4,-5,132,133)
+                    row['contract_satisfied'] = name.startswith('checked-') and p.returncode in (-4,-5,77,78,132,133)
                 checks.append(row)
+            case('initialized-both-arms', 'main:\n    if 1\n        x: 17\n    if not\n        x: 19\n    print x\n', b'17\n')
+            case('initialized-parameter-and-loop', 'read x:\n    i: 0\n    as long as i < 4\n        x: x + i\n        i: i + 1\n    return x\nmain:\n    print read(10)\n', b'16\n')
+            for tag, source in {
+                'raw-wrapper': 'read p:\n    unsafe:\n        return peek_i64(p,0)\nmain:\n    print read(0)\n',
+                'ffi': 'main:\n    cfunc(0)\n',
+                'unsafe-cast': 'main:\n    value: as text 42\n    print value\n',
+                'unsafe-address': 'main:\n    x: 1\n    p: addr_of x\n',
+                'loop-may-not-run': 'main:\n    as long as 0\n        x: 5\n    print x\n',
+                'text-kind-change': 'main:\n    p: "text"\n    p: 0\n    print p\n',
+                'text-mixed-return': 'message x:\n    if x\n        return "text"\n    return 0\nmain:\n    print message(1)\n',
+                'text-fallthrough': 'message x:\n    if x\n        return "text"\nmain:\n    print message(0)\n',
+                'text-no-local-fallthrough': 'message:\n    if 0\n        return "text"\nmain:\n    print message()\n',
+                'text-literal-arithmetic': 'message:\n    return "text" + 999999999\nmain:\n    print message()\n',
+                'wipe-outside-unsafe': 'main:\n    wipe "text"\n',
+
+            }.items():
+                src,out=td/(tag+'.sov'),td/tag
+                src.write_text(source)
+                p=run([*prefix,cc,src,'-o',out])
+                assert p.returncode==2 and not out.exists(), (tag,p.returncode,p.stderr)
+                checks.append(dict(id=tag,rejected=True,contract_satisfied=True))
+            case('text-all-paths-return', 'message x:\n    if x\n        return "yes"\n    if not\n        return "no"\nmain:\n    print message(0)\n', b'no\n')
+            case('checked-slices-and-subrange', 'use core/slice\nmain:\n    p: slice_new(32)\n    i: 0\n    as long as i < 4\n        bounds_poke(p,i,4,i + 10)\n        i: i + 1\n    q: slice_sub(p,8,16)\n    print bounds_i64(q,0,2)\n    print bounds_i64(q,1,2)\n    print slice_len(q)\n    print slice_free(p)\n', b'11\n12\n16\n1\n')
+            for tag, body in {
+                'slice-use-after-free-and-reuse': '    alias: slice_sub(p,0,8)\n    slice_free(p)\n    q: slice_new(8)\n    print bounds_i64(alias,0,1)\n',
+                'slice-double-free': '    slice_free(p)\n    slice_free(p)\n',
+                'slice-invalid-handle': '    print bounds_i64(9223372036854775807,0,1)\n',
+                'slice-overrun': '    print bounds_i64(p,1,2)\n',
+                'slice-negative-index': '    print bounds_i64(p,0 - 1,1)\n',
+                'slice-sub-overrun': '    q: slice_sub(p,1,8)\n',
+            }.items():
+                out=build(tag,'use core/slice\nmain:\n    p: slice_new(8)\n'+body)
+                p=run([*prefix,out])
+                assert p.returncode in (77,78,-4,-5,132,133), (tag,p.returncode,p.stdout,p.stderr)
+                checks.append(dict(id=tag,exit=p.returncode,contract_satisfied=True))
             if args.lane=='x86':
                 out=build('stdout-eintr', 'main:\n    print 42\n    return 0\n')
                 trace=td/'stdout-eintr.trace'
@@ -461,7 +518,7 @@ main:
             assert p.returncode==2 and b'duplicate' in p.stderr and not out.exists(), p
             checks.append(dict(id='P0.10-duplicate-task',rejected=True,contract_satisfied=True))
         elif args.section == 'privacy':
-            source = 'use arg\nmain:\n    print arg_count()\n    print arg_at(1)\n    return 0\n'
+            source = 'use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n        return 0\n'
             image = build('argv', source)
             p = run([*prefix,image,'explicit'])
             assert (p.returncode,p.stdout) == (0,b'2\nexplicit\n'), p
@@ -475,6 +532,14 @@ main:
             assert p.returncode == 0 and image.read_bytes() == second.read_bytes(), (p.returncode,p.stderr)
             assert image.stat().st_mode & 0o777 == 0o755
             checks.append(dict(id='argv-no-layout-leaks-deterministic',passed=True))
+            if args.lane == 'x86':
+                via_path=td/'path-image'
+                env=dict(os.environ, PATH=str(cc.parent)+os.pathsep+os.defpath,
+                         HOME='/nonexistent-agent4', SOURCE_DATE_EPOCH='7')
+                p=run([cc.name,copied,'-o',via_path],cwd=other,env=env)
+                assert p.returncode==0 and via_path.read_bytes()==image.read_bytes(), (p.returncode,p.stderr)
+                checks.append(dict(id='bare-PATH-foreign-CWD-AT_EXECFN',passed=True))
+
             if args.lane == 'x86':
                 trace = td/'compile.trace'
                 p = run(['strace','-qq','-e','trace=all','-o',trace,cc,copied,'-o',second])
@@ -498,7 +563,8 @@ main:
             Path(str(second)+'.sovtmp').symlink_to(victim)
             p = run([*prefix,cc,copied,'-o',second])
             assert victim.read_text() == 'safe' and p.returncode == 0
-            assert not Path(str(second)+'.sovtmp').exists()
+            assert Path(str(second)+'.sovtmp').is_symlink()
+            assert not list(td.glob('second.sovtmp.*'))
             p = run([*prefix,cc,copied,'-o',td/'absent'/'output'])
             assert p.returncode == 2 and not (td/'absent').exists()
             checks.append(dict(id='nofollow-atomic-and-failure-path',passed=True))
@@ -510,8 +576,8 @@ main:
                   input_sha256={n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in inputs},
                   compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
                   checks=checks, passed=all(c.get('contract_satisfied',True) for c in checks),
-                  audit_only=args.section=='contract',
-                  limits='ARM is QEMU only. No f16/f32 backend, hostile-kernel, SIGKILL, register-spill or arbitrary unsafe-code proof.')
+                  audit_only=False,
+                  limits='ARM is QEMU only. f16/f32 are checked library interchange-width APIs; native scalar lowering remains binary64. SIGKILL, hostile-kernel, external/unsafe copies and transient register erasure are outside the software cleanup guarantee.')
     if args.output:
         args.output.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result),flush=True)

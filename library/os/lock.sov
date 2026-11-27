@@ -5,89 +5,95 @@ use num
 # inode identity until release; only this process's acquisitions may be dropped.
 lock_owners: 0
 lock_take path:
-    # Prepare every allocation before publishing a lock file. Copy explicitly:
-    # strcat(path, "") can return the caller's most recent allocation in place.
-    n: _sov_strlen(path)
-    copy: _sov_heap_alloc(n + 1)
-    _sov_mem_copy(copy, path, n + 1)
-    record: _sov_heap_alloc(176)
-    owner: sys_getpid()
-    if owner < 1
-        _sov_free(record)
-        _sov_free(copy)
-        return 0
-    token: num_text(owner)
-    fd: sys_open(copy, 131265)
-    if fd < 0
+    unsafe:
+        # Prepare every allocation before publishing a lock file. Copy explicitly:
+        # strcat(path, "") can return the caller's most recent allocation in place.
+        n: _sov_strlen(path)
+        copy: _sov_heap_alloc(n + 1)
+        _sov_mem_copy(copy, path, n + 1)
+        record: _sov_heap_alloc(176)
+        owner: sys_getpid()
+        if owner < 1
+            _sov_free(record)
+            _sov_free(copy)
+            return 0
+        token: num_text(owner)
+        fd: sys_open(copy, 131265)
+        if fd < 0
+            _sov_free(token)
+            _sov_free(record)
+            _sov_free(copy)
+            return 0
+        stat_ok: sys_stat_fd(fd, record + 32)
+        wrote: file_write_fd(fd, token, _sov_strlen(token))
         _sov_free(token)
-        _sov_free(record)
-        _sov_free(copy)
-        return 0
-    stat_ok: sys_stat_fd(fd, record + 32)
-    wrote: file_write_fd(fd, token, _sov_strlen(token))
-    _sov_free(token)
-    if stat_ok is not 0 or wrote is 0
-        sys_close(fd)
-        sys_unlink(copy)
-        _sov_free(record)
-        _sov_free(copy)
-        return 0
-    poke_i64(record, 0, lock_owners)
-    poke_i64(record, 8, copy)
-    poke_i64(record, 16, fd)
-    poke_i64(record, 24, owner)
-    lock_owners: record
-    return 1
+        if stat_ok is not 0 or wrote is 0
+            sys_close(fd)
+            sys_unlink(copy)
+            _sov_free(record)
+            _sov_free(copy)
+            return 0
+        poke_i64(record, 0, lock_owners)
+        poke_i64(record, 8, copy)
+        poke_i64(record, 16, fd)
+        poke_i64(record, 24, owner)
+        lock_owners: record
+        return 1
 
 lock_drop path:
-    rec: lock_owners
-    prev: 0
-    as long as rec is not 0
-        if _sov_str_eq(peek_i64(rec, 8), path) is 1
-            if peek_i64(rec, 24) is not sys_getpid()
-                return 0
-            check: sys_open(path, 131072)
-            if check < 0
-                return 0
-            stat: _sov_heap_alloc(144)
-            ok: sys_stat_fd(check, stat)
-            closed: sys_close(check)
-            if ok is not 0 or closed is not 0
+    unsafe:
+        rec: lock_owners
+        prev: 0
+        as long as rec is not 0
+            if _sov_str_eq(peek_i64(rec, 8), path) is 1
+                if peek_i64(rec, 24) is not sys_getpid()
+                    return 0
+                check: sys_open(path, 131072)
+                if check < 0
+                    return 0
+                stat: _sov_heap_alloc(144)
+                ok: sys_stat_fd(check, stat)
+                closed: sys_close(check)
+                if ok is not 0 or closed is not 0
+                    _sov_free(stat)
+                    return 0
+                same: peek_i64(stat, 0) is peek_i64(rec, 32)
+                inode: peek_i64(stat, 8) is peek_i64(rec, 40)
                 _sov_free(stat)
-                return 0
-            same: peek_i64(stat, 0) is peek_i64(rec, 32)
-            inode: peek_i64(stat, 8) is peek_i64(rec, 40)
-            _sov_free(stat)
-            if same is 0 or inode is 0
-                return 0
-            if sys_unlink(path) is not 0
-                return 0
-            fd: peek_i64(rec, 16)
-            nxt: peek_i64(rec, 0)
-            if prev is 0
-                lock_owners: nxt
-            if not
-                poke_i64(prev, 0, nxt)
-            _sov_free(peek_i64(rec, 8))
-            _sov_free(rec)
-            if sys_close(fd) is not 0
-                return 0
-            return 1
-        prev: rec
-        rec: peek_i64(rec, 0)
-    return 0
+                if same is 0 or inode is 0
+                    return 0
+                if sys_unlink(path) is not 0
+                    return 0
+                fd: peek_i64(rec, 16)
+                nxt: peek_i64(rec, 0)
+                if prev is 0
+                    lock_owners: nxt
+                if not
+                    poke_i64(prev, 0, nxt)
+                _sov_free(peek_i64(rec, 8))
+                _sov_free(rec)
+                if sys_close(fd) is not 0
+                    return 0
+                return 1
+            prev: rec
+            rec: peek_i64(rec, 0)
+        return 0
 
 mutex_new:
-    p: _sov_alloc(8)
-    atomic_store(p, 0)
-    return p
+    unsafe:
+        p: _sov_alloc(8)
+        atomic_store(p, 0)
+        return p
 mutex_try m:
-    old: atomic_swap(m, 1)
-    if old is 0 
-         return 1
-mutex_lock m:
-    old: atomic_swap(m, 1)
-    as long as old is 1
+    unsafe:
         old: atomic_swap(m, 1)
+        if old is 0
+             return 1
+mutex_lock m:
+    unsafe:
+        old: atomic_swap(m, 1)
+        as long as old is 1
+            old: atomic_swap(m, 1)
 mutex_unlock m:
-    atomic_store(m, 0)
+    unsafe:
+        atomic_store(m, 0)

@@ -1,18 +1,14 @@
-use mem
-AR_STACK: 64
-ar_marks: 0
-ar_top: 0
+# Explicit manual arena owners are raw lifetime operations. Safe slice
+# handles use separately owned heap allocations and never dangle at an exit.
 arn_begin:
-    if ar_marks is 0 
-         ar_marks: mem_new(AR_STACK * 8)
-    if ar_top < AR_STACK
-        poke_i64(ar_marks, ar_top * 8, heap_ptr)
-        ar_top: ar_top + 1
+    unsafe:
+        return _sov_arena_save()
 arn_end:
-    if ar_top > 0
-        ar_top: ar_top - 1
-        heap_ptr: peek_i64(ar_marks, ar_top * 8)
+    unsafe:
+        return _sov_arena_restore()
 arn_depth:
-    return ar_top
+    unsafe:
+        return _sov_arena_scopes()
 arn_used:
-    return heap_ptr
+    unsafe:
+        return _sov_heap_len()

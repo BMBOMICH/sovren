@@ -6,40 +6,42 @@ use num
 use sys
 use file
 main:
-    a: arm64_new()
-    gi: 1
-    if arg_count() > 2
-        if str_eq(arg_at(1), "--trace") is 1
-            arm64_trace(a, _sov_atoi(arg_at(2)))
-            gi: 3
-    n: arg_count() - gi
-    if arg_count() > 3
-        if str_eq(arg_at(2), "--dump") is 1
-            n: 1
-    arm64_argv(a, n, argv_block2(n, gi))
-    r: arm64_load(a, arg_at(gi))
-    if r != 1 
-         print 'cannot load that arm64 program'
-    if r != 1 
-         sys_exit(1)
-    arm64_run_for(a, 200000000)
-    write_out(arm64_out(a))
-    write_err(arm64_err(a))
-    if arg_count() > 3
-        if str_eq(arg_at(2), "--dump") is 1
-            b0: _sov_atoi(arg_at(3))
-            bn: _sov_atoi(arg_at(4))
-            di: 0
-            as long as di < bn
-                print peek_i64(a, b0 + di * 8)
-                di: di + 1
-    sys_exit(arm64_code(a))
+    unsafe:
+        a: arm64_new()
+        gi: 1
+        if arg_count() > 2
+            if str_eq(arg_at(1), "--trace") is 1
+                arm64_trace(a, _sov_atoi(arg_at(2)))
+                gi: 3
+        n: arg_count() - gi
+        if arg_count() > 3
+            if str_eq(arg_at(2), "--dump") is 1
+                n: 1
+        arm64_argv(a, n, argv_block2(n, gi))
+        r: arm64_load(a, arg_at(gi))
+        if r != 1
+             print 'cannot load that arm64 program'
+        if r != 1
+             sys_exit(1)
+        arm64_run_for(a, 200000000)
+        write_out(arm64_out(a))
+        write_err(arm64_err(a))
+        if arg_count() > 3
+            if str_eq(arg_at(2), "--dump") is 1
+                b0: _sov_atoi(arg_at(3))
+                bn: _sov_atoi(arg_at(4))
+                di: 0
+                as long as di < bn
+                    print peek_i64(a, b0 + di * 8)
+                    di: di + 1
+        sys_exit(arm64_code(a))
 argv_block2 n gi:
-    b: _sov_alloc(8 * n)
-    i: 0
-    as long as i < n
-        poke_i64(b, i * 8, as_text_ptr(arg_at(gi + i)))
-        i: i + 1
-    return b
+    unsafe:
+        b: _sov_alloc(8 * n)
+        i: 0
+        as long as i < n
+            poke_i64(b, i * 8, as_text_ptr(arg_at(gi + i)))
+            i: i + 1
+        return b
 as_text_ptr s:
     return s

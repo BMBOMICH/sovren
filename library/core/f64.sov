@@ -955,17 +955,18 @@ hw_exp_fma x:
 # Bounded entry for backends without the native FMA implementation.
 # The caller guarantees |x| <= the first-quadrant dispatch boundary.
 hw_sin_fma x state:
-    if band(x,9223372036854775807) is 0
-        return x
-    hs_r: f64_red(x)
-    hs_q: f64_rq
-    poke_i64(state,0,hs_q)
-    if hs_q is 0
-        return f64_poly_sin(hs_r)
-    hs_y: f64_poly_cos(hs_r)
-    if hs_q < 0
-        return f64_neg(hs_y)
-    return hs_y
+    unsafe:
+        if band(x,9223372036854775807) is 0
+            return x
+        hs_r: f64_red(x)
+        hs_q: f64_rq
+        poke_i64(state,0,hs_q)
+        if hs_q is 0
+            return f64_poly_sin(hs_r)
+        hs_y: f64_poly_cos(hs_r)
+        if hs_q < 0
+            return f64_neg(hs_y)
+        return hs_y
 f64_exp x:
     # In [-700,700], reduce by ln(2)/32 and use a degree-6 Taylor kernel.
     # Shift has unit spacing on both sides: adding it selects nearest-even k,
@@ -1207,45 +1208,46 @@ f64_poly_cos r:
     cos_pair_3_0: f64_add(cos_pair_2_0,f64_mul(cos_pair_power3,cos_pair_0_4))
     return cos_pair_3_0
 f64_sin x:
-    magnitude: band(x,9223372036854775807)
-    if magnitude <= 4612488097114038737
-        if magnitude is 0
+    unsafe:
+        magnitude: band(x,9223372036854775807)
+        if magnitude <= 4612488097114038737
+            if magnitude is 0
+                return x
+            cap: f64_math_cap
+            if cap < 0
+                cap: hw_fma_have()
+                f64_math_cap: cap
+            if cap is 1
+                return hw_sin_fma(x,addr_of f64_rq)
+            if magnitude <= 4605249457297304854
+                f64_rq: 0
+                return f64_poly_sin(x)
+            if x < 0
+                r: f64_add(x,F64C_PIO2H1)
+                r: f64_add(r,F64C_PIO2H2)
+                r: f64_add(r,F64C_PIO2H3)
+                f64_rq: 0 - 1
+                return f64_neg(f64_poly_cos(r))
+            r: f64_sub(x,F64C_PIO2H1)
+            r: f64_sub(r,F64C_PIO2H2)
+            r: f64_sub(r,F64C_PIO2H3)
+            f64_rq: 1
+            return f64_poly_cos(r)
+        if f64_is_nan(x) is 1
             return x
-        cap: f64_math_cap
-        if cap < 0
-            cap: hw_fma_have()
-            f64_math_cap: cap
-        if cap is 1
-            return hw_sin_fma(x,addr_of f64_rq)
-        if magnitude <= 4605249457297304854
-            f64_rq: 0
-            return f64_poly_sin(x)
-        if x < 0
-            r: f64_add(x,F64C_PIO2H1)
-            r: f64_add(r,F64C_PIO2H2)
-            r: f64_add(r,F64C_PIO2H3)
-            f64_rq: 0 - 1
-            return f64_neg(f64_poly_cos(r))
-        r: f64_sub(x,F64C_PIO2H1)
-        r: f64_sub(r,F64C_PIO2H2)
-        r: f64_sub(r,F64C_PIO2H3)
-        f64_rq: 1
-        return f64_poly_cos(r)
-    if f64_is_nan(x) is 1
-        return x
-    if f64_is_inf(x) is 1
-        return f64_nanx()
-    if f64_is_zero(x) is 1
-        return x
-    r: f64_red(x)
-    q: band(f64_rq, 3)
-    if q is 0
-        return f64_poly_sin(r)
-    if q is 1
-        return f64_poly_cos(r)
-    if q is 2
-        return f64_neg(f64_poly_sin(r))
-    return f64_neg(f64_poly_cos(r))
+        if f64_is_inf(x) is 1
+            return f64_nanx()
+        if f64_is_zero(x) is 1
+            return x
+        r: f64_red(x)
+        q: band(f64_rq, 3)
+        if q is 0
+            return f64_poly_sin(r)
+        if q is 1
+            return f64_poly_cos(r)
+        if q is 2
+            return f64_neg(f64_poly_sin(r))
+        return f64_neg(f64_poly_cos(r))
 f64_cos x:
     if f64_is_nan(x) is 1
         return x
@@ -1263,4 +1265,5 @@ f64_cos x:
         return f64_neg(f64_poly_cos(r))
     return f64_poly_sin(r)
 f64_tan x:
-    return f64_div(f64_sin(x), f64_cos(x))
+    unsafe:
+        return f64_div(f64_sin(x), f64_cos(x))

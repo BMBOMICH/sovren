@@ -17,13 +17,14 @@ sc c:
             leave
     port_out8(1016, c)
 sputs s:
-    i: 0
-    as long as 1 = 1 
-         c: peek_byte(s, i)
-        if c = 0 
-             leave
-        sc(c)
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as 1 = 1
+             c: peek_byte(s, i)
+            if c = 0
+                 leave
+            sc(c)
+            i: i + 1
 poke_raw64(pdt, 0, pd + 3)
 j: 0
 as long as j < 512 
@@ -54,24 +55,27 @@ poke_byte(PTR, 7, band(bshr(2097152, 40), 255))
 poke_byte(PTR, 8, band(bshr(2097152, 48), 255))
 poke_byte(PTR, 9, band(bshr(2097152, 56), 255))
 sputs s:
-    i: 0
-    as long as 1 = 1 
-         c: peek_byte(s, i)
-        if c = 0 
-             leave
-        sc(c)
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as 1 = 1
+             c: peek_byte(s, i)
+            if c = 0
+                 leave
+            sc(c)
+            i: i + 1
 main:
-    sinit()
-    ok: 1
-    i: 0
+    unsafe:
+        sinit()
+        ok: 1
+        i: 0
 qq: peek_i64(m, 864)
 nn: peek_i64(m, 872)
 sz: peek_i64(m, 824)
 main:
-    sinit()
-    ok: 1
-# unsafe-module
+    unsafe:
+        sinit()
+        ok: 1
+    # unsafe-module
 use ktest_a
 RES: 0
 m: new_at()
@@ -166,8 +170,9 @@ as long as i2 < n
          sc(l2 + 87)
     i2: i2 + 1
 main:
-    cli()
-    sinit()
+    unsafe:
+        cli()
+        sinit()
 PML4: 3145728
 PDPT: 3149824
 PD0:  3153920
@@ -235,26 +240,28 @@ if need = 1
          if rt != 0 
              rt: std_forms(rt)
 shift_rows:
-    t0: peek_byte(S + 1, 0)
-    t1: peek_byte(S + 5, 0)
-    t2: peek_byte(S + 9, 0)
-    t3: peek_byte(S + 13, 0)
-    S + 1: poke_byte i * 4, 0: t1 t2 t3 t0
-    t0: peek_byte(S + 2, 0)
-    t1: peek_byte(S + 6, 0)
-    t2: peek_byte(S + 10, 0)
-    t3: peek_byte(S + 14, 0)
+    unsafe:
+        t0: peek_byte(S + 1, 0)
+        t1: peek_byte(S + 5, 0)
+        t2: peek_byte(S + 9, 0)
+        t3: peek_byte(S + 13, 0)
+        S + 1: poke_byte i * 4, 0: t1 t2 t3 t0
+        t0: peek_byte(S + 2, 0)
+        t1: peek_byte(S + 6, 0)
+        t2: peek_byte(S + 10, 0)
+        t3: peek_byte(S + 14, 0)
 mix_columns:
-    c: 0
-    as long as c < 4 
-         base: c * 4
-        a0: peek_byte(S + base + 0, 0)
-        a1: peek_byte(S + base + 1, 0)
-        a2: peek_byte(S + base + 2, 0)
-        a3: peek_byte(S + base + 3, 0)
-        b0: bxor(bxor(bxor(gmul2(a0), a1), gmul2(a1)), bxor(a2, a3))
-        b1: bxor(bxor(bxor(a0, gmul2(a1)), a2), bxor(gmul2(a2), a3))
-        b2: bxor(bxor(bxor(a0, a1), gmul2(a2)), bxor(a3, gmul2(a3)))
+    unsafe:
+        c: 0
+        as long as c < 4
+             base: c * 4
+            a0: peek_byte(S + base + 0, 0)
+            a1: peek_byte(S + base + 1, 0)
+            a2: peek_byte(S + base + 2, 0)
+            a3: peek_byte(S + base + 3, 0)
+            b0: bxor(bxor(bxor(gmul2(a0), a1), gmul2(a1)), bxor(a2, a3))
+            b1: bxor(bxor(bxor(a0, gmul2(a1)), a2), bxor(gmul2(a2), a3))
+            b2: bxor(bxor(bxor(a0, a1), gmul2(a2)), bxor(a3, gmul2(a3)))
 ma: bxor(bxor(band(a, b), band(a, c)), band(b, c))
 t2: s0 + ma
 h: g
@@ -270,13 +277,14 @@ hexv c:
          return c + 48
     return c + 55
 phex b n:
-    i: 0
-    as long as i < n 
-         v: peek_byte(b, i)
-        sc(hexv(bshr(v, 4)))
-        sc(hexv(band(v, 15)))
-        i: i + 1
-    sc(10)
+    unsafe:
+        i: 0
+        as long as i < n
+             v: peek_byte(b, i)
+            sc(hexv(bshr(v, 4)))
+            sc(hexv(band(v, 15)))
+            i: i + 1
+        sc(10)
 h0: h0 + c * 5
 c: bshr(h0, 26)
 h0: band(h0, 67108863)
@@ -297,14 +305,15 @@ port_out8(161, 40)
 port_out8(161, 2)
 port_out8(161, 1)
 set_task t sk entry:
-    top: sk + TSSZ
-    sp: top - 128
-    poke_raw64(t, 0, sp)
-    i: 0
-    as long as i < 15 
-         poke_raw64(sp + i * 8, 0, 0)
-        i: i + 1
-    poke_raw64(sp + 120, 0, entry)
+    unsafe:
+        top: sk + TSSZ
+        sp: top - 128
+        poke_raw64(t, 0, sp)
+        i: 0
+        as long as i < 15
+             poke_raw64(sp + i * 8, 0, 0)
+            i: i + 1
+        poke_raw64(sp + 120, 0, entry)
 0:
     h
     i
@@ -514,27 +523,31 @@ snap_a: length(all)
  all: join(all, src) 
  snap_m: length(all) - length(src)
 put_pix x y color:
-    fb: peek_raw64(FB_, 0)
-    poke_raw32(fb + (y * 1024 + x) * 4, 0, color)
+    unsafe:
+        fb: peek_raw64(FB_, 0)
+        poke_raw32(fb + (y * 1024 + x) * 4, 0, color)
 fill_rect x y w h color:
-    cpair: bor(bshl(color, 32), color)
-    row: 0
-    as long as row < h 
-         addr: peek_raw64(FB_, 0) + ((y + row) * 1024 + x) * 4
-        col: 0
-        as long as col < w 
-             poke_raw64(addr, 0, cpair)
-            addr: addr + 8
+    unsafe:
+        cpair: bor(bshl(color, 32), color)
+        row: 0
+        as long as row < h
+             addr: peek_raw64(FB_, 0) + ((y + row) * 1024 + x) * 4
+            col: 0
+            as long as col < w
+                 poke_raw64(addr, 0, cpair)
+                addr: addr + 8
 glyph_put code hi lo:
-    base: GLY + (code - 32) * 8
-    poke_raw32(base, 0, hi)
-    poke_raw32(base + 4, 0, lo)
+    unsafe:
+        base: GLY + (code - 32) * 8
+        poke_raw32(base, 0, hi)
+        poke_raw32(base + 4, 0, lo)
 font_init:
-    glyph_put(83 , P62, P63)
-    glyph_put(79 , P64, P65)
-    glyph_put(86 , P66, P67)
-    glyph_put(82 , P68, P69)
-    glyph_put(69 , P70, P71)
+    unsafe:
+        glyph_put(83 , P62, P63)
+        glyph_put(79 , P64, P65)
+        glyph_put(86 , P66, P67)
+        glyph_put(82 , P68, P69)
+        glyph_put(69 , P70, P71)
 glyph_put(78 , P72, P73)
 glyph_put(71 , P74, P75)
 glyph_put(85 , P76, P77)
@@ -600,16 +613,17 @@ sys_unlink(outf)
  if file_size(outf) < 1 
      had_err: 1
 draw_glyph code x y ink:
-    base: GLY + (code - 32) * 8
-    row: 0
-    as long as row < 8 
-         bits: peek_byte(base + row, 0)
-        col: 0
-        as long as col < 8 
-             if band(bshr(bits, 7 - col), 1) = 1
-                put_pix(x + col, y + row, ink)
-            col: col + 1
-        row: row + 1
+    unsafe:
+        base: GLY + (code - 32) * 8
+        row: 0
+        as long as row < 8
+             bits: peek_byte(base + row, 0)
+            col: 0
+            as long as col < 8
+                 if band(bshr(bits, 7 - col), 1) = 1
+                    put_pix(x + col, y + row, ink)
+                col: col + 1
+            row: row + 1
 if length < 1 
      syscall_result(frame, 0 - 22)
     pop_all()
@@ -629,17 +643,19 @@ syscall_result(frame, 0)
 pop_all()
 iretq()
 main argc argv:
-    self_dir: ""
-    if argc < 2 
-         print 'Usage: sovren <file.sov> [-o out]'
-        print 'sovren — native x86-64, self-contained'
-        fail()
-    blank:
-        inf
-        outf
+    unsafe:
+        self_dir: ""
+        if argc < 2
+             print 'Usage: sovren <file.sov> [-o out]'
+            print 'sovren — native x86-64, self-contained'
+            fail()
+        blank:
+            inf
+            outf
 emit:
-    m
-    192 + (i2 + 3) * 8 + bs + 3
+    unsafe:
+        m
+        192 + (i2 + 3) * 8 + bs + 3
 if nd = 1 
      emit(dp)
     lb: dp % 256
@@ -708,17 +724,18 @@ as long as pi < _sov_list_len(ps)
     pi: pi + 1
 thin: 0
 write_elf path:
-    if had_err = 1 
-         return
-    clen: oc_n
-    sl: _sov_buf_len(strb)
-    str_off: clen
-    if _sov_list_len(glob_names) > 0 
-         as long as str_off % 8 != 0
-            ocput(0)
-            str_off: str_off + 1
-            clen: clen + 1
-    glob_off: clen + sl
+    unsafe:
+        if had_err = 1
+             return
+        clen: oc_n
+        sl: _sov_buf_len(strb)
+        str_off: clen
+        if _sov_list_len(glob_names) > 0
+             as long as str_off % 8 != 0
+                ocput(0)
+                str_off: str_off + 1
+                clen: clen + 1
+        glob_off: clen + sl
 pref: join(var, " + ")
 if starts(rhs, pref) = 1 
      other: strip(cut(rhs, length(pref), length(rhs)))
@@ -756,15 +773,17 @@ as long as i < n
     i: i + 1
 dset: _sov_set_byte(buf, pos, 0)
 hkdf_extract salt salt_n ikm ikm_n prk:
-    hmac_raw(salt, salt_n, ikm, ikm_n, prk)
-    return 1
+    unsafe:
+        hmac_raw(salt, salt_n, ikm, ikm_n, prk)
+        return 1
 hkdf_expand prk info info_n n okm:
-    blk: _sov_heap_alloc(33 + info_n)
-    t: _sov_heap_alloc(32)
-    0:
-        have_t
-        done
-    i: 1
+    unsafe:
+        blk: _sov_heap_alloc(33 + info_n)
+        t: _sov_heap_alloc(32)
+        0:
+            have_t
+            done
+        i: 1
 j: 0
 as long as j < info_n 
      poke_byte(blk, blen + j, peek_byte(info, j))
@@ -830,6 +849,7 @@ return h
 use sys
 g: 0
 main:
+    unsafe:
 b0: peek_byte(base, 0)
 b1: peek_byte(base + 1, 0)
 b2: peek_byte(base + 2, 0)
@@ -837,7 +857,8 @@ b3: peek_byte(base + 3, 0)
 use sys
 b: 0
 main:
-    b: _sov_heap_alloc(640)
+    unsafe:
+        b: _sov_heap_alloc(640)
 blank:
     src_name
     kn
@@ -1060,15 +1081,17 @@ if im % 4 = 3
      k: 3395469782
     f: x_f1(b, c, d)
 add_round_key rnd:
-    p: 0
-    as long as p < 16 
-         poke_byte(S + p, 0, bxor(peek_byte(S + p, 0), peek_byte(WK + rnd * 16 + p, 0)))
-        p: p + 1
+    unsafe:
+        p: 0
+        as long as p < 16
+             poke_byte(S + p, 0, bxor(peek_byte(S + p, 0), peek_byte(WK + rnd * 16 + p, 0)))
+            p: p + 1
 sub_bytes:
-    i: 0
-    as long as i < 16 
-         poke_byte(S + i, 0, peek_byte(SB + peek_byte(S, i), 0))
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < 16
+             poke_byte(S + i, 0, peek_byte(SB + peek_byte(S, i), 0))
+            i: i + 1
 write_cr3(PML4)
 0:
     d
@@ -1140,12 +1163,13 @@ _sov_list_new():
     names
     tops
 aes_enc dst src:
-    p: 0
-    as long as p < 16 
-         poke_byte(S + p, 0, peek_byte(src + p, 0))
-        p: p + 1
-    add_round_key(0)
-    rnd: 1
+    unsafe:
+        p: 0
+        as long as p < 16
+             poke_byte(S + p, 0, peek_byte(src + p, 0))
+            p: p + 1
+        add_round_key(0)
+        rnd: 1
 PD1:  3158016
 PD2:  3162112
 PD3:  3166208
@@ -1261,15 +1285,16 @@ dummy: _sov_set_byte(flat, 3, 70)
 dummy: _sov_set_byte(flat, 4, 2)
 dummy: _sov_set_byte(flat, 5, 1)
 emit_print:
-    fn_names: _sov_list_add(fn_names, '_sov_print')
-    fn_offs: _sov_list_add(fn_offs, here())
-    emitw(4047519775)
-    hi: here()
-    emitw(1409286146)
-    used_pi: 1
-    calln('_sov_print_int')
-    ret()
-    put_arm(hi, here() - hi)
+    unsafe:
+        fn_names: _sov_list_add(fn_names, '_sov_print')
+        fn_offs: _sov_list_add(fn_offs, here())
+        emitw(4047519775)
+        hi: here()
+        emitw(1409286146)
+        used_pi: 1
+        calln('_sov_print_int')
+        ret()
+        put_arm(hi, here() - hi)
 emitw(2847702013)
 emitw(2835436531)
 emitw(2835504117)
@@ -1600,7 +1625,8 @@ if _sov_str_eq(name, 'atomic_cas') = 1
         72 137 214 240 72 15 177 55
 test_rax()
 emit:
-    15 141
+    unsafe:
+        15 141
 ag: here()
 br_at: _sov_list_add(br_at, ag)
 br_pv: _sov_list_add(br_pv, pad_ver)
@@ -1608,6 +1634,7 @@ br_id: _sov_list_add(br_id, ag)
 br_st: _sov_list_add(br_st, 0)
 emit4(0)
 emit:
+    unsafe:
 aj: here()
 br_at: _sov_list_add(br_at, aj)
 br_pv: _sov_list_add(br_pv, pad_ver)
@@ -1616,7 +1643,8 @@ br_st: _sov_list_add(br_st, 0)
 emit4(0)
 put(aj, dl - (aj + 4))
 emit:
-    69 132 201
+    unsafe:
+        69 132 201
 zn: jz()
 if want_args = 1
     emit(72)
@@ -1634,13 +1662,16 @@ if want_args = 1
     emit8(0)
     addp(gv, 'glob', 'g_argv')
 emit:
-    49 192 185
+    unsafe:
+        49 192 185
 emit4(512)
 emit:
-    252 243 72 171 72 129 239
+    unsafe:
+        252 243 72 171 72 129 239
 emit4(8192)
 emit:
-    65 255 201
+    unsafe:
+        65 255 201
 sw_cap: jz()
 sw_back: jmp()
 if not 
@@ -1817,49 +1848,53 @@ fb: x_up_frac(m)
 gmul2 a:
     return band(bxor(bshl(a, 1), band(bshr(a, 7), 1) * 27), 255)
 expand_key:
-    i: 4
-    rcon: 1
-    as long as i < 44 
-         if band(i, 3) = 0
-            k0: peek_byte(WK + (i - 1) * 4 + 0, 0)
-            k1: peek_byte(WK + (i - 1) * 4 + 1, 0)
-            k2: peek_byte(WK + (i - 1) * 4 + 2, 0)
-            k3: peek_byte(WK + (i - 1) * 4 + 3, 0)
+    unsafe:
+        i: 4
+        rcon: 1
+        as long as i < 44
+             if band(i, 3) = 0
+                k0: peek_byte(WK + (i - 1) * 4 + 0, 0)
+                k1: peek_byte(WK + (i - 1) * 4 + 1, 0)
+                k2: peek_byte(WK + (i - 1) * 4 + 2, 0)
+                k3: peek_byte(WK + (i - 1) * 4 + 3, 0)
 gmul:
-    poke_raw64(ZL, 0, 0)
-    poke_raw64(ZH, 0, 0)
-    i: 0
-    as long as i < 128 
-         bit: 0
-        if i < 64 
-             bit: band(bshr(peek_raw64(XH, 0), 63 - i), 1)
-        if not 
-             bit: band(bshr(peek_raw64(XL, 0), 127 - i), 1)
-        if bit = 1 
-             poke_raw64(ZL, 0, bxor(peek_raw64(ZL, 0), peek_raw64(HL, 0)))
-            poke_raw64(ZH, 0, bxor(peek_raw64(ZH, 0), peek_raw64(HH, 0)))
-        if band(peek_raw64(HL, 0), 1) = 1 
-             poke_raw64(HL, 0, bor(bshr(peek_raw64(HL, 0), 1), bshl(band(peek_raw64(HH, 0), 1), 63)))
+    unsafe:
+        poke_raw64(ZL, 0, 0)
+        poke_raw64(ZH, 0, 0)
+        i: 0
+        as long as i < 128
+             bit: 0
+            if i < 64
+                 bit: band(bshr(peek_raw64(XH, 0), 63 - i), 1)
+            if not
+                 bit: band(bshr(peek_raw64(XL, 0), 127 - i), 1)
+            if bit = 1
+                 poke_raw64(ZL, 0, bxor(peek_raw64(ZL, 0), peek_raw64(HL, 0)))
+                poke_raw64(ZH, 0, bxor(peek_raw64(ZH, 0), peek_raw64(HH, 0)))
+            if band(peek_raw64(HL, 0), 1) = 1
+                 poke_raw64(HL, 0, bor(bshr(peek_raw64(HL, 0), 1), bshl(band(peek_raw64(HH, 0), 1), 63)))
 be8 a:
-    b0: peek_byte(a, 0)
-    b1: peek_byte(a + 1, 0)
-    b2: peek_byte(a + 2, 0)
-    b3: peek_byte(a + 3, 0)
-    b4: peek_byte(a + 4, 0)
-    b5: peek_byte(a + 5, 0)
-    b6: peek_byte(a + 6, 0)
-    b7: peek_byte(a + 7, 0)
-    return bor(bor(bor(bor(bor(bor(bor(bshl(b0, 56), bshl(b1, 48)), bshl(b2, 40)), bshl(b3, 32)), bshl(b4, 24)), bshl(b5, 16)), bshl(b6, 8)), b7)
+    unsafe:
+        b0: peek_byte(a, 0)
+        b1: peek_byte(a + 1, 0)
+        b2: peek_byte(a + 2, 0)
+        b3: peek_byte(a + 3, 0)
+        b4: peek_byte(a + 4, 0)
+        b5: peek_byte(a + 5, 0)
+        b6: peek_byte(a + 6, 0)
+        b7: peek_byte(a + 7, 0)
+        return bor(bor(bor(bor(bor(bor(bor(bshl(b0, 56), bshl(b1, 48)), bshl(b2, 40)), bshl(b3, 32)), bshl(b4, 24)), bshl(b5, 16)), bshl(b6, 8)), b7)
 ghash_step blk:
-    l: be8(blk + 8)
-    h: be8(blk)
-    poke_raw64(YLO, 0, bxor(peek_raw64(YLO, 0), l))
-    poke_raw64(YHI, 0, bxor(peek_raw64(YHI, 0), h))
-    poke_raw64(XL, 0, peek_raw64(YLO, 0))
-    poke_raw64(XH, 0, peek_raw64(YHI, 0))
-    poke_raw64(HL, 0, peek_raw64(HLO, 0))
-    poke_raw64(HH, 0, peek_raw64(HHI, 0))
-    gmul()
+    unsafe:
+        l: be8(blk + 8)
+        h: be8(blk)
+        poke_raw64(YLO, 0, bxor(peek_raw64(YLO, 0), l))
+        poke_raw64(YHI, 0, bxor(peek_raw64(YHI, 0), h))
+        poke_raw64(XL, 0, peek_raw64(YLO, 0))
+        poke_raw64(XH, 0, peek_raw64(YHI, 0))
+        poke_raw64(HL, 0, peek_raw64(HLO, 0))
+        poke_raw64(HH, 0, peek_raw64(HHI, 0))
+        gmul()
 poke_byte(16777216, 0, 0)
 poke_byte(16777217, 0, 1)
 poke_byte(16777218, 0, 2)
@@ -1892,32 +1927,34 @@ st16n(P, 1)
 st16n(P + 2, 2048)
 P + 4: poke_raw8 i, 0: 6 4
 csub_p e:
-    gt: 1
-    j: 15
-    as long as j >= 0 
-         v: peek_raw64(FE + e * 128 + j * 8, 0)
-        if v < peek_raw64(PLARR + j * 8, 0) 
-             gt: 0
-            leave
-        if v > peek_raw64(PLARR + j * 8, 0) 
-             leave
-        j: j - 1
-    if gt = 1 
-         0:
-            brw
+    unsafe:
+        gt: 1
+        j: 15
+        as long as j >= 0
+             v: peek_raw64(FE + e * 128 + j * 8, 0)
+            if v < peek_raw64(PLARR + j * 8, 0)
+                 gt: 0
+                leave
+            if v > peek_raw64(PLARR + j * 8, 0)
+                 leave
+            j: j - 1
+        if gt = 1
+             0:
+                brw
 mont2 ai bi oi:
-    j: 0
-    as long as j < 18 
-         poke_raw64(TB + j * 8, 0, 0)
-        j: j + 1
-    i: 0
-    as long as i < 16 
-         0:
-            carry
-            j
-        as long as j < 16 
-             s: peek_raw64(TB + j * 8, 0) + (peek_raw64(FE + ai * 128 + i * 8, 0) * peek_raw64(FE + bi * 128 + j * 8, 0)) + carry
-            poke_raw64(TB + j * 8, 0, band(s, 65535))
+    unsafe:
+        j: 0
+        as long as j < 18
+             poke_raw64(TB + j * 8, 0, 0)
+            j: j + 1
+        i: 0
+        as long as i < 16
+             0:
+                carry
+                j
+            as long as j < 16
+                 s: peek_raw64(TB + j * 8, 0) + (peek_raw64(FE + ai * 128 + i * 8, 0) * peek_raw64(FE + bi * 128 + j * 8, 0)) + carry
+                poke_raw64(TB + j * 8, 0, band(s, 65535))
 poke_raw64(TB + 16 * 8, 0, band(peek_raw64(TB + 16 * 8, 0) + carry, 65535))
 m: band(peek_raw64(TB + 0 * 8, 0) * NP, 65535)
 0:
@@ -1930,15 +1967,16 @@ as long as j < 16
     j: j + 1
 poke_raw64(TB + 16 * 8, 0, band(peek_raw64(TB + 16 * 8, 0) + carry, 65535))
 feadd ai bi oi:
-    0:
-        carry
-        j
-    as long as j < 16 
-         s: peek_raw64(FE + ai * 128 + j * 8, 0) + peek_raw64(FE + bi * 128 + j * 8, 0) + carry
-        poke_raw64(FE + oi * 128 + j * 8, 0, band(s, 65535))
-        carry: bshr(s, 16)
-        j: j + 1
-    csub_p(oi)
+    unsafe:
+        0:
+            carry
+            j
+        as long as j < 16
+             s: peek_raw64(FE + ai * 128 + j * 8, 0) + peek_raw64(FE + bi * 128 + j * 8, 0) + carry
+            poke_raw64(FE + oi * 128 + j * 8, 0, band(s, 65535))
+            carry: bshr(s, 16)
+            j: j + 1
+        csub_p(oi)
 fesub ai bi oi:
 0:
     brw
@@ -1955,37 +1993,41 @@ as long as j < 16
 if brw = 1 
      0:
 zerofe e:
-    j: 0
-    as long as j < 16 
-         poke_raw64(FE + e * 128 + j * 8, 0, 0)
-        j: j + 1
+    unsafe:
+        j: 0
+        as long as j < 16
+             poke_raw64(FE + e * 128 + j * 8, 0, 0)
+            j: j + 1
 copyfe s d:
-    j: 0
-    as long as j < 16 
-         poke_raw64(FE + d * 128 + j * 8, 0, peek_raw64(FE + s * 128 + j * 8, 0))
-        j: j + 1
+    unsafe:
+        j: 0
+        as long as j < 16
+             poke_raw64(FE + d * 128 + j * 8, 0, peek_raw64(FE + s * 128 + j * 8, 0))
+            j: j + 1
 fbit buf t:
     by: bshr(t, 3)
 gdt_desc idx base limit access flags:
-    off: GDT + idx * 8
-    poke_byte(off + 0, 0, band(limit, 255))
-    poke_byte(off + 1, 0, band(bshr(limit, 8), 255))
-    poke_byte(off + 2, 0, band(base, 255))
-    poke_byte(off + 3, 0, band(bshr(base, 8), 255))
-    poke_byte(off + 4, 0, band(bshr(base, 16), 255))
-    poke_byte(off + 5, 0, access)
-    poke_byte(off + 6, 0, bor(band(bshr(limit, 16), 15), flags))
-    poke_byte(off + 7, 0, band(bshr(base, 24), 255))
+    unsafe:
+        off: GDT + idx * 8
+        poke_byte(off + 0, 0, band(limit, 255))
+        poke_byte(off + 1, 0, band(bshr(limit, 8), 255))
+        poke_byte(off + 2, 0, band(base, 255))
+        poke_byte(off + 3, 0, band(bshr(base, 8), 255))
+        poke_byte(off + 4, 0, band(bshr(base, 16), 255))
+        poke_byte(off + 5, 0, access)
+        poke_byte(off + 6, 0, bor(band(bshr(limit, 16), 15), flags))
+        poke_byte(off + 7, 0, band(bshr(base, 24), 255))
 tss_desc slot base limit access:
-    o: GDT + slot * 8
-    poke_byte(o + 0, 0, band(limit, 255))
-    poke_byte(o + 1, 0, band(bshr(limit, 8), 255))
-    poke_byte(o + 2, 0, band(base, 255))
-    poke_byte(o + 3, 0, band(bshr(base, 8), 255))
-    poke_byte(o + 4, 0, band(bshr(base, 16), 255))
-    poke_byte(o + 5, 0, access)
-    poke_byte(o + 6, 0, band(bshr(limit, 16), 15))
-    poke_byte(o + 7, 0, band(bshr(base, 24), 255))
+    unsafe:
+        o: GDT + slot * 8
+        poke_byte(o + 0, 0, band(limit, 255))
+        poke_byte(o + 1, 0, band(bshr(limit, 8), 255))
+        poke_byte(o + 2, 0, band(base, 255))
+        poke_byte(o + 3, 0, band(bshr(base, 8), 255))
+        poke_byte(o + 4, 0, band(bshr(base, 16), 255))
+        poke_byte(o + 5, 0, access)
+        poke_byte(o + 6, 0, band(bshr(limit, 16), 15))
+        poke_byte(o + 7, 0, band(bshr(base, 24), 255))
 cli()
 z: 0
 as long as z < 96 
@@ -1998,15 +2040,18 @@ gdt_desc(4, 0, 1048575, 146, 192)
 gdt_desc(5, 0, 1048575, 250, 160)
 gdt_desc(6, 0, 1048575, 242, 192)
 rect_border x y w h color:
-    fill_rect(x, y, w, 1, color)
-    fill_rect(x, y + h - 1, w, 1, color)
-    fill_rect(x, y, 1, h, color)
-    fill_rect(x + w - 1, y, 1, h, color)
+    unsafe:
+        fill_rect(x, y, w, 1, color)
+        fill_rect(x, y + h - 1, w, 1, color)
+        fill_rect(x, y, 1, h, color)
+        fill_rect(x + w - 1, y, 1, h, color)
 damage_note:
-    poke_raw64(DMG, 0, peek_raw64(DMG, 0) + 1)
+    unsafe:
+        poke_raw64(DMG, 0, peek_raw64(DMG, 0) + 1)
 present_flip:
-    poke_raw64(PRES, 0, peek_raw64(PRES, 0) + 1)
-    return 0
+    unsafe:
+        poke_raw64(PRES, 0, peek_raw64(PRES, 0) + 1)
+        return 0
 GLY: 8400000
 BGCOL: 2105408
 FOGCOL: 2376490
@@ -2035,15 +2080,16 @@ cursor_row_bits row:
          return 136
 cursor_save x y:
 cursor_draw x y:
-    row: 0
-    as long as row < 8 
-         bits: cursor_row_bits(row)
-        col: 0
-        as long as col < 8 
-             if band(bshr(bits, 7 - col), 1) = 1
-                put_pix(x + col, y + row, CURSINK)
-            col: col + 1
-        row: row + 1
+    unsafe:
+        row: 0
+        as long as row < 8
+             bits: cursor_row_bits(row)
+            col: 0
+            as long as col < 8
+                 if band(bshr(bits, 7 - col), 1) = 1
+                    put_pix(x + col, y + row, CURSINK)
+                col: col + 1
+            row: row + 1
 cursor_restore x y:
     row: 0
 write_cr3(PML4)
@@ -2081,20 +2127,22 @@ d1: d1 + c
 c: bshr(d1, 26)
 h1: band(d1, 67108863)
 sha256_std data n out:
-    tmp: _sov_heap_alloc(64)
-    sha256_bytes(data, n, tmp)
-    j: 0
-    as long as j < 8 
-         v: peek_i64(tmp, j * 8)
-        o: j * 4
-        poke_byte(out, o + 0, (v / 16777216) % 256)
-        poke_byte(out, o + 1, (v / 65536) % 256)
-        poke_byte(out, o + 2, (v / 256) % 256)
-        poke_byte(out, o + 3, v % 256)
+    unsafe:
+        tmp: _sov_heap_alloc(64)
+        sha256_bytes(data, n, tmp)
+        j: 0
+        as long as j < 8
+             v: peek_i64(tmp, j * 8)
+            o: j * 4
+            poke_byte(out, o + 0, (v / 16777216) % 256)
+            poke_byte(out, o + 1, (v / 65536) % 256)
+            poke_byte(out, o + 2, (v / 256) % 256)
+            poke_byte(out, o + 3, v % 256)
 bad message:
     print message
     stop
 main:
+    unsafe:
 record: service_token_record(token)
 if record = 0 
      syscall_result(frame, 0 - 2)
@@ -2287,7 +2335,8 @@ if bs > 0
 if i2 > 0 
      rx: rx + 2
 emit:
-    rx
+    unsafe:
+        rx
 i: 0
 as long as i < n 
      if peek_byte(a, i) != peek_byte(b, i)
@@ -2300,13 +2349,16 @@ exe: peek_i64(argv, 0)
 sys_exec(exe, argv, 0)
 sys_exit(127)
 damage_note:
-    poke_raw64(DMG, 0, peek_raw64(DMG, 0) + 1)
+    unsafe:
+        poke_raw64(DMG, 0, peek_raw64(DMG, 0) + 1)
 present_flip:
-    poke_raw64(PRES, 0, peek_raw64(PRES, 0) + 1)
-    return 0
+    unsafe:
+        poke_raw64(PRES, 0, peek_raw64(PRES, 0) + 1)
+        return 0
 br_st: _sov_list_add(br_st, 0)
 emit4(0)
 emit:
+    unsafe:
 0:
     total
     i
@@ -2336,14 +2388,17 @@ m: new_at()
 x_xset(m, 1, 578437695752307201, 1157159078456920585)
 x_xset(m, 3, 3, 0)
 write_elf path:
-    if had_err = 1 
-         return
-    clen: oc_n
-    sl: _sov_buf_len(strb)
+    unsafe:
+        if had_err = 1
+             return
+        clen: oc_n
+        sl: _sov_buf_len(strb)
 emit:
-    49 192 185
+    unsafe:
+        49 192 185
 emit4(512)
 emit:
+    unsafe:
 push_rax()
 loadv(iv)
 mov_rcx_rax()
@@ -2353,15 +2408,17 @@ poke_byte(TP + 2, 0, peek_byte(SB + k3, 0))
 poke_byte(TP + 3, 0, peek_byte(SB + k0, 0))
 rcon: gmul2(rcon)
 add_round_key rnd:
-    p: 0
-    as long as p < 16 
-         poke_byte(S + p, 0, bxor(peek_byte(S + p, 0), peek_byte(WK + rnd * 16 + p, 0)))
-        p: p + 1
+    unsafe:
+        p: 0
+        as long as p < 16
+             poke_byte(S + p, 0, bxor(peek_byte(S + p, 0), peek_byte(WK + rnd * 16 + p, 0)))
+            p: p + 1
 sub_bytes:
-    i: 0
-    as long as i < 16 
-         poke_byte(S + i, 0, peek_byte(SB + peek_byte(S, i), 0))
-        i: i + 1
+    unsafe:
+        i: 0
+        as long as i < 16
+             poke_byte(S + i, 0, peek_byte(SB + peek_byte(S, i), 0))
+            i: i + 1
 shift_rows()
 mix_columns()
 add_round_key(rnd)
@@ -2381,7 +2438,8 @@ lidt(IDTP)
 use sys
 v: 0
 main:
-    v: _sov_heap_alloc(640)
+    unsafe:
+        v: _sov_heap_alloc(640)
 if pre_na > 7 
      print 'Error: a job takes at most seven values'
     _sov_print(pre_cur)
@@ -2407,12 +2465,13 @@ wait_drq:
          if band(port_in8(STS), 8) != 0
             leave
 slen s:
-    i: 0
-    as long as 1 = 1 
-         if peek_byte(s, i) = 0
-            leave
-        i: i + 1
-    return i
+    unsafe:
+        i: 0
+        as long as 1 = 1
+             if peek_byte(s, i) = 0
+                leave
+            i: i + 1
+        return i
 e: dd
 dd: c
 c: band(rotr32(b, 2), 4294967295)
@@ -2460,6 +2519,7 @@ gsn: here()
 emit4(0)
 addp(gsn, 'gwstr_n', 0)
 emit:
+    unsafe:
 gwa: here()
 emit8(0)
 addp(gwa, 'gwipe_a', 0)
@@ -2468,6 +2528,7 @@ gwn: here()
 emit4(0)
 addp(gwn, 'gwipe_n', 0)
 emit:
+    unsafe:
 if fn_save_n > 4
     emit(76)
     emit(139)

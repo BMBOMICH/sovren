@@ -62,25 +62,28 @@ as long as %4 < %5
     %8: %9 + 1
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    %2: %3
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        %2: %3
 
-# unsafe-module
+    # unsafe-module
 use %1
 %2: %3
 %4 %5, %6:
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    atomic_store(%2, %3)
-    atomic_store(%4, %5)
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        atomic_store(%2, %3)
+        atomic_store(%4, %5)
 
 %1: here()
 %2(0)
 addp(%3, '%4', %5)
 emit:
+    unsafe:
 
 m: put 0 + i: %1 15 %2 %3 %4 144
 go(m, 6)
@@ -89,11 +92,12 @@ if x_xlo(m, 1) != %5
 return is_eq('%8 hi', x_xhi(m, 1), %9)
 
 main:
-    sinit()
-    sputs("SOVREN %1 %2\n")
-    atomic_store(%3, %4)
-    atomic_store(%5, %6)
-    atomic_store(%7, %8)
+    unsafe:
+        sinit()
+        sputs("SOVREN %1 %2\n")
+        atomic_store(%3, %4)
+        atomic_store(%5, %6)
+        atomic_store(%7, %8)
 
 if peek_raw64(%1 + %2, 0) != %3 
      ok: 0
@@ -112,11 +116,12 @@ b3: peek_byte(%7 + %8 + 3, 0)
 %9: bor(bor(bor(b0, bshl(b1, 8)), bshl(b2, 16)), bshl(b3, 24))
 
 main:
-    %1()
-    sputs("SOVREN %2\n")
-    %3()
+    unsafe:
+        %1()
+        sputs("SOVREN %2\n")
+        %3()
 
-# unsafe-module
+    # unsafe-module
 use ktest_b
 %1: %2
 %3 %4:
@@ -162,9 +167,10 @@ poke_byte(expd, k - %5, %6)
 poke_byte(expd, k - %7, %8)
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    %2(%3, 0, %4)
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        %2(%3, 0, %4)
 
 %1: here()
 br_at: _sov_list_add(br_at, %2)
@@ -375,7 +381,8 @@ if %4 > %5
     emit(%6)
 
 emit:
-    %1 %2 %3
+    unsafe:
+        %1 %2 %3
 %4: %5()
 %6(%7)
 
@@ -446,7 +453,8 @@ if x_xhi(m, 0) != 0
 
 %1(%2)
 emit:
-    %3 %4
+    unsafe:
+        %3 %4
 %5(%6)
 
 %1:
@@ -493,9 +501,10 @@ if x86_load(%2, "/tmp/sov-%3.out") = 1
 %3: %4 + %5
 
 main:
-    sinit()
-    sputs("SOVREN %1 %2\n")
-    %3: %4
+    unsafe:
+        sinit()
+        sputs("SOVREN %1 %2\n")
+        %3: %4
 
 0:
     %1
@@ -522,10 +531,11 @@ x_xd_set(m, n, %7, %8)
 return x_go(m, q)
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    atomic_store(%2 + 0, %3)
-    atomic_store(%4 + 8, %5)
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        atomic_store(%2 + 0, %3)
+        atomic_store(%4 + 8, %5)
 
 atomic_store(%1, %2)
 i: 0
@@ -863,10 +873,11 @@ iretq()
 %7: %8
 
 main:
-    _sov_heap_alloc(%1):
-        %2
-        %3
-    %4(%5, %6, %7)
+    unsafe:
+        _sov_heap_alloc(%1):
+            %2
+            %3
+        %4(%5, %6, %7)
 
 %1:
     m: new_at()
@@ -944,8 +955,9 @@ if v = %5
 align32()
 %2: here()
 emit:
-    98 241 253 72 %3 %4 98 241 253 72
-    %5 %6 1 98 241 253 72 %7 %8 2
+    unsafe:
+        98 241 253 72 %3 %4 98 241 253 72
+        %5 %6 1 98 241 253 72 %7 %8 2
 
 if _sov_str_eq(op, "%1") = 1 
      if inv = 1
@@ -1013,12 +1025,13 @@ if %5 = 0
     sys_exit(0)
 
 main argc argv:
-    if argc < 3 
-         write_out("use: %1 <%2.img> <%3.%4>\n")
-        stop
-    %5: as text peek_ptr(argv, 1)
-    %6: as text peek_ptr(argv, 2)
-    %7: file_read_all(%8)
+    unsafe:
+        if argc < 3
+             write_out("use: %1 <%2.img> <%3.%4>\n")
+            stop
+        %5: as text peek_ptr(argv, 1)
+        %6: as text peek_ptr(argv, 2)
+        %7: file_read_all(%8)
 
 poke_raw64(%1, 0, %2)
 poke_raw64(%3, 0, 0)
@@ -1102,7 +1115,8 @@ if not
     return %4
 
 emit:
-    %1 %2 %3
+    unsafe:
+        %1 %2 %3
 %4(%5)
 return
 
@@ -1327,10 +1341,11 @@ if %4 = 0
     RES: 0
 
 main:
-    %1: _sov_heap_alloc(%2)
-    %3: poke_i64:
-        0 
-             %4
+    unsafe:
+        %1: _sov_heap_alloc(%2)
+        %3: poke_i64:
+            0
+                 %4
 
 file_write_all('/tmp/sov-%1.sov', src)
 r: cr_build('/tmp/sov-%2.sov', '/tmp/sov-%3', '')
@@ -1346,7 +1361,8 @@ return is_eq('%5 hi', x_xhi(m, 1), 0 - %6)
 
 %1: jnz()
 emit:
-    129 124 36 %2
+    unsafe:
+        129 124 36 %2
 emit4(4096)
 %3: jnz()
 
@@ -1603,13 +1619,16 @@ if n > %4
     emit(%6)
 
 emit:
-    72 %1 %2
+    unsafe:
+        72 %1 %2
 emit4(0 - %3)
 emit:
+    unsafe:
 
 %1(0 - %2)
 emit:
-    %3 %4
+    unsafe:
+        %3 %4
 %5(%6)
 
 t: _sov_list_add(t, '--%1')
@@ -1691,8 +1710,9 @@ if not
 if %1 > 0 
      rx: rx + %2
 emit:
-    rx
-    %3
+    unsafe:
+        rx
+        %3
 
 if %1 >= %2 
      if %3 < %4
@@ -2242,9 +2262,10 @@ if b0 < %1
 %6: _sov_heap_alloc(1)
 
 main:
-    %1: _sov_heap_alloc(8000)
-    %2: %3
-    poke_raw64(%4, %5 * 8, %6)
+    unsafe:
+        %1: _sov_heap_alloc(8000)
+        %2: %3
+        poke_raw64(%4, %5 * 8, %6)
 
 as long as i < %1 
      %2: %3 + %4
@@ -2317,7 +2338,8 @@ if x_xhi(m, 1) != %6
 emit8(0)
 addp(%2, 'gwstr_a', intern_nz('%3'))
 emit:
-    255 16 72 133 192
+    unsafe:
+        255 16 72 133 192
 %4: jz()
 
 %1: str_cat(src, ' ')
@@ -2509,7 +2531,8 @@ if b = 2
                 75 15 182 68 %5 0
 
 emit:
-    243 15 %1
+    unsafe:
+        243 15 %1
 if o = 0 
      emit(%2)
 if not 
@@ -2937,9 +2960,10 @@ if kblk_device_enqueue(registry, 2, device, device_generation, request) != 1
 %1: 8388608
 %2: 8389000
 main:
-    sinit()
-    sputs("SOVREN %3\n")
-    poke_byte(%4 + 0, 0, %5)
+    unsafe:
+        sinit()
+        sputs("SOVREN %3\n")
+        poke_byte(%4 + 0, 0, %5)
 
 poke_byte(%1 + 0, 0, band(h0, 255))
 poke_byte(%2 + 1, 0, band(bshr(h0, 8), 255))
@@ -3379,7 +3403,8 @@ if main_params_n > 0
 %1(%2)
 %3()
 emit:
-    72 133 192
+    unsafe:
+        72 133 192
 %4: jnz()
 
 if _sov_str_eq(kind, 'gwstr_n') = 1 
@@ -3396,13 +3421,16 @@ if _sov_str_eq(kind, 'glob') = 1
 emit8(0)
 addp(%2, 'gwstr_a', intern_nz('%3.DLL'))
 emit:
-    255 16 72 137 193 72 184
+    unsafe:
+        255 16 72 137 193 72 184
 
 emit:
-    %1 %2
+    unsafe:
+        %1 %2
 %3: jmp()
 patch(%4)
 emit:
+    unsafe:
 
 %1 s:
     i: 0
@@ -3523,7 +3551,8 @@ as long as dl_r < 8
 put(%1, %2 - (%3 + 4))
 patch(%4)
 emit:
-    137 209 129 225 255 1 0 0
+    unsafe:
+        137 209 129 225 255 1 0 0
 %5: jz()
 
 if ai = %1 
@@ -3922,10 +3951,11 @@ as long as i != %4
     i: i + 1
 
 main:
-    sinit()
-    sputs("SOVREN %1\n")
-    atomic_store(%2, %3)
-    %4: 0
+    unsafe:
+        sinit()
+        sputs("SOVREN %1\n")
+        atomic_store(%2, %3)
+        %4: 0
 
 i: 0
 as long as i < %1 
@@ -3986,9 +4016,10 @@ port_out8(33, 255)
 
 %1: %2
 main:
-    sinit()
-    sputs("SOVREN %3\n")
-    %4: poke_raw64 i * 8, 0: %5 %6 %7 %8 %9
+    unsafe:
+        sinit()
+        sputs("SOVREN %3\n")
+        %4: poke_raw64 i * 8, 0: %5 %6 %7 %8 %9
 
 if not 
      sputs("%1 wrong\n")
@@ -4373,9 +4404,10 @@ h4: h4 + (band(bshr(%8, 8), 67108863) + 16777216)
 
 %1: %2
 main:
-    sinit()
-    sputs("SOVREN %3\n")
-    %4: poke_raw64 i * 8, 0: %5 %6 %7
+    unsafe:
+        sinit()
+        sputs("SOVREN %3\n")
+        %4: poke_raw64 i * 8, 0: %5 %6 %7
 
 int80()
 if peek_raw64(SC_RES, 0) = %1 
@@ -4567,9 +4599,11 @@ patch(_):
     %5
 
 emit:
-    %1 %2 %3
+    unsafe:
+        %1 %2 %3
 %4(%5)
 emit:
+    unsafe:
 
 %1: 1
 as long as %2 = 1 
@@ -4591,32 +4625,35 @@ as long as %2 < n
 return s
 
 call_args name argc direct:
-    if _sov_str_eq(name, 'cfunc') = 1
-        emit(65)
-        emit(89)
-        emit(65)
-        emit(88)
-        emit(89)
-        emit(90)
-        emit(94)
-        emit(95)
-        emit(65)
-        emit(%1)
-        emit(85)
-        emit(72)
-        emit(137)
-        emit(229)
-        emit(72)
-        emit(131)
-        emit(228)
-        emit(240)
-        emit(%2)
-        emit(%3)
+    unsafe:
+        if _sov_str_eq(name, 'cfunc') = 1
+            emit(65)
+            emit(89)
+            emit(65)
+            emit(88)
+            emit(89)
+            emit(90)
+            emit(94)
+            emit(95)
+            emit(65)
+            emit(%1)
+            emit(85)
+            emit(72)
+            emit(137)
+            emit(229)
+            emit(72)
+            emit(131)
+            emit(228)
+            emit(240)
+            emit(%2)
+            emit(%3)
 
 emit:
-    %1 %2 %3 %4 %5 %6 %7
+    unsafe:
+        %1 %2 %3 %4 %5 %6 %7
 %8(%9)
 emit:
+    unsafe:
 
 i: 0
 as long as i < %1 

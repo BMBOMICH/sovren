@@ -18,149 +18,151 @@ use file
     return peek_byte(d, 0)
 
 runner_steps s:
-    n: str_len(s)
-    if n is 0 
-         sys_exit(64)
-    i: 0
-    value: 0
-    as long as i < n
-        c: peek_byte(s, i)
-        if c < 48 or c > 57 
+    unsafe:
+        n: str_len(s)
+        if n is 0
              sys_exit(64)
-        value: value * 10 + c - 48
-        if value > 10000000000 
+        i: 0
+        value: 0
+        as long as i < n
+            c: peek_byte(s, i)
+            if c < 48 or c > 57
+                 sys_exit(64)
+            value: value * 10 + c - 48
+            if value > 10000000000
+                 sys_exit(64)
+            i: i + 1
+        if value is 0
              sys_exit(64)
-        i: i + 1
-    if value is 0 
-         sys_exit(64)
-    return value
+        return value
 
 main:
-    n: arg_count()
-    if n < 2
-        write_err('usage: x86run [--os NAME] guest-binary [guest-args...]')
-        sys_exit(64)
-    osid: 0
-    max_steps: 500000000
-    path: blank
-    guest: list_new()
-    k: 1
-    as long as k < n
-        a: arg_at(k)
-        is_os: 0
-        if str_len(a) >= 5
-            if _sov_str_eq(str_cut(a, 0, 5), '--os=') is 1
-                osid: xos_id(str_cut(a, 5, str_len(a)))
-                is_os: 1
-        if str_len(a) > 12
-            if _sov_str_eq(str_cut(a, 0, 12), '--max-steps=') is 1
-                max_steps: runner_steps(str_cut(a, 12, str_len(a)))
-                is_os: 1
-        if is_os is 0
-            path: a
-            j: k + 1
-            as long as j < n
-                guest: list_add(guest, arg_at(j))
-                j: j + 1
-            k: n
-        if not
-            k: k + 1
-    if str_len(path) is 0
-        write_err('usage: x86run [--os NAME] guest-binary [guest-args...]')
-        sys_exit(64)
-    m: x86_new()
-    if osid is not 0
-        x86_os(m, osid)
-    if m is 0
-        write_err('cannot reserve guest memory\n')
-        sys_exit(125)
-    r: x86_load(m, path)
-    if r != 1
-        write_err('cannot load that guest: ')
-        write_err(path)
-        write_err("\n")
-        sys_exit(126)
-    args: list_new()
-    args: list_add(args, path)
-    gi: 0
-    as long as gi < list_len(guest)
-        args: list_add(args, list_get(guest, gi))
-        gi: gi + 1
-    write_err('load rip ')
-    write_err(num_text(x86_state_q(m, 128)))
-    write_err(' os ')
-    write_err(num_text(x86_state_q(m, 240)))
-    write_err('\n')
-    # PE images keep a scratch DOS-header area at base+512 where the Windows
-    # startup expects the command line; for ELF/Mach-O guests base+512 is
-    # live code, so the command line goes only to PE.
-    if peek_byte_0(path) is 77
-        cl: path
-        gi2: 0
-        as long as gi2 < list_len(guest)
-            cl: str_cat(str_cat(cl, ' '), list_get(guest, gi2))
-            gi2: gi2 + 1
-        x86_set_cmdline(m, cl)
-    x86_set_args(m, list_len(args), args)
-    x86_run_for(m, max_steps)
-    if x86_why(m) is 2
-        write_err('rejected: the guest used an instruction this cpu does not know: ')
-        write_err(num_text(x86_bad(m)))
-        write_err(' bytes ')
-        write_err(num_text(x86_peek_q(m, x86_bad(m))))
-        write_err(' ')
-        write_err(num_text(x86_peek_q(m, x86_bad(m) + 8)))
-        write_err(' last rips:')
-        h: x86_state_q(m, 344)
-        ti: 24
-        as long as ti > 0
-            write_err(' ')
-            write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
-            ti: ti - 1
-        write_err("\n")
-    if x86_why(m) is 3
-        write_err('rejected: the guest ran too long\n')
-    if x86_why(m) is 7 or x86_why(m) is 8
-        write_err('rejected: the guest executed non-executable memory at ')
-        write_err(num_text(x86_bad(m)))
-        write_err(' last rips:')
-        h: x86_state_q(m, 344)
-        ti: 24
-        as long as ti > 0
-            write_err(' ')
-            write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
-            ti: ti - 1
+    unsafe:
+        n: arg_count()
+        if n < 2
+            write_err('usage: x86run [--os NAME] guest-binary [guest-args...]')
+            sys_exit(64)
+        osid: 0
+        max_steps: 500000000
+        path: blank
+        guest: list_new()
+        k: 1
+        as long as k < n
+            a: arg_at(k)
+            is_os: 0
+            if str_len(a) >= 5
+                if _sov_str_eq(str_cut(a, 0, 5), '--os=') is 1
+                    osid: xos_id(str_cut(a, 5, str_len(a)))
+                    is_os: 1
+            if str_len(a) > 12
+                if _sov_str_eq(str_cut(a, 0, 12), '--max-steps=') is 1
+                    max_steps: runner_steps(str_cut(a, 12, str_len(a)))
+                    is_os: 1
+            if is_os is 0
+                path: a
+                j: k + 1
+                as long as j < n
+                    guest: list_add(guest, arg_at(j))
+                    j: j + 1
+                k: n
+            if not
+                k: k + 1
+        if str_len(path) is 0
+            write_err('usage: x86run [--os NAME] guest-binary [guest-args...]')
+            sys_exit(64)
+        m: x86_new()
+        if osid is not 0
+            x86_os(m, osid)
+        if m is 0
+            write_err('cannot reserve guest memory\n')
+            sys_exit(125)
+        r: x86_load(m, path)
+        if r != 1
+            write_err('cannot load that guest: ')
+            write_err(path)
+            write_err("\n")
+            sys_exit(126)
+        args: list_new()
+        args: list_add(args, path)
+        gi: 0
+        as long as gi < list_len(guest)
+            args: list_add(args, list_get(guest, gi))
+            gi: gi + 1
+        write_err('load rip ')
+        write_err(num_text(x86_state_q(m, 128)))
+        write_err(' os ')
+        write_err(num_text(x86_state_q(m, 240)))
         write_err('\n')
-    if x86_why(m) is 6
-        write_err('rejected: the guest reached outside its own memory at ')
-        write_err(num_text(x86_bad(m)))
-        write_err(' from rip ')
-        write_err(num_text(x86_state_q(m, 312)))
-        write_err('\nlast rips:')
-        h: x86_state_q(m, 344)
-        ti: 24
-        as long as ti > 0
+        # PE images keep a scratch DOS-header area at base+512 where the Windows
+        # startup expects the command line; for ELF/Mach-O guests base+512 is
+        # live code, so the command line goes only to PE.
+        if peek_byte_0(path) is 77
+            cl: path
+            gi2: 0
+            as long as gi2 < list_len(guest)
+                cl: str_cat(str_cat(cl, ' '), list_get(guest, gi2))
+                gi2: gi2 + 1
+            x86_set_cmdline(m, cl)
+        x86_set_args(m, list_len(args), args)
+        x86_run_for(m, max_steps)
+        if x86_why(m) is 2
+            write_err('rejected: the guest used an instruction this cpu does not know: ')
+            write_err(num_text(x86_bad(m)))
+            write_err(' bytes ')
+            write_err(num_text(x86_peek_q(m, x86_bad(m))))
             write_err(' ')
-            write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
-            ti: ti - 1
+            write_err(num_text(x86_peek_q(m, x86_bad(m) + 8)))
+            write_err(' last rips:')
+            h: x86_state_q(m, 344)
+            ti: 24
+            as long as ti > 0
+                write_err(' ')
+                write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
+                ti: ti - 1
+            write_err("\n")
+        if x86_why(m) is 3
+            write_err('rejected: the guest ran too long\n')
+        if x86_why(m) is 7 or x86_why(m) is 8
+            write_err('rejected: the guest executed non-executable memory at ')
+            write_err(num_text(x86_bad(m)))
+            write_err(' last rips:')
+            h: x86_state_q(m, 344)
+            ti: 24
+            as long as ti > 0
+                write_err(' ')
+                write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
+                ti: ti - 1
+            write_err('\n')
+        if x86_why(m) is 6
+            write_err('rejected: the guest reached outside its own memory at ')
+            write_err(num_text(x86_bad(m)))
+            write_err(' from rip ')
+            write_err(num_text(x86_state_q(m, 312)))
+            write_err('\nlast rips:')
+            h: x86_state_q(m, 344)
+            ti: 24
+            as long as ti > 0
+                write_err(' ')
+                write_err(num_text(x86_state_q(m, 720 + ((h - ti) % 24 + 24) % 24 * 8)))
+                ti: ti - 1
+            write_err('\n')
+        if x86_why(m) is 5
+            write_err('rejected: the guest divided by nothing\n')
+        o: x86_out(m)
+        write_err('OUTLEN=')
+        write_err(num_text(str_len(o)))
+        write_err(' WHY=')
+        write_err(num_text(x86_why(m)))
+        write_err(' CODE=')
+        write_err(num_text(x86_code(m)))
         write_err('\n')
-    if x86_why(m) is 5
-        write_err('rejected: the guest divided by nothing\n')
-    o: x86_out(m)
-    write_err('OUTLEN=')
-    write_err(num_text(str_len(o)))
-    write_err(' WHY=')
-    write_err(num_text(x86_why(m)))
-    write_err(' CODE=')
-    write_err(num_text(x86_code(m)))
-    write_err('\n')
-    if str_len(o) > 0
-        write_out(o)
-    e: x86_err(m)
-    if str_len(e) > 0
-        write_err(e)
-    code: x86_code(m)
-    if x86_why(m) is not 1 
-         code: 125
-    x86_free(m)
-    sys_exit(code)
+        if str_len(o) > 0
+            write_out(o)
+        e: x86_err(m)
+        if str_len(e) > 0
+            write_err(e)
+        code: x86_code(m)
+        if x86_why(m) is not 1
+             code: 125
+        x86_free(m)
+        sys_exit(code)

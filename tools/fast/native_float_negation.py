@@ -141,6 +141,18 @@ main:
         sent: sent + got
     return 0
 '''.replace('CASE_COUNT', str(len(values))).replace('STRIDE', str(stride))
+    # The byte-oracle transport uses raw addresses and descriptor syscalls.
+    # Keep that transport explicitly unsafe; every floating wrapper and the
+    # independent expected-bit/mutation assertions remain unchanged.
+    lines=[];raw_transport=False
+    for line in source.splitlines():
+        if line and not line[0].isspace():
+            raw_transport=line.startswith('ng_matrix ') or line=='main:'
+            lines.append(line)
+            if raw_transport:lines.append('    unsafe:')
+        else:
+            lines.append(('    ' if raw_transport and line else '')+line)
+    source='\n'.join(lines)+'\n'
     return source, b''.join(struct.pack('<Q', value) for value in values), values, calls
 
 

@@ -56,21 +56,23 @@ gi_zb: 0
 gi_hb: 0
 # big-endian 64-bit load: gi_r = the 8 bytes at p + o read as a big-endian u64
 gi_ld64 p o:
-    gi_r: 0
-    gi_k: 0
-    as long as gi_k < 8
-        gi_r: bor(bshl(gi_r, 8), peek_byte(p, o + gi_k))
-        gi_k: gi_k + 1
-    return gi_r
-# big-endian 64-bit store
+    unsafe:
+        gi_r: 0
+        gi_k: 0
+        as long as gi_k < 8
+            gi_r: bor(bshl(gi_r, 8), peek_byte(p, o + gi_k))
+            gi_k: gi_k + 1
+        return gi_r
+    # big-endian 64-bit store
 gi_st64 p o v:
-    gi_k: 7
-    as long as gi_k >= 0
-        poke_byte(p, o + gi_k, band(v, 255))
-        v: bshr(v, 8)
-        gi_k: gi_k - 1
-    return 0
-# gi_zh:gi_zl = gi_zh:gi_zl * gi_hh:gi_hl in GF(2^128), GCM bit order
+    unsafe:
+        gi_k: 7
+        as long as gi_k >= 0
+            poke_byte(p, o + gi_k, band(v, 255))
+            v: bshr(v, 8)
+            gi_k: gi_k - 1
+        return 0
+    # gi_zh:gi_zl = gi_zh:gi_zl * gi_hh:gi_hl in GF(2^128), GCM bit order
 gi_mul:
     gi_xh: gi_zh
     gi_xl: gi_zl
@@ -99,150 +101,163 @@ gi_mul:
     return 0
 # one 16-byte block at p + o: acc = (acc xor block) * H
 gi_blk p o:
-    gi_zh: bxor(gi_zh, gi_ld64(p, o))
-    gi_zl: bxor(gi_zl, gi_ld64(p, o + 8))
-    gi_mul()
-    return 0
-# n bytes from p, zero padded up to a block boundary
+    unsafe:
+        gi_zh: bxor(gi_zh, gi_ld64(p, o))
+        gi_zl: bxor(gi_zl, gi_ld64(p, o + 8))
+        gi_mul()
+        return 0
+    # n bytes from p, zero padded up to a block boundary
 gi_mem p n:
-    gi_o: 0
-    as long as gi_o + 16 <= n
-        gi_blk(p, gi_o)
-        gi_o: gi_o + 16
-    if n - gi_o > 0
+    unsafe:
+        gi_o: 0
+        as long as gi_o + 16 <= n
+            gi_blk(p, gi_o)
+            gi_o: gi_o + 16
+        if n - gi_o > 0
+            gi_k: 0
+            as long as gi_k < 16
+                poke_byte(gi_sc, gi_k, 0)
+                gi_k: gi_k + 1
+            gi_k: gi_o
+            as long as gi_k < n
+                poke_byte(gi_sc, gi_k - gi_o, peek_byte(p, gi_k))
+                gi_k: gi_k + 1
+            gi_blk(gi_sc, 0)
+        return 0
+    # the trailing block of bit lengths
+gi_lenb an cn:
+    unsafe:
         gi_k: 0
         as long as gi_k < 16
             poke_byte(gi_sc, gi_k, 0)
             gi_k: gi_k + 1
-        gi_k: gi_o
-        as long as gi_k < n
-            poke_byte(gi_sc, gi_k - gi_o, peek_byte(p, gi_k))
-            gi_k: gi_k + 1
+        gi_v: an * 8
+        gi_k: 7
+        as long as gi_k >= 0
+            poke_byte(gi_sc, gi_k, band(gi_v, 255))
+            gi_v: bshr(gi_v, 8)
+            gi_k: gi_k - 1
+        gi_v: cn * 8
+        gi_k: 7
+        as long as gi_k >= 0
+            poke_byte(gi_sc, 8 + gi_k, band(gi_v, 255))
+            gi_v: bshr(gi_v, 8)
+            gi_k: gi_k - 1
         gi_blk(gi_sc, 0)
-    return 0
-# the trailing block of bit lengths
-gi_lenb an cn:
-    gi_k: 0
-    as long as gi_k < 16
-        poke_byte(gi_sc, gi_k, 0)
-        gi_k: gi_k + 1
-    gi_v: an * 8
-    gi_k: 7
-    as long as gi_k >= 0
-        poke_byte(gi_sc, gi_k, band(gi_v, 255))
-        gi_v: bshr(gi_v, 8)
-        gi_k: gi_k - 1
-    gi_v: cn * 8
-    gi_k: 7
-    as long as gi_k >= 0
-        poke_byte(gi_sc, 8 + gi_k, band(gi_v, 255))
-        gi_v: bshr(gi_v, 8)
-        gi_k: gi_k - 1
-    gi_blk(gi_sc, 0)
-    return 0
-# key schedule, J0 and H
+        return 0
+    # key schedule, J0 and H
 gi_begin key klen iv:
-    gi_rk: _sov_heap_alloc(240)
-    gi_nr: ae_expand_k(key, klen, gi_rk)
-    gi_j0: _sov_heap_alloc(16)
-    mem_copy(gi_j0, iv, 12)
-    poke_byte(gi_j0, 12, 0)
-    poke_byte(gi_j0, 13, 0)
-    poke_byte(gi_j0, 14, 0)
-    poke_byte(gi_j0, 15, 1)
-    gi_zb: _sov_heap_alloc(16)
-    gi_hb: _sov_heap_alloc(16)
-    gi_k: 0
-    as long as gi_k < 16
-        poke_byte(gi_zb, gi_k, 0)
-        gi_k: gi_k + 1
-    ae_enc_block_n(gi_rk, gi_nr, gi_zb, gi_hb)
-    gi_hh: gi_ld64(gi_hb, 0)
-    gi_hl: gi_ld64(gi_hb, 8)
-    if gi_sc is 0 
-         gi_sc: _sov_heap_alloc(16)
-    gi_zh: 0
-    gi_zl: 0
-    return 0
-# ct = pt xor keystream, counter block starts at J0 + 1
-gm_ctr_g pt ct:
-    gi_cb: _sov_alloc(16)
-    mem_copy(gi_cb, gi_j0, 16)
-    poke_byte(gi_cb, 15, 2)
-    gi_nb: gm_pt_n / 16
-    if gi_nb > 0 
-         ae_ctr_xor(gi_rk, gi_nr, gi_cb, pt, ct, gi_nb)
-    gi_rem: gm_pt_n - gi_nb * 16
-    if gi_rem > 0
-        gi_tb: _sov_heap_alloc(16)
-        mem_copy(gi_tb, gi_j0, 16)
-        gi_v: 2 + gi_nb
-        poke_byte(gi_tb, 12, band(bshr(gi_v, 24), 255))
-        poke_byte(gi_tb, 13, band(bshr(gi_v, 16), 255))
-        poke_byte(gi_tb, 14, band(bshr(gi_v, 8), 255))
-        poke_byte(gi_tb, 15, band(gi_v, 255))
-        gi_ks: _sov_alloc(16)
-        ae_enc_block_n(gi_rk, gi_nr, gi_tb, gi_ks)
+    unsafe:
+        gi_rk: _sov_heap_alloc(240)
+        gi_nr: ae_expand_k(key, klen, gi_rk)
+        gi_j0: _sov_heap_alloc(16)
+        mem_copy(gi_j0, iv, 12)
+        poke_byte(gi_j0, 12, 0)
+        poke_byte(gi_j0, 13, 0)
+        poke_byte(gi_j0, 14, 0)
+        poke_byte(gi_j0, 15, 1)
+        gi_zb: _sov_heap_alloc(16)
+        gi_hb: _sov_heap_alloc(16)
         gi_k: 0
-        as long as gi_k < gi_rem
-            poke_byte(ct, gi_nb * 16 + gi_k, bxor(peek_byte(pt, gi_nb * 16 + gi_k), peek_byte(gi_ks, gi_k)))
+        as long as gi_k < 16
+            poke_byte(gi_zb, gi_k, 0)
             gi_k: gi_k + 1
-    return 0
-# gm_tag = GHASH(aad, ct) xor E_K(J0)
+        ae_enc_block_n(gi_rk, gi_nr, gi_zb, gi_hb)
+        gi_hh: gi_ld64(gi_hb, 0)
+        gi_hl: gi_ld64(gi_hb, 8)
+        if gi_sc is 0
+             gi_sc: _sov_heap_alloc(16)
+        gi_zh: 0
+        gi_zl: 0
+        return 0
+    # ct = pt xor keystream, counter block starts at J0 + 1
+gm_ctr_g pt ct:
+    unsafe:
+        gi_cb: _sov_alloc(16)
+        mem_copy(gi_cb, gi_j0, 16)
+        poke_byte(gi_cb, 15, 2)
+        gi_nb: gm_pt_n / 16
+        if gi_nb > 0
+             ae_ctr_xor(gi_rk, gi_nr, gi_cb, pt, ct, gi_nb)
+        gi_rem: gm_pt_n - gi_nb * 16
+        if gi_rem > 0
+            gi_tb: _sov_heap_alloc(16)
+            mem_copy(gi_tb, gi_j0, 16)
+            gi_v: 2 + gi_nb
+            poke_byte(gi_tb, 12, band(bshr(gi_v, 24), 255))
+            poke_byte(gi_tb, 13, band(bshr(gi_v, 16), 255))
+            poke_byte(gi_tb, 14, band(bshr(gi_v, 8), 255))
+            poke_byte(gi_tb, 15, band(gi_v, 255))
+            gi_ks: _sov_alloc(16)
+            ae_enc_block_n(gi_rk, gi_nr, gi_tb, gi_ks)
+            gi_k: 0
+            as long as gi_k < gi_rem
+                poke_byte(ct, gi_nb * 16 + gi_k, bxor(peek_byte(pt, gi_nb * 16 + gi_k), peek_byte(gi_ks, gi_k)))
+                gi_k: gi_k + 1
+        return 0
+    # gm_tag = GHASH(aad, ct) xor E_K(J0)
 gi_tag_g aad ct:
-    gi_zh: 0
-    gi_zl: 0
-    gi_mem(aad, gm_aad_n)
-    gi_mem(ct, gm_pt_n)
-    gi_lenb(gm_aad_n, gm_pt_n)
-    gi_sb: _sov_heap_alloc(16)
-    gi_st64(gi_sb, 0, gi_zh)
-    gi_st64(gi_sb, 8, gi_zl)
-    gi_eb: _sov_heap_alloc(16)
-    ae_enc_block_n(gi_rk, gi_nr, gi_j0, gi_eb)
-    if gm_tag is 0 
-         gm_tag: _sov_heap_alloc(16)
-    gi_k: 0
-    as long as gi_k < 16
-        poke_byte(gm_tag, gi_k, bxor(peek_byte(gi_sb, gi_k), peek_byte(gi_eb, gi_k)))
-        gi_k: gi_k + 1
-    return gm_tag
+    unsafe:
+        gi_zh: 0
+        gi_zl: 0
+        gi_mem(aad, gm_aad_n)
+        gi_mem(ct, gm_pt_n)
+        gi_lenb(gm_aad_n, gm_pt_n)
+        gi_sb: _sov_heap_alloc(16)
+        gi_st64(gi_sb, 0, gi_zh)
+        gi_st64(gi_sb, 8, gi_zl)
+        gi_eb: _sov_heap_alloc(16)
+        ae_enc_block_n(gi_rk, gi_nr, gi_j0, gi_eb)
+        if gm_tag is 0
+             gm_tag: _sov_heap_alloc(16)
+        gi_k: 0
+        as long as gi_k < 16
+            poke_byte(gm_tag, gi_k, bxor(peek_byte(gi_sb, gi_k), peek_byte(gi_eb, gi_k)))
+            gi_k: gi_k + 1
+        return gm_tag
 gm_enc key iv aad aad_n pt pt_n ct:
-    gm_aad_n: aad_n
-    gm_pt_n: pt_n
-    gi_begin(key, 16, iv)
-    gm_ctr_g(pt, ct)
-    return gi_tag_g(aad, ct)
+    unsafe:
+        gm_aad_n: aad_n
+        gm_pt_n: pt_n
+        gi_begin(key, 16, iv)
+        gm_ctr_g(pt, ct)
+        return gi_tag_g(aad, ct)
 gm_enc_k key klen iv aad pt ct:
-    gi_begin(key, klen, iv)
-    gm_ctr_g(pt, ct)
-    return gi_tag_g(aad, ct)
+    unsafe:
+        gi_begin(key, klen, iv)
+        gm_ctr_g(pt, ct)
+        return gi_tag_g(aad, ct)
 gm_tag_of key iv aad aad_n ct ct_n:
-    gm_aad_n: aad_n
-    gm_pt_n: ct_n
-    gi_begin(key, 16, iv)
-    return gi_tag_g(aad, ct)
+    unsafe:
+        gm_aad_n: aad_n
+        gm_pt_n: ct_n
+        gi_begin(key, 16, iv)
+        return gi_tag_g(aad, ct)
 gm_tag_of_k key klen iv aad aad_n ct ct_n:
-    gm_aad_n: aad_n
-    gm_pt_n: ct_n
-    gi_begin(key, klen, iv)
-    return gi_tag_g(aad, ct)
+    unsafe:
+        gm_aad_n: aad_n
+        gm_pt_n: ct_n
+        gi_begin(key, klen, iv)
+        return gi_tag_g(aad, ct)
 gm_ctr_dec key iv ct ct_n pt:
-    gm_pt_n: ct_n
-    gi_begin(key, 16, iv)
-    return gm_ctr_g(ct, pt)
+    unsafe:
+        gm_pt_n: ct_n
+        gi_begin(key, 16, iv)
+        return gm_ctr_g(ct, pt)
 gm_ctr_dec_k key klen iv ct ct_n pt:
-    gm_pt_n: ct_n
-    gi_begin(key, klen, iv)
-    return gm_ctr_g(ct, pt)
+    unsafe:
+        gm_pt_n: ct_n
+        gi_begin(key, klen, iv)
+        return gm_ctr_g(ct, pt)
 gm_verify key iv aad aad_n ct ct_n tag:
-    gm_tag_of(key, iv, aad, aad_n, ct, ct_n)
-    gi_bad: 0
-    gi_k: 0
-    as long as gi_k < 16
-        if peek_byte(gm_tag, gi_k) is not peek_byte(tag, gi_k) 
-             gi_bad: 1
-        gi_k: gi_k + 1
-    if gi_bad is 1 
-         return 0
-    return 1
+    unsafe:
+        gm_tag_of(key, iv, aad, aad_n, ct, ct_n)
+        gi_bad: 0
+        gi_k: 0
+        as long as gi_k < 16
+            if peek_byte(gm_tag, gi_k) is not peek_byte(tag, gi_k)
+                 gi_bad: 1
+            gi_k: gi_k + 1
+        if gi_bad is 1
+             return 0
+        return 1

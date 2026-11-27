@@ -1,0 +1,12 @@
+# Safe, initialized byte slices with checked lifetimes. Handles are opaque
+# integers, not pointers. bounds_byte/bounds_i64 validate the declared extent
+# and every access; aliases stay invalid after the owner is freed/reallocated.
+# Raw addresses and FFI require an explicit lexical unsafe block.
+slice_new bytes:
+    return _sov_slice_new(bytes)
+slice_len handle:
+    return _sov_slice_len(handle)
+slice_sub handle offset bytes:
+    return _sov_slice_sub(handle, offset, bytes)
+slice_free handle:
+    return _sov_slice_free(handle)

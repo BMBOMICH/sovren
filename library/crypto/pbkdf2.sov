@@ -2,54 +2,55 @@ use hmac
 use mem
 use bit32
 pbkdf2_sha256 pw pw_n salt salt_n iters n out:
-    if out is 0
-        return 0
-    if pw_n < 0
-        return 0
-    if salt_n < 0
-        return 0
-    if salt_n > 9223372036854775803
-        return 0
-    if iters < 1
-        return 0
-    if n < 1
-        return 0
-    # The four-byte block index must never wrap back to block zero.
-    if n > 137438953440
-        return 0
-    sb: _sov_alloc(salt_n + 4)
-    j: salt_n
-    mem_copy(sb, salt, salt_n)
-    u: _sov_alloc(32)
-    t: _sov_alloc(32)
-    done: 0
-    i: 1
-    as long as done < n
-        poke_byte(sb, salt_n, wand(shr(i, 24), 255))
-        poke_byte(sb, salt_n + 1, wand(shr(i, 16), 255))
-        poke_byte(sb, salt_n + 2, wand(shr(i, 8), 255))
-        poke_byte(sb, salt_n + 3, wand(i, 255))
-        hmac_raw(pw, pw_n, sb, salt_n + 4, u)
-        j: 32
-        mem_copy(t, u, 32)
-        c: 1
-        as long as c < iters
-            hmac_raw(pw, pw_n, u, 32, u)
+    unsafe:
+        if out is 0
+            return 0
+        if pw_n < 0
+            return 0
+        if salt_n < 0
+            return 0
+        if salt_n > 9223372036854775803
+            return 0
+        if iters < 1
+            return 0
+        if n < 1
+            return 0
+        # The four-byte block index must never wrap back to block zero.
+        if n > 137438953440
+            return 0
+        sb: _sov_alloc(salt_n + 4)
+        j: salt_n
+        mem_copy(sb, salt, salt_n)
+        u: _sov_alloc(32)
+        t: _sov_alloc(32)
+        done: 0
+        i: 1
+        as long as done < n
+            poke_byte(sb, salt_n, wand(shr(i, 24), 255))
+            poke_byte(sb, salt_n + 1, wand(shr(i, 16), 255))
+            poke_byte(sb, salt_n + 2, wand(shr(i, 8), 255))
+            poke_byte(sb, salt_n + 3, wand(i, 255))
+            hmac_raw(pw, pw_n, sb, salt_n + 4, u)
+            j: 32
+            mem_copy(t, u, 32)
+            c: 1
+            as long as c < iters
+                hmac_raw(pw, pw_n, u, 32, u)
+                j: 0
+                as long as j < 32
+                    poke_byte(t, j, wxor(peek_byte(t, j), peek_byte(u, j)))
+                    j: j + 1
+                c: c + 1
+            take: 32
+            if n - done < 32
+                 take: n - done
             j: 0
-            as long as j < 32
-                poke_byte(t, j, wxor(peek_byte(t, j), peek_byte(u, j)))
+            as long as j < take
+                poke_byte(out, done + j, peek_byte(t, j))
                 j: j + 1
-            c: c + 1
-        take: 32
-        if n - done < 32 
-             take: n - done
-        j: 0
-        as long as j < take
-            poke_byte(out, done + j, peek_byte(t, j))
-            j: j + 1
-        done: done + take
-        i: i + 1
-    _sov_free(u)
-    _sov_free(t)
-    _sov_free(sb)
-    return 1
+            done: done + take
+            i: i + 1
+        _sov_free(u)
+        _sov_free(t)
+        _sov_free(sb)
+        return 1

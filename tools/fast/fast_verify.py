@@ -183,6 +183,21 @@ CHECKS = [
 ]
 
 
+# Each contract section is independently bounded. All probes build fresh
+# images, and scratch is removed by the section's TemporaryDirectory.
+for _lane,_compiler in [('x86','compilers/linux/compiler'),('arm','compilers/linux/arm64/compiler.arm64')]:
+    for _section in ['flow','memory','ieee','io','privacy','contract']:
+        CHECKS.append((f'runtime_{_lane}_{_section}',f'{_lane} runtime {_section} contract',
+            [PY,'tools/fast/runtime_contract.py','--lane',_lane,'--section',_section],15))
+    for _section in ['rollover','faults','widths']:
+        CHECKS.append((f'runtime_{_lane}_{_section}',f'{_lane} deep {_section} contract',
+            [PY,'tools/fast/agent4_deep.py','--lane',_lane,'--compiler',_compiler,'--section',_section],15))
+    CHECKS.append((f'runtime_{_lane}_output',f'{_lane} output aliases, short writes and wiping exits',
+        [PY,'tools/fast/agent4_output.py','--lane',_lane,'--compiler',_compiler],15))
+CHECKS.append(('print_emitters','stdout assembly matches embedded bytes',
+    [PY,'tools/fast/print_emitters.py'],15))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', default='')

@@ -74,6 +74,45 @@ unsafe:
 `unsafe:` is a block that disables the checked-arithmetic guards and the
 pointer-class checks for the statements it contains.
 
+## Default memory contract
+
+The two Linux native compilers reject reads of locals that are not initialized
+on every reachable predecessor. Assigning a different text/numeric kind to an
+existing value, mixing text/numeric returns, or falling through a text-returning
+task is an error.
+
+Raw pointer loads/stores, address-taking, pointer/text casts, raw wiping,
+syscalls and foreign calls require a lexical `unsafe:` block. This requirement
+also follows calls through user/library wrappers. Existing library interfaces
+that expose raw addresses carry that effect; callers must acknowledge it at
+the call site. An unsafe block inside a wrapper does not make its raw pointer
+interface safe for callers.
+
+`use core/slice` supplies initialized storage through opaque integer handles:
+
+```sov
+use core/slice
+main:
+    owner: slice_new(32)
+    bounds_poke(owner, 0, 4, 42)
+    view: slice_sub(owner, 0, 8)
+    print bounds_i64(view, 0, 1)
+    slice_free(owner)
+```
+
+Lengths passed to `bounds_i64`/`bounds_poke` count eight-byte elements;
+byte variants count bytes. Every safe access checks the handle, owner lifetime,
+allocation extent, index and scale. Releasing an owner invalidates all views,
+including after allocation reuse. A view cannot release its owner's storage.
+A deliberate invalid access exits 77. Inside unsafe code, legacy bounds
+intrinsics retain their raw pointer ABI.
+
+Secret flow is sticky through aliases, assignments, calls, parameters and
+returns. Output, raw/foreign escapes, global publication, secret-dependent
+control flow and secret entry exit status are rejected. Accepted secret locals
+use protected frames and wiping epilogues. See `AGENT4_RUNTIME_AUDIT.md` for
+the executed cleanup scope and hardware qualification.
+
 ## Expressions
 
 ```
