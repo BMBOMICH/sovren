@@ -23,8 +23,20 @@ def main():
     rows.append(dict(name="no-legacy-sugar-engine",passed=not violations,violations=violations))
     rows.append(dict(name="canonical-grammar-present",passed=(ROOT/"SYNTAX.md").is_file()))
     rows.append(dict(name="legacy-artifacts-untouched",passed=not __import__("subprocess").check_output(
-        ["git","diff","43018ab","--","compilers/linux/compiler.old-cport","compilers/linux/arm64/compiler"],
-        cwd=ROOT)))
+        ["git","diff","43018ab","--","compilers/linux/compiler.old-cport"], cwd=ROOT)))
+    # The integrator assignment explicitly replaces the old ARM64 facade with
+    # the maintained P5 backend. Check its original identity in Git history;
+    # current driver reproducibility remains the independent backend-arm gate.
+    retirement=registry.get("retired_artifacts",{}).get("compilers/linux/arm64/compiler",{})
+    original=__import__("subprocess").check_output(
+        ["git","show","43018ab:compilers/linux/arm64/compiler"],cwd=ROOT)
+    rows.append(dict(name="arm64-explicit-driver-retirement",passed=(
+        __import__("hashlib").sha256(original).hexdigest()==retirement.get("original_sha256")
+        and retirement.get("original_commit")=="43018ab"
+        and retirement.get("replacement_source")=="tools/fast/native_core_arm64.sov"
+        and retirement.get("replacement_builder")=="tools/fast/rehost_arm64.py"
+        and retirement.get("native_hardware_verified") is False),
+        scope="Legacy bytes retained in Git; maintained replacement rebuilt by backend-arm"))
     reference={"sa":"e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
                "sa.asm":"0d3b49b778e6f271de936a887425253b59adba459a4bdbf961bac3b69a04259d"}
     from common import sha
