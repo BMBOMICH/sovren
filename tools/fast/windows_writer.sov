@@ -1,0 +1,84 @@
+write_image_fd fd csz dsz:
+  if dsz > DATA_CAP - 512
+    return 1
+  # Metadata and all imports are built directly in the target data buffer.
+  mb: band(dsz + 7,0 - 8)
+  dummy: pe_metadata(dbuf + mb,4096 + mb)
+  ds: mb + PE_META_SIZE
+  dp: band(ds + 511,0 - 512)
+  cp: band(csz + 511,0 - 512)
+  cv: band(4096 + ds + 4095,0 - 4096)
+  zi: ds
+  as long as zi < dp
+    poke_byte(dbuf,zi,0)
+    zi: zi + 1
+  zi: csz
+  as long as zi < cp
+    poke_byte(code,zi,0)
+    zi: zi + 1
+  k: 0
+  as long as k < rf_n
+    pos: peek_i64(arena + RF_POS,k * 8)
+    off: peek_i64(arena + RF_OFF,k * 8)
+    PE_IAT_FIXUPS
+    poke_i32(code,pos,4096 + off - cv - pos - 4)
+    k: k + 1
+  hdr: arena + 15732736
+  i: 0
+  as long as i < 512
+    poke_byte(hdr,i,0)
+    i: i + 1
+  poke_i32(hdr,0,23117)
+  poke_i32(hdr,60,64)
+  poke_i32(hdr,64,17744)
+  poke_i32(hdr,68,165476)
+  poke_i32(hdr,84,2228464)
+  poke_i32(hdr,88,523)
+  poke_i32(hdr,92,cp)
+  poke_i32(hdr,96,dp)
+  poke_i32(hdr,104,cv)
+  poke_i32(hdr,108,cv)
+  poke_i64(hdr,112,5368709120)
+  poke_i32(hdr,120,4096)
+  poke_i32(hdr,124,512)
+  poke_i32(hdr,128,6)
+  poke_i32(hdr,136,6)
+  poke_i32(hdr,144,band(cv + csz + 4095,0 - 4096))
+  poke_i32(hdr,148,512)
+  poke_i32(hdr,156,23068675)
+  poke_i64(hdr,160,1048576)
+  poke_i64(hdr,168,4096)
+  poke_i64(hdr,176,1048576)
+  poke_i64(hdr,184,4096)
+  poke_i32(hdr,196,16)
+  poke_i32(hdr,208,4096 + mb)
+  poke_i32(hdr,212,60)
+  poke_i32(hdr,240,4096 + mb + PE_RELOC_AT)
+  poke_i32(hdr,244,12)
+  poke_i32(hdr,296,4096 + mb + 136)
+  poke_i32(hdr,300,72)
+  dummy: copy_str(".data",5,hdr + 328)
+  poke_i32(hdr,336,ds)
+  poke_i32(hdr,340,4096)
+  poke_i32(hdr,344,dp)
+  poke_i32(hdr,348,512)
+  poke_i32(hdr,364,3221225536)
+  dummy: copy_str(".text",5,hdr + 368)
+  poke_i32(hdr,376,csz)
+  poke_i32(hdr,380,cv)
+  poke_i32(hdr,384,cp)
+  poke_i32(hdr,388,512 + dp)
+  poke_i32(hdr,404,1610612768)
+  # Empty ABSOLUTE relocation block: code and data use only relative addresses.
+  poke_i32(dbuf,mb + PE_RELOC_AT,cv)
+  iov: arena + SCRATCH_AT + 2048
+  poke_i64(iov,0,hdr)
+  poke_i64(iov,8,512)
+  poke_i64(iov,16,dbuf)
+  poke_i64(iov,24,dp)
+  poke_i64(iov,32,code)
+  poke_i64(iov,40,cp)
+  w: syscall(20,fd,iov,3,0,0,0)
+  if w is 512 + dp + cp
+    return 0
+  return 1

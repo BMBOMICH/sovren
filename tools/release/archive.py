@@ -2,8 +2,8 @@
 """Create a deterministic release ZIP from current SHA-256 package pins."""
 import argparse,hashlib,json,stat,sys,zipfile
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/"tools"))
-from install_local import checked
+ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/"bin"))
+from sov_install import checked
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--output",required=True,type=Path)
     p.add_argument("--profile",choices=("linux-x64","linux-arm64","windows-x64"),required=True);a=p.parse_args()

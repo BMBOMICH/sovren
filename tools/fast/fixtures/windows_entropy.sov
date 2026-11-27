@@ -1,0 +1,24 @@
+main:
+    p: _sov_alloc(32)
+    if p is 0
+        return 3
+    got: syscall(318,p,32,0,0,0,0)
+    if got is not 32
+        return 4
+    bad_flags: syscall(318,p,8,4,0,0,0)
+    if bad_flags is not 0 - 22
+        return 6
+    bad_map: syscall(9,0,4096,3,2,0 - 1,0)
+    if bad_map is not 0 - 22
+        return 7
+    bad_exec: syscall(10,p,4096,7,0,0,0)
+    if bad_exec is not 0 - 22
+        return 8
+    print got
+    print peek_i64(p,0)
+    print peek_i64(p,8)
+    print addr_of main
+    unsupported: syscall(9999,0,0,0,0,0,0)
+    if unsupported is not 0 - 38
+        return 5
+    return 0

@@ -7,14 +7,17 @@ text directly on every request.
 """
 from __future__ import annotations
 import argparse, json, os, platform, re, shutil, subprocess, sys, tempfile
+from zipfile import BadZipFile
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+from sov_tooling import cmd_fmt, cmd_lsp, cmd_new, cmd_upgrade, project
 ROOT = Path(__file__).resolve().parents[1]
 
 TARGETS = {
     "linux-x64": "compilers/linux/compiler",
     "linux-arm64": "compilers/linux/arm64/compiler.arm64",
-    "android-arm64": "compilers/android/compiler.arm64",
+    "android-arm64": "compilers/android/compiler",
     "freebsd-x64": "compilers/operating-systems/freebsd/compiler",
     "openbsd-x64": "compilers/operating-systems/openbsd/compiler",
     "netbsd-x64": "compilers/operating-systems/netbsd/compiler",
@@ -76,10 +79,20 @@ def _compiler(target: str) -> list[str]:
         if target != host:
             raise SystemExit(f"sov: no Windows-hosted cross compiler for {target}")
         rel += ".exe"
-    elif target in RUNNERS and target != host:
-        runner = RUNNERS[target]
-    elif host == "linux-arm64" and target not in ("linux-arm64", "android-arm64"):
-        runner = ["qemu-x86_64"]
+    elif host == "linux-x64" and target == "linux-arm64":
+        if (ROOT / "compilers/linux/arm64/compiler.hosted").is_file():
+            rel = "compilers/linux/arm64/compiler.hosted"
+    if sys.platform != "win32":
+        exe = ROOT / rel
+        if exe.is_file():
+            with exe.open("rb") as stream:
+                header = stream.read(20)
+            if header.startswith(b"\x7fELF"):
+                machine = int.from_bytes(header[18:20], "little")
+                if machine == 183 and host != "linux-arm64":
+                    runner = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"]
+                elif machine == 62 and host == "linux-arm64":
+                    runner = ["qemu-x86_64"]
     if runner and not shutil.which(runner[0]):
         raise SystemExit(f"sov: {runner[0]} is needed to build {target} on {host}")
     exe = ROOT / rel
@@ -161,12 +174,33 @@ def _flags(unsafe: bool, allow_fs: bool, allow_net: bool) -> list[str]:
                                 ("--allow-net", allow_net)) if enabled]
 
 
-def cmd_build(src: str, out: str | None, target: str, flags: list[str]) -> int:
+def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: bool = False) -> int:
     source = _source(src)
     default = source.with_suffix(".exe").name if target.startswith("windows-") else "a.out"
     if target == "wasm32":
         default = source.with_suffix(".wasm").name
     output = Path(out or default).resolve()
+    if debug:
+        if target != "linux-x64":
+            raise SystemExit("sov: source DWARF currently supports Linux x64 ELF")
+        from sov_debug import append_debug
+        # Stage the entire image beside the requested destination. A debugger
+        # failure cannot replace a previous good executable with a partial file.
+        with tempfile.TemporaryDirectory(prefix=".sov-debug-", dir=output.parent) as d:
+            stage = Path(d) / "image"
+            p = subprocess.run(_compiler(target) + [str(source), "-o", str(stage), *flags, "--debug-symbols"],
+                               cwd=ROOT, capture_output=True)
+            if p.returncode:
+                sys.stderr.buffer.write(p.stderr)
+                sys.stdout.buffer.write(p.stdout)
+                return p.returncode
+            try:
+                append_debug(stage, source, p.stdout, ROOT)
+            except (OSError, ValueError) as exc:
+                print("sov debug: " + str(exc), file=sys.stderr)
+                return 2
+            stage.replace(output)
+        return 0
     p = subprocess.run(_compiler(target) + [str(source), "-o", str(output), *flags],
                        cwd=None if target == _host() and sys.platform != "win32" else ROOT)
     if p.returncode == 0 and target == "windows-arm64" and sys.platform != "win32":
@@ -209,199 +243,10 @@ def cmd_doctor() -> int:
     return subprocess.run([*compiler, "--version"]).returncode
 
 
-def _fmt_text(text: str) -> str:
-    # Whitespace only: the parser diagnoses obsolete syntax.
-    lines = [line.rstrip(" \t\r") for line in text.split("\n")]
-    while lines and not lines[-1]:
-        lines.pop()
-    return "\n".join(lines) + "\n" if lines else ""
-
-
-def _sov_files(path: Path) -> list[Path]:
-    if path.is_file():
-        return [path]
-    if not path.exists():
-        return []
-    return sorted(p for p in path.rglob("*.sov") if "work" not in p.parts)
-
-def cmd_fmt(path: str, check: bool) -> int:
-    files = _sov_files(Path(path))
-    if not files:
-        print(f"sov fmt: no .sov files under {path}", file=sys.stderr)
-        return 2
-    changed = 0
-    for f in files:
-        try:
-            text = f.read_text()
-        except UnicodeDecodeError:
-            continue
-        new = _fmt_text(text)
-        if new != text:
-            changed += 1
-            if check:
-                print(f"{f}: needs formatting")
-            else:
-                f.write_text(new)
-                print(f"formatted {f}")
-    if check:
-        return 1 if changed else 0
-    return 0
-
-# ---------------- LSP ----------------
-
-def _word_at(text: str, line: int, col: int) -> str:
-    lines = text.splitlines()
-    if line < 0 or line >= len(lines):
-        return ""
-    s = lines[line]
-    a = min(max(col, 0), len(s))
-    l = a
-    r = a
-    while l > 0 and (s[l-1].isalnum() or s[l-1] in "_."):
-        l -= 1
-    while r < len(s) and (s[r].isalnum() or s[r] in "_."):
-        r += 1
-    return s[l:r]
-
-def _diagnostics(text: str) -> list[dict]:
-    out = []
-
-    def add(line, ln, start, width, message, severity=1):
-        col = len(line[:start].encode("utf-16-le")) // 2
-        out.append({"range": {"start": {"line": ln, "character": col},
-                              "end": {"line": ln, "character": col + width}},
-                    "severity": severity, "source": "sovren", "message": message})
-
-    for ln, line in enumerate(text.splitlines()):
-        indent = len(line) - len(line.lstrip())
-        if "\t" in line[:indent]:
-            add(line, ln, line.index("\t"), 1, "use spaces for indentation", 2)
-        if line[indent:].startswith("use:"):
-            add(line, ln, indent, 4, "removed syntax 'use:': write one 'use <module>' line")
-        quote, escaped = None, False
-        for i, ch in enumerate(line):
-            if quote:
-                if escaped:
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == quote:
-                    quote = None
-                continue
-            if ch == "#":
-                break
-            if ch in ("'", '"'):
-                quote = ch
-            elif line[i:i + 2] == "->":
-                add(line, ln, i, 2, "removed syntax '->': indent the body on the next line")
-            elif line[i:i + 2] == ";;":
-                add(line, ln, i, 2, "removed syntax ';;': write one statement per line")
-    return out
-
-def _send(obj: dict) -> None:
-    data = json.dumps(obj).encode()
-    sys.stdout.buffer.write(b"Content-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data)
-    sys.stdout.buffer.flush()
-
-def _read_msg() -> dict | None:
-    headers = {}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            return None
-        if line in (b"\r\n", b"\n"):
-            break
-        k, _, v = line.decode(errors="replace").partition(":")
-        headers[k.strip().lower()] = v.strip()
-    try:
-        n = int(headers.get("content-length", "0"))
-    except ValueError:
-        return None
-    body = sys.stdin.buffer.read(n)
-    if not body:
-        return None
-    return json.loads(body)
-
-def _symloc(text: str, word: str) -> dict | None:
-    if not word:
-        return None
-    pat = re.compile(r"^\s*(?:" + re.escape(word) + r"|" + re.escape(word) + r"\s+[^:]*):")
-    for i, line in enumerate(text.splitlines()):
-        if pat.match(line):
-            return {"uri": "", "range": {"start": {"line": i, "character": len(line) - len(line.lstrip())},
-                                           "end": {"line": i, "character": len(line)}}}
-    return None
-
-def cmd_lsp() -> int:
-    docs: dict[str, str] = {}
-    root_uri = ""
-    while True:
-        msg = _read_msg()
-        if msg is None:
-            return 0
-        method = msg.get("method", "")
-        mid = msg.get("id")
-        params = msg.get("params") or {}
-        if method == "initialize":
-            root_uri = (params.get("rootUri") or "")
-            _send({"jsonrpc": "2.0", "id": mid, "result": {
-                "capabilities": {
-                    "textDocumentSync": 2,
-                    "hoverProvider": True,
-                    "definitionProvider": True,
-                    "completionProvider": {"triggerCharacters": ["."]},
-                },
-                "serverInfo": {"name": "sov-lsp", "version": "0.1.0"},
-            }})
-        elif method == "initialized":
-            pass
-        elif method in ("textDocument/didOpen", "textDocument/didChange"):
-            td = params.get("textDocument", {})
-            uri = td.get("uri", "")
-            if method.endswith("didOpen"):
-                docs[uri] = td.get("text", "")
-            else:
-                for ch in params.get("contentChanges", []):
-                    docs[uri] = ch.get("text", docs.get(uri, ""))
-            _send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                   "params": {"uri": uri, "diagnostics": _diagnostics(docs.get(uri, ""))}})
-        elif method == "textDocument/hover":
-            uri = params.get("textDocument", {}).get("uri", "")
-            pos = params.get("position", {})
-            word = _word_at(docs.get(uri, ""), pos.get("line", 0), pos.get("character", 0))
-            doc = KEYWORDS.get(word)
-            if doc is None and word:
-                doc = f"`{word}` — Sovren symbol. Use `sov fmt` for canonical layout."
-            if doc:
-                _send({"jsonrpc": "2.0", "id": mid, "result": {
-                    "contents": {"kind": "markdown", "value": doc},
-                    "range": {"start": pos, "end": pos}}})
-            else:
-                _send({"jsonrpc": "2.0", "id": mid, "result": None})
-        elif method == "textDocument/definition":
-            uri = params.get("textDocument", {}).get("uri", "")
-            pos = params.get("position", {})
-            word = _word_at(docs.get(uri, ""), pos.get("line", 0), pos.get("character", 0))
-            loc = _symloc(docs.get(uri, ""), word)
-            if loc:
-                loc["uri"] = uri
-            _send({"jsonrpc": "2.0", "id": mid, "result": loc})
-        elif method == "textDocument/completion":
-            items = [{"label": k, "kind": 14, "detail": v} for k, v in KEYWORDS.items()]
-            items += [{"label": n, "kind": 3} for n in
-                      ("print", "str_len", "str_cut", "str_cat", "file_read_all",
-                       "file_write", "sys_exit", "arg_at", "arg_count")]
-            _send({"jsonrpc": "2.0", "id": mid, "result": {"isIncomplete": False, "items": items}})
-        elif method == "shutdown":
-            _send({"jsonrpc": "2.0", "id": mid, "result": None})
-        elif method == "exit":
-            return 0
-        elif mid is not None:
-            _send({"jsonrpc": "2.0", "id": mid, "result": None})
-
 def _program_options(ap: argparse.ArgumentParser) -> None:
-    ap.add_argument("src")
+    ap.add_argument("src", nargs="?")
     ap.add_argument("--target")
+    ap.add_argument("-g", "--debug", action="store_true")
     ap.add_argument("--unsafe", action="store_true")
     ap.add_argument("--allow-fs", action="store_true")
     ap.add_argument("--allow-net", action="store_true")
@@ -410,7 +255,7 @@ def _program_options(ap: argparse.ArgumentParser) -> None:
 def main() -> int:
     argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help", "help"):
-        print("usage: sovren <build|run|check|test|fmt|doctor|lsp|upgrade|targets|version> ...")
+        print("usage: sovren <new|init|build|run|check|test|fmt|doctor|lsp|upgrade|targets|version> ...")
         return 0
     cmd, *rest = argv
     if cmd in ("--version", "version"):
@@ -419,12 +264,31 @@ def main() -> int:
         return cmd_targets()
     if cmd == "doctor":
         return cmd_doctor()
+    if cmd in ("new", "init"):
+        ap = argparse.ArgumentParser(prog="sov " + cmd)
+        ap.add_argument("path", nargs="?", default=".")
+        a = ap.parse_args(rest)
+        try:
+            return cmd_new(a.path, existing=cmd == "init")
+        except (OSError, ValueError) as exc:
+            print("sov " + cmd + ": " + str(exc), file=sys.stderr)
+            return 2
     if cmd == "upgrade":
+        # Opt out before parsing flags, inspecting disk or opening a socket.
         if os.environ.get("SOVREN_NO_UPDATE") == "1":
             print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
             return 0
-        print("sovren: no update source configured", file=sys.stderr)
-        return 2
+        ap = argparse.ArgumentParser(prog="sov upgrade")
+        ap.add_argument("--url", default=os.environ.get("SOVREN_UPDATE_URL"))
+        ap.add_argument("--sha256", default=os.environ.get("SOVREN_UPDATE_SHA256"))
+        ap.add_argument("--prefix", default=str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local")))) + ("/Sovren" if sys.platform == "win32" else ""))
+        ap.add_argument("--check", action="store_true")
+        a = ap.parse_args(rest)
+        try:
+            return cmd_upgrade(a.url, a.sha256, a.prefix, a.check)
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
+            print("sov upgrade: " + str(exc), file=sys.stderr)
+            return 2
     if cmd == "fmt":
         ap = argparse.ArgumentParser(prog="sov fmt")
         ap.add_argument("path", nargs="?", default=".")
@@ -445,15 +309,25 @@ def main() -> int:
             guest, rest = rest[stop + 1:], rest[:stop]
         a = ap.parse_args(rest)
         flags = _flags(a.unsafe, a.allow_fs, a.allow_net)
+        if a.src is None:
+            try:
+                base, config, source = project()
+            except (OSError, ValueError) as exc:
+                ap.error(str(exc))
+            a.src = str(source)
+            if a.target is None:
+                a.target = config.get("target")
         target = _target(a.target)
         if cmd == "run":
+            if a.debug:
+                ap.error("use sov build -g, then launch gdb/lldb on its output")
             return cmd_run(a.src, target, flags, guest)
         if cmd == "check":
             with tempfile.TemporaryDirectory(prefix="sov-check-") as d:
-                return cmd_build(a.src, str(Path(d) / "image"), target, flags)
+                return cmd_build(a.src, str(Path(d) / "image"), target, flags, a.debug)
         if a.j != 1:
             ap.error("multi-file parallel linking is not implemented")
-        return cmd_build(a.src, a.output, target, flags)
+        return cmd_build(a.src, a.output, target, flags, a.debug)
     if cmd == "test":
         ap = argparse.ArgumentParser(prog="sov test")
         ap.add_argument("path", type=Path)
