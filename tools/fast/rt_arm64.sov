@@ -12,6 +12,15 @@ g_argv: 0
 rt_allow_net: 0
 rt_allow_fs: 0
 rt_secret_last: 0
+rt_secret_word: 0 - 1
+rt_secret_byte: 0 - 1
+rt_secret_wipe_fail: 0
+rt_secret_mode: 0
+rt_mark_cap: 0
+rt_free_span: 0
+rt_secret_slots: 0
+rt_secret_count: 0
+rt_secret_capacity: 0
 
 # ---- P0.2: block identity (kept in lockstep with tools/fast/rt.sov) --------
 # p-8 was padding; it now carries a magic word so free() can reject a global, a
@@ -94,12 +103,10 @@ _sov_prctl op a b c d:
     return syscall(167, op, a, b, c, d, 0)
 
 _sov_exit code:
+    dummy: _sov_secret_clear()
     syscall(93, code, 0, 0, 0, 0, 0)
     return 0
 
-# P1.6/P1.8 twin of the x86-64 startup path.  AArch64 uses socket 198 and
-# openat 56; argv is retained from the initial stack and never reconstructed
-# through /proc.
 blank: ""
 arena_blank:
     return blank
@@ -305,6 +312,8 @@ _sov_span_add p n:
             return 0
         rt_sr: b
         poke_i64(rt_sr, 8, (size - 16) / 16)
+    if _sov_secret_cover(p, n) is 0
+        return 0
     poke_i64(rt_sr, 16 + k * 16, p)
     poke_i64(rt_sr, 24 + k * 16, n)
     poke_i64(rt_sr, 0, k + 1)
@@ -398,7 +407,7 @@ _sov_die pre arg suf code:
             d: 1
         dummy: syscall(64, 2, b + 31 - (d - 1), d, 0, 0, 0)
     dummy: syscall(64, 2, suf, _sov_msglen(suf), 0, 0, 0)
-    dummy: syscall(93, code, 0, 0, 0, 0, 0)
+    dummy: _sov_exit(code)
     return code
 
 _sov_oom n:
@@ -525,32 +534,104 @@ _sov_bump_alloc n:
     poke_i64(p - 16, 0, 0)
     poke_i64(p - 8, 0, RT_MAGIC)
     rt_off: rt_off + tot
+    if _sov_secret_cover(rt_base, rt_off) is 0
+        return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
     return p
 
 _sov_heap_alloc n:
     return _sov_class_alloc(n)
 
+# Validate ownership without dereferencing the supplied address. Bump
+# blocks are walked by their checked capacities; slab blocks have fixed slots.
+_sov_address_owned p:
+    if rt_base > 0 and p >= rt_base + 256 and p < rt_base + rt_off
+        return 1
+    if rt_sr is 0
+        return 0
+    i: 0
+    total: peek_i64(rt_sr, 0)
+    as long as i < total
+        b: peek_i64(rt_sr, 16 + i * 16)
+        n: peek_i64(rt_sr, 24 + i * 16)
+        if p >= b and p < b + n
+            return 1
+        i: i + 1
+    return 0
+
+_sov_block_owned p:
+    if p < 32
+        return 0
+    # Slabs never unmap. Reuse the last validated slab range on churn, while
+    # retaining the exact slot boundary check before touching p's header.
+    if rt_free_span > 0
+        k: peek_i64(rt_free_span, 8)
+        cap: bshl(16, k)
+        slot: cap + 32
+        size: 4096
+        if k >= 8
+            size: slot
+        off: p - rt_free_span - 32
+        if off >= 0 and off + slot <= size
+            return off % slot is 0
+    if rt_base > 0
+        off: 256
+        as long as off < rt_off
+            b: rt_base + off
+            if p is b + 32
+                return 1
+            cap: peek_i64(b, 0)
+            if cap < 1 or cap > rt_off - off - 32
+                return 0
+            off: off + cap + 32
+    if rt_sr is 0
+        return 0
+    i: 0
+    total: peek_i64(rt_sr, 0)
+    as long as i < total
+        b: peek_i64(rt_sr, 16 + i * 16)
+        n: peek_i64(rt_sr, 24 + i * 16)
+        if p >= b + 32 and p < b + n
+            k: peek_i64(b, 8)
+            if k is 0 - 2
+                return p is b + 32
+            if k < 0 or k > 19
+                return 0
+            slot: bshl(16, k) + 32
+            if (p - b - 32) % slot is not 0
+                return 0
+            if p - b - 32 + slot > n
+                return 0
+            rt_free_span: b
+            return 1
+        i: i + 1
+    return 0
+
 _sov_free p:
     if p is 0 
          return 0
-    if rt_base is 0 
-         return 0
+    if rt_base is 0
+         return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+    if _sov_block_owned(p) is 0
+        if band(p, 15) is not 0
+            if _sov_address_owned(p) is 1
+                return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
+        return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
     # P0.2: identical policy to tools/fast/rt.sov - validate, then write.
     if band(p, 15) != 0 
-         return _sov_die("sovren: free of a misaligned pointer (", p, ")\n", 71)
+         return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
     mg: peek_i64(p, 0 - 8)
     if mg is RT_MAGIC_DEAD 
-         return _sov_die("sovren: double free (", p, ")\n", 73)
+         return _sov_die("sovren: double free (", 0, ")\n", 73)
     if mg != RT_MAGIC 
-         return _sov_die("sovren: free of a pointer that is not a live block (", p, ")\n", 72)
+         return _sov_die("sovren: free of a pointer that is not a live block (", 0, ")\n", 72)
     cap: peek_i64(p, 0 - 32)
     k: peek_i64(p, 0 - 24)
     if cap < 1 
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+         return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
     if k < 0 - 2 
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+         return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
     if k > 19 
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+         return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
     if k >= 0
         cs: 16
         j: 0
@@ -558,10 +639,10 @@ _sov_free p:
             cs: cs * 2
             j: j + 1
         if cs != cap 
-             return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+             return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
     if k is 0 - 2
         if _sov_span_drop(p - 32, cap + 32) is 0
-            return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
+            return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
     if cap > 0
         dummy: _sov_wipe(p, cap)
     poke_i64(p, 0 - 8, RT_MAGIC_DEAD)
@@ -570,7 +651,7 @@ _sov_free p:
         poke_i64(rt_base, k * 8, p)
     if k is 0 - 2
         if syscall(215, p - 32, cap + 32, 0, 0, 0, 0) is not 0
-            return _sov_die("sovren: failed to unmap block (", p, ")\n", 74)
+            return _sov_die("sovren: failed to unmap block (", 0, ")\n", 74)
     if p is rt_last 
          rt_last: 0
     return 0
@@ -579,31 +660,53 @@ _sov_free p:
 # A per-task/per-scope mark stack.  Task entry pushes (rt_off, sentinel),
 # scoped blocks push rt_off, and exits restore with a single cursor store.
 # No collector, no background thread, no object headers.
+# Grow before pushing: a missing mark must never desynchronise scope exits.
 _sov_arena_marks:
     if rt_marks is 0
         rt_marks: syscall(222, 0, 32768, 3, 16418, 0 - 1, 0)
+        if rt_marks < 0
+            rt_marks: 0
+            return _sov_oom(32768)
+        rt_mark_cap: 4096
         rt_mtop: 0
-        if rt_marks < 0 
-             rt_marks: 0
     return rt_marks
 
+_sov_arena_reserve extra:
+    dummy: _sov_arena_marks()
+    if rt_mtop + extra <= rt_mark_cap
+        return 1
+    if rt_mark_cap > 576460752303423487
+        return _sov_oom(rt_mark_cap)
+    old: rt_mark_cap * 8
+    size: old * 2
+    b: syscall(216, rt_marks, old, size, 1, 0, 0)
+    if b < 0
+        return _sov_oom(size)
+    rt_marks: b
+    rt_mark_cap: size / 8
+    return 1
+
 _sov_arena_task_begin:
-    rt_tdepth: rt_tdepth + 1
-    if _sov_arena_marks() is 0 
-         return 0
-    if rt_mtop + 2 > 4096 
-         return 0
+    if rt_base is 0
+        if _sov_heap() is 0
+            return _sov_oom(268435456)
+    if rt_off < 256
+        rt_off: 256
+    dummy: _sov_arena_reserve(2)
     poke_i64(rt_marks, rt_mtop * 8, rt_off)
     rt_mtop: rt_mtop + 1
     poke_i64(rt_marks, rt_mtop * 8, 0 - 1)
     rt_mtop: rt_mtop + 1
+    rt_tdepth: rt_tdepth + 1
     return 0
 
 _sov_arena_save:
-    if _sov_arena_marks() is 0 
-         return 0
-    if rt_mtop >= 4096 
-         return 0
+    if rt_base is 0
+        if _sov_heap() is 0
+            return _sov_oom(268435456)
+    if rt_off < 256
+        rt_off: 256
+    dummy: _sov_arena_reserve(1)
     poke_i64(rt_marks, rt_mtop * 8, rt_off)
     rt_mtop: rt_mtop + 1
     rt_sdepth: rt_sdepth + 1
@@ -683,7 +786,6 @@ _sov_keep_if_heap v:
             if m <= o
                 if rt_off > m 
                      poke_i64(rt_marks, i * 8, rt_off)
-                return 0
         i: i - 1
     return 0
 
@@ -1053,25 +1155,153 @@ _sov_print p:
     return p
 
 # ---- secret lockdown: mlock the range, then make the process non-dumpable --
+# Fail closed before a secret is published. A locked slot also activates
+# dynamic heap protection; failures terminate through the wiping exit path.
 _sov_secret_lockdown p n:
-    if p is 0 
-         return 0 - 1
-    rt_secret_last: p
-    a: syscall(228, p, n, 0, 0, 0, 0)
-    b: syscall(167, 4, 0, 0, 0, 0, 0)
-    ok: 0
-    if a is 0 
-         ok: ok + 1
-    if b is 0 
-         ok: ok + 2
-    return ok
-
-_sov_secret_last_word:
-    if rt_secret_last is 0
+    if p is 0
         return 0 - 1
-    return peek_i64(rt_secret_last, 0)
+    rt_secret_last: p
+    # Arm cleanup before any syscall/allocation can fail. Registration itself
+    # wipes the new slot if it cannot record it.
+    rt_secret_mode: 1
+    dummy: _sov_secret_register(p, n)
+    if _sov_heap_lockdown() is 0
+        return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
+    if _sov_mlock(p, n) is not 0
+        return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
+    return 3
+
+# Observe at the wipe barrier, before a returned frame may be reused.
+_sov_secret_last_word:
+    return rt_secret_word
 
 _sov_secret_last_byte:
-    if rt_secret_last is 0
-        return 0 - 1
-    return peek_byte(rt_secret_last, 0)
+    return rt_secret_byte
+
+_sov_secret_cover p n:
+    if rt_secret_mode is 0
+        return 1
+    if _sov_madvise(p, n, 16) is not 0
+        return 0
+    if _sov_madvise(p, n, 18) is not 0
+        return 0
+    if _sov_mlock(p, n) is not 0
+        return 0
+    return 1
+
+_sov_heap_lockdown:
+    if _sov_prctl(4, 0, 0, 0, 0) is not 0
+        return 0
+    if _sov_prctl(3, 0, 0, 0, 0) is not 0
+        return 0
+    rt_secret_mode: 1
+    hb: _sov_heap_base()
+    if hb is 0
+        return 0
+    if _sov_secret_cover(hb, _sov_heap_len()) is 0
+        return 0
+    i: 0
+    total: _sov_span_count()
+    as long as i < total
+        if _sov_secret_cover(_sov_span_base(i), _sov_span_len(i)) is 0
+            return 0
+        i: i + 1
+    return 1
+
+# The independent span registry survives wiping the main heap and each slab.
+# Stores go through the runtime wipe barrier before unlock + MADV_DONTNEED.
+_sov_secret_clear:
+    if rt_secret_mode is 0
+        return 0
+    rt_secret_mode: 0
+    si: 0
+    as long as si < rt_secret_count
+        sp: peek_i64(rt_secret_slots, si * 16)
+        sn: peek_i64(rt_secret_slots, si * 16 + 8)
+        dummy: _sov_wipe(sp, sn)
+        rt_secret_word: peek_i64(sp, 0)
+        rt_secret_byte: peek_byte(sp, 0)
+        if rt_secret_word is not 0
+            rt_secret_wipe_fail: rt_secret_wipe_fail + 1
+        si: si + 1
+    rt_secret_count: 0
+    if rt_base > 0
+        live: _sov_heap_len()
+        dummy: _sov_wipe(rt_base, live)
+        dummy: _sov_munlock(rt_base, live)
+        dummy: _sov_madvise(rt_base, live, 4)
+    if rt_sr > 0
+        total: peek_i64(rt_sr, 0)
+        i: 0
+        as long as i < total
+            sb: peek_i64(rt_sr, 16 + i * 16)
+            sl: peek_i64(rt_sr, 24 + i * 16)
+            dummy: _sov_wipe(sb, sl)
+            dummy: _sov_munlock(sb, sl)
+            dummy: _sov_madvise(sb, sl, 4)
+            i: i + 1
+    return 0
+
+# Active stack slots are retired at the shared epilogue. Early sys_exit/stop
+# wipes the remaining callers' slots before discarding any heap pages.
+_sov_secret_register p n:
+    i: 0
+    as long as i < rt_secret_count
+        if peek_i64(rt_secret_slots, i * 16) is p
+            return 1
+        i: i + 1
+    if rt_secret_slots is 0
+        b: syscall(222, 0, 4096, 3, 16418, 0 - 1, 0)
+        if b < 0
+            dummy: _sov_wipe(p, n)
+            return _sov_oom(4096)
+        rt_secret_slots: b
+        rt_secret_capacity: 256
+    if rt_secret_count >= rt_secret_capacity
+        if rt_secret_capacity > 288230376151711743
+            dummy: _sov_wipe(p, n)
+            return _sov_oom(rt_secret_capacity)
+        old: rt_secret_capacity * 16
+        b: syscall(216, rt_secret_slots, old, old * 2, 1, 0, 0)
+        if b < 0
+            dummy: _sov_wipe(p, n)
+            return _sov_oom(old * 2)
+        rt_secret_slots: b
+        rt_secret_capacity: rt_secret_capacity * 2
+    poke_i64(rt_secret_slots, rt_secret_count * 16, p)
+    poke_i64(rt_secret_slots, rt_secret_count * 16 + 8, n)
+    rt_secret_count: rt_secret_count + 1
+    return 1
+
+_sov_secret_release p n:
+    dummy: _sov_wipe(p, n)
+    rt_secret_word: peek_i64(p, 0)
+    rt_secret_byte: peek_byte(p, 0)
+    if rt_secret_word is not 0
+        rt_secret_wipe_fail: rt_secret_wipe_fail + 1
+    i: 0
+    as long as i < rt_secret_count
+        if peek_i64(rt_secret_slots, i * 16) is p
+            rt_secret_count: rt_secret_count - 1
+            last: rt_secret_count * 16
+            poke_i64(rt_secret_slots, i * 16, peek_i64(rt_secret_slots, last))
+            poke_i64(rt_secret_slots, i * 16 + 8, peek_i64(rt_secret_slots, last + 8))
+            poke_i64(rt_secret_slots, last, 0)
+            poke_i64(rt_secret_slots, last + 8, 0)
+            return 1
+        i: i + 1
+    return 0
+
+_sov_arena_depth:
+    return rt_mtop
+_sov_arena_capacity:
+    return rt_mark_cap
+_sov_arena_scopes:
+    return rt_sdepth
+_sov_secret_active:
+    return rt_secret_count
+_sov_secret_wipe_failures:
+    return rt_secret_wipe_fail
+_sov_secret_finish code:
+    rt_secret_mode: 1
+    return _sov_exit(code)

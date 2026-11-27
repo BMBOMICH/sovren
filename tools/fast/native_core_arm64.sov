@@ -470,11 +470,8 @@ stk_ub: 0
 rtpath: 0
 libprefix: 0
 lib_missing: 0
-# N26: the runtime and the library are found from the executable, never from the
-# working directory.  readlink(/proc/self/exe) gives <root>/compilers/<os>/<cc>,
-# so stepping up twice reaches the tree root.
-lit_exe: "/proc/self/exe"
-lit_up2: "../../"
+# Runtime/library roots come from the explicit executable argument, walking
+# its ancestors. CWD-relative paths are retained as the documented fallback.
 lit_libent: "library/sys.sov"
 # ROOT_AT lives in the 0..4 MiB window the code buffer vacated, clear of
 # TEMPBUF/PATHBUF and of every table above 8 MiB.
@@ -536,6 +533,8 @@ diag_col: 1
 # N09: CLI state filled by cli_flag before the pipeline starts.
 cli_mode: 0
 cli_unsafe: 0
+sec_state: 0
+float_scratch: 0
 cli_allow_net: 0
 cli_allow_fs: 0
 # Lexical `unsafe:` depth.  Safe checks are emitted unless the whole build
@@ -1118,7 +1117,17 @@ loc_new p n:
   # Stable slot order and fresh type bytes are independent of hash capacity.
   poke_i64(loc_ptr,slot * 8,p)
   poke_i64(loc_len,slot * 8,n)
-  poke_byte(loc_t,slot,0)
+  sf: sec_local(p - src,n)
+  poke_byte(loc_t,slot,sf)
+  if sf is 8
+    if slot is 0
+      dm0: 1
+    if slot is 1
+      dm1: 1
+    if slot is 2
+      dm2: 1
+    if slot is 3
+      dm3: 1
   if loc_bind(p,n,slot) is 0
     return 0
   if slot >= frame_n
@@ -1512,50 +1521,43 @@ copy_str s n dst:
     i: i + 1
   poke_byte(dst,i,0)
   return i
-resolve_paths:
-  # N26 for AArch64: rtpath/libprefix are numeric pointer cells (a text global
-  # would fold its literal address at compile time); seed the CWD-relative
-  # fallbacks, then adopt exe-relative paths via readlinkat(AT_FDCWD,
-  # "/proc/self/exe") so tools/fast/rt_arm64.sov and library/ resolve from the
-  # binary's own location instead of the caller's working directory.
+# Resolve only from the explicit entry argv[0] and its ancestors. No proc,
+# environment, host identity or configuration probe participates in a build.
+resolve_paths exe:
   rtpath: "tools/fast/rt_arm64.sov"
   libprefix: "library/"
   rp: arena + ROOT_AT
-  n: syscall(78, 0 - 100, lit_exe, rp, ROOT_STRIDE - 8, 0, 0)
-  if n < 0 
-       return 0
-  if n is 0 
-       return 0
-  if n >= ROOT_STRIDE - 8 
-       return 0
-  poke_byte(rp,n,0)
-  d: dir_of(rp, n, rp + ROOT_STRIDE)
-  e: cat_lit(lit_up2, 6, rp + ROOT_STRIDE, d)
-  b: copy_str(rp + ROOT_STRIDE, e, rp + 2 * ROOT_STRIDE)
-  # Keep this facade s own rtpath (rt_arm64.sov), just rooted at the exe.
-  dummy: cat_lit(rtpath, path_len(rtpath), rp + 2 * ROOT_STRIDE, b)
-  b2: copy_str(rp + ROOT_STRIDE, e, rp + 3 * ROOT_STRIDE)
-  dummy2: cat_lit("library/", 8, rp + 3 * ROOT_STRIDE, b2)
-  fd: syscall(56, 0 - 100, rp + 2 * ROOT_STRIDE, 0, 0, 0, 0)
-  if fd < 0 
-       return lib_fallback(rp)
-  syscall(57, fd, 0, 0, 0, 0, 0)
-  # A runtime file alone does not identify the tree: both the runtime and the
-  # library entry point must resolve before the exe-relative root is adopted.
-  b3: copy_str(rp + ROOT_STRIDE, e, rp + 4 * ROOT_STRIDE)
-  dummy3: cat_lit(lit_libent, 15, rp + 4 * ROOT_STRIDE, b3)
-  fd2: syscall(56, 0 - 100, rp + 4 * ROOT_STRIDE, 0, 0, 0, 0)
-  if fd2 < 0 
-       return lib_fallback(rp)
-  syscall(57, fd2, 0, 0, 0, 0, 0)
-  rtpath: rp + 2 * ROOT_STRIDE
-  libprefix: rp + 3 * ROOT_STRIDE
-  return 0
+  n: path_len(exe)
+  if n <= 0 or n >= ROOT_STRIDE - 8
+    return lib_fallback(rp)
+  dummy: copy_str(exe,n,rp)
+  d: dir_of(rp,n,rp + ROOT_STRIDE)
+  tries: 0
+  as long as tries < 8
+    b: copy_str(rp + ROOT_STRIDE,d,rp + 2 * ROOT_STRIDE)
+    end2: cat_lit(rtpath,path_len(rtpath),rp + 2 * ROOT_STRIDE,b)
+    poke_byte(rp + 2 * ROOT_STRIDE,end2,0)
+    b2: copy_str(rp + ROOT_STRIDE,d,rp + 3 * ROOT_STRIDE)
+    end3: cat_lit("library/",8,rp + 3 * ROOT_STRIDE,b2)
+    poke_byte(rp + 3 * ROOT_STRIDE,end3,0)
+    b3: copy_str(rp + ROOT_STRIDE,d,rp + 4 * ROOT_STRIDE)
+    end4: cat_lit(lit_libent,15,rp + 4 * ROOT_STRIDE,b3)
+    poke_byte(rp + 4 * ROOT_STRIDE,end4,0)
+    fd: syscall(56, 0 - 100, rp + 2 * ROOT_STRIDE, 0, 0, 0, 0)
+    if fd >= 0
+      syscall(57,fd,0,0,0,0,0)
+      fd2: syscall(56, 0 - 100, rp + 4 * ROOT_STRIDE, 0, 0, 0, 0)
+      if fd2 >= 0
+        syscall(57,fd2,0,0,0,0,0)
+        rtpath: rp + 2 * ROOT_STRIDE
+        libprefix: rp + 3 * ROOT_STRIDE
+        return 0
+    if d <= 1
+      leave
+    d: dir_of(rp + ROOT_STRIDE,d - 1,rp + ROOT_STRIDE)
+    tries: tries + 1
+  return lib_fallback(rp)
 
-# The exe-relative root was rejected: keep the CWD-relative literals seeded
-# above, but prove the library entry point resolves from the working directory
-# before compiling.  Without this, a compiler copied outside the tree silently
-# expanded every include to nothing and reported an unrelated syntax error.
 lib_fallback rp:
   b4: cat_lit(lit_libent, 15, rp + 4 * ROOT_STRIDE, 0)
   # cat_lit returns a length, it does not terminate: this stride still holds
@@ -3838,92 +3840,200 @@ frac_bits ip rem den:
     j: j + 1
   return fround(mant,guard,sticky,h)
 
+# Decimal -> binary64 through an exact bounded rational. 768 significant
+# digits cover binary64 halfway cases; the remaining tail is a sticky bit.
+# Base-2^30 limbs keep every intermediate inside signed i64 on both backends.
+fb_mul p n m:
+  carry: 0
+  i: 0
+  as long as i < n
+    v: peek_i64(p,i * 8) * m + carry
+    poke_i64(p,i * 8,band(v,1073741823))
+    carry: bshr(v,30)
+    i: i + 1
+  if carry > 0
+    if n >= 128
+      bad: 55
+      return n
+    poke_i64(p,n * 8,carry)
+    n: n + 1
+  return n
+fb_add p n digit:
+  i: 0
+  carry: digit
+  as long as carry > 0
+    if i >= n
+      poke_i64(p,i * 8,0)
+      n: i + 1
+    v: peek_i64(p,i * 8) + carry
+    poke_i64(p,i * 8,band(v,1073741823))
+    carry: bshr(v,30)
+    i: i + 1
+  return n
+fb_cmp a an b bn:
+  if an < bn
+    return 0 - 1
+  if an > bn
+    return 1
+  i: an - 1
+  as long as i >= 0
+    av: peek_i64(a,i * 8)
+    bv: peek_i64(b,i * 8)
+    if av < bv
+      return 0 - 1
+    if av > bv
+      return 1
+    i: i - 1
+  return 0
+fb_sub a an b bn:
+  carry: 0
+  i: 0
+  as long as i < an
+    v: peek_i64(a,i * 8) - carry
+    if i < bn
+      v: v - peek_i64(b,i * 8)
+    carry: 0
+    if v < 0
+      v: v + 1073741824
+      carry: 1
+    poke_i64(a,i * 8,v)
+    i: i + 1
+  as long as an > 1
+    if peek_i64(a,(an - 1) * 8) is not 0
+      leave
+    an: an - 1
+  return an
+fb_half p n:
+  i: n - 1
+  carry: 0
+  as long as i >= 0
+    v: peek_i64(p,i * 8) + carry * 1073741824
+    poke_i64(p,i * 8,v / 2)
+    carry: band(v,1)
+    i: i - 1
+  if n > 1
+    if peek_i64(p,(n - 1) * 8) is 0
+      n: n - 1
+  return n
 fnum_at q n:
-  m: 0
-  k: 0
-  i: q
+  if float_scratch is 0
+    float_scratch: syscall(222,0,4096,3,34,0 - 1,0)
+    if float_scratch < 0
+      float_scratch: 0
+      bad: 55
+      return 0
+  a: float_scratch
+  b: a + 1024
+  j: 0
+  as long as j < 2048
+    poke_i64(a,j,0)
+    j: j + 8
+  an: 1
+  bn: 1
+  poke_i64(b,0,1)
+  digits: 0
+  scale: 0
   dot: 0
-  e: 0
-  es: 1
-  # P1.5(b): keep at most 18 decimal digits in m (19 would overflow int64) and
-  # remember the magnitude of what was dropped: idg counts dropped integer
-  # digits, sg marks a non-zero dropped fraction digit for rounding.
-  sg: 0
-  idg: 0
+  sticky: 0
+  i: q
   as long as i < n
     c: peek_byte(src,i)
-    if c < 48 
-         leave
-    if c > 57 
-         leave
-    if m < 100000000000000000
-      m: m * 10 + (c - 48)
-    if not
-      if c is not 48 
-           sg: 1
-      idg: idg + 1
-    i: i + 1
-  if i < n
-    if peek_byte(src,i) is 46
+    if c is 46
       dot: 1
       i: i + 1
-      as long as i < n
-        c: peek_byte(src,i)
-        if c < 48 
-             leave
-        if c > 57 
-             leave
-        if m < 100000000000000000
-          m: m * 10 + (c - 48)
+    if not
+      if c < 48 or c > 57
+        leave
+      digit: c - 48
+      if digits is 0 and digit is 0
+        if dot is 1
+          scale: scale - 1
+      if not
+        if digits < 768
+          an: fb_mul(a,an,10)
+          an: fb_add(a,an,digit)
+          digits: digits + 1
+          if dot is 1
+            scale: scale - 1
         if not
-          if c is not 48 
-               sg: 1
-        k: k + 1
-        i: i + 1
+          if dot is 0
+            scale: scale + 1
+          if digit is not 0
+            sticky: 1
+      i: i + 1
+  e: 0
+  es: 1
   if i < n
     c: peek_byte(src,i)
-    if c is 101 
-         dot: 2
-    if c is 69 
-         dot: 2
-    if dot is 2
+    if c is 101 or c is 69
       i: i + 1
-      if i < n
-        if peek_byte(src,i) is 45 
-             es: 0 - 1
-        if peek_byte(src,i) is 43 
-             i: i + 1
-        if peek_byte(src,i) is 45 
-             i: i + 1
+      if peek_byte(src,i) is 45
+        es: 0 - 1
+        i: i + 1
+      if not
+        if peek_byte(src,i) is 43
+          i: i + 1
       as long as i < n
         c: peek_byte(src,i)
-        if c < 48 
-             leave
-        if c > 57 
-             leave
-        e: e * 10 + (c - 48)
+        if c < 48 or c > 57
+          leave
+        if e < 100000000
+          e: e * 10 + c - 48
         i: i + 1
-  k: k + idg - es * e
-  if m is 0 
-       return 0
-  # P1.5(b): a literal with more than 18 fractional digits used to collapse to
-  # 0.0, and a magnitude at or above 2^63 saturated to +inf.  m now holds 18
-  # digits with the dropped tail flagged in sg; round that up, then build large
-  # magnitudes as m*5^p scaled by 2^p, exact while m*5^p fits in 64 bits.
-  if k < 0
-    return lit_big(m,0 - k)
-  if k > 18
-    if sg is 1 
-         m: m + 1
-    k: 18
-  den: pow10(k)
-  ip: m / den
-  rem: m - ip * den
-  return frac_bits(ip,rem,den)
+  if digits is 0
+    return 0
+  scale: scale + es * e
+  order: digits + scale
+  if order > 310
+    return 9218868437227405312
+  if order < 0 - 325
+    return 0
+  as long as scale > 0
+    an: fb_mul(a,an,10)
+    scale: scale - 1
+  as long as scale < 0
+    bn: fb_mul(b,bn,10)
+    scale: scale + 1
+  h: 0
+  if fb_cmp(a,an,b,bn) >= 0
+    as long as fb_cmp(a,an,b,bn) >= 0
+      bn: fb_mul(b,bn,2)
+      h: h + 1
+    bn: fb_half(b,bn)
+    h: h - 1
+  if not
+    as long as fb_cmp(a,an,b,bn) < 0
+      an: fb_mul(a,an,2)
+      h: h - 1
+  if h > 1023
+    return 9218868437227405312
+  need: 53
+  if h < 0 - 1022
+    need: h + 1075
+  if need < 0
+    return 0
+  mant: 0
+  j: 0
+  as long as j < need
+    mant: mant * 2
+    if fb_cmp(a,an,b,bn) >= 0
+      mant: mant + 1
+      an: fb_sub(a,an,b,bn)
+    an: fb_mul(a,an,2)
+    j: j + 1
+  guard: 0
+  if fb_cmp(a,an,b,bn) >= 0
+    guard: 1
+    an: fb_sub(a,an,b,bn)
+  if an > 1 or peek_i64(a,0) is not 0
+    sticky: 1
+  if h < 0 - 1022
+    if guard is 1
+      if sticky is 1 or band(mant,1) is 1
+        mant: mant + 1
+    return mant
+  return fround(mant,guard,sticky,h)
 
-# N10: fail closed on integer division/modulo by zero and on the single
-# signed overflow case (INT64_MIN / -1).  The divisor is in rcx, the dividend
-# in rax.  ud2 is a hardware trap: no errno path, no silent zero.
 safe_checks:
   if cli_unsafe is 1 
        return 0
@@ -5451,6 +5561,10 @@ st_stop q lim:
   # keeps the parser's emission -- the slice would drop the halt and run on.
   stop_seen: 1
   a64_num_x(0,0)
+  a64_push(0)
+  call_name("_sov_exit",9,1)
+  a64_add_imm(31,31,16)
+  a64_num_x(0,0)
   a64_num_x(8,93)
   emit4(3556769793)
   return lim
@@ -5732,6 +5846,303 @@ st_match q lim:
   mx_depth: mx_depth + 1
   push_block(6,ind,mxo_d)
   return lim
+# Conservative, context-insensitive whole-program secret flow. The table is
+# per compilation, anonymous, and monotone. No source rewriting or disk cache.
+# Layout: header [changed,depth], then 32768 nodes of 48 bytes:
+# [name offset+1,length,owner,flags,parameter start,header colon].
+sec_node owner q n add:
+  if sec_state is 0
+    return 0
+  h: band(dce_slot(src + q,n) + owner * 33,32767)
+  tries: 0
+  as long as tries < 32768
+    b: sec_state + 4096 + h * 48
+    if peek_i64(b,0) is 0
+      if add is 0
+        return 0
+      poke_i64(b,0,q + 1)
+      poke_i64(b,8,n)
+      poke_i64(b,16,owner)
+      return b
+    if peek_i64(b,8) is n
+      if peek_i64(b,16) is owner
+        if str_eq(src + peek_i64(b,0) - 1,src + q,n) is 1
+          return b
+    h: band(h + 1,32767)
+    tries: tries + 1
+  bad: 61
+  bad_at: q
+  return 0
+sec_set b:
+  if b > 0
+    if band(peek_i64(b,24),1) is 0
+      poke_i64(b,24,bor(peek_i64(b,24),1))
+      poke_i64(sec_state,0,1)
+  return 0
+sec_pure q n:
+  if str_eq_n(src + q,n,"band",4) is 1
+    return 1
+  if str_eq_n(src + q,n,"bor",3) is 1
+    return 1
+  if str_eq_n(src + q,n,"bxor",4) is 1
+    return 1
+  if str_eq_n(src + q,n,"bnot",4) is 1
+    return 1
+  if str_eq_n(src + q,n,"bshl",4) is 1
+    return 1
+  if str_eq_n(src + q,n,"bshr",4) is 1
+    return 1
+  if str_eq_n(src + q,n,"wrap_add",8) is 1
+    return 1
+  if str_eq_n(src + q,n,"wrap_sub",8) is 1
+    return 1
+  if str_eq_n(src + q,n,"wrap_mul",8) is 1
+    return 1
+  return 0
+sec_value owner q n:
+  b: sec_node(owner,q,n,0)
+  if b is 0
+    b: sec_node(0,q,n,0)
+  if b is 0
+    return 0
+  return band(peek_i64(b,24),1)
+sec_expr owner q lim:
+  if sec_state is 0
+    return 0
+  depth: peek_i64(sec_state,8)
+  if depth >= 128
+    bad: 61
+    bad_at: q
+    return 1
+  poke_i64(sec_state,8,depth + 1)
+  taint: 0
+  conditional: 0
+  i: q
+  as long as i < lim
+    c: peek_byte(src,i)
+    if c is 35
+      leave
+    if c is 34 or c is 39
+      i: quote_end(i,lim) + 1
+    if not
+      wl: word_len(i,lim)
+      if wl is 0
+        i: i + 1
+      if not
+        if kw_is(i,"and",3) is 1 or kw_is(i,"or",2) is 1
+          conditional: 1
+        if sec_value(owner,i,wl) is 1
+          taint: 1
+        r: skip_space(i + wl,lim)
+        if r < lim and peek_byte(src,r) is 40
+          callee: sec_node(0,i,wl,0)
+          pp: 0
+          pend: 0
+          if callee > 0
+            if band(peek_i64(callee,24),2) is 2
+              pp: peek_i64(callee,32)
+              pend: peek_i64(callee,40)
+          arg: r + 1
+          j: arg
+          nesting: 0
+          args_secret: 0
+          as long as j < lim
+            cc: peek_byte(src,j)
+            if cc is 34 or cc is 39
+              j: quote_end(j,lim)
+            if not
+              if cc is 40
+                nesting: nesting + 1
+              if cc is 41 or cc is 44
+                if nesting is 0
+                  if sec_expr(owner,arg,j) is 1
+                    args_secret: 1
+                    if pp > 0 and pp < pend
+                      pn: word_len(pp,pend)
+                      dummy: sec_set(sec_node(peek_i64(callee,0),pp,pn,1))
+                  if pp > 0 and pp < pend
+                    pp: skip_space(pp + word_len(pp,pend),pend)
+                    if peek_byte(src,pp) is 44
+                      pp: skip_space(pp + 1,pend)
+                  arg: j + 1
+                  if cc is 41
+                    leave
+                if cc is 41
+                  nesting: nesting - 1
+            j: j + 1
+          if args_secret is 1
+            taint: 1
+            if pend > 0
+              dummy: sec_set(callee)
+            if not
+              if sec_pure(i,wl) is 0
+                bad: 61
+                bad_at: i
+          if callee > 0
+            if band(peek_i64(callee,24),1) is 1
+              taint: 1
+          i: j + 1
+        if not
+          i: r
+  if taint is 1 and conditional is 1
+    bad: 61
+    bad_at: q
+  poke_i64(sec_state,8,depth)
+  return taint
+# A length-aware compare avoids reading beyond short names.
+str_eq_n p n other m:
+  if n is not m
+    return 0
+  return str_eq(p,other,n)
+sec_walk n mode:
+  owner: 0
+  task: 0
+  p: 0
+  as long as p < n
+    le: line_end(p,n)
+    q: skip_space(p,le)
+    if mode is 0 and q is p and q + 1 < le
+      if peek_byte(src,q) is 35 and peek_byte(src,q + 1) is 126
+        poke_i64(sec_state,24,1)
+    if q < le and peek_byte(src,q) is not 35
+      if q is p
+        owner: 0
+        task: 0
+        if kw_is(q,"private",7) is 1
+          q: skip_space(q + 7,le)
+        wl: word_len(q,le)
+        if kw_is(q,"enum",4) is 1
+          wl: 0
+        r: skip_space(q + wl,le)
+        colon: r
+        as long as colon < le
+          if peek_byte(src,colon) is 58
+            leave
+          colon: colon + 1
+        if colon < le and wl > 0
+          tail: skip_space(colon + 1,le)
+          b: sec_node(0,q,wl,1)
+          if b is 0
+            return 0
+          if tail >= le or peek_byte(src,tail) is 35
+            # Private module tasks with the same spelling cannot be safely
+            # conflated by this lexical table. Reject this secret program.
+            if mode is 0 and band(peek_i64(b,24),2) is 2
+              bad: 61
+              bad_at: q
+              return 0
+            poke_i64(b,24,bor(peek_i64(b,24),2))
+            poke_i64(b,32,r)
+            poke_i64(b,40,colon)
+            owner: q + 1
+            task: b
+            if mode is 0
+              if peek_i64(sec_state,16) is 0
+                poke_i64(sec_state,16,owner)
+              if peek_i64(sec_state,24) is 1 and peek_i64(sec_state,32) is 0
+                poke_i64(sec_state,16,owner)
+              if kw_is(q,"main",4) is 1
+                poke_i64(sec_state,16,owner)
+                poke_i64(sec_state,32,1)
+              poke_i64(sec_state,24,0)
+          if not
+            poke_i64(b,24,bor(peek_i64(b,24),4))
+      if not
+        if owner > 0
+          # Deferred assignments/calls have the same information-flow effects.
+          as long as kw_is(q,"defer",5) is 1
+            q: skip_space(q + 5,le)
+          explicit: 0
+          if kw_is(q,"secret",6) is 1
+            explicit: 1
+            q: skip_space(q + 6,le)
+          wl: word_len(q,le)
+          r: skip_space(q + wl,le)
+          if wl > 0 and r < le and peek_byte(src,r) is 58
+            b: sec_node(0,q,wl,0)
+            if b is 0
+              b: sec_node(owner,q,wl,1)
+            if b is 0
+              return 0
+            if explicit is 1
+              if band(peek_i64(b,24),4) is 4
+                bad: 61
+                bad_at: q
+              dummy: sec_set(b)
+            if mode is 1
+              if sec_expr(owner,r + 1,le) is 1
+                if band(peek_i64(b,24),4) is 4
+                  bad: 61
+                  bad_at: q
+                dummy: sec_set(b)
+          if not
+            if mode is 1
+              if kw_is(q,"return",6) is 1
+                if sec_expr(owner,q + 6,le) is 1
+                  dummy: sec_set(task)
+                  if owner is peek_i64(sec_state,16)
+                    bad: 61
+                    bad_at: q
+              if not
+                st: sec_expr(owner,q,le)
+                if st is 1
+                  # Reject output and implicit-flow control as well as raw
+                  # stores/FFI with no auditable parameter body.
+                  if kw_is(q,"print",5) is 1 or kw_is(q,"if",2) is 1 or kw_is(q,"as",2) is 1 or kw_is(q,"match",5) is 1
+                    bad: 61
+                    bad_at: q
+    p: le + 1
+  return 0
+sec_analyze n:
+  # This fast lexical scan costs no allocation when secret is absent.
+  i: 0
+  present: 0
+  as long as i < n
+    c: peek_byte(src,i)
+    if c is 34 or c is 39
+      i: quote_end(i,n) + 1
+    if not
+      if c is 35
+        i: line_end(i,n)
+      if not
+        wl: word_len(i,n)
+        if wl > 0
+          if kw_is(i,"secret",6) is 1
+            sq: skip_space(i + 6,n)
+            sn: word_len(sq,n)
+            sc: skip_space(sq + sn,n)
+            if sn > 0 and sc < n and peek_byte(src,sc) is 58
+              present: 1
+              leave
+          i: i + wl
+        if not
+          i: i + 1
+  if present is 0
+    return 0
+  sec_state: syscall(222,0,1576960,3,34,0 - 1,0)
+  if sec_state < 0
+    sec_state: 0
+    bad: 61
+    return 0
+  dummy: sec_walk(n,0)
+  # Finite monotone lattice. Each productive sweep adds at least one fact;
+  # the 32768-node bound is an error, never an unsound truncation.
+  rounds: 0
+  as long as rounds < 32769
+    poke_i64(sec_state,0,0)
+    dummy: sec_walk(n,1)
+    if bad is not 0
+      return 0
+    if peek_i64(sec_state,0) is 0
+      return 0
+    rounds: rounds + 1
+  bad: 61
+  return 0
+sec_local q n:
+  if sec_state is 0
+    return 0
+  return sec_value(task_src + 1,q,n) * 8
+
 st_decl q lim wl:
   r: skip_space(q + wl, lim)
   v: skip_space(r + 1, lim)
@@ -5741,8 +6152,10 @@ st_decl q lim wl:
     evaluate(v, lim)
     ff: band(ex_k,1)
     eid: enum_of(v,lim)
-    poke_byte(loc_t,s,bor(bor(tf,bshl(ff,1)),bshl(eid,4)))
+    poke_byte(loc_t,s,bor(bor(bor(tf,bshl(ff,1)),bshl(eid,4)),band(peek_byte(loc_t,s),8)))
     st_lod(s)
+    if band(peek_byte(loc_t,s),8) is 8
+      secret_lock_slot(s)
     return ep
   id: sym_find(src + q, wl)
   if id > 0
@@ -5761,21 +6174,14 @@ st_decl q lim wl:
   s2: loc_new(src + q, wl)
   ff2: band(ex_k,1)
   eid2: enum_of(v,lim)
-  poke_byte(loc_t,s2,bor(bor(tf,bshl(ff2,1)),bshl(eid2,4)))
+  poke_byte(loc_t,s2,bor(bor(bor(tf,bshl(ff2,1)),bshl(eid2,4)),band(peek_byte(loc_t,s2),8)))
   st_lod(s2)
+  if band(peek_byte(loc_t,s2),8) is 8
+    secret_lock_slot(s2)
   return ep
 secret_expr q lim:
-  a: skip_space(q, lim)
-  if peek_byte(src,a) is 40
-    a: skip_space(a + 1, lim)
-  wl: word_len(a, lim)
-  if wl is 0
-    return 0
-  s: loc_find(src + a, wl)
-  if s < 0
-    return 0
-  if band(peek_byte(loc_t,s),8) is 8
-    return 1
+  if sec_state > 0
+    return sec_expr(task_src + 1,q,lim)
   return 0
 secret_lock_slot s:
   a64_local_addr(0,s)
@@ -5951,7 +6357,7 @@ init_names:
   poke_byte(arena + NAME_AT + 256, 0, 95)
   cpyn("@sov_secret_lockdown", arena + NAME_AT + 288, 32)
   poke_byte(arena + NAME_AT + 288, 0, 95)
-  cpyn("@sov_wipe", arena + NAME_AT + 320, 32)
+  cpyn("@sov_secret_release", arena + NAME_AT + 320, 32)
   poke_byte(arena + NAME_AT + 320, 0, 95)
   cpyn("@sov_net_allowed", arena + NAME_AT + 352, 32)
   poke_byte(arena + NAME_AT + 352, 0, 95)
@@ -6160,6 +6566,11 @@ open_task q wl np_pos colon ln:
       if peek_byte(src,a) is 44 
            a: skip_space(a + 1,colon)
   poke_byte(params,id,i)
+  sec_i: 0
+  as long as sec_i < i
+    if band(peek_byte(loc_t,sec_i),8) is 8
+      secret_lock_slot(sec_i)
+    sec_i: sec_i + 1
   # P1.4b: the prologue NOP becomes a BL to an out-of-line store only for a
   # completed frame with at least eight real slots.
   can_pos: clen
@@ -7760,7 +8171,7 @@ close_task:
       a64_num_x(0,8)
       a64_push(0)
       a64_reverse_args(2)
-      call_name(arena + NAME_AT + 320, 9, 2)
+      call_name(arena + NAME_AT + 320, 19, 2)
       a64_add_imm(31,31,32)
       sn: sn + 1
     si: si + 1
@@ -8252,8 +8663,9 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 160, 17)
     dummy: dce_seed(arena + NAME_AT + 192, 16)
   dummy: dce_seed(arena + NAME_AT + 224, 6)
+  dummy: dce_seed("_sov_exit",9)
   dummy: dce_seed(arena + NAME_AT + 288, 20)
-  dummy: dce_seed(arena + NAME_AT + 320, 10)
+  dummy: dce_seed(arena + NAME_AT + 320, 19)
   changed: 1
   guard: 0
   as long as changed is 1
@@ -9345,13 +9757,13 @@ flush_image out csz dsz:
   ot: copy_str(out, path_len(out), tp)
   dummy: cat_lit(".sovtmp", 7, tp, ot)
   poke_byte(tp, ot + 7, 0)
-  fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
+  fd: syscall(56, 0 - 100, tp, 32961, 448, 0, 0)
   if fd < 0
        # A previous failed run can leave its own temp file behind; O_EXCL then
        # refuses the next build of the same output name forever.  Remove only
        # that exact <.out>.sovtmp and retry once.
        syscall(35, 0 - 100, tp, 0, 0, 0, 0)
-       fd: syscall(56, 0 - 100, tp, 131265, 493, 0, 0)
+       fd: syscall(56, 0 - 100, tp, 32961, 448, 0, 0)
        if fd < 0
             return 1
   failed: write_image_fd(fd,csz,dsz)
@@ -9959,6 +10371,9 @@ emit_start:
   p: clen
   emit4(2483027968)
   emit4(2432730111)
+  a64_push(0)
+  call_name("_sov_exit",9,1)
+  a64_add_imm(31,31,16)
   emit4(3531606952)
   emit4(3556769793)
   return p
@@ -9967,7 +10382,7 @@ main argc argv:
   if core_init() != 0
     print "arena failed"
     return 1
-  dummy: resolve_paths()
+  dummy: resolve_paths(peek_ptr(argv,0))
   if lib_missing is 1
     return cli_err("cannot locate library/sys.sov next to the executable or in the working directory")
   build_classes()
@@ -10102,6 +10517,9 @@ main argc argv:
   # x86-64 core).  Building it over slen left rt.sov unanalysed, so every
   # runtime task was emitted regardless of what main reached.
   dummy: dce_scan(nlen)
+  dummy: sec_analyze(nlen)
+  if bad is not 0
+    return report(bad)
   emit_prelude()
   compile_src(nlen)
   a64_patch26(can_seed_fix,clen)

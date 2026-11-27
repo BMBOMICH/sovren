@@ -14,7 +14,8 @@ integrity, and the identity of compiler and library inputs.
 | Source and imports | Bounded input windows, private mappings, checked symbol and value limits, positioned diagnostics | Files are expected to stay stable during compilation; large graph and value capacities remain |
 | Generated Linux code | W^X ELF mappings, PIE, non-executable stack, resolved endbr64/bti c task entries, process-random stack canaries and checked arithmetic where enabled | Canaries cover frames selected by the existing eight-slot policy; unsafe code and explicitly granted capabilities can exceed the checked policy |
 | Run and output | Sealed Linux memory file for default run, explicit-output ELF written via a temporary file and rename | Native ARM64 memory-file execution still needs a host run; QEMU execveat was unsuccessful |
-| Secrets and crypto | Live bump coverage, growing registry for every slab/large mapping, checked dumpability, copied-key and HMAC/KDF scratch wipes, per-call AES contexts and table-free portable substitution | Heap hardening applies to the live snapshot when requested; future allocations require another request. Whole-program secret-flow rules, crypto timing and independent audits remain incomplete |
+| Secrets and crypto | Conservative secret-flow inference, dynamic heap lockdown, exit/free wiping, per-call AES contexts and table-free portable substitution | Lexical unsafe/provenance checks, fatal-signal/register-copy erasure, crypto timing and independent audits remain incomplete |
+| Control-flow entry | ENDBR64/BTI landing pads and checked resolved task entry addresses | Host IBT enforcement was not observed; native ARM BTI is unverified |
 | Local package | SHA-256 pins verified before installing the package or reusing an existing release directory | The local manifest is the trust root; no signed remote registry or update channel is provided |
 | External targets | Separate emit, load, execute and native columns | Binary format recognition and emulation do not confer native OS or device verification |
 
@@ -31,3 +32,7 @@ enforcement on the WSL CPU or any native ARM64 device.
 A compromised kernel, compiler, or installer trust root can defeat these
 controls. See [SECURITY.md](SECURITY.md) for responsible disclosure and
 [VERIFICATION.md](VERIFICATION.md) for the gates and observed failures.
+
+[AGENT4_RUNTIME_AUDIT.md](AGENT4_RUNTIME_AUDIT.md) records the current runtime
+evidence and explicit default safe-memory blockers, including initialization,
+null/scale checks and lexical unsafe enforcement.
