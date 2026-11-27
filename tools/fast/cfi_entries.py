@@ -8,6 +8,7 @@ import resource
 import struct
 import subprocess
 import tempfile
+import pack_compiler
 
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = """  print 1936876912
@@ -78,7 +79,16 @@ def main():
             p = run([*prefix, compiler, core_file, "-o", image, "--unsafe", "--allow-fs"])
             assert p.returncode == 0 and not p.stderr, (lane, p.returncode, p.stderr)
             data = image.read_bytes()
-            assert data == cc.read_bytes(), (lane, "inspection changed the output")
+            if lane == "x86-64":
+                # Inspect the exact unchanged payload, then also reproduce the
+                # complete shipped envelope. Neither comparison is a size-only
+                # or build-ID exemption.
+                assert data == pack_compiler.unpack(cc), (lane, "inspection changed the raw output")
+                complete = td / "x86-64-complete"
+                pack_compiler.pack(data, complete)
+                assert complete.read_bytes() == cc.read_bytes(), (lane, "complete build changed")
+            else:
+                assert data == cc.read_bytes(), (lane, "inspection changed the output")
             values = list(map(int, p.stdout.split()))
             assert values[0] == 1936876912 and values[-1] == 1936876913, values[:5]
             pairs = list(zip(values[1:-1:2], values[2:-1:2]))

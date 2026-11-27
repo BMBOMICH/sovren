@@ -48,7 +48,7 @@ export class Runtime {
     this.module=bytes instanceof WebAssembly.Module?bytes:await WebAssembly.compile(bytes);
     const imports={sovren:{syscall:this.syscall.bind(this)}};
     if(WebAssembly.Module.imports(this.module).some(i=>i.kind==='memory')) {
-      imports.sovren.memory=new WebAssembly.Memory({initial:1600,maximum:65536,shared:true});
+      imports.sovren.memory=this.options.memory??new WebAssembly.Memory({initial:1600,maximum:65536,shared:true});
     }
     this.instance=await WebAssembly.instantiate(this.module,imports);
     this.exports=this.instance.exports;this.memory=this.exports.memory;
@@ -131,6 +131,13 @@ export class Runtime {
     } catch(error){if(error instanceof Yield||error instanceof Done)throw error;return this.errno(error);}
   }
   async run(args=[]) {
+    // Pure semantic-IR roots need neither a machine context nor host memory.
+    // Their exported main retains Sovren's integer process result.
+    if(typeof this.exports.context!=='function') {
+      if(typeof this.exports.main!=='function')throw new Error('missing Sovren entry');
+      const value=this.exports.main();
+      return {rc:Number(BigInt.asUintN(8,BigInt(value))),stdout:'',stderr:''};
+    }
     const fs=this.native?nativeFs:null;
     const ctx=this.exports.context(),stack=this.exports.stack();let p=stack+4096;const values=[];
     for(const arg of [this.options.programName??'sovren',...args]){const data=encoder.encode(String(arg)+'\0');this.write(p,data);values.push(p);p+=data.length;}

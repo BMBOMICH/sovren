@@ -11,7 +11,8 @@ PROFILES = {
     "linux-x64": ["compilers/linux/compiler", "tools/fast/rt.sov"],
     "linux-arm64": ["compilers/linux/arm64/compiler.arm64", "tools/fast/rt_arm64.sov"],
     "windows-x64": ["compilers/windows/compiler.exe", "compilers/windows/runtime.sov",
-                    "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov"],
+                    "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov",
+                    "tools/fast/rt.sov"],
 }
 COMMON = ["bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "sovren-libraries.lock"]
 

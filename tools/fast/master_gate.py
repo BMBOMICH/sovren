@@ -131,6 +131,7 @@ def c_fixed_point(tmp: Path) -> tuple[str, str]:
     notes = []
     for label, shipped, src, runner in targets:
         gens = []
+        raw_gens = []
         prev = shipped
         for i in range(3):
             out = tmp / f"{label}-gen{i + 1}.elf"
@@ -138,10 +139,26 @@ def c_fixed_point(tmp: Path) -> tuple[str, str]:
                              timeout=600)
             if rc != 0 or not out.is_file():
                 return FAIL, f"{label} gen{i + 1} compile rc={rc} {err.strip()[:80]}"
+            if label == "x86-64":
+                # The post-link envelope is part of the complete build. Keep
+                # the old exact raw fixed-point proof, and additionally prove
+                # every complete envelope equals the shipped artifact.
+                from pack_compiler import pack, unpack
+                raw = out.read_bytes()
+                raw_gens.append(sha(out))
+                if raw != unpack(shipped):
+                    return FAIL, f"{label} raw generation differs from shipped payload"
+                packed = tmp / f"{label}-packed{i + 1}.elf"
+                pack(raw, packed)
+                if packed.stat().st_size > 100000:
+                    return FAIL, "complete compiler exceeds 100000 bytes"
+                packed.replace(out)
             gens.append(sha(out))
             prev = out
         if len(set(gens)) != 1:
             return FAIL, f"{label} gen1..gen3 differ: {[g[:8] for g in gens]}"
+        if raw_gens and len(set(raw_gens)) != 1:
+            return FAIL, "raw self-hosting generations differ"
         if gens[0] != sha(shipped):
             return FAIL, f"{label} gen1 {gens[0][:8]} != shipped {sha(shipped)[:8]}"
         notes.append(f"{label} {gens[0][:12]}")

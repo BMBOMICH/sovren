@@ -79,8 +79,13 @@ def lsp(d):
     assert tooling._symloc("first x:\n    q: x\nsecond:\n    q: 4\n    print q\n", "q", {"line": 4})["range"]["start"]["line"] == 3
     assert tooling._symloc("first x:\n    return x\n", "x", {"line": 1})["range"]["start"]["line"] == 0
     assert len(tooling._diagnostics("main:\n    print ';; ->' # ->\n    if 1 -> print 3\n")) == 1
+    semantic = tooling._compiler_diagnostics(uri, "main:\n    print missing_task()\n    return 0\n")
+    assert semantic and semantic[0]["severity"] == 1, semantic
+    assert semantic[0]["range"]["start"]["line"] == 1, semantic
+    assert not list(d.glob(".sov-lsp-*")), "LSP overlay leaked"
     return {"checks": ["incremental UTF-16 edits", "sequential ranges", "stale version ignored",
-                       "formatting", "symbols", "definition scope and parameters", "lifecycle", "unknown method errors"]}
+                       "formatting", "symbols", "definition scope and parameters", "lifecycle", "unknown method errors",
+                       "fresh compiler semantic diagnostics", "overlay cleanup"]}
 
 def fmt(d):
     src = "main:\n  if 1\n      print ' # -> ;; '   \n  return 0\n\n"

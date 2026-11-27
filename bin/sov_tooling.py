@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -294,6 +295,57 @@ def _file_uri(uri):
     path = urllib.request.url2pathname(p.path)
     return Path(path)
 
+def _compiler_diagnostics(uri, text):
+    """Compile the current buffer in a fresh process; retain no source/result cache."""
+    path = _file_uri(uri)
+    if path is None or not path.parent.is_dir():
+        return []
+    compiler = ROOT / ("compilers/windows/compiler.exe" if sys.platform == "win32" else "compilers/linux/compiler")
+    if not compiler.is_file():
+        return [{"range": _range(0, 0, 0), "severity": 3, "source": "sovren",
+                 "message": "Semantic diagnostics unavailable: host compiler is missing"}]
+    temporary = None
+    try:
+        # A sibling overlay preserves the original source's relative includes.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                prefix=".sov-lsp-", suffix=".sov", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+        with tempfile.TemporaryDirectory(prefix="sov-lsp-output-") as output:
+            result = subprocess.run([str(compiler), str(temporary), "-o", str(Path(output) / "image")],
+                    cwd=ROOT, capture_output=True, timeout=15,
+                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        if result.returncode == 0:
+            return []
+        diagnostics = []
+        lines = text.splitlines() or [""]
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        for match in re.finditer(r"(?m)^(.+?):(\d+):(\d+): error: (.+)$", stderr):
+            filename, lineno, column, message = match.groups()
+            line = min(max(int(lineno) - 1, 0), len(lines) - 1)
+            # Native diagnostics count UTF-8 bytes; LSP positions count UTF-16.
+            prefix = lines[line].encode("utf-8")[:max(int(column) - 1, 0)]
+            start = _units(prefix.decode("utf-8", errors="ignore"))
+            end = min(start + 1, _units(lines[line]))
+            if Path(filename).resolve() != temporary.resolve():
+                message = filename + ":" + lineno + ": " + message
+            diagnostics.append({"range": _range(line, start, max(start, end)),
+                    "severity": 1, "source": "sovren", "message": message})
+        if diagnostics:
+            return diagnostics
+        return [{"range": _range(0, 0, 0), "severity": 1, "source": "sovren",
+                 "message": stderr.strip() or "Compiler rejected this buffer (exit " + str(result.returncode) + ")"}]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [{"range": _range(0, 0, 0), "severity": 3, "source": "sovren",
+                 "message": "Semantic diagnostics unavailable: " + str(exc)}]
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+def _document_diagnostics(uri, text):
+    lexical = _diagnostics(text)
+    return lexical if lexical else _compiler_diagnostics(uri, text)
+
 def cmd_lsp():
     docs, versions, shutdown = {}, {}, False
     while True:
@@ -351,7 +403,7 @@ def cmd_lsp():
                     docs[uri] = current
                 versions[uri] = version
                 _send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                       "params": {"uri": uri, "version": version, "diagnostics": _diagnostics(docs[uri])}})
+                       "params": {"uri": uri, "version": version, "diagnostics": _document_diagnostics(uri, docs[uri])}})
             elif method == "textDocument/didClose":
                 uri = params["textDocument"]["uri"]
                 docs.pop(uri, None)
