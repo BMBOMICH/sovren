@@ -1,0 +1,521 @@
+"""Stateless source formatting, stdio LSP, projects and pinned distribution."""
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MAX_MESSAGE = 16 * 1024 * 1024
+KEYWORDS = {
+    "return": "Return a value from the current task.",
+    "if": "Begin an indented conditional block. Use 'if not' for its else branch.",
+    "as long as": "Repeat an indented block while the condition holds.",
+    "leave": "Leave the innermost loop.",
+    "use": "Import a library module at column zero.",
+    "include": "Include a source file at column zero.",
+    "private": "Keep a module definition private.",
+    "unsafe": "Begin an explicit unchecked block.",
+    "defer": "Schedule a statement at scope exit.",
+    "scoped": "Restore the arena cursor when this block exits.",
+    "secret": "Declare a locked, non-dumpable local, wiped on exit.",
+    "match": "Dispatch to indented named arms.",
+    "enum": "Declare named variants in an indented block.",
+    "print": "Write the value and a newline.",
+}
+DECL = re.compile(r"^(\s*)(?:private\s+)?([A-Za-z_]\w*)(?:[ \t]+([^:#]*))?:[ \t]*(?:#.*)?$")
+
+def _code(line):
+    quote, escape = None, False
+    for i, ch in enumerate(line):
+        if quote:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == quote:
+                quote = None
+        elif ch == "#":
+            return line[:i], False
+        elif ch in "'\"":
+            quote = ch
+    return line, quote is not None
+
+def _units(s):
+    return len(s.encode("utf-16-le")) // 2
+
+def _column(s, col):
+    if not isinstance(col, int) or col < 0:
+        raise ValueError("invalid UTF-16 character position")
+    units = 0
+    for i, ch in enumerate(s):
+        if units == col:
+            return i
+        units += 2 if ord(ch) > 0xffff else 1
+        if units > col:
+            raise ValueError("position splits a UTF-16 surrogate pair")
+    if units == col:
+        return len(s)
+    raise ValueError("position exceeds line length")
+
+def _offset(text, pos):
+    line = pos.get("line")
+    if not isinstance(line, int) or line < 0:
+        raise ValueError("invalid line position")
+    lines = text.splitlines(keepends=True)
+    if not lines or text.endswith(("\n", "\r")):
+        lines.append("")
+    if line >= len(lines):
+        raise ValueError("position exceeds document")
+    return sum(map(len, lines[:line])) + _column(lines[line].rstrip("\r\n"), pos.get("character", 0))
+
+def _end(text):
+    lines = text.split("\n")
+    return {"line": len(lines) - 1, "character": _units(lines[-1].rstrip("\r"))}
+
+def _range(line, start, end):
+    return {"start": {"line": line, "character": start},
+            "end": {"line": line, "character": end}}
+
+def _fmt_text(text):
+    out, stack = [], [0]
+    for line in text.splitlines():
+        code, open_string = _code(line)
+        if open_string:
+            out.append(line)
+            continue
+        line = line.rstrip(" \t\r")
+        if not line:
+            out.append("")
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if "\t" in line[:len(line) - len(line.lstrip())]:
+            raise ValueError("tabs in indentation must be fixed before formatting")
+        if not code.strip():
+            # A comment does not open or close a block.
+            depth = sum(n <= indent for n in stack[1:])
+        else:
+            while indent < stack[-1]:
+                stack.pop()
+            if indent > stack[-1]:
+                stack.append(indent)
+            depth = len(stack) - 1
+        out.append("    " * depth + line[indent:])
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out) + "\n" if out else ""
+
+def _sov_files(path):
+    if path.is_symlink():
+        return []
+    if path.is_file():
+        return [path] if path.suffix == ".sov" else []
+    if not path.is_dir():
+        return []
+    out = []
+    for base, dirs, files in os.walk(path, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "work", "outputs", "node_modules")
+                         and not Path(base, d).is_symlink())
+        out.extend(Path(base, f) for f in sorted(files) if f.endswith(".sov") and not Path(base, f).is_symlink())
+    return sorted(out)
+
+def cmd_fmt(path, check):
+    if path == "-":
+        try:
+            text = sys.stdin.read()
+            new = _fmt_text(text)
+        except ValueError as exc:
+            print("sov fmt: " + str(exc), file=sys.stderr)
+            return 2
+        if not check:
+            sys.stdout.write(new)
+        return int(check and text != new)
+    files = _sov_files(Path(path))
+    if not files:
+        print("sov fmt: no .sov files under " + path, file=sys.stderr)
+        return 2
+    changed, failed = 0, False
+    for p in files:
+        try:
+            text = p.read_bytes().decode("utf-8")
+            new = _fmt_text(text)
+            if text != new:
+                changed += 1
+                if check:
+                    print(str(p) + ": needs formatting")
+                else:
+                    p.write_bytes(new.encode("utf-8"))
+                    print("formatted " + str(p))
+        except (OSError, ValueError) as exc:
+            print(str(p) + ": " + str(exc), file=sys.stderr)
+            failed = True
+    return 2 if failed else int(check and changed > 0)
+
+def _word_at(text, line, col):
+    lines = text.splitlines()
+    if not isinstance(line, int) or not 0 <= line < len(lines):
+        return ""
+    s = lines[line]
+    try:
+        a = _column(s, col)
+    except ValueError:
+        return ""
+    l = r = a
+    while l and (s[l - 1].isalnum() or s[l - 1] == "_"):
+        l -= 1
+    while r < len(s) and (s[r].isalnum() or s[r] == "_"):
+        r += 1
+    return s[l:r]
+
+def _diagnostics(text):
+    out = []
+    def add(ln, line, at, width, message):
+        col = _units(line[:at])
+        out.append({"range": _range(ln, col, col + width), "severity": 1,
+                    "source": "sovren", "message": message})
+    for ln, line in enumerate(text.splitlines()):
+        code, open_string = _code(line)
+        indent = len(line) - len(line.lstrip())
+        if "\t" in line[:indent]:
+            add(ln, line, line.index("\t"), 1, "use spaces for indentation")
+        if code[indent:].startswith("use:"):
+            add(ln, line, indent, 4, "removed syntax 'use:': use one 'use <module>' line")
+        if indent and re.match(r"(use|include)\s", code[indent:]):
+            add(ln, line, indent, 3, "use/include directives must start at column zero")
+        quote, escaped = None, False
+        for i, ch in enumerate(code):
+            if quote:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            elif ch in "'\"":
+                quote = ch
+            elif code[i:i + 2] in ("->", ";;"):
+                token = code[i:i + 2]
+                add(ln, line, i, 2, "removed syntax '" + token + "': put the body on following indented lines")
+        if open_string:
+            add(ln, line, len(line), 0, "unterminated string literal")
+    return out
+
+def _declarations(text):
+    out = []
+    for i, line in enumerate(text.splitlines()):
+        code, _ = _code(line)
+        m = DECL.match(code)
+        if not m or m[2] in ("enum", "unsafe"):
+            continue
+        at = len(m[1]) + (len("private ") if code.lstrip().startswith("private ") else 0)
+        start = _units(line[:at])
+        out.append({"name": m[2], "kind": 12 if not m[1] else 13,
+                    "range": _range(i, 0, _units(line)),
+                    "selectionRange": _range(i, start, start + _units(m[2]))})
+    return out
+
+def _symloc(text, word, position=None):
+    if not word:
+        return None
+    lines = text.splitlines()
+    line_no = (position or {}).get("line", len(lines))
+    top = []
+    for i, line in enumerate(lines):
+        m = DECL.match(_code(line)[0])
+        if m and not m[1] and m[2] not in ("enum", "unsafe"):
+            top.append((i, m))
+    enclosing = [(i, m) for i, m in top if i <= line_no]
+    if enclosing:
+        start, header = enclosing[-1]
+        finish = next((i for i, _ in top if i > start), len(lines))
+        if line_no < finish:
+            local = re.compile(r"^([ \t]+)(" + re.escape(word) + r")\s*:")
+            for i in range(min(line_no, finish - 1), start, -1):
+                m = local.match(_code(lines[i])[0])
+                if m:
+                    at = len(m[1])
+                    return {"uri": "", "range": _range(i, _units(lines[i][:at]), _units(lines[i][:at]) + _units(word))}
+            # Parameters are task-local definitions too.
+            for m in re.finditer(r"[A-Za-z_]\w*", _code(lines[start])[0]):
+                if m[0] == word and m.start() >= header.end(2):
+                    return {"uri": "", "range": _range(start, _units(lines[start][:m.start()]), _units(lines[start][:m.end()]))}
+    global_decl = re.compile(r"^(?:private[ \t]+)?(" + re.escape(word) + r")(?:[ \t]+[^:#]+)?:")
+    for i, line in enumerate(lines):
+        m = global_decl.match(_code(line)[0])
+        if m:
+            return {"uri": "", "range": _range(i, _units(line[:m.start(1)]), _units(line[:m.end(1)]))}
+    return None
+
+def _send(obj):
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    sys.stdout.buffer.write(b"Content-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data)
+    sys.stdout.buffer.flush()
+
+def _read_msg():
+    headers = {}
+    total = 0
+    while True:
+        line = sys.stdin.buffer.readline(8193)
+        if not line:
+            return None
+        total += len(line)
+        if total > 16384 or len(line) > 8192:
+            raise ValueError("LSP header exceeds limit")
+        if line in (b"\r\n", b"\n"):
+            break
+        key, sep, value = line.decode("ascii").partition(":")
+        key = key.strip().lower()
+        if not sep or key in headers:
+            raise ValueError("malformed or duplicate LSP header")
+        headers[key] = value.strip()
+    n = int(headers.get("content-length", "-1"))
+    if not 0 < n <= MAX_MESSAGE:
+        raise ValueError("invalid LSP content length")
+    chunks = bytearray()
+    while len(chunks) < n:
+        chunk = sys.stdin.buffer.read(n - len(chunks))
+        if not chunk:
+            raise ValueError("truncated LSP body")
+        chunks.extend(chunk)
+    obj = json.loads(chunks)
+    if not isinstance(obj, dict):
+        raise ValueError("LSP request must be an object")
+    return obj
+
+def _file_uri(uri):
+    p = urlparse(uri)
+    if p.scheme != "file" or p.netloc not in ("", "localhost"):
+        return None
+    path = urllib.request.url2pathname(p.path)
+    return Path(path)
+
+def cmd_lsp():
+    docs, versions, shutdown = {}, {}, False
+    while True:
+        try:
+            msg = _read_msg()
+        except (ValueError, UnicodeError) as exc:
+            print("sov lsp: " + str(exc), file=sys.stderr)
+            return 2
+        if msg is None:
+            return 0
+        method, mid = msg.get("method", ""), msg.get("id")
+        params = msg.get("params") or {}
+        result, error = None, None
+        try:
+            if method == "exit":
+                return 0 if shutdown else 1
+            if shutdown:
+                if mid is not None:
+                    error = (-32600, "server has shut down")
+            elif method == "initialize":
+                result = {"capabilities": {
+                    "positionEncoding": "utf-16",
+                    "textDocumentSync": {"openClose": True, "change": 2},
+                    "hoverProvider": True, "definitionProvider": True,
+                    "documentFormattingProvider": True, "documentSymbolProvider": True,
+                    "completionProvider": {"triggerCharacters": ["."]}},
+                    "serverInfo": {"name": "sov-lsp", "version": "0.1.0"}}
+            elif method == "shutdown":
+                shutdown = True
+            elif method in ("initialized", "$/cancelRequest", "textDocument/didSave"):
+                pass
+            elif method in ("textDocument/didOpen", "textDocument/didChange"):
+                td = params["textDocument"]
+                uri = td["uri"]
+                version = td.get("version", 0)
+                if method.endswith("didOpen"):
+                    docs[uri] = td["text"]
+                else:
+                    if uri not in docs:
+                        continue
+                    if version <= versions.get(uri, -1):
+                        continue
+                    current = docs[uri]
+                    for change in params.get("contentChanges", []):
+                        if "range" not in change:
+                            current = change["text"]
+                            continue
+                        r = change["range"]
+                        start, end = _offset(current, r["start"]), _offset(current, r["end"])
+                        if start > end:
+                            raise ValueError("reversed edit range")
+                        if "rangeLength" in change and _units(current[start:end]) != change["rangeLength"]:
+                            raise ValueError("edit rangeLength disagrees with document")
+                        current = current[:start] + change["text"] + current[end:]
+                    docs[uri] = current
+                versions[uri] = version
+                _send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                       "params": {"uri": uri, "version": version, "diagnostics": _diagnostics(docs[uri])}})
+            elif method == "textDocument/didClose":
+                uri = params["textDocument"]["uri"]
+                docs.pop(uri, None)
+                versions.pop(uri, None)
+                _send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                       "params": {"uri": uri, "diagnostics": []}})
+            elif method.startswith("textDocument/"):
+                uri = params["textDocument"]["uri"]
+                text = docs.get(uri, "")
+                pos = params.get("position", {})
+                word = _word_at(text, pos.get("line", 0), pos.get("character", 0))
+                if method == "textDocument/hover":
+                    description = KEYWORDS.get(word)
+                    loc = _symloc(text, word, pos)
+                    if description or loc:
+                        result = {"contents": {"kind": "plaintext", "value": description or ("Sovren symbol: " + word)}}
+                elif method == "textDocument/definition":
+                    result = _symloc(text, word, pos)
+                    if result:
+                        result["uri"] = uri
+                    else:
+                        path = _file_uri(uri)
+                        if path:
+                            for line in text.splitlines():
+                                m = re.match(r"^use\s+([A-Za-z0-9_/]+)\s*(?:#.*)?$", line)
+                                if not m:
+                                    continue
+                                p = ROOT / "library" / (m[1] + ".sov")
+                                if p.is_file():
+                                    hit = _symloc(p.read_text(encoding="utf-8"), word)
+                                    if hit:
+                                        hit["uri"] = p.as_uri()
+                                        result = hit
+                                        break
+                elif method == "textDocument/formatting":
+                    formatted = _fmt_text(text)
+                    result = [] if formatted == text else [{"range": {"start": {"line": 0, "character": 0},
+                               "end": _end(text)}, "newText": formatted}]
+                elif method == "textDocument/documentSymbol":
+                    result = _declarations(text)
+                elif method == "textDocument/completion":
+                    items = [{"label": k, "kind": 14, "detail": v} for k, v in KEYWORDS.items()]
+                    items += [{"label": d["name"], "kind": 3} for d in _declarations(text)]
+                    result = {"isIncomplete": False, "items": items}
+                else:
+                    error = (-32601, "method not found")
+            elif mid is not None:
+                error = (-32601, "method not found")
+        except (KeyError, TypeError, ValueError) as exc:
+            error = (-32602, str(exc))
+            if mid is None:
+                _send({"jsonrpc": "2.0", "method": "window/logMessage",
+                       "params": {"type": 1, "message": str(exc)}})
+        if mid is not None:
+            if error:
+                _send({"jsonrpc": "2.0", "id": mid, "error": {"code": error[0], "message": error[1]}})
+            else:
+                _send({"jsonrpc": "2.0", "id": mid, "result": result})
+
+def project():
+    cwd = Path.cwd().resolve()
+    for base in (cwd, *cwd.parents):
+        manifest = base / "sovren.json"
+        if manifest.is_file():
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            if data.get("schema") != 1:
+                raise ValueError("unsupported sovren.json schema")
+            source = data.get("source", "src/main.sov")
+            if not isinstance(source, str) or Path(source).is_absolute() or ".." in Path(source).parts:
+                raise ValueError("project source must be a relative path within the project")
+            resolved = (base / source).resolve()
+            if not resolved.is_relative_to(base):
+                raise ValueError("project source escapes project directory")
+            return base, data, resolved
+    raise ValueError("no source argument or sovren.json project found")
+
+def cmd_new(path, existing=False):
+    base = Path(path).resolve()
+    if base.exists() and not existing:
+        raise ValueError("project directory already exists")
+    base.mkdir(parents=True, exist_ok=existing)
+    main = base / "src/main.sov"
+    manifest = base / "sovren.json"
+    for p in (main, manifest):
+        if p.exists() or p.is_symlink():
+            raise ValueError("refusing to replace " + str(p))
+    main.parent.mkdir(exist_ok=True)
+    main.write_text("main:\n    print 'Hello, Sovren!'\n    return 0\n", encoding="utf-8")
+    manifest.write_text(json.dumps({"schema": 1, "name": base.name, "source": "src/main.sov"}, indent=2) + "\n", encoding="utf-8")
+    print("Created Sovren project: " + str(base))
+    return 0
+
+def _https(url):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+        raise ValueError("distribution URL must use HTTPS without credentials or fragments")
+
+class _SecureRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        _https(newurl)
+        return super().redirect_request(request, fp, code, msg, headers, newurl)
+
+def cmd_upgrade(url, digest, prefix, check=False):
+    if os.environ.get("SOVREN_NO_UPDATE") == "1":
+        print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
+        return 0
+    if not url or not digest:
+        raise ValueError("configure SOVREN_UPDATE_URL and SOVREN_UPDATE_SHA256, or supply --url and --sha256")
+    _https(url)
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+        raise ValueError("distribution SHA-256 must contain exactly 64 hex digits")
+    # The archive digest is an out-of-band trust anchor. No remote installer
+    # code is executed; the locally installed, pinned installer verifies files.
+    with tempfile.TemporaryDirectory(prefix="sov-upgrade-") as temporary:
+        work = Path(temporary)
+        archive = work / "distribution.zip"
+        request = urllib.request.Request(url, headers={"User-Agent": "sovren-upgrade/1"})
+        opener = urllib.request.build_opener(_SecureRedirect())
+        with opener.open(request, timeout=15) as response, archive.open("wb") as out:
+            _https(response.geturl())
+            size, hasher = 0, hashlib.sha256()
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > 64 * 1024 * 1024:
+                    raise ValueError("distribution archive exceeds 64 MiB")
+                hasher.update(chunk)
+                out.write(chunk)
+        if hasher.hexdigest() != digest.lower():
+            raise ValueError("distribution archive SHA-256 mismatch")
+        package = work / "package"
+        package.mkdir()
+        with zipfile.ZipFile(archive) as zf:
+            entries = zf.infolist()
+            if len(entries) > 8192 or sum(i.file_size for i in entries) > 64 * 1024 * 1024:
+                raise ValueError("expanded distribution exceeds limits")
+            names = set()
+            for item in entries:
+                p = PurePosixPath(item.filename)
+                mode = (item.external_attr >> 16) & 0o170000
+                if (p.is_absolute() or ".." in p.parts or not p.parts or
+                    "\\" in item.filename or ":" in item.filename or
+                    mode not in (0, 0o100000, 0o040000) or
+                    item.filename in names):
+                    raise ValueError("unsafe or duplicate distribution entry: " + item.filename)
+                names.add(item.filename)
+                dest = package.joinpath(*p.parts)
+                if item.is_dir():
+                    dest.mkdir(parents=True, exist_ok=True)
+                else:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(item) as src, dest.open("xb") as out:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+        from sov_install import install, validate
+        count, profile = validate(package)
+        if check:
+            print("Verified distribution: " + profile + ", " + str(count) + " pinned sources")
+            return 0
+        bindir, count, profile = install(Path(prefix), root=package)
+    print("Upgraded " + profile + " with " + str(count) + " pinned sources: " + str(bindir))
+    return 0

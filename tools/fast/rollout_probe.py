@@ -36,8 +36,10 @@ def image_format(data):
         return "ELF"
     if data.startswith(b"MZ"):
         return "PE"
-    if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe"):
+    if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xce\xfa\xed\xfe"):
         return "Mach-O"
+    if data.startswith(b"\0asm\x0d\0\1\0"):
+        return "Wasm Component"
     if data.startswith(b"\0asm\1\0\0\0"):
         return "Wasm"
     if data.startswith(b"MENUET"):
@@ -53,16 +55,24 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--windows-native", type=Path)
+    ap.add_argument("--target", action="append", help="Probe only this exact registered target (repeatable)")
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     entries = json.loads((ROOT / "compilers/registry.json").read_bytes())["entries"]
+    if a.target:
+        known = {e["id"] for e in entries}
+        unknown = set(a.target) - known
+        if unknown: ap.error("unknown targets: " + ", ".join(sorted(unknown)))
+        entries = [e for e in entries if e["id"] in a.target]
     source_hash = sha(SOURCE.read_bytes())
     win = json.loads(a.windows_native.read_bytes()) if a.windows_native else None
     if win:
-        assert win["driver"] == "compilers/windows/compiler.exe"
+        assert win["driver"] in ("compilers/windows/compiler.exe", "compilers/windows/compiler")
         assert win["driver_sha256"] == sha((ROOT / win["driver"]).read_bytes())
-        assert win["fixture_sha256"] == source_hash and win["stdout"] == "42\n" and win["rc"] == 0
+        assert win["fixture_sha256"] == source_hash
+        proof = next((r for r in win.get("rows", []) if r.get("fixture") == "hello"), win)
+        assert proof["stdout"] == "42\n" and proof["rc"] == 0
     evidence = dict(host=list(os.uname()), fixture=str(SOURCE.relative_to(ROOT)),
                     fixture_sha256=source_hash, timeout_seconds=15, rows=[])
     with tempfile.TemporaryDirectory(prefix="sov-rollout-") as td:
@@ -71,7 +81,7 @@ def main():
             (d / name).symlink_to(ROOT / name, target_is_directory=True)
         for e in entries:
             target = e["id"]
-            rel = "compilers/linux/arm64/compiler.arm64" if target == "linux/arm64" else e.get("executable")
+            rel = "compilers/linux/arm64/compiler.hosted" if target == "linux/arm64" and (ROOT / "compilers/linux/arm64/compiler.hosted").is_file() else ("compilers/linux/arm64/compiler.arm64" if target == "linux/arm64" else e.get("executable"))
             row = dict(id=target, driver=rel, emit="unverified", load="unverified",
                        execute="unverified", native_verified=False)
             evidence["rows"].append(row)
@@ -107,7 +117,9 @@ def main():
                         else:
                             data = out.read_bytes()
                             fmt = image_format(data)
-                            expected = (("Wasm", "WAT") if e["kind"] == "webassembly" else
+                            expected = (("Wasm Component",) if target == "webassembly/component-model" else
+                                        ("WAT",) if target == "webassembly/webassembly-text" else
+                                        ("Wasm",) if e["kind"] == "webassembly" else
                                         ("PE",) if target.startswith("windows") else
                                         ("Mach-O",) if target.startswith("apple/") else
                                         ("SXE", "ELF") if target.endswith("/sovrenos") else
@@ -138,7 +150,12 @@ def main():
                                     why = f"Node module load rc={p.returncode}: {p.stderr.decode(errors='replace')[-170:]}"
             if target == "windows" and win:
                 row["windows_native"] = win
-                row.update(load="Windows loader", execute="Windows kernel", native_verified=True)
+                # Native evidence certifies the measured image hash, never an
+                # unrelated image produced by a different driver.
+                if proof["image_sha256"] == row.get("image_sha256"):
+                    row.update(load="Windows loader", execute="Windows kernel", native_verified=True)
+                else:
+                    row["native_evidence_scope"] = "separate native-driver image; current emitted image hash differs"
             if why:
                 row["detail"] = why
             print(f"{target:48} emit={row['emit']} load={row['load']} execute={row['execute']} "

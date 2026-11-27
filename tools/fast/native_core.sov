@@ -24029,6 +24029,9 @@ cli_version:
   return 1
 # returns 0 = handled, 1 = printed help/version, 2 = error already reported
 cli_flag a argv argc:
+  if s_eq(a, "--debug-symbols") is 1
+    cli_mode: bor(cli_mode,2)
+    return 0
   if s_eq(a, "--help") is 1 
        return cli_help()
   if s_eq(a, "--version") is 1 
@@ -24053,6 +24056,29 @@ cli_flag a argv argc:
     cli_ai: cli_ai + 1
     return 0
   return cli_err_arg("unknown option:", a)
+# Debug metadata comes from final symbol values after lowering and relaxation.
+# Bit 1 of cli_mode enables it without adding compiler globals or sidecars.
+# The CLI consumes this stream in memory and appends non-loadable DWARF sections.
+debug_symbols:
+  print "SOVDBG1"
+  print clen
+  k: 0
+  as long as k <= TAB_MASK
+    b: k * 16
+    id: peek_i32(syms,b + 12)
+    if id > 0
+      if kind_of(id) is 1
+        n: peek_i32(syms,b + 8)
+        if n < 1024
+          name: arena + DIAG_AT
+          dummy: copy_str(peek_i64(syms,b),n,name)
+          poke_byte(name,n,0)
+          syscall(1,1,name,n,0,0,0)
+          print ""
+          print peek_i32(n_dpos,id * 4)
+          print val_of(id)
+    k: k + 1
+  return 0
 #-- main --
 main argc argv:
   if core_init() != 0
@@ -24080,7 +24106,7 @@ main argc argv:
   as long as ai < argc
     a: peek_ptr(argv, ai)
     if s_eq(a,"--") is 1
-      if cli_mode is not 1 or in_path is 0
+      if band(cli_mode,1) is not 1 or in_path is 0
         return cli_err("-- needs run and an input file")
       run_args_pos: ai + 1
       leave
@@ -24093,10 +24119,10 @@ main argc argv:
            return 2
     if not
       if s_eq(a, "build") is 1 
-           cli_mode: 0
+           cli_mode: band(cli_mode,2)
       if not
         if s_eq(a, "run") is 1 
-             cli_mode: 1
+             cli_mode: bor(cli_mode,1)
         if not
           if in_path is 0 
                in_path: a
@@ -24105,7 +24131,7 @@ main argc argv:
     ai: cli_ai
   if in_path is 0 
        return cli_err("no input file")
-  if out_set is 0 and cli_mode is 0
+  if out_set is 0 and band(cli_mode,1) is 0
     out_path: "a.out"
   slen: load_file(in_path)
   # P0.5 (A3): -2 means the file is larger than the 32 MiB input window.
@@ -24330,11 +24356,13 @@ main argc argv:
   # Reuse argv's existing NULL-terminated suffix. The preceding slot
   # becomes argv[0]; the user arguments and their strings are unchanged.
   av: argv + (run_args_pos - 1) * 8
-  if cli_mode is 1 and out_set is 0
+  if band(cli_mode,1) is 1 and out_set is 0
     return run_image_fd(csz,dsz,av)
   if flush_image(out_path, csz, dsz) != 0 
     return cli_err("cannot write output")
-  if cli_mode is 1
+  if band(cli_mode,2) is 2
+    dummy: debug_symbols()
+  if band(cli_mode,1) is 1
     poke_i64(av,0,out_path)
     xexec(out_path, av)
     return cli_err("cannot execute the compiled program")

@@ -13,7 +13,7 @@ PROFILES = {
     "windows-x64": ["compilers/windows/compiler.exe", "compilers/windows/runtime.sov",
                     "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov"],
 }
-COMMON = ["bin/sov.py", "sovren-libraries.lock"]
+COMMON = ["bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "sovren-libraries.lock"]
 
 
 def digest(data):
