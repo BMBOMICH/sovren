@@ -11,6 +11,8 @@ import signal
 import subprocess
 import tempfile
 
+from frontend_schedule import eager_features
+
 from intervals import DEFS, reference
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
@@ -86,7 +88,7 @@ def run(cmd):
 def diagnostic(core):
     a='lir_x_jhome f n:\n';b='  return ljh_count\n'
     assert core.count(a)==core.count(b)==1
-    return core.replace(a,a+TRACE).replace(b,AFTER+b)
+    return eager_features(core).replace(a,a+TRACE).replace(b,AFTER+b)
 
 
 def proof(data):

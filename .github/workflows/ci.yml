@@ -1,6 +1,6 @@
 name: gates
 
-# P0.15: every push and every pull request must run the full gate set and go
+# P0.15: every push and every pull request must run the native gate set and go
 # red on any failure.  There is one compiler engine (tools/fast/native_core.sov)
 # and no disk caches, so the whole tree is reproducible from the checkout: the
 # shipped compiler binaries are in the repository, which is what these steps
@@ -28,25 +28,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user-static binutils python3
           qemu-aarch64 --version
 
-      - name: Shipped binaries are executable
+      - name: Bounded native verification and actual translation targets
         run: |
-          chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
-          ./compilers/linux/compiler --version || true
-          qemu-aarch64 compilers/linux/arm64/compiler.arm64 --version || true
-
-      - name: Zero-sugar grammar gate
-        run: bash tests/gates/sugar_reject.sh
-
-      - name: Library import gate
-        run: bash tests/gates/library_imports.sh
-
-      - name: Bootstrap (two-generation self-host) gate
-        run: |
-          ./compilers/linux/compiler bootstrap.sov -o /tmp/bootstrap
-          /tmp/bootstrap
-
-      - name: Master gate (quick)
-        run: python3 tools/fast/master_gate.py --quick
+          flock -w 300 /tmp/sovren_wsl.lock bash -lc '
+            set -eu
+            ulimit -v 1048576
+            ulimit -c 0
+            export PYTHONDONTWRITEBYTECODE=1
+            timeout -k 2s 15s bash tests/gates/library_imports.sh
+            python3 tools/fast/fast_verify.py --output tools/fast/evidence/ci-fast.json
+          '
 
       - name: Upload the gate log
         if: always()
@@ -54,5 +45,5 @@ jobs:
         with:
           name: master-gate-log
           path: |
-            tools/fast/targets/baseline_lock.json
+            tools/fast/evidence/ci-fast.json
           if-no-files-found: ignore

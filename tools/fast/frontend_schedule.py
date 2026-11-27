@@ -55,6 +55,14 @@ def traits(tmp, core):
     return len(expected)
 
 
+def eager_features(source):
+    """Trace every applicability bailout, including the paths now skipped."""
+    call = '  ot_bits: lir_x_features(ir_fn_start,ir_body_n)\n'
+    assert source.count(call) == 1
+    # All presence bits set, LEA_LOC clear: every pipeline call executes.
+    return source.replace(call, '  ot_bits: 9223372019674906623\n', 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--output', type=Path)
@@ -65,7 +73,7 @@ def main():
     guard = '    if CFG_DUMP is 0 and SSA_CHECK is 0\n'
     tail = '      if root_tail > 0\n'
     assert core.count(guard) == core.count(tail) == 1
-    forced = core.replace(guard, '    if 0 is 1\n', 1).replace(tail, '      if 1 is 1\n', 1)
+    forced = eager_features(core.replace(guard, '    if 0 is 1\n', 1).replace(tail, '      if 1 is 1\n', 1))
     cases = [
         ('runtime-free', 'main argc argv:\n    print argc + 6\n', b'7\n'),
         ('no-final-newline', 'main:\n    print 42', b'42\n'),
@@ -100,6 +108,19 @@ main argc argv:
             assert len(set(images)) == 1, (name, 'image bytes differ beyond source build ID')
             results.append(dict(name=name, output_sha256=hashes, executable_sha256=images[0], passed=True))
             print('ok', name, flush=True)
+        # The real core and every Goose source must retain their executable
+        # bytes with every pipeline call forced on. Runtime-tail source IDs
+        # may differ, which executable_sha validates and excludes explicitly.
+        for source in [CORE, *sorted((ROOT / 'tests/goose').glob('*.sov'))]:
+            hashes = []
+            for lane, cc in [('shipped', CC), ('forced', eager)]:
+                out = tmp / ('corpus.' + lane)
+                p = run([cc, source, '-o', out, '--unsafe', '--allow-fs'])
+                assert p.returncode == 0, (source.name, lane, p.stderr)
+                hashes.append(executable_sha(out))
+            assert hashes[0] == hashes[1], (source.name, 'scheduling changed emitted code')
+            results.append(dict(name=str(source.relative_to(ROOT)),
+                                executable_sha256=hashes[0], passed=True))
     report = dict(compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),
                   exact_trait_answers=trait_count, cases=results, passed=True)

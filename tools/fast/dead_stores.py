@@ -12,8 +12,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name == 'fast' else Path('/root/sovren_fast')
+from frontend_schedule import eager_features
+
 MASK = (1 << 64) - 1
-CALL = '  ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)\n  ir_n: ir_body_n\n'
+CALL = '  if band(ot_bits,17179869184) is 0\n    ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)\n  ir_n: ir_body_n\n'
 BEFORE = '''  print 961
   print task_id
   print ir_fn_start
@@ -173,9 +175,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-dead-stores-', dir=os.environ.get('TMPDIR')) as td:
         t = Path(td)
         compilers = {'normal': cc}
-        for lane, source in [('trace', core.replace(CALL, BEFORE + CALL + AFTER)),
+        for lane, source in [('trace', eager_features(core).replace(CALL, BEFORE + CALL + AFTER)),
                              ('SSA', core.replace('SSA_CHECK: 0', 'SSA_CHECK: 1', 1)),
-                             ('off', core.replace(CALL, ''))]:
+                             ('off', core.replace(CALL, '  ir_n: ir_body_n\n'))]:
             src = t / (lane + '.sov'); src.write_text(source); out = t / lane
             p = run([cc, src, '-o', out, '--unsafe', '--allow-fs'])
             assert p.returncode == 0, (lane, 'compiler build', p.returncode, p.stderr[-400:])

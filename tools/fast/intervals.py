@@ -177,7 +177,7 @@ main argc argv:
     with tempfile.TemporaryDirectory(prefix='sov-intervals-', dir=os.environ.get('TMPDIR')) as td:
         t = Path(td)
         core = (ROOT/'tools/fast/native_core.sov').read_text()
-        anchor = '  dummy: lir_x_alloc(ir_fn_start,ir_body_n)\n'
+        anchor = '  dummy: lir_x_alloc(ir_fn_start,ir_body_n,ot_bits)\n'
         assert core.count(anchor) == 1
         ss = t/'trace.sov'; ss.write_text(core.replace(anchor, anchor + TRACE, 1))
         trace = t/'trace'

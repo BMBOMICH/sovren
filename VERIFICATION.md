@@ -1,6 +1,105 @@
 # Fast verification snapshot (tools/fast/fast_verify.py)
 
-## 2026-11-27 process-random canaries (Agent 1 isolated worktree)
+## 2026-11-27 Agent 1 compiler work: translation targets still unmet
+
+Work is isolated to /root/wt_1 on wt-1. The process-random canary work was
+preserved and committed in cd03603 before the compiler work below. That
+82/82 snapshot used the preceding performance regression checks; it must not
+be read as passing the hard translation targets introduced here.
+
+Current x86 compiler: 636,519 bytes,
+`6d70c8e1456eb3f6a4bdba66e2d70b0b7141bf40066e7b305ef6005e5b04e3ae`.
+Current core: 742,836 bytes,
+`7bb114f86688806af9f57f60d2e3915d33ebed4eccb19dbc9baccd410796909d`.
+ARM64 remains the canary-verified
+`647a1c745bb2166e412d33cb7542ff4d5a05fa695a04b53e3170053f5b3761db`.
+The legacy old-cport and legacy ARM64 compiler images were not changed.
+
+The production compiler retains its one optimization mode. Statement dispatch
+uses 13 packed keyword IDs; call dispatch classifies 83 intrinsic spellings
+once, and global/task definitions intern once instead of repeating a lookup.
+The source word scanner uses bounded eight-byte lanes. Actual native compiler
+leaves now use bounded 64-byte AVX2 line/long-word scans, scalar short-name and
+CPU fallbacks, packed keyword comparisons, and exact register-only name hashes.
+The assembly is regenerated and checked by gen_compiler_scanners.py; every
+native entry retains endbr64. No REP arena loop, source rewrite, persistent
+translation cache or public optimization flag was introduced.
+
+Closed tasks reuse the physical low IR row window while retaining their
+logical row and label IDs. Copied pure-task summaries and constant side tables
+remain persistent within that compilation. Source reachability uses dense
+occupied IDs and a mark-on-enqueue adjacency worklist. Conservative per-task
+opcode/loop facts skip inapplicable passes, packed argument uses share the
+interval scan, integer-only tasks avoid float-home scans, and register-owner
+expiration is scheduled by its next deadline. This is partial storage and
+pass-work reduction; it is not a claim that all remaining scans or symbol
+lookups have been eliminated or that the optimizer rewrite is complete.
+
+The [final native sweep](tools/fast/evidence/agent1-fast-final-2026-11-27.json)
+passed 85/86 checks in 209.34 seconds and returned nonzero. Its only failing
+check is sizes, because all three production translation targets remain unmet.
+Both three-generation bootstraps, conformance 58/58, Goose 16/16 and every
+correctness/security check passed on the exact hashes above.
+
+The [10-check targeted run](tools/fast/evidence/agent1-scanners-2026-11-27.json)
+passed, including x86 and QEMU ARM64 shipped == gen1 == gen2 == gen3,
+conformance 58/58, Goose 16/16, zero-sugar rejection, limits and intrinsic effects
+with all four behavioral mutants rejected. A local-limit timing check now uses
+a monotonic clock instead of wall-clock time; the same 200 ms threshold passed
+at 30 ms. The [scanner oracle](tools/fast/evidence/agent1-compiler-scanners-2026-11-27.json)
+checks 120,812 exact answers in each of the source and actual redirected native
+lanes, with inputs ending directly before PROT_NONE, all byte values at every
+position in a 160-byte word, all line lengths through 192, and feature-off/on
+paths. Packed IDs and guarded keyword boundaries have another 12,832-answer
+oracle. Scheduling equivalence compares executable bytes with the forced-full
+pipeline on the core, all 16 Goose programs, and five dedicated cases.
+
+The [paired fresh-process measurement](tools/fast/evidence/agent1-frontend-final-2026-11-27.json)
+compares this compiler with cd03603 while compiling the same current sources.
+Self-build medians were 80.176 ms current / 81.598 ms baseline; hello was
+0.964 / 1.091 ms. Minor faults fell 1,718 to 1,360 for self (20.8%) and 262 to
+151 for hello (42.4%). All 16 Goose output images were byte-identical between
+compilers. The self images intentionally differ in their native compiler leaf
+implementations; the current output reproduces the shipped fixed point. The
+unchanged sa reference measured 4.196 ms in this paired session. These are
+modest wall-time improvements, not sa-class translation speed.
+
+The [dedicated hard acceptance run](tools/fast/evidence/agent1-targets-final-2026-11-27.json)
+and the final native sweep both returned nonzero. The latest native speed row
+measured:
+
+| Production measurement | Actual | Required | Result |
+| --- | ---: | ---: | --- |
+| Self-build | 79.338 ms | <= 3.4 ms | FAIL |
+| Default hello | 0.973 ms | <= 0.6 ms | FAIL |
+| Decimal source throughput | 9.36 MB/s | >= 50 MB/s | FAIL |
+
+sizes.py now enforces all three actual conditions and checks that the timed
+self output matches the shipped compiler. CI runs the complete native sweep
+under the shared lock and fails when any check, including sizes, fails. Image
+size/layout checks still pass. There is no relaxed timing ceiling or acceptance
+through the private control compiler.
+
+The [pass-cost report](tools/fast/evidence/agent1-pass-cost-final-2026-11-27.json)
+uses an ephemeral compiler instrumented with CLOCK_MONOTONIC_RAW and verifies
+its complete emitted image against production. Inclusive medians include
+compile_src 69.981 ms, optimize_task 32.801 ms, lower_ir_x64 11.351 ms, allocator
+7.889 ms, intervals 6.614 ms, and source DCE 5.554 ms. Nested rows overlap and
+must not be added. Production self wall time was 77.646 ms versus 32.171 ms for
+the true internal noopt control. The separate
+[control report](tools/fast/evidence/agent1-noopt-final-2026-11-27.json) verifies
+observable behavior agreement. Control/instrumented binaries and intermediates
+are temporary and are never shipped or used to pass a production speed gate.
+
+Still open for Agent 1 task 2: reach every hard speed target with profitable
+optimizations active; finish removing repeated parse/name work, complete dense
+per-task metadata placement, and replace the remaining costly optimizer walks.
+The measurements above do not establish those deliverables. Historical
+intermediate attempts, including failed checks, are retained with their own
+compiler hashes. Each compiler/test/benchmark ran under the shared flock with
+1 GiB address-space and 15-second child deadlines; no master quick gate ran.
+
+## 2026-11-27 process-random canaries (cd03603 historical snapshot)
 
 Both Linux backends seed one process key from the kernel AT_RANDOM auxiliary
 vector before calling any generated task. Missing or null seed entries trap;
@@ -33,7 +132,7 @@ control. The <=3% standard-fib gate is met; a blanket <=3% overhead claim for
 all protected functions would be false. This does not certify hardware CET/BTI
 enforcement or native ARM64 execution. Translation-speed targets remain open.
 
-Shipped x86 SHA-256:
+Canary-commit x86 SHA-256 (superseded by the compiler work above):
 `60d8f76cfea744e3ffff9324e4e3810c4de6bfdb3264bf4414367da95f739ea6`.
 Shipped ARM64 SHA-256:
 `647a1c745bb2166e412d33cb7542ff4d5a05fa695a04b53e3170053f5b3761db`.
