@@ -140,11 +140,11 @@ def case_includes(tmp):
     d = tmp / 'inc'
     d.mkdir()
     for k in range(40):
-        (d / f'f{k}.sov').write_text(f'i{k}: {k}\n')
+        (d / f'f{k}.sov').write_text(f'include_value{k}: {k}\n')
     body = '\n'.join(f'    poke_byte(z, {i}, 0)' for i in range(6000))
     (d / 'big.sov').write_text('big_task:\n    z: _sov_alloc(8192)\n' + body + '\n    return 0\n')
     src = ''.join(f'include f{k}.sov\n' for k in range(40))
-    src += 'include big.sov\nmain:\n    print i0 + i39\n    print big_task()\n'
+    src += 'include big.sov\nmain:\n    print include_value0 + include_value39\n    print big_task()\n'
     main = d / 'all.sov'
     main.write_text(src)
     total = sum((d / f'f{k}.sov').stat().st_size for k in range(40)) + (d / 'big.sov').stat().st_size

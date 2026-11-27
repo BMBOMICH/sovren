@@ -15,8 +15,9 @@ use.sov:1:4:  error: removed syntax 'use:': write one 'use <module>' line per mo
 ```
 
 The verification scope of the shipped parsers is recorded in
-[CURRENT_SCOPE.md](CURRENT_SCOPE.md). The x86-64 value extensions below are exercised by `tools/fast/p5_values.py`.
-Examples here do not certify generic, foreign ABI, or concurrency extensions.
+[CURRENT_SCOPE.md](CURRENT_SCOPE.md). The Linux x86-64 extensions below are exercised by the dedicated
+`tools/fast/p5_*.py` gates. See `tools/fast/P5_NATIVE_VALUES.md` for the
+implementation bounds and verification scope.
 
 ## Program arguments
 
@@ -45,7 +46,7 @@ or executable; the program arguments start at index 1.
 | `task_name param param:` | task definition (up to 7 parameters) |
 | `if <expr>` | conditional block; `if not` is the else-branch of the nearest `if` |
 | `as long as <expr>` | loop block, retested at the top |
-| `enum Name:` | enum declaration with one variant per indented line, optionally carrying one scalar payload |
+| `enum Name:` | enum declaration with one variant per indented line, optionally carrying one typed payload |
 | `struct Name:` | reference struct with one `field Type` per indented line |
 | `repeat <expr>:` | evaluate a nonnegative i64 count once and execute the block that many times |
 | `forever:` | unconditional loop; `leave` exits |
@@ -218,6 +219,11 @@ Every form in this section has its own parser/code-generation path. There is
 one compiler mode. No form generates or reparses source text. `u8`, `u16`,
 `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `f32`, and `f64` are reserved type
 constructor names and cannot name a top-level task, global, struct, or variant.
+The type constructors `slice`, `array`, `utf8`, `iter`, `fn`, `chan`, and
+`future` share that reserved declaration namespace. Other callable primitives
+use ordinary name resolution: a declared task, extern symbol, constructor or
+local function value takes precedence over a primitive with the same name.
+This permits exact foreign names such as C `send` without symbol aliases.
 
 ### Scalars and parameters
 
@@ -246,8 +252,8 @@ exact types. There are no implicit integer-width, signedness, aggregate, or
 f32/f64 conversions. Return types are inferred from explicit returns. Define
 a task producing or accepting non-i64 values before calling it: a forward
 call cannot acquire a different type after code has been emitted. Forward
-calls between legacy i64 tasks remain valid. Falling through a typed task
-is not a typed return guarantee; write an explicit return on every path.
+calls between legacy i64 tasks remain valid. A parsed CFG reachability check
+rejects reachable fallthrough for a non-i64 result; explicit returns must agree.
 
 ### Arrays and slices
 
@@ -263,7 +269,10 @@ main:
 ```
 
 `array(Type, count)` allocates zero-initialized scalar elements with the
-specified physical width. The count is an i64 expression evaluated once.
+specified physical width. Reference elements require an exact third initializer:
+`array(Pair, 2, Pair(42))`. It is evaluated once and shared by those elements.
+Nested arrays use recursive annotations such as `array[array[u8]]` (depth 48).
+Iterator cursors cannot be array elements. The count is an i64 expression evaluated once.
 The descriptor and elements share one owned allocation. Arrays are reference
 values; assigning the reference preserves the element type. `a[i]` and
 `a[i]: value` check both lower and upper bounds before accessing storage,
@@ -291,18 +300,18 @@ main:
     print record.value
 ```
 
-Fields currently accept scalar types. Fields use their declared physical
+Fields accept scalar and previously defined owned composite types. Fields use their declared physical
 width and natural alignment. Constructors require one exactly typed argument
 per field in declaration order, evaluated left to right. Structs are reference
 values, with checked named field access. Unknown fields, duplicate fields,
-wrong arity, and mismatched stores are errors. Nested/recursive aggregate
-fields are not implemented. A `private struct` constructor and its fields
+wrong arity, and mismatched stores are errors. Nested aggregate fields are supported; recursively self-containing declarations
+are rejected because field types must already be declared. A `private struct` constructor and its fields
 remain inside the declaring module.
 
 ### Payload enums and primitive propagation
 
 An enum with at least one payload has boxed sum values. A payload variant is
-constructed with one exactly typed scalar argument. A nullary variant of that
+constructed with one exactly typed scalar or aggregate argument. A nullary variant of that
 sum is constructed with empty parentheses. Plain enums without payloads retain
 their existing named constant form. A payload arm binds one name:
 
@@ -350,8 +359,11 @@ both `Ok` and `Err` carry payloads. `?` extracts the success payload or returns
 the unchanged failure value through the containing task's epilogue, running
 its defers. The containing task must return the same sum type. Invalid schemas,
 unrelated sums, non-sums, and corrupted tags are rejected or trapped. These
-are concrete sum declarations; generic `Option[T]`/`Result[T,E]` types remain
-unimplemented.
+are concrete sum declarations. Parameterized schemas use
+`enum Option[T]:` or `enum Result[T,E]:` and explicitly typed constructors
+`Some[u8](u8(42))`, `None[u8]()`, `Ok[u8,i64](u8(42))`, and
+`Err[u8,i64](7)`. Instantiations remain distinct exact sum types and use the
+same native match and propagation primitives.
 
 ### Function values and captures
 
@@ -370,10 +382,11 @@ main:
 ```
 
 `fn(task)` creates a typed native function reference. `closure(task, values...)`
-copies one to six scalar values into a heap-owned environment and binds that
+copies one to six exactly typed scalar or owned aggregate values into a heap-owned environment and binds that
 prefix of the task's parameters. Remaining arguments are checked at invocation.
 Captures survive the creating task's frame and subsequent changes to its
-locals. Aggregate/reference and secret captures are rejected. Targets must
+locals. Owned captures retain their graph; borrowed raw storage remains the responsibility
+of its explicit unsafe creator. Secret captures are rejected. Targets must
 already be defined and visible; indirect calls support at most six total
 parameters. Concrete function-reference parameters use `fn[target]` and are
 currently typed by target identity. These are native task function values,
@@ -396,11 +409,16 @@ index assignment is rejected; `.ptr` requires explicit `unsafe:`.
 The existing `private`, lexical `unsafe:`, and scalar `secret` mechanisms remain
 active. Secret-derived scalar copies and conversions cannot be printed, passed
 to ordinary tasks, stored into new aggregate fields/elements, or captured.
-`secret` aggregate declarations are rejected until whole-object locking and
-wiping are implemented. Legacy raw-pointer operations do not constitute a
+`secret` aggregates require a fresh constructor graph with no existing owned
+reference leaves. The entire allocation interval is locked and made non-dumpable.
+A per-thread seal registry wipes every graph and its registry record at the
+creating task's exit, including exceptions and repeated loop declarations.
+Owned secret bindings cannot be reassigned, returned or published. Scalar field
+updates remain exact; reference field replacement is rejected. These bounds
+prevent public aliases from surviving classification. Legacy raw-pointer operations do not constitute a
 borrow checker. This value stage does not certify a complete ownership or
-information-flow system. See `tools/fast/P5_NATIVE_VALUES.md` for the remaining
-roadmap work and validation scope.
+information-flow system. See `tools/fast/P5_NATIVE_VALUES.md` for the implementation
+bounds and validation scope.
 
 
 ### Native exceptions
@@ -462,7 +480,12 @@ ordinary global cells or return/raise borrowed aggregate values. Runtime
 allocator cells are addressed through per-thread GS storage. Thread programs
 use direct output syscalls rather than a shared print buffer. `thread_start`
 and `tls_base` are implementation intrinsics requiring explicit `unsafe:`.
-No async completion or scaling target is claimed by these primitives alone.
+When user modules declare extern functions, spawn/join automatically use
+registered libc pthread entries so each worker receives independent C FS/TLS
+and libc thread state in addition to Sovren's private GS arena. The runtime
+requests a guarded 1 MiB pthread stack and reclaims its GS record only after
+pthread_join. Native-only programs use the direct clone/CHILD_CLEARTID/futex
+entry. This selection adds no language mode or flag.
 
 
 ### Extern C ABI and dynamic shared libraries (Linux x86-64)
@@ -493,6 +516,115 @@ invoke a C compiler/linker to compile a Sovren program. The generated dynamic
 image carries PT_GNU_RELRO covering its GOT and dynamic metadata, DT_BIND_NOW,
 DF_BIND_NOW and DF_1_NOW. It preserves non-executable stack and separate W/X
 loads. Unused extern declarations do not introduce a dynamic dependency.
+Registered C-library worker entries automatically link the standard pthread
+symbols from libc.so.6. Foreign and raw indirect calls anchor and align their
+actual stack before a System V call and restore it exactly afterward.
 Native integer task addresses may be passed as explicitly unsafe matching C
-callbacks. Native float task values use the native ABI and require an explicit
-C-compatible adapter when crossing a callback boundary.
+callbacks. `cfn(task)` emits a native C ABI adapter for an already defined task,
+including separate integer/XMM argument classes and f32/f64 results. It requires
+an `unsafe:` scope. The returned explicit address has the declared task's fixed
+scalar signature; a foreign caller must honor that signature and lifetime.
+
+### Owned regions and iterators
+
+Owned locals first declared inside `scoped` cannot be read outside that region.
+Publishing a younger owned object into an older object or existing local keeps
+the complete younger bump interval live. An owned return or closure environment
+retains its earlier graph; this does not infer raw pointer lifetimes.
+
+`iter(collection)` constructs an owned cursor over a typed array or UTF-8 string.
+`.more` is a read-only i64 predicate; `next(cursor)` advances exactly once and
+returns the exact element type (Unicode scalar i64 for UTF-8). Exhaustion exits
+81. Iterator parameters use `iter[ElementType]`. Copies share one cursor. The
+cursor retains its collection across calls and scopes, and cannot capture a
+secret or cross an OS-thread boundary.
+
+
+### Bounded generic IR and static traits (Linux x86-64)
+
+`generic` parses a body once into typed expression IR. Instantiation substitutes
+type nodes and emits a native body; it never edits or reparses source text.
+
+```sov
+trait Addable:
+    add left Self right Self returns Self
+
+add_u8 left u8 right u8:
+    return left + right
+
+impl Addable for u8:
+    add add_u8
+
+generic combine[T: Addable] left T right T:
+    return T.add(left, right)
+
+generic first[T] values array[T]:
+    return values[0]
+
+main:
+    print combine[u8](u8(20), u8(22))
+```
+
+Each generic has one explicit type parameter, an optional trait bound, up to
+six exactly typed value parameters, and a single `return expression` body.
+Expressions support parameter reads, integer literals, explicit scalar/type
+constructors, exact arithmetic/comparison, named fields, checked array reads,
+trait methods, generic sum construction and primitive `?`. Type patterns
+include nested arrays, iterators and generic sums. Different concrete types
+produce different native specializations; repeated uses in one enclosing task
+reuse its native specialization. Bounds are 256 specializations per compilation,
+65,535 expression nodes, 4,096 type-pattern nodes and expression/type depth 48.
+
+A trait declares up to eight methods using `Self` arguments and a `Self`
+result. An `impl Trait for Type:` maps every method exactly once to an already
+defined safe native task with the exact arity and types. All methods must be
+present before use. Dispatch is static, with no dictionary, virtual call or
+implicit conversion. There are at most 128 implementations. Private trait,
+generic, type and implementation-target visibility follows module boundaries.
+Exceptions from trait targets propagate before subsequent generic arithmetic.
+Secret-producing trait targets, missing bounds, duplicate methods/implementations,
+mismatched signatures and secret generic arguments are rejected.
+
+### Native state-machine async (Linux x86-64)
+
+```sov
+async consumer input chan[i64]:
+    value: await(input)
+    yield
+    return value + 1
+
+async producer output chan[i64]:
+    send(output, 41)
+    return 0
+
+main:
+    input: chan(i64, 1)
+    result: consumer(input)
+    producer_result: producer(input)
+    print await(result)
+    print await(producer_result)
+```
+
+Calling an `async` task creates an owned typed future. Each suspension records
+a native continuation and snapshots its bounded local slots; resumption uses
+that state, with no coroutine stack or source transformation. `yield` is a
+complete statement. `await(future)` returns its exact task result or propagates
+its typed exception. `poll(future)` makes one scheduler turn and reports i64
+0/1 for pending/completed. Repeated awaits of a completed future return its
+stored result without repeating side effects or defers.
+
+Each OS thread has its own GS-owned ready list. Synchronous `await` drives the
+list; inside an async task a pending future/channel read suspends only that
+machine. `send` inside async suspends on a full channel, preserving its already
+evaluated handle/value; ordinary synchronous sends retain futex backpressure.
+Direct `await(channel)` returns the channel's exact scalar type. Defers run at
+their ordinary lexical exits and completion, never on suspension.
+
+Suspending `await` and `send` must be complete statements or the whole assigned
+expression; pending arithmetic/argument temporaries are rejected. Async tasks
+reject explicit `scoped` regions, `secret` locals/arguments, raw slice parameters,
+and native function-reference conversion. Owned arguments/locals/results retain
+their graphs. Futures cannot cross an OS-thread boundary; a worker can create
+and await its own futures. Concrete future parameters use `future[task]`.
+Bounds are 8,192 snapshot slots and 4,096 suspension sites per compilation.
+The ready list and completed future storage have process lifetime.

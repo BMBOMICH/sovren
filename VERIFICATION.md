@@ -4839,3 +4839,127 @@ After this stage, 175/175 values, 25/25 effects, 18/18 native thread cases and
 matches three fresh self-host generations; independent seed builds match.
 The unchanged ARM64 self-host chain and launcher build pass. This certifies
 no new language behavior on ARM64 and no eight-thread performance target.
+
+## Agent 7: nested ownership, sealed graphs and iterators — November 27, 2026
+
+The composite gate covers typed nested arrays, structs and payloads, owned
+closure captures, scoped escape rejection and publication into older owners.
+Native iterators retain arrays/UTF-8 collections and preserve exact element
+types. Non-i64 return fallthrough is checked against the parsed CFG.
+
+Fresh aggregate secrets are locked as a complete graph and registered in
+per-thread storage for complete wiping at task exit. The gate observes the
+entire retired allocation, including repeated secret declarations in a loop,
+and rejects public aliases, publication and return of those graphs. This also
+exposed and repaired a native fallback bug: a memory store must reserve a frame
+even if the stored local is never subsequently loaded.
+
+The 34-case composite gate and retained value/effect/thread/FFI/native gates
+are recorded in the wt7 evidence reports. Generics/traits, state-machine async
+and measured thread scaling remain work in progress after this checkpoint.
+
+
+## Agent 7: final Linux x86-64 language qualification — November 27, 2026
+
+The assigned language implementation is complete within the canonical bounds in
+SYNTAX.md and tools/fast/P5_NATIVE_VALUES.md. This closes nested typed
+arrays/structs/sums, owned captures and iterators, fresh secret-graph sealing and
+wiping, checked typed return paths, parsed generic expression/type IR and static
+traits, native async continuations with typed await and channel backpressure,
+and scalar C ABI callback adapters. No syntax aliases, implicit coercions,
+source-body reparsing/rewriting, Sovren compiler modes, optimization flags or disk
+caches were added. These are Linux x86-64 features; the retained ARM64 bootstrap
+is not verification of new P5 syntax or semantics on ARM64.
+
+The promoted compiler is 760,892 bytes, SHA-256
+`95cc8c02ba48c1f88dc5fa5c2f3ca540052c96c6503417aa5ebddebfb5cb1988`.
+The canonical core SHA-256 is
+`46ca927505eb744f89de47da9f24c708780f50ebccf16b472371646cc3550bce`;
+the runtime SHA-256 is
+`51c3df52e027a988ff8fc01d2d2cd6899b03ff20acaa1830d2ba7272e3d5b507`.
+Every result below used this image in fresh compiler/program processes. Builds
+and tests held the shared flock, retried lock timeouts, used the 1 GiB virtual
+memory cap and disabled core dumps/bytecode caches. Individual gates were
+bounded by timeout -k 2s 15s. No master_gate.py --quick run was used.
+
+| Semantic suite | Passed | Evidence in tools/fast/evidence/ |
+| --- | ---: | --- |
+| Checked values, exact scalars, payload match, propagation, captures, UTF-8 | 188/188 | wt7-values.json |
+| Nested composites, owned regions, secret graphs and iterators | 34/34 | wt7-composites.json |
+| Typed exceptions, propagation and cleanup | 25/25 | wt7-effects.json |
+| OS threads, typed channels and isolation | 25/25 | wt7-threads.json |
+| C ABI, dynamic linking and actual RELRO protection | 30/30 | wt7-ffi.json |
+| Generic IR, generic sums and static traits | 41/41 | wt7-generics.json |
+| Native async state machines, await, backpressure and exceptions | 31/31 | wt7-async.json |
+| Total semantic cases | **374/374** | wt7-final.json |
+
+The eight-worker barrier forces every child to publish readiness before the
+parent releases any child. All eight live producers then deliver exactly 800
+messages through a capacity-three shared FIFO, with exact sum and join results.
+The FFI suite separately verifies eight independent C TLS workers, concurrent
+malloc, mixed integer/XMM calls and callbacks, callback-to-C reentry, and a real
+SIGSEGV on attempted loader-protected RELRO modification. Pure native programs
+use clone/CHILD_CLEARTID/futex; user extern programs automatically enter workers
+through registered pthreads for independent C FS/TLS/libc state. The compiler
+passes standard pthread GOT addresses in descriptors without adding extern
+syntax to the shared runtime, preserving retained facade parsing.
+
+Fresh retained regression gates passed **76/76**, recorded in
+wt7-retained.json. Separate reports confirm native conformance **58/58** and
+specialization/match **32/32**. Both self-host chains passed
+shipped == gen1 == gen2 == gen3, independent x86 seed builds compared equal,
+and the launcher built. ARM64 used QEMU and its existing image
+`34d9ceff8d9ca577175b6b2dfcecddca59aa8ad5be422cc4c7521e7f21f0c992`.
+All 14 container structures passed, Linux local installation/CLI checks passed,
+and regenerated release pins passed their check. The common hello fixture
+keeps its exact output using ordinary print statements, leaving native repeat
+coverage in the P5 suite. The include-limit fixture now avoids newly reserved
+scalar constructor names; its size/count/limit assertions are unchanged.
+Executable launcher modes are recorded for sov and bin/sov.
+
+### Unverified hardware target: eight-thread CPU throughput
+
+**The eight-thread CPU target is FAILED / UNVERIFIED, not passed.** Its gate
+continues to return nonzero on this host. No threshold, workload, repeat count,
+compiler option, oracle or timeout was relaxed. The fixed CPU workload is
+40,000,000 iterations total, at 1/2/4/8 threads, with three fresh processes per
+row, exact C-oracle bytes, and an unchanged minimum 80% of ideal efficiency.
+Blocking work is a separate workload and does not substitute for CPU scaling.
+
+The available machine is an i3-10100 with four physical cores/eight SMT CPUs,
+running shared WSL2. Affinity exposes all CPUs 0..7 and cpu.max has no quota.
+Windows ran vmmemWSL at Idle priority. A reversible check changed it to Normal
+only while holding the shared lock, then restored Idle. Normal priority did
+not resolve the throughput limit. The final Normal-priority measurements are:
+
+| Workload | 1 thread ms | 2 threads ms | 4 threads ms | 8 threads ms | 8-thread speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sovren fixed CPU work | 89.049 | 45.437 | 23.372 | 20.505 | **4.34x, 54.3%** |
+| Independent GCC pthread CPU control | 50.623 | 25.702 | 13.637 | 11.637 | **4.35x, 54.4%** |
+| Sovren blocking work | 402.565 | 201.858 | 101.719 | 51.880 | **7.76x, 97.0%** |
+
+The resource diagnostic measured 3.45, 4.10 and 4.04 effective running CPUs
+for the eight-worker Sovren processes; all output bytes matched the control.
+The barrier/channel check demonstrates eight simultaneously live workers and
+correct concurrent FIFO publication. Both implementations show the same CPU scaling limit;
+this evidence does not certify eight independent cores of CPU capacity.
+A dedicated, uncontended native Linux host with at least eight physical cores
+is not available in this local session and is required for reliable target
+qualification. Until that hardware check passes, CPU linearity through eight
+threads remains unverified. This is the only remaining assignment qualification;
+no language implementation item is deferred to that host.
+
+wt7-scaling.json and wt7-scaling-normal-miss.json retain the final failure;
+wt7-host-priority.json records the successful restoration. The three final
+Idle-priority failures are retained in wt7-scaling-final-miss*.json, and the
+older 77.8% efficiency miss remains in wt7-scaling-miss.json. The resource
+diagnostic is wt7-scaling-resources.json. An earlier different-image successful
+measurement is not promoted over these current-image misses. Historical
+retained-gate failures remain in wt7-retained-initial.json. wt7-final.json
+summarizes the functional passes with cpu_target_met=false.
+
+The broader master-plan compiler-size and translation targets are also not
+claimed: this compiler exceeds 100 KB, and the fresh retained size gate reports
+116 ms self-translation (7.0 MB/s), versus the recorded 2.5–3.3 ms / 90–150 MB/s
+target. A retained gate's zero exit status is not a claim that those reported
+performance targets were met.

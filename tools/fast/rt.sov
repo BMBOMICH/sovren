@@ -1333,7 +1333,7 @@ _sov_slice p n:
             return _sov_die("sovren: invalid slice pointer (", p, ")\n", 75)
         if p > 9223372036854775807 - n
             return _sov_die("sovren: slice address overflow (", n, ")\n", 75)
-    d: _sov_alloc(16)
+    d: _sov_owned(16)
     poke_i64(d, 0, p)
     poke_i64(d, 8, n)
     return d
@@ -1345,7 +1345,7 @@ _sov_array n width:
         return _sov_oom(n)
     bytes: n * width
     # One owned allocation: no independent backing-buffer lifetime.
-    d: _sov_alloc(16 + bytes)
+    d: _sov_owned(16 + bytes)
     p: d + 16
     poke_i64(d, 0, p)
     poke_i64(d, 8, n)
@@ -1402,7 +1402,7 @@ _sov_utf8n bytes:
         decoded: _sov_utf8_decode(p, n, at)
         at: at + bshr(decoded, 32)
         chars: chars + 1
-    d: _sov_alloc(25 + n)
+    d: _sov_owned(25 + n)
     out: d + 24
     poke_i64(d, 0, out)
     poke_i64(d, 8, n)
@@ -1506,7 +1506,7 @@ _sov_spawn d:
     poke_i64(d, 8, stack)
     poke_i64(d, 0, 0)
     unsafe:
-        tid: thread_start(addr_of _sov_entry, d, stack + 1052672, d)
+        tid: thread_start(peek_i64(d, 120), d, stack + 1052672, d)
     if tid < 0
         return _sov_ntdie()
     return d
@@ -1577,3 +1577,252 @@ _sov_chrcv c:
         dummy: _sov_ntunlock(c)
         dummy: syscall(202, c + 40, 128, band(sequence, 4294967295), 0, 0, 0)
     return 0
+
+# Owned values share a thread's bump window. Publication into an older object
+# raises exactly those younger scope marks that would invalidate the edge.
+_sov_owned n:
+    return _sov_bump_alloc(n)
+_sov_publi destination value:
+    if value >= rt_base and value < rt_base + rt_off
+        owner: 0 - 1
+        if destination >= rt_base and destination < rt_base + rt_off
+            owner: destination - rt_base
+        offset: value - rt_base
+        i: rt_mtop - 1
+        as long as i >= 0
+            mark: peek_i64(rt_marks, i * 8)
+            if mark >= 0 and mark > owner and mark <= offset
+                poke_i64(rt_marks, i * 8, rt_off)
+            i: i - 1
+    if destination > 0
+        poke_i64(destination, 0, value)
+    return value
+_sov_arrfi n value:
+    a: _sov_array(n, 8)
+    i: 0
+    as long as i < n
+        dummy: _sov_publi(peek_i64(a, 0) + i * 8, value)
+        i: i + 1
+    return a
+
+_sov_sebeg:
+    dummy: _sov_heap()
+    return rt_base + rt_off
+_sov_seend start:
+    n: rt_base + rt_off - start
+    if n <= 0
+        return _sov_ntdie()
+    if _sov_secret_lockdown(start, n) is not 3
+        return _sov_ntdie()
+    if syscall(157, 3, 0, 0, 0, 0, 0) is not 0
+        return _sov_ntdie()
+    record: _sov_owned(24)
+    tls: _sov_tls_base()
+    poke_i64(record, 0, peek_i64(tls, 128))
+    poke_i64(record, 8, start)
+    poke_i64(record, 16, n)
+    poke_i64(tls, 128, record)
+    dummy: _sov_publi(0, start)
+    return n
+
+_sov_itnew source mode width:
+    d: _sov_owned(40)
+    poke_i64(d, 0, source)
+    poke_i64(d, 8, 0)
+    poke_i64(d, 16, mode)
+    poke_i64(d, 24, width)
+    return d
+_sov_itmor d:
+    source: peek_i64(d, 0)
+    count: peek_i64(source, 8)
+    if peek_i64(d, 16) is 1
+        count: peek_i64(source, 16)
+    return peek_i64(d, 8) < count
+_sov_itget d:
+    if _sov_itmor(d) is 0
+        return _sov_die("sovren: exhausted iterator (", 0, ")\n", 81)
+    source: peek_i64(d, 0)
+    index: peek_i64(d, 8)
+    poke_i64(d, 8, index + 1)
+    if peek_i64(d, 16) is 1
+        poke_i64(d, 32, _sov_utf8i(source, index))
+        return d + 32
+    return peek_i64(source, 0) + index * peek_i64(d, 24)
+
+_sov_smark:
+    return peek_i64(_sov_tls_base(), 128)
+_sov_scler mark:
+    tls: _sov_tls_base()
+    record: peek_i64(tls, 128)
+    as long as record is not mark
+        if record is 0
+            return _sov_ntdie()
+        previous: peek_i64(record, 0)
+        dummy: _sov_wipe(peek_i64(record, 8), peek_i64(record, 16))
+        dummy: _sov_wipe(record - 32, 64)
+        record: previous
+    poke_i64(tls, 128, mark)
+    return 0
+
+# Futures contain code state and a bounded snapshot of native local slots.
+# One GS-owned ready list per OS thread cooperatively resumes ready machines.
+_sov_afnew entry count:
+    d: _sov_owned(128 + count * 8)
+    i: 0
+    as long as i < 128 + count * 8
+        poke_byte(d, i, 0)
+        i: i + 1
+    poke_i64(d, 0, entry)
+    poke_i64(d, 64, count)
+    tls: _sov_tls_base()
+    poke_i64(d, 48, peek_i64(tls, 136))
+    poke_i64(tls, 136, d)
+    dummy: _sov_publi(0, d)
+    return d
+_sov_afsav d frame count continuation:
+    i: 0
+    as long as i < count
+        value: peek_i64(frame, 0 - (i + 1) * 8)
+        poke_i64(d, 128 + i * 8, value)
+        dummy: _sov_publi(0, value)
+        i: i + 1
+    poke_i64(d, 8, continuation)
+    poke_i64(d, 16, 0)
+    return 0
+_sov_afend d value failed:
+    tls: _sov_tls_base()
+    poke_i64(d, 24, value)
+    dummy: _sov_publi(0, value)
+    poke_i64(d, 16, 2)
+    if failed is not 0
+        poke_i64(d, 16, 4)
+        thrown: peek_i64(tls, 112)
+        poke_i64(d, 32, thrown)
+        poke_i64(d, 40, peek_i64(tls, 120))
+        dummy: _sov_publi(0, thrown)
+    return 0
+_sov_afrdy d:
+    status: peek_i64(d, 16)
+    return status is 2 or status is 4
+_sov_afval d:
+    if _sov_afrdy(d) is 0
+        return _sov_ntdie()
+    if peek_i64(d, 16) is 4
+        tls: _sov_tls_base()
+        poke_i64(tls, 112, peek_i64(d, 32))
+        poke_i64(tls, 120, peek_i64(d, 40))
+        poke_i64(tls, 104, 1)
+    return peek_i64(d, 24)
+_sov_afturn:
+    tls: _sov_tls_base()
+    d: peek_i64(tls, 136)
+    pending: peek_i64(tls, 104)
+    value: peek_i64(tls, 112)
+    kind: peek_i64(tls, 120)
+    as long as d is not 0
+        next: peek_i64(d, 48)
+        if peek_i64(d, 16) is 0
+            poke_i64(d, 16, 3)
+            poke_i64(tls, 104, 0)
+            unsafe:
+                dummy: cfunc(peek_i64(d, 0), d)
+        d: next
+    poke_i64(tls, 112, value)
+    poke_i64(tls, 120, kind)
+    poke_i64(tls, 104, pending)
+    return 0
+_sov_afwai d:
+    as long as _sov_afrdy(d) is 0
+        dummy: _sov_afturn()
+        if _sov_afrdy(d) is 0
+            dummy: syscall(24, 0, 0, 0, 0, 0, 0)
+    return _sov_afval(d)
+_sov_afpol d:
+    dummy: _sov_afturn()
+    return _sov_afrdy(d)
+_sov_afrcv c d:
+    if peek_i64(c, 56) is not 8245933069871836995
+        return _sov_ntdie()
+    dummy: _sov_ntlock(c)
+    count: peek_i64(c, 8)
+    if count is 0
+        dummy: _sov_ntunlock(c)
+        return 0
+    head: peek_i64(c, 16)
+    poke_i64(d, 80, peek_i64(c, 4096 + head * 8))
+    poke_i64(c, 4096 + head * 8, 0)
+    poke_i64(c, 16, (head + 1) % peek_i64(c, 32))
+    poke_i64(c, 8, count - 1)
+    dummy: atomic_add(c + 48, 1)
+    dummy: _sov_ntunlock(c)
+    dummy: syscall(202, c + 48, 129, 2147483647, 0, 0, 0)
+    return 1
+
+# A full channel suspends its producer; it never parks the scheduler thread.
+_sov_afsnd c value:
+    if peek_i64(c, 56) is not 8245933069871836995
+        return _sov_ntdie()
+    dummy: _sov_ntlock(c)
+    count: peek_i64(c, 8)
+    capacity: peek_i64(c, 32)
+    if count >= capacity
+        dummy: _sov_ntunlock(c)
+        return 0
+    tail: peek_i64(c, 24)
+    poke_i64(c, 4096 + tail * 8, value)
+    poke_i64(c, 24, (tail + 1) % capacity)
+    poke_i64(c, 8, count + 1)
+    dummy: atomic_add(c + 40, 1)
+    dummy: _sov_ntunlock(c)
+    dummy: syscall(202, c + 40, 129, 2147483647, 0, 0, 0)
+    return 1
+
+# C-library programs enter workers through pthreads, which register FS/C TLS,
+# robust lists and libc thread state. Sovren's private arena still uses GS.
+_sov_pentr d:
+    tls: _sov_tls_start(33554432)
+    poke_i64(d, 136, tls)
+    unsafe:
+        value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
+    poke_i64(d, 16, value)
+    poke_i64(d, 24, peek_i64(tls, 104))
+    poke_i64(d, 88, peek_i64(tls, 112))
+    poke_i64(d, 96, peek_i64(tls, 120))
+    poke_i64(tls, 104, 0)
+    dummy: _sov_ntfree()
+    # Keep GS valid through native epilogues and libc's thread return. The
+    # joining parent releases it only after pthread_join confirms termination.
+    return 0
+_sov_pspaw d:
+    if peek_i64(d, 104) is not 8245933069871837011
+        return _sov_ntdie()
+    unsafe:
+        if cfunc(peek_i64(d, 176), d + 256) is not 0
+            return _sov_ntdie()
+        if cfunc(peek_i64(d, 184), d + 256, 1048576) is not 0
+            return _sov_ntdie()
+        if cfunc(peek_i64(d, 192), d + 256, 4096) is not 0
+            return _sov_ntdie()
+        rc: cfunc(peek_i64(d, 160), d + 128, d + 256, peek_i64(d, 120), d)
+        dummy: cfunc(peek_i64(d, 200), d + 256)
+    if rc is not 0
+        return _sov_ntdie()
+    return d
+_sov_pjoin d:
+    if peek_i64(d, 104) is not 8245933069871837011
+        return _sov_ntdie()
+    if atomic_cas(d + 112, 0, 1) is not 0
+        return _sov_ntdie()
+    unsafe:
+        rc: cfunc(peek_i64(d, 168), peek_i64(d, 128), 0)
+    if rc is not 0
+        return _sov_ntdie()
+    value: peek_i64(d, 16)
+    dummy: syscall(11, peek_i64(d, 136), 4096, 0, 0, 0, 0)
+    tls: _sov_tls_base()
+    if peek_i64(d, 24) is not 0
+        poke_i64(tls, 112, peek_i64(d, 88))
+        poke_i64(tls, 120, peek_i64(d, 96))
+        poke_i64(tls, 104, 1)
+    poke_i64(d, 104, 0)
+    return value

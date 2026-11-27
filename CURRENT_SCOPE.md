@@ -11,3 +11,15 @@ certifications describe their recorded hashes and should not be read as
 fresh verification of the current checkout. Cross-target rollout,
 translation parity, advanced language coverage, and the full crypto audit
 remain open.
+
+The Linux x86-64 canonical core additionally implements the bounded P5 typed
+language, generic/trait specialization, owned closures and iterators, UTF-8,
+exceptions, clone/futex threads and typed channels, native async state machines,
+and scalar System V C ABI/dynamic linking. The checked grammar and limits are
+in [SYNTAX.md](SYNTAX.md) and [tools/fast/P5_NATIVE_VALUES.md](tools/fast/P5_NATIVE_VALUES.md).
+Agent 7's fresh semantic suites passed 374/374 cases and retained gates 76/76.
+The eight-thread CPU throughput target remains failed/unverified on the
+available shared four-core/eight-SMT-CPU WSL2 host; blocking scaling is measured
+separately. [VERIFICATION.md](VERIFICATION.md) records the exact evidence and
+unavailable hardware qualification. New P5 behavior on other target backends
+is not certified by their retained bootstrap/container checks.
