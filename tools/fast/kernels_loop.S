@@ -1646,6 +1646,88 @@ pop rax
     punpcklbw xmm14,xmm14
     punpcklwd xmm14,xmm14
     pshufd xmm14,xmm14,0
+    # An OS-enabled AVX2 prefix keeps four exact qword lanes. CPU tests
+    # precede every AVX instruction; live XMM2..13 remain untouched.
+    cmp r8,128
+    jl .Lbyte12_sse
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    xor eax,eax
+    cpuid
+    cmp eax,7
+    jb .Lbyte12_noavx
+    mov eax,1
+    cpuid
+    and ecx,0x1c000000
+    cmp ecx,0x1c000000
+    jne .Lbyte12_noavx
+    xor ecx,ecx
+    xgetbv
+    and eax,6
+    cmp eax,6
+    jne .Lbyte12_noavx
+    mov eax,7
+    xor ecx,ecx
+    cpuid
+    test ebx,32
+    jz .Lbyte12_noavx
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    vpbroadcastb ymm14,xmm14
+    vpxor ymm15,ymm15,ymm15
+    vpxor ymm1,ymm1,ymm1
+    mov r9,r10
+    lea r8,[r11-127]
+.Lbyte12_avx128:
+    vpcmpeqb ymm0,ymm14,[rdi+r10+0]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+32]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+64]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+96]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    add r10,128
+    cmp r10,r8
+    jl .Lbyte12_avx128
+    lea r8,[r11-31]
+    cmp r10,r8
+    jge .Lbyte12_avxfold
+.Lbyte12_avx32:
+    vpcmpeqb ymm0,ymm14,[rdi+r10]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    add r10,32
+    cmp r10,r8
+    jl .Lbyte12_avx32
+.Lbyte12_avxfold:
+    vextracti128 xmm0,ymm15,1
+    vpaddq xmm15,xmm15,xmm0
+    vpsrldq xmm0,xmm15,8
+    vpaddq xmm15,xmm15,xmm0
+    vmovq rcx,xmm15
+    add rax,rcx
+    vzeroupper
+    jmp .Lbyte12_done
+.Lbyte12_noavx:
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+.Lbyte12_sse:
     # Only xmm0/xmm1/xmm14/xmm15 are scratch in vector prefixes.
     # Convert each compare mask to byte 0/1 using SSE2 subtraction, then
     # retain two exact qword sums until the vector prefix is complete.
@@ -1691,6 +1773,91 @@ pop rax
     punpcklbw xmm14,xmm14
     punpcklwd xmm14,xmm14
     pshufd xmm14,xmm14,0
+    # An OS-enabled AVX2 prefix keeps four exact qword lanes. CPU tests
+    # precede every AVX instruction; live XMM2..13 remain untouched.
+    cmp r8,128
+    jl .Lbyte13_sse
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    xor eax,eax
+    cpuid
+    cmp eax,7
+    jb .Lbyte13_noavx
+    mov eax,1
+    cpuid
+    and ecx,0x1c000000
+    cmp ecx,0x1c000000
+    jne .Lbyte13_noavx
+    xor ecx,ecx
+    xgetbv
+    and eax,6
+    cmp eax,6
+    jne .Lbyte13_noavx
+    mov eax,7
+    xor ecx,ecx
+    cpuid
+    test ebx,32
+    jz .Lbyte13_noavx
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    vpbroadcastb ymm14,xmm14
+    vpxor ymm15,ymm15,ymm15
+    vpxor ymm1,ymm1,ymm1
+    mov r9,r10
+    lea r8,[r11-127]
+.Lbyte13_avx128:
+    vpcmpeqb ymm0,ymm14,[rdi+r10+0]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+32]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+64]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    vpcmpeqb ymm0,ymm14,[rdi+r10+96]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    add r10,128
+    cmp r10,r8
+    jl .Lbyte13_avx128
+    lea r8,[r11-31]
+    cmp r10,r8
+    jge .Lbyte13_avxfold
+.Lbyte13_avx32:
+    vpcmpeqb ymm0,ymm14,[rdi+r10]
+    vpsubb ymm0,ymm1,ymm0
+    vpsadbw ymm0,ymm0,ymm1
+    vpaddq ymm15,ymm15,ymm0
+    add r10,32
+    cmp r10,r8
+    jl .Lbyte13_avx32
+.Lbyte13_avxfold:
+    vextracti128 xmm0,ymm15,1
+    vpaddq xmm15,xmm15,xmm0
+    vpsrldq xmm0,xmm15,8
+    vpaddq xmm15,xmm15,xmm0
+    vmovq rcx,xmm15
+    mov rdx,r10
+    sub rdx,r9
+    sub rdx,rcx
+    add rax,rdx
+    vzeroupper
+    jmp .Lbyte13_done
+.Lbyte13_noavx:
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+.Lbyte13_sse:
     # Only xmm0/xmm1/xmm14/xmm15 are scratch in vector prefixes.
     # Convert each compare mask to byte 0/1 using SSE2 subtraction, then
     # retain two exact qword sums until the vector prefix is complete.

@@ -17582,9 +17582,24 @@ lir_x_vec_match head n:
   if lir_x_vec_linear(head,n) > 0
     return lir_vec_k
   return lir_x_vec_byte(head,n)
-# The cost gate may choose lowering for an integer task only when all of its
-# loops have a vector prefix.  One copy inside a large scalar loop nest is not
-# a reason to override the existing spill-cost decision for the whole task.
+# A vector loop may share its task with short setup loops. The same affine
+# proof used by BCE proves an immutable <=64 bound, nonnegative start and
+# positive checked induction; these small bodies cannot dominate the vector
+# loop's spill cost. Unknown/large scalar loops retain the old cost decision.
+lir_x_vec_small f n head edge:
+  lvs_proof: lir_x_bc_prove(f,n,head,edge,0)
+  if lvs_proof is 0
+    return 0
+  lvs_br: band(lvs_proof,4194303) - 1
+  lvs_cv: band(bshr(peek_i64(ir_base + lvs_br * 16,8),32),16777215)
+  lvs_cmp: lir_x_vdef(lvs_cv)
+  if lvs_cmp < head or lvs_cmp >= edge
+    return 0
+  lvs_bound: band(bshr(peek_i64(ir_base + lvs_cmp * 16,8),32),16777215)
+  lvs_count: lir_x_uconst(lvs_bound)
+  if lvs_count < 0 or lvs_count > 64
+    return 0
+  return 1
 lir_x_vec_task f n:
   lvt_seen: 0
   lvt_j: f
@@ -17597,8 +17612,10 @@ lir_x_vec_task f n:
           lvt_h: peek_i64(arena + IR_LROW_AT,lvt_t * 8)
           if lvt_h < lvt_j
             if lir_x_vec_match(lvt_h,n) is 0
-              return 0
-            lvt_seen: 1
+              if lir_x_vec_small(f,n,lvt_h,lvt_j) is 0
+                return 0
+            if not
+              lvt_seen: 1
     lvt_j: lvt_j + 1
   return lvt_seen
 # First-source resolution runs with i/n/s saved on the vector argument stack.
@@ -17726,88 +17743,232 @@ lir_x_vec_code11:
   return 0
 
 lir_x_vec_code12:
-  poke_i64(code,clen,154516008895821)
+  poke_i64(code,clen,468976334439757)
   clen: clen + 8
-  poke_i64(code,clen,37029420568497408)
+  poke_i64(code,clen,117531263907745024)
   clen: clen + 8
   poke_i64(code,clen,14999605626345947136)
   clen: clen + 8
-  poke_i64(code,clen,9604057580111954761)
+  poke_i64(code,clen,113025461998093129)
   clen: clen + 8
-  poke_i64(code,clen,18446743769976043712)
+  poke_i64(code,clen,5194471988483588096)
   clen: clen + 8
-  poke_i64(code,clen,13918735837958242303)
+  poke_i64(code,clen,18446744073709551545)
   clen: clen + 8
-  poke_i64(code,clen,1100116773413402956)
+  poke_i64(code,clen,1135251582895081599)
+  clen: clen + 8
+  poke_i64(code,clen,1100116359171372674)
   clen: clen + 8
   poke_i64(code,clen,7419223054844622446)
   clen: clen + 8
   poke_i64(code,clen,8074748965421125445)
   clen: clen + 8
-  poke_i64(code,clen,5620473708849529078)
+  poke_i64(code,clen,141804809289974)
   clen: clen + 8
-  poke_i64(code,clen,4824464898279723401)
+  poke_i64(code,clen,5764607527489376000)
   clen: clen + 8
-  poke_i64(code,clen,8362974939778936591)
+  poke_i64(code,clen,9485161083331301715)
   clen: clen + 8
-  poke_i64(code,clen,17874618463542011590)
+  poke_i64(code,clen,1050154043384)
   clen: clen + 8
-  poke_i64(code,clen,17730503236811450056)
+  poke_i64(code,clen,9341045069794247096)
   clen: clen + 8
-  poke_i64(code,clen,9460367181452961480)
+  poke_i64(code,clen,70229226460020961)
   clen: clen + 8
-  poke_i64(code,clen,7410528885488292034)
+  poke_i64(code,clen,241364530626560)
   clen: clen + 8
-  poke_i64(code,clen,8290917349540630348)
+  poke_i64(code,clen,16178002989423341824)
   clen: clen + 8
-  poke_i64(code,clen,5258654119079839967)
+  poke_i64(code,clen,57004244883505926)
   clen: clen + 8
-  poke_i64(code,clen,859015008513)
-  clen: clen + 5
+  poke_i64(code,clen,3530822107987968000)
+  clen: clen + 8
+  poke_i64(code,clen,36026045304777)
+  clen: clen + 8
+  poke_i64(code,clen,6485183466458844928)
+  clen: clen + 8
+  poke_i64(code,clen,17760082856250989401)
+  clen: clen + 8
+  poke_i64(code,clen,17290944047376318916)
+  clen: clen + 8
+  poke_i64(code,clen,9314443819699752393)
+  clen: clen + 8
+  poke_i64(code,clen,17709586417598702020)
+  clen: clen + 8
+  poke_i64(code,clen,415951807165350136)
+  clen: clen + 8
+  poke_i64(code,clen,1676592563186104532)
+  clen: clen + 8
+  poke_i64(code,clen,17797598735039317280)
+  clen: clen + 8
+  poke_i64(code,clen,982282766731560385)
+  clen: clen + 8
+  poke_i64(code,clen,13905134077039035508)
+  clen: clen + 8
+  poke_i64(code,clen,17929962363389672901)
+  clen: clen + 8
+  poke_i64(code,clen,14222393206008291780)
+  clen: clen + 8
+  poke_i64(code,clen,14249942265781876981)
+  clen: clen + 8
+  poke_i64(code,clen,36242657566577669)
+  clen: clen + 8
+  poke_i64(code,clen,5596141185611399168)
+  clen: clen + 8
+  poke_i64(code,clen,1980952962488419213)
+  clen: clen + 8
+  poke_i64(code,clen,17709586417598702020)
+  clen: clen + 8
+  poke_i64(code,clen,415951807165350136)
+  clen: clen + 8
+  poke_i64(code,clen,4128992453167020244)
+  clen: clen + 8
+  poke_i64(code,clen,17886465262537243842)
+  clen: clen + 8
+  poke_i64(code,clen,8773510122082256129)
+  clen: clen + 8
+  poke_i64(code,clen,14193327329723866995)
+  clen: clen + 8
+  poke_i64(code,clen,14251642433749055841)
+  clen: clen + 8
+  poke_i64(code,clen,6366780742641088504)
+  clen: clen + 8
+  poke_i64(code,clen,15098684987359053158)
+  clen: clen + 8
+  poke_i64(code,clen,8002688678352883021)
+  clen: clen + 8
+  poke_i64(code,clen,7405734246127900420)
+  clen: clen + 8
+  poke_i64(code,clen,7406442332243488527)
+  clen: clen + 8
+  poke_i64(code,clen,7406440133219643151)
+  clen: clen + 8
+  poke_i64(code,clen,1207672003835989828)
+  clen: clen + 8
+  poke_i64(code,clen,1102369084496034125)
+  clen: clen + 8
+  poke_i64(code,clen,639356181468871038)
+  clen: clen + 8
+  poke_i64(code,clen,15060398869597604966)
+  clen: clen + 8
+  poke_i64(code,clen,13107528)
+  clen: clen + 3
   return 0
 lir_x_vec_code13:
-  poke_i64(code,clen,168809660056909)
+  poke_i64(code,clen,488767543739725)
   clen: clen + 8
-  poke_i64(code,clen,40688595265735936)
+  poke_i64(code,clen,122597813488536832)
   clen: clen + 8
   poke_i64(code,clen,14999605626345947136)
   clen: clen + 8
-  poke_i64(code,clen,36182793356084041)
+  poke_i64(code,clen,118092011578884937)
   clen: clen + 8
-  poke_i64(code,clen,5193346088576745472)
+  poke_i64(code,clen,5194471988483588096)
   clen: clen + 8
   poke_i64(code,clen,18446744073709551545)
   clen: clen + 8
-  poke_i64(code,clen,8268953392649947263)
+  poke_i64(code,clen,1135251582895081599)
   clen: clen + 8
-  poke_i64(code,clen,5000955388804490857)
+  poke_i64(code,clen,1100116359171377282)
   clen: clen + 8
-  poke_i64(code,clen,17753487996825788431)
+  poke_i64(code,clen,7419223054844622446)
   clen: clen + 8
-  poke_i64(code,clen,5000685494683518310)
+  poke_i64(code,clen,8074748965421125445)
   clen: clen + 8
-  poke_i64(code,clen,10182024720203902735)
+  poke_i64(code,clen,141804809289974)
   clen: clen + 8
-  poke_i64(code,clen,1658572674117660995)
+  poke_i64(code,clen,5764607527640370944)
   clen: clen + 8
-  poke_i64(code,clen,17226100102252151142)
+  poke_i64(code,clen,9485161083331301715)
   clen: clen + 8
-  poke_i64(code,clen,17226100113056687817)
+  poke_i64(code,clen,1088808749048)
   clen: clen + 8
-  poke_i64(code,clen,1100117222292940480)
+  poke_i64(code,clen,9341045069794247096)
   clen: clen + 8
-  poke_i64(code,clen,4128974860980976084)
+  poke_i64(code,clen,70229226460020961)
   clen: clen + 8
-  poke_i64(code,clen,17977823583326928066)
+  poke_i64(code,clen,251260135276544)
   clen: clen + 8
-  poke_i64(code,clen,5505097350308118886)
+  poke_i64(code,clen,16178002989423341824)
   clen: clen + 8
-  poke_i64(code,clen,9893512284875685391)
+  poke_i64(code,clen,59537519673901830)
   clen: clen + 8
-  poke_i64(code,clen,5245050108632452306)
+  poke_i64(code,clen,3530822107987968000)
   clen: clen + 8
-  poke_i64(code,clen,53249)
-  clen: clen + 2
+  poke_i64(code,clen,36026045304777)
+  clen: clen + 8
+  poke_i64(code,clen,6485183466609839872)
+  clen: clen + 8
+  poke_i64(code,clen,17760082856250989401)
+  clen: clen + 8
+  poke_i64(code,clen,17290944047376318916)
+  clen: clen + 8
+  poke_i64(code,clen,9314443819699752393)
+  clen: clen + 8
+  poke_i64(code,clen,17709586417598702020)
+  clen: clen + 8
+  poke_i64(code,clen,415951807165350136)
+  clen: clen + 8
+  poke_i64(code,clen,1676592563186104532)
+  clen: clen + 8
+  poke_i64(code,clen,17797598735039317280)
+  clen: clen + 8
+  poke_i64(code,clen,982282766731560385)
+  clen: clen + 8
+  poke_i64(code,clen,13905134077039035508)
+  clen: clen + 8
+  poke_i64(code,clen,17929962363389672901)
+  clen: clen + 8
+  poke_i64(code,clen,14222393206008291780)
+  clen: clen + 8
+  poke_i64(code,clen,14249942265781876981)
+  clen: clen + 8
+  poke_i64(code,clen,36242657566577669)
+  clen: clen + 8
+  poke_i64(code,clen,5596141185611399168)
+  clen: clen + 8
+  poke_i64(code,clen,1980952962488419213)
+  clen: clen + 8
+  poke_i64(code,clen,17709586417598702020)
+  clen: clen + 8
+  poke_i64(code,clen,415951807165350136)
+  clen: clen + 8
+  poke_i64(code,clen,4128992453167020244)
+  clen: clen + 8
+  poke_i64(code,clen,17886465262537243842)
+  clen: clen + 8
+  poke_i64(code,clen,8773510122082256129)
+  clen: clen + 8
+  poke_i64(code,clen,14193327329723866995)
+  clen: clen + 8
+  poke_i64(code,clen,5535637855688128865)
+  clen: clen + 8
+  poke_i64(code,clen,14988341067978951209)
+  clen: clen + 8
+  poke_i64(code,clen,6582391668332820677)
+  clen: clen + 8
+  poke_i64(code,clen,9893845358621320792)
+  clen: clen + 8
+  poke_i64(code,clen,1099709476577824209)
+  clen: clen + 8
+  poke_i64(code,clen,14300071490368242799)
+  clen: clen + 8
+  poke_i64(code,clen,14481341535958798182)
+  clen: clen + 8
+  poke_i64(code,clen,14480778585854381926)
+  clen: clen + 8
+  poke_i64(code,clen,14016127802660570214)
+  clen: clen + 8
+  poke_i64(code,clen,5505324525341461776)
+  clen: clen + 8
+  poke_i64(code,clen,16101229866354572815)
+  clen: clen + 8
+  poke_i64(code,clen,92599211690583560)
+  clen: clen + 8
+  poke_i64(code,clen,5245050125952830673)
+  clen: clen + 8
+  poke_i64(code,clen,893374745129)
+  clen: clen + 5
   return 0
 
 lir_x_vec_code14:
