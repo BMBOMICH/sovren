@@ -1705,7 +1705,42 @@ source_sugar p lo z st:
           quote: 0
     q: q + 1
   return 0
+# Validate balanced call/group delimiters before intrinsic argument lowering.
+# Intrinsic parsers deliberately consume their opening parenthesis piecemeal.
+source_parens p q z st state:
+  depth: bshr(state,16)
+  quote: band(bshr(state,8),255)
+  esc: band(state,1)
+  as long as q < z
+    c: peek_byte(p,q)
+    if quote is 0
+      if c is 35
+        leave
+      if c is 34 or c is 39
+        quote: c
+      if c is 40
+        depth: depth + 1
+      if c is 41
+        depth: depth - 1
+        if depth < 0
+          bad: 1
+          bad_at: st + q
+          return 0
+    if not
+      if esc is 1
+        esc: 0
+      if not
+        if c is 92
+          esc: 1
+        if c is quote
+          quote: 0
+    q: q + 1
+  if quote is 0 and depth is not 0
+    bad: 1
+    bad_at: st + q
+  return bor(bshl(depth,16),bor(bshl(quote,8),esc))
 source_lines p n st g:
+  paren_state: 0
   if st is 0
     lno: 0
   lo: 0
@@ -1738,6 +1773,9 @@ source_lines p n st g:
             psc: bor(psc,1)
         if f is lo
           dummy: line_hdr(p,lo,le)
+      if bad is 0
+        if c is not 35 or paren_state is not 0
+          paren_state: source_parens(p,f,le,st,paren_state)
       if sug_n is 0 and c is not 35
         if source_maybe_sugar(p,f,le) is 1
           dummy: source_sugar(p,f,le,st)
@@ -6098,25 +6136,21 @@ sec_analyze n:
   i: 0
   present: 0
   as long as i < n
-    c: peek_byte(src,i)
-    if c is 34 or c is 39
-      i: quote_end(i,n) + 1
-    if not
-      if c is 35
-        i: line_end(i,n)
-      if not
-        wl: word_len(i,n)
-        if wl > 0
-          if kw_is(i,"secret",6) is 1
-            sq: skip_space(i + 6,n)
-            sn: word_len(sq,n)
-            sc: skip_space(sq + sn,n)
-            if sn > 0 and sc < n and peek_byte(src,sc) is 58
-              present: 1
-              leave
-          i: i + wl
-        if not
-          i: i + 1
+    le: line_end(i,n)
+    q: skip_space(i,le)
+    # Only an indented declaration is the secret statement. A task header
+    # such as "derive tc secret out:" merely names an ordinary parameter.
+    if q > i
+      as long as kw_is(q,"defer",5) is 1
+        q: skip_space(q + 5,le)
+      if kw_is(q,"secret",6) is 1
+        sq: skip_space(q + 6,le)
+        sn: word_len(sq,le)
+        sc: skip_space(sq + sn,le)
+        if sn > 0 and sc < le and peek_byte(src,sc) is 58
+          present: 1
+          leave
+    i: le + 1
   if present is 0
     return 0
   sec_state: syscall(222,0,1576960,3,34,0 - 1,0)

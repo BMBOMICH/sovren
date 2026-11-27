@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Apply release acceptance thresholds to fresh, exact-workload measurements.
+
+The measured child must produce a new report in this invocation's temporary
+directory. Historical evidence and a successful measurement process alone
+cannot qualify a performance target.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+
+from common import ROOT, constrain, pins, report, run, sha
+
+INTEGER = ("lcg", "fnv", "fib", "tak", "bintrees18", "sortqs", "findscan",
+           "dict100k", "divbench", "loopsum", "alloc", "strcat", "io")
+PROFILES = tuple("integer-" + n for n in INTEGER) + (
+    "canonical-matmul256", "canonical-math1000", "gemm", "stencil",
+    "memory-8m", "memory-64m", "loop-fpdot", "loop-array_sum",
+    "domain-inventory", "cfi-hardware")
+
+
+def number(value, limit):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 < value <= limit
+
+
+def command(profile, target):
+    base = [sys.executable, "-B", "tools/fast/"]
+    def tool(name, *args):
+        return [*base[:2], base[2] + name + ".py", *args, "--output", str(target)]
+    if profile.startswith("integer-"):
+        return tool("c3_audit", "--only", profile[8:], "--repeat", "3", "--baseline", "compilers/linux/compiler.old-cport")
+    if profile.startswith("canonical-"):
+        return tool("canonical_roofline", "--only", profile[10:], "--repeat", "3")
+    if profile in ("gemm", "stencil"):
+        return tool(profile + "_roofline", "--repeat", "3")
+    if profile.startswith("memory-"):
+        size, operations = (8388608, 32) if profile == "memory-8m" else (67108864, 1)
+        return tool("memory_roofline", "--repeat", "3", "--bytes", str(size), "--operations", str(operations))
+    if profile.startswith("loop-"):
+        return tool("loop_bench", "--only", profile[5:], "--repeat", "3")
+    if profile == "domain-inventory":
+        return tool("agent2_domain_audit", "--inventory-only")
+    if profile == "cfi-hardware":
+        return tool("cfi_hardware")
+    raise ValueError(profile)
+
+
+def verdict(profile, data):
+    rows = []
+    def add(name, passed, **details):
+        rows.append(dict(name=name, passed=bool(passed), **details))
+    if profile == "cfi-hardware":
+        add("hardware-IBT-enforcement", data.get("hardware_ibt_enforced") is True,
+            observation=data, scope="host hardware observation; landing pads alone do not qualify enforcement")
+        return rows
+    add("current-compiler-identity", data.get("compiler_sha256") == sha((ROOT / "compilers/linux/compiler").read_bytes()))
+    if profile.startswith("integer-"):
+        name = profile[8:]
+        measured = data.get("rows", [])
+        add("exact-inventory", len(measured) == 1 and measured[0].get("name") == name)
+        for row in measured:
+            ratio = row.get("ratio")
+            add(name + "-gcc-parity", row.get("byte_equal") is True and number(ratio, 1.0),
+                ratio=ratio, ceiling=1.0, source_sha256=row.get("source_sha256"), twin_sha256=row.get("twin_sha256"))
+            # An incompatible retained baseline is an explicit unavailable gate.
+            # Its successful execution may never be inferred from file presence.
+            old = row.get("old_cport_ratio")
+            add(name + "-old-cport-no-regression", row.get("baseline_byte_equal") is True and number(old, 1.0),
+                ratio=old, ceiling=1.0, baseline_error=row.get("baseline_error"))
+    elif profile.startswith("canonical-"):
+        name = profile[10:]
+        measured = data.get("rows", [])
+        limit = 1.2 if name == "math1000" else 1.0
+        add("exact-inventory", len(measured) == 1 and measured[0].get("name") == name)
+        for row in measured:
+            add(name, row.get("byte_equal") is True and row.get("independent_reference") is True and number(row.get("kernel_ratio"), limit),
+                ratio=row.get("kernel_ratio"), ceiling=limit, source_sha256=row.get("source_sha256"), twin_sha256=row.get("twin_sha256"))
+    elif profile in ("gemm", "stencil"):
+        ratios = data.get("ratios", {})
+        reference = "gcc_blocked" if profile == "gemm" else "gcc_O3_native"
+        add(profile, data.get("all_65536_cells_equal") is True and number(ratios.get(reference), 1.2 if profile == "gemm" else 1.0),
+            ratios=ratios, reference=reference, ceiling=1.2 if profile == "gemm" else 1.0)
+    elif profile.startswith("memory-"):
+        measured = data.get("rows", [])
+        add("exact-inventory", {r.get("name") for r in measured} == {"set", "copy"} and len(measured) == 2)
+        for row in measured:
+            add(row.get("name", "missing"), row.get("byte_equal") is True and number(row.get("ratio"), 1.0),
+                ratio=row.get("ratio"), ceiling=1.0, bytes_per_operation=row.get("bytes_per_operation"), operations=row.get("operations"))
+    elif profile.startswith("loop-"):
+        name = profile[5:]
+        ceiling = 1.2 if name == "fpdot" else 1.0
+        add(name, data.get("workload") == name and bool(data.get("verified_stdout")) and number(data.get("ratio_median"), ceiling),
+            ratio=data.get("ratio_median"), ceiling=ceiling, flags=data.get("sov_flags"), scope=data.get("scope"))
+    elif profile == "domain-inventory":
+        add("full-domain-qualification", data.get("complete") is True and data.get("open_rows") == [],
+            open_rows=data.get("open_rows"), scope="supplementary workloads cannot replace missing canonical fixtures")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    constrain()
+    before = pins()
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="sov-strict-metrics-") as td:
+        target = Path(td) / "measurement.json"
+        cmd = command(args.profile, target)
+        result = run(cmd)
+        rows.append(dict(name="fresh-measurement-process", passed=result["rc"] == 0 and target.is_file(), result=result,
+                         command=cmd))
+        if target.is_file():
+            try:
+                data = json.loads(target.read_bytes())
+                rows.extend(verdict(args.profile, data))
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                rows.append(dict(name="valid-current-report", passed=False, reason=str(error)))
+    return report("strict-" + args.profile, rows, args.output, before,
+                  policy="fresh exact-workload measurement plus explicit release predicate; no performance waiver")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

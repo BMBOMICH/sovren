@@ -19,7 +19,7 @@ def source(cipher, index):
     if cipher == "p256":
         return f"""use p256
 main:
-    p2_init()
+    p2c: p2_init()
     k: _sov_heap_alloc(64)
     out: _sov_heap_alloc(192)
     p2_zero(k, 8)
@@ -35,7 +35,7 @@ main:
             poke_i64(k, i * 8, band(seed, 4294967295))
             i: i + 1
     c1: hw_cycles()
-    p2_pt_mul(out, P2_G, k)
+    p2_pt_mul(p2c, out, p2c + 320, k)
     c2: hw_cycles()
     print cls
     print c1

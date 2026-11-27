@@ -20,6 +20,13 @@ import build_shared
 import build_windows_direct
 import rehost_arm64
 
+VERIFY_ONLY = False
+def promote(source, destination):
+    if VERIFY_ONLY:
+        assert destination.is_file() and source.read_bytes() == destination.read_bytes(), ("stale shipped driver", str(destination))
+        return
+    shutil.copy2(source, destination)
+
 def sha(data): return hashlib.sha256(data).hexdigest()
 def run(args, **kwargs):
     p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, args)], cwd=ROOT,
@@ -80,7 +87,7 @@ def arm(d):
     proof = elf(out, 183)
     destinations = ("compilers/linux/arm64/compiler.hosted", "compilers/android/compiler")
     for name in destinations:
-        shutil.copy2(driver, ROOT / name)
+        promote(driver, ROOT / name)
     return {"driver_sha256": sha(driver.read_bytes()), "image": proof,
             "promoted": list(destinations), "execution": "QEMU Linux user mode",
             "android_native_verified": False}
@@ -111,7 +118,7 @@ def shared(d):
             for rel in ("compilers/linux/arm64-shared-object/compiler", "compilers/android/shared-object/compiler"):
                 dest = ROOT / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(driver, dest)
+                promote(driver, dest)
         rows.append({"arch": arch, "image": info, "fleet_hello": hello_info, "driver_sha256": sha(driver.read_bytes()),
                      "can_load": "glibc dlopen" + (" under QEMU" if runner else ""),
                      "can_execute": "sovren_main returned 42",
@@ -125,7 +132,7 @@ def foreign(d, target):
     image = elf(out, 62)
     assert image["osabi"] == build_foreign.OSABI[target]
     destination = ROOT / "compilers/operating-systems" / target / "compiler"
-    shutil.copy2(driver, destination)
+    promote(driver, destination)
     row.update(image=image, can_emit=True, can_load="unverified on target OS",
                can_execute="unverified on target OS", native_verified=False,
                driver=str(destination.relative_to(ROOT)))
@@ -156,7 +163,7 @@ def pe(d, export_dir):
         if export_dir:
             export_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(image, export_dir / ("sov8-" + name + ".exe"))
-    shutil.copy2(driver, ROOT / "compilers/windows/compiler")
+    promote(driver, ROOT / "compilers/windows/compiler")
     row["images"] = outputs
     row["native_verified"] = False
     row["native_evidence"] = "requires the separate Windows execution evidence with matching image hashes"
@@ -207,12 +214,15 @@ bad: mov $-2,%rax
             "native_verified": "Linux x64 adapter harness only; no foreign kernel claims"}
 
 def main():
+    global VERIFY_ONLY
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--section", choices=("core", "arm", "shared", "foreign", "pe", "bridge-abi"), required=True)
     ap.add_argument("--target", choices=build_foreign.OSABI)
     ap.add_argument("--export-dir", type=Path)
     ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--verify-only", action="store_true", help="compare rebuilt drivers without changing shipped files")
     a = ap.parse_args()
+    VERIFY_ONLY = a.verify_only
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory(prefix="sov8-backends-") as td:

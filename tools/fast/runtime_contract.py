@@ -105,6 +105,12 @@ main:
     print "secret token: 7"
     return 0
 ''', b'secret token: 7\n')
+            case('ordinary-secret-parameter', '''derive tc secret out:
+    return secret + out
+main:
+    print derive(0,20,22)
+    return 0
+''', b'42\n')
         elif args.section == 'memory':
             case('keep-multiple-owners', '''main:
     _sov_arena_save()

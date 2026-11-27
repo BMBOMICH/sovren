@@ -47,11 +47,14 @@ def aead(which):
     groups=json.loads((V/fn).read_text())['testGroups']
     cases=[t for g in groups if g['ivSize']==96 and g['tagSize']==128
            and (which=='gcm' or g['keySize']==256) for t in g['tests']]
+    chosen=cases[START:START+COUNT]
+    assert chosen, "empty vector slice"
     done=0
-    for base in range(0,len(cases),16):
+    for offset in range(0,len(chosen),16):
+        base=START+offset
         text=f'use crypto/{"gcm" if which=="gcm" else "chachapoly"}\n'+PRE+'main:\n'
         expected=bytearray()
-        for t in cases[base:base+16]:
+        for t in chosen[offset:offset+16]:
             text+=val('key',t['key'])+val('iv',t['iv'])+val('aad',t['aad'])+val('ct',t['ct']+t['tag'])
             n=len(bytes.fromhex(t['ct'])); an=len(bytes.fromhex(t['aad'])); kl=len(bytes.fromhex(t['key']))
             text+=f'    pt: _sov_alloc({max(1,n)})\n    _sov_mem_set(pt, 165, {max(1,n)})\n'
@@ -75,7 +78,7 @@ def aead(which):
         text+='    return 0\n'
         out=sov(text)
         assert out==expected,(which,base,out[:80].hex(),expected[:80].hex())
-    print(f'{which}: {done} Wycheproof 96-bit nonce / 128-bit tag cases passed')
+    print(f'{which}: {done} Wycheproof cases {START}..{START+done-1} / {len(cases)} passed')
 def sha():
     text='use crypto/sha256\nuse crypto/hmac\n'+PRE+'main:\n'
     expect=b''

@@ -67,16 +67,17 @@ def fixture(name, certs):
             lines += [f"    print tl13_sh_parse(b, {len(packet)}, o)"]
         return "\n".join(lines + ["    return 0", ""]), [1, 0, 0, 0, 0, 0, 0]
     _, chain, root, host, want = next(r for r in PKIX if r[0] == name)
-    lines = ["use tls", HX, "main:", "    offs: _sov_heap_alloc(64)"]
+    lines = ["use tls", HX, "main:", "    tc: tl_context_new()", "    offs: _sov_heap_alloc(64)"]
     for key in dict.fromkeys((*chain, *((root,) if root else ()))):
         lines.append(f'    {key}: hx("{certs[key]}")')
+        lines.append(f"    registered: tl_cert_register(tc, {key}, {len(bytes.fromhex(certs[key]))})")
     if root:
-        lines.append(f"    dummy: tl_trust_add({root})")
+        lines.append(f"    dummy: tl_trust_add(tc, {root}, {len(bytes.fromhex(certs[root]))})")
     for i, key in enumerate(chain):
         lines.append(f"    poke_i64(offs, {i * 8}, {key})")
-    lines.append(f'    print tl_chain_check(offs, {len(chain)}, "{host}")' if host
-                 else f"    print tl_cert_ca_ok({chain[0]}, 1, 0)")
-    return "\n".join(lines + ["    return 0", ""]), [want]
+    lines.append(f'    print tl_chain_check(tc, offs, {len(chain)}, "{host}")' if host
+                 else f"    print tl_cert_ca_ok(tc, {chain[0]}, 1, 0)")
+    return "\n".join(lines + ["    tl_context_free(tc)", "    return 0", ""]), [want]
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

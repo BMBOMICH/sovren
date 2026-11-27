@@ -68,6 +68,68 @@ def plan():
             add(f"security-tls-{lane}-{case}",
                 [PY, "tools/verification/tls_pkix.py", "--lane", lane, "--case", case],
                 json_output=True)
+    # Every owner gate runs on the integrated compiler, never old audit JSON.
+    for lane in ("x86", "arm"):
+        for section in ("flow", "memory", "ieee", "io", "privacy", "contract"):
+            add(f"security-runtime-{lane}-{section}",
+                [PY, "tools/fast/runtime_contract.py", "--lane", lane, "--section", section],
+                json_output=True)
+    from strict_metrics import PROFILES
+    for profile in PROFILES:
+        add("acceptance-" + profile,
+            [PY, "tools/verification/strict_metrics.py", "--profile", profile], json_output=True)
+    vector_root=ROOT/"tests/gates/fixtures/crypto"
+    populations={}
+    for profile, filename in (("gcm","aes_gcm_test.json"), ("chacha","chacha20_poly1305_test.json"),
+                              ("x25519","x25519_test.json"), ("ed25519","ed25519_test.json"),
+                              ("p256vectors","ecdsa_secp256r1_sha256_test.json")):
+        groups=json.loads((vector_root/filename).read_bytes())["testGroups"]
+        if profile in ("gcm","chacha"):
+            populations[profile]=sum(len(g["tests"]) for g in groups
+                if g["ivSize"]==96 and g["tagSize"]==128 and (profile=="gcm" or g["keySize"]==256))
+        else:
+            populations[profile]=sum(len(g["tests"]) for g in groups)
+    for lane in ("x86","arm64"):
+        arm=["--arm64"] if lane=="arm64" else []
+        for profile,total in populations.items():
+            # Expensive curve cases remain separate bounded processes under QEMU.
+            count=(1 if profile=="p256vectors" else 4 if profile=="ed25519" else 16) if arm else (4 if profile=="p256vectors" else 16)
+            for start in range(0,total,count):
+                add(f"crypto-{lane}-{profile}-{start:04}",
+                    [PY,"tests/gates/crypto_tls_gate.py",profile,*arm,
+                     "--start",start,"--count",min(count,total-start)],
+                    vector_count=min(count,total-start), vector_population=total)
+        for profile in ("aes","sha","p256","rsa","handshake","integration","vaultfile","authfile",
+                        "aeadtiming","tls12","tls","timing","assembly","state"):
+            add(f"crypto-{lane}-{profile}",[PY,"tests/gates/crypto_tls_gate.py",profile,*arm])
+    for profile in ("interop","dudect","dudectfull","throughput"):
+        add("crypto-native-"+profile,[PY,"tests/gates/crypto_tls_gate.py",profile])
+    for section in ("lsp","fmt","project","debug","upgrade","upgrade_tls"):
+        add("tooling-"+section,[PY,"tools/fast/agent8_tooling_gate.py","--section",section],json_output=True)
+    for section in ("core","arm","shared","pe","bridge-abi"):
+        add("backend-"+section,[PY,"tools/fast/agent8_backend_gate.py","--section",section,"--verify-only"],json_output=True)
+    for target in ("dragonfly","freebsd","haiku","illumos","netbsd","openbsd","redox","serenityos","sovrenos"):
+        add("backend-"+target,[PY,"tools/fast/agent8_backend_gate.py","--section","foreign",
+            "--target",target,"--verify-only"],json_output=True)
+    add("backend-wasm",[PY,"tools/verification/wasm.py"],json_output=True)
+    scale=ROOT/"tools/fast/phase3_scale.py"
+    if scale.is_file():
+        # The owner inventory is a literal tuple; parsing does not execute it.
+        tree=ast.parse(scale.read_text())
+        choices=None
+        for node in ast.walk(tree):
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=="add_argument":
+                if any(isinstance(x,ast.Constant) and x.value=="--case" for x in node.args):
+                    for keyword in node.keywords:
+                        if keyword.arg=="choices":
+                            try: choices=ast.literal_eval(keyword.value)
+                            except (ValueError,TypeError): pass
+        if choices is None:
+            # Keep the expected complete inventory explicit; absent cases fail.
+            choices=("imports","source200","globals","defers","fixups","calls","blocks","params",
+                     "values","symbols","visibility","jobs","locals","allocfail","worker-cleanup")
+        for case in choices:
+            add("scale-phase3-"+case,[PY,str(scale),"--case",case],json_output=True)
     # Explicitly avoid the legacy full master entry point and quick mode.
     spec=importlib.util.spec_from_file_location("master_inventory",ROOT/"tools/verification/master_check.py")
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
@@ -117,12 +179,21 @@ def main():
                    f"export TMPDIR={shlex.quote(str(scratch))}; "
                    "timeout -k 2s 15s "+shlex.join(command))
             t0=time.monotonic()
-            try:
-                p=subprocess.run(["flock","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
-                                 cwd=ROOT,capture_output=True,timeout=320)
-                rc=p.returncode;log=(p.stdout+p.stderr).decode(errors="replace").replace(td,"<scratch>")
-            except (OSError,subprocess.TimeoutExpired) as exc:
-                rc=125;log=str(exc)
+            lock_retries=0
+            while True:
+                try:
+                    # Exit 200 is reserved for a lock conflict; the test never ran.
+                    p=subprocess.run(["flock","-E","200","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
+                                     cwd=ROOT,capture_output=True,timeout=320)
+                    if p.returncode==200:
+                        lock_retries+=1
+                        print(f"WAIT {check['id']}: lock timed out; retry {lock_retries}",flush=True)
+                        continue
+                    rc=p.returncode
+                    log=(p.stdout+p.stderr).decode(errors="replace").replace(td,"<scratch>")
+                except (OSError,subprocess.TimeoutExpired) as exc:
+                    rc=125;log=str(exc)
+                break
             payload=None
             if evidence.is_file():
                 try:payload=json.loads(evidence.read_bytes())
@@ -134,7 +205,7 @@ def main():
                 fleet=payload.get("rows",[]) if payload else []
                 passed=passed and len(fleet)==1 and fleet[0]["emit"]=="yes"
             row=dict(id=check["id"],passed=passed,rc=rc,seconds=round(time.monotonic()-t0,4),
-                     command=check["command"],tail=log.splitlines()[-16:])
+                     command=check["command"],tail=log.splitlines()[-16:],lock_retries=lock_retries)
             if payload is not None:
                 # Evidence is retained as audit output only; never an input to a test.
                 row["evidence"]=payload

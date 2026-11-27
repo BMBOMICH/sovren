@@ -47,9 +47,10 @@ def pins(paths=INPUTS):
         path = ROOT / name
         result[name] = sha(path.read_bytes()) if path.is_file() else "MISSING"
     audit = []
-    for base in ("tools/verification", "tools/release", "tools/fast", "tests/conformance", "tests/gates", "bin"):
+    for base in ("tools/verification", "tools/release", "tools/fast", "tests", "bin"):
         for p in sorted((ROOT / base).rglob("*")):
-            if p.is_file() and "evidence" not in p.parts and p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in"):
+            if p.is_file() and not {"evidence", "__pycache__"}.intersection(p.parts) and (
+                    base == "tests" or p.suffix in (".py", ".sh", ".sov", ".c", ".S", ".json", ".in", ".h", ".md")):
                 audit.append(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()))
     for name in ("bootstrap.sh", ".github/workflows/ci.yml", "tools/install_local.py", "tools/release_pins.py",
                  "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
