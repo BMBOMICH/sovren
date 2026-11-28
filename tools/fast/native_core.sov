@@ -13237,6 +13237,8 @@ ips_inline: 0
 ips_const: 0
 IPS_DUMP: 0
 IPS_BODY: 1
+# Bounded E5 composition; private switch for differential gates, no CLI flag.
+BREADTH_PASS: 1
 IPS_RECUR: 1
 IPS_PEEL: 1
 ips_changed: 0
@@ -14267,6 +14269,7 @@ ips_run f n:
   ipsr_out: 0
   ipsr_changed: 0
   ipsr_budget: 256
+  ipsr_credit: 128
   ipsr_cfg: 0
   as long as ipsr_i < n
     ipsr_p: ir_base + ipsr_i * 16
@@ -14292,14 +14295,24 @@ ips_run f n:
           ipsr_arg: ipsr_arity
           ipsr_k: bshr(ipsr_pk,4)
           ipsr_known: 1
+          ipsr_known_count: 0
           as long as ipsr_arg > 0
             ipsr_arg: ipsr_arg - 1
             ipsr_v: peek_i32(arena + IR_ARG_AT,ipsr_k * 4) + 1
             ipsr_val: ips_value(ipsr_v)
             if ipsr_val < 0
               ipsr_known: 0
+            if not
+              ipsr_known_count: ipsr_known_count + 1
             poke_i64(arena + IPS_ARGS,ipsr_arg * 8,ipsr_val)
             ipsr_k: peek_i32(arena + IR_ARG_PV,ipsr_k * 4) - 1
+          # Partially constant linear callees specialize without CFG growth.
+          # Limit added credit to 128 rows total and summaries of 32 rows.
+          if BREADTH_PASS is 1 and ipsr_credit > 0 and ipsr_budget < 68
+            if ipsr_known_count > 0 and ipsr_known is 0
+              if ipsr_count <= 32 and band(ipsr_desc,4096) is 4096
+                ipsr_budget: ipsr_budget + ipsr_credit
+                ipsr_credit: 0
           ipsr_blk: band(bshr(ipsr_w0,24),16777215)
           ipsr_mode: 0 - 1
           ipsr_end: 0 - 1
@@ -15463,6 +15476,8 @@ lir_x_cse_pure op:
   if op < 0 or op > 63
     return 0
   return band(bshr(703070200,op),1)
+# Literal values and SSA identifiers occupy disjoint numbering domains.
+# Local slots, symbols and labels are never interpreted as SSA operands.
 lir_x_cse_h op tw fl u0 u1:
   lch_v: band(op,255) + band(tw,255) * 7 + band(fl,255) * 13
   lch_v: lch_v + band(u0,16777215) * 3 + band(u1,16777215) * 5
@@ -15553,6 +15568,179 @@ lir_x_cse f n:
   if lcv_mv > 0
     lir_iv_ok: 0
   return 0
+# E5 uses a separate source pass: native block-CSE remains the baseline.
+lir_x_gvn_key op v:
+  if BREADTH_PASS is 1 and op >= 3 and op <= 24
+    lck_value: lir_x_imv(v)
+    if lck_value >= 0
+      return lck_value + 16777216
+  return v
+lir_x_gvn_h op tw fl u0 u1:
+  if BREADTH_PASS is 1
+    u0: lir_x_gvn_key(op,u0)
+    u1: lir_x_gvn_key(op,u1)
+  lch_v: band(op,255) + band(tw,255) * 7 + band(fl,255) * 13
+  lch_v: lch_v + band(u0,16777215) * 3 + band(u1,16777215) * 5
+  return band(lch_v,4095)
+lir_x_gvn_same row op tw fl u0 u1:
+  if row < 0
+    return 0
+  if row >= ir_n
+    return 0
+  lcs_w0: peek_i64(ir_base + row * 16,0)
+  lcs_w1: peek_i64(ir_base + row * 16,8)
+  if band(lcs_w0,255) is not op
+    return 0
+  if band(bshr(lcs_w0,8),255) is not tw
+    return 0
+  if band(bshr(lcs_w0,16),255) is not fl
+    return 0
+  if lir_x_gvn_key(op,band(bshr(lcs_w1,8),16777215)) is not lir_x_gvn_key(op,u0)
+    return 0
+  if lir_x_gvn_key(op,band(bshr(lcs_w1,32),16777215)) is not lir_x_gvn_key(op,u1)
+    return 0
+  return 1
+# E5: expose SSA identities without speculating a checked operation.
+# Operand definitions keep their order; DCE retains trapping/effectful inputs.
+lir_x_identities f n:
+  lbi_i: f
+  lbi_count: 0
+  as long as lbi_i < n
+    lbi_p: ir_base + lbi_i * 16
+    lbi_w0: peek_i64(lbi_p,0)
+    lbi_w1: peek_i64(lbi_p,8)
+    lbi_op: band(lbi_w0,255)
+    lbi_a: band(bshr(lbi_w1,8),16777215)
+    lbi_b: band(bshr(lbi_w1,32),16777215)
+    lbi_keep: 0
+    if band(bshr(lbi_w0,16),F_CHK) is 0
+      if lbi_op is 22 or lbi_op is 23 or lbi_op is 11 or lbi_op is 12
+        if lir_x_imv(lbi_b) is 0
+          lbi_keep: lbi_a
+      if lbi_op is 24
+        if lir_x_imv(lbi_b) is 1
+          lbi_keep: lbi_a
+        if lir_x_imv(lbi_a) is 1
+          lbi_keep: lbi_b
+      if lbi_op is 22 or lbi_op is 11 or lbi_op is 12
+        if lir_x_imv(lbi_a) is 0
+          lbi_keep: lbi_b
+    if lbi_keep > 0
+      lbi_flags: band(bshr(lbi_w0,16),255)
+      poke_i64(lbi_p,0,lbi_w0 - lbi_op - lbi_flags * 65536 + IROP_MOV)
+      poke_i64(lbi_p,8,band(lbi_w1,255) + lbi_keep * 256)
+      lbi_count: lbi_count + 1
+    lbi_i: lbi_i + 1
+  if lbi_count > 0
+    lir_iv_ok: 0
+  return lbi_count
+
+# Global value numbering may cross a forward single-predecessor block.
+# A join, loop header, different physical predecessor or any effect barrier
+# starts a new generation. Every retained expression therefore dominates use.
+lir_x_gvn_flow block previous:
+  if block <= previous or block >= cfg_n or previous < 0
+    return 0
+  lcf_edge: peek_i32(arena + P3_CFG_24576,block * 4)
+  if lcf_edge is NONE32
+    return 0
+  if peek_i32(arena + P3_CFG_32768,lcf_edge * 4) is not previous
+    return 0
+  if peek_i32(arena + P3_CFG_557056,lcf_edge * 4) is not NONE32
+    return 0
+  return 1
+
+lir_x_commutative op:
+  if op is 3 or op is 4 or op is 11 or op is 12 or op is 13
+    return 1
+  if op is 22 or op is 24
+    return 1
+  return 0
+
+lir_x_gvn f n:
+  if n <= f
+    return 0
+  lcv_mv: 0
+  lir_cse_gen: lir_cse_gen + 1
+  lcv_ggen: lir_cse_gen
+  lcv_i: f
+  lcv_previous: 0 - 1
+  as long as lcv_i < n
+    lcv_p: ir_base + lcv_i * 16
+    lcv_w0: peek_i64(lcv_p,0)
+    lcv_w1: peek_i64(lcv_p,8)
+    lcv_op: band(lcv_w0,255)
+    lcv_d: band(bshr(lcv_w0,48),65535) + band(lcv_w1,255) * 65536
+    lcv_u0: band(bshr(lcv_w1,8),16777215)
+    lcv_u1: band(bshr(lcv_w1,32),16777215)
+    lcv_tw: band(bshr(lcv_w0,8),255)
+    lcv_fl: band(bshr(lcv_w0,16),255)
+    lcv_go: 0
+    if BREADTH_PASS is 1 and lir_x_commutative(lcv_op) is 1
+      if lir_x_gvn_key(lcv_op,lcv_u0) > lir_x_gvn_key(lcv_op,lcv_u1) and lcv_u1 > 0
+        lcv_swap: lcv_u0
+        lcv_u0: lcv_u1
+        lcv_u1: lcv_swap
+        lcv_w1: band(lcv_w1,255) + lcv_u0 * 256 + bshl(lcv_u1,32) + bshl(band(bshr(lcv_w1,56),255),56)
+        poke_i64(lcv_p,8,lcv_w1)
+    lcv_barrier: lir_x_cse_bar(lcv_op)
+    if BREADTH_PASS is 1
+      if lcv_op is IROP_BR or lcv_op is IROP_JMP
+        lcv_barrier: 0
+      if lcv_op is IROP_LABEL
+        if lir_x_gvn_flow(band(bshr(lcv_w0,24),16777215),lcv_previous) is 1
+          lcv_barrier: 0
+    if lcv_barrier is 1
+      lir_cse_gen: lir_cse_gen + 1
+      if lcv_op is not IROP_ST_LOC and lcv_op is not IROP_PARAM
+        lcv_ggen: lir_cse_gen
+    if not
+      if lir_x_cse_pure(lcv_op) is 1
+        if lcv_d > 0
+          if lcv_d <= IR_VMAX
+            if lcv_u0 > 0
+              lcv_go: 1
+    lcv_gen: lir_cse_gen
+    if lcv_op is IROP_LD_GLOB
+      lcv_gen: lcv_ggen
+    if lcv_go is 1
+      lcv_h: lir_x_gvn_h(lcv_op,lcv_tw,lcv_fl,lcv_u0,lcv_u1)
+      lcv_j: 0
+      lcv_hit: 0 - 1
+      lcv_put: 0 - 1
+      as long as lcv_j < 4
+        lcv_s: band(lcv_h + lcv_j,4095)
+        lcv_e: peek_i64(arena + IR_CSE_AT,lcv_s * 8)
+        if band(bshr(lcv_e,32),4294967295) is lcv_gen
+          if lir_x_gvn_same(band(lcv_e,4294967295),lcv_op,lcv_tw,lcv_fl,lcv_u0,lcv_u1) is 1
+            lcv_hit: band(lcv_e,4294967295)
+            leave
+        if not
+          if lcv_put < 0
+            lcv_put: lcv_s
+        lcv_j: lcv_j + 1
+      if lcv_hit >= 0
+        # The repeat becomes a copy of the first row's value, so every later
+        # reader names that register and this row costs one move instead of a
+        # second computation.  The table holds a row index (that is what the
+        # sampler has to re-read), while the operand field needs the value id
+        # that row defines, so the id is fetched from the row it was found at.
+        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * 16,0),48),65535)
+        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * 16,8),255) * 65536
+        lcv_n0: bor(36,bshl(band(lcv_tw,255),8))
+        lcv_n0: bor(lcv_n0,bshl(band(bshr(lcv_w0,24),16777215),24))
+        lcv_n0: bor(lcv_n0,bshl(band(lcv_d,65535),48))
+        poke_i64(lcv_p,0,lcv_n0)
+        poke_i64(lcv_p,8,bor(band(bshr(lcv_d,16),255),bshl(band(lcv_hd,16777215),8)))
+        lcv_mv: lcv_mv + 1
+      if not
+        if lcv_put >= 0
+          poke_i64(arena + IR_CSE_AT,lcv_put * 8,bor(bshl(lcv_gen,32),band(lcv_i,4294967295)))
+    lcv_previous: band(bshr(lcv_w0,24),16777215)
+    lcv_i: lcv_i + 1
+  if lcv_mv > 0
+    lir_iv_ok: 0
+  return 0
 #-- C3b-2b-1: fold a power-of-two index multiply into the address -------------
 # `peek_x(base, i * 8)` is the language's array idiom, and a lowered body pays
 # it as three rows: the multiply, the value, and the load that adds it.  The
@@ -15600,7 +15788,10 @@ lir_sr_raw: 0
 lir_x_srslot v:
   lir_sr_raw: 0
   lss_j: 0
-  as long as lss_j < 8
+  lss_limit: 8
+  if BREADTH_PASS is 1
+    lss_limit: 32
+  as long as lss_j < lss_limit
     if v < 1
       return 0 - 1
     if v > IR_VMAX
@@ -22735,7 +22926,10 @@ lir_x_record f n row ptr:
   if lre_k >= 65536
     return 0
   lre_size: lir_x_uconst(peek_i32(arena + IR_ARG_AT,lre_k * 4) + 1)
-  if lre_size < 8 or lre_size > 256
+  lre_limit: 256
+  if BREADTH_PASS is 1
+    lre_limit: 384
+  if lre_size < 8 or lre_size > lre_limit
     return 0
   if band(lre_size,7) is not 0
     return 0
@@ -23416,9 +23610,233 @@ optimize_prefix:
       poke_i64(arena + IPS_TAB,task_id * 16,opt_summary)
       poke_i64(arena + IPS_TAB,task_id * 16 + 8,opt_desc)
   return 1
+# E5 static early-exit layout. A short terminal guard is cold relative to
+# a substantially larger continuation. Move the complete guarded block after
+# the final return and invert its edge; no operation crosses its predicate.
+# Labels/CFG are rebuilt before any liveness or allocation decisions.
+lir_x_coldblocks f n:
+  if n - f < 24 or n - f > 512 or cfg_n > 64
+    return 0
+  if band(peek_i64(ir_base + (n - 1) * 16,0),255) is not IROP_RET
+    return 0
+  lcb_i: f + 1
+  as long as lcb_i < n and lcb_i < f + 32
+    lcb_p: ir_base + lcb_i * 16
+    lcb_w0: peek_i64(lcb_p,0)
+    lcb_w1: peek_i64(lcb_p,8)
+    if band(lcb_w0,255) is IROP_BR
+      if band(bshr(lcb_w0,16),255) is not F_IFZ
+        return 0
+      # Parser label precedes BR, whose logical owner is its predecessor.
+      lcb_label0: peek_i64(lcb_p,0 - 16)
+      lcb_label1: peek_i64(lcb_p,0 - 8)
+      if band(lcb_label0,255) is not IROP_LABEL
+        return 0
+      lcb_cold: band(bshr(lcb_label1,8),16777215)
+      lcb_hot: band(bshr(lcb_w1,8),16777215)
+      if lcb_cold is lcb_hot
+        return 0
+      lcb_j: lcb_i + 1
+      lcb_ret: 0
+      as long as lcb_j < n and lcb_j <= lcb_i + 12
+        lcb_q0: peek_i64(ir_base + lcb_j * 16,0)
+        lcb_op: band(lcb_q0,255)
+        if lcb_op is IROP_LABEL
+          if band(bshr(peek_i64(ir_base + lcb_j * 16,8),8),16777215) is not lcb_hot
+            return 0
+          leave
+        if lcb_op is IROP_BR or lcb_op is IROP_JMP
+          return 0
+        if lcb_ret is 1
+          return 0
+        if lcb_op is IROP_RET
+          lcb_ret: 1
+        lcb_j: lcb_j + 1
+      if lcb_ret is 0 or lcb_j >= n or lcb_j > lcb_i + 12
+        return 0
+      if n - lcb_j < 16
+        return 0
+      # No independent branch may enter the block being moved.
+      lcb_k: f
+      as long as lcb_k < n
+        lcb_q0: peek_i64(ir_base + lcb_k * 16,0)
+        lcb_op: band(lcb_q0,255)
+        if lcb_op is IROP_BR or lcb_op is IROP_JMP
+          if band(bshr(peek_i64(ir_base + lcb_k * 16,8),8),16777215) is lcb_cold
+            return 0
+        lcb_k: lcb_k + 1
+      lcb_out: 0
+      lcb_k: f
+      as long as lcb_k < lcb_i - 1
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_k: lcb_k + 1
+      lcb_new0: lcb_w0 + (F_IFNZ - F_IFZ) * 65536
+      lcb_new1: lcb_w1 - lcb_hot * 256 + lcb_cold * 256
+      lcb_out: ips_put(arena + IPS_TMP,lcb_out,lcb_new0,lcb_new1)
+      lcb_k: lcb_j
+      as long as lcb_k < n
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_k: lcb_k + 1
+      lcb_out: ips_put(arena + IPS_TMP,lcb_out,lcb_label0,lcb_label1)
+      lcb_k: lcb_i + 1
+      as long as lcb_k < lcb_j
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_k: lcb_k + 1
+      if lcb_out is not n - f
+        return 0
+      lcb_k: 0
+      as long as lcb_k < lcb_out
+        poke_i64(ir_base + (f + lcb_k) * 16,0,peek_i64(arena + IPS_TMP,lcb_k * 16))
+        poke_i64(ir_base + (f + lcb_k) * 16,8,peek_i64(arena + IPS_TMP,lcb_k * 16 + 8))
+        lcb_k: lcb_k + 1
+      dummy: ips_recfg(f,n)
+      lir_iv_ok: 0
+      return 1
+    lcb_i: lcb_i + 1
+  return 0
+
+# E5: bounded natural-loop LICM. Only one straight-line loop, one entry,
+# unescaped locals, and nontrapping integer rows qualify. A moved local load
+# must name a slot never written in the loop. Rebuild CFG after partitioning.
+lir_x_bl_inv value head:
+  if value < 1 or value > IR_VMAX
+    return 0
+  blv_row: peek_i32(arena + IR_VDEF_AT,value * 4) - 1
+  if blv_row < 0
+    return 0
+  if blv_row < head
+    return 1
+  return band(bshr(peek_i64(ir_base + blv_row * 16,8),56),255) is 2
+lir_x_breadth_licm f n:
+  if n - f < 24 or n - f > 512 or cfg_n > 8
+    return 0
+  bl_head: 0 - 1
+  bl_back: 0 - 1
+  bl_label: 0 - 1
+  bl_i: f
+  as long as bl_i < n
+    bl_w0: peek_i64(ir_base + bl_i * 16,0)
+    bl_op: band(bl_w0,255)
+    if bl_op is IROP_LEA_LOC or bl_op is IROP_CALL
+      return 0
+    if bl_op is IROP_JMP
+      bl_target: band(bshr(peek_i64(ir_base + bl_i * 16,8),8),16777215)
+      bl_j: f
+      as long as bl_j < bl_i
+        if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_LABEL
+          if band(bshr(peek_i64(ir_base + bl_j * 16,8),8),16777215) is bl_target
+            if bl_back >= 0
+              return 0
+            bl_head: bl_j
+            bl_back: bl_i
+            bl_label: bl_target
+        bl_j: bl_j + 1
+    bl_i: bl_i + 1
+  if bl_head <= f or bl_back <= bl_head
+    return 0
+  # No side entrance or inner branch: the only conditional exits this loop.
+  bl_branches: 0
+  bl_i: f
+  as long as bl_i < n
+    bl_w0: peek_i64(ir_base + bl_i * 16,0)
+    bl_op: band(bl_w0,255)
+    if bl_op is IROP_BR or bl_op is IROP_JMP
+      bl_target: band(bshr(peek_i64(ir_base + bl_i * 16,8),8),16777215)
+      if bl_target is bl_label and bl_i is not bl_back
+        return 0
+      bl_j: bl_head + 1
+      as long as bl_j < bl_back
+        if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_LABEL
+          if band(bshr(peek_i64(ir_base + bl_j * 16,8),8),16777215) is bl_target
+            return 0
+        bl_j: bl_j + 1
+      if bl_i >= bl_head and bl_i < bl_back
+        if bl_op is not IROP_BR or bl_target <= bl_label
+          return 0
+        bl_branches: bl_branches + 1
+    bl_i: bl_i + 1
+  if bl_branches is not 1
+    return 0
+  dummy: lir_x_ivals(f,n)
+  bl_i: bl_head + 1
+  bl_count: 0
+  bl_work: 0
+  as long as bl_i < bl_back
+    bl_p: ir_base + bl_i * 16
+    bl_w0: peek_i64(bl_p,0)
+    bl_w1: peek_i64(bl_p,8)
+    bl_op: band(bl_w0,255)
+    bl_a: band(bshr(bl_w1,8),16777215)
+    bl_b: band(bshr(bl_w1,32),16777215)
+    bl_ok: 0
+    if band(bshr(bl_w1,56),255) is 0 and band(bshr(bl_w0,16),F_CHK) is 0
+      if bl_op is IROP_CONST_I
+        bl_ok: 1
+      if bl_op >= 11 and bl_op <= 15 or bl_op >= 21 and bl_op <= 24
+        if lir_x_bl_inv(bl_a,bl_head) is 1 and lir_x_bl_inv(bl_b,bl_head) is 1
+          bl_ok: 1
+          bl_work: bl_work + 1
+      if bl_op is IROP_LD_LOC
+        bl_ok: 1
+        bl_j: bl_head
+        as long as bl_j <= bl_back
+          if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_ST_LOC
+            bl_store0: peek_i64(ir_base + bl_j * 16,0)
+            bl_store1: peek_i64(ir_base + bl_j * 16,8)
+            bl_slot: band(bshr(bl_store0,48),65535) + band(bl_store1,255) * 65536
+            if bl_slot is bl_a
+              bl_ok: 0
+          bl_j: bl_j + 1
+    if bl_ok is 1
+      poke_i64(bl_p,8,bl_w1 + 144115188075855872)
+      bl_count: bl_count + 1
+    bl_i: bl_i + 1
+  bl_move: 0
+  if bl_work > 0 and bl_count <= 16
+    bl_move: 1
+  bl_out: 0
+  bl_i: f
+  as long as bl_i < bl_head
+    bl_out: ips_put(arena + IPS_TMP,bl_out,peek_i64(ir_base + bl_i * 16,0),peek_i64(ir_base + bl_i * 16,8))
+    bl_i: bl_i + 1
+  bl_pre: band(bshr(peek_i64(ir_base + (bl_head - 1) * 16,0),24),16777215)
+  bl_phase: 0
+  as long as bl_phase < 2
+    bl_i: bl_head
+    as long as bl_i < n
+      bl_w0: peek_i64(ir_base + bl_i * 16,0)
+      bl_w1: peek_i64(ir_base + bl_i * 16,8)
+      bl_mark: 0
+      if band(bshr(bl_w1,56),255) is 2
+        bl_w1: bl_w1 - 144115188075855872
+        if bl_move is 1
+          bl_mark: 1
+      if bl_mark is 1 and bl_phase is 0
+        bl_w0: bl_w0 - bshl(band(bshr(bl_w0,24),16777215),24) + bshl(bl_pre,24)
+      if bl_mark is 1 and bl_phase is 0 or bl_mark is 0 and bl_phase is 1
+        bl_out: ips_put(arena + IPS_TMP,bl_out,bl_w0,bl_w1)
+      bl_i: bl_i + 1
+    bl_phase: bl_phase + 1
+  if bl_out is not n - f
+    return 0
+  bl_i: 0
+  as long as bl_i < bl_out
+    poke_i64(ir_base + (f + bl_i) * 16,0,peek_i64(arena + IPS_TMP,bl_i * 16))
+    poke_i64(ir_base + (f + bl_i) * 16,8,peek_i64(arena + IPS_TMP,bl_i * 16 + 8))
+    bl_i: bl_i + 1
+  if bl_move is 1
+    dummy: ips_recfg(f,n)
+    lir_iv_ok: 0
+  return bl_move
+
 optimize_task:
+  if BREADTH_PASS is 1
+    dummy: lir_x_identities(ir_fn_start,ir_body_n)
+    dummy: lir_x_copies(ir_fn_start,ir_body_n)
   ir_body_n: lir_x_deadbranches(ir_fn_start,ir_body_n)
   ir_n: ir_body_n
+  if BREADTH_PASS is 1
+    dummy: lir_x_coldblocks(ir_fn_start,ir_body_n)
   ot_bits: lir_x_features(ir_fn_start,ir_body_n)
   ot_local: 0
   if band(ot_bits,17179869184) is 0
@@ -23427,7 +23845,10 @@ optimize_task:
       dummy: lir_x_sforward(ir_fn_start,ir_body_n)
       dummy: lir_x_bforward(ir_fn_start,ir_body_n)
   if CSE_PASS is 1
-    dummy: lir_x_cse(ir_fn_start,ir_body_n)
+    if BREADTH_PASS is 1
+      dummy: lir_x_gvn(ir_fn_start,ir_body_n)
+    if not
+      dummy: lir_x_cse(ir_fn_start,ir_body_n)
   if SR_PASS is 1 and band(ot_bits,211106232532992) is not 0
     dummy: lir_x_sr(ir_fn_start,ir_body_n)
   if BCE_PASS is 1 and band(ot_bits,4611686018427715584) is not 0
@@ -23451,9 +23872,21 @@ optimize_task:
       if DCE_PASS is 1
         ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
         ir_n: ir_body_n
+  if BREADTH_PASS is 1 and ir_body_n - ir_fn_start <= 512
+    dummy: lir_x_identities(ir_fn_start,ir_body_n)
+    dummy: lir_x_copies(ir_fn_start,ir_body_n)
+    if CSE_PASS is 1
+      dummy: lir_x_gvn(ir_fn_start,ir_body_n)
+    if BCE_PASS is 1 and band(ot_bits,4611686018427715584) is not 0
+      dummy: lir_x_bce(ir_fn_start,ir_body_n)
+    if DCE_PASS is 1
+      ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
+      ir_n: ir_body_n
   if ESCAPE_PASS is 1
     ir_body_n: lir_x_textlife(ir_fn_start,ir_body_n)
     ir_n: ir_body_n
+  if BREADTH_PASS is 1 and band(ot_bits,2305843009213693952) is not 0
+    dummy: lir_x_breadth_licm(ir_fn_start,ir_body_n)
   # Hoist before considering expansion, so native loop idioms see their
   # canonical preheaders. Expansion invalidates liveness for allocation.
   if LICM_PASS is 1 and band(ot_bits,2305843009213693952) is not 0
@@ -23492,6 +23925,16 @@ optimize_task:
   if ESCAPE_PASS is 1
     if peek_i64(arena + IPS_TAB,task_id * 16) is 0
       dummy: ips_record_summary(ir_fn_start,ir_body_n)
+  # Publish only smaller validated summaries after local cleanup. This
+  # exposes cross-module wrappers that exceeded the pre-cleanup row budget.
+  # Failed/expanded summaries retain their original recursion/resource proof.
+  if BREADTH_PASS is 1 and ir_body_n - ir_fn_start <= IPS_RMAX
+    ot_summary: peek_i64(arena + IPS_TAB,task_id * 16)
+    ot_desc: peek_i64(arena + IPS_TAB,task_id * 16 + 8)
+    if ot_summary is 0 or ir_body_n - ir_fn_start < band(ot_desc,255)
+      if ips_save(ir_fn_start,ir_body_n,0) is 0
+        poke_i64(arena + IPS_TAB,task_id * 16,ot_summary)
+        poke_i64(arena + IPS_TAB,task_id * 16 + 8,ot_desc)
   ot_bits: lir_x_features(ir_fn_start,ir_body_n)
   dummy: lir_x_alloc(ir_fn_start,ir_body_n,ot_bits)
   if band(ot_bits,2305843009213693952) is not 0

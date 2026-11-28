@@ -8,7 +8,7 @@ import argparse, hashlib, json, resource, subprocess, tempfile
 from pathlib import Path
 from cfg import parse_dump as cfg_dump, check_one
 from ir_exec import parse_dump
-from fixture_source import unsafe_tasks
+from fixture_source import unsafe_tasks, relocated_core
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
@@ -19,7 +19,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-body-inline-') as td:
         tmp=Path(td);lanes={'native':cc}
         for lane,source in [('disabled',core.replace('IPS_BODY: 1','IPS_BODY: 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
-            src=tmp/(lane+'.sov');src.write_text(source);out=tmp/lane
+            src=tmp/(lane+'.sov');src.write_text(relocated_core(source));out=tmp/lane
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,'compiler',p.returncode,p.stderr)
             lanes[lane]=out
         def case(name,body,want,*,args=(),trap=False,inline=True):
