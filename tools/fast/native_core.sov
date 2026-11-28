@@ -24490,8 +24490,8 @@ p3_job_begin:
     p3jb_i: p3jb_i + 1
   return p3_job_spawn()
 # Both frontend and lowering workers use the same bounded COW/memfd queue.
-# Spread isolated workers over their inherited CPU set immediately rather
-# than waiting for the scheduler to migrate a short cold compilation.
+# Place isolated workers across the inherited set for cold startup, then
+# restore that whole set so long compiles can migrate off a contended CPU.
 # This reads no topology/environment files and honors the caller's affinity.
 p3_job_cpu:
   p3jc_bytes: 128
@@ -24524,6 +24524,9 @@ p3_job_cpu:
           if p3jc_slot is 0
             poke_byte(p3jc_mask,p3jc_bytes + p3jc_i / 8,bshl(1,p3jc_i % 8))
             syscall(203,0,p3jc_bytes,p3jc_mask + p3jc_bytes,0,0,0)
+            # Keep startup placement without pinning a long worker to one
+            # busy CPU after its peers have finished on the other cores.
+            syscall(203,0,p3jc_bytes,p3jc_mask,0,0,0)
             leave
           p3jc_slot: p3jc_slot - 1
         p3jc_i: p3jc_i + 1

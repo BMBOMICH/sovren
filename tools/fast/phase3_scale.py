@@ -936,7 +936,7 @@ def case_jobs(cc, directory):
     trace_output = directory / "trace-j4.image"
     traced = run([
         "strace", "-f", "-qq", "-s", "4096", "-o", trace_path, "-e",
-        "trace=open,openat,memfd_create,clone,fork,wait4",
+        "trace=open,openat,memfd_create,clone,fork,wait4,sched_setaffinity",
         "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
     ], timeout_seconds=60)
     executions.append(checked_image(trace_output, "trace-j4"))
@@ -1011,6 +1011,19 @@ def case_jobs(cc, directory):
         raise CheckFailed("trace did not show the specified output as the only disk write")
     if len(fork_pids) < 4 or memfd_count < 4:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
+    affinity_masks = {}
+    for line in trace.splitlines():
+        match = re.search(r'^(\d+)\s+sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\)\s*=\s*0', line)
+        if match:
+            affinity_masks.setdefault(int(match.group(1)), []).append(
+                [int(cpu) for cpu in match.group(2).split()])
+    if len(affinity_masks) != 4:
+        raise CheckFailed(f'expected placement/restoration for four compile workers, got {affinity_masks}')
+    for pid, masks in affinity_masks.items():
+        if len(masks) != 2 or len(masks[0]) != 1 or masks[1] != affinity_cpus:
+            raise CheckFailed(f'worker {pid} did not restore the caller CPU mask: {masks}')
+        if not set(masks[0]) <= set(affinity_cpus):
+            raise CheckFailed(f'worker {pid} placed outside caller CPU mask: {masks}')
     link_workers = len(fork_pids) - memfd_count
     if link_workers < 3:
         raise CheckFailed(
@@ -1043,6 +1056,9 @@ def case_jobs(cc, directory):
         "best_observed_median_speedup": best_speedup,
         "available_cpu_affinity_count": affinity,
         "benchmark_cpu_affinity": affinity_cpus,
+        "scheduler_policy": os.sched_getscheduler(0),
+        "scheduler_priority": os.sched_getparam(0).sched_priority,
+        "scheduler_policy_name": "SCHED_FIFO" if os.sched_getscheduler(0) == os.SCHED_FIFO else "SCHED_OTHER",
         "host": {
             "platform": platform.platform(), "machine": platform.machine(),
             "processor": platform.processor(), "cpu_count": os.cpu_count(),
@@ -1061,6 +1077,8 @@ def case_jobs(cc, directory):
             "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
             "worker_memfds": memfd_count,
             "parallel_link_workers": link_workers,
+            "compile_worker_affinity_masks": {str(pid): masks for pid, masks in affinity_masks.items()},
+            "workers_restore_caller_affinity_after_initial_placement": True,
             "maximum_live_unreaped_workers": maximum_active,
             "write_paths": sorted(write_paths), "read_paths": sorted(read_paths),
             "only_output_and_its_atomic_temp_file_written": True,
