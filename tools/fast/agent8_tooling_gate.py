@@ -295,6 +295,37 @@ def upgrade(d):
                        "HTTPS downgrade/credential refusal", "opt-out before I/O"],
             "public_endpoint": "not supplied; downloader fixture validated"}
 
+def registry(d):
+    # Check every SHA-256 and Git blob at the exact pinned source commit.
+    from sov_install import locked_library
+    release = json.loads((ROOT / 'release-files.json').read_bytes())
+    lock = locked_library(ROOT, release)
+    reg = json.loads((ROOT / 'sovren-libraries/registry.json').read_bytes())
+    names = list(reg['files'])
+    raw = ok(run(['git', 'cat-file', '--batch'], data=('\n'.join(reg['source']['commit'] + ':' + n for n in names) + '\n').encode()))
+    offset = 0
+    for name, pin in reg['files'].items():
+        end = raw.index(b'\n', offset); header = raw[offset:end].split(); size = int(header[2])
+        data = raw[end + 1:end + 1 + size].replace(b'\r\n', b'\n')
+        offset = end + size + 2
+        assert hashlib.sha256(data).hexdigest() == lock['files'][name] == pin['sha256'], name
+        assert len(data) == pin['bytes'], name
+        assert hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest() == pin['git_blob'], name
+    bundle = d / 'ci.zip'; bundle.write_bytes(archive())
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    prefix = d / 'offline'
+    args = CLI + ['upgrade', '--bundle', bundle, '--sha256', digest, '--prefix', prefix]
+    ok(run(args + ['--check']))
+    assert not prefix.exists()
+    ok(run(args))
+    assert ok(run([prefix / 'bin/sov', 'version'])).startswith(b'sov ')
+    assert run(CLI + ['upgrade', '--bundle', bundle, '--sha256', '0'*64, '--prefix', d/'bad']).returncode == 2
+    assert not (d/'bad').exists()
+    return {'checks': ['every library SHA-256 at pinned commit', 'Git blob identities',
+                       'registry-lockfile equality', 'offline bundle check/install', 'archive pin refusal'],
+            'library_files': len(lock['files']), 'source_commit': reg['source']['commit'],
+            'bundle_sha256': digest, 'published': False}
+
 def upgrade_tls(d):
     # Real TLS socket and certificate validation, using a temporary loopback
     # host and CA. This proves transport plumbing, not public publication.
@@ -362,14 +393,14 @@ def upgrade_tls(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--section", choices=("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "all"), default="all")
+    ap.add_argument("--section", choices=("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "registry", "all"), default="all")
     ap.add_argument("--output", type=Path)
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     rows = []
     with tempfile.TemporaryDirectory(prefix="sov8-tooling-") as td:
-        for name in (("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls") if a.section == "all" else (a.section,)):
+        for name in (("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "registry") if a.section == "all" else (a.section,)):
             d = Path(td) / name
             d.mkdir()
             detail = globals()[name](d)

@@ -33,3 +33,12 @@ image. Reports retain expected and actual values and phase failures. Invalid
 fixture schemas and escaping file paths return 2; failed tests return 1.
 For in-program assertions from `use test/assert`, return `as_report()` from
 `main` so accumulated failures propagate to the runner.
+
+`sov upgrade --bundle ci.zip --sha256 <archive digest> [--check] --prefix <dir>`
+verifies a local CI bundle without opening a network connection. Both local
+bundles and HTTPS downloads enforce the archive SHA-256, release file pins,
+registry SHA-256 from the lockfile, matching full Git source commits, matching
+inventories and per-library SHA-256 pins before installation. Registry creation
+compares every source with the pinned commit through Git's batch object reader.
+The registry identifies the repository; a local/CI bundle does not imply a
+published tag, GitHub Release, or signed public distribution.

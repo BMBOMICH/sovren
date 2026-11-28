@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import platform
 import sys
@@ -47,6 +48,30 @@ def host():
     return f"{os_name}-{arch}"
 
 
+def locked_library(root, release):
+    library = json.loads(checked(root, "sovren-libraries.lock", release["files"]["sovren-libraries.lock"]))
+    registry_raw = checked(root, "sovren-libraries/registry.json", release["files"]["sovren-libraries/registry.json"])
+    if sha(registry_raw) != library.get("registry_sha256"):
+        raise ValueError("library registry SHA-256 does not match lockfile")
+    registry = json.loads(registry_raw)
+    if (library["schema"], library["algorithm"], library["text_eol"]) != (1, "sha256", "lf"):
+        raise ValueError("unsupported library lockfile")
+    if (registry.get("schema"), registry.get("name"), registry.get("algorithm"), registry.get("text_eol")) != (1, "sovren-libraries", "sha256", "lf"):
+        raise ValueError("unsupported library registry")
+    source = registry.get("source", {})
+    if (source != library.get("source") or source.get("kind") != "git" or
+            not re.fullmatch(r"[a-f0-9]{40}", str(source.get("commit", "")))):
+        raise ValueError("library source must be the same full Git commit in registry and lockfile")
+    if set(registry["files"]) != set(library["files"]):
+        raise ValueError("registry and lockfile inventories differ")
+    for name, digest in library["files"].items():
+        spec = registry["files"][name]
+        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or
+                spec.get("sha256") != digest or type(spec.get("bytes")) is not int or spec["bytes"] < 0 or
+                not re.fullmatch(r"[a-f0-9]{40}", str(spec.get("git_blob", "")))):
+            raise ValueError("invalid or inconsistent library pin: " + name)
+    return library
+
 def validate(root):
     root = root.resolve()
     package = lf((root / PINS).read_bytes())
@@ -56,9 +81,7 @@ def validate(root):
     profile = host()
     if profile not in release["profiles"]:
         raise ValueError(f"no packaged compiler for {profile}")
-    library = json.loads(checked(root, "sovren-libraries.lock", release["files"]["sovren-libraries.lock"]))
-    if (library["schema"], library["algorithm"], library["text_eol"]) != (1, "sha256", "lf"):
-        raise ValueError("unsupported library lockfile")
+    library = locked_library(root, release)
     files = {path: release["files"][path] for path in
              [*release["common"], *release["profiles"][profile]]}
     for name, digest in library["files"].items():
@@ -80,9 +103,7 @@ def install(prefix, root=None):
     profile = host()
     if profile not in release["profiles"]:
         raise ValueError(f"no packaged compiler for {profile}")
-    library = json.loads(checked(root, "sovren-libraries.lock", release["files"]["sovren-libraries.lock"]))
-    if (library["schema"], library["algorithm"], library["text_eol"]) != (1, "sha256", "lf"):
-        raise ValueError("unsupported library lockfile")
+    library = locked_library(root, release)
     files = {path: release["files"][path] for path in
              [*release["common"], *release["profiles"][profile]]}
     for name, digest in library["files"].items():
