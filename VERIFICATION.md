@@ -6593,3 +6593,31 @@ source SHA-256 is `e677c40aded46a23be47ae74e012ac369890bd4eb7dc95a6e4fbdc0423c08
 Host is WSL2 Linux 6.18.54.1 on x86-64, pinned to CPU 2, with three fresh
 samples and no `.sovcache`, `XDG_CACHE_HOME` or object files. Artifact:
 `tools/fast/evidence/s2-2026-11-28.json`.
+
+
+## 2026-11-28 — T4 flat ELF startup and T3 hello budget
+
+The packaged x86-64 compiler is the validated uncompressed static PIE
+(1,477,380 bytes), with no runtime LZMA loop, address filter, or segment copy.
+`pack_compiler.py` rejects writable executable page aliases, executable stacks,
+missing control-flow notes, and dynamic loaders. Its historical unpack helper
+still reads old envelopes. The 100 KB package goal is explicitly unmet.
+
+`tools/fast/startup_budget.py` runs three batches of seven fresh compiler
+processes in `/tmp`, pinned to CPU 0. The qualification used the shared WSL
+lock and **SCHED_FIFO priority 1**: startup median **0.1151 ms** (budget 0.30),
+hello median **0.4904 ms** (budget 0.6). Every batch median met its budget.
+All raw samples, exact commands, source/output/compiler hashes and an earlier
+noisy control are recorded in T4-2026-11-28.json and T3-2026-11-28.json.
+The earlier control exceeded the hello budget even with the same priority; host and
+hypervisor stalls remain observable. The C supervisor measures vfork+execv
+through waitpid; descriptor setup and the external timeout are outside timing.
+Historical Python-supervised T3 wall times use a different supervisor.
+
+Bootstrap reproduced shipped == gen1 == gen2 == gen3, and the package gate
+proved exact raw/flat output bytes for hello, argv, mutation and a library
+fixture, one runtime exec, no intermediate executable files, W^X/PIE/NX and
+control-flow notes. Native semantics passed 41/41. Initial tables now occupy
+16-byte-aligned slices of the final 4 MiB of the existing anonymous arena;
+growth copies into independent regions through the existing checked path.
+T3's existing merge is PR #13; refreshed CI dispatch is run 46157337746.
