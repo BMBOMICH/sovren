@@ -39,3 +39,25 @@ Three pinned runs per profile; all four fixtures must emit and pass custom signa
 | apple/watchos-simulator | yes | yes | no | no | no | no | fail | 2.461287 |
 
 Totals: emit 12/12; custom signature hashes verified 12/12; Apple codesign executed 0/12; Apple loader load 0/12; Apple OS execute 0/12; native verified 0/12. Linux differential harness 1/12. See [R17 dated evidence](tools/fast/evidence/R17-2026-11-28.json) for local run ID, fixture artifacts, commands, hashes and failures.
+
+## R12 requested lane inventory - 2026-11-28
+
+| Lane | CI run ID | Job status at observation | Pinned local evidence scope |
+| --- | --- | --- | --- |
+| linux-arm64 | 46158267136 | queued:not_completed | qemu-aarch64 user-mode hello prints 42; native ARM64 hardware remains unverified |
+| macos-x64 | 46158267136 | queued:not_completed | Mach-O emitted on Linux; no Apple loader or kernel executed locally |
+| macos-arm64 | 46158267136 | queued:not_completed | Mach-O emitted on Linux; no Apple loader or kernel executed locally |
+| freebsd | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| openbsd | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| netbsd | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| dragonfly | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| haiku | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| redox | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| illumos | 46158267136 | queued:not_completed | Foreign container emission only; no matching guest kernel executed locally |
+| serenityos | 46158267136 | completed:skipped | Configured-image lane skipped: image URL/SHA256 repository variables are absent |
+| sovrenos | 46158267136 | completed:skipped | Configured-input lane skipped: input URL/SHA256 repository variables are absent; historical patched R18 smoke is separate evidence |
+| android | 46158267136 | queued:not_completed | Three fresh QEMU ARM64 executions print 42 with host sysroot; no Android/Bionic device certification |
+| 8-core | 46158278233 | queued:not_completed | Local host exposes four distinct cores; no registered 8-core self-hosted runner |
+| cet | 46158278233 | queued:not_completed | Local strict hardware gate fails; no registered CET self-hosted runner |
+
+[Full run log and evidence hashes](tools/fast/evidence/R12-2026-11-28.json). Queued/skipped lanes do not certify native execution.

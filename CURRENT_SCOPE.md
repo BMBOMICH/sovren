@@ -54,3 +54,9 @@ All twelve registry Apple IDs were refreshed on the pinned Linux x86-64 WSL2 hos
 The argv fixture now places its raw pointer access inside lexical `unsafe`. No shipping compiler was replaced. Generated image bytes, input/driver hashes, all 36 measured runs, medians and diagnostics are retained in [R17 evidence](tools/fast/evidence/R17-2026-11-28.json). Source snapshot: `56171d62c05eb60e1d80c6aa8bc716fb28de47c4`.
 
 R17 branch CI run `46158201378` for `82133425e11423cb8b2a9ed0aa2c3ee0e3cf31a9` was observed as `queued` / `not completed` after 77 seconds. It supplies no Apple execution certification.
+
+## R12 CI lane run log - 2026-11-28
+
+Fifteen requested lanes are recorded in [R12 evidence](tools/fast/evidence/R12-2026-11-28.json). The CI run is `46158267136`; dedicated hardware was separately dispatched on main as `46158278233`. Both were queued beyond 60 seconds. The two image-dependent guest lanes are skipped because repository image/input variables are absent. There are zero registered self-hosted runners.
+
+Local pinned Linux ARM64 and Android QEMU hello executions passed. This establishes instruction execution under QEMU, not native ARM64 hardware or Android/Bionic certification. The local core topology has four distinct cores, and the CET enforcement gate failed. All local commands, compiler/input hashes, outputs, run IDs, and CI job IDs/statuses are retained.
