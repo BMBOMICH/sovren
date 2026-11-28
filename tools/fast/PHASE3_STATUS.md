@@ -149,3 +149,21 @@ owner-local alias reuse, tasks and globals, malformed and missing path segments,
 and private references in unused code. Visibility, facade/library and native
 conformance checks passed. The regenerated compiler reaches a byte-identical
 self-hosting fixed point. Evidence: [S4-2026-11-28.json](evidence/S4-2026-11-28.json).
+
+## Remaining dynamic regions S5 (2026-11-28)
+
+IR splices reserve their output before taking row pointers. Row storage and
+optimizer scratch grow together, side constants grow through a checked region,
+and loop proofs retain full 32-bit row positions beyond the old 22-bit packing.
+Struct field metadata grows from 128 entries. Per-function type descriptors
+reference a growable bank instead of eight fixed argument slots; every native
+argument is type checked, including stack arguments. Allocation failures keep
+the existing compiler out-of-memory path. Packed row operands retain their
+24-bit representation limit and fail before truncating a side-table index.
+
+Pinned /tmp stress checks passed for 4,200,020 IR rows, 530,123 side constants,
+8,193 struct fields and 1,537 typed arguments. The verifier, full row checksum,
+preserved scratch data, constructor field reads/writes, high argument mismatch
+and old signatures after type-bank growth all passed. Existing native argument,
+value, module, library and conformance checks also passed. Gen1 and gen2 are
+byte-identical. Evidence: [S5-2026-11-28.json](evidence/S5-2026-11-28.json).

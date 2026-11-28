@@ -53,7 +53,7 @@ DEFAULT_CC = ROOT / "compilers/linux/compiler"
 ADDRESS_LIMIT = 4 * 1024 * 1024 * 1024
 CASE_NAMES = (
     "imports", "source200", "globals", "defers", "fixups", "calls",
-    "blocks", "matches", "enums", "params", "argchains", "argoverflow", "values", "locals", "writeonly", "oom",
+    "blocks", "matches", "enums", "params", "argchains", "argoverflow", "typedargs", "structfields", "irrows", "values", "locals", "writeonly", "oom",
     "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
 )
 RSS_TAG = "__PHASE3_RSS_KIB__="
@@ -338,6 +338,95 @@ def case_argchains(cc, directory):
     return result
 
 
+def case_typedargs(cc, directory):
+    count = 1537
+    signature = " ".join(f"p{i} u64" for i in range(count))
+    call = ",".join(f"u64({i + 1})" for i in range(count))
+    body = "wide " + signature + ":\n    return p0 + p768 + p1536\n"
+    positive = expect_default_program(cc, directory,
+        body + "main:\n    print wide(" + call + ")\n", "2307\n", "typed_wide")
+    bad = call.rsplit(",", 1)[0] + ",1"
+    negative = expect_refusal(cc, directory,
+        body + "main:\n    print wide(" + bad + ")\n", "typed_wide_mismatch")
+    # More than one bank growth must preserve older signatures.
+    signatures = []
+    for task in range(600):
+        signatures.append(f"typed{task} " + " ".join(f"p{i} u64" for i in range(9))
+                          + ":\n    return p0 + p8\n")
+    retained = expect_default_program(cc, directory, "".join(signatures) +
+        "main:\n    print typed0(" + ",".join("u64(1)" for _ in range(9)) + ")\n"
+        "    print typed599(" + ",".join("u64(2)" for _ in range(9)) + ")\n",
+        "2\n4\n", "typed_bank_growth")
+    return {"typed_arguments": count, "wide_typed_call": positive,
+            "last_typed_argument_mismatch_rejected": negative,
+            "retained_signatures_after_5400_type_entries": retained}
+
+
+def case_structfields(cc, directory):
+    count = 8193
+    fields = "".join(f"    f{i} i64\n" for i in range(count))
+    body = "struct Wide:\n" + fields + "main:\n    value: Wide(" + ",".join(str(i) for i in range(count)) + ")\n"
+    body += "    print value.f0\n    print value.f4096\n    print value.f8192\n"
+    body += "    value.f8192: 42\n    print value.f8192\n"
+    positive = expect_default_program(cc, directory, body, "0\n4096\n8192\n42\n", "wide_fields")
+    duplicate = expect_refusal(cc, directory,
+        "struct Wide:\n" + fields + "    f8192 i64\nmain:\n    print 1\n",
+        "wide_field_duplicate")
+    return {"struct_fields": count, "construct_read_and_write_after_growth": positive,
+            "duplicate_beyond_old_limit_rejected": duplicate}
+
+
+def case_irrows(cc, directory):
+    rows, sides = 4_200_017, 530_123
+    body = f"""main argc argv:
+    if core_init() is not 0
+        return 3
+    if argc < 0
+        compile_src(0)
+    task_id: 1
+    cfg_reset()
+    poke_i64(arena + IPS_TMP,0,12345)
+    i: 0
+    as long as i < {rows}
+        p3_ir_row(IROP_CONST_I,TW_I64,0,0 - 1,i % 1024,0 - 1,0)
+        i: i + 1
+    i: 0
+    checksum: 0
+    as long as i < {rows}
+        row: peek_i64(ir_base,(i + 2) * 16 + 8)
+        checksum: checksum + band(bshr(row,8),16777215) - 1
+        i: i + 1
+    i: 0
+    as long as i < {sides}
+        ir_side_add(4294967296 + i)
+        i: i + 1
+    p3_ir_row(IROP_CONST_I,TW_I64,F_SIDE,0 - 1,0 - 1,ir_side_n - 1,0)
+    ir_verify(0)
+    print ir_n
+    print checksum
+    print ir_side_n
+    print peek_i64(ir_side_base,(ir_side_n - 1) * 8)
+    print ir_fail
+    print peek_i64(arena + IPS_TMP,0)
+    ips_put(arena + IPS_TMP,ir_n - 1,37,99)
+    print peek_i64(arena + IPS_TMP,(ir_n - 1) * 16 + 8)
+    return 0
+"""
+    source, output = directory / "rows-core.sov", directory / "rows-probe"
+    source.write_text(core_variant(body))
+    compiled = compile_source(cc, source, output)
+    executed = run([output])
+    checksum = (rows // 1024) * (1023 * 1024 // 2) + sum(range(rows % 1024))
+    want = f"{rows + 3}\n{checksum}\n{sides}\n{4294967296 + sides - 1}\n0\n12345\n99\n"
+    if executed["stdout"] != want:
+        raise CheckFailed(f"IR growth/verifier/scratch oracle: {executed!r}, expected {want!r}")
+    return {"rows_verified": rows + 3, "side_entries_verified": sides,
+            "crossed_22_bit_row_boundary": True,
+            "preserved_optimizer_scratch_and_full_row_checksum": True,
+            "scope": "native row construction and verifier over the grown regions",
+            "compile": compiled, "execution": executed}
+
+
 def case_values(cc, directory):
     count = 40000
     return expect_program(
@@ -369,8 +458,17 @@ def case_writeonly(cc, directory):
     )
 
 
+def native_core_source():
+    # Temporary compiler variants live in /tmp; preserve the support source
+    # that normal relative includes load beside the production core.
+    base = ROOT / "tools/fast"
+    core = (base / "native_core.sov").read_text()
+    return re.sub(r"(?m)^include ([A-Za-z0-9_]+\.sov)$",
+                  lambda match: (base / match.group(1)).read_text(), core)
+
+
 def core_variant(body):
-    core = (ROOT / "tools/fast/native_core.sov").read_text()
+    core = native_core_source()
     pattern = re.compile(r"(?m)^main argc argv:\s*\n(?:[ \t][^\n]*\n|[ \t]*\n)*")
     variant, substitutions = pattern.subn(lambda _: body, core)
     if substitutions != 1:
