@@ -403,6 +403,8 @@ for _lane,_compiler in [('x86','compilers/linux/compiler'),('arm','compilers/lin
         [PY,'tools/fast/agent4_output.py','--lane',_lane,'--compiler',_compiler],15))
 CHECKS.append(('print_emitters','stdout assembly matches embedded bytes',
     [PY,'tools/fast/print_emitters.py'],15))
+CHECKS.append(("path_independent", "ELF, PE, Mach-O and Wasm output bytes are path-independent",
+    [PY, "tests/gates/path_independent.py"],180))
 
 
 def main():
@@ -424,6 +426,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sov-fast-check-") as td:
         for cid, desc, cmd, limit in selected:
             bound = min(limit, 15)
+            if cid == "path_independent":
+                pinned_cpu = str(min(os.sched_getaffinity(0)))
+                cmd = ["taskset", "-c", pinned_cpu, *cmd,
+                       "--evidence", str(Path(td) / "R20.json"),
+                       "--artifact-parent", str(Path(td) / "R20-artifacts")]
             if cid in ("conformance", "language", "goose"):
                 cmd = [*cmd, "--output", str(Path(td) / (cid + ".json"))]
             t0 = time.monotonic()
