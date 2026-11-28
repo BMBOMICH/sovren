@@ -7,6 +7,7 @@ import argparse, hashlib, os, socket, subprocess, tempfile, time
 from pathlib import Path
 import crypto_tls_gate as base
 from crypto_tls_gate import ROOT, PRE, val, run, sov
+from fixture_source import unsafe_tasks
 
 def certificates(td):
     def ossl(*args):return run(['openssl',*args])
@@ -19,19 +20,30 @@ def certificates(td):
 def live(version):
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-live-') as temp:
         td=Path(temp);root=certificates(td)
-        with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        opts=['-tls1_2','-cipher','ECDHE-RSA-AES128-GCM-SHA256','-no_ticket'] if version==12 else ['-tls1_3','-ciphersuites','TLS_AES_128_GCM_SHA256']
-        server=subprocess.Popen(['timeout','-k','2s','15s','openssl','s_server','-accept',f'127.0.0.1:{port}','-cert',str(td/'leaf.pem'),'-key',str(td/'leaf.key'),'-www','-groups','X25519','-max_send_frag','512',*opts],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-        try:
-            time.sleep(.1)
-            for host,trusted in [('localhost',True),('wrong.example',True),('localhost',False)]:
+        # Keep the port reserved while all fresh client fixtures compile. The
+        # server's bounded lifetime should measure live I/O, not compiler time.
+        clients=[]
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+            runner=['qemu-aarch64'] if base.ARM else []
+            cc=ROOT/('compilers/linux/arm64/compiler.arm64' if base.ARM else 'compilers/linux/compiler')
+            for index,(host,trusted) in enumerate([('localhost',True),('wrong.example',True),('localhost',False)]):
                 text='use tls\n'+PRE+'main:\n'+val('root',root.hex())+'    tc: tl_context_new()\n'
                 if trusted:text+=f'    tl_trust_add(tc, root, {len(root)})\n'
                 text+=f'    fd: sock_connect(127, 0, 0, 1, {port})\n    out: _sov_heap_alloc(65536)\n'
                 api='tl_client_ctx' if version==12 else 'tl13_client_ctx'
                 text+=f'    n: {api}(tc, fd, "{host}", "GET / HTTP/1.0\\r\\n\\r\\n", out, 65536)\n'
                 text+='    print n\n    if n > 0\n        send(out, n)\n    sock_close(fd)\n    tl_context_free(tc)\n    return 0\n'
-                output=sov(text,network=True);n=int(output.splitlines()[0])
+                src=td/f'client-{index}.sov';binary=td/f'client-{index}'
+                src.write_text(unsafe_tasks(text))
+                run([*runner,cc,src,'-o',binary,'--allow-net'])
+                clients.append((host,trusted,binary))
+        opts=['-tls1_2','-cipher','ECDHE-RSA-AES128-GCM-SHA256','-no_ticket'] if version==12 else ['-tls1_3','-ciphersuites','TLS_AES_128_GCM_SHA256']
+        server=subprocess.Popen(['timeout','-k','2s','15s','openssl','s_server','-accept',f'127.0.0.1:{port}','-cert',str(td/'leaf.pem'),'-key',str(td/'leaf.key'),'-www','-groups','X25519','-max_send_frag','512',*opts],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        try:
+            time.sleep(.1)
+            for host,trusted,binary in clients:
+                output=run([*runner,binary]);n=int(output.splitlines()[0])
                 assert (n>0)==(host=='localhost' and trusted),(version,host,trusted,output[:100])
                 if n>0:assert b'HTTP/1.0 200 ok' in output
         finally:

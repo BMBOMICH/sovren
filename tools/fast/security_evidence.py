@@ -67,6 +67,8 @@ def main():
                host=dict(platform=platform.platform(), machine=platform.machine()),
                input_sha256=before, runs=[], gates_per_run=len(jobs),
                process_timeout_seconds=15, memory_limit_bytes=1024 ** 3,
+               shared_lock="/tmp/sovren_wsl.lock", lock_wait_seconds=55,
+               lock_timeout_counts_as_test=False,
                scope="local fresh processes; ARM64 jobs use QEMU unless explicitly executed on native ARM64")
     a.output.parent.mkdir(parents=True, exist_ok=True)
     for sample in range(1, a.runs + 1):
@@ -78,10 +80,19 @@ def main():
                 print(f"RUN {sample}/{a.runs} GATE {i}/{len(jobs)} " + " ".join(job), flush=True)
                 env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=scratch)
                 tick = time.monotonic()
-                completed = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
-                                           timeout=18, preexec_fn=limit_child)
+                lock_command = ["flock", "-E", "200", "-w", "55", "/tmp/sovren_wsl.lock", *command]
+                lock_retries = 0
+                while True:
+                    completed = subprocess.run(lock_command, cwd=ROOT, env=env, capture_output=True,
+                                               timeout=75, preexec_fn=limit_child)
+                    if completed.returncode != 200:
+                        break
+                    lock_retries += 1
+                    print(f"WAIT: shared lock expired; retry {lock_retries}. Gate has not run.", flush=True)
                 row = dict(index=i, command=command, rc=completed.returncode,
-                           passed=completed.returncode == 0, seconds=time.monotonic() - tick)
+                           passed=completed.returncode == 0, seconds=time.monotonic() - tick,
+                           lock_command=lock_command, lock_retries=lock_retries,
+                           seconds_include_lock_wait=True)
                 for name, data in (("stdout", completed.stdout), ("stderr", completed.stderr)):
                     row[name] = data.decode(errors="replace").replace(scratch, "<scratch>")
                 rows.append(row)
