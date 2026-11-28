@@ -1,3 +1,5 @@
+# Foreign kernel runtime: process-local TLS; Linux BPF is unsupported.
+rt_simd_ready: 0
 # native runtime for the _sov_* ABI: bump allocator, memory, string and list
 # helpers.  Appended to a program only when it mentions a _sov_ name.
 rt_base: 0
@@ -12,6 +14,16 @@ g_argv: 0
 rt_allow_net: 0
 rt_allow_fs: 0
 rt_secret_last: 0
+rt_secret_word: 0 - 1
+rt_secret_byte: 0 - 1
+rt_secret_wipe_fail: 0
+rt_secret_mode: 0
+rt_mark_cap: 0
+rt_free_span: 0
+rt_secret_slots: 0
+rt_secret_count: 0
+rt_secret_capacity: 0
+rt_capacity: 0
 
 # ---- P0.2: block identity -------------------------------------------------
 # Every payload is preceded by a 32-byte header.  p-32 capacity, p-24 class,
@@ -37,13 +49,14 @@ SOV_OOM: 3
 #   p-16 next free, p-8 pad.  Slabs are one mmap per class; payloads are
 #   freshly mapped (zero) and are wiped again before any reuse.
 _sov_heap:
-    if rt_base is 0
-        b: syscall(197, 0, 268435456, 3, 4098, 0 - 1, 0)
-        if b < 0
-             return 0
-        rt_base: b
-        rt_off: 256
-    return rt_base
+    unsafe:
+        if rt_base is 0
+            b: syscall(9, 0, rt_capacity, 3, 16418, 0 - 1, 0)
+            if b < 0
+                 return 0
+            rt_base: b
+            rt_off: 256
+        return rt_base
 
 # Wave 5A: the shared library sources (secret/vault/auth) ask the runtime for
 # its heap window so they can madvise/MADV_WIPEONFORK/DONTDUMP it.  The fast
@@ -53,15 +66,16 @@ _sov_heap:
 heap_end: 0
 heap_ptr: 0
 rt_heap:
-    hb: _sov_heap()
-    if hb is 0
-         return 0
-    if heap_end is 0
-        heap_end: hb + 268435456
-        heap_ptr: hb + rt_off
-    if heap_ptr < hb
-         heap_ptr: hb + rt_off
-    return hb
+    unsafe:
+        hb: _sov_heap()
+        if hb is 0
+             return 0
+        if heap_end is 0
+            heap_end: hb + rt_capacity
+            heap_ptr: hb + rt_off
+        if heap_ptr < hb
+             heap_ptr: hb + rt_off
+        return hb
 
 # P1.1: the live heap window and per-target syscall shims.  Library code needs
 # the mapping it actually owns - not a guessed slice of the 256 MiB
@@ -69,284 +83,270 @@ rt_heap:
 # both ISAs, so every raw number lives in the twin runtimes instead of in
 # library/secret.sov.
 _sov_heap_base:
-    if heap_ptr is 0
-        rt_heap()
-    return rt_base
+    unsafe:
+        return rt_heap()
 
 _sov_heap_len:
-    if heap_ptr is 0
-        rt_heap()
-    return heap_ptr - rt_base
+    unsafe:
+        hb: rt_heap()
+        if hb is 0
+            return 0
+        # rt_off is the allocator's current cursor. heap_ptr is a compatibility
+        # cursor used by core/arena; it must never hide live bump allocations.
+        live: rt_off
+        if heap_ptr > hb + live
+            if heap_ptr <= heap_end
+                live: heap_ptr - hb
+        return live
 
 _sov_madvise p n adv:
-    a: syscall(28, p, n, adv, 0, 0, 0)
-    if a is 0
-        return 0
-    return 0 - 1
+    unsafe:
+        a: syscall(28, p, n, adv, 0, 0, 0)
+        if a is 0
+            return 0
+        return 0 - 1
 
 _sov_mlock p n:
-    a: syscall(149, p, n, 0, 0, 0, 0)
-    if a is 0
-        return 0
-    return 0 - 1
+    unsafe:
+        a: syscall(149, p, n, 0, 0, 0, 0)
+        if a is 0
+            return 0
+        return 0 - 1
 
 # P1.1: MADV_DONTNEED on a locked range fails with EINVAL, so the release path
 # has to drop the lock first.  munlock is 150 on x86-64, 229 on AArch64.
 _sov_munlock p n:
-    a: syscall(150, p, n, 0, 0, 0, 0)
-    if a is 0
-        return 0
-    return 0 - 1
+    unsafe:
+        a: syscall(150, p, n, 0, 0, 0, 0)
+        if a is 0
+            return 0
+        return 0 - 1
 
 _sov_prctl op a b c d:
-    return syscall(157, op, a, b, c, d, 0)
+    unsafe:
+        return syscall(157, op, a, b, c, d, 0)
 
 _sov_exit code:
-    syscall(60, code, 0, 0, 0, 0, 0)
-    return 0
+    unsafe:
+        dummy: _sov_secret_clear()
+        syscall(60, code, 0, 0, 0, 0, 0)
+        return 0
 
-# P1.6/P1.8: `_start` passes the real initial argc/argv here before main.  Keep
-# those pointers directly: no /proc/self/cmdline reconstruction and no ambient
-# filesystem probe.  The two explicit capability switches shape a seccomp-bpf
-# allow-list which returns EPERM for every syscall outside the core set and the
-# requested network/filesystem sets.  The compiler itself uses the legacy open
-# syscall while building, so this filter can protect generated programs without
-# making self-hosting depend on ambient /proc or /etc state.
 blank: ""
 arena_blank:
-    return blank
+    unsafe:
+        return blank
 _sov_argc:
-    return g_argc
+    unsafe:
+        return g_argc
 _sov_argv_get i:
-    if i < 0
-         return blank
-    if i >= g_argc
-         return blank
-    return peek_i64(g_argv, i * 8)
+    unsafe:
+        if i < 0
+             return blank
+        if i >= g_argc
+             return blank
+        return peek_i64(g_argv, i * 8)
+# Explicit process-argument APIs. The compiler never enumerates values.
+_sov_argv_base:
+    unsafe:
+        return g_argv
+_sov_env_ptr i:
+    unsafe:
+        if i < 0 or i >= 1048576
+            return 0
+        base: g_argv + (g_argc + 1) * 8
+        j: 0
+        as long as j <= i
+            p: peek_i64(base, j * 8)
+            if p is 0
+                return 0
+            if j is i
+                return p
+            j: j + 1
+        return 0
+_sov_env_at i:
+    unsafe:
+        p: _sov_env_ptr(i)
+        if p is 0
+            return blank
+        return as text p
 _sov_byte_at s i:
-    return peek_byte(s, i)
+    unsafe:
+        return peek_byte(s, i)
 
 _sov_bpf_ins p i code jt jf k:
-    v: code + jt * 65536 + jf * 16777216 + k * 4294967296
-    poke_i64(p, i * 8, v)
-    return i + 1
+    unsafe:
+        v: bor(code, bor(bshl(jt,16), bor(bshl(jf,24), bshl(k,32))))
+        poke_i64(p, i * 8, v)
+        return i + 1
 
 _sov_bpf_allow p i n:
-    i: _sov_bpf_ins(p, i, 21, 0, 1, n)
-    return _sov_bpf_ins(p, i, 6, 0, 0, 2147418112)
+    unsafe:
+        i: _sov_bpf_ins(p, i, 21, 0, 1, n)
+        return _sov_bpf_ins(p, i, 6, 0, 0, 2147418112)
+
+# Three instructions accept a closed unsigned interval and otherwise continue.
+_sov_bpf_range p i low high:
+    unsafe:
+        i: _sov_bpf_ins(p, i, 53, 0, 2, low)
+        i: _sov_bpf_ins(p, i, 37, 1, 0, high)
+        return _sov_bpf_ins(p, i, 6, 0, 0, 2147418112)
+
+# A selected bucket loads one exact membership word and joins the bit test.
+_sov_bpf_mask p i bucket mask done:
+    unsafe:
+        i: _sov_bpf_ins(p, i, 21, 0, 2, bucket)
+        i: _sov_bpf_ins(p, i, 0, 0, 0, mask)
+        return _sov_bpf_ins(p, i, 5, 0, 0, done - i - 1)
 
 _sov_seccomp:
-    f: _sov_alloc(4096)
-    if f is 0
-        return 0 - 1
-    i: 0
-    i: _sov_bpf_ins(f, i, 32, 0, 0, 0)
-    # Core memory, process, signal, time, randomness, descriptor and stdio ABI.
-    i: _sov_bpf_allow(f, i, 0)
-    i: _sov_bpf_allow(f, i, 1)
-    i: _sov_bpf_allow(f, i, 3)
-    i: _sov_bpf_allow(f, i, 5)
-    i: _sov_bpf_allow(f, i, 8)
-    i: _sov_bpf_allow(f, i, 9)
-    i: _sov_bpf_allow(f, i, 10)
-    i: _sov_bpf_allow(f, i, 11)
-    i: _sov_bpf_allow(f, i, 12)
-    i: _sov_bpf_allow(f, i, 13)
-    i: _sov_bpf_allow(f, i, 14)
-    i: _sov_bpf_allow(f, i, 15)
-    i: _sov_bpf_allow(f, i, 16)
-    i: _sov_bpf_allow(f, i, 17)
-    i: _sov_bpf_allow(f, i, 18)
-    i: _sov_bpf_allow(f, i, 19)
-    i: _sov_bpf_allow(f, i, 20)
-    i: _sov_bpf_allow(f, i, 22)
-    i: _sov_bpf_allow(f, i, 23)
-    i: _sov_bpf_allow(f, i, 24)
-    i: _sov_bpf_allow(f, i, 25)
-    i: _sov_bpf_allow(f, i, 26)
-    i: _sov_bpf_allow(f, i, 27)
-    i: _sov_bpf_allow(f, i, 28)
-    i: _sov_bpf_allow(f, i, 32)
-    i: _sov_bpf_allow(f, i, 33)
-    i: _sov_bpf_allow(f, i, 35)
-    i: _sov_bpf_allow(f, i, 36)
-    i: _sov_bpf_allow(f, i, 38)
-    i: _sov_bpf_allow(f, i, 39)
-    i: _sov_bpf_allow(f, i, 56)
-    i: _sov_bpf_allow(f, i, 57)
-    i: _sov_bpf_allow(f, i, 58)
-    i: _sov_bpf_allow(f, i, 60)
-    i: _sov_bpf_allow(f, i, 61)
-    i: _sov_bpf_allow(f, i, 62)
-    i: _sov_bpf_allow(f, i, 63)
-    i: _sov_bpf_allow(f, i, 72)
-    i: _sov_bpf_allow(f, i, 73)
-    i: _sov_bpf_allow(f, i, 74)
-    i: _sov_bpf_allow(f, i, 75)
-    i: _sov_bpf_allow(f, i, 77)
-    i: _sov_bpf_allow(f, i, 91)
-    i: _sov_bpf_allow(f, i, 93)
-    i: _sov_bpf_allow(f, i, 96)
-    i: _sov_bpf_allow(f, i, 97)
-    i: _sov_bpf_allow(f, i, 98)
-    i: _sov_bpf_allow(f, i, 99)
-    i: _sov_bpf_allow(f, i, 102)
-    i: _sov_bpf_allow(f, i, 104)
-    i: _sov_bpf_allow(f, i, 107)
-    i: _sov_bpf_allow(f, i, 108)
-    i: _sov_bpf_allow(f, i, 110)
-    i: _sov_bpf_allow(f, i, 111)
-    i: _sov_bpf_allow(f, i, 112)
-    i: _sov_bpf_allow(f, i, 131)
-    i: _sov_bpf_allow(f, i, 149)
-    i: _sov_bpf_allow(f, i, 150)
-    i: _sov_bpf_allow(f, i, 157)
-    i: _sov_bpf_allow(f, i, 158)
-    i: _sov_bpf_allow(f, i, 186)
-    i: _sov_bpf_allow(f, i, 200)
-    i: _sov_bpf_allow(f, i, 202)
-    i: _sov_bpf_allow(f, i, 218)
-    i: _sov_bpf_allow(f, i, 228)
-    i: _sov_bpf_allow(f, i, 229)
-    i: _sov_bpf_allow(f, i, 230)
-    i: _sov_bpf_allow(f, i, 231)
-    i: _sov_bpf_allow(f, i, 232)
-    i: _sov_bpf_allow(f, i, 233)
-    i: _sov_bpf_allow(f, i, 234)
-    i: _sov_bpf_allow(f, i, 270)
-    i: _sov_bpf_allow(f, i, 271)
-    i: _sov_bpf_allow(f, i, 273)
-    i: _sov_bpf_allow(f, i, 281)
-    i: _sov_bpf_allow(f, i, 283)
-    i: _sov_bpf_allow(f, i, 286)
-    i: _sov_bpf_allow(f, i, 289)
-    i: _sov_bpf_allow(f, i, 290)
-    i: _sov_bpf_allow(f, i, 291)
-    i: _sov_bpf_allow(f, i, 292)
-    i: _sov_bpf_allow(f, i, 293)
-    i: _sov_bpf_allow(f, i, 302)
-    i: _sov_bpf_allow(f, i, 317)
-    i: _sov_bpf_allow(f, i, 318)
-    i: _sov_bpf_allow(f, i, 319)
-    i: _sov_bpf_allow(f, i, 334)
-    i: _sov_bpf_allow(f, i, 435)
-    i: _sov_bpf_allow(f, i, 436)
-    if rt_allow_net is 1
-        j: 41
-        as long as j <= 55
-            i: _sov_bpf_allow(f, i, j)
-            j: j + 1
-        i: _sov_bpf_allow(f, i, 288)
-        i: _sov_bpf_allow(f, i, 299)
-        i: _sov_bpf_allow(f, i, 307)
-    if rt_allow_fs is 1
-        i: _sov_bpf_allow(f, i, 2)
-        i: _sov_bpf_allow(f, i, 4)
-        i: _sov_bpf_allow(f, i, 6)
-        i: _sov_bpf_allow(f, i, 21)
-        i: _sov_bpf_allow(f, i, 59)
-        j: 76
-        as long as j <= 90
-            i: _sov_bpf_allow(f, i, j)
-            j: j + 1
-        i: _sov_bpf_allow(f, i, 92)
-        i: _sov_bpf_allow(f, i, 94)
-        i: _sov_bpf_allow(f, i, 95)
-        i: _sov_bpf_allow(f, i, 257)
-        j: 258
-        as long as j <= 269
-            i: _sov_bpf_allow(f, i, j)
-            j: j + 1
-        i: _sov_bpf_allow(f, i, 316)
-        i: _sov_bpf_allow(f, i, 322)
-        i: _sov_bpf_allow(f, i, 332)
-        i: _sov_bpf_allow(f, i, 437)
-    # Anything outside the explicit capability-shaped list fails closed.
-    i: _sov_bpf_ins(f, i, 6, 0, 0, 327681)
-    prog: _sov_alloc(16)
-    if prog is 0
-        return 0 - 1
-    poke_i64(prog, 0, i)
-    poke_i64(prog, 8, f)
-    if _sov_prctl(38, 1, 0, 0, 0) is not 0
-        return 0 - 1
-    if _sov_prctl(22, 2, prog, 0, 0) is not 0
-        return 0 - 1
-    return 0
+    unsafe:
+        return 0 - 38
+_sov_tls_start capacity:
+    unsafe:
+        p: syscall(9, 0, 4096, 3, 34, 0 - 1, 0)
+        if p < 0
+            syscall(231, 78, 0, 0, 0, 0, 0)
+            return 0
+        poke_i64(p, 0, p)
+        poke_i64(p, 96, capacity)
+        poke_i64(p, 128, 0 - 1)
+        poke_i64(p, 136, 0 - 1)
+        if syscall(158, 4097, p, 0, 0, 0, 0) is not 0
+            syscall(231, 78, 0, 0, 0, 0, 0)
+        rt_capacity: capacity
+        return p
+
+_sov_tls_base:
+    unsafe:
+        unsafe:
+            p: tls_base()
+        return p
 
 _sov_startup argc argv:
-    g_argc: argc
-    g_argv: argv
-    rt_allow_net: 0
-    rt_allow_fs: 0
-    i: 1
-    as long as i < argc
-        a: peek_i64(argv, i * 8)
-        if _sov_str_eq(a, "--allow-net") is 1
-            rt_allow_net: 1
-        if _sov_str_eq(a, "--allow-fs") is 1
-            rt_allow_fs: 1
-        if _sov_str_eq(a, "-o") is 1
-            rt_allow_fs: 1
-        i: i + 1
-    return _sov_seccomp()
-
-# P1.1b: span registry for class slabs.  Slabs are private mmaps - they must not
-# come out of the bump cursor because scoped arenas rewind it - so the secret
-# helpers cannot infer them from [rt_base, heap_ptr).  The registry is a small
-# private mapping: [count][base0][len0][base1][len1]... with room for 31 slabs
-# (there are at most 20 classes).
+    unsafe:
+        dummy: _sov_tls_start(268435456)
+        g_argc: argc
+        g_argv: argv
+        return 0
 rt_sr: 0
 _sov_span_reg:
-    if rt_sr is 0
-        b: syscall(197, 0, 512, 3, 4098, 0 - 1, 0)
-        if b < 0
-             return 0
-        rt_sr: b
-        poke_i64(rt_sr, 0, 0)
-    return rt_sr
+    unsafe:
+        if rt_sr is 0
+            b: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+            if b < 0
+                return 0
+            poke_i64(b, 0, 0)
+            poke_i64(b, 8, 255)
+            rt_sr: b
+        return rt_sr
 
 _sov_span_add p n:
-    if p is 0
-         return 0
-    if _sov_span_reg() is 0
-         return 0
-    k: peek_i64(rt_sr, 0)
-    if k >= 31
-         return 0
-    poke_i64(rt_sr, 8 + k * 16, p)
-    poke_i64(rt_sr, 16 + k * 16, n)
-    poke_i64(rt_sr, 0, k + 1)
-    return k + 1
+    unsafe:
+        if p is 0
+            return 0
+        if n < 1
+            return 0
+        if _sov_span_reg() is 0
+            return 0
+        k: peek_i64(rt_sr, 0)
+        cap: peek_i64(rt_sr, 8)
+        if k >= cap
+            old: 16 + cap * 16
+            if old > 4611686018427387903
+                return 0
+            size: old * 2
+            b: syscall(25, rt_sr, old, size, 1, 0, 0)
+            if b < 0
+                return 0
+            rt_sr: b
+            poke_i64(rt_sr, 8, (size - 16) / 16)
+        if _sov_secret_cover(p, n) is 0
+            return 0
+        poke_i64(rt_sr, 16 + k * 16, p)
+        poke_i64(rt_sr, 24 + k * 16, n)
+        poke_i64(rt_sr, 0, k + 1)
+        return k + 1
+
+# Large mappings leave the registry before munmap. Swap the final entry into
+# the hole so walks stay dense and allocation/free churn does not grow it.
+_sov_span_drop p n:
+    unsafe:
+        if rt_sr is 0
+            return 0
+        k: peek_i64(rt_sr, 0)
+        i: 0
+        as long as i < k
+            if peek_i64(rt_sr, 16 + i * 16) is p
+                if peek_i64(rt_sr, 24 + i * 16) is not n
+                    return 0
+                last: k - 1
+                poke_i64(rt_sr, 16 + i * 16, peek_i64(rt_sr, 16 + last * 16))
+                poke_i64(rt_sr, 24 + i * 16, peek_i64(rt_sr, 24 + last * 16))
+                poke_i64(rt_sr, 16 + last * 16, 0)
+                poke_i64(rt_sr, 24 + last * 16, 0)
+                poke_i64(rt_sr, 0, last)
+                dummy: _sov_overflow_drop(p + 32)
+                return 1
+            i: i + 1
+        return 0
 
 _sov_span_count:
-    if _sov_span_reg() is 0
-         return 0
-    return peek_i64(rt_sr, 0)
+    unsafe:
+        if _sov_span_reg() is 0
+            return _sov_oom(4096)
+        return peek_i64(rt_sr, 0)
 
 _sov_span_base i:
-    return peek_i64(rt_sr, 8 + i * 16)
+    unsafe:
+        if i < 0
+            return 0
+        if i >= _sov_span_count()
+            return 0
+        return peek_i64(rt_sr, 16 + i * 16)
 
 _sov_span_len i:
-    return peek_i64(rt_sr, 16 + i * 16)
+    unsafe:
+        if i < 0
+            return 0
+        if i >= _sov_span_count()
+            return 0
+        return peek_i64(rt_sr, 24 + i * 16)
 
 _sov_w8 p i:
-    poke_i64(p, i, 0)
-    return 0
+    unsafe:
+        poke_i64(p, i, 0)
+        return 0
 
 _sov_wipe p n:
-    if p is 0
-         return 0
-    if n < 1
-         return 0
-    i: 0
-    as long as i + 8 <= n
-        dummy: _sov_w8(p, i)
-        i: i + 8
-    as long as i < n
-        poke_byte(p, i, 0)
-        i: i + 1
-    return 0
+    unsafe:
+        if p is 0
+             return 0
+        if n < 1
+             return 0
+        # Preserve the observable zero-on-release contract with the same
+        # page-bounded native stores used by public memset. Small wipes keep
+        # the call-free scalar path; unsupported CPUs retain its exact tail.
+        if n >= 256
+            if rt_simd_ready is 1
+                simd_set(p, 0, n)
+                return 0
+        i: 0
+        # P0.8: four stores per iteration, no call per quadword.  A 32-byte block
+        # (the churn case) is one pass here instead of four calls to _sov_w8.
+        as long as i + 32 <= n
+            poke_i64(p, i, 0)
+            poke_i64(p, i + 8, 0)
+            poke_i64(p, i + 16, 0)
+            poke_i64(p, i + 24, 0)
+            i: i + 32
+        as long as i + 8 <= n
+            poke_i64(p, i, 0)
+            i: i + 8
+        as long as i < n
+            poke_byte(p, i, 0)
+            i: i + 1
+        return 0
 
 # N02/P0.3: the allocator's failure policy.  A null return used to be handed
 # straight to the caller, whose next poke_i64 turned heap exhaustion into a
@@ -355,435 +355,945 @@ _sov_wipe p n:
 # the 64 bytes at rt_base + 192 (the class free-list heads own 0..159, so this
 # area is never reused by the allocator).
 _sov_msglen p:
-    i: 0
-    as long as i < 96
-        if peek_byte(p, i) is 0
-             return i
-        i: i + 1
-    return i
+    unsafe:
+        i: 0
+        as long as i < 96
+            if peek_byte(p, i) is 0
+                 return i
+            i: i + 1
+        return i
 
 _sov_die pre arg suf code:
-    b: rt_base + 192
-    dummy: syscall(1, 2, pre, _sov_msglen(pre), 0, 0, 0)
-    if rt_base is not 0
-        v: arg
-        if v < 0
-             v: 0
-        d: 0
-        as long as v > 0
-            poke_byte(b, 31 - d, 48 + v % 10)
-            v: v / 10
-            d: d + 1
-        if d is 0
-            poke_byte(b, 31, 48)
-            d: 1
-        dummy: syscall(1, 2, b + 31 - (d - 1), d, 0, 0, 0)
-    dummy: syscall(1, 2, suf, _sov_msglen(suf), 0, 0, 0)
-    dummy: syscall(60, code, 0, 0, 0, 0, 0)
-    return code
+    unsafe:
+        b: rt_base + 192
+        dummy: syscall(1, 2, pre, _sov_msglen(pre), 0, 0, 0)
+        if rt_base is not 0
+            v: arg
+            if v < 0
+                 v: 0
+            d: 0
+            as long as v > 0
+                poke_byte(b, 31 - d, 48 + v % 10)
+                v: v / 10
+                d: d + 1
+            if d is 0
+                poke_byte(b, 31, 48)
+                d: 1
+            dummy: syscall(1, 2, b + 31 - (d - 1), d, 0, 0, 0)
+        dummy: syscall(1, 2, suf, _sov_msglen(suf), 0, 0, 0)
+        dummy: _sov_exit(code)
+        return code
 
 _sov_oom n:
-    return _sov_die("sovren: out of memory (", n, " bytes)\n", 3)
+    unsafe:
+        return _sov_die("sovren: out of memory (", n, " bytes)\n", 3)
 
 _sov_class n:
-    # P0.8: the doubling loop stays for large requests, but the common small
-    # size classes resolve in one compare each - a churn loop allocates 32 bytes
-    # a million times and the loop overhead was measurable there.
-    if n <= 16
-         return 0
-    if n <= 32
-         return 1
-    if n <= 64
-         return 2
-    if n <= 128
-         return 3
-    if n <= 256
-         return 4
-    sz: 512
-    k: 5
-    as long as sz < n
-        sz: sz * 2
-        k: k + 1
-    return k
+    unsafe:
+        # P0.8: the doubling loop stays for large requests, but the common small
+        # size classes resolve in one compare each - a churn loop allocates 32 bytes
+        # a million times and the loop overhead was measurable there.
+        if n <= 16
+             return 0
+        if n <= 32
+             return 1
+        if n <= 64
+             return 2
+        if n <= 128
+             return 3
+        if n <= 256
+             return 4
+        sz: 512
+        k: 5
+        as long as sz < n
+            sz: sz * 2
+            k: k + 1
+        return k
 
 _sov_hdr p c k x:
-    poke_i64(p, 0, c)
-    poke_i64(p, 8, k)
-    poke_i64(p, 16, x)
-    return 0
+    unsafe:
+        poke_i64(p, 0, c)
+        poke_i64(p, 8, k)
+        poke_i64(p, 16, x)
+        return 0
 
 # P0.2: (re)stamp a live block's magic.  Called on every path that hands a
 # payload back to the caller, so a recycled block is always live again.
 _sov_mark p:
-    poke_i64(p, -8, RT_MAGIC)
-    return 0
+    unsafe:
+        poke_i64(p, -8, RT_MAGIC)
+        return 0
 
 _sov_new_slab k:
-    sz: bshl(16, k)
-    sl: 4096
-    if k >= 8
-         sl: sz + 32
-    base: syscall(197, 0, sl, 3, 4098, 0 - 1, 0)
-    if base < 0
-         return _sov_oom(sl)
-    dummy: _sov_span_add(base, sl)
-    slot: sz + 32
-    cnt: sl / slot
-    i: 0
-    as long as i < cnt
-        q: base + i * slot + 32
-        hb: q - 32
-        poke_i64(hb, 0, sz)
-        poke_i64(hb, 8, k)
-        poke_i64(hb, 24, RT_MAGIC)
-        if i + 1 < cnt
-            poke_i64(hb, 16, q + slot)
-        if not
-            poke_i64(hb, 16, 0)
-        i: i + 1
-    poke_i64(rt_base, bshl(k, 3), base + 32)
-    rt_last: base + 32
-    return base + 32
+    unsafe:
+        sz: bshl(16, k)
+        sl: 65536
+        if k >= 8
+             sl: sz + 32
+        base: syscall(9, 0, sl, 3, 16418, 0 - 1, 0)
+        if base < 0
+             return _sov_oom(sl)
+        if _sov_span_add(base, sl) is 0
+            syscall(11, base, sl, 0, 0, 0, 0)
+            return _sov_oom(sl)
+        slot: sz + 32
+        cnt: sl / slot
+        i: 0
+        as long as i < cnt
+            q: base + i * slot + 32
+            hb: q - 32
+            poke_i64(hb, 0, sz)
+            poke_i64(hb, 8, k)
+            poke_i64(hb, 24, RT_MAGIC)
+            if i + 1 < cnt
+                poke_i64(hb, 16, q + slot)
+            if not
+                poke_i64(hb, 16, 0)
+            i: i + 1
+        poke_i64(rt_base, bshl(k, 3), base + 32)
+        rt_last: base + 32
+        return base + 32
 
+_sov_alloc_slow n:
+    unsafe:
+        # scoped/task allocations are bump-reclaimed; main allocations use the
+        # power-of-two free lists.  P0.8: the heap is already mapped after the first
+        # allocation, so the check is on rt_base directly instead of a call.
+        if rt_sdepth > 0
+             return _sov_bump_alloc(n)
+        if rt_tdepth > 1
+             return _sov_bump_alloc(n)
+        if n < 1
+             n: 1
+        if rt_base is 0
+             if _sov_heap() is 0
+                  return _sov_oom(n)
+        # P2.6/P0.8: fold the small class body into the allocation path.  This is
+        # the hot half of mem_new -> _sov_alloc -> _sov_class; keeping the large
+        # doubling loop here removes a frame without changing any class boundary.
+        if n > 8388608
+            return _sov_class_alloc(n)
+        k: 0
+        if n > 16
+             k: 1
+        if n > 32
+             k: 2
+        if n > 64
+             k: 3
+        if n > 128
+             k: 4
+        if n > 256
+            sz: 512
+            k: 5
+            as long as sz < n
+                sz: sz * 2
+                k: k + 1
+        h: peek_i64(rt_base, bshl(k, 3))
+        if h is 0
+             h: _sov_new_slab(k)
+        poke_i64(rt_base, bshl(k, 3), peek_i64(h, -16))
+        poke_i64(h, -8, RT_MAGIC)
+        rt_last: h
+        return h
+
+# P2.6/P0.8: the dominant allocation body is a leaf-sized fast path.  All
+# scope, initialisation and refill cases tail into the complete body above.
 _sov_alloc n:
-    # scoped/task allocations are bump-reclaimed; main allocations use the
-    # power-of-two free lists.  P0.8: the heap is already mapped after the first
-    # allocation, so the check is on rt_base directly instead of a call.
-    if rt_sdepth > 0
-         return _sov_bump_alloc(n)
-    if rt_tdepth > 1
-         return _sov_bump_alloc(n)
-    if n < 1
-         n: 1
-    if rt_base is 0
-         if _sov_heap() is 0
-              return _sov_oom(n)
-    k: _sov_class(n)
-    h: peek_i64(rt_base, bshl(k, 3))
-    if h is 0
-         h: _sov_new_slab(k)
-    poke_i64(rt_base, bshl(k, 3), peek_i64(h, -16))
-    poke_i64(h, -8, RT_MAGIC)
-    rt_last: h
-    return h
+    unsafe:
+        if n is not 32
+             return _sov_alloc_slow(n)
+        if rt_sdepth > 0
+             return _sov_alloc_slow(n)
+        if rt_tdepth > 1
+             return _sov_alloc_slow(n)
+        if rt_base is 0
+             return _sov_alloc_slow(n)
+        h: peek_i64(rt_base, 8)
+        if h is 0
+             return _sov_alloc_slow(n)
+        poke_i64(rt_base, 8, peek_i64(h, -16))
+        poke_i64(h, -8, RT_MAGIC)
+        rt_last: h
+        return h
 
 _sov_class_alloc n:
-    if n < 1
-         n: 1
-    if rt_base is 0
-         if _sov_heap() is 0
-              return _sov_oom(n)
-    if n > 8388608
-        b: syscall(197, 0, n + 32, 3, 4098, 0 - 1, 0)
+    unsafe:
+        return _sov_class_alloc_slow(n)
+
+_sov_class_alloc_slow n:
+    unsafe:
+        if n < 1
+             n: 1
+        if rt_base is 0
+             if _sov_heap() is 0
+                  return _sov_oom(n)
+        if n > 8388608
+            if n > 9223372036854775775
+                return _sov_oom(n)
+            b: syscall(9, 0, n + 32, 3, 16418, 0 - 1, 0)
+            if b < 0
+                return _sov_oom(n)
+            if _sov_span_add(b, n + 32) is 0
+                syscall(11, b, n + 32, 0, 0, 0, 0)
+                return _sov_oom(n)
+            poke_i64(b, 0, n)
+            poke_i64(b, 8, 0 - 2)
+            poke_i64(b, 16, 0)
+            poke_i64(b, 24, RT_MAGIC)
+            rt_last: b + 32
+            return b + 32
+        # P2.6/P0.8: fold the small class body into the allocation path.  This is
+        # the hot half of mem_new -> _sov_alloc -> _sov_class; keeping the large
+        # doubling loop here removes a frame without changing any class boundary.
+        k: 0
+        if n > 16
+             k: 1
+        if n > 32
+             k: 2
+        if n > 64
+             k: 3
+        if n > 128
+             k: 4
+        if n > 256
+            sz: 512
+            k: 5
+            as long as sz < n
+                sz: sz * 2
+                k: k + 1
+        h: peek_i64(rt_base, bshl(k, 3))
+        if h is 0
+             h: _sov_new_slab(k)
+        poke_i64(rt_base, bshl(k, 3), peek_i64(h, -16))
+        poke_i64(h, -8, RT_MAGIC)
+        rt_last: h
+        return h
+
+# Bump overflow keeps earlier addresses stable. Marks encode both the first
+# reservation cursor and the number of overflow mappings (28 low offset bits).
+# Overflow payloads have ordinary owned headers and are tracked until a mark
+# releases them or keep() raises every containing owner. No slab is lost.
+rt_overflow: 0
+rt_over_count: 0
+rt_over_cap: 0
+_sov_arena_cursor:
+    unsafe:
+        return rt_off + rt_over_count * 268435456
+_sov_overflow_drop p:
+    unsafe:
+        i: 0
+        as long as i < rt_over_count
+            if peek_i64(rt_overflow, i * 8) is p
+                poke_i64(rt_overflow, i * 8, 0)
+                return 1
+            i: i + 1
+        return 0
+_sov_bump_overflow n:
+    unsafe:
+        if n < 1 or n > 9223372036854775775
+            return _sov_oom(n)
+        if rt_overflow is 0
+            r: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+            if r < 0
+                return _sov_oom(4096)
+            rt_overflow: r
+            rt_over_cap: 512
+        if rt_over_count >= rt_over_cap
+            if rt_over_cap >= 17179869184
+                return _sov_oom(rt_over_cap)
+            old: rt_over_cap * 8
+            r: syscall(25, rt_overflow, old, old * 2, 1, 0, 0)
+            if r < 0
+                return _sov_oom(old * 2)
+            rt_overflow: r
+            rt_over_cap: rt_over_cap * 2
+        b: syscall(9, 0, n + 32, 3, 16418, 0 - 1, 0)
         if b < 0
-             return _sov_oom(n)
+            return _sov_oom(n)
+        if _sov_span_add(b, n + 32) is 0
+            syscall(11, b, n + 32, 0, 0, 0, 0)
+            return _sov_oom(n)
         poke_i64(b, 0, n)
         poke_i64(b, 8, 0 - 2)
         poke_i64(b, 16, 0)
         poke_i64(b, 24, RT_MAGIC)
-        rt_last: b + 32
-        return b + 32
-    k: _sov_class(n)
-    h: peek_i64(rt_base, bshl(k, 3))
-    if h is 0
-         h: _sov_new_slab(k)
-    poke_i64(rt_base, bshl(k, 3), peek_i64(h, -16))
-    poke_i64(h, -8, RT_MAGIC)
-    rt_last: h
-    return h
+        p: b + 32
+        poke_i64(rt_overflow, rt_over_count * 8, p)
+        rt_over_count: rt_over_count + 1
+        rt_last: p
+        return p
+_sov_arena_rewind mark:
+    unsafe:
+        target: mark / 268435456
+        offset: mark % 268435456
+        # The end of a completely full reservation is represented by carry.
+        # The allocator reserves a trailing 16 bytes, keeping offsets <2^28.
+        if offset < 256 or offset > rt_off or target > rt_over_count
+            return _sov_die("sovren: invalid arena mark (", 0, ")\n", 74)
+        as long as rt_over_count > target
+            rt_over_count: rt_over_count - 1
+            p: peek_i64(rt_overflow, rt_over_count * 8)
+            poke_i64(rt_overflow, rt_over_count * 8, 0)
+            if p > 0
+                dummy: _sov_free(p)
+        if rt_off > offset
+            dummy: _sov_wipe(rt_base + offset, rt_off - offset)
+        rt_off: offset
+        if rt_last >= rt_base + offset and rt_last < rt_base + 268435456
+            rt_last: 0
+        return 0
+_sov_arena_overflow_count:
+    unsafe:
+        return rt_over_count
 
 _sov_bump_alloc n:
-    if n < 1
-         n: 1
-    if _sov_heap() is 0
-         return _sov_oom(n)
-    # P0.3: both directions are bounded.  `n` larger than the whole window
-    # would wrap sz + 32 before the limit test; the arena cursor is checked
-    # against the 256 MiB window so the block never runs past the mapping.
-    if n > 268435456
-         return _sov_oom(n)
-    sz: band(n + 15, 0 - 16)
-    tot: sz + 32
-    if rt_off + tot > 268435456
-         return _sov_oom(n)
-    p: rt_base + rt_off + 32
-    poke_i64(p, -32, sz)
-    poke_i64(p, -24, -1)
-    poke_i64(p, -16, 0)
-    poke_i64(p, -8, RT_MAGIC)
-    rt_off: rt_off + tot
-    return p
+    unsafe:
+        if n < 1
+             n: 1
+        if _sov_heap() is 0
+             return _sov_oom(n)
+        # P0.3: both directions are bounded.  `n` larger than the whole window
+        # would wrap sz + 32 before the limit test; the arena cursor is checked
+        # against the 256 MiB window so the block never runs past the mapping.
+        if n > rt_capacity
+             return _sov_bump_overflow(n)
+        sz: band(n + 15, 0 - 16)
+        tot: sz + 32
+        if rt_off + tot > rt_capacity
+             return _sov_bump_overflow(n)
+        p: rt_base + rt_off + 32
+        poke_i64(p, -32, sz)
+        poke_i64(p, -24, -1)
+        poke_i64(p, -16, 0)
+        poke_i64(p, -8, RT_MAGIC)
+        rt_off: rt_off + tot
+        if _sov_secret_cover(rt_base, rt_off) is 0
+            return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
+        return p
 
 _sov_heap_alloc n:
-    return _sov_class_alloc(n)
+    unsafe:
+        return _sov_class_alloc(n)
 
-_sov_free p:
-    if p is 0
-         return 0
-    if rt_base is 0
-         return 0
-    # P0.2: validate before anything is written.  The old body read cap and k
-    # out of whatever the pointer addressed and then wiped cap bytes and
-    # relinked a free list - `free(&global)` was an arbitrary-length wild
-    # write (A2).  Each failure below is a distinct, deterministic exit code.
-    # P0.8: the hot path for a size-class block is four header reads, one wipe
-    # and three writes; the class/capacity consistency test is one shift and one
-    # compare.
-    if band(p, 15) != 0
-         return _sov_die("sovren: free of a misaligned pointer (", p, ")\n", 71)
-    mg: peek_i64(p, -8)
-    if mg is RT_MAGIC_DEAD
-         return _sov_die("sovren: double free (", p, ")\n", 73)
-    if mg != RT_MAGIC
-         return _sov_die("sovren: free of a pointer that is not a live block (", p, ")\n", 72)
-    k: peek_i64(p, -24)
-    if k > 19
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
-    if k >= 0
-        # size-class block: cap must be exactly 16 << k (16..8 MiB)
-        if bshl(16, k) != peek_i64(p, -32)
-             return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
-        dummy: _sov_wipe(p, peek_i64(p, -32))
+# Validate ownership without dereferencing the supplied address. Bump
+# blocks are walked by their checked capacities; slab blocks have fixed slots.
+_sov_address_owned p:
+    unsafe:
+        if rt_base > 0 and p >= rt_base + 256 and p < rt_base + rt_off
+            return 1
+        if rt_sr is 0
+            return 0
+        i: 0
+        total: peek_i64(rt_sr, 0)
+        as long as i < total
+            b: peek_i64(rt_sr, 16 + i * 16)
+            n: peek_i64(rt_sr, 24 + i * 16)
+            if p >= b and p < b + n
+                return 1
+            i: i + 1
+        return 0
+
+# Checked raw slices accept only a live allocator payload (or subrange).
+# All metadata is read through owned mappings, never through an arbitrary p.
+# The declared byte extent is proven before index scaling/address arithmetic.
+_sov_region_left p:
+    unsafe:
+        if p <= 0
+            return 0 - 1
+        if rt_base > 0 and p >= rt_base + 256 and p < rt_base + rt_off
+            off: 256
+            as long as off < rt_off
+                h: rt_base + off
+                cap: peek_i64(h, 0)
+                if cap < 1 or cap > rt_off - off - 32
+                    return 0 - 1
+                q: h + 32
+                if p >= q and p < q + cap
+                    if peek_i64(h, 24) is not RT_MAGIC
+                        return 0 - 1
+                    return cap - (p - q)
+                off: off + cap + 32
+        if rt_sr is 0
+            return 0 - 1
+        i: 0
+        count: peek_i64(rt_sr, 0)
+        as long as i < count
+            b: peek_i64(rt_sr, 16 + i * 16)
+            size: peek_i64(rt_sr, 24 + i * 16)
+            if p >= b + 32 and p < b + size
+                k: peek_i64(b, 8)
+                if k is 0 - 2
+                    q: b + 32
+                    cap: size - 32
+                if not
+                    if k < 0 or k > 19
+                        return 0 - 1
+                    cap: bshl(16, k)
+                    slot: cap + 32
+                    offset: p - b
+                    q: b + (offset / slot) * slot + 32
+                    if q + cap > b + size or p < q
+                        return 0 - 1
+                if peek_i64(q, -8) is not RT_MAGIC
+                    return 0 - 1
+                return cap - (p - q)
+            i: i + 1
+        return 0 - 1
+
+# Opaque checked slices. Handles are monotonically issued descriptor IDs;
+# they contain no address, and released IDs are never recycled. Sub-slices
+# retain their root ID, so freeing a root invalidates every alias, even if the
+# allocator later reuses its address. All slice payloads are initialized heap
+# allocations, independent of automatic bump-scope reclamation.
+rt_slices: 0
+rt_slice_count: 0
+rt_slice_cap: 0
+_sov_slice_reserve:
+    unsafe:
+        if rt_slices is 0
+            p: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+            if p < 0
+                return _sov_oom(4096)
+            rt_slices: p
+            rt_slice_cap: 128
+        if rt_slice_count >= rt_slice_cap
+            if rt_slice_cap > 144115188075855871
+                return _sov_oom(rt_slice_cap)
+            old: rt_slice_cap * 32
+            p: syscall(25, rt_slices, old, old * 2, 1, 0, 0)
+            if p < 0
+                return _sov_oom(old * 2)
+            rt_slices: p
+            rt_slice_cap: rt_slice_cap * 2
+        return 1
+
+_sov_slice_desc h:
+    unsafe:
+        if h < 1 or h > rt_slice_count
+            return _sov_die("sovren: invalid slice handle (", 0, ")\n", 77)
+        return rt_slices + (h - 1) * 32
+
+_sov_slice_live h:
+    unsafe:
+        d: _sov_slice_desc(h)
+        root: peek_i64(d, 16)
+        if root < 1 or root > rt_slice_count
+            return _sov_die("sovren: released slice (", 0, ")\n", 77)
+        r: rt_slices + (root - 1) * 32
+        if peek_i64(r, 16) is not root
+            return _sov_die("sovren: released slice alias (", 0, ")\n", 77)
+        return d
+
+_sov_slice_new n:
+    unsafe:
+        if n < 0 or n > 9223372036854775775
+            return _sov_die("sovren: invalid slice length (", 0, ")\n", 77)
+        dummy: _sov_slice_reserve()
+        p: _sov_heap_alloc(n)
+        id: rt_slice_count + 1
+        d: rt_slices + rt_slice_count * 32
+        poke_i64(d, 0, p)
+        poke_i64(d, 8, n)
+        poke_i64(d, 16, id)
+        poke_i64(d, 24, 1)
+        rt_slice_count: id
+        return id
+
+_sov_slice_len h:
+    unsafe:
+        return peek_i64(_sov_slice_live(h), 8)
+
+_sov_slice_sub h offset n:
+    unsafe:
+        d: _sov_slice_live(h)
+        size: peek_i64(d, 8)
+        if offset < 0 or n < 0 or offset > size or n > size - offset
+            return _sov_die("sovren: slice range exceeds its owner (", 0, ")\n", 77)
+        # Reserve can move the table; retain values, never a descriptor address.
+        p: peek_i64(d, 0) + offset
+        root: peek_i64(d, 16)
+        dummy: _sov_slice_reserve()
+        id: rt_slice_count + 1
+        d: rt_slices + rt_slice_count * 32
+        poke_i64(d, 0, p)
+        poke_i64(d, 8, n)
+        poke_i64(d, 16, root)
+        poke_i64(d, 24, 0)
+        rt_slice_count: id
+        return id
+
+_sov_slice_free h:
+    unsafe:
+        d: _sov_slice_live(h)
+        # Only the root owns the allocation. Reject alias releases explicitly.
+        if peek_i64(d, 24) is not 1 or peek_i64(d, 16) is not h
+            return _sov_die("sovren: slice alias does not own its allocation (", 0, ")\n", 77)
+        p: peek_i64(d, 0)
+        poke_i64(d, 16, 0)
+        poke_i64(d, 0, 0)
+        dummy: _sov_free(p)
+        return 1
+
+_sov_check_slice h n width:
+    unsafe:
+        if n < 1 or width < 1 or width > 8
+            return _sov_die("sovren: invalid checked slice (", 0, ")\n", 77)
+        if n > 9223372036854775807 / width
+            return _sov_die("sovren: checked slice extent overflow (", 0, ")\n", 77)
+        d: _sov_slice_live(h)
+        if n * width > peek_i64(d, 8)
+            return _sov_die("sovren: checked slice exceeds its allocation (", 0, ")\n", 77)
+        return peek_i64(d, 0)
+
+_sov_block_owned p:
+    unsafe:
+        if p < 32
+            return 0
+        # Slabs never unmap. Reuse the last validated slab range on churn, while
+        # retaining the exact slot boundary check before touching p's header.
+        if rt_free_span > 0
+            if p is rt_free_span + 32
+                return 1
+            k: peek_i64(rt_free_span, 8)
+            if k < 0 or k > 19
+                return 0
+            cap: bshl(16, k)
+            slot: cap + 32
+            size: 4096
+            if k >= 8
+                size: slot
+            off: p - rt_free_span - 32
+            if off >= 0 and off + slot <= size
+                return off % slot is 0
+        if rt_base > 0
+            off: 256
+            as long as off < rt_off
+                b: rt_base + off
+                if p is b + 32
+                    return 1
+                cap: peek_i64(b, 0)
+                if cap < 1 or cap > rt_off - off - 32
+                    return 0
+                off: off + cap + 32
+        if rt_sr is 0
+            return 0
+        i: 0
+        total: peek_i64(rt_sr, 0)
+        as long as i < total
+            b: peek_i64(rt_sr, 16 + i * 16)
+            n: peek_i64(rt_sr, 24 + i * 16)
+            if p >= b + 32 and p < b + n
+                # Registry provenance establishes the first payload without
+                # trusting its mutable header; free validates the header next.
+                if p is b + 32
+                    return 1
+                k: peek_i64(b, 8)
+                if k is 0 - 2
+                    return p is b + 32
+                if k < 0 or k > 19
+                    return 0
+                slot: bshl(16, k) + 32
+                if (p - b - 32) % slot is not 0
+                    return 0
+                if p - b - 32 + slot > n
+                    return 0
+                rt_free_span: b
+                return 1
+            i: i + 1
+        return 0
+
+_sov_free_slow p:
+    unsafe:
+        if p is 0
+             return 0
+        if rt_base is 0
+             return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        if _sov_block_owned(p) is 0
+            if band(p, 15) is not 0
+                if _sov_address_owned(p) is 1
+                    return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
+            return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        # P0.2: validate before anything is written.  The old body read cap and k
+        # out of whatever the pointer addressed and then wiped cap bytes and
+        # relinked a free list - `free(&global)` was an arbitrary-length wild
+        # write (A2).  Each failure below is a distinct, deterministic exit code.
+        # P0.8: the hot path for a size-class block is four header reads, one wipe
+        # and three writes; the class/capacity consistency test is one shift and one
+        # compare.
+        if band(p, 15) != 0
+             return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
+        mg: peek_i64(p, -8)
+        if mg is RT_MAGIC_DEAD
+             return _sov_die("sovren: double free (", 0, ")\n", 73)
+        if mg != RT_MAGIC
+             return _sov_die("sovren: free of a pointer that is not a live block (", 0, ")\n", 72)
+        k: peek_i64(p, -24)
+        if k > 19
+             return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
+        if k >= 0
+            # size-class block: cap must be exactly 16 << k (16..8 MiB)
+            cap: peek_i64(p, -32)
+            if bshl(16, k) != cap
+                 return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
+            # P2.6/P0.8: inline the wipe body into the validated free path.  The
+            # 32-byte churn block is one pass and every exit-71/73/header check
+            # remains above it; larger classes retain the same bounded tails.
+            dummy: _sov_wipe(p, cap)
+            poke_i64(p, -8, RT_MAGIC_DEAD)
+            poke_i64(p, -16, peek_i64(rt_base, bshl(k, 3)))
+            poke_i64(rt_base, bshl(k, 3), p)
+            # P0.8: keep rt_last truthful.  `_sov_strcat` appends in place when its
+            # left operand is the most recent allocation, so a stale rt_last after a
+            # free is a use-after-free (the crypto and PKIX KATs caught it).
+            if p is rt_last
+                 rt_last: 0
+            return 0
+        # bump (-1) and large-mmap (-2) blocks are released with a wipe: the bump
+        # window is recycled by arena restore, and the mmap block is unmapped.
+        cap: peek_i64(p, -32)
+        if cap < 1
+             return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
+        if k < 0 - 2
+             return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
+        if k is 0 - 2
+            if _sov_span_drop(p - 32, cap + 32) is 0
+                return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
+        dummy: _sov_wipe(p, cap)
         poke_i64(p, -8, RT_MAGIC_DEAD)
-        poke_i64(p, -16, peek_i64(rt_base, bshl(k, 3)))
-        poke_i64(rt_base, bshl(k, 3), p)
-        # P0.8: keep rt_last truthful.  `_sov_strcat` appends in place when its
-        # left operand is the most recent allocation, so a stale rt_last after a
-        # free is a use-after-free (the crypto and PKIX KATs caught it).
+        if k is 0 - 2
+            if syscall(11, p - 32, cap + 32, 0, 0, 0, 0) is not 0
+                return _sov_die("sovren: failed to unmap block (", 0, ")\n", 74)
         if p is rt_last
              rt_last: 0
         return 0
-    # bump (-1) and large-mmap (-2) blocks are released with a wipe: the bump
-    # window is recycled by arena restore, and the mmap block is unmapped.
-    cap: peek_i64(p, -32)
-    if cap < 1
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
-    if k < 0 - 2
-         return _sov_die("sovren: free of a corrupt block header (", p, ")\n", 74)
-    dummy: _sov_wipe(p, cap)
-    poke_i64(p, -8, RT_MAGIC_DEAD)
-    if k is 0 - 2
-         dummy: syscall(11, p - 32, cap + 32, 0, 0, 0, 0)
-    if p is rt_last
-         rt_last: 0
-    return 0
+
+# P2.6/P0.8: fold the validated 32-byte release body into a compact fast path.
+# Every rejected header delegates before a write, so the slow body still owns
+# the exact exit 71/72/73/74 diagnostics and the large/bump release rules.
+_sov_free p:
+    unsafe:
+        if p is 0
+             return 0
+        if rt_base is 0
+             return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        if _sov_block_owned(p) is 0
+            if band(p, 15) is not 0
+                if _sov_address_owned(p) is 1
+                    return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
+            return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        if band(p, 15) != 0
+             return _sov_free_slow(p)
+        mg: peek_i64(p, -8)
+        if mg != RT_MAGIC
+             return _sov_free_slow(p)
+        k: peek_i64(p, -24)
+        if k is not 1
+             return _sov_free_slow(p)
+        if peek_i64(p, -32) is not 32
+             return _sov_free_slow(p)
+        poke_i64(p, 0, 0)
+        poke_i64(p, 8, 0)
+        poke_i64(p, 16, 0)
+        poke_i64(p, 24, 0)
+        poke_i64(p, -8, RT_MAGIC_DEAD)
+        nxt: peek_i64(rt_base, 8)
+        poke_i64(p, -16, nxt)
+        poke_i64(rt_base, 8, p)
+        if p is rt_last
+             rt_last: 0
+        return 0
 
 # -- automatic scoped arenas --------------------------------------------
 # A per-task/per-scope mark stack.  Task entry pushes (rt_off, sentinel),
 # scoped blocks push rt_off, and exits restore with a single cursor store.
 # No collector, no background thread, no object headers.
+# Grow before pushing: a missing mark must never desynchronise scope exits.
 _sov_arena_marks:
-    if rt_marks is 0
-        rt_marks: syscall(197, 0, 32768, 3, 4098, 0 - 1, 0)
-        rt_mtop: 0
-        if rt_marks < 0
-             rt_marks: 0
-    return rt_marks
+    unsafe:
+        if rt_marks is 0
+            rt_marks: syscall(9, 0, 32768, 3, 16418, 0 - 1, 0)
+            if rt_marks < 0
+                rt_marks: 0
+                return _sov_oom(32768)
+            rt_mark_cap: 4096
+            rt_mtop: 0
+        return rt_marks
+
+_sov_arena_reserve extra:
+    unsafe:
+        dummy: _sov_arena_marks()
+        if rt_mtop + extra <= rt_mark_cap
+            return 1
+        if rt_mark_cap > 576460752303423487
+            return _sov_oom(rt_mark_cap)
+        old: rt_mark_cap * 8
+        size: old * 2
+        b: syscall(25, rt_marks, old, size, 1, 0, 0)
+        if b < 0
+            return _sov_oom(size)
+        rt_marks: b
+        rt_mark_cap: size / 8
+        return 1
 
 _sov_arena_task_begin:
-    if _sov_heap() is 0
-         return 0
-    if rt_off < 256
-         rt_off: 256
-    rt_tdepth: rt_tdepth + 1
-    if _sov_arena_marks() is 0
-         return 0
-    if rt_mtop + 2 > 4096
-         return 0
-    poke_i64(rt_marks, rt_mtop * 8, rt_off)
-    rt_mtop: rt_mtop + 1
-    poke_i64(rt_marks, rt_mtop * 8, 0 - 1)
-    rt_mtop: rt_mtop + 1
-    return 0
+    unsafe:
+        if rt_base is 0
+            if _sov_heap() is 0
+                return _sov_oom(268435456)
+        if rt_off < 256
+            rt_off: 256
+        dummy: _sov_arena_reserve(2)
+        poke_i64(rt_marks, rt_mtop * 8, _sov_arena_cursor())
+        rt_mtop: rt_mtop + 1
+        poke_i64(rt_marks, rt_mtop * 8, 0 - 1)
+        rt_mtop: rt_mtop + 1
+        rt_tdepth: rt_tdepth + 1
+        return 0
 
 _sov_arena_save:
-    if _sov_heap() is 0
-         return 0
-    if rt_off < 256
-         rt_off: 256
-    if _sov_arena_marks() is 0
-         return 0
-    if rt_mtop >= 4096
-         return 0
-    poke_i64(rt_marks, rt_mtop * 8, rt_off)
-    rt_mtop: rt_mtop + 1
-    rt_sdepth: rt_sdepth + 1
-    return 0
+    unsafe:
+        if rt_base is 0
+            if _sov_heap() is 0
+                return _sov_oom(268435456)
+        if rt_off < 256
+            rt_off: 256
+        dummy: _sov_arena_reserve(1)
+        poke_i64(rt_marks, rt_mtop * 8, _sov_arena_cursor())
+        rt_mtop: rt_mtop + 1
+        rt_sdepth: rt_sdepth + 1
+        return 0
 
 _sov_arena_restore:
-    if rt_mtop > 0
-        m: peek_i64(rt_marks, rt_mtop * 8 - 8)
-        if m is not 0 - 1
-            if m < 256
-                 m: 256
-            if rt_off > m
-                if rt_base > 0
-                    dummy: _sov_wipe(rt_base + m, rt_off - m)
-            rt_mtop: rt_mtop - 1
-            rt_off: m
-            if rt_sdepth > 0
-                 rt_sdepth: rt_sdepth - 1
-    return 0
+    unsafe:
+        if rt_mtop > 0
+            m: peek_i64(rt_marks, rt_mtop * 8 - 8)
+            if m is not 0 - 1
+                dummy: _sov_arena_rewind(m)
+                rt_mtop: rt_mtop - 1
+                if rt_sdepth > 0
+                    rt_sdepth: rt_sdepth - 1
+        return 0
 
-# Return-value escape: a pointer into [task-base, rt_off) would dangle if
-# the cursor were restored, so the task keeps its allocations.  Scalars and
-# literals take the one-store fast path.
 _sov_arena_task_end rv:
-    if rt_mtop < 2
-        if rt_tdepth > 0
-             rt_tdepth: rt_tdepth - 1
-        return rv
-    i: rt_mtop - 1
-    as long as i >= 0
-        if peek_i64(rt_marks, i * 8) is 0 - 1
-             leave
-        i: i - 1
-    if i < 1
-        if rt_tdepth > 0
-             rt_tdepth: rt_tdepth - 1
-        return rv
-    base: peek_i64(rt_marks, (i - 1) * 8)
-    if base < 256
-         base: 256
-    if rv is 0
-        if rt_off > base
-            if rt_base > 0
-                dummy: _sov_wipe(rt_base + base, rt_off - base)
-        rt_off: base
+    unsafe:
+        if rt_mtop < 2
+            if rt_tdepth > 0
+                rt_tdepth: rt_tdepth - 1
+            return rv
+        i: rt_mtop - 1
+        as long as i >= 0
+            if peek_i64(rt_marks, i * 8) is 0 - 1
+                leave
+            i: i - 1
+        if i < 1
+            if rt_tdepth > 0
+                rt_tdepth: rt_tdepth - 1
+            return rv
+        dummy: _sov_task_keep(rv)
+        base: peek_i64(rt_marks, (i - 1) * 8)
+        dummy: _sov_arena_rewind(base)
         rt_mtop: i - 1
         if rt_tdepth > 0
-             rt_tdepth: rt_tdepth - 1
+            rt_tdepth: rt_tdepth - 1
         return rv
-    # marks are bump offsets; compare against rt_base + rt_off
-    if rv >= rt_base
-        if rv < rt_base + rt_off
-            o: rv - rt_base
-            if o >= base
-                rt_mtop: i - 1
-                if rt_tdepth > 0
-                     rt_tdepth: rt_tdepth - 1
-                return rv
-    if rt_off > base
-        if rt_base > 0
-            dummy: _sov_wipe(rt_base + base, rt_off - base)
-    rt_off: base
-    rt_mtop: i - 1
-    if rt_tdepth > 0
-         rt_tdepth: rt_tdepth - 1
-    return rv
 
-# A pointer published anywhere outside the task (global cell, list slot,
-# struct field) raises the owning mark, so reclamation becomes conservative
-# exactly where escape is observed.
-_sov_keep_if_heap v:
-    if v < rt_base
-         return 0
-    if v >= rt_base + rt_off
-         return 0
-    o: v - rt_base
-    i: rt_mtop - 1
-    as long as i >= 0
-        m: peek_i64(rt_marks, i * 8)
-        if m >= 0
-            if m <= o
-                if rt_off > m
-                     poke_i64(rt_marks, i * 8, rt_off)
+# Each mark carries both cursors. An escaped allocation promotes every owner
+# that could otherwise release its bytes, across reservation rollovers too.
+_sov_task_keep v:
+    unsafe:
+        owned: 0
+        if v >= rt_base + 256 and v < rt_base + rt_off
+            owned: 1
+        j: 0
+        as long as owned is 0 and j < rt_over_count
+            p: peek_i64(rt_overflow, j * 8)
+            if p > 0
+                if v >= p and v - p < peek_i64(p, -32)
+                    owned: 1
+            j: j + 1
+        if owned is 0
+            return 0
+        i: rt_mtop - 1
+        as long as i >= 0
+            if peek_i64(rt_marks, i * 8) is 0 - 1
+                if i > 0
+                    poke_i64(rt_marks, (i - 1) * 8, _sov_arena_cursor())
                 return 0
-        i: i - 1
-    return 0
+            i: i - 1
+        return 0
+
+_sov_keep_if_heap v:
+    unsafe:
+        return _sov_keep_if_heap_slow(v)
+
+_sov_keep_if_heap_slow v:
+    unsafe:
+        o: 0 - 1
+        overflow_index: 0 - 1
+        if v >= rt_base + 256 and v < rt_base + rt_off
+            o: v - rt_base
+        if o < 0
+            j: 0
+            as long as j < rt_over_count
+                p: peek_i64(rt_overflow, j * 8)
+                if p > 0
+                    if v >= p and v - p < peek_i64(p, -32)
+                        overflow_index: j
+                        leave
+                j: j + 1
+            if overflow_index < 0
+                return 0
+        cursor: _sov_arena_cursor()
+        i: rt_mtop - 1
+        as long as i >= 0
+            m: peek_i64(rt_marks, i * 8)
+            if m >= 0
+                owns: 0
+                if o >= 0
+                    owns: m % 268435456 <= o
+                if overflow_index >= 0
+                    owns: m / 268435456 <= overflow_index
+                if owns is 1 and cursor > m
+                    poke_i64(rt_marks, i * 8, cursor)
+            i: i - 1
+        return 0
 
 _sov_keep v:
-    dummy: _sov_keep_if_heap(v)
-    return v
+    unsafe:
+        dummy: _sov_keep_if_heap(v)
+        return v
 
 _sov_arena_alloc n:
-    p: _sov_bump_alloc(n)
-    if p is 0
-         return 0
-    dummy: _sov_keep_if_heap(p)
-    return p
+    unsafe:
+        p: _sov_bump_alloc(n)
+        if p is 0
+             return 0
+        dummy: _sov_keep_if_heap(p)
+        return p
 
 _sov_bzero p n:
-    # P0.20: same shape as the ARM64 twin - an 8-aligned scalar head, then two
-    # 8-byte stores per step, then a byte tail.  No emitted machine code: the
-    # rep stosb/movsb kernels were measured faster but the prelude emission
-    # itself corrupted multi-module images (GCM/ChaChaPoly/PKIX tags), so the
-    # compiler no longer carries an emitter at all.
-    if n <= 0
+    unsafe:
+        # P0.20: same shape as the ARM64 twin - an 8-aligned scalar head, then two
+        # 8-byte stores per step, then a byte tail.  No emitted machine code: the
+        # rep stosb/movsb kernels were measured faster but the prelude emission
+        # itself corrupted multi-module images (GCM/ChaChaPoly/PKIX tags), so the
+        # compiler no longer carries an emitter at all.
+        if n <= 0
+            return 0
+        i: 0
+        as long as i < n
+            if band(p + i, 7) is 0
+                leave
+            poke_byte(p, i, 0)
+            i: i + 1
+        as long as i + 16 <= n
+            poke_i64(p, i, 0)
+            poke_i64(p, i + 8, 0)
+            i: i + 16
+        as long as i < n
+            poke_byte(p, i, 0)
+            i: i + 1
         return 0
-    i: 0
-    as long as i < n
-        if band(p + i, 7) is 0
-            leave
-        poke_byte(p, i, 0)
-        i: i + 1
-    as long as i + 16 <= n
-        poke_i64(p, i, 0)
-        poke_i64(p, i + 8, 0)
-        i: i + 16
-    as long as i < n
-        poke_byte(p, i, 0)
-        i: i + 1
-    return 0
 
 _sov_mem_set p v n:
-    if n <= 0
+    unsafe:
+        if n <= 0
+            return 0
+        # C3a: 32-byte AVX2 stores with a page-safe resume loop; the scalar wide
+        # path below still serves short blocks and --no-simd builds.
+        if n >= 32
+            if rt_simd_ready is 1
+                simd_set(p, v, n)
+                return 0
+        w: wrap_mul(band(v, 255), 72340172838076673)
+        i: 0
+        as long as i < n
+            if band(p + i, 7) is 0
+                leave
+            poke_byte(p, i, v)
+            i: i + 1
+        # P0.7: four 8-byte stores per iteration instead of two.  The loop is
+        # still store-bound, but the branch/counter overhead per byte halves again;
+        # a true 32-byte AVX2 store path needs a memset kernel from the emitter
+        # (C3 owns that) because this dialect's widest store is 8 bytes.
+        as long as i + 32 <= n
+            poke_i64(p, i, w)
+            poke_i64(p, i + 8, w)
+            poke_i64(p, i + 16, w)
+            poke_i64(p, i + 24, w)
+            i: i + 32
+        as long as i + 16 <= n
+            poke_i64(p, i, w)
+            poke_i64(p, i + 8, w)
+            i: i + 16
+        as long as i < n
+            poke_byte(p, i, v)
+            i: i + 1
         return 0
-    w: wrap_mul(band(v, 255), 72340172838076673)
-    i: 0
-    as long as i < n
-        if band(p + i, 7) is 0
-            leave
-        poke_byte(p, i, v)
-        i: i + 1
-    as long as i + 16 <= n
-        poke_i64(p, i, w)
-        poke_i64(p, i + 8, w)
-        i: i + 16
-    as long as i < n
-        poke_byte(p, i, v)
-        i: i + 1
-    return 0
 
 _sov_mem_copy d s n:
-    # P0.20: overlap-safe wide copy.  A leading overlap copies forward from the
-    # end; the wide path needs both pointers 8-aligned, so an unaligned pair
-    # falls back to the byte loop that is byte-exact under any overlap.
-    if n <= 0
-        return 0
-    if d is s
-        return d
-    if d > s
-        i: n
-        as long as i > 0
-            i: i - 1
-            poke_byte(d, i, peek_byte(s, i))
-        return d
-    if band(d + s, 7) is not 0
+    unsafe:
+        # P0.20: overlap-safe wide copy.  A leading overlap copies forward from the
+        # end; the wide path needs both pointers 8-aligned, so an unaligned pair
+        # falls back to the byte loop that is byte-exact under any overlap.
+        if n <= 0
+            return 0
+        if d is s
+            return d
+        # C3a: the AVX2 kernel is forward-only, so it takes every non-overlapping
+        # pair (including d > s, which used to grind through the backward byte
+        # loop); overlap keeps the byte-exact paths below.
+        if n >= 32
+            if rt_simd_ready is 1
+                if d < s
+                    simd_copy(d, s, n)
+                    return d
+                if d >= s + n
+                    simd_copy(d, s, n)
+                    return d
+        if d > s
+            i: n
+            as long as i > 0
+                i: i - 1
+                poke_byte(d, i, peek_byte(s, i))
+            return d
+        if band(d + s, 7) is not 0
+            i: 0
+            as long as i < n
+                poke_byte(d, i, peek_byte(s, i))
+                i: i + 1
+            return d
         i: 0
+        # P0.7: four loads and four stores per iteration (32 bytes).
+        as long as i + 32 <= n
+            poke_i64(d, i, peek_i64(s, i))
+            poke_i64(d, i + 8, peek_i64(s, i + 8))
+            poke_i64(d, i + 16, peek_i64(s, i + 16))
+            poke_i64(d, i + 24, peek_i64(s, i + 24))
+            i: i + 32
+        as long as i + 16 <= n
+            poke_i64(d, i, peek_i64(s, i))
+            poke_i64(d, i + 8, peek_i64(s, i + 8))
+            i: i + 16
         as long as i < n
             poke_byte(d, i, peek_byte(s, i))
             i: i + 1
         return d
-    i: 0
-    as long as i + 16 <= n
-        poke_i64(d, i, peek_i64(s, i))
-        poke_i64(d, i + 8, peek_i64(s, i + 8))
-        i: i + 16
-    as long as i < n
-        poke_byte(d, i, peek_byte(s, i))
-        i: i + 1
-    return d
 
 _sov_memcpy d s n:
-    return _sov_mem_copy(d, s, n)
+    unsafe:
+        return _sov_mem_copy(d, s, n)
 
 _sov_strlen s:
-    # Wave 4G: 32 bytes per step via vpcmpeqb/vpmovmskb/bsf.  A 32-byte load is
-    # issued only when the pointer has a full 32 bytes left in its page.
-    if s < 4096
-         return 0
-    return simd_strlen(s)
+    unsafe:
+        return _sov_strlen_slow(s)
+
+_sov_strlen_slow s:
+    unsafe:
+        # Wave 4G: 32 bytes per step via vpcmpeqb/vpmovmskb/bsf.  A 32-byte load is
+        # issued only when the pointer has a full 32 bytes left in its page.
+        if s < 4096
+             return 0
+        return simd_strlen(s)
 
 # Batch 2F: 8 bytes per step.  The word load is issued only when both pointers
 # have a full 8 bytes left in their 4 KiB page, so the scan can never touch a
@@ -792,312 +1302,1217 @@ _sov_strlen s:
 # a zero byte means both strings end on the same byte, because every earlier
 # word compared equal.
 _sov_str_eq a b:
-    if a is b
-         return 1
-    i: 0
-    w: 1
-    as long as w is 1
-        if band(a + i, 4095) > 4088
-             w: 0
-        if band(b + i, 4095) > 4088
-             w: 0
-        if w is 1
-            wa: peek_i64(a, i)
-            # A difference inside the word may sit past a terminator ("ab" and
-            # "a" differ in the byte after the NUL), so an unequal word finishes
-            # in the byte loop instead of returning 0 here.
-            if wa != peek_i64(b, i)
+    unsafe:
+        if a is b
+             return 1
+        # C3a: 32 bytes per step, page-safe on both operands.
+        if a >= 4096
+            if b >= 4096
+                if rt_simd_ready is 1
+                    return simd_eq(a, b)
+        i: 0
+        w: 1
+        as long as w is 1
+            if band(a + i, 4095) > 4088
+                 w: 0
+            if band(b + i, 4095) > 4088
                  w: 0
             if w is 1
-                if band(band(wa - 72340172838076673,bnot(wa)),9259542123273814144) is not 0
-                     return 1
-                i: i + 8
-    as long as 1 = 1
-        ca: peek_byte(a, i)
-        cb: peek_byte(b, i)
-        if ca != cb
-             return 0
-        if ca is 0
-             return 1
-        i: i + 1
-    return 0
+                wa: peek_i64(a, i)
+                # A difference inside the word may sit past a terminator ("ab" and
+                # "a" differ in the byte after the NUL), so an unequal word finishes
+                # in the byte loop instead of returning 0 here.
+                if wa != peek_i64(b, i)
+                     w: 0
+                if w is 1
+                    if band(band(wa - 72340172838076673,bnot(wa)),9259542123273814144) is not 0
+                         return 1
+                    i: i + 8
+        as long as 1 = 1
+            ca: peek_byte(a, i)
+            cb: peek_byte(b, i)
+            if ca != cb
+                 return 0
+            if ca is 0
+                 return 1
+            i: i + 1
+        return 0
 
 _sov_starts_with s p:
-    i: 0
-    w: 1
-    as long as w is 1
-        if band(s + i, 4095) > 4088
-             w: 0
-        if band(p + i, 4095) > 4088
-             w: 0
-        if w is 1
-            wp: peek_i64(p, i)
-            if band(band(wp - 72340172838076673,bnot(wp)),9259542123273814144) is not 0
+    unsafe:
+        i: 0
+        w: 1
+        as long as w is 1
+            if band(s + i, 4095) > 4088
+                 w: 0
+            if band(p + i, 4095) > 4088
                  w: 0
             if w is 1
-                if peek_i64(s, i) != wp
-                     return 0
-                i: i + 8
-    as long as 1 = 1
-        cp: peek_byte(p, i)
-        if cp is 0
-             return 1
-        if peek_byte(s, i) != cp
-             return 0
-        i: i + 1
-    return 0
+                wp: peek_i64(p, i)
+                if band(band(wp - 72340172838076673,bnot(wp)),9259542123273814144) is not 0
+                     w: 0
+                if w is 1
+                    if peek_i64(s, i) != wp
+                         return 0
+                    i: i + 8
+        as long as 1 = 1
+            cp: peek_byte(p, i)
+            if cp is 0
+                 return 1
+            if peek_byte(s, i) != cp
+                 return 0
+            i: i + 1
+        return 0
 
 # Bounded byte-exact compare: n is known, so no page guard and no over-read.
 _sov_mem_eq a b n:
-    if a is b
-         return 1
-    if n <= 0
-         return 1
-    i: 0
-    as long as i + 8 <= n
-        if peek_i64(a, i) != peek_i64(b, i)
-             return 0
-        i: i + 8
-    as long as i < n
-        if peek_byte(a, i) != peek_byte(b, i)
-             return 0
-        i: i + 1
-    return 1
+    unsafe:
+        if a is b
+             return 1
+        if n <= 0
+             return 1
+        i: 0
+        as long as i + 8 <= n
+            if peek_i64(a, i) != peek_i64(b, i)
+                 return 0
+            i: i + 8
+        as long as i < n
+            if peek_byte(a, i) != peek_byte(b, i)
+                 return 0
+            i: i + 1
+        return 1
 
 _sov_atoi s:
-    if s is 0
-         return 0
-    i: 0
-    neg: 0
-    if peek_byte(s, 0) is 45
-        neg: 1
-        i: 1
-    v: 0
-    as long as 1 = 1
-        c: peek_byte(s, i)
-        if c < 48
-             leave
-        if c > 57
-             leave
-        v: v * 10 + (c - 48)
-        i: i + 1
-    if neg is 1
-         return 0 - v
-    return v
+    unsafe:
+        if s is 0
+             return 0
+        i: 0
+        neg: 0
+        if peek_byte(s, 0) is 45
+            neg: 1
+            i: 1
+        v: 0
+        as long as 1 = 1
+            c: peek_byte(s, i)
+            if c < 48
+                 leave
+            if c > 57
+                 leave
+            v: v * 10 + (c - 48)
+            i: i + 1
+        if neg is 1
+             return 0 - v
+        return v
 
 _sov_trim s:
-    if s is 0
-         return rt_base
-    a: 0
-    as long as peek_byte(s, a) is 32
-        a: a + 1
-    n: _sov_strlen(s)
-    b: n
-    as long as b > a
-        if peek_byte(s, b - 1) is not 32
-             leave
-        b: b - 1
-    o: _sov_alloc(b - a + 8)
-    i: 0
-    as long as a + i < b
-        poke_byte(o, i, peek_byte(s, a + i))
-        i: i + 1
-    poke_byte(o, i, 0)
-    return o
+    unsafe:
+        if s is 0
+             return rt_base
+        a: 0
+        as long as peek_byte(s, a) is 32
+            a: a + 1
+        n: _sov_strlen(s)
+        b: n
+        as long as b > a
+            if peek_byte(s, b - 1) is not 32
+                 leave
+            b: b - 1
+        o: _sov_alloc(b - a + 8)
+        i: 0
+        as long as a + i < b
+            poke_byte(o, i, peek_byte(s, a + i))
+            i: i + 1
+        poke_byte(o, i, 0)
+        return o
 
 _sov_list_new:
-    l: _sov_alloc(16 + 24 * 8)
-    poke_i64(l, 0, 24)
-    poke_i64(l, 8, 0)
-    return l
+    unsafe:
+        l: _sov_alloc(16 + 24 * 8)
+        poke_i64(l, 0, 24)
+        poke_i64(l, 8, 0)
+        return l
 
 _sov_list_add l x:
-    cap: peek_i64(l, 0)
-    n: peek_i64(l, 8)
-    if n >= cap
-        nc: cap * 2
-        d: _sov_alloc(16 + nc * 8)
-        poke_i64(d, 0, nc)
-        poke_i64(d, 8, n)
-        i: 0
-        as long as i < n
-            poke_i64(d, 16 + i * 8, peek_i64(l, 16 + i * 8))
-            i: i + 1
-        l: d
-    poke_i64(l, 16 + n * 8, x)
-    poke_i64(l, 8, n + 1)
-    return l
+    unsafe:
+        cap: peek_i64(l, 0)
+        n: peek_i64(l, 8)
+        if n >= cap
+            nc: cap * 2
+            d: _sov_alloc(16 + nc * 8)
+            poke_i64(d, 0, nc)
+            poke_i64(d, 8, n)
+            # Both list payloads are contiguous and disjoint. Preserve the
+            # old list for aliases and copy precisely its live elements.
+            _sov_mem_copy(d + 16, l + 16, n * 8)
+            l: d
+        poke_i64(l, 16 + n * 8, x)
+        poke_i64(l, 8, n + 1)
+        return l
 
 _sov_list_len l:
-    return peek_i64(l, 8)
+    unsafe:
+        return peek_i64(l, 8)
 
 _sov_list_get l i:
-    if i < 0
-         trap()
-    if i >= peek_i64(l, 8)
-         trap()
-    return peek_i64(l, 16 + i * 8)
+    unsafe:
+        if i < 0
+             trap()
+        if i >= peek_i64(l, 8)
+             trap()
+        return peek_i64(l, 16 + i * 8)
 
 wrap_add a b:
-    return a + b
+    unsafe:
+        return a + b
 
 wrap_sub a b:
-    return a - b
+    unsafe:
+        return a - b
 
 wrap_mul a b:
-    return a * b
+    unsafe:
+        return a * b
 
 _sov_strcat a b:
-    if a is 0
-         a: rt_base
-    if b is 0
-         b: rt_base
-    la: _sov_strlen(a)
-    lb: _sov_strlen(b)
-    need: la + lb + 1
-    # Append in place when the left side is the most recent class allocation:
-    # this is the `s: str_cat(s, x)` builder idiom and keeps RSS flat.
-    if a is rt_last
-        k: peek_i64(a, -24)
-        if k >= 0
-            cap: peek_i64(a, -32)
-            if cap >= need
-                j: 0
-                as long as j < lb
-                    poke_byte(a, la + j, peek_byte(b, j))
-                    j: j + 1
-                poke_byte(a, la + lb, 0)
-                return a
-    was: 0
-    if a is rt_last
-        k2: peek_i64(a, -24)
-        if k2 >= 0
-             was: 1
-        if k2 is 0 - 2
-             was: 1
-    o: _sov_class_alloc(need)
-    if o is 0
-         return a
-    i: 0
-    as long as i < la
-        poke_byte(o, i, peek_byte(a, i))
-        i: i + 1
-    j: 0
-    as long as j < lb
-        poke_byte(o, la + j, peek_byte(b, j))
-        j: j + 1
-    poke_byte(o, la + lb, 0)
-    if was is 1
-        dummy: _sov_free(a)
-    return o
+    unsafe:
+        return _sov_strcat_slow(a,b)
+
+# A consumed last-allocation self append may grow its owned large mapping.
+# The former slow path releases this exact left operand after copying; moving
+# the mapping therefore has the same ownership lifetime. Preserve the registry
+# slot, block header and secret policy; any declined remap keeps the old path.
+_sov_strcat_grow_self a la need:
+    unsafe:
+        if a is not rt_last or rt_secret_mode is not 0
+            return 0
+        if need <= 8388608 or need > 9223372036854775775
+            return 0
+        if peek_i64(a, -24) is not 0 - 2 or peek_i64(a, -8) is not RT_MAGIC
+            return 0
+        if rt_sr is 0
+            return 0
+        cap: peek_i64(a, -32)
+        i: 0
+        as long as i < peek_i64(rt_sr, 0)
+            if peek_i64(rt_sr, 16 + i * 16) is a - 32
+                if peek_i64(rt_sr, 24 + i * 16) is not cap + 32
+                    return 0
+                base: syscall(25, a - 32, cap + 32, need + 32, 1, 0, 0)
+                if base < 0
+                    return 0
+                poke_i64(rt_sr, 16 + i * 16, base)
+                poke_i64(rt_sr, 24 + i * 16, need + 32)
+                poke_i64(base, 0, need)
+                out: base + 32
+                rt_last: out
+                _sov_mem_copy(out + la, out, la)
+                poke_byte(out, la + la, 0)
+                return out
+            i: i + 1
+        return 0
+
+_sov_strcat_slow a b:
+    unsafe:
+        if a is 0
+             a: rt_base
+        if b is 0
+             b: rt_base
+        la: _sov_strlen(a)
+        lb: la
+        if b is not a
+            lb: _sov_strlen(b)
+        need: la + lb + 1
+        # Append in place when the left side is the most recent class allocation:
+        # this is the `s: str_cat(s, x)` builder idiom and keeps RSS flat.
+        if a is rt_last
+            k: peek_i64(a, -24)
+            if k >= 0
+                cap: peek_i64(a, -32)
+                if cap >= need
+                    dummy: _sov_mem_copy(a + la, b, lb)
+                    poke_byte(a, la + lb, 0)
+                    return a
+        if a is b and a is rt_last
+            grown: _sov_strcat_grow_self(a, la, need)
+            if grown is not 0
+                return grown
+        was: 0
+        if a is rt_last
+            k2: peek_i64(a, -24)
+            if k2 >= 0
+                 was: 1
+            if k2 is 0 - 2
+                 was: 1
+        o: _sov_class_alloc(need)
+        if o is 0
+             return a
+        # Reuse the runtime's verified wide copy, preserving the allocation,
+        # terminating byte and release order (including self-concatenation).
+        dummy: _sov_mem_copy(o, a, la)
+        dummy: _sov_mem_copy(o + la, b, lb)
+        poke_byte(o, la + lb, 0)
+        if was is 1
+            dummy: _sov_free(a)
+        return o
 
 _sov_substring s a b:
-    n: b - a
-    if n < 0
-         n: 0
-    o: _sov_alloc(n + 1)
-    i: 0
-    as long as i < n
-        poke_byte(o, i, peek_byte(s, a + i))
-        i: i + 1
-    poke_byte(o, n, 0)
-    return o
+    unsafe:
+        n: b - a
+        if n < 0
+             n: 0
+        o: _sov_alloc(n + 1)
+        i: 0
+        as long as i < n
+            poke_byte(o, i, peek_byte(s, a + i))
+            i: i + 1
+        poke_byte(o, n, 0)
+        return o
 
 _sov_find_text s n:
-    # Wave 4G: the first-byte scan is the AVX2 kernel, so the byte loop only
-    # walks candidate positions that actually start with the needle's first
-    # byte; verification still goes through _sov_starts_with.
-    if s is 0
-         return 0 - 1
-    ls: _sov_strlen(s)
-    ln: _sov_strlen(n)
-    if ln is 0
-         return 0
-    i: 0
-    c: peek_byte(n, 0)
-    as long as i + ln <= ls
-        j: simd_find(s + i, ls - i, c)
-        if j < 0
+    unsafe:
+        if s is 0
              return 0 - 1
-        i: i + j
-        if i + ln > ls
-             return 0 - 1
-        if _sov_starts_with(s + i, n) is 1
-             return i
-        i: i + 1
-    return 0 - 1
+        ls: _sov_strlen(s)
+        ln: _sov_strlen(n)
+        return simd_memmem(s, ls, n, ln)
 
 _sov_list_set l i x:
-    if i < 0
-         trap()
-    if i >= peek_i64(l, 8)
-         trap()
-    poke_i64(l, 16 + i * 8, x)
-    return x
+    unsafe:
+        if i < 0
+             trap()
+        if i >= peek_i64(l, 8)
+             trap()
+        poke_i64(l, 16 + i * 8, x)
+        return x
 
 peek_raw8 p o:
-    return peek_byte(p, o)
+    unsafe:
+        return peek_byte(p, o)
 
 poke_raw8 p o v:
-    dummy: poke_byte(p, o, v)
-    return v
+    unsafe:
+        dummy: poke_byte(p, o, v)
+        return v
 
 peek_raw16 p o:
-    return peek_byte(p, o) + peek_byte(p, o + 1) * 256
+    unsafe:
+        return peek_byte(p, o) + peek_byte(p, o + 1) * 256
 
 poke_raw16 p o v:
-    dummy: poke_byte(p, o, v % 256)
-    dummy2: poke_byte(p, o + 1, v / 256 % 256)
-    return v
+    unsafe:
+        dummy: poke_byte(p, o, v % 256)
+        dummy2: poke_byte(p, o + 1, v / 256 % 256)
+        return v
 
 peek_raw32 p o:
-    return peek_i32(p, o)
+    unsafe:
+        return peek_i32(p, o)
 
 poke_raw32 p o v:
-    dummy: poke_i32(p, o, v)
-    return v
+    unsafe:
+        dummy: poke_i32(p, o, v)
+        return v
 
 peek_raw64 p o:
-    return peek_i64(p, o)
+    unsafe:
+        return peek_i64(p, o)
 
 poke_raw64 p o v:
-    dummy: poke_i64(p, o, v)
-    return v
+    unsafe:
+        dummy: poke_i64(p, o, v)
+        return v
 
 peek_ptr p o:
-    return peek_i64(p, o)
+    unsafe:
+        return peek_i64(p, o)
 
 poke_ptr p o v:
-    dummy: poke_i64(p, o, v)
-    return v
+    unsafe:
+        dummy: poke_i64(p, o, v)
+        return v
 
 _sov_set_byte p o v:
-    dummy: poke_byte(p, o, v)
-    return v
+    unsafe:
+        dummy: poke_byte(p, o, v)
+        return v
 
 _sov_print p:
-    return p
+    unsafe:
+        return p
 
 # ---- secret lockdown: mlock the range, then make the process non-dumpable --
-_sov_secret_lockdown p n:
-    if p is 0
-         return 0 - 1
-    rt_secret_last: p
-    a: syscall(149, p, n, 0, 0, 0, 0)
-    b: syscall(157, 4, 0, 0, 0, 0, 0)
-    ok: 0
-    if a is 0
-         ok: ok + 1
-    if b is 0
-         ok: ok + 2
-    return ok
+# Fail closed before a secret is published. A locked slot also activates
+# dynamic heap protection; failures terminate through the wiping exit path.
+# A protected process converts catchable fatal signals into a wiping exit.
+# This entry takes no language arguments: Linux's signal-register ABI is
+# compatible with a zero-argument task on both emitted targets. It never
+# returns, so no libc signal trampoline or ambient process discovery is used.
+# Bootstrap compatibility definition. Current compilers lower this spelling
+# as a stack-independent wipe+exit intrinsic; the regression gate inspects
+# that behavior. Pre-change seed compilers use this only to build the compiler
+# (which does not execute a secret declaration).
+rt_fault_exit p n:
+    unsafe:
+        syscall(231,78,0,0,0,0,0)
+        return 0
+rt_secret_actions: 0
+rt_secret_stack: 0
+rt_secret_in_signal: 0
+_sov_secret_signal:
+    unsafe:
+        rt_secret_in_signal: 1
+        dummy: _sov_secret_clear()
+        rt_fault_exit(rt_secret_stack,65536)
+        return 0
+_sov_secret_handlers:
+    unsafe:
+        if rt_secret_actions > 0
+            return 1
+        action: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+        if action < 0
+            return 0
+        # Guard both ends; enough independent stack for cleanup even when
+        # the ordinary task stack is exhausted. Protection fails closed.
+        alt: syscall(9, 0, 73728, 0, 16418, 0 - 1, 0)
+        if alt < 0
+            return 0
+        alt: alt + 4096
+        if syscall(10,alt,65536,3,0,0,0) is not 0
+            return 0
+        if _sov_secret_cover(alt,65536) is 0
+            return 0
+        poke_i64(action,64,alt)
+        poke_i64(action,72,0)
+        poke_i64(action,80,65536)
+        if syscall(131,action + 64,0,0,0,0,0) is not 0
+            return 0
+        rt_secret_stack: alt
+        poke_i64(action, 0, addr_of _sov_secret_signal)
+        poke_i64(action, 8, 201326592)
+        poke_i64(action, 16, addr_of _sov_secret_signal)
+        poke_i64(action, 24, 0 - 1)
+        sig: 1
+        as long as sig <= 64
+            # Preserve stop/continue, child status and ordinarily ignored
+            # notifications. SIGKILL/SIGSTOP cannot be handled by software.
+            install: 1
+            if sig is 9 or sig is 17 or sig is 18 or sig is 19 or sig is 20 or sig is 21 or sig is 22 or sig is 23 or sig is 28
+                install: 0
+            if install is 1
+                if syscall(13, sig, action, 0, 8, 0, 0) is not 0
+                    return 0
+            sig: sig + 1
+        rt_secret_actions: action
+        return 1
 
+_sov_secret_lockdown p n:
+    unsafe:
+        if p is 0
+            return 0 - 1
+        rt_secret_last: p
+        # Arm cleanup before any syscall/allocation can fail. Registration itself
+        # wipes the new slot if it cannot record it.
+        rt_secret_mode: 1
+        dummy: _sov_secret_register(p, n)
+        if _sov_heap_lockdown() is 0
+            return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
+        if _sov_mlock(p, n) is not 0
+            return _sov_die("sovren: secret protection failed (", n, ")\n", 75)
+        return 3
+
+# Observe at the wipe barrier, before a returned frame may be reused.
 _sov_secret_last_word:
-    if rt_secret_last is 0
-        return 0 - 1
-    return peek_i64(rt_secret_last, 0)
+    unsafe:
+        return rt_secret_word
 
 _sov_secret_last_byte:
-    if rt_secret_last is 0
+    unsafe:
+        return rt_secret_byte
+
+_sov_secret_cover p n:
+    unsafe:
+        if rt_secret_mode is 0
+            return 1
+        if _sov_madvise(p, n, 16) is not 0
+            return 0
+        if _sov_madvise(p, n, 18) is not 0
+            return 0
+        if _sov_mlock(p, n) is not 0
+            return 0
+        return 1
+
+_sov_heap_lockdown:
+    unsafe:
+        if _sov_prctl(4, 0, 0, 0, 0) is not 0
+            return 0
+        if _sov_prctl(3, 0, 0, 0, 0) is not 0
+            return 0
+        rt_secret_mode: 1
+        if _sov_secret_handlers() is 0
+            return 0
+        hb: _sov_heap_base()
+        if hb is 0
+            return 0
+        if _sov_secret_cover(hb, _sov_heap_len()) is 0
+            return 0
+        i: 0
+        total: _sov_span_count()
+        as long as i < total
+            if _sov_secret_cover(_sov_span_base(i), _sov_span_len(i)) is 0
+                return 0
+            i: i + 1
+        return 1
+
+# The independent span registry survives wiping the main heap and each slab.
+# Stores go through the runtime wipe barrier before unlock + MADV_DONTNEED.
+_sov_secret_clear:
+    unsafe:
+        if rt_secret_mode is 0
+            return 0
+        rt_secret_mode: 0
+        si: 0
+        as long as si < rt_secret_count
+            sp: peek_i64(rt_secret_slots, si * 16)
+            sn: peek_i64(rt_secret_slots, si * 16 + 8)
+            dummy: _sov_wipe(sp, sn)
+            rt_secret_word: peek_byte(sp, 0)
+            if sn >= 8
+                rt_secret_word: peek_i64(sp, 0)
+            rt_secret_byte: peek_byte(sp, 0)
+            if rt_secret_word is not 0
+                rt_secret_wipe_fail: rt_secret_wipe_fail + 1
+            si: si + 1
+        rt_secret_count: 0
+        if rt_base > 0
+            live: _sov_heap_len()
+            dummy: _sov_wipe(rt_base, live)
+            dummy: _sov_munlock(rt_base, live)
+            dummy: _sov_madvise(rt_base, live, 4)
+        if rt_sr > 0
+            total: peek_i64(rt_sr, 0)
+            i: 0
+            as long as i < total
+                sb: peek_i64(rt_sr, 16 + i * 16)
+                sl: peek_i64(rt_sr, 24 + i * 16)
+                dummy: _sov_wipe(sb, sl)
+                dummy: _sov_munlock(sb, sl)
+                dummy: _sov_madvise(sb, sl, 4)
+                i: i + 1
+        if rt_secret_in_signal is 0 and rt_secret_stack > 0
+            dummy: _sov_wipe(rt_secret_stack,65536)
+        return 0
+
+# Active stack slots are retired at the shared epilogue. Early sys_exit/stop
+# wipes the remaining callers' slots before discarding any heap pages.
+_sov_secret_register p n:
+    unsafe:
+        i: 0
+        as long as i < rt_secret_count
+            if peek_i64(rt_secret_slots, i * 16) is p
+                # Same base can be registered first as a word, then as a
+                # complete frame. Never discard the wider active extent.
+                if n > peek_i64(rt_secret_slots, i * 16 + 8)
+                    poke_i64(rt_secret_slots, i * 16 + 8, n)
+                return 1
+            i: i + 1
+        if rt_secret_slots is 0
+            b: syscall(9, 0, 4096, 3, 16418, 0 - 1, 0)
+            if b < 0
+                dummy: _sov_wipe(p, n)
+                return _sov_oom(4096)
+            rt_secret_slots: b
+            rt_secret_capacity: 256
+        if rt_secret_count >= rt_secret_capacity
+            if rt_secret_capacity > 288230376151711743
+                dummy: _sov_wipe(p, n)
+                return _sov_oom(rt_secret_capacity)
+            old: rt_secret_capacity * 16
+            b: syscall(25, rt_secret_slots, old, old * 2, 1, 0, 0)
+            if b < 0
+                dummy: _sov_wipe(p, n)
+                return _sov_oom(old * 2)
+            rt_secret_slots: b
+            rt_secret_capacity: rt_secret_capacity * 2
+        poke_i64(rt_secret_slots, rt_secret_count * 16, p)
+        poke_i64(rt_secret_slots, rt_secret_count * 16 + 8, n)
+        rt_secret_count: rt_secret_count + 1
+        return 1
+
+_sov_secret_release p n:
+    unsafe:
+        dummy: _sov_wipe(p, n)
+        rt_secret_word: peek_byte(p, 0)
+        if n >= 8
+            rt_secret_word: peek_i64(p, 0)
+        rt_secret_byte: peek_byte(p, 0)
+        if rt_secret_word is not 0
+            rt_secret_wipe_fail: rt_secret_wipe_fail + 1
+        i: 0
+        as long as i < rt_secret_count
+            if peek_i64(rt_secret_slots, i * 16) is p and peek_i64(rt_secret_slots, i * 16 + 8) is n
+                rt_secret_count: rt_secret_count - 1
+                last: rt_secret_count * 16
+                poke_i64(rt_secret_slots, i * 16, peek_i64(rt_secret_slots, last))
+                poke_i64(rt_secret_slots, i * 16 + 8, peek_i64(rt_secret_slots, last + 8))
+                poke_i64(rt_secret_slots, last, 0)
+                poke_i64(rt_secret_slots, last + 8, 0)
+                return 1
+            i: i + 1
+        return 0
+
+_sov_arena_depth:
+    unsafe:
+        return rt_mtop
+_sov_arena_capacity:
+    unsafe:
+        return rt_mark_cap
+_sov_arena_scopes:
+    unsafe:
+        return rt_sdepth
+_sov_secret_active:
+    unsafe:
+        return rt_secret_count
+_sov_secret_wipe_failures:
+    unsafe:
+        return rt_secret_wipe_fail
+_sov_secret_finish code:
+    unsafe:
+        rt_secret_mode: 1
+        return _sov_exit(code)
+
+# Native P5 aggregate allocation. Raw slices require an unsafe provenance
+# assertion at their source site; lengths and pointer arithmetic stay checked.
+_sov_slice p n:
+    unsafe:
+        if n < 0
+            return _sov_die("sovren: negative slice length (", n, ")\n", 75)
+        if n > 0
+            if p <= 0
+                return _sov_die("sovren: invalid slice pointer (", p, ")\n", 75)
+            if p > 9223372036854775807 - n
+                return _sov_die("sovren: slice address overflow (", n, ")\n", 75)
+        d: _sov_owned(16)
+        poke_i64(d, 0, p)
+        poke_i64(d, 8, n)
+        return d
+
+_sov_array n width:
+    unsafe:
+        if n < 0
+            return _sov_die("sovren: negative array length (", n, ")\n", 75)
+        if n > 8388608 / width
+            return _sov_oom(n)
+        bytes: n * width
+        # One owned allocation: no independent backing-buffer lifetime.
+        d: _sov_owned(16 + bytes)
+        p: d + 16
+        poke_i64(d, 0, p)
+        poke_i64(d, 8, n)
+        i: 0
+        as long as i < bytes
+            poke_byte(p, i, 0)
+            i: i + 1
+        return d
+
+# Strict UTF-8 decoder. The high word is the byte count, the low word the
+# Unicode scalar. Every continuation read is preceded by the remaining bound.
+_sov_utf8_decode p n at:
+    unsafe:
+        if at < 0 or at >= n
+            return _sov_die("sovren: UTF-8 index out of bounds (", at, ")\n", 76)
+        c: peek_byte(p, at)
+        if c < 128
+            return 4294967296 + c
+        count: 0
+        cp: 0
+        minimum: 0
+        if c >= 194 and c <= 223
+            count: 2
+            cp: c & 31
+            minimum: 128
+        if c >= 224 and c <= 239
+            count: 3
+            cp: c & 15
+            minimum: 2048
+        if c >= 240 and c <= 244
+            count: 4
+            cp: c & 7
+            minimum: 65536
+        if count is 0 or count > n - at
+            return _sov_die("sovren: invalid UTF-8 at byte (", at, ")\n", 76)
+        i: 1
+        as long as i < count
+            b: peek_byte(p, at + i)
+            if b < 128 or b > 191
+                return _sov_die("sovren: invalid UTF-8 at byte (", at + i, ")\n", 76)
+            cp: cp * 64 + (b & 63)
+            i: i + 1
+        if cp < minimum or cp > 1114111 or (cp >= 55296 and cp <= 57343)
+            return _sov_die("sovren: invalid UTF-8 at byte (", at, ")\n", 76)
+        return count * 4294967296 + cp
+
+_sov_utf8n bytes:
+    unsafe:
+        p: peek_i64(bytes, 0)
+        n: peek_i64(bytes, 8)
+        if n < 0 or n > 8388608
+            return _sov_die("sovren: invalid UTF-8 length (", n, ")\n", 76)
+        at: 0
+        chars: 0
+        as long as at < n
+            decoded: _sov_utf8_decode(p, n, at)
+            at: at + bshr(decoded, 32)
+            chars: chars + 1
+        d: _sov_owned(25 + n)
+        out: d + 24
+        poke_i64(d, 0, out)
+        poke_i64(d, 8, n)
+        poke_i64(d, 16, chars)
+        i: 0
+        as long as i < n
+            poke_byte(out, i, peek_byte(p, i))
+            i: i + 1
+        poke_byte(out, n, 0)
+        return d
+
+_sov_utf8i text index:
+    unsafe:
+        count: peek_i64(text, 16)
+        if index < 0 or index >= count
+            return _sov_die("sovren: UTF-8 index out of bounds (", index, ")\n", 76)
+        p: peek_i64(text, 0)
+        n: peek_i64(text, 8)
+        at: 0
+        i: 0
+        as long as i < index
+            at: at + bshr(_sov_utf8_decode(p, n, at), 32)
+            i: i + 1
+        return _sov_utf8_decode(p, n, at) & 4294967295
+
+# Preserve a thrown reference across every lexical arena unwind.
+_sov_exkep value:
+    unsafe:
+        if value >= rt_base and value < rt_base + rt_off
+            i: 0
+            as long as i < rt_mtop
+                if peek_i64(rt_marks, i * 8) >= 0
+                    poke_i64(rt_marks, i * 8, rt_off)
+                i: i + 1
+        return value
+
+_sov_exdie:
+    unsafe:
+        message: "sovren: uncaught exception\n"
+        syscall(1, 2, message, 27, 0, 0, 0)
+        syscall(231, 79, 0, 0, 0, 0, 0)
+        return 79
+
+# Native thread descriptors and channels are independent shared anonymous
+# mappings. No child borrows a stack frame or an arena-owned capture.
+_sov_ntdie:
+    unsafe:
+        syscall(231, 80, 0, 0, 0, 0, 0)
+        return 0
+_sov_ntmem n:
+    unsafe:
+        p: syscall(9, 0, n, 3, 16418, 0 - 1, 0)
+        if p < 0
+            return _sov_oom(n)
+        return p
+_sov_ntlock p:
+    unsafe:
+        as long as atomic_cas(p, 0, 1) is not 0
+            dummy: syscall(202, p, 128, 1, 0, 0, 0)
+        return 0
+_sov_ntunlock p:
+    unsafe:
+        dummy: atomic_store(p, 0)
+        dummy: syscall(202, p, 129, 1, 0, 0, 0)
+        return 0
+_sov_ntfree:
+    unsafe:
+        dummy: _sov_secret_clear()
+        if rt_secret_slots > 0
+            dummy: _sov_wipe(rt_secret_slots, rt_secret_capacity * 16)
+            dummy: syscall(11, rt_secret_slots, rt_secret_capacity * 16, 0, 0, 0, 0)
+        # The child owns all allocator mappings in this GS record. Unmap each
+        # registered slab/large allocation, then its registry, marks, and arena.
+        if rt_sr > 0
+            n: peek_i64(rt_sr, 0)
+            i: 0
+            as long as i < n
+                dummy: syscall(11, peek_i64(rt_sr, 16 + i * 16), peek_i64(rt_sr, 24 + i * 16), 0, 0, 0, 0)
+                i: i + 1
+            dummy: syscall(11, rt_sr, 16 + peek_i64(rt_sr, 8) * 16, 0, 0, 0, 0)
+        if rt_marks > 0
+            dummy: syscall(11, rt_marks, rt_mark_cap * 8, 0, 0, 0, 0)
+        if rt_base > 0
+            dummy: syscall(11, rt_base, rt_capacity, 0, 0, 0, 0)
+        return 0
+_sov_entry d:
+    unsafe:
+        tls: _sov_tls_start(33554432)
+        unsafe:
+            value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
+        poke_i64(d, 16, value)
+        poke_i64(d, 24, peek_i64(tls, 104))
+        poke_i64(d, 88, peek_i64(tls, 112))
+        poke_i64(d, 96, peek_i64(tls, 120))
+        poke_i64(tls, 104, 0)
+        dummy: _sov_ntfree()
+        dummy: syscall(11, tls, 4096, 0, 0, 0, 0)
+        # clone's CHILD_CLEARTID performs the release and futex wake only after
+        # the last user instruction. The parent cannot unmap a live child stack.
+        syscall(60, 0, 0, 0, 0, 0, 0)
+        return 0
+_sov_spawn d:
+    unsafe:
+        if d is 0
+            d: _sov_ntmem(4096)
+            poke_i64(d, 104, 8245933069871837011)
+            return d
+        if peek_i64(d, 104) is not 8245933069871837011
+            return _sov_ntdie()
+        stack: syscall(9, 0, 1056768, 0, 16418, 0 - 1, 0)
+        if stack < 0
+            return _sov_oom(1056768)
+        if syscall(10, stack + 4096, 1048576, 3, 0, 0, 0) is not 0
+            return _sov_ntdie()
+        poke_i64(d, 8, stack)
+        poke_i64(d, 0, 0)
+        unsafe:
+            tid: thread_start(peek_i64(d, 120), d, stack + 1052672, d)
+        if tid < 0
+            return _sov_ntdie()
+        return d
+_sov_joinx d:
+    unsafe:
+        if peek_i64(d, 104) is not 8245933069871837011
+            return _sov_ntdie()
+        # Exactly one join owns stack reclamation. Retaining the small descriptor
+        # permits deterministic double-join rejection even through copied handles.
+        if atomic_cas(d + 112, 0, 1) is not 0
+            return _sov_ntdie()
+        tid: atomic_load(d)
+        as long as tid is not 0
+            dummy: syscall(202, d, 0, tid, 0, 0, 0)
+            tid: atomic_load(d)
+        value: peek_i64(d, 16)
+        dummy: syscall(11, peek_i64(d, 8), 1056768, 0, 0, 0, 0)
+        tls: _sov_tls_base()
+        if peek_i64(d, 24) is not 0
+            poke_i64(tls, 112, peek_i64(d, 88))
+            poke_i64(tls, 120, peek_i64(d, 96))
+            poke_i64(tls, 104, 1)
+        poke_i64(d, 104, 0)
+        return value
+_sov_chnew capacity:
+    unsafe:
+        if capacity < 1 or capacity > 1048576
+            return _sov_ntdie()
+        c: _sov_ntmem(4096 + capacity * 8)
+        poke_i64(c, 32, capacity)
+        poke_i64(c, 56, 8245933069871836995)
+        return c
+_sov_chsnd c value:
+    unsafe:
+        if peek_i64(c, 56) is not 8245933069871836995
+            return _sov_ntdie()
+        as long as 1
+            dummy: _sov_ntlock(c)
+            count: peek_i64(c, 8)
+            capacity: peek_i64(c, 32)
+            if count < capacity
+                tail: peek_i64(c, 24)
+                poke_i64(c, 4096 + tail * 8, value)
+                poke_i64(c, 24, (tail + 1) % capacity)
+                poke_i64(c, 8, count + 1)
+                dummy: atomic_add(c + 40, 1)
+                dummy: _sov_ntunlock(c)
+                dummy: syscall(202, c + 40, 129, 2147483647, 0, 0, 0)
+                return 1
+            sequence: atomic_load(c + 48)
+            dummy: _sov_ntunlock(c)
+            dummy: syscall(202, c + 48, 128, band(sequence, 4294967295), 0, 0, 0)
+        return 0
+_sov_chrcv c:
+    unsafe:
+        if peek_i64(c, 56) is not 8245933069871836995
+            return _sov_ntdie()
+        as long as 1
+            dummy: _sov_ntlock(c)
+            count: peek_i64(c, 8)
+            if count > 0
+                head: peek_i64(c, 16)
+                value: peek_i64(c, 4096 + head * 8)
+                poke_i64(c, 4096 + head * 8, 0)
+                poke_i64(c, 16, (head + 1) % peek_i64(c, 32))
+                poke_i64(c, 8, count - 1)
+                dummy: atomic_add(c + 48, 1)
+                dummy: _sov_ntunlock(c)
+                dummy: syscall(202, c + 48, 129, 2147483647, 0, 0, 0)
+                return value
+            sequence: atomic_load(c + 40)
+            dummy: _sov_ntunlock(c)
+            dummy: syscall(202, c + 40, 128, band(sequence, 4294967295), 0, 0, 0)
+        return 0
+
+# Owned values share a thread's bump window. Publication into an older object
+# raises exactly those younger scope marks that would invalidate the edge.
+_sov_owned n:
+    unsafe:
+        return _sov_bump_alloc(n)
+_sov_publi destination value:
+    unsafe:
+        if value >= rt_base and value < rt_base + rt_off
+            owner: 0 - 1
+            if destination >= rt_base and destination < rt_base + rt_off
+                owner: destination - rt_base
+            offset: value - rt_base
+            i: rt_mtop - 1
+            as long as i >= 0
+                mark: peek_i64(rt_marks, i * 8)
+                if mark >= 0 and mark > owner and mark <= offset
+                    poke_i64(rt_marks, i * 8, rt_off)
+                i: i - 1
+        if destination > 0
+            poke_i64(destination, 0, value)
+        return value
+_sov_arrfi n value:
+    unsafe:
+        a: _sov_array(n, 8)
+        i: 0
+        as long as i < n
+            dummy: _sov_publi(peek_i64(a, 0) + i * 8, value)
+            i: i + 1
+        return a
+
+_sov_sebeg:
+    unsafe:
+        dummy: _sov_heap()
+        return rt_base + rt_off
+_sov_seend start:
+    unsafe:
+        n: rt_base + rt_off - start
+        if n <= 0
+            return _sov_ntdie()
+        if _sov_secret_lockdown(start, n) is not 3
+            return _sov_ntdie()
+        if syscall(157, 3, 0, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
+        record: _sov_owned(24)
+        tls: _sov_tls_base()
+        poke_i64(record, 0, peek_i64(tls, 200))
+        poke_i64(record, 8, start)
+        poke_i64(record, 16, n)
+        poke_i64(tls, 200, record)
+        dummy: _sov_publi(0, start)
+        return n
+
+_sov_itnew source mode width:
+    unsafe:
+        d: _sov_owned(40)
+        poke_i64(d, 0, source)
+        poke_i64(d, 8, 0)
+        poke_i64(d, 16, mode)
+        poke_i64(d, 24, width)
+        return d
+_sov_itmor d:
+    unsafe:
+        source: peek_i64(d, 0)
+        count: peek_i64(source, 8)
+        if peek_i64(d, 16) is 1
+            count: peek_i64(source, 16)
+        return peek_i64(d, 8) < count
+_sov_itget d:
+    unsafe:
+        if _sov_itmor(d) is 0
+            return _sov_die("sovren: exhausted iterator (", 0, ")\n", 81)
+        source: peek_i64(d, 0)
+        index: peek_i64(d, 8)
+        poke_i64(d, 8, index + 1)
+        if peek_i64(d, 16) is 1
+            poke_i64(d, 32, _sov_utf8i(source, index))
+            return d + 32
+        return peek_i64(source, 0) + index * peek_i64(d, 24)
+
+_sov_smark:
+    unsafe:
+        return peek_i64(_sov_tls_base(), 200)
+_sov_scler mark:
+    unsafe:
+        tls: _sov_tls_base()
+        record: peek_i64(tls, 200)
+        as long as record is not mark
+            if record is 0
+                return _sov_ntdie()
+            previous: peek_i64(record, 0)
+            dummy: _sov_wipe(peek_i64(record, 8), peek_i64(record, 16))
+            dummy: _sov_wipe(record - 32, 64)
+            record: previous
+        poke_i64(tls, 200, mark)
+        return 0
+
+# Futures contain code state and a bounded snapshot of native local slots.
+# One GS-owned ready list per OS thread cooperatively resumes ready machines.
+_sov_afnew entry count:
+    unsafe:
+        d: _sov_owned(128 + count * 8)
+        i: 0
+        as long as i < 128 + count * 8
+            poke_byte(d, i, 0)
+            i: i + 1
+        poke_i64(d, 0, entry)
+        poke_i64(d, 64, count)
+        tls: _sov_tls_base()
+        poke_i64(d, 48, peek_i64(tls, 208))
+        poke_i64(tls, 208, d)
+        dummy: _sov_publi(0, d)
+        return d
+_sov_afsav d frame count continuation:
+    unsafe:
+        i: 0
+        as long as i < count
+            value: peek_i64(frame, 0 - (i + 1) * 8)
+            poke_i64(d, 128 + i * 8, value)
+            dummy: _sov_publi(0, value)
+            i: i + 1
+        poke_i64(d, 8, continuation)
+        poke_i64(d, 16, 0)
+        return 0
+_sov_afend d value failed:
+    unsafe:
+        tls: _sov_tls_base()
+        poke_i64(d, 24, value)
+        dummy: _sov_publi(0, value)
+        poke_i64(d, 16, 2)
+        if failed is not 0
+            poke_i64(d, 16, 4)
+            thrown: peek_i64(tls, 112)
+            poke_i64(d, 32, thrown)
+            poke_i64(d, 40, peek_i64(tls, 120))
+            dummy: _sov_publi(0, thrown)
+        return 0
+_sov_afrdy d:
+    unsafe:
+        status: peek_i64(d, 16)
+        return status is 2 or status is 4
+_sov_afval d:
+    unsafe:
+        if _sov_afrdy(d) is 0
+            return _sov_ntdie()
+        if peek_i64(d, 16) is 4
+            tls: _sov_tls_base()
+            poke_i64(tls, 112, peek_i64(d, 32))
+            poke_i64(tls, 120, peek_i64(d, 40))
+            poke_i64(tls, 104, 1)
+        return peek_i64(d, 24)
+_sov_afturn:
+    unsafe:
+        tls: _sov_tls_base()
+        d: peek_i64(tls, 208)
+        pending: peek_i64(tls, 104)
+        value: peek_i64(tls, 112)
+        kind: peek_i64(tls, 120)
+        as long as d is not 0
+            next: peek_i64(d, 48)
+            if peek_i64(d, 16) is 0
+                poke_i64(d, 16, 3)
+                poke_i64(tls, 104, 0)
+                unsafe:
+                    dummy: cfunc(peek_i64(d, 0), d)
+            d: next
+        poke_i64(tls, 112, value)
+        poke_i64(tls, 120, kind)
+        poke_i64(tls, 104, pending)
+        return 0
+_sov_afwai d:
+    unsafe:
+        as long as _sov_afrdy(d) is 0
+            dummy: _sov_afturn()
+            if _sov_afrdy(d) is 0
+                dummy: syscall(24, 0, 0, 0, 0, 0, 0)
+        return _sov_afval(d)
+_sov_afpol d:
+    unsafe:
+        dummy: _sov_afturn()
+        return _sov_afrdy(d)
+_sov_afrcv c d:
+    unsafe:
+        if peek_i64(c, 56) is not 8245933069871836995
+            return _sov_ntdie()
+        dummy: _sov_ntlock(c)
+        count: peek_i64(c, 8)
+        if count is 0
+            dummy: _sov_ntunlock(c)
+            return 0
+        head: peek_i64(c, 16)
+        poke_i64(d, 80, peek_i64(c, 4096 + head * 8))
+        poke_i64(c, 4096 + head * 8, 0)
+        poke_i64(c, 16, (head + 1) % peek_i64(c, 32))
+        poke_i64(c, 8, count - 1)
+        dummy: atomic_add(c + 48, 1)
+        dummy: _sov_ntunlock(c)
+        dummy: syscall(202, c + 48, 129, 2147483647, 0, 0, 0)
+        return 1
+
+# A full channel suspends its producer; it never parks the scheduler thread.
+_sov_afsnd c value:
+    unsafe:
+        if peek_i64(c, 56) is not 8245933069871836995
+            return _sov_ntdie()
+        dummy: _sov_ntlock(c)
+        count: peek_i64(c, 8)
+        capacity: peek_i64(c, 32)
+        if count >= capacity
+            dummy: _sov_ntunlock(c)
+            return 0
+        tail: peek_i64(c, 24)
+        poke_i64(c, 4096 + tail * 8, value)
+        poke_i64(c, 24, (tail + 1) % capacity)
+        poke_i64(c, 8, count + 1)
+        dummy: atomic_add(c + 40, 1)
+        dummy: _sov_ntunlock(c)
+        dummy: syscall(202, c + 40, 129, 2147483647, 0, 0, 0)
+        return 1
+
+# C-library programs enter workers through pthreads, which register FS/C TLS,
+# robust lists and libc thread state. Sovren's private arena still uses GS.
+_sov_pentr d:
+    unsafe:
+        tls: _sov_tls_start(33554432)
+        poke_i64(d, 136, tls)
+        unsafe:
+            value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
+        poke_i64(d, 16, value)
+        poke_i64(d, 24, peek_i64(tls, 104))
+        poke_i64(d, 88, peek_i64(tls, 112))
+        poke_i64(d, 96, peek_i64(tls, 120))
+        poke_i64(tls, 104, 0)
+        dummy: _sov_ntfree()
+        # Keep GS valid through native epilogues and libc's thread return. The
+        # joining parent releases it only after pthread_join confirms termination.
+        return 0
+_sov_pspaw d:
+    unsafe:
+        if peek_i64(d, 104) is not 8245933069871837011
+            return _sov_ntdie()
+        unsafe:
+            if cfunc(peek_i64(d, 176), d + 256) is not 0
+                return _sov_ntdie()
+            if cfunc(peek_i64(d, 184), d + 256, 1048576) is not 0
+                return _sov_ntdie()
+            if cfunc(peek_i64(d, 192), d + 256, 4096) is not 0
+                return _sov_ntdie()
+            rc: cfunc(peek_i64(d, 160), d + 128, d + 256, peek_i64(d, 120), d)
+            dummy: cfunc(peek_i64(d, 200), d + 256)
+        if rc is not 0
+            return _sov_ntdie()
+        return d
+_sov_pjoin d:
+    unsafe:
+        if peek_i64(d, 104) is not 8245933069871837011
+            return _sov_ntdie()
+        if atomic_cas(d + 112, 0, 1) is not 0
+            return _sov_ntdie()
+        unsafe:
+            rc: cfunc(peek_i64(d, 168), peek_i64(d, 128), 0)
+        if rc is not 0
+            return _sov_ntdie()
+        value: peek_i64(d, 16)
+        dummy: syscall(11, peek_i64(d, 136), 4096, 0, 0, 0, 0)
+        tls: _sov_tls_base()
+        if peek_i64(d, 24) is not 0
+            poke_i64(tls, 112, peek_i64(d, 88))
+            poke_i64(tls, 120, peek_i64(d, 96))
+            poke_i64(tls, 104, 1)
+        poke_i64(d, 104, 0)
+        return value
+
+# Dictionary ABI keeps its public list/index representation. The native
+# short-key probes use identical hashing, bounds traps and equality; larger
+# or guarded-page keys use these complete source bodies.
+_sov_dict_hash k:
+    unsafe:
+        h: 1469598103934665603
+        i: 0
+        b: peek_byte(k, 0)
+        as long as b is not 0
+            h: wrap_mul(bxor(h, b), 1099511628211)
+            i: i + 1
+            b: peek_byte(k, i)
+        return band(h, 9223372036854775807)
+_sov_dict_probe idx ks k:
+    unsafe:
+        return _sov_dict_probe_slow(idx,ks,k)
+_sov_dict_slot idx ks k:
+    unsafe:
+        return _sov_dict_slot_slow(idx,ks,k)
+_sov_dict_probe_slow idx ks k:
+    unsafe:
+        cap: peek_i64(idx, 0)
+        msk: peek_i64(idx, 8)
+        h: band(_sov_dict_hash(k), msk)
+        v: peek_i64(idx, 16 + h * 8)
+        as long as v is not 0
+            if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+                 return v - 1
+            h: band(h + 1, msk)
+            v: peek_i64(idx, 16 + h * 8)
         return 0 - 1
-    return peek_byte(rt_secret_last, 0)
+_sov_dict_slot_slow idx ks k:
+    unsafe:
+        msk: peek_i64(idx, 8)
+        h: band(_sov_dict_hash(k), msk)
+        v: peek_i64(idx, 16 + h * 8)
+        as long as v is not 0
+            if _sov_str_eq(bounds_i64(ks + 16, v - 1, peek_i64(ks, 8)), k) is 1
+                 return h
+            h: band(h + 1, msk)
+            v: peek_i64(idx, 16 + h * 8)
+        return h
+
+# General decimal formatting: all signed values, one class-owned text block.
+# A short native positive lane is selected automatically on x86.
+_sov_num_text n:
+    unsafe:
+        return _sov_num_text_slow(n)
+_sov_num_text_slow n:
+    unsafe:
+        if n is 0
+            return "0"
+        if n is 0 - 9223372036854775807 - 1
+            return "-9223372036854775808"
+        neg: 0
+        x: n
+        if x < 0
+            neg: 1
+            x: 0 - x
+        out: _sov_heap_alloc(24)
+        i: 0
+        as long as x > 0
+            poke_byte(out,i,(x % 10) + 48)
+            i: i + 1
+            x: x / 10
+        if neg is 1
+            poke_byte(out,i,45)
+            i: i + 1
+        poke_byte(out,i,0)
+        j: 0
+        k: i - 1
+        as long as j < k
+            digit: peek_byte(out,j)
+            poke_byte(out,j,peek_byte(out,k))
+            poke_byte(out,k,digit)
+            j: j + 1
+            k: k - 1
+        return out
+
+
+# Zero asks the public dictionary body to execute its full slow path.
+_sov_dict_set_fast d k v:
+    unsafe:
+        return _sov_dict_set_fast_slow(d,k,v)
+_sov_dict_set_fast_slow d k v:
+    unsafe:
+        return 0

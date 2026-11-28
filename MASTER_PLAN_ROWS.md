@@ -62,11 +62,32 @@ Totals: emit 12/12; custom signature hashes verified 12/12; Apple codesign execu
 
 [Full run log and evidence hashes](tools/fast/evidence/R12-2026-11-28.json). Queued/skipped lanes do not certify native execution.
 
+## R18 real foreign-kernel repair - 2026-11-28
+
+Three complete `taskset -c 0` runs: **8/8 built, reproducible, correct output and native self-host checks in every run**. Each native compiler A runs four fixtures, compiles B, B compiles C, and C recompiles and executes all four fixtures. A, B and C match byte for byte. All emitted ELF program-header checks completed without stderr.
+
+| Target | ELF build | Real-kernel load / execute | Native A=B=C | Native compiler SHA256 prefix |
+| --- | --- | --- | --- | --- |
+| freebsd | yes (3/3) | yes (3/3) | yes (3/3) | `a4889a844cdc1921` |
+| openbsd | yes (3/3) | yes (3/3) | yes (3/3) | `45b7ce8f4c51631a` |
+| netbsd | yes (3/3) | yes (3/3) | yes (3/3) | `a1abe1935d7ee15b` |
+| dragonfly | yes (3/3) | yes (3/3) | yes (3/3) | `da2e7a779bf2fc11` |
+| haiku | yes (3/3) | yes (3/3) | yes (3/3) | `b6e30b1516700b28` |
+| redox | yes (3/3) | yes (3/3) | yes (3/3) | `69f40e388054c86a` |
+| illumos | yes (3/3) | yes (3/3) | yes (3/3) | `9acb3be753f844ae` |
+| serenityos | yes (3/3) | yes (3/3) | yes (3/3) | `f32e2f9250470bf4` |
+
+Local run IDs: `local-r18-20261128-1795888228-1`, `local-r18-20261128-1795888810-2`, `local-r18-20261128-1795889082-3`.
+
+[Full R18 evidence](tools/fast/evidence/R18-2026-11-28.json) retains the pinned kernels/base images, QEMU/CPU commands, hashes, exact outputs/statuses, three full reports and the failed Redox disk-exhaustion attempt. These are real target-kernel/native-ABI results under full-system QEMU, with physical hardware qualification separate. SovrenOS historical smoke and unrelated matrix rows are retained. CI run observations are recorded separately; queued CI is not a pass. The Redox and SerenityOS CI adapters also passed locally from fresh digest-pinned images; those local checks are not GitHub Actions successes.
+
+R18 workflow observations at `2026-11-28T18:25:48.687288+00:00`: `ci.yml` run `46175684500` was `queued` / `not_completed`; `verify-guest-os.yml` run `46175687207` was `queued` / `not_completed`. Both dispatches target code commit `4540a6e9bda9a2dc56de4798ee7df98b2a6dc441`; these statuses add no CI passing claim.
+
 ## R21 complete registry capability matrix - 2026-11-28
 
-The table contains every one of the 39 registry IDs, with zero blank capability, proving-lane or run-ID cells. Source snapshot: `67f302ed2355a47e324e5ac704339c0364945b9d`. Exact driver, fixture and image hashes must match before earlier measured evidence is reused.
+The table contains every one of the 39 registry IDs, with zero blank capability, proving-lane or run-ID cells. Base inventory snapshot: `67f302ed2355a47e324e5ac704339c0364945b9d`. R18 refreshes only the eight foreign ELF rows against source base `a6d49b1c4b6177d7a71c575577abdf236c0a6ec1` and exact source/runtime/driver/native-image hashes; other rows retain their earlier measured snapshots.
 
-Load/Execute yes means the operation occurred in the stated environment. QEMU results use Linux user mode/glibc; they do not certify native ARM64 hardware or Android/Bionic. Store-profile PE execution is desktop Windows smoke, with Store sandbox qualification unverified. Native Verified is limited to the named kernel/ISA/profile context.
+Load/Execute yes means the operation occurred in the stated environment. QEMU rows identify either Linux user mode/glibc or real target kernels under full-system virtualization. The eight R18 rows include native target-kernel compiler A=B=C; physical native hardware is unverified. Linux/QEMU ARM64 rows do not certify native ARM64 hardware or Android/Bionic. Store-profile PE execution is desktop Windows smoke, with Store sandbox qualification unverified. Native Verified is limited to the named kernel/ISA/profile context.
 
 | Registry ID | Emit | Load | Execute | Native Verified | Proving lane | Run ID |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -87,15 +108,15 @@ Load/Execute yes means the operation occurred in the stated environment. QEMU re
 | linux/arm64 | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64 | local-r10-20261128-2c65e2ca8541 |
 | linux/arm64-shared-object | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64-glibc-dlopen | local-r21-shared-20261128T151759Z |
 | linux | yes | yes | yes | yes | linux-x64-wsl2 | local-r21-20261128T151639Z-delta |
-| operating-systems/dragonfly | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/freebsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/haiku | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/illumos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/dragonfly | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-dragonfly-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/freebsd | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-freebsd-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/haiku | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-haiku-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/illumos | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-illumos-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
 | operating-systems/menuetos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/netbsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/openbsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/redox | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
-| operating-systems/serenityos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/netbsd | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-netbsd-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/openbsd | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-openbsd-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/redox | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-redox-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
+| operating-systems/serenityos | yes | yes (QEMU target kernel) | yes (QEMU target kernel) | yes (QEMU target kernel) | qemu-full-system-serenityos-x86_64-kvm | local-r18-20261128-1795888228-1; local-r18-20261128-1795888810-2; local-r18-20261128-1795889082-3 |
 | operating-systems/sovrenos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
 | webassembly/browser | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
 | webassembly/component-model | yes | no (failed) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
@@ -110,7 +131,7 @@ Load/Execute yes means the operation occurred in the stated environment. QEMU re
 | windows | yes | yes | yes | yes | windows-amd64-native-PE-smoke | local-r21-20261128T151639Z |
 | windows/store | yes | yes (desktop Windows) | yes (desktop Windows) | no (not_verified) | windows-amd64-native-PE-smoke | local-r21-20261128T151639Z |
 
-Totals across registry IDs: emit 39/39; load 16/39; execute 7/39; native verified 2/39. These counts retain the environment boundaries above.
+Totals across registry IDs: emit 39/39; load 24/39; execute 15/39; native verified 10/39. These counts retain the environment boundaries above.
 
 Supplemental requested profile (outside the 39-ID registry):
 

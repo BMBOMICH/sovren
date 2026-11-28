@@ -368,6 +368,21 @@ def check(root, bootstrap, entry, temporary):
     first.chmod(0o700); record['build'] = True
     q2 = run([bootstrap, source, '-o', second], root, 600)
     record['reproducible'] = q2['exit_code'] == 0 and second.is_file() and sha(first) == sha(second)
+    foreign = ('freebsd','openbsd','netbsd','dragonfly','haiku','redox','illumos','serenityos')
+    if target.startswith('operating-systems/') and target.split('/')[-1] in foreign:
+        sys.path.insert(0,str(root/'tools/verification'))
+        from foreign_guest import qualify
+        try:
+            guest=qualify(root,expected['os'],first,source,temporary,FIXTURES)
+            record['guest']=guest
+            record['output_correct']=guest['output_correct']
+            record['self_correct']=guest['self_correct']
+            record['self_applicable']=True
+            record['repaired']=record['build'] and record['reproducible'] and guest['output_correct'] and guest['self_correct']
+        except Exception as error:
+            record['guest_error']=str(error)
+            print('  guest error:',str(error)[-1000:],flush=True)
+        return record
     rows = []
     for name, (text, stdout_expect, exit_expect) in FIXTURES.items():
         fixture = temporary/(name+'.sov'); fixture.write_text(text)
