@@ -159,3 +159,7 @@ targets, both measured and reported short rather than hidden).
 Earlier target-space inventories and obsolete compiler snapshots are recoverable from the Desktop backups. Current sources retain internal machine-code emission and parsing structures needed to compile source.
 
 The launcher source contains only retained target routes. Its existing Linux executable requires a later rebuild to reflect the source cleanup; no Linux compiler was executed during this cleanup.
+
+### R15 — positioned missing-parenthesis diagnostic (2026-11-28)
+
+The compiler now rejects unclosed parenthesized expressions with expected ')' at the insertion point. The minimized two-line reproducer with an unclosed print expression reports line 2, column 15. master_gate.py and fast_verify.py retain the regression check; the three-run pinned probe and hashes are in tools/fast/evidence/r15-2026-11-28.json. The compiler baseline lock was refreshed for the authoritative source and rebuilt x86-64 image.
