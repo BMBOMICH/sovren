@@ -11,6 +11,8 @@ import tempfile
 from pathlib import Path
 from security_common import ROOT, elf, file_at, floor, pin, receipt, run, sha
 
+from security_sources import compiler_source
+
 LANES = {
     'x86': ('compilers/linux/compiler', 'tools/fast/native_core.sov', [], 'lower_ir_x64'),
     'arm': ('compilers/linux/arm64/compiler.arm64', 'tools/fast/native_core_arm64.sov', ['qemu-aarch64'], 'lower_ir_arm64'),
@@ -116,7 +118,7 @@ def main():
         for lane in LANES if args.lane == 'both' else [args.lane]:
             binary, core, prefix, lower = LANES[lane]
             cc = ROOT / binary
-            text = (ROOT / core).read_text()
+            text = compiler_source(ROOT / core)
             assert text.count('  compile_src(nlen)\n') == 1
             probe = PROBE.replace('AUDIT_CHECKER','canary_addr' if lane=='arm' else '0')
             spytext = text.replace('  compile_src(nlen)\n', '  compile_src(nlen)\n'+probe)
