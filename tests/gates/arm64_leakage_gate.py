@@ -6,6 +6,7 @@ emulator only. Native ARM64 results are required for the hardware timing lane.
 This bounded Welch/variance experiment is not a constant-time proof.
 """
 import argparse
+import base64
 import datetime
 import hashlib
 import json
@@ -59,15 +60,24 @@ def source(cipher, count, native=False):
     module, operation, size = OPERATIONS[cipher]
     aux = "ed_init()" if cipher == "ed25519" else "_sov_heap_alloc(256)"
     point = "    poke_byte(msg, 0, 9)\n" if cipher == "x25519" else ""
-    counter = "return hw_cycles()" if native else """sn: 228
+    # CNTVCT needs instruction barriers as well as memory ordering. Emit a
+    # six-instruction BTI/DSB/ISB/MRS/ISB/RET reader in a private W^X page.
+    counter = "return cfunc(stamp)" if native else """sn: 228
     if arch_arm64() is 1
         sn: 113
     if syscall(sn, 1, stamp, 0, 0, 0, 0) is not 0
         return 0
     return peek_i64(stamp, 0) * 1000000000 + peek_i64(stamp, 8)"""
+    timer_setup = "stamp: _sov_heap_alloc(16)"
+    if native:
+        words = (0xd503245f, 0xd5033f9f, 0xd5033fdf, 0xd53be040, 0xd5033fdf, 0xd65f03c0)
+        timer_setup = "stamp: cn_map(4096)\n    if stamp is 0\n        return 2\n"
+        timer_setup += "\n".join(f"    poke_i32(stamp, {i * 4}, {word})" for i, word in enumerate(words))
+        timer_setup += "\n    if cn_seal(stamp, 4096) is 0\n        return 2"
     return unsafe_tasks(f"""use {module}
 use sys
 use mem
+{('use crypto/native' if native else '')}
 counter stamp:
     {counter}
 probe key msg out aux:
@@ -83,7 +93,7 @@ main:
     msg: _sov_heap_alloc(64)
     out: _sov_heap_alloc(64)
     aux: {aux}
-    stamp: _sov_heap_alloc(16)
+    {timer_setup}
     i: 0
     as long as i < 64
         poke_byte(key, i, i)
@@ -118,6 +128,7 @@ main:
         poke_byte(times, i * 9 + 8, cls)
         i: i + 1
     send(times, {count * 9})
+{('    cn_unmap(stamp, 4096)' if native else '')}
     return 0
 """)
 
@@ -199,7 +210,10 @@ def main():
                 groups[cls].append(ticks)
                 samples.append([cls, ticks])
             rows.append(dict(batch=batch + 1, build_seconds=build_seconds, seconds=seconds,
-                             executable_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), samples=samples))
+                             executable_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                             sample_count=len(samples), sample_format="<qB: signed duration, class (0=fixed, 1=random)",
+                             samples_base64=base64.b64encode(data).decode(),
+                             samples_sha256=hashlib.sha256(data).hexdigest()))
             print(f"{a.cipher} batch {batch + 1}/{a.batches}: {len(samples)} samples", flush=True)
     result = screen(groups)
     enough = min(map(len, groups)) >= a.samples * a.batches // 3
@@ -208,7 +222,7 @@ def main():
     passed = enough and not drift and (detected if a.cipher == "control" else result["passed"])
     doc = dict(schema=1, cipher=a.cipher, measured_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                native_arm64=native, runner=runner, host=platform.platform(), cpu_pin=cpu,
-               timer=("CNTVCT_EL0 timer ticks" if native else "CLOCK_MONOTONIC nanoseconds under QEMU") + "; atomic memory fences around each operation",
+               timer=("CNTVCT_EL0 timer ticks with DSB SY and ISB barriers in a private W^X reader" if native else "CLOCK_MONOTONIC nanoseconds under QEMU") + "; atomic memory fences around each operation",
                threshold_abs_t=4.5, minimum_per_class=a.samples * a.batches // 3,
                source_sha256=hashlib.sha256(text.encode()).hexdigest(),
                compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/arm64/compiler.arm64").read_bytes()).hexdigest(),
