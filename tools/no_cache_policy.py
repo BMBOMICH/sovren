@@ -36,9 +36,7 @@ REVIEW = {
         'later process or generation. Unsupported effects/loads, backward edges, '
         'cycles and exhausted depth/step budgets preserve the original runtime call.',
     'compilers/shared/cx86_p1.sov::scutr s st':
-        'word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. '
-        'Both globals start at 0 in every fresh process. Pure in-run reuse of a pure '
-        'function; no file I/O, no sidecar, no cross-run or cross-edit state.',
+        'Reviewed 2026-11-28 for R11: the scutr span also contains keyword globals up to the next task. New keyword IDs are initialized to zero in each process; scutr still only returns scut(s, st, length(s)). No file I/O, sidecar or persisted translation result was introduced.',
     'compilers/shared/cx86_p4.sov::try_stmt_inline var rhs':
         'ml_collect_cached(bf) memoises ml_collect() results per body pointer in '
         'process-local lists (mlc_fi/mlc_txt/mlc_m/...), allocated lazily inside the '

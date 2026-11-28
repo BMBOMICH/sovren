@@ -234,7 +234,7 @@ def c_p13_dudect(tmp: Path) -> tuple[str, str]:
     psrc.write_text(
         "use p256\n"
         "main:\n"
-        "    p2_init()\n"
+        "    p2c: p2_init()\n"
         "    k: _sov_heap_alloc(64)\n"
         "    out: _sov_heap_alloc(192)\n"
         "    p2_zero(k, 8)\n"
@@ -250,7 +250,7 @@ def c_p13_dudect(tmp: Path) -> tuple[str, str]:
         "            poke_i64(k, i * 8, band(seed, 4294967295))\n"
         "            i: i + 1\n"
         "    c1: hw_cycles()\n"
-        "    p2_pt_mul(out, P2_G, k)\n"
+        "    p2_pt_mul(p2c, out, p2c + 320, k)\n"
         "    c2: hw_cycles()\n"
         "    print cls\n"
         "    print c1\n"
@@ -406,7 +406,11 @@ def c_p16_seccomp(tmp: Path) -> tuple[str, str]:
         if rc != 0 or not img.is_file():
             return FAIL, f"{label} compile rc={rc} {err.strip()[:80]}"
         rc0, out0, _ = run([img], timeout=120)
-        rc1, out1, _ = run([img, "--allow-net", "--allow-fs"], timeout=120)
+        granted = tmp / f"sec-{label}-granted"
+        brc, _, berr = run([cc, src, "-o", granted, "--unsafe", "--allow-net", "--allow-fs"], timeout=600)
+        if brc != 0 or not granted.is_file():
+            return FAIL, f"{label} granted compile rc={brc}: {berr[:120]}"
+        rc1, out1, _ = run([granted], timeout=120)
         try:
             denied = [int(x) for x in out0.split()]
             allowed = [int(x) for x in out1.split()]
@@ -1078,11 +1082,16 @@ UNVERIFIED_ROWS = [
 ]
 
 
+def write_fixture(path, text):
+    sys.path.insert(0, str(ROOT / "tests/gates"))
+    from fixture_source import unsafe_tasks
+    path.write_text(unsafe_tasks(text))
+
+
 def c_n06(tmp: Path) -> tuple[str, str]:
     """Freed and reclaimed bytes must read as zero before any reuse."""
     src = tmp / "n06.sov"
-    src.write_text(
-        "main:\n"
+    write_fixture(src, "main:\n"
         "    b: _sov_alloc(48)\n"
         "    i: 0\n"
         "    as long as i < 48\n"
@@ -1207,7 +1216,7 @@ def c_n07(tmp: Path) -> tuple[str, str]:
     notes, bad = [], []
     for label, cc, nr, emu in cases:
         src = tmp / f"n07-{label}.sov"
-        src.write_text(_n07_src(nr, flags))
+        write_fixture(src, _n07_src(nr, flags))
         img = tmp / f"n07-{label}.bin"
         rc, _, err = run([cc, src, "-o", img], timeout=300)
         if rc != 0:
@@ -1251,14 +1260,13 @@ def c_n10(tmp: Path) -> tuple[str, str]:
     if len(targets) != 2:
         return FAIL, "n10-traps requires x86-64 plus ARM64/QEMU"
     positive = tmp / "n10-positive.sov"
-    positive.write_text(
-        "main:\n"
+    write_fixture(positive, "use core/slice\nmain:\n"
         "    print 17 / 5\n"
         "    print 17 % 5\n"
         "    print 20 + 22\n"
         "    print 50 - 8\n"
         "    print 6 * 7\n"
-        "    p: _sov_alloc(24)\n"
+        "    p: slice_new(24)\n"
         "    dummy: bounds_poke(p, 0, 3, 7)\n"
         "    dummy: bounds_poke(p, 2, 3, 9)\n"
         "    print bounds_i64(p, 0, 3)\n"
@@ -1272,15 +1280,14 @@ def c_n10(tmp: Path) -> tuple[str, str]:
         "add-overflow": "add a b:\n    return a + b\nmain:\n    print add(9223372036854775807, 1)\n",
         "sub-overflow": "sub a b:\n    return a - b\nmain:\n    print sub(-9223372036854775808, 1)\n",
         "mul-overflow": "mul a b:\n    return a * b\nmain:\n    print mul(9223372036854775807, 2)\n",
-        "bounds-high": "main:\n    p: _sov_alloc(24)\n    print bounds_i64(p, 2, 2)\n",
-        "bounds-negative": "main:\n    p: _sov_alloc(8)\n    print bounds_byte(p, 0 - 1, 1)\n",
-        "bounds-store": "main:\n    p: _sov_alloc(24)\n    dummy: bounds_poke(p, 2, 2, 99)\n",
+        "bounds-high": "use core/slice\nmain:\n    p: slice_new(24)\n    print bounds_i64(p, 2, 2)\n",
+        "bounds-negative": "use core/slice\nmain:\n    p: slice_new(8)\n    print bounds_byte(p, 0 - 1, 1)\n",
+        "bounds-store": "use core/slice\nmain:\n    p: slice_new(24)\n    dummy: bounds_poke(p, 2, 2, 99)\n",
     }
     unsafe_flag = tmp / "n10-unsafe-flag.sov"
-    unsafe_flag.write_text("main:\n    print 9223372036854775807 + 1\n")
+    write_fixture(unsafe_flag, "main:\n    print 9223372036854775807 + 1\n")
     unsafe_block = tmp / "n10-unsafe-block.sov"
-    unsafe_block.write_text(
-        "main:\n"
+    write_fixture(unsafe_block, "main:\n"
         "    p: _sov_alloc(24)\n"
         "    poke_i64(p, 16, 99)\n"
         "    unsafe:\n"
@@ -1299,7 +1306,7 @@ def c_n10(tmp: Path) -> tuple[str, str]:
             bad.append(f"{label} positive rc={rc} out={stdout!r}")
         for name, source in traps.items():
             src = tmp / f"n10-{name}.sov"
-            src.write_text(source)
+            write_fixture(src, source)
             image = tmp / f"n10-{label}-{name}.bin"
             brc, _, berr = _compile_target(cc, runner, src, image)
             if brc != 0 or not image.is_file():
@@ -1330,15 +1337,14 @@ def c_n32(tmp: Path) -> tuple[str, str]:
     if len(targets) != 2:
         return FAIL, "n32-floats requires x86-64 plus ARM64/QEMU"
     src = tmp / "n32-floats.sov"
-    src.write_text(
-        "use f64\nuse f64out\n"
+    write_fixture(src, ""
         "main:\n"
         "    print f64_to_i64(1.5 + -0.25)\n"
         "    print f64_to_i64(2.5e2)\n"
         "    print f64_to_i64(6.25e-1 * 8.0)\n"
         "    print f64_to_i64(3 + 1.5)\n"
         "    print 2 + 3 * 4\n"
-        "    f64_print(1.5 + -0.25 + 2.5e1)\n")
+        "    print 1.5 + -0.25 + 2.5e1\n")
     want = "1\n250\n5\n4\n14\n26.250000\n"
     notes, bad = [], []
     for label, cc, runner, _, _ in targets:
@@ -1375,15 +1381,15 @@ def c_n31(tmp: Path) -> tuple[str, str]:
     all_src.write_text(
         "enum Color:\n    Red\n    Green\n    Blue\n\n"
         "main:\n    c: Green\n"
-        "    match c: Red: print 1; Green: print 2; Blue: print 3\n")
+        "    match c:\n        Red:\n            print 1\n        Green:\n            print 2\n        Blue:\n            print 3\n")
     catch_src = tmp / "n31-catch.sov"
     catch_src.write_text(
         "enum Color:\n    Red\n    Green\n    Blue\n\n"
-        "main:\n    c: Blue\n    match c: Red: print 1; _: print 9\n")
+        "main:\n    c: Blue\n    match c:\n        Red:\n            print 1\n        _:\n            print 9\n")
     miss_src = tmp / "n31-missing.sov"
     miss_src.write_text(
         "enum Color:\n    Red\n    Green\n    Blue\n\n"
-        "main:\n    c: Green\n    match c: Red: print 1; Green: print 2\n")
+        "main:\n    c: Green\n    match c:\n        Red:\n            print 1\n        Green:\n            print 2\n")
     pat = re.compile(r"^.+:\d+:\d+: error: .+", re.M)
     notes, bad = [], []
     for label, cc, runner, _, _ in targets:
@@ -1539,7 +1545,9 @@ def c_conformance(tmp: Path) -> tuple[str, str]:
         prefix = [crunner] if crunner else []
         for module in modules:
             image = tmp / f"lib-{label}-{module.stem}.bin"
-            rc, _, err = run([*prefix, cc, module, "-o", image], timeout=300)
+            probe = tmp / f"import-{label}-{module.stem}.sov"
+            probe.write_text(f"use {module.stem}\nmain:\n    print 1\n")
+            rc, _, err = run([*prefix, cc, probe, "-o", image], timeout=300)
             if rc != 0 or not image.is_file():
                 bad.append(f"{label} {module.name} rc={rc} {err.strip()[:40]}")
     if bad:
@@ -1640,7 +1648,7 @@ def c_wave5_crypto(tmp: Path) -> tuple[str, str]:
         passed = 0
         for name, uses, want, body in vecs:
             src = tmp / f"wave5-{label}-{name}.sov"
-            src.write_text(uses + prelude + body)
+            write_fixture(src, uses + prelude + body)
             img = tmp / f"wave5-{label}-{name}.bin"
             img.unlink(missing_ok=True)
             rc, _, err = run([*runner, compiler, src, "-o", img], timeout=600)
@@ -1665,7 +1673,7 @@ def c_wave5_crypto(tmp: Path) -> tuple[str, str]:
             # ARM64 still uses the x86-64 syscall table in library/sys_linux.sov,
             # so getrandom is not available there yet; do not hang qemu on it.
             rsrc = tmp / f"wave5-{label}-rand.sov"
-            rsrc.write_text("use rand" + chr(10) + "main:" + chr(10) + "    print rand_below(1099511627776)" + chr(10))
+            write_fixture(rsrc, "use rand" + chr(10) + "main:" + chr(10) + "    print rand_below(1099511627776)" + chr(10))
             rimg = tmp / f"wave5-{label}-rand.bin"
             rc, _, err = run([*runner, compiler, rsrc, "-o", rimg], timeout=600)
             if rc != 0:
@@ -1699,7 +1707,7 @@ def c_wave5_crypto(tmp: Path) -> tuple[str, str]:
     ed_text = ed_text + "    ph(pub, 32)" + chr(10)
     ed_text = ed_text + "    ph(sig, 64)" + chr(10)
     ed_text = ed_text + "    print ed_verify(pub, " + chr(34) + chr(34) + ", 0, sig)" + chr(10)
-    ed_src.write_text(ed_text)
+    write_fixture(ed_src, ed_text)
     ed_img = tmp / "wave5-x86-ed-sign.bin"
     rc, _, err = run([cc, ed_src, "-o", ed_img], timeout=600)
     ed_ok = False
@@ -1717,7 +1725,7 @@ def c_wave5_crypto(tmp: Path) -> tuple[str, str]:
         notes.append("x86-64 ed_sign RFC 8032 1/1")
     if arm.is_file() and qemu:
         aed_src = tmp / "wave5-arm-ed-sign.sov"
-        aed_src.write_text(ed_text)
+        write_fixture(aed_src, ed_text)
         aed_img = tmp / "wave5-arm-ed-sign.bin"
         rc, _, err = run([qemu, arm, aed_src, "-o", aed_img], timeout=900)
         aed_ok = False
@@ -1779,7 +1787,7 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
     lines.append("    return 0")
     src = tmp / "wave5-tls-parse.sov"
     img = tmp / "wave5-tls-parse.bin"
-    src.write_text("\n".join(lines) + "\n")
+    write_fixture(src, "\n".join(lines) + "\n")
     rc, _, err = run([cc, src, "-o", img], timeout=600)
     if rc != 0 or not img.is_file():
         return FAIL, f"tls parse compile rc={rc} {err.strip()[:80]}"
@@ -1838,7 +1846,7 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
     pl.append("    return 0")
     psrc = tmp / "wave5-pkix.sov"
     pimg = tmp / "wave5-pkix.bin"
-    psrc.write_text("\n".join(pl) + "\n")
+    write_fixture(psrc, "\n".join(pl) + "\n")
     rc, _, err = run([cc, psrc, "-o", pimg], timeout=900)
     if rc != 0 or not pimg.is_file():
         return FAIL, f"pkix compile rc={rc} {err.strip()[:80]}"
@@ -1853,8 +1861,7 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
         return FAIL, f"pkix {got_pkix} != {want_pkix}"
     csrc = tmp / "wave5-cap.sov"
     cimg = tmp / "wave5-cap.bin"
-    csrc.write_text(
-        "use sys\nmain:\n"
+    write_fixture(csrc, "use sys\nmain:\n"
         "    cap_deny(CAP_FS)\n"
         "    print cap_enforce(CAP_FS)\n"
         "    print cap_enforce(CAP_NET)\n"
@@ -1862,8 +1869,7 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
         "    print cap_enforce(CAP_FS)\n"
         "    cap_deny(CAP_NET)\n"
         "    print cap_enforce(CAP_NET)\n"
-        "    return 0\n"
-    )
+        "    return 0\n")
     rc, _, err = run([cc, csrc, "-o", cimg], timeout=300)
     if rc != 0 or not cimg.is_file():
         return FAIL, f"cap compile rc={rc} {err.strip()[:80]}"
@@ -1909,9 +1915,9 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
         return FAIL, "sov CLI missing"
     env0 = dict(os.environ)
     hello = tmp / "w6-hello.sov"
-    hello.write_text("main:\n    print 7\n    return 0\n")
+    write_fixture(hello, "main:\n    print 7\n    return 0\n")
     bad = tmp / "w6-bad.sov"
-    bad.write_text("main:\n    x: no_such_thing(\n")
+    write_fixture(bad, "main:\n    x: no_such_thing(\n")
     out = tmp / "w6-hello.bin"
     rc, o, e = run([sov, "build", hello, "-o", out], env=env0, timeout=300)
     if rc != 0 or not out.is_file():
@@ -1934,8 +1940,8 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
         return FAIL, f"cli check invalid rc={rc} err={e.strip()[:70]!r}"
     td = tmp / "w6-tests"
     td.mkdir()
-    (td / "pass_test.sov").write_text("main:\n    return 0\n")
-    (td / "fail_test.sov").write_text("main:\n    return 1\n")
+    write_fixture(td / "pass_test.sov", "main:\n    return 0\n")
+    write_fixture(td / "fail_test.sov", "main:\n    return 1\n")
     rc, o, e = run([sov, "test", td / "pass_test.sov"], env=env0, timeout=300)
     if rc != 0 or "1 passed" not in o:
         return FAIL, f"cli test pass rc={rc} {o.strip()[:70]!r}"
@@ -1943,22 +1949,19 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
     if rc != 1 or "1 failed" not in o:
         return FAIL, f"cli test fail rc={rc} {o.strip()[:70]!r}"
     fn = td / "fn_test.sov"
-    fn.write_text("test_one:\n    return 0\ntest_two:\n    return 0\n")
+    write_fixture(fn, "test_one:\n    return 0\ntest_two:\n    return 0\n")
     rc, o, e = run([sov, "test", fn], env=env0, timeout=300)
     if rc != 0 or "PASS test_one" not in o or "PASS test_two" not in o:
         return FAIL, f"cli test functions rc={rc} {o.strip()[:70]!r}"
     csrc = tmp / "w6lib.c"
-    csrc.write_text(
-        "int add7(int x){return x+7;}\n"
-        "int first(const char *s){return s[0];}\n"
-    )
+    write_fixture(csrc, "int add7(int x){return x+7;}\n"
+        "int first(const char *s){return s[0];}\n")
     libx = tmp / "libw6x.so"
     rc, o, e = run(["gcc", "-shared", "-fPIC", "-O2", csrc, "-o", libx], timeout=300)
     if rc != 0:
         return FAIL, f"gcc shared library rc={rc} {e.strip()[:70]}"
     ffi = tmp / "w6-ffi.sov"
-    ffi.write_text(
-        "use cffi\nmain:\n"
+    write_fixture(ffi, "use cffi\nmain:\n"
         f"    h: c_open(\"{libx}\")\n"
 "    if h is 0\n        return 1\n"
         "    a: c_find(h, \"add7\")\n"
@@ -1968,8 +1971,7 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
         "    l: c_open(\"/lib/x86_64-linux-gnu/libc.so.6\")\n"
         "    s: c_find(l, \"strlen\")\n"
         "    print cfunc(s, \"hello\", 0, 0, 0, 0, 0)\n"
-        "    return 0\n"
-    )
+        "    return 0\n")
     img = tmp / "w6-ffi.bin"
     rc, o, e = run([ROOT / "compilers/linux/compiler", ffi, "-o", img], timeout=300)
     if rc != 0 or not img.is_file():
@@ -1979,12 +1981,10 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
     if rc != 0 or o.split() != ["42", "65", "5"]:
         return FAIL, f"ffi x86 output {o.strip()!r} rc={rc}"
     cap = tmp / "w6-cap.sov"
-    cap.write_text(
-        "use cffi\nmain:\n"
+    write_fixture(cap, "use cffi\nmain:\n"
         "    cap_deny(CAP_FS)\n"
         f"    print c_open(\"{libx}\")\n"
-        "    return 0\n"
-    )
+        "    return 0\n")
     cimg = tmp / "w6-cap.bin"
     rc, o, e = run([ROOT / "compilers/linux/compiler", cap, "-o", cimg], timeout=300)
     if rc != 0 or not cimg.is_file():
@@ -1994,12 +1994,10 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
     if rc != 0 or o.strip() != "0":
         return FAIL, f"ffi N03 not fail closed: {o.strip()!r}"
     miss = tmp / "w6-miss.sov"
-    miss.write_text(
-        "use cffi\nmain:\n"
+    write_fixture(miss, "use cffi\nmain:\n"
         "    print c_open(\"/no/such/library.so\")\n"
         "    print c_find(0, \"x\")\n"
-        "    return 0\n"
-    )
+        "    return 0\n")
     mimg = tmp / "w6-miss.bin"
     rc, o, e = run([ROOT / "compilers/linux/compiler", miss, "-o", mimg], timeout=300)
     if rc != 0 or not mimg.is_file():
@@ -2018,7 +2016,7 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
     if rc != 0:
         return FAIL, f"arm64 shared library rc={rc} {e.strip()[:70]}"
     armcc = tmp / "w6-armcc"
-    armcc.write_text("#!/bin/sh\nexec " + qemu + " -L /usr/aarch64-linux-gnu " + str(arm) + " \"$@\"\n")
+    write_fixture(armcc, "#!/bin/sh\nexec " + qemu + " -L /usr/aarch64-linux-gnu " + str(arm) + " \"$@\"\n")
     armcc.chmod(0o700)
     enva = dict(env0, SOV_COMPILER=str(armcc), SOV_EXEC=qemu + " -L /usr/aarch64-linux-gnu")
     ahello = tmp / "w6-hello-arm.bin"
@@ -2045,16 +2043,14 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
     if rc != 1:
         return FAIL, f"arm64 cli test fail rc={rc}"
     affi = tmp / "w6-ffi-arm.sov"
-    affi.write_text(
-        "use cffi\nmain:\n"
+    write_fixture(affi, "use cffi\nmain:\n"
         f"    h: c_open(\"{liba}\")\n"
 "    if h is 0\n        return 1\n"
         "    a: c_find(h, \"add7\")\n"
         "    print cfunc(a, 35, 0, 0, 0, 0, 0)\n"
         "    b: c_find(h, \"first\")\n"
         "    print cfunc(b, \"A\", 0, 0, 0, 0, 0)\n"
-        "    return 0\n"
-    )
+        "    return 0\n")
     aimg = tmp / "w6-ffi-arm.bin"
     rc, o, e = run([qemu, "-L", "/usr/aarch64-linux-gnu", arm, affi, "-o", aimg], timeout=900)
     if rc != 0 or not aimg.is_file():
