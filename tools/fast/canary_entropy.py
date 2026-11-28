@@ -9,9 +9,14 @@ import signal
 import struct
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tests/gates'))
 from fixture_source import unsafe_tasks
 from source_dependencies import stage_relative_includes
 
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'verification'))
+from security_sources import compiler_source
 ROOT = Path(__file__).resolve().parents[2]
 OBSERVE = """  probe_id: sym_find("canary_probe",12)
   if probe_id > 0
@@ -158,7 +163,7 @@ def main():
             arm = bool(prefix)
             if a.fault_shard and not arm:
                 continue
-            cc, core = ROOT / binary, (ROOT / core_path).read_text()
+            cc, core = ROOT / binary, compiler_source(ROOT / core_path)
             # Only this temporary inspection compiler redirects the named
             # fixture's address to the existing cookie. No public API is added.
             probe = OBSERVE + ("    print canary_addr\n" if arm else "")

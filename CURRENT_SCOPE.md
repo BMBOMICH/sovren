@@ -7,11 +7,19 @@ The latest completed full-verification artifact is run `46089913636`, for older 
 The exact current-main evidence claims in this repository are:
 
 - The registry contains 39 target IDs. Registry presence and target-format emission do not prove native OS execution or complete language support.
-- R18 local evidence on this snapshot records eight foreign driver rebuild failures and a SovrenOS scalar smoke pass only for its patched local kernel inputs. See `tools/fast/evidence/R18-2026-11-28.json` and `tools/fast/evidence/R18-sovrenos-smoke-2026-11-28.json`.
+- R18 repairs all eight foreign drivers and qualifies clean ELF load, exact execution and native compiler A=B=C under their real kernels in full-system QEMU. Three complete `taskset -c 0` runs each passed 8/8 builds, reproducibility, output and self-host checks. See `tools/fast/evidence/R18-2026-11-28.json`. SovrenOS retains its separate historical patched-input scalar smoke in `tools/fast/evidence/R18-sovrenos-smoke-2026-11-28.json`.
 - CI run `46089913636` passed its Linux x86-64 host lane, Windows package/hello smoke, ARM64 timing, Android QEMU, Wasm Node, and DragonFly guest job. It failed ARM64 BTI, ARM64 native fleet, Windows native-fleet lanes, FreeBSD/OpenBSD/NetBSD, and Haiku. Redox/illumos/macOS execution and the complete sweep were cancelled; dedicated-core/CET and configured-image jobs were skipped. These results belong to the older commit named above.
 - P2 local evidence in `tools/fast/evidence/security-p2-2026-11-28.json` records three pinned runs for x86-64 and three for ARM64 under QEMU. It is not native ARM64 qualification.
 
 No CI evidence currently certifies the complete language corpus across all targets, native execution across all 39 target IDs, complete cryptographic security, eight-physical-core scaling, CET/BTI enforcement, or a public update installation. The local full verification and master gate outcomes must be recorded separately from CI and must retain failures. Translation parity remains unfinished. The compiler/runtime has one mode, no added flags, no disk cache, no telemetry/network access, and retains `MADV_NOHUGEPAGE = 15`.
+
+## R18 real foreign-kernel repair - 2026-11-28
+
+All eight targets (FreeBSD, OpenBSD, NetBSD, DragonFly, Haiku, Redox, illumos and SerenityOS) now build clean ELF binaries and execute four exact fixtures, then compile and execute native compiler generations A, B and C with identical bytes. Three complete CPU-0-pinned gate runs each passed 8/8 builds, reproducibility, output and native self-host checks. Full gate reports, exact kernels, image digests, QEMU/CPU commands, driver/source/runtime hashes and the excluded Redox disk-exhaustion attempt are retained in [R18 evidence](tools/fast/evidence/R18-2026-11-28.json).
+
+The repair uses explicit lexical unsafe boundaries, the maintained compiler core, target syscall/argument/TLS handling, valid target ELF layouts and notes, and Haiku ABI dynamic metadata. Redox uses a static executable and target-native private-mapping and wait-status semantics. Qualification is under real kernels in full-system QEMU; physical hardware and complete language/ABI/security/thread parity are not claimed. CI observations are recorded separately from these completed local runs. The Redox and SerenityOS CI adapters also passed locally from fresh digest-pinned images; those local checks are not GitHub Actions successes.
+
+R18 workflow observations at `2026-11-28T18:25:48.687288+00:00`: `ci.yml` run `46175684500` was `queued` / `not_completed`; `verify-guest-os.yml` run `46175687207` was `queued` / `not_completed`. Both dispatches target code commit `4540a6e9bda9a2dc56de4798ee7df98b2a6dc441`; these statuses add no CI passing claim.
 
 ## R16 scope — 2026-11-28
 
@@ -63,7 +71,7 @@ Local pinned Linux ARM64 and Android QEMU hello executions passed. This establis
 
 ## R21 complete capability inventory - 2026-11-28
 
-The complete 39-ID registry matrix has zero blank capability, proving-lane or run-ID cells. Its measured snapshot is `67f302ed2355a47e324e5ac704339c0364945b9d`, with exact driver/fixture/image checks before reuse of earlier evidence. Counts are emit **39/39**, load **16/39**, execute **7/39**, native verified **2/39**. Load/execute includes explicitly identified Wasm engines and Linux/QEMU harnesses. Native results are limited Linux x64 under WSL2 and Windows x64 hello smokes; this is not full-language, ABI, security or device certification.
+The complete 39-ID registry matrix has zero blank capability, proving-lane or run-ID cells. Its base inventory snapshot is `67f302ed2355a47e324e5ac704339c0364945b9d`; the R18 repair refreshes only the eight foreign ELF rows against source base `a6d49b1c4b6177d7a71c575577abdf236c0a6ec1` and their exact driver/runtime/image hashes. Counts are emit **39/39**, load **24/39**, execute **15/39**, native verified **10/39**. The eight new native results execute under real target kernels in full-system QEMU, including native A=B=C; they do not establish physical native hardware qualification. Other rows retain their prior measured snapshots and stated Wasm, Linux/QEMU or Windows scopes. Full-language, ABI, security and device certification remain separate.
 
 All twelve Apple profiles, all ten registered foreign OS profiles (including MenuetOS), all ten Wasm profiles, Windows Store, Android, Android shared-object and Linux ARM64 shared-object are populated. Desktop execution of the Store-profile PE does not establish Store sandbox policy; QEMU/Linux and glibc execution do not establish Android/Bionic or native ARM64 hardware qualification. The registry excludes Windows ARM64; its supplemental row records all three public CLI build failures caused by a non-executable retained driver.
 

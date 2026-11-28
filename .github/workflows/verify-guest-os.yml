@@ -5,7 +5,7 @@ on:
       serenity:
         type: boolean
         required: false
-        default: false
+        default: true
       sovrenos:
         type: boolean
         required: false
@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       serenity:
-        description: Run using the configured SerenityOS serial-console QCOW2
+        description: Run the pinned SerenityOS kernel and native compiler gate
         type: boolean
-        default: false
+        default: true
       sovrenos:
         description: Boot using the configured pinned SovrenOS input archive
         type: boolean
@@ -23,6 +23,72 @@ on:
 permissions:
   contents: read
 jobs:
+  freebsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sh tools/verification/guest_fixture.sh emit freebsd
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
+        with:
+          arch: x86_64
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run FreeBSD
+      - run: sh tools/verification/guest_fixture.sh check FreeBSD
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-freebsd
+          path: guest-ci/
+          if-no-files-found: error
+  openbsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sh tools/verification/guest_fixture.sh emit openbsd
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3
+        with:
+          arch: x86_64
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run OpenBSD
+      - run: sh tools/verification/guest_fixture.sh check OpenBSD
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-openbsd
+          path: guest-ci/
+          if-no-files-found: error
+  netbsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sh tools/verification/guest_fixture.sh emit netbsd
+      - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
+        with:
+          arch: x86_64
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run NetBSD
+      - run: sh tools/verification/guest_fixture.sh check NetBSD
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-netbsd
+          path: guest-ci/
+          if-no-files-found: error
   dragonfly:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -46,7 +112,7 @@ jobs:
         if: always()
         with:
           name: guest-dragonfly
-          path: guest-ci/*.txt
+          path: guest-ci/
           if-no-files-found: error
   haiku:
     runs-on: ubuntu-24.04
@@ -72,7 +138,7 @@ jobs:
         if: always()
         with:
           name: guest-haiku
-          path: guest-ci/*.txt
+          path: guest-ci/
           if-no-files-found: error
   redox:
     runs-on: ubuntu-24.04
@@ -83,22 +149,17 @@ jobs:
           persist-credentials: false
       - name: Emit the exact guest fixture on Linux
         run: sh tools/verification/guest_fixture.sh emit redox
-      - name: Execute the emitted program under the guest kernel
-        uses: vmactions/redox-vm@8737fd9694a9d160d16639f3715cc5999c7d7079
-        with:
-          arch: x86_64
-          release: '0.9.0'
-          sync: tar
-          disable-cache: "true"
-          copyback: "true"
-          run: sh tools/verification/guest_fixture.sh run Redox
-      - name: Require guest evidence
-        run: sh tools/verification/guest_fixture.sh check Redox
+      - name: Install QEMU and image decompressor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 zstd
+      - name: Execute fresh fixtures and native A=B=C under the pinned Redox kernel
+        run: python3 -B tools/verification/redox_native_ci.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: guest-redox
-          path: guest-ci/*.txt
+          path: guest-ci/
           if-no-files-found: error
   illumos:
     runs-on: ubuntu-24.04
@@ -123,16 +184,13 @@ jobs:
         if: always()
         with:
           name: guest-illumos
-          path: guest-ci/*.txt
+          path: guest-ci/
           if-no-files-found: error
 
   serenity:
     if: inputs.serenity
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      IMAGE_URL: ${{ vars.SERENITY_CI_IMAGE_URL }}
-      IMAGE_SHA256: ${{ vars.SERENITY_CI_IMAGE_SHA256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -145,15 +203,12 @@ jobs:
         run: |
           set -euo pipefail
           sh tools/verification/guest_fixture.sh emit serenityos
-          python3 -B tools/verification/ci_inputs.py serenity "$RUNNER_TEMP/serenity.qcow2"
-          python3 -B tools/verification/serenity_guest.py --image "$RUNNER_TEMP/serenity.qcow2" --output guest-ci/serenity.json
+          python3 -B tools/verification/serenity_native_ci.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: guest-serenity
-          path: |
-            guest-ci/*.txt
-            guest-ci/serenity.json
+          path: guest-ci/
           if-no-files-found: error
 
   sovrenos:

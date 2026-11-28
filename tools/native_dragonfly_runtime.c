@@ -194,6 +194,22 @@ static I action(U sig,U act,U old,U size) {
  return 0;
 }
 H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
+ if(n==19 || n==20) {
+  if(c>1024)return -22;
+  if(c && !b)return -14;
+  U *v=(U*)b; I total=0;
+  for(U i=0;i<c;++i) {
+   U size=v[2*i+1];
+   if(size>0x7fffffffffffffffULL-(U)total)return -22;
+   if(!size)continue;
+   I done=bp_dispatch(n==19?0:1,a,v[2*i],size,0,0,0);
+   if(done<0)return total?total:done;
+   total+=done;
+   if((U)done<size)break;
+  }
+  return total;
+ }
+
  if(n==0)return call(3,a,b,c,0,0,0);
  if(n==1)return call(4,a,b,c,0,0,0);
  if(n==2)return call(5,a,openflags(b),c,0,0,0);

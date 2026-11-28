@@ -14,6 +14,9 @@ import struct
 import subprocess
 import tempfile
 
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'verification'))
+from security_sources import compiler_source
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 COOKIE = 0xfedcba9876543210
 DATA_REF = 0x123456
@@ -101,7 +104,7 @@ def execute(check, slot, flip):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--compiler', default='compilers/linux/compiler'); ap.add_argument('--source', default='tools/fast/native_core.sov'); ap.add_argument('--output'); args = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3)); resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    cc = ROOT / args.compiler; core = (ROOT / args.source).read_text()
+    cc = ROOT / args.compiler; core = compiler_source(ROOT / args.source)
     helper = re.search(r'^emit_canary_check slot:\n.*?(?=^lir_x_ret cs:)', core, re.M | re.S).group()
     expected = b''.join(reference(slot) for slot in SLOTS)
     with tempfile.TemporaryDirectory(prefix='sov-canary-', dir=os.environ.get('TMPDIR')) as td:

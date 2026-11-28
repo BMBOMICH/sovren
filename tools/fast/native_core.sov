@@ -529,6 +529,10 @@ P3_CALLCAP: 8000
 P3_MATCHCAP: 16
 P3_PRINTCAP: 255
 p3_files: 0
+p3_module_src: 0
+p3_scan_features: 0
+p3_cpu_saved_mask: 0
+p3_cpu_saved_bytes: 0
 p3_edges: 0
 p3_edgen: 0
 p3_chunks: 0
@@ -1960,6 +1964,7 @@ p3_file_room:
   stk_p: p3_region(stk_p,P3_FILECAP * 8,p3f_cap * 8)
   stk_ub: p3_region(stk_ub,P3_FILECAP * 8,p3f_cap * 8)
   p3_files: p3_region(p3_files,P3_FILECAP * 32,p3f_cap * 32)
+  p3_module_src: p3_region(p3_module_src,P3_FILECAP * 16,p3f_cap * 16)
   p3_heap: p3_region(p3_heap,P3_FILECAP * 4,p3f_cap * 4)
   P3_FILECAP: p3f_cap
   return 0
@@ -2275,6 +2280,7 @@ core_init:
   p3_aliases: p3_initial(P3_ALIAS_CAP * 24)
   p3_alias_text: p3_initial(P3_ALIAS_TEXTCAP)
   p3_files: p3_initial(P3_FILECAP * 32)
+  p3_module_src: p3_initial(P3_FILECAP * 16)
   p3_heap: p3_initial(P3_FILECAP * 4)
   p3_edges: p3_initial(P3_EDGECAP * 16)
   p3_chunks: p3_initial(P3_CHUNKCAP * 32)
@@ -3698,6 +3704,16 @@ source_parens p q z st state:
     if quote is 0
       if c is 35
         leave
+      # Thread candidates share the delimiter walk. The full thread lexer
+      # still owns token/quote semantics whenever a candidate is present.
+      if c is 115
+        if q is 0 or is_wordc(peek_byte(p,q - 1)) is 0
+          if kw_at(p,q,"spawn",5) is 1
+            p3_scan_features: bor(p3_scan_features,8)
+      if c is 99
+        if q is 0 or is_wordc(peek_byte(p,q - 1)) is 0
+          if kw_at(p,q,"chan",4) is 1
+            p3_scan_features: bor(p3_scan_features,8)
       if c is 34 or c is 39
         quote: c
       if c is 40
@@ -3760,6 +3776,24 @@ source_lines p n st g:
             psc: bor(psc,1)
         if f is lo
           dummy: line_hdr(p,lo,le)
+      # Conservative line-head facts share the indexed source walk. Comments
+      # may retain an extra analysis but can never suppress a required one.
+      if c is 9 or c is 13
+        # Rare lexer whitespace keeps every complete feature analysis.
+        p3_scan_features: bor(p3_scan_features,31)
+      if c is 116 or c is 114 or c is 97
+        if kw_at(p,f,"try",3) is 1 or kw_at(p,f,"raise",5) is 1 or kw_at(p,f,"async",5) is 1
+          p3_scan_features: bor(p3_scan_features,1)
+      if c is 98
+        if kw_at(p,f,"borrowed",8) is 1
+          p3_scan_features: bor(p3_scan_features,2)
+      if c is 115 or c is 100
+        if kw_at(p,f,"secret",6) is 1 or kw_at(p,f,"defer",5) is 1
+          p3_scan_features: bor(p3_scan_features,4)
+      if f is lo
+        if c is 112 or c is 115 or c is 101
+          if kw_at(p,f,"private",7) is 1 or kw_at(p,f,"struct",6) is 1 or kw_at(p,f,"enum",4) is 1
+            p3_scan_features: bor(p3_scan_features,16)
       if bad is 0
         if c is not 35 or paren_state is not 0
           paren_state: source_parens(p,f,le,st,paren_state)
@@ -4109,6 +4143,7 @@ canonical_modules:
         p3_heap_add(p3m_a)
       p3m_e: peek_i32(p3_edges,(p3m_e - 1) * 16 + 4)
     p3m_ch: peek_i32(p3_files,p3m_fi * 32 + 8)
+    p3m_src_start: p3m_out
     if p3m_ch > 0
       poke_byte(p3_stage,p3m_out,35)
       poke_byte(p3_stage,p3m_out + 1,64)
@@ -4116,6 +4151,7 @@ canonical_modules:
       p3m_out: p3m_out + u_dec(p3m_rank,p3_stage + p3m_out)
       poke_byte(p3_stage,p3m_out,10)
       p3m_out: p3m_out + 1
+      p3m_src_start: p3m_out
     as long as p3m_ch > 0
       p3m_at: peek_i64(p3_chunks,(p3m_ch - 1) * 32)
       p3m_n: peek_i64(p3_chunks,(p3m_ch - 1) * 32 + 8)
@@ -4145,6 +4181,8 @@ canonical_modules:
         dummy: copy_str(p3m_bytes,p3m_n,p3_stage + p3m_out)
         p3m_out: p3m_out + p3m_n
       p3m_ch: peek_i64(p3_chunks,(p3m_ch - 1) * 32 + 16)
+    poke_i64(p3_module_src,p3m_rank * 16,p3m_src_start)
+    poke_i64(p3_module_src,p3m_rank * 16 + 8,p3m_out)
     p3m_rank: p3m_rank + 1
   if p3m_rank is not exp_nf
     bad: 62
@@ -9976,6 +10014,23 @@ raw_check p n:
       unres_p: p
       unres_n: n
   return 0
+# Return the next declaration only for a body already proven to contain
+# local integer operations. Calls, quotes, globals and unsupported words set
+# the DCE opaque bit, so text/raw effect scans still visit every such body.
+p3_pure_end q lim:
+  if band(psc,8) is 0
+    return 0
+  if kw_is(q,"private",7) is 1
+    q: skip_space(q + 7,lim)
+  if kw_is(q,"pub",3) is 1
+    q: skip_space(q + 3,lim)
+  p3pe_id: p3_definition_find(src + q,word_len(q,lim))
+  if p3pe_id <= 0 or peek_byte(p3_decl_kind,p3pe_id) is not 1
+    return 0
+  if band(peek_i64(arena + DCE_HASH,p3pe_id * 32 + 16),1048576) is not 0
+    return 0
+  return peek_i32(p3_decl_pos,p3pe_id * 4)
+
 raw_analyze n:
   if cli_unsafe is 1
     return 0
@@ -9987,10 +10042,17 @@ raw_analyze n:
   edges: raw_state + 786432
   ec: 0
   owner: 0 - 1
+  raw_mod: cur_mod
+  cur_mod: p3_mod_root
   p: 0
   as long as p < n
     le: line_end(p,n)
     q: skip_space(p,le)
+    raw_next: 0
+    if q < le and peek_byte(src,q) is 35 and peek_byte(src,q + 1) is 64
+      cur_mod: num_at(q + 2,le)
+    if q is p
+      raw_next: p3_pure_end(q,le)
     if q < le and peek_byte(src,q) is not 35
       if q is p
         owner: 0 - 1
@@ -10038,6 +10100,9 @@ raw_analyze n:
               if not
                 i: i + 1
     p: le + 1
+    if raw_next > p
+      p: raw_next
+  cur_mod: raw_mod
   changed: 1
   as long as changed is 1
     changed: 0
@@ -11699,9 +11764,8 @@ open_task q wl np_pos colon ln:
     p3bt_slot: peek_i32(p3_batch_ids,p3bt_id * 4)
     p3bt_skip: 1
     if p3bt_slot > 0
-      # The first worker reaching a file claims all its tasks. Workers that
-      # finish a short file can claim the next pending file immediately.
-      # Only this scheduler word is shared; parser/IR/code state stays COW.
+      # A module and all its eligible tasks share one preassigned owner.
+      # Only scheduler words are shared; parser/IR/code state stays COW.
       p3bt_claim: p3_batch_owners + cur_mod * 8
       if peek_i64(p3bt_claim,0) is 1
         atomic_cas(p3bt_claim,1,p3_batch_worker + 1)
@@ -24176,6 +24240,14 @@ p3_io fd ptr n writing:
         return 1
       p3io_at: p3io_at + p3io_got
   return 0
+# Reaped workers have finished their immutable streams. Map the memfd
+# directly instead of copying all code bytes into a second private region.
+p3_result_map fd size:
+  p3rm_ptr: syscall(9,0,size,1,2,fd,0)
+  if p3rm_ptr < 0
+    return p3_oom(size)
+  syscall(28,p3rm_ptr,(size + 4095) / 4096 * 4096,15,0,0,0)
+  return p3rm_ptr
 # File workers keep an isolated parser/optimizer state for the entire cold
 # build. Eligibility requires every reached non-entry task to be a large,
 # local-only integer body, so no worker can change symbols, literals, globals
@@ -24215,7 +24287,7 @@ p3_batch_begin:
     return 0
   p3_batch_ids: p3_region(0,0,(nsym + 1) * 4)
   # MAP_SHARED | MAP_ANONYMOUS scheduler words: 0 = no job, 1 = pending,
-  # worker index + 1 = claimed. File results still link in canonical order.
+  # worker index + 1 = assigned. File results still link in canonical order.
   p3_batch_owners: syscall(9,0,(exp_nf * 8 + 4095) / 4096 * 4096,3,33,0 - 1,0)
   if p3_batch_owners < 0
     return p3_oom(exp_nf * 8)
@@ -24239,6 +24311,15 @@ p3_batch_begin:
   p3_batch_n: cli_jobs
   if p3_batch_n > p3bb_files
     p3_batch_n: p3bb_files
+  # Assign complete source ranges before forking so a delayed child still
+  # owns work. A fast child cannot claim every file before its peers start.
+  p3bb_next: 0
+  p3bb_i: 0
+  as long as p3bb_i < exp_nf
+    if peek_i64(p3_batch_owners,p3bb_i * 8) is 1
+      poke_i64(p3_batch_owners,p3bb_i * 8,p3bb_next % p3_batch_n + 2)
+      p3bb_next: p3bb_next + 1
+    p3bb_i: p3bb_i + 1
   as long as P3_JOBCAP < p3bb_count
     P3_JOBCAP: P3_JOBCAP * 2
   p3_jobs: p3_region(0,0,P3_JOBCAP * 64)
@@ -24260,12 +24341,15 @@ p3_batch_begin:
     if p3bb_fd < 0
       bad: 208
       return 0
+    p3_job_cpu(p3bb_i)
     p3bb_pid: syscall(57,0,0,0,0,0,0)
     if p3bb_pid < 0
+      p3_job_cpu_restore()
       syscall(3,p3bb_fd,0,0,0,0,0)
       bad: 208
       return 0
     if p3bb_pid is 0
+      p3_job_cpu_restore()
       p3_batch_worker: p3bb_i + 1
       p3_childfd: p3bb_fd
       p3_childsyms: nsym
@@ -24274,17 +24358,37 @@ p3_batch_begin:
       as long as p3bb_j < p3bb_i
         syscall(3,peek_i64(p3_jobs,p3bb_j * 64 + 24),0,0,0,0,0)
         p3bb_j: p3bb_j + 1
-      p3_jobn: p3bb_i
-      p3_job_cpu()
       p3_jobn: 0
       p3_joblive: 0
       p3_parentjob: 0
       return 1
+    p3_job_cpu_restore()
     poke_i64(p3_jobs,p3bb_i * 64 + 16,p3bb_pid)
     poke_i64(p3_jobs,p3bb_i * 64 + 24,p3bb_fd)
     p3_joblive: p3_joblive + 1
     p3bb_i: p3bb_i + 1
   return 1
+
+# Workers check ownership at a module marker and skip every unowned range.
+# The parent must retain headers, even in a module containing only worker
+# tasks, because they reserve canonical addresses for the ordered linker.
+p3_batch_skip n:
+  if p3_batch is not 1
+    return 0
+  if cur_mod >= exp_nf
+    if p3_batch_worker > 0
+      return n
+    return 0
+  p3bs_claim: p3_batch_owners + cur_mod * 8
+  if p3_batch_worker > 0
+    if peek_i64(p3bs_claim,0) is 1
+      atomic_cas(p3bs_claim,1,p3_batch_worker + 1)
+    if peek_i64(p3bs_claim,0) is p3_batch_worker + 1
+      return 0
+    return peek_i64(p3_module_src,cur_mod * 16 + 8)
+  # The parent still visits declaration headers to reserve canonical task
+  # addresses and to compile mixed-module globals and the root entry.
+  return 0
 
 p3_batch_wait i:
   p3bw_row: p3_jobs + i * 64
@@ -24298,16 +24402,13 @@ p3_batch_wait i:
     p3bw_got: syscall(61,p3bw_pid,p3bw_status,0,0,0,0)
   p3bw_fd: peek_i64(p3bw_row,24)
   p3bw_size: syscall(8,p3bw_fd,0,2,0,0,0)
-  # A worker may run after every pending file has already been claimed.
-  # Its successful empty stream is valid; final coverage still requires one
+  # A successful empty stream is valid even if a worker has no results.
+  # Final coverage still requires one
   # result for every task. A truncated nonempty stream remains an error.
   if p3bw_got is not p3bw_pid or peek_i32(p3bw_status,0) is not 0 or p3bw_size < 0 or (p3bw_size > 0 and p3bw_size < 64)
     bad: 208
   if bad is 0 and p3bw_size > 0
-    p3bw_buf: p3_region(0,0,p3bw_size)
-    syscall(8,p3bw_fd,0,0,0,0,0)
-    if p3_io(p3bw_fd,p3bw_buf,p3bw_size,0) is not 0
-      bad: 208
+    p3bw_buf: p3_result_map(p3bw_fd,p3bw_size)
     poke_i64(p3_batch_maps,i * 16,p3bw_buf)
     poke_i64(p3_batch_maps,i * 16 + 8,p3bw_size)
     p3bw_at: 0
@@ -24369,10 +24470,7 @@ p3_job_wait i:
     bad: 208
     bad_at: task_src
   if not
-    p3jw_buf: p3_region(0,0,p3jw_size)
-    syscall(8,p3jw_fd,0,0,0,0,0)
-    if p3_io(p3jw_fd,p3jw_buf,p3jw_size,0) is not 0
-      bad: 208
+    p3jw_buf: p3_result_map(p3jw_fd,p3jw_size)
     if peek_i64(p3jw_buf,0) is not 1345538627
       bad: 208
     if peek_i64(p3jw_buf,8) is not 0
@@ -24418,10 +24516,13 @@ p3_job_begin:
     p3jb_i: p3jb_i + 1
   return p3_job_spawn()
 # Both frontend and lowering workers use the same bounded COW/memfd queue.
-# Spread isolated workers over their inherited CPU set immediately rather
-# than waiting for the scheduler to migrate a short cold compilation.
+# Place isolated workers across the inherited set for cold startup, then
+# restore that whole set so long compiles can migrate off a contended CPU.
 # This reads no topology/environment files and honors the caller's affinity.
-p3_job_cpu:
+# Give a new compile child an initial physical-CPU placement at fork time.
+# The child inherits the chosen singleton mask, then restores the complete
+# caller mask before it starts parsing or lowering so Linux can rebalance it.
+p3_job_cpu lane:
   p3jc_bytes: 128
   p3jc_mask: p3_region(0,0,p3jc_bytes * 2)
   p3jc_got: syscall(204,0,p3jc_bytes,p3jc_mask,0,0,0)
@@ -24429,25 +24530,46 @@ p3_job_cpu:
     p3jc_mask: p3_region(p3jc_mask,p3jc_bytes * 2,p3jc_bytes * 4)
     p3jc_bytes: p3jc_bytes * 2
     p3jc_got: syscall(204,0,p3jc_bytes,p3jc_mask,0,0,0)
-  if p3jc_got > 0
-    p3jc_count: 0
-    p3jc_i: 0
-    as long as p3jc_i < p3jc_got * 8
-      if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
-        p3jc_count: p3jc_count + 1
-      p3jc_i: p3jc_i + 1
-    if p3jc_count > 0
-      p3jc_slot: p3_jobn % p3jc_count
-      p3jc_i: 0
-      as long as p3jc_i < p3jc_got * 8
-        if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
-          if p3jc_slot is 0
-            poke_byte(p3jc_mask,p3jc_bytes + p3jc_i / 8,bshl(1,p3jc_i % 8))
-            syscall(203,0,p3jc_bytes,p3jc_mask + p3jc_bytes,0,0,0)
-            leave
-          p3jc_slot: p3jc_slot - 1
-        p3jc_i: p3jc_i + 1
-  syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+  if p3jc_got <= 0
+    syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+    return 0
+  p3jc_count: 0
+  p3jc_i: 0
+  as long as p3jc_i < p3jc_got * 8
+    if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
+      p3jc_count: p3jc_count + 1
+    p3jc_i: p3jc_i + 1
+  if p3jc_count <= 0
+    syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+    return 0
+  # Evenly spread the first scheduling hint over the inherited CPU set.
+  p3jc_workers: cli_jobs
+  if p3jc_workers > p3jc_count
+    p3jc_workers: p3jc_count
+  if p3jc_workers < 1
+    p3jc_workers: 1
+  p3jc_slot: (lane % p3jc_workers) * p3jc_count / p3jc_workers
+  p3_cpu_saved_mask: p3jc_mask
+  p3_cpu_saved_bytes: p3jc_bytes
+  p3jc_i: 0
+  as long as p3jc_i < p3jc_got * 8
+    if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
+      if p3jc_slot is 0
+        poke_byte(p3jc_mask,p3jc_bytes + p3jc_i / 8,bshl(1,p3jc_i % 8))
+        syscall(203,0,p3jc_bytes,p3jc_mask + p3jc_bytes,0,0,0)
+        leave
+      p3jc_slot: p3jc_slot - 1
+    p3jc_i: p3jc_i + 1
+  return 0
+
+# Parent and forked child hold independent copies of the saved affinity mask.
+# Each restores its own allowed set and unmaps its private scratch afterward.
+p3_job_cpu_restore:
+  if p3_cpu_saved_mask > 0 and p3_cpu_saved_bytes > 0
+    syscall(203,0,p3_cpu_saved_bytes,p3_cpu_saved_mask,0,0,0)
+    syscall(11,p3_cpu_saved_mask,p3_cpu_saved_bytes * 2,0,0,0,0)
+    p3_cpu_saved_mask: 0
+    p3_cpu_saved_bytes: 0
   return 0
 p3_job_spawn:
   as long as p3_joblive >= cli_jobs
@@ -24464,13 +24586,15 @@ p3_job_spawn:
   if p3jb_fd < 0
     bad: 208
     return 0
+  p3_job_cpu(p3_jobn)
   p3jb_pid: syscall(57,0,0,0,0,0,0)
   if p3jb_pid < 0
+    p3_job_cpu_restore()
     syscall(3,p3jb_fd,0,0,0,0,0)
     bad: 208
     return 0
   if p3jb_pid is 0
-    p3_job_cpu()
+    p3_job_cpu_restore()
     p3_childfd: p3jb_fd
     p3_childstart: fn_start - 4
     p3_childsyms: nsym
@@ -24482,6 +24606,7 @@ p3_job_spawn:
         syscall(3,p3jb_other,0,0,0,0,0)
       p3jb_i: p3jb_i + 1
     return 0
+  p3_job_cpu_restore()
   p3jb_row: p3_jobs + p3_jobn * 64
   poke_i64(p3jb_row,0,fn_start - 4)
   poke_i64(p3jb_row,16,p3jb_pid)
@@ -24572,6 +24697,21 @@ p3_job_inside x:
   if p3ji_i < 0
     return 0
   return x < peek_i64(p3_jobs + p3ji_i * 64,8)
+# Link workers copy independently emitted task sections into disjoint ranges
+# of one shared output mapping. Do not write a terminator at the range edge.
+p3_link_copy src n dst:
+  dummy: simd_copy(dst,src,n)
+  return n
+
+p3_job_link_copy lane stride out:
+  p3jlc_i: lane
+  as long as p3jlc_i < p3_jobn
+    p3jlc_row: p3_jobs + p3jlc_i * 64
+    p3jlc_hdr: peek_i64(p3jlc_row,32)
+    p3jlc_n: peek_i64(p3jlc_row,56)
+    dummy: p3_link_copy(p3jlc_hdr + 64,p3jlc_n,out + peek_i64(p3jlc_row,48))
+    p3jlc_i: p3jlc_i + stride
+  return 0
 p3_job_link:
   as long as p3_jobwait < p3_jobn
     p3_job_wait(p3_jobwait)
@@ -24590,7 +24730,19 @@ p3_job_link:
     p3jl_row: p3_jobs + p3jl_i * 64
     p3jl_size: p3jl_size + peek_i64(peek_i64(p3jl_row,32),24) - peek_i64(p3jl_row,8) + peek_i64(p3jl_row,0)
     p3jl_i: p3jl_i + 1
-  p3jl_new: p3_region(0,0,p3jl_size + 65536)
+  p3jl_workers: 1
+  if cli_jobs > 1 and p3_jobn > 1
+    p3jl_workers: cli_jobs
+    if p3jl_workers > p3_jobn
+      p3jl_workers: p3_jobn
+  p3jl_cap: (p3jl_size + 69631) / 4096 * 4096
+  if p3jl_workers > 1
+    p3jl_new: syscall(9,0,p3jl_cap,3,33,0 - 1,0)
+    if p3jl_new < 0
+      return p3_oom(p3jl_cap)
+    syscall(28,p3jl_new,p3jl_cap,15,0,0,0)
+  if not
+    p3jl_new: p3_region(0,0,p3jl_size + 65536)
   p3jl_oldat: 0
   p3jl_at: 0
   p3jl_i: 0
@@ -24601,13 +24753,48 @@ p3_job_link:
     p3jl_n: p3jl_begin - p3jl_oldat
     dummy: copy_str(code + p3jl_oldat,p3jl_n,p3jl_new + p3jl_at)
     p3jl_at: p3jl_at + p3jl_n
-    poke_i64(p3jl_row,48,p3jl_at)
     p3jl_n: peek_i64(p3jl_buf,24)
-    dummy: copy_str(p3jl_buf + 64,p3jl_n,p3jl_new + p3jl_at)
+    poke_i64(p3jl_row,48,p3jl_at)
+    poke_i64(p3jl_row,56,p3jl_n)
     p3jl_at: p3jl_at + p3jl_n
     p3jl_oldat: peek_i64(p3jl_row,8)
     p3jl_i: p3jl_i + 1
   dummy: copy_str(code + p3jl_oldat,clen - p3jl_oldat,p3jl_new + p3jl_at)
+  if p3jl_workers > 1
+    p3jl_spawned: 0
+    p3jl_lane: 1
+    as long as p3jl_lane < p3jl_workers
+      p3jl_pid: syscall(57,0,0,0,0,0,0)
+      if p3jl_pid < 0
+        leave
+      if p3jl_pid is 0
+        p3_job_link_copy(p3jl_lane,p3jl_workers,p3jl_new)
+        syscall(60,0,0,0,0,0,0)
+      poke_i64(p3_jobs,(p3jl_lane - 1) * 64 + 16,p3jl_pid)
+      p3jl_spawned: p3jl_spawned + 1
+      p3jl_lane: p3jl_lane + 1
+    if p3jl_spawned + 1 is p3jl_workers
+      p3_job_link_copy(0,p3jl_workers,p3jl_new)
+    p3jl_lane: 0
+    p3jl_failed: 0
+    as long as p3jl_lane < p3jl_spawned
+      p3jl_row: p3_jobs + p3jl_lane * 64
+      p3jl_pid: peek_i64(p3jl_row,16)
+      p3jl_status: arena + DIAG_AT + 1024
+      poke_i32(p3jl_status,0,0)
+      p3jl_got: 0 - 4
+      as long as p3jl_got is 0 - 4
+        p3jl_got: syscall(61,p3jl_pid,p3jl_status,0,0,0,0)
+      poke_i64(p3jl_row,16,0)
+      if p3jl_got is not p3jl_pid or peek_i32(p3jl_status,0) is not 0
+        p3jl_failed: 1
+      p3jl_lane: p3jl_lane + 1
+    if p3jl_spawned + 1 is not p3jl_workers or p3jl_failed is 1
+      # Resource pressure or a failed child falls back after all live workers
+      # are reaped; the serial pass rewrites every section deterministically.
+      p3_job_link_copy(0,1,p3jl_new)
+  if not
+    p3_job_link_copy(0,1,p3jl_new)
   # Retain serial sites and append each worker's symbolic relocation rows.
   p3jl_i: 0
   p3jl_keep: 0
@@ -29322,6 +29509,11 @@ compile_src n:
     if ind is 0
       psc: band(psc,0 - 17)
       top_line(p,le,ln + 1)
+      if p3_batch is 1 and peek_byte(src,p) is 35 and peek_byte(src,p + 1) is 64
+        p3cs_batch_skip: p3_batch_skip(n)
+        if p3cs_batch_skip > le + 1
+          task_body_at: p3cs_batch_skip
+          psc: bor(psc,256)
     if not
       if band(psc,16) is 0 
            body_line(p, le)
@@ -32048,18 +32240,24 @@ main argc argv:
   # matter what main reached:  carried 68 tasks and ~19 KB of
   # code.  nlen is the normalised length of root plus tail (and of the expanded
   # modules on the  path), so unreachable helpers now cost nothing.
-  ex_enabled: ex_scan(nlen)
-  nt_enabled: nt_scan(nlen)
-  nt_cabi: nt_foreign(exp_rt_at)
+  ex_enabled: 0
+  if band(p3_scan_features,1) is not 0
+    ex_enabled: ex_scan(nlen)
+  nt_enabled: nt_maybe(nlen)
+  nt_cabi: 0
+  if nt_enabled is 1
+    nt_cabi: nt_foreign(exp_rt_at)
   p3_mod_index(nlen)
   if bad is not 0
     return report(bad)
-  dummy: bc_validate()
+  if band(p3_scan_features,2) is not 0
+    dummy: bc_validate()
   if bad is not 0
     return report(bad)
-  dummy: text_prescan(nlen)
   dummy: dce_scan(nlen)
-  dummy: sec_analyze(nlen)
+  dummy: text_prescan(nlen)
+  if band(p3_scan_features,4) is not 0
+    dummy: sec_analyze(nlen)
   if bad is 0
     dummy: raw_analyze(nlen)
   if bad is not 0
@@ -33442,6 +33640,8 @@ tx_repeat q lim:
 # Only a declaration header forces the allocation runtime for struct values;
 # words inside comments and literals do not become definitions.
 tx_has_struct n:
+  if band(p3_scan_features,16) is 0
+    return 0
   q: 0
   as long as q < n
     e: line_end(q,n)
@@ -34254,22 +34454,31 @@ ex_verify:
 # OS-thread operations own their parser and native lowering. Thread entry
 # parameters are scalar copies or shared typed channel handles; owned arena
 # references never cross the boundary.
+# Indexed source candidates retain the full thread lexer whenever needed.
+nt_maybe n:
+  if band(p3_scan_features,8) is 0
+    return 0
+  return nt_scan(n)
+
 nt_scan n:
   q: 0
   as long as q < n
     c: peek_byte(src,q)
     if c is 35
-      q: line_end(q,n)
-    if c is 34 or c is 39
-      q: quote_end(q,n)
-    boundary: 1
-    if q > 0
-      if is_wordc(peek_byte(src,q - 1)) is 1
-        boundary: 0
-    if boundary is 1
-      if kw_is(q,"spawn",5) is 1 or kw_is(q,"chan",4) is 1
-        return 1
-    q: q + 1
+      q: line_end(q,n) + 1
+    if not
+      if c is 34 or c is 39
+        q: quote_end(q,n) + 1
+      if not
+        if is_wordc(c) is 1
+          w: word_len(q,n)
+          if w is 5 and kw_is(q,"spawn",5) is 1
+            return 1
+          if w is 4 and kw_is(q,"chan",4) is 1
+            return 1
+          q: q + w
+        if not
+          q: q + 1
   return 0
 nt_edge id:
   if nt_enabled is 0 or task_id < 1
@@ -34888,6 +35097,9 @@ text_prescan n:
     as long as p < n
       e: line_end(p,n)
       q: skip_space(p,e)
+      tps_next: 0
+      if q is p
+        tps_next: p3_pure_end(q,e)
       if q < e and peek_byte(src,q) is 35
         if peek_byte(src,q + 1) is 64
           cur_mod: num_at(q + 2,e)
@@ -34929,6 +35141,8 @@ text_prescan n:
               poke_byte(id_t,owner,bor(peek_byte(id_t,owner),1))
               changed: 1
       p: e + 1
+      if tps_next > p
+        p: tps_next
   cur_mod: tps_saved_mod
   return 0
 

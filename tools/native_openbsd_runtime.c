@@ -10,27 +10,47 @@ typedef unsigned short W;
 typedef unsigned char B;
 #define H __attribute__((visibility("hidden")))
 
-static I raw(U n,U a,U b,U c,U d,U e,U f) {
+static __attribute__((noinline)) I raw(U n,U a,U b,U c,U d,U e,U f,U g) {
  register U r10 __asm__("r10")=d;
  register U r8 __asm__("r8")=e;
  register U r9 __asm__("r9")=f;
  U result;
- __asm__ volatile("syscall; jnc 1f; neg %%rax; 1:"
-  : "=a"(result) : "a"(n),"D"(a),"S"(b),"d"(c),"r"(r10),"r"(r8),"r"(r9)
+ __asm__ volatile("sub $16,%%rsp; mov %[arg7],8(%%rsp); syscall; jnc 1f; neg %%rax; 1: add $16,%%rsp"
+  : "=a"(result) : "a"(n),"D"(a),"S"(b),"d"(c),"r"(r10),"r"(r8),"r"(r9),[arg7]"r"(g)
   : "rcx","r11","cc","memory");
  return (I)result;
 }
 static I call(U n,U a,U b,U c,U d,U e,U f) {
- return raw(n,a,b,c,d,e,f);
+ return raw(n,a,b,c,d,e,f,0);
+}
+static U openflags(U f) {
+ U r=f&3;if(f&64)r|=0x200;if(f&128)r|=0x800;if(f&512)r|=0x400;
+ if(f&1024)r|=8;if(f&2048)r|=4;if(f&131072)r|=0x100;if(f&524288)r|=0x10000;return r;
 }
 H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
+ if(n==19 || n==20) {
+  if(c>1024)return -22;
+  if(c && !b)return -14;
+  U *v=(U*)b; I total=0;
+  for(U i=0;i<c;++i) {
+   U size=v[2*i+1];
+   if(size>0x7fffffffffffffffULL-(U)total)return -22;
+   if(!size)continue;
+   I done=bp_dispatch(n==19?0:1,a,v[2*i],size,0,0,0);
+   if(done<0)return total?total:done;
+   total+=done;
+   if((U)done<size)break;
+  }
+  return total;
+ }
+
  if(n==0)return call(3,a,b,c,d,e,f);
  if(n==1)return call(4,a,b,c,d,e,f);
- if(n==2)return call(5,a,b,c,d,e,f);
+ if(n==2)return call(5,a,openflags(b),c,0,0,0);
  if(n==3)return call(6,a,b,c,d,e,f);
  if(n==7)return call(252,a,b,c,d,e,f);
  if(n==8)return call(166,a,b,c,d,e,f);
- if(n==9)return call(49,a,b,c,d,e,f);
+ if(n==9) {U flags=d&0x13;if(d&32)flags|=0x1000;return raw(49,a,b,c,flags,e,0,f);}
  if(n==10)return call(74,a,b,c,d,e,f);
  if(n==11)return call(73,a,b,c,d,e,f);
  if(n==13)return call(46,a,b,c,d,e,f);
@@ -61,6 +81,7 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==84)return call(137,a,b,c,d,e,f);
  if(n==87)return call(10,a,b,c,d,e,f);
  if(n==90)return call(15,a,b,c,d,e,f);
+ if(n==91)return call(124,a,b,0,0,0,0);
  if(n==102)return call(24,a,b,c,d,e,f);
  if(n==104)return call(47,a,b,c,d,e,f);
  if(n==107)return call(25,a,b,c,d,e,f);
@@ -68,9 +89,15 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==186)return call(20,a,b,c,d,e,f);
  if(n==202)return call(83,a,b,c,d,e,f);
  if(n==228)return call(87,a,b,c,d,e,f);
- if(n==257)return call(321,a,b,c,d,e,f);
+ if(n==257)return call(321,a,b,openflags(c),d,0,0);
  if(n==262)return call(42,a,b,c,d,e,f);
  if(n==263)return call(325,a,b,c,d,e,f);
+ if(n==318) {
+  if(c&~3ULL)return -22;
+  U done=0;
+  while(done<b){U take=b-done;if(take>256)take=256;I rc=call(7,a+done,take,0,0,0,0);if(rc<0)return done?(I)done:rc;done+=take;}
+  return (I)done;
+ }
  return -331; /* ENOSYS probe: unmapped service */
 }
 H I _sov_openbsd_syscall(U n,U a,U b,U c,U d,U e,U f) {

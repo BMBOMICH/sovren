@@ -23,13 +23,42 @@ static I raw(U n,U a,U b,U c,U d,U e,U f) {
 static I call(U n,U a,U b,U c,U d,U e,U f) {
  return raw(n,a,b,c,d,e,f);
 }
+static U openflags(U f) {
+ U r=f&3;
+ if(f&64)r|=0x100;if(f&128)r|=0x400;if(f&512)r|=0x200;
+ if(f&1024)r|=8;if(f&2048)r|=0x80;
+ if(f&131072)r|=0x20000;if(f&524288)r|=0x800000;
+ return r;
+}
+static U atfd(U fd){return (I)fd==-100?0xffd19553ULL:fd;}
 H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
+ if(n==19 || n==20) {
+  if(c>1024)return -22;
+  if(c && !b)return -14;
+  U *v=(U*)b; I total=0;
+  for(U i=0;i<c;++i) {
+   U size=v[2*i+1];
+   if(size>0x7fffffffffffffffULL-(U)total)return -22;
+   if(!size)continue;
+   I done=bp_dispatch(n==19?0:1,a,v[2*i],size,0,0,0);
+   if(done<0)return total?total:done;
+   total+=done;
+   if((U)done<size)break;
+  }
+  return total;
+ }
+
  if(n==0)return call(3,a,b,c,d,e,f);
  if(n==1)return call(4,a,b,c,d,e,f);
- if(n==2)return call(5,a,b,c,d,e,f);
+ if(n==2)return call(5,a,openflags(b),c,0,0,0);
  if(n==3)return call(6,a,b,c,d,e,f);
  if(n==8)return call(19,a,b,c,d,e,f);
- if(n==9)return call(115,a,b,c,d,e,f);
+ if(n==9) {
+  U flags=(d&0x13)|0x80000080ULL;
+  if(d&0x20)flags|=0x100;
+  if(d&0x4000)flags|=0x40;
+  return call(115,a,b,c,flags,e,f);
+ }
  if(n==10)return call(116,a,b,c,d,e,f);
  if(n==11)return call(117,a,b,c,d,e,f);
  if(n==13)return call(98,a,b,c,d,e,f);
@@ -55,12 +84,13 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==84)return call(79,a,b,c,d,e,f);
  if(n==87)return call(10,a,b,c,d,e,f);
  if(n==90)return call(15,a,b,c,d,e,f);
+ if(n==91)return call(93,a,b,0,0,0,0);
  if(n==102)return call(24,a,b,c,d,e,f);
  if(n==104)return call(47,a,b,c,d,e,f);
  if(n==186)return call(20,a,b,c,d,e,f);
  if(n==217)return call(213,a,b,c,d,e,f);
  if(n==228)return call(191,a,b,c,d,e,f);
- if(n==257)return call(68,a,b,c,d,e,f);
+ if(n==257)return call(68,atfd(a),b,openflags(c),d,0,0);
  if(n==262)return call(66,a,b,c,d,e,f);
  if(n==263)return call(65,a,b,c,d,e,f);
  if(n==318)return call(126,a,b,c,d,e,f);
