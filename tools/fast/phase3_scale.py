@@ -54,7 +54,7 @@ ADDRESS_LIMIT = 4 * 1024 * 1024 * 1024
 CASE_NAMES = (
     "imports", "source200", "globals", "defers", "fixups", "calls",
     "blocks", "matches", "enums", "params", "argchains", "argoverflow", "values", "locals", "writeonly", "oom",
-    "symbols", "symbolkeys", "visibility", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
+    "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
 )
 RSS_TAG = "__PHASE3_RSS_KIB__="
 
@@ -614,6 +614,53 @@ def expect_refusal(cc, directory, text, tag, contains=()):
     if output.exists():
         raise CheckFailed(f"{tag}: rejected compile left an executable")
     return result
+
+
+def case_qualification(cc, directory):
+    # Identically named local aliases must resolve in each traversed owner.
+    for name, answer in (("alpha", 20), ("beta", 22)):
+        (directory / name).mkdir()
+        (directory / name / "leaf.sov").write_text(
+            f"private hidden: {answer}\npub value: {answer}\n"
+            "pub answer:\n    return hidden\n")
+        (directory / name / "mid.sov").write_text(
+            "mod leaf\npub own:\n    return leaf.answer()\n")
+        (directory / f"{name}.sov").write_text(
+            f"mod {name}/mid\npub own:\n    return mid.own()\n")
+    prefix = "mod alpha\nmod beta\n"
+    positive = expect_program(cc, directory, prefix +
+        "main:\n    print alpha.mid.leaf.answer() + beta.mid.leaf.answer()\n"
+        "    print alpha.mid.leaf.value + beta.mid.leaf.value\n"
+        "    print alpha.own() + beta.own()\n", "42\n42\n42\n", "multi_hop")
+    rejected = {}
+    for name, expression in (
+        ("private_terminal", "alpha.mid.leaf.hidden"),
+        ("missing_middle", "alpha.absent.leaf.answer()"),
+        ("foreign_middle", "alpha.beta.mid.leaf.answer()"),
+        ("missing_terminal", "alpha.mid.leaf.absent()"),
+        ("empty_component", "alpha..mid.leaf.answer()"),
+        ("trailing_component", "alpha.mid.leaf."),
+    ):
+        rejected[name] = expect_refusal(cc, directory,
+            prefix + f"main:\n    print {expression}\n", name)
+    rejected["unused_private"] = expect_refusal(cc, directory, prefix +
+        "unused:\n    print alpha.mid.leaf.hidden\nmain:\n    print 1\n",
+        "unused_multi_hop_private")
+    # Legacy use facades retain their public re-export lookup at the last hop.
+    (directory / "wrapper.sov").write_text("use math\npub wrapper_marker: 2\n")
+    legacy = expect_program(cc, directory,
+        "mod wrapper\nmain:\n    print wrapper.math.abs(0 - 42) + wrapper.math.base_ok()\n",
+        "42\n", "multi_hop_legacy")
+    depth = 256
+    for hop in range(depth):
+        text = f"mod hop{hop + 1}\n" if hop + 1 < depth else "pub answer:\n    return 42\n"
+        (directory / f"hop{hop}.sov").write_text(text)
+    qualified = ".".join(f"hop{hop}" for hop in range(depth)) + ".answer()"
+    deep = expect_program(cc, directory,
+        "mod hop0\nmain:\n    print " + qualified + "\n", "42\n", "deep_qualification")
+    return {"three_alias_hops_and_owner_local_names": positive,
+            "rejected_paths": rejected, "legacy_final_hop_reexport": legacy,
+            "alias_hops": depth, "iterative_deep_path": deep}
 
 
 def case_visibility(cc, directory):

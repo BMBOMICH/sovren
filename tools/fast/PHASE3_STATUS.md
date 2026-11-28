@@ -139,3 +139,13 @@ generation fixed point and passes ten IR/SSA equivalence cases plus four
 verifier mutation controls. The measured 3.5x jobs target remains FAILED.
 The packed compiler is over 100 KB; that footprint target remains FAILED.
 Native ARM64 and other host claims require their own final evidence.
+
+## Multi-hop qualification S4 (2026-11-28)
+
+Qualified paths follow aliases in each successive module without changing the
+caller's owner. Final public/private checks and legacy facade re-exports remain
+in force. Traversal is iterative; the pinned acceptance run covers 256 aliases,
+owner-local alias reuse, tasks and globals, malformed and missing path segments,
+and private references in unused code. Visibility, facade/library and native
+conformance checks passed. The regenerated compiler reaches a byte-identical
+self-hosting fixed point. Evidence: [S4-2026-11-28.json](evidence/S4-2026-11-28.json).
