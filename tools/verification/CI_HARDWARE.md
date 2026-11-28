@@ -25,3 +25,5 @@ The macOS execution jobs run exact emitted images after making ad hoc signed cop
 - **SovrenOS:** Set `SOVRENOS_CI_INPUTS_URL` and `SOVRENOS_CI_INPUTS_SHA256` to the exact fixture archive and digest, then dispatch guest qualification with SovrenOS enabled.
 
 The guest image jobs are skipped until the repository variables name configured images and checksums. An iOS simulator or device run is a separate qualification; macOS runs do not establish iOS support.
+
+R8 scaling measurements use `tools/fast/p5_scaling.py --pin --output /tmp/eight-core-scaling.json`. Each count (1, 2, 4, 8) receives an explicit CPU mask, choosing distinct physical cores before sibling logical CPUs. Reports retain the command and affinity per sample group. A local result on four physical cores does not qualify the dedicated eight-core lane.

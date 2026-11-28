@@ -1,0 +1,677 @@
+{
+  "assignment": "R8: fixed-work worker scaling across 1, 2, 4 and 8 threads",
+  "measured_at": "2026-11-28T16:19:07.943298+00:00",
+  "base_commit": "b47724cc3a0f0c0673d510725bc32b26942a6415",
+  "measurement_directory": "/tmp",
+  "command": [
+    "flock",
+    "-w",
+    "300",
+    "/tmp/sovren_wsl.lock",
+    "taskset",
+    "-c",
+    "0-7",
+    "python3",
+    "-B",
+    "tools/fast/p5_scaling.py",
+    "--pin",
+    "--output",
+    "/tmp/R8-scaling.json"
+  ],
+  "local_scope": "WSL2 on four physical cores and eight logical CPUs; eight physical cores are not certified locally",
+  "physical_core_attestation": {
+    "passed": false,
+    "distinct_cores": 4,
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "cpu_siblings": {
+      "0-1": [
+        0,
+        1
+      ],
+      "2-3": [
+        2,
+        3
+      ],
+      "4-5": [
+        4,
+        5
+      ],
+      "6-7": [
+        6,
+        7
+      ]
+    },
+    "cgroup_v2": true,
+    "quotas": {}
+  },
+  "local_scaling": {
+    "schema": 3,
+    "pin_policy": "distinct physical cores first, then sibling CPUs",
+    "cache_policy": "no compiler disk caches; fresh process per sample",
+    "measured_utc": "2026-11-28T16:17:18.369777+00:00",
+    "reference_compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "reference_source_sha256": "3b437a2fd728d87b0179e7e30c2b486c3befe983a3e853a472107b600618106f",
+    "compiler_sha256": "f01e53d5d0182658316369bade747fb5aa2ac46a786da2b053d7c02f0b0d2b7d",
+    "gate_sha256": "567cb4d90971a1a3c36e9ee10b15fee10fdeff2236fd4fb3e2f986c4eaaad6a0",
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "cpu_max": "max 100000",
+    "topology": {
+      "lscpu": [
+        {
+          "field": "Architecture:",
+          "data": "x86_64"
+        },
+        {
+          "field": "CPU op-mode(s):",
+          "data": "32-bit, 64-bit"
+        },
+        {
+          "field": "Address sizes:",
+          "data": "39 bits physical, 48 bits virtual"
+        },
+        {
+          "field": "Byte Order:",
+          "data": "Little Endian"
+        },
+        {
+          "field": "CPU(s):",
+          "data": "8"
+        },
+        {
+          "field": "On-line CPU(s) list:",
+          "data": "0-7"
+        },
+        {
+          "field": "Vendor ID:",
+          "data": "GenuineIntel"
+        },
+        {
+          "field": "Model name:",
+          "data": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz"
+        },
+        {
+          "field": "CPU family:",
+          "data": "6"
+        },
+        {
+          "field": "Model:",
+          "data": "165"
+        },
+        {
+          "field": "Thread(s) per core:",
+          "data": "2"
+        },
+        {
+          "field": "Core(s) per socket:",
+          "data": "4"
+        },
+        {
+          "field": "Socket(s):",
+          "data": "1"
+        },
+        {
+          "field": "Stepping:",
+          "data": "3"
+        },
+        {
+          "field": "BogoMIPS:",
+          "data": "7199.99"
+        },
+        {
+          "field": "Flags:",
+          "data": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm arch_perfmon rep_good nopl xtopology cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt xsaveopt xsavec xgetbv1 xsaves vnmi md_clear flush_l1d arch_capabilities"
+        },
+        {
+          "field": "Virtualization:",
+          "data": "VT-x"
+        },
+        {
+          "field": "Hypervisor vendor:",
+          "data": "Microsoft"
+        },
+        {
+          "field": "Virtualization type:",
+          "data": "full"
+        },
+        {
+          "field": "L1d cache:",
+          "data": "128 KiB (4 instances)"
+        },
+        {
+          "field": "L1i cache:",
+          "data": "128 KiB (4 instances)"
+        },
+        {
+          "field": "L2 cache:",
+          "data": "1 MiB (4 instances)"
+        },
+        {
+          "field": "L3 cache:",
+          "data": "6 MiB (1 instance)"
+        },
+        {
+          "field": "NUMA node(s):",
+          "data": "1"
+        },
+        {
+          "field": "NUMA node0 CPU(s):",
+          "data": "0-7"
+        },
+        {
+          "field": "Vulnerability Gather data sampling:",
+          "data": "Unknown: Dependent on hypervisor status"
+        },
+        {
+          "field": "Vulnerability Ghostwrite:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Indirect target selection:",
+          "data": "Mitigation; Aligned branch/return thunks"
+        },
+        {
+          "field": "Vulnerability Itlb multihit:",
+          "data": "KVM: Mitigation: Split huge pages"
+        },
+        {
+          "field": "Vulnerability L1tf:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Mds:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Meltdown:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Mmio stale data:",
+          "data": "Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown"
+        },
+        {
+          "field": "Vulnerability Old microcode:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Reg file data sampling:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Retbleed:",
+          "data": "Mitigation; Enhanced IBRS"
+        },
+        {
+          "field": "Vulnerability Spec rstack overflow:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Spec store bypass:",
+          "data": "Mitigation; Speculative Store Bypass disabled via prctl"
+        },
+        {
+          "field": "Vulnerability Spectre v1:",
+          "data": "Mitigation; usercopy/swapgs barriers and __user pointer sanitization"
+        },
+        {
+          "field": "Vulnerability Spectre v2:",
+          "data": "Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop"
+        },
+        {
+          "field": "Vulnerability Srbds:",
+          "data": "Unknown: Dependent on hypervisor status"
+        },
+        {
+          "field": "Vulnerability Tsa:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Tsx async abort:",
+          "data": "Not affected"
+        },
+        {
+          "field": "Vulnerability Vmscape:",
+          "data": "Not affected"
+        }
+      ]
+    },
+    "threshold_efficiency": 0.8,
+    "correctness_pass": true,
+    "cpu_target_met": true,
+    "reference_cpu_target_met": false,
+    "blocking_target_met": true,
+    "rows": [
+      {
+        "kind": "cpu",
+        "threads": 1,
+        "command": [
+          "taskset",
+          "-c",
+          "0",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          126.246218,
+          126.385418,
+          133.969319
+        ],
+        "median_ms": 126.385418,
+        "correct": true,
+        "source_sha256": "451b849a5c3383edb845f3628a980d3108fccf3112424dbf42c8edf3af20ea7c",
+        "speedup": 1.0,
+        "efficiency": 1.0,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "cpu",
+        "threads": 2,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          41.618206,
+          36.200805,
+          35.691305
+        ],
+        "median_ms": 36.200805,
+        "correct": true,
+        "source_sha256": "cd79e3acef6ffeb1c67f9865ed412815d2287098d75d34f7a313380447428890",
+        "speedup": 3.491232252984429,
+        "efficiency": 1.7456161264922145,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "cpu",
+        "threads": 4,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          33.182505,
+          34.307905,
+          19.863803
+        ],
+        "median_ms": 33.182505,
+        "correct": true,
+        "source_sha256": "7efa7010ecd043668f409a81202e91f3690e70766fbc11642d28fc0aacfc49d3",
+        "speedup": 3.8087967740832105,
+        "efficiency": 0.9521991935208026,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "cpu",
+        "threads": 8,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6,1,3,5,7",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6,
+          1,
+          3,
+          5,
+          7
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          19.709803,
+          20.173103,
+          17.405002
+        ],
+        "median_ms": 19.709803,
+        "correct": true,
+        "source_sha256": "b61eecc4051ff960bf4bfbee71e417f99ce1be607e6e455e0cd7ecaaf5a4ead1",
+        "speedup": 6.412312593890461,
+        "efficiency": 0.8015390742363077,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "blocking",
+        "threads": 1,
+        "command": [
+          "taskset",
+          "-c",
+          "0",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0
+        ],
+        "total_work": 8,
+        "fresh_process_ms": [
+          402.490458,
+          403.007958,
+          403.211757
+        ],
+        "median_ms": 403.007958,
+        "correct": true,
+        "source_sha256": "a3fe1463310b9768a3541dc6da20e0ccbf538dc1bae0a95ae9b294fab2f50f56",
+        "speedup": 1.0,
+        "efficiency": 1.0,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "blocking",
+        "threads": 2,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2
+        ],
+        "total_work": 8,
+        "fresh_process_ms": [
+          202.184029,
+          202.414629,
+          202.882229
+        ],
+        "median_ms": 202.414629,
+        "correct": true,
+        "source_sha256": "47e9711d5b079314269b8dab8aa1411636b222440353da417fbed65b67006c1d",
+        "speedup": 1.9910021325583143,
+        "efficiency": 0.9955010662791571,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "blocking",
+        "threads": 4,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6
+        ],
+        "total_work": 8,
+        "fresh_process_ms": [
+          101.797214,
+          102.202815,
+          102.214314
+        ],
+        "median_ms": 102.202815,
+        "correct": true,
+        "source_sha256": "ee3d2458578bf03374c58ca8e03c6b70d634011d8263986284de2f49313ce894",
+        "speedup": 3.943217787103026,
+        "efficiency": 0.9858044467757565,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "blocking",
+        "threads": 8,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6,1,3,5,7",
+          "/tmp/sov-wt7-scaling-54vsjh5f/case"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6,
+          1,
+          3,
+          5,
+          7
+        ],
+        "total_work": 8,
+        "fresh_process_ms": [
+          52.568808,
+          52.193907,
+          52.069408
+        ],
+        "median_ms": 52.193907,
+        "correct": true,
+        "source_sha256": "721df608b0b1968abf3304e79e2f0c5c8a86d8c15ed63c37a4015c7f4e292e8e",
+        "speedup": 7.721360234634283,
+        "efficiency": 0.9651700293292854,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "c_reference",
+        "threads": 1,
+        "command": [
+          "taskset",
+          "-c",
+          "0",
+          "/tmp/sov-wt7-scaling-54vsjh5f/oracle",
+          "1",
+          "40000000"
+        ],
+        "cpu_affinity": [
+          0
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          50.840108,
+          55.855108,
+          52.653607
+        ],
+        "median_ms": 52.653607,
+        "correct": true,
+        "source_sha256": "451b849a5c3383edb845f3628a980d3108fccf3112424dbf42c8edf3af20ea7c",
+        "speedup": 1.0,
+        "efficiency": 1.0,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "c_reference",
+        "threads": 2,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2",
+          "/tmp/sov-wt7-scaling-54vsjh5f/oracle",
+          "2",
+          "20000000"
+        ],
+        "cpu_affinity": [
+          0,
+          2
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          26.647604,
+          27.151304,
+          26.876104
+        ],
+        "median_ms": 26.876104,
+        "correct": true,
+        "source_sha256": "cd79e3acef6ffeb1c67f9865ed412815d2287098d75d34f7a313380447428890",
+        "speedup": 1.9591235024243097,
+        "efficiency": 0.9795617512121548,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "c_reference",
+        "threads": 4,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6",
+          "/tmp/sov-wt7-scaling-54vsjh5f/oracle",
+          "4",
+          "10000000"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          15.815402,
+          15.641202,
+          16.559603
+        ],
+        "median_ms": 15.815402,
+        "correct": true,
+        "source_sha256": "7efa7010ecd043668f409a81202e91f3690e70766fbc11642d28fc0aacfc49d3",
+        "speedup": 3.3292613744500454,
+        "efficiency": 0.8323153436125114,
+        "meets_80_percent_linear": true
+      },
+      {
+        "kind": "c_reference",
+        "threads": 8,
+        "command": [
+          "taskset",
+          "-c",
+          "0,2,4,6,1,3,5,7",
+          "/tmp/sov-wt7-scaling-54vsjh5f/oracle",
+          "8",
+          "5000000"
+        ],
+        "cpu_affinity": [
+          0,
+          2,
+          4,
+          6,
+          1,
+          3,
+          5,
+          7
+        ],
+        "total_work": 40000000,
+        "fresh_process_ms": [
+          16.086402,
+          12.770602,
+          14.451802
+        ],
+        "median_ms": 14.451802,
+        "correct": true,
+        "source_sha256": "b61eecc4051ff960bf4bfbee71e417f99ce1be607e6e455e0cd7ecaaf5a4ead1",
+        "speedup": 3.643393882645223,
+        "efficiency": 0.45542423533065285,
+        "meets_80_percent_linear": false
+      }
+    ]
+  },
+  "madv_nohugepage": 15,
+  "cache_policy": "no compiler disk caches; generated fixtures and executables live under /tmp",
+  "dedicated_ci": {
+    "dispatch_command": [
+      "gh",
+      "workflow",
+      "run",
+      "verify-hardware.yml",
+      "--repo",
+      "BMBOMICH/sovren",
+      "--ref",
+      "main",
+      "-f",
+      "dedicated_hardware=true"
+    ],
+    "queue_age_seconds": 359.943,
+    "observed_at": "2026-11-28T16:19:07.943298+00:00",
+    "run": {
+      "createdAt": "2026-11-28T16:13:08Z",
+      "databaseId": 46163957418,
+      "headSha": "b0c6588a1966102decfbacfb98b35c4c53259e68",
+      "jobs": [
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 141037241324,
+          "name": "cet",
+          "startedAt": "2026-11-28T16:13:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/BMBOMICH/sovren/actions/runs/46163957418/job/141037241324"
+        },
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 141037241479,
+          "name": "arm64 (bti)",
+          "startedAt": "2026-11-28T16:13:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/BMBOMICH/sovren/actions/runs/46163957418/job/141037241479"
+        },
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 141037241483,
+          "name": "arm64 (timing)",
+          "startedAt": "2026-11-28T16:13:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/BMBOMICH/sovren/actions/runs/46163957418/job/141037241483"
+        },
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 141037241572,
+          "name": "eight-physical-cores",
+          "startedAt": "2026-11-28T16:13:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/BMBOMICH/sovren/actions/runs/46163957418/job/141037241572"
+        }
+      ],
+      "status": "queued",
+      "url": "https://github.com/BMBOMICH/sovren/actions/runs/46163957418"
+    },
+    "target_job": "eight-physical-cores",
+    "status": "queued_not_completed",
+    "merge_policy": "User authorized admin merge after CI queue exceeds 60 seconds with pinned local evidence."
+  },
+  "correctness_pass": true,
+  "dedicated_eight_physical_core_target_verified": false
+}
