@@ -346,8 +346,182 @@ def _document_diagnostics(uri, text):
     lexical = _diagnostics(text)
     return lexical if lexical else _compiler_diagnostics(uri, text)
 
+def _workspace_roots(params):
+    roots = []
+    folders = params.get("workspaceFolders") or []
+    if isinstance(folders, list):
+        for folder in folders:
+            if isinstance(folder, dict):
+                path = _file_uri(folder.get("uri", ""))
+                if path and path.is_dir():
+                    roots.append(path.resolve())
+    if not roots:
+        path = _file_uri(params.get("rootUri", ""))
+        if path and path.is_dir():
+            roots.append(path.resolve())
+    if not roots and isinstance(params.get("rootPath"), str):
+        path = Path(params["rootPath"])
+        if path.is_dir():
+            roots.append(path.resolve())
+    return list(dict.fromkeys(roots))
+
+def _workspace_texts(roots, docs):
+    """Read the bounded .sov workspace view, overlaying open editor buffers."""
+    texts = {}
+    for root in roots:
+        for path in _sov_files(root):
+            uri = path.resolve().as_uri()
+            if uri in docs:
+                texts[uri] = docs[uri]
+                continue
+            try:
+                if path.stat().st_size <= MAX_MESSAGE:
+                    texts[uri] = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+    for uri, text in docs.items():
+        if _file_uri(uri) is not None:
+            texts[uri] = text
+    return texts
+
+def _function_ranges(text):
+    lines = text.splitlines()
+    tasks = []
+    for i, line in enumerate(lines):
+        m = DECL.match(_code(line)[0])
+        if m and not m[1] and m[2] not in ("enum", "unsafe"):
+            tasks.append((i, m))
+    out = []
+    for index, (start, header) in enumerate(tasks):
+        end = tasks[index + 1][0] if index + 1 < len(tasks) else len(lines)
+        params = set(re.findall(r"[A-Za-z_]\w*", header[3] or ""))
+        locals_ = {}
+        for line_no in range(start + 1, end):
+            m = re.match(r"^\s+(?:secret\s+)?([A-Za-z_]\w*)\s*:", _code(lines[line_no])[0])
+            if m:
+                locals_.setdefault(m[1], []).append(line_no)
+        out.append({"start": start, "end": end, "name": header[2],
+                    "params": params, "locals": locals_})
+    return lines, out
+
+def _identifier_occurrences(line):
+    """Yield ASCII-start identifiers while ignoring strings and comments."""
+    i, quote, escaped = 0, None, False
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "#":
+            return
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "_" or ch.isascii() and ch.isalpha():
+            j = i + 1
+            while j < len(line) and (line[j] == "_" or line[j].isalnum()):
+                j += 1
+            yield line[i:j], i, j
+            i = j
+            continue
+        i += 1
+
+def _global_declarations(texts, word):
+    result = []
+    for uri, text in texts.items():
+        lines = text.splitlines()
+        for line_no, line in enumerate(lines):
+            m = DECL.match(_code(line)[0])
+            if m and not m[1] and m[2] == word and word not in ("enum", "unsafe"):
+                at = len(m[1]) + (len("private ") if _code(line)[0].lstrip().startswith("private ") else 0)
+                col = _units(line[:at])
+                result.append({"uri": uri, "line": line_no,
+                               "range": _range(line_no, col, col + _units(word))})
+    return result
+
+def _resolve_workspace_symbol(texts, uri, word, position):
+    if not word:
+        return None, "no symbol at the requested position"
+    text = texts.get(uri)
+    if text is not None:
+        location = _symloc(text, word, position)
+        if location:
+            line_no = location["range"]["start"]["line"]
+            lines, tasks = _function_ranges(text)
+            task = next((x for x in reversed(tasks) if x["start"] <= line_no < x["end"]), None)
+            if task and (line_no > task["start"] or word in task["params"]):
+                starts = task["locals"].get(word, [])
+                if line_no > task["start"] and starts and line_no not in starts:
+                    visible = min((n for n in starts if n <= line_no), default=None)
+                    if visible is not None:
+                        return {"kind": "local", "uri": uri, "start": task["start"],
+                                "end": task["end"], "visible": visible,
+                                "definition": location["range"]}, None
+                if word in task["params"] or starts:
+                    visible = task["start"] if word in task["params"] else min(starts)
+                    return {"kind": "local", "uri": uri, "start": task["start"],
+                            "end": task["end"], "visible": visible,
+                            "definition": location["range"]}, None
+    declarations = _global_declarations(texts, word)
+    if len(declarations) == 1:
+        return {"kind": "global", "declarations": declarations}, None
+    if len(declarations) > 1:
+        return None, "symbol is ambiguous across workspace"
+    return None, "symbol definition was not found in workspace"
+
+def _symbol_references(texts, word, scope, include_declaration):
+    out = []
+    for uri, text in texts.items():
+        lines, tasks = _function_ranges(text)
+        if scope["kind"] == "local" and scope["uri"] != uri:
+            continue
+        local_scope = scope["kind"] == "local"
+        declaration = scope["definition"] if local_scope else None
+        global_decl_ranges = { (d["uri"], d["line"], d["range"]["start"]["character"])
+                               for d in scope.get("declarations", []) }
+        for line_no, line in enumerate(lines):
+            task = next((x for x in reversed(tasks) if x["start"] <= line_no < x["end"]), None)
+            if local_scope and not scope["start"] <= line_no < scope["end"]:
+                continue
+            if local_scope and line_no < scope["visible"]:
+                continue
+            if scope["kind"] == "global" and task and (word in task["params"] or word in task["locals"]):
+                continue
+            for token, start, end in _identifier_occurrences(line):
+                if token != word:
+                    continue
+                col = _units(line[:start])
+                loc = {"uri": uri, "range": _range(line_no, col, _units(line[:end]))}
+                is_decl = (uri, line_no, col) in global_decl_ranges
+                if declaration and uri == scope["uri"]:
+                    is_decl = loc["range"] == declaration
+                if is_decl and not include_declaration:
+                    continue
+                out.append(loc)
+    return out
+
+def _workspace_symbols(texts, query):
+    query = query.casefold()
+    out = []
+    for uri, text in texts.items():
+        for item in _declarations(text):
+            if query not in item["name"].casefold():
+                continue
+            out.append({"name": item["name"], "kind": item["kind"],
+                        "location": {"uri": uri, "range": item["selectionRange"]}})
+    out.sort(key=lambda item: (item["name"].casefold(), item["location"]["uri"],
+                               item["location"]["range"]["start"]["line"]))
+    return out
+
 def cmd_lsp():
-    docs, versions, shutdown = {}, {}, False
+    docs, versions, roots, shutdown = {}, {}, [], False
     while True:
         try:
             msg = _read_msg()
@@ -366,12 +540,17 @@ def cmd_lsp():
                 if mid is not None:
                     error = (-32600, "server has shut down")
             elif method == "initialize":
+                roots = _workspace_roots(params)
                 result = {"capabilities": {
                     "positionEncoding": "utf-16",
                     "textDocumentSync": {"openClose": True, "change": 2},
                     "hoverProvider": True, "definitionProvider": True,
                     "documentFormattingProvider": True, "documentSymbolProvider": True,
+                    "referencesProvider": True, "renameProvider": True,
+                    "workspaceSymbolProvider": True,
                     "completionProvider": {"triggerCharacters": ["."]}},
+                    "workspace": {"workspaceFolders": {"supported": True,
+                                                               "changeNotifications": False}},
                     "serverInfo": {"name": "sov-lsp", "version": "0.1.0"}}
             elif method == "shutdown":
                 shutdown = True
@@ -383,6 +562,10 @@ def cmd_lsp():
                 version = td.get("version", 0)
                 if method.endswith("didOpen"):
                     docs[uri] = td["text"]
+                    if not roots:
+                        path = _file_uri(uri)
+                        if path:
+                            roots = [path.parent.resolve()]
                 else:
                     if uri not in docs:
                         continue
@@ -444,12 +627,51 @@ def cmd_lsp():
                                "end": _end(text)}, "newText": formatted}]
                 elif method == "textDocument/documentSymbol":
                     result = _declarations(text)
+                elif method == "textDocument/references":
+                    texts = _workspace_texts(roots, docs)
+                    scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
+                    if problem and mid is not None:
+                        error = (-32602, problem)
+                    elif scope:
+                        context = params.get("context") or {}
+                        result = _symbol_references(texts, word, scope,
+                                                    bool(context.get("includeDeclaration", False)))
+                elif method == "textDocument/rename":
+                    new_name = params.get("newName", "")
+                    if not isinstance(new_name, str) or not re.fullmatch(r"[A-Za-z_]\w*", new_name):
+                        error = (-32602, "newName must be one Sovren identifier")
+                    elif new_name in KEYWORDS or new_name in {"else", "true", "false", "enum", "task"}:
+                        error = (-32602, "newName is a reserved keyword")
+                    else:
+                        texts = _workspace_texts(roots, docs)
+                        scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
+                        if problem:
+                            error = (-32602, problem)
+                        else:
+                            if new_name != word:
+                                collision = _global_declarations(texts, new_name)
+                                for check_uri, check_text in texts.items():
+                                    _, tasks = _function_ranges(check_text)
+                                    for task in tasks:
+                                        if scope["kind"] == "global" or (check_uri == uri and task["start"] == scope["start"]):
+                                            collision += [task] if new_name in task["params"] or new_name in task["locals"] else []
+                                if collision:
+                                    raise ValueError("rename would collide with an existing symbol")
+                            refs = _symbol_references(texts, word, scope, True)
+                            changes = {}
+                            for ref in refs:
+                                changes.setdefault(ref["uri"], []).append(
+                                    {"range": ref["range"], "newText": new_name})
+                            result = {"changes": changes}
                 elif method == "textDocument/completion":
                     items = [{"label": k, "kind": 14, "detail": v} for k, v in KEYWORDS.items()]
                     items += [{"label": d["name"], "kind": 3} for d in _declarations(text)]
                     result = {"isIncomplete": False, "items": items}
                 else:
                     error = (-32601, "method not found")
+            elif method == "workspace/symbol":
+                texts = _workspace_texts(roots, docs)
+                result = _workspace_symbols(texts, str(params.get("query", "")))
             elif mid is not None:
                 error = (-32601, "method not found")
         except (KeyError, TypeError, ValueError) as exc:
