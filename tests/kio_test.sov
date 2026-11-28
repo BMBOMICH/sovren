@@ -1,155 +1,613 @@
 # unsafe-module
 use kio
-bad m:
+badn: 0
+fixture_fail m:
     print m
     badn: badn + 1
 main:
-    _sov_alloc(KIO_REQ_STRIDE):
-        include inc/px00.sov 6 4 (r1 r2 r3 r4)
-        r5 ;; r6
-        r7
-    if kio_req_init(r1) != 1 -> bad('request init')
-    if kio_req_init(r2) != 1 -> bad('request init 2')
-    if kio_req_init(r3) != 1 -> bad('request init 3')
-    if kio_req_init(r4) != 1 -> bad('request init 4')
-    if kio_req_init(r5) != 1 -> bad('request init 5')
-    if kio_req_init(r6) != 1 -> bad('request init 6')
-    if kio_req_init(r7) != 1 -> bad('request init 7')
-    if kio_req_set_retry_limit(r3, 1) != 1 -> bad('retry limit')
-    if kio_req_prepare(r1, 0, 1, 4096, 512, 100) != 0 -> bad('zero owner accepted')
-    if kio_req_prepare(r1, 7, 1, 0, 512, 100) != 0 -> bad('null transfer accepted')
-    if kio_req_prepare(r1, 7, 1, 4096, 512, 100) != 1 -> bad('prepare')
-    if kio_req_prepare(r2, 7, 2, 8192, 256, 0) != 1 -> bad('prepare 2')
-    if kio_req_prepare(r3, 7, 3, 12288, 128, 50) != 1 -> bad('prepare 3')
-    include inc/inc04.sov 1012 3
-    if kio_queue_push(queue, r1) != 1 -> bad('queue push')
-    if kio_queue_push(queue, r1) != 0 -> bad('duplicate queue')
-    if kio_queue_push(queue, r2) != 1 -> bad('queue push 2')
-    if kio_queue_push(queue, r3) != 0 -> bad('queue overflow')
-    if kio_queue_remove(queue, r1) != 1 -> bad('queue remove')
-    if kio_queue_count(queue) != 1 -> bad('queue remove count')
-    if kio_queue_pop(queue) != r2 -> bad('queue pop')
-    if kio_req_activate(r2, 8) != 0 -> bad('wrong-owner activation')
-    if kio_req_activate(r2, 7) != 1 -> bad('activation')
-    if kio_req_complete(r2, 7, 0, 257) != 0 -> bad('completion overflow')
-    if kio_req_complete(r2, 7, 0, 256) != 1 -> bad('completion')
-    if kio_req_state(r2) != KIO_REQ_DONE -> bad('completion state')
-    if kio_req_cancel(r1, 8) != 0 -> bad('wrong-owner cancel')
-    if kio_req_cancel(r1, 7) != 1 -> bad('cancel')
-    if kio_req_status(r1) != 0 - 125 -> bad('cancel status')
-    if kio_req_prepare(r4, 7, 4, 16384, 512, 0) != 1 -> bad('active cancel prepare')
-    if kio_req_activate(r4, 7) != 1 -> bad('active cancel activate')
-    if kio_req_cancel(r4, 7) != 1 -> bad('active cancel request')
-    if kio_req_state(r4) != KIO_REQ_ACTIVE -> bad('active cancel retired early')
-    if kio_req_cancel_pending(r4) != 1 -> bad('active cancel not pending')
-    if kio_req_cancel_ack(r4, 8, 0) != 0 -> bad('wrong-owner cancel ack')
-    if kio_req_cancel_ack(r4, 7, 128) != 1 -> bad('active cancel ack')
-    if kio_req_state(r4) != KIO_REQ_CANCELLED -> bad('active cancel state')
-    if kio_req_transferred(r4) != 128 -> bad('active cancel partial count')
-    if kio_req_prepare(r5, 7, 5, 20480, 64, 0) != 1 -> bad('late cancel prepare')
-    if kio_req_activate(r5, 7) != 1 -> bad('late cancel activate')
-    if kio_req_cancel(r5, 7) != 1 -> bad('late cancel request')
-    if kio_req_complete(r5, 7, 0, 64) != 1 -> bad('completion race winner')
-    if kio_req_cancel_state(r5) != KIO_CANCEL_TOO_LATE -> bad('late cancel disposition')
-    if kio_req_cancel_ack(r5, 7, 0) != 0 -> bad('late cancel acknowledged')
-    if kio_req_prepare(r6, 7, 6, 24576, 512, 50) != 1 -> bad('active timeout prepare')
-    if kio_req_activate(r6, 7) != 1 -> bad('active timeout activate')
-    if kio_req_timeout(r6, 7, 49) != 0 -> bad('active early timeout')
-    if kio_req_timeout(r6, 7, 50) != 1 -> bad('active timeout request')
-    if kio_req_state(r6) != KIO_REQ_ACTIVE -> bad('active timeout retired early')
-    if kio_req_timeout_pending(r6) != 1 -> bad('active timeout not pending')
-    if kio_req_cancel(r6, 7) != 0 -> bad('timeout accepted cancel')
-    if kio_req_timeout_ack(r6, 8, 0) != 0 -> bad('wrong-owner timeout ack')
-    if kio_req_timeout_ack(r6, 7, 64) != 1 -> bad('active timeout ack')
-    if kio_req_state(r6) != KIO_REQ_TIMED_OUT -> bad('active timeout state')
-    if kio_req_transferred(r6) != 64 -> bad('active timeout partial count')
-    if kio_req_prepare(r7, 7, 7, 28672, 64, 50) != 1 -> bad('late timeout prepare')
-    if kio_req_activate(r7, 7) != 1 -> bad('late timeout activate')
-    if kio_req_timeout(r7, 7, 50) != 1 -> bad('late timeout request')
-    if kio_req_complete(r7, 7, 0, 64) != 1 -> bad('timeout completion race winner')
-    if kio_req_timeout_state(r7) != KIO_TIMEOUT_TOO_LATE -> bad('late timeout disposition')
-    if kio_req_timeout_ack(r7, 7, 0) != 0 -> bad('late timeout acknowledged')
-    if kio_req_timeout(r3, 7, 49) != 0 -> bad('early timeout')
-    if kio_req_timeout(r3, 7, 50) != 1 -> bad('timeout')
-    if kio_req_status(r3) != 0 - 110 -> bad('timeout status')
-    if kio_req_retry(r3, 7, 80) != 1 -> bad('retry')
-    if kio_req_activate(r3, 7) != 1 -> bad('retry activate')
-    if kio_req_complete(r3, 7, 0 - 5, 0) != 1 -> bad('failed completion')
-    if kio_req_retry(r3, 7, 90) != 0 -> bad('retry budget')
-    if kio_dma_valid(4096, 4096, 4096, 4096, 4294967295) != 1 -> bad('valid dma')
-    if kio_dma_valid(4097, 4096, 4096, 0, 4294967295) != 0 -> bad('unaligned dma')
-    if kio_dma_valid(61440, 8192, 4096, 65536, 4294967295) != 0 -> bad('cross-boundary dma')
-    if kio_dma_valid(4294963200, 8192, 4096, 0, 4294967295) != 0 -> bad('dma overflow')
-    limits: _sov_alloc(KIO_DMA_LIMITS_STRIDE) ;; mapping: _sov_alloc(KIO_DMA_MAP_STRIDE)
-    if kio_dma_limits_init(limits, 3, 4096, 4294967295) != 0 -> bad('dma limits alignment')
-    if kio_dma_limits_init(limits, 64, 4096, 4294967295) != 1 -> bad('dma limits')
-    if kio_dma_map_init(mapping) != 1 -> bad('dma map init')
-    map_generation: kio_dma_map_generation(mapping)
-    if kio_dma_map(mapping, 7, 4096, 512, KIO_DMA_FROM_DEVICE, limits) != 1 -> bad('dma map')
-    if kio_dma_device_address(mapping) != 4096 -> bad('identity dma device address')
-    if kio_dma_map(mapping, 7, 8192, 512, KIO_DMA_FROM_DEVICE, limits) != 0 -> bad('double dma map')
-    if kio_dma_device_begin(mapping, 8) != 0 -> bad('dma wrong owner begin')
-    if kio_dma_device_begin(mapping, 7) != 1 -> bad('dma device begin')
-    if kio_dma_map_init(mapping) != 0 -> bad('dma reinit while owned')
-    if kio_dma_unmap(mapping, 7) != 0 -> bad('dma unmap while owned')
-    if kio_dma_device_end(mapping, 7, 513) != 0 -> bad('dma transfer overflow')
-    if kio_dma_device_end(mapping, 7, 128) != 1 -> bad('dma device end')
-    if kio_dma_map_state(mapping) != KIO_DMA_COMPLETE -> bad('dma complete state')
-    if kio_dma_map_transferred(mapping) != 128 -> bad('dma transferred')
-    if kio_dma_unmap(mapping, 8) != 0 -> bad('dma wrong owner unmap')
-    if kio_dma_unmap(mapping, 7) != 1 -> bad('dma unmap')
-    if kio_dma_map_state(mapping) != KIO_DMA_FREE -> bad('dma free state')
-    if kio_dma_map_address(mapping) != 0 -> bad('dma address clear')
-    if kio_dma_device_address(mapping) != 0 -> bad('dma device address clear')
-    if kio_dma_map_init(mapping) != 1 -> bad('dma map reinit')
-    if kio_dma_map_generation(mapping) != map_generation + 1 -> bad('dma map generation')
-    if kio_dma_map(mapping, 7, 8192, 256, KIO_DMA_BIDIRECTIONAL, limits) != 1 -> bad('persistent dma map')
-    if kio_dma_device_reclaim(mapping, 7, 0) != 0 -> bad('dma reclaim before device')
-    if kio_dma_device_begin(mapping, 7) != 1 -> bad('persistent dma begin')
-    if kio_dma_device_reclaim(mapping, 8, 64) != 0 -> bad('dma reclaim wrong owner')
-    if kio_dma_device_reclaim(mapping, 7, 257) != 0 -> bad('dma reclaim overflow')
-    if kio_dma_device_reclaim(mapping, 7, 64) != 1 -> bad('dma reclaim')
-    if kio_dma_map_state(mapping) != KIO_DMA_MAPPED -> bad('dma reclaim mapped state')
-    if kio_dma_map_transferred(mapping) != 64 -> bad('dma reclaim transferred')
-    if kio_dma_device_begin(mapping, 7) != 1 -> bad('persistent dma repeat begin')
-    if kio_dma_device_reclaim(mapping, 7, 128) != 1 -> bad('persistent dma repeat reclaim')
-    if kio_dma_unmap(mapping, 7) != 1 -> bad('persistent dma unmap')
-    if kio_dma_map_init(mapping) != 1 -> bad('translated dma reinit')
-    if kio_dma_map_pair(mapping, 7, 0, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 0 -> bad('translated dma null cpu address')
-    if kio_dma_map_pair(mapping, 7, KIO_MAX_I64 - 31, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 0 -> bad('translated dma cpu overflow')
-    if kio_dma_map_pair(mapping, 7, 16384, 4097, 64, KIO_DMA_TO_DEVICE, limits) != 0 -> bad('translated dma alignment')
-    if kio_dma_map_pair(mapping, 7, 16384, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 1 -> bad('translated dma map')
-    if kio_dma_map_address(mapping) != 16384 -> bad('translated dma cpu address')
-    if kio_dma_device_address(mapping) != 4096 -> bad('translated dma device address')
-    if kio_dma_unmap(mapping, 7) != 1 -> bad('translated dma unmap')
-    sg: _sov_alloc(KIO_SG_STRIDE) ;; sg_entries: _sov_alloc(KIO_SG_ENTRY_STRIDE * 2)
-    if kio_sg_init(sg, sg_entries, 2) != 1 -> bad('sg init')
-    if kio_sg_add(sg, 4096, 256, 64, 4096, 4294967295) != 1 -> bad('sg add')
-    if kio_sg_add(sg, 8192, 256, 64, 4096, 4294967295) != 1 -> bad('sg add second')
-    if kio_sg_add(sg, 12288, 1, 1, 0, 4294967295) != 0 -> bad('sg overflow')
-    if kio_sg_count(sg) != 2 -> bad('sg count')
-    if kio_sg_total(sg) != 512 -> bad('sg total')
-    if kio_sg_address(sg, 1) != 8192 -> bad('sg address')
-    if kio_sg_length(sg, 0) != 256 -> bad('sg length')
-    if kio_sg_address(sg, 2) != 0 -> bad('sg bounds')
-    ring: _sov_alloc(KIO_RING_STRIDE) ;; descriptors: _sov_alloc(32)
-    if kio_ring_init(ring, descriptors, 2, 16) != 1 -> bad('ring init')
-    if kio_ring_reserve(ring) != descriptors -> bad('ring reserve')
-    if kio_ring_reserve(ring) != 0 -> bad('double reserve')
-    include inc/px01.sov 1676 4 (kio_ring_commit commit kio_ring_reserve reserve kio_ring_commit commit kio_ring_reserve full)
-    if kio_ring_consumer(ring) != descriptors -> bad('ring consumer')
-    include inc/px01.sov 1676 4 (kio_ring_release release kio_ring_consumer consumer kio_ring_release release kio_ring_phase phase)
-    if kio_ring_reserve(ring) != descriptors -> bad('ring wrap')
-    if kio_ring_abort(ring) != 1 -> bad('ring abort')
-    if kio_ring_count(ring) != 0 -> bad('ring abort count')
-    ctl: _sov_alloc(KIO_CTL_STRIDE)
-    if kio_ctl_init(ctl, 1) != 1 -> bad('controller init')
-    epoch: kio_ctl_epoch(ctl)
-    if kio_ctl_quiesce(ctl, 9) != 1 -> bad('quiesce')
-    if kio_ctl_reset(ctl) != 1 -> bad('reset')
-    if kio_ctl_recover(ctl) != 1 -> bad('recover')
-    if kio_ctl_online(ctl) != 1 -> bad('online')
-    if kio_ctl_epoch(ctl) != epoch + 1 -> bad('recovery epoch')
-    if kio_ctl_reset(ctl) != 0 -> bad('reset budget')
-    if kio_ctl_state(ctl) != KIO_CTL_FAILED -> bad('failed controller state')
+    unsafe:
+        r1: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r2: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r3: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r4: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r5: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r6: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        r7: _sov_alloc(KIO_REQ_STRIDE)
+    unsafe:
+        _fixture_predicate_152: kio_req_init(r1) != 1
+    if _fixture_predicate_152
+        fixture_fail('request init')
+    unsafe:
+        _fixture_predicate_153: kio_req_init(r2) != 1
+    if _fixture_predicate_153
+        fixture_fail('request init 2')
+    unsafe:
+        _fixture_predicate_154: kio_req_init(r3) != 1
+    if _fixture_predicate_154
+        fixture_fail('request init 3')
+    unsafe:
+        _fixture_predicate_155: kio_req_init(r4) != 1
+    if _fixture_predicate_155
+        fixture_fail('request init 4')
+    unsafe:
+        _fixture_predicate_156: kio_req_init(r5) != 1
+    if _fixture_predicate_156
+        fixture_fail('request init 5')
+    unsafe:
+        _fixture_predicate_157: kio_req_init(r6) != 1
+    if _fixture_predicate_157
+        fixture_fail('request init 6')
+    unsafe:
+        _fixture_predicate_158: kio_req_init(r7) != 1
+    if _fixture_predicate_158
+        fixture_fail('request init 7')
+    unsafe:
+        _fixture_predicate_151: kio_req_set_retry_limit(r3, 1) != 1
+    if _fixture_predicate_151
+        fixture_fail('retry limit')
+    unsafe:
+        _fixture_predicate_116: kio_req_prepare(r1, 0, 1, 4096, 512, 100) != 0
+    if _fixture_predicate_116
+        fixture_fail('zero owner accepted')
+    unsafe:
+        _fixture_predicate_117: kio_req_prepare(r1, 7, 1, 0, 512, 100) != 0
+    if _fixture_predicate_117
+        fixture_fail('null transfer accepted')
+    unsafe:
+        _fixture_predicate_118: kio_req_prepare(r1, 7, 1, 4096, 512, 100) != 1
+    if _fixture_predicate_118
+        fixture_fail('prepare')
+    unsafe:
+        _fixture_predicate_119: kio_req_prepare(r2, 7, 2, 8192, 256, 0) != 1
+    if _fixture_predicate_119
+        fixture_fail('prepare 2')
+    unsafe:
+        _fixture_predicate_120: kio_req_prepare(r3, 7, 3, 12288, 128, 50) != 1
+    if _fixture_predicate_120
+        fixture_fail('prepare 3')
+    unsafe:
+        queue: _sov_alloc(KIO_QUEUE_STRIDE)
+    unsafe:
+        slots: _sov_alloc(16)
+    unsafe:
+        _fixture_predicate_150: kio_queue_init(queue, slots, 2) != 1 
+    if _fixture_predicate_150
+        fixture_fail('queue init')
+    unsafe:
+        _fixture_predicate_146: kio_queue_push(queue, r1) != 1
+    if _fixture_predicate_146
+        fixture_fail('queue push')
+    unsafe:
+        _fixture_predicate_147: kio_queue_push(queue, r1) != 0
+    if _fixture_predicate_147
+        fixture_fail('duplicate queue')
+    unsafe:
+        _fixture_predicate_148: kio_queue_push(queue, r2) != 1
+    if _fixture_predicate_148
+        fixture_fail('queue push 2')
+    unsafe:
+        _fixture_predicate_149: kio_queue_push(queue, r3) != 0
+    if _fixture_predicate_149
+        fixture_fail('queue overflow')
+    unsafe:
+        _fixture_predicate_145: kio_queue_remove(queue, r1) != 1
+    if _fixture_predicate_145
+        fixture_fail('queue remove')
+    unsafe:
+        _fixture_predicate_144: kio_queue_count(queue) != 1
+    if _fixture_predicate_144
+        fixture_fail('queue remove count')
+    unsafe:
+        _fixture_predicate_143: kio_queue_pop(queue) != r2
+    if _fixture_predicate_143
+        fixture_fail('queue pop')
+    unsafe:
+        _fixture_predicate_98: kio_req_activate(r2, 8) != 0
+    if _fixture_predicate_98
+        fixture_fail('wrong-owner activation')
+    unsafe:
+        _fixture_predicate_99: kio_req_activate(r2, 7) != 1
+    if _fixture_predicate_99
+        fixture_fail('activation')
+    unsafe:
+        _fixture_predicate_93: kio_req_complete(r2, 7, 0, 257) != 0
+    if _fixture_predicate_93
+        fixture_fail('completion overflow')
+    unsafe:
+        _fixture_predicate_94: kio_req_complete(r2, 7, 0, 256) != 1
+    if _fixture_predicate_94
+        fixture_fail('completion')
+    unsafe:
+        _fixture_predicate_127: kio_req_state(r2) != KIO_REQ_DONE
+    if _fixture_predicate_127
+        fixture_fail('completion state')
+    unsafe:
+        _fixture_predicate_132: kio_req_cancel(r1, 8) != 0
+    if _fixture_predicate_132
+        fixture_fail('wrong-owner cancel')
+    unsafe:
+        _fixture_predicate_133: kio_req_cancel(r1, 7) != 1
+    if _fixture_predicate_133
+        fixture_fail('cancel')
+    unsafe:
+        _fixture_predicate_105: kio_req_status(r1) != 0 - 125
+    if _fixture_predicate_105
+        fixture_fail('cancel status')
+    unsafe:
+        _fixture_predicate_121: kio_req_prepare(r4, 7, 4, 16384, 512, 0) != 1
+    if _fixture_predicate_121
+        fixture_fail('active cancel prepare')
+    unsafe:
+        _fixture_predicate_100: kio_req_activate(r4, 7) != 1
+    if _fixture_predicate_100
+        fixture_fail('active cancel activate')
+    unsafe:
+        _fixture_predicate_134: kio_req_cancel(r4, 7) != 1
+    if _fixture_predicate_134
+        fixture_fail('active cancel request')
+    unsafe:
+        _fixture_predicate_128: kio_req_state(r4) != KIO_REQ_ACTIVE
+    if _fixture_predicate_128
+        fixture_fail('active cancel retired early')
+    unsafe:
+        _fixture_predicate_142: kio_req_cancel_pending(r4) != 1
+    if _fixture_predicate_142
+        fixture_fail('active cancel not pending')
+    unsafe:
+        _fixture_predicate_138: kio_req_cancel_ack(r4, 8, 0) != 0
+    if _fixture_predicate_138
+        fixture_fail('wrong-owner cancel ack')
+    unsafe:
+        _fixture_predicate_139: kio_req_cancel_ack(r4, 7, 128) != 1
+    if _fixture_predicate_139
+        fixture_fail('active cancel ack')
+    unsafe:
+        _fixture_predicate_129: kio_req_state(r4) != KIO_REQ_CANCELLED
+    if _fixture_predicate_129
+        fixture_fail('active cancel state')
+    unsafe:
+        _fixture_predicate_125: kio_req_transferred(r4) != 128
+    if _fixture_predicate_125
+        fixture_fail('active cancel partial count')
+    unsafe:
+        _fixture_predicate_122: kio_req_prepare(r5, 7, 5, 20480, 64, 0) != 1
+    if _fixture_predicate_122
+        fixture_fail('late cancel prepare')
+    unsafe:
+        _fixture_predicate_101: kio_req_activate(r5, 7) != 1
+    if _fixture_predicate_101
+        fixture_fail('late cancel activate')
+    unsafe:
+        _fixture_predicate_135: kio_req_cancel(r5, 7) != 1
+    if _fixture_predicate_135
+        fixture_fail('late cancel request')
+    unsafe:
+        _fixture_predicate_95: kio_req_complete(r5, 7, 0, 64) != 1
+    if _fixture_predicate_95
+        fixture_fail('completion race winner')
+    unsafe:
+        _fixture_predicate_141: kio_req_cancel_state(r5) != KIO_CANCEL_TOO_LATE
+    if _fixture_predicate_141
+        fixture_fail('late cancel disposition')
+    unsafe:
+        _fixture_predicate_140: kio_req_cancel_ack(r5, 7, 0) != 0
+    if _fixture_predicate_140
+        fixture_fail('late cancel acknowledged')
+    unsafe:
+        _fixture_predicate_123: kio_req_prepare(r6, 7, 6, 24576, 512, 50) != 1
+    if _fixture_predicate_123
+        fixture_fail('active timeout prepare')
+    unsafe:
+        _fixture_predicate_102: kio_req_activate(r6, 7) != 1
+    if _fixture_predicate_102
+        fixture_fail('active timeout activate')
+    unsafe:
+        _fixture_predicate_107: kio_req_timeout(r6, 7, 49) != 0
+    if _fixture_predicate_107
+        fixture_fail('active early timeout')
+    unsafe:
+        _fixture_predicate_108: kio_req_timeout(r6, 7, 50) != 1
+    if _fixture_predicate_108
+        fixture_fail('active timeout request')
+    unsafe:
+        _fixture_predicate_130: kio_req_state(r6) != KIO_REQ_ACTIVE
+    if _fixture_predicate_130
+        fixture_fail('active timeout retired early')
+    unsafe:
+        _fixture_predicate_137: kio_req_timeout_pending(r6) != 1
+    if _fixture_predicate_137
+        fixture_fail('active timeout not pending')
+    unsafe:
+        _fixture_predicate_136: kio_req_cancel(r6, 7) != 0
+    if _fixture_predicate_136
+        fixture_fail('timeout accepted cancel')
+    unsafe:
+        _fixture_predicate_112: kio_req_timeout_ack(r6, 8, 0) != 0
+    if _fixture_predicate_112
+        fixture_fail('wrong-owner timeout ack')
+    unsafe:
+        _fixture_predicate_113: kio_req_timeout_ack(r6, 7, 64) != 1
+    if _fixture_predicate_113
+        fixture_fail('active timeout ack')
+    unsafe:
+        _fixture_predicate_131: kio_req_state(r6) != KIO_REQ_TIMED_OUT
+    if _fixture_predicate_131
+        fixture_fail('active timeout state')
+    unsafe:
+        _fixture_predicate_126: kio_req_transferred(r6) != 64
+    if _fixture_predicate_126
+        fixture_fail('active timeout partial count')
+    unsafe:
+        _fixture_predicate_124: kio_req_prepare(r7, 7, 7, 28672, 64, 50) != 1
+    if _fixture_predicate_124
+        fixture_fail('late timeout prepare')
+    unsafe:
+        _fixture_predicate_103: kio_req_activate(r7, 7) != 1
+    if _fixture_predicate_103
+        fixture_fail('late timeout activate')
+    unsafe:
+        _fixture_predicate_109: kio_req_timeout(r7, 7, 50) != 1
+    if _fixture_predicate_109
+        fixture_fail('late timeout request')
+    unsafe:
+        _fixture_predicate_96: kio_req_complete(r7, 7, 0, 64) != 1
+    if _fixture_predicate_96
+        fixture_fail('timeout completion race winner')
+    unsafe:
+        _fixture_predicate_115: kio_req_timeout_state(r7) != KIO_TIMEOUT_TOO_LATE
+    if _fixture_predicate_115
+        fixture_fail('late timeout disposition')
+    unsafe:
+        _fixture_predicate_114: kio_req_timeout_ack(r7, 7, 0) != 0
+    if _fixture_predicate_114
+        fixture_fail('late timeout acknowledged')
+    unsafe:
+        _fixture_predicate_110: kio_req_timeout(r3, 7, 49) != 0
+    if _fixture_predicate_110
+        fixture_fail('early timeout')
+    unsafe:
+        _fixture_predicate_111: kio_req_timeout(r3, 7, 50) != 1
+    if _fixture_predicate_111
+        fixture_fail('timeout')
+    unsafe:
+        _fixture_predicate_106: kio_req_status(r3) != 0 - 110
+    if _fixture_predicate_106
+        fixture_fail('timeout status')
+    unsafe:
+        _fixture_predicate_91: kio_req_retry(r3, 7, 80) != 1
+    if _fixture_predicate_91
+        fixture_fail('retry')
+    unsafe:
+        _fixture_predicate_104: kio_req_activate(r3, 7) != 1
+    if _fixture_predicate_104
+        fixture_fail('retry activate')
+    unsafe:
+        _fixture_predicate_97: kio_req_complete(r3, 7, 0 - 5, 0) != 1
+    if _fixture_predicate_97
+        fixture_fail('failed completion')
+    unsafe:
+        _fixture_predicate_92: kio_req_retry(r3, 7, 90) != 0
+    if _fixture_predicate_92
+        fixture_fail('retry budget')
+    if kio_dma_valid(4096, 4096, 4096, 4096, 4294967295) != 1
+        fixture_fail('valid dma')
+    if kio_dma_valid(4097, 4096, 4096, 0, 4294967295) != 0
+        fixture_fail('unaligned dma')
+    if kio_dma_valid(61440, 8192, 4096, 65536, 4294967295) != 0
+        fixture_fail('cross-boundary dma')
+    if kio_dma_valid(4294963200, 8192, 4096, 0, 4294967295) != 0
+        fixture_fail('dma overflow')
+    unsafe:
+        limits: _sov_alloc(KIO_DMA_LIMITS_STRIDE)
+    unsafe:
+        mapping: _sov_alloc(KIO_DMA_MAP_STRIDE)
+    unsafe:
+        _fixture_predicate_89: kio_dma_limits_init(limits, 3, 4096, 4294967295) != 0
+    if _fixture_predicate_89
+        fixture_fail('dma limits alignment')
+    unsafe:
+        _fixture_predicate_90: kio_dma_limits_init(limits, 64, 4096, 4294967295) != 1
+    if _fixture_predicate_90
+        fixture_fail('dma limits')
+    unsafe:
+        _fixture_predicate_64: kio_dma_map_init(mapping) != 1
+    if _fixture_predicate_64
+        fixture_fail('dma map init')
+    unsafe:
+        map_generation: kio_dma_map_generation(mapping)
+    unsafe:
+        _fixture_predicate_82: kio_dma_map(mapping, 7, 4096, 512, KIO_DMA_FROM_DEVICE, limits) != 1
+    if _fixture_predicate_82
+        fixture_fail('dma map')
+    unsafe:
+        _fixture_predicate_55: kio_dma_device_address(mapping) != 4096
+    if _fixture_predicate_55
+        fixture_fail('identity dma device address')
+    unsafe:
+        _fixture_predicate_83: kio_dma_map(mapping, 7, 8192, 512, KIO_DMA_FROM_DEVICE, limits) != 0
+    if _fixture_predicate_83
+        fixture_fail('double dma map')
+    unsafe:
+        _fixture_predicate_73: kio_dma_device_begin(mapping, 8) != 0
+    if _fixture_predicate_73
+        fixture_fail('dma wrong owner begin')
+    unsafe:
+        _fixture_predicate_74: kio_dma_device_begin(mapping, 7) != 1
+    if _fixture_predicate_74
+        fixture_fail('dma device begin')
+    unsafe:
+        _fixture_predicate_65: kio_dma_map_init(mapping) != 0
+    if _fixture_predicate_65
+        fixture_fail('dma reinit while owned')
+    unsafe:
+        _fixture_predicate_50: kio_dma_unmap(mapping, 7) != 0
+    if _fixture_predicate_50
+        fixture_fail('dma unmap while owned')
+    unsafe:
+        _fixture_predicate_87: kio_dma_device_end(mapping, 7, 513) != 0
+    if _fixture_predicate_87
+        fixture_fail('dma transfer overflow')
+    unsafe:
+        _fixture_predicate_88: kio_dma_device_end(mapping, 7, 128) != 1
+    if _fixture_predicate_88
+        fixture_fail('dma device end')
+    unsafe:
+        _fixture_predicate_79: kio_dma_map_state(mapping) != KIO_DMA_COMPLETE
+    if _fixture_predicate_79
+        fixture_fail('dma complete state')
+    unsafe:
+        _fixture_predicate_77: kio_dma_map_transferred(mapping) != 128
+    if _fixture_predicate_77
+        fixture_fail('dma transferred')
+    unsafe:
+        _fixture_predicate_51: kio_dma_unmap(mapping, 8) != 0
+    if _fixture_predicate_51
+        fixture_fail('dma wrong owner unmap')
+    unsafe:
+        _fixture_predicate_52: kio_dma_unmap(mapping, 7) != 1
+    if _fixture_predicate_52
+        fixture_fail('dma unmap')
+    unsafe:
+        _fixture_predicate_80: kio_dma_map_state(mapping) != KIO_DMA_FREE
+    if _fixture_predicate_80
+        fixture_fail('dma free state')
+    unsafe:
+        _fixture_predicate_58: kio_dma_map_address(mapping) != 0
+    if _fixture_predicate_58
+        fixture_fail('dma address clear')
+    unsafe:
+        _fixture_predicate_56: kio_dma_device_address(mapping) != 0
+    if _fixture_predicate_56
+        fixture_fail('dma device address clear')
+    unsafe:
+        _fixture_predicate_66: kio_dma_map_init(mapping) != 1
+    if _fixture_predicate_66
+        fixture_fail('dma map reinit')
+    unsafe:
+        _fixture_predicate_86: kio_dma_map_generation(mapping) != map_generation + 1
+    if _fixture_predicate_86
+        fixture_fail('dma map generation')
+    unsafe:
+        _fixture_predicate_84: kio_dma_map(mapping, 7, 8192, 256, KIO_DMA_BIDIRECTIONAL, limits) != 1
+    if _fixture_predicate_84
+        fixture_fail('persistent dma map')
+    unsafe:
+        _fixture_predicate_68: kio_dma_device_reclaim(mapping, 7, 0) != 0
+    if _fixture_predicate_68
+        fixture_fail('dma reclaim before device')
+    unsafe:
+        _fixture_predicate_75: kio_dma_device_begin(mapping, 7) != 1
+    if _fixture_predicate_75
+        fixture_fail('persistent dma begin')
+    unsafe:
+        _fixture_predicate_69: kio_dma_device_reclaim(mapping, 8, 64) != 0
+    if _fixture_predicate_69
+        fixture_fail('dma reclaim wrong owner')
+    unsafe:
+        _fixture_predicate_70: kio_dma_device_reclaim(mapping, 7, 257) != 0
+    if _fixture_predicate_70
+        fixture_fail('dma reclaim overflow')
+    unsafe:
+        _fixture_predicate_71: kio_dma_device_reclaim(mapping, 7, 64) != 1
+    if _fixture_predicate_71
+        fixture_fail('dma reclaim')
+    unsafe:
+        _fixture_predicate_81: kio_dma_map_state(mapping) != KIO_DMA_MAPPED
+    if _fixture_predicate_81
+        fixture_fail('dma reclaim mapped state')
+    unsafe:
+        _fixture_predicate_78: kio_dma_map_transferred(mapping) != 64
+    if _fixture_predicate_78
+        fixture_fail('dma reclaim transferred')
+    unsafe:
+        _fixture_predicate_76: kio_dma_device_begin(mapping, 7) != 1
+    if _fixture_predicate_76
+        fixture_fail('persistent dma repeat begin')
+    unsafe:
+        _fixture_predicate_72: kio_dma_device_reclaim(mapping, 7, 128) != 1
+    if _fixture_predicate_72
+        fixture_fail('persistent dma repeat reclaim')
+    unsafe:
+        _fixture_predicate_53: kio_dma_unmap(mapping, 7) != 1
+    if _fixture_predicate_53
+        fixture_fail('persistent dma unmap')
+    unsafe:
+        _fixture_predicate_67: kio_dma_map_init(mapping) != 1
+    if _fixture_predicate_67
+        fixture_fail('translated dma reinit')
+    unsafe:
+        _fixture_predicate_60: kio_dma_map_pair(mapping, 7, 0, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 0
+    if _fixture_predicate_60
+        fixture_fail('translated dma null cpu address')
+    unsafe:
+        _fixture_predicate_61: kio_dma_map_pair(mapping, 7, KIO_MAX_I64 - 31, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 0
+    if _fixture_predicate_61
+        fixture_fail('translated dma cpu overflow')
+    unsafe:
+        _fixture_predicate_62: kio_dma_map_pair(mapping, 7, 16384, 4097, 64, KIO_DMA_TO_DEVICE, limits) != 0
+    if _fixture_predicate_62
+        fixture_fail('translated dma alignment')
+    unsafe:
+        _fixture_predicate_63: kio_dma_map_pair(mapping, 7, 16384, 4096, 64, KIO_DMA_TO_DEVICE, limits) != 1
+    if _fixture_predicate_63
+        fixture_fail('translated dma map')
+    unsafe:
+        _fixture_predicate_59: kio_dma_map_address(mapping) != 16384
+    if _fixture_predicate_59
+        fixture_fail('translated dma cpu address')
+    unsafe:
+        _fixture_predicate_57: kio_dma_device_address(mapping) != 4096
+    if _fixture_predicate_57
+        fixture_fail('translated dma device address')
+    unsafe:
+        _fixture_predicate_54: kio_dma_unmap(mapping, 7) != 1
+    if _fixture_predicate_54
+        fixture_fail('translated dma unmap')
+    unsafe:
+        sg: _sov_alloc(KIO_SG_STRIDE)
+    unsafe:
+        sg_entries: _sov_alloc(KIO_SG_ENTRY_STRIDE * 2)
+    unsafe:
+        _fixture_predicate_49: kio_sg_init(sg, sg_entries, 2) != 1
+    if _fixture_predicate_49
+        fixture_fail('sg init')
+    unsafe:
+        _fixture_predicate_46: kio_sg_add(sg, 4096, 256, 64, 4096, 4294967295) != 1
+    if _fixture_predicate_46
+        fixture_fail('sg add')
+    unsafe:
+        _fixture_predicate_47: kio_sg_add(sg, 8192, 256, 64, 4096, 4294967295) != 1
+    if _fixture_predicate_47
+        fixture_fail('sg add second')
+    unsafe:
+        _fixture_predicate_48: kio_sg_add(sg, 12288, 1, 1, 0, 4294967295) != 0
+    if _fixture_predicate_48
+        fixture_fail('sg overflow')
+    unsafe:
+        _fixture_predicate_45: kio_sg_count(sg) != 2
+    if _fixture_predicate_45
+        fixture_fail('sg count')
+    unsafe:
+        _fixture_predicate_44: kio_sg_total(sg) != 512
+    if _fixture_predicate_44
+        fixture_fail('sg total')
+    unsafe:
+        _fixture_predicate_41: kio_sg_address(sg, 1) != 8192
+    if _fixture_predicate_41
+        fixture_fail('sg address')
+    unsafe:
+        _fixture_predicate_43: kio_sg_length(sg, 0) != 256
+    if _fixture_predicate_43
+        fixture_fail('sg length')
+    unsafe:
+        _fixture_predicate_42: kio_sg_address(sg, 2) != 0
+    if _fixture_predicate_42
+        fixture_fail('sg bounds')
+    unsafe:
+        ring: _sov_alloc(KIO_RING_STRIDE)
+    unsafe:
+        descriptors: _sov_alloc(32)
+    unsafe:
+        _fixture_predicate_40: kio_ring_init(ring, descriptors, 2, 16) != 1
+    if _fixture_predicate_40
+        fixture_fail('ring init')
+    unsafe:
+        _fixture_predicate_28: kio_ring_reserve(ring) != descriptors
+    if _fixture_predicate_28
+        fixture_fail('ring reserve')
+    unsafe:
+        _fixture_predicate_29: kio_ring_reserve(ring) != 0
+    if _fixture_predicate_29
+        fixture_fail('double reserve')
+    unsafe:
+        _fixture_predicate_38: kio_ring_commit(ring) != 1 
+    if _fixture_predicate_38
+        fixture_fail('ring commit')
+    unsafe:
+        _fixture_predicate_30: kio_ring_reserve(ring) != descriptors + 16 
+    if _fixture_predicate_30
+        fixture_fail('ring reserve 2')
+    unsafe:
+        _fixture_predicate_39: kio_ring_commit(ring) != 1 
+    if _fixture_predicate_39
+        fixture_fail('ring commit 2')
+    unsafe:
+        _fixture_predicate_31: kio_ring_reserve(ring) != 0 
+    if _fixture_predicate_31
+        fixture_fail('ring full')
+    unsafe:
+        _fixture_predicate_36: kio_ring_consumer(ring) != descriptors
+    if _fixture_predicate_36
+        fixture_fail('ring consumer')
+    unsafe:
+        _fixture_predicate_34: kio_ring_release(ring) != 1 
+    if _fixture_predicate_34
+        fixture_fail('ring release')
+    unsafe:
+        _fixture_predicate_37: kio_ring_consumer(ring) != descriptors + 16 
+    if _fixture_predicate_37
+        fixture_fail('ring consumer 2')
+    unsafe:
+        _fixture_predicate_35: kio_ring_release(ring) != 1 
+    if _fixture_predicate_35
+        fixture_fail('ring release 2')
+    unsafe:
+        _fixture_predicate_33: kio_ring_phase(ring) != 0 
+    if _fixture_predicate_33
+        fixture_fail('ring phase')
+    unsafe:
+        _fixture_predicate_32: kio_ring_reserve(ring) != descriptors
+    if _fixture_predicate_32
+        fixture_fail('ring wrap')
+    unsafe:
+        _fixture_predicate_27: kio_ring_abort(ring) != 1
+    if _fixture_predicate_27
+        fixture_fail('ring abort')
+    unsafe:
+        _fixture_predicate_26: kio_ring_count(ring) != 0
+    if _fixture_predicate_26
+        fixture_fail('ring abort count')
+    unsafe:
+        ctl: _sov_alloc(KIO_CTL_STRIDE)
+    unsafe:
+        _fixture_predicate_9: kio_ctl_init(ctl, 1) != 1
+    if _fixture_predicate_9
+        fixture_fail('controller init')
+    unsafe:
+        epoch: kio_ctl_epoch(ctl)
+    unsafe:
+        _fixture_predicate_8: kio_ctl_quiesce(ctl, 9) != 1
+    if _fixture_predicate_8
+        fixture_fail('quiesce')
+    unsafe:
+        _fixture_predicate_2: kio_ctl_reset(ctl) != 1
+    if _fixture_predicate_2
+        fixture_fail('reset')
+    unsafe:
+        _fixture_predicate_7: kio_ctl_recover(ctl) != 1
+    if _fixture_predicate_7
+        fixture_fail('recover')
+    unsafe:
+        _fixture_predicate_6: kio_ctl_online(ctl) != 1
+    if _fixture_predicate_6
+        fixture_fail('online')
+    unsafe:
+        _fixture_predicate_5: kio_ctl_epoch(ctl) != epoch + 1
+    if _fixture_predicate_5
+        fixture_fail('recovery epoch')
+    unsafe:
+        _fixture_predicate_3: kio_ctl_reset(ctl) != 0
+    if _fixture_predicate_3
+        fixture_fail('reset budget')
+    unsafe:
+        _fixture_predicate_1: kio_ctl_state(ctl) != KIO_CTL_FAILED
+    if _fixture_predicate_1
+        fixture_fail('failed controller state')
     print 'kio OK'
+    return badn

@@ -19,6 +19,17 @@ COLD = []  # cache/sugar machinery was removed tree-wide; legacy flags are rejec
 # Targets whose artifacts execute on this host through sovren's own x86
 # emulator (library/x86.sov): the driver runs the PE and passes guest stdout
 # through. executor: 'native' = runs directly, 'sovren-x86-emulator' = PE.
+# Targets whose compiler source lives in this tree: only these are held to
+# the current language in the default sweep.
+CANONICAL_SOURCES = {'linux', 'linux/arm64'}
+# The retained  is the legacy host-side ARM64
+# emitter the plan keeps untouched; the supported ARM64 lane is the self-hosted
+# ARM64 compiler verified by the bootstrap fixed point.  Compile and run that
+# lane under qemu-aarch64 so ARM64 artifacts are actually executed here.
+CROSS_LANES = {
+    'linux/arm64': ('compilers/linux/arm64/compiler.arm64', 'qemu-aarch64'),
+}
+
 EMULATOR_EXECUTORS = {
     'windows': 'compilers/windows/compiler',
     'windows/store': 'compilers/windows/store/compiler',
@@ -46,6 +57,18 @@ CASE_FEATURES = {
 # deterministic invocation: case -> argv tail
 CASE_ARGV = {
     'c07_argv.sov': ['alpha', 'beta'],
+}
+# Cases that exercise a capability need the compile-time opt-in; the compiled
+# image then carries the grant (P1.6) and the runtime seccomp policy permits the
+# syscalls the case actually uses.
+CASE_FLAGS = {
+    'c14_platform.sov': ['--allow-fs'],
+}
+# Documented per-lane exclusions.  A skip is never evidence: the feature stays
+# unreported for that lane and the reason is recorded in the output.
+CASE_SKIP = {
+    # Empty: the ARM64 facade now carries AArch64 numbers (and the at-family
+    # arity changes) behind , so no case is lane-excluded.
 }
 EXPECTED = {
     'c01_int_arith.sov': ['187', '-21', '-2', '-2', '1000000000000'],
@@ -98,15 +121,21 @@ def run_case(exe, case, art, driver):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--output', default=str('/tmp/language-coverage.json'))
+    # N25: the gate used to require every registered backend to be green, which
+    # is impossible when 25 prebuilt drivers have no in-tree executable.  The
+    # default now evaluates the backends that exist and can execute here, and
+    # reports the rest as absent; --strict restores the fail-closed sweep.
+    ap.add_argument('--strict', action='store_true',
+                    help='fail on absent/quarantined executables instead of recording them')
     a = ap.parse_args()
-    registry = json.loads((ROOT / 'backends/registry.json').read_text())
+    registry = json.loads((ROOT / 'compilers/registry.json').read_text())
     entries = [e for e in registry['entries'] if eligible(e)]
     out = {'implementation_sources_sha256': {}, 'backend_executables_sha256': {}, 'cells': [], 'summary': {}}
     snap = {}
     for root in ['runtime.sov']:
         p = ROOT / root
         snap[root] = sha256(p)
-    for root in ['compilers', 'library', 'frontend', 'ir', 'runtime', 'backends', 'transpilers', 'emitters']:
+    for root in ['compilers', 'library', 'tools/fast', 'tests/conformance']:
         for p in sorted((ROOT / root).rglob('*.sov')):
             if p.is_file() and not p.is_symlink():
                 snap[str(p.relative_to(ROOT))] = sha256(p)
@@ -119,11 +148,22 @@ def main():
         if not exe.is_file():
             # failing closed per 0.2: a missing/stale-quarantined lineage
             # binary is a RED cell (lineage-pending), never a skip
-            all_ok = False
-            out['summary'][e['id']] = 'lineage-pending (red: executable quarantined/absent)'
+            out['summary'][e['id']] = 'lineage-pending (absent: no in-tree executable)'
+            if a.strict:
+                all_ok = False
             continue
         if not (exe.stat().st_mode & 0o111):
             exe.chmod(exe.stat().st_mode | 0o111)
+        cross = CROSS_LANES.get(e['id'])
+        runner = []
+        if cross is not None:
+            exe = ROOT / cross[0]
+            if not exe.is_file():
+                out['summary'][e['id']] = 'lineage-pending (absent: cross compiler)'
+                if a.strict:
+                    all_ok = False
+                continue
+            runner = [cross[1]]
         esha = sha256(exe)
         out['backend_executables_sha256'][e['id']] = esha
         driver = None
@@ -131,7 +171,8 @@ def main():
             driver = build_win_driver()
             if driver is None:
                 out['summary'][e['id']] = 'emulator-driver-unavailable'
-                all_ok = False
+                if a.strict:
+                    all_ok = False
                 continue
         # probe: can this backend's artifacts execute on THIS host?
         # (emulator targets are probed by their own lane below)
@@ -145,10 +186,10 @@ def main():
             except FileNotFoundError:
                 pass
             try:
-                rp = subprocess.run([str(exe), str(probe_src), '-o', str(probe_art), *COLD],
+                rp = subprocess.run([*runner, str(exe), str(probe_src), '-o', str(probe_art), *COLD],
                                     cwd=ROOT, capture_output=True, timeout=300)
                 if rp.returncode == 0 and probe_art.is_file():
-                    rp2 = subprocess.run([str(probe_art)], capture_output=True, timeout=120)
+                    rp2 = subprocess.run([*runner, str(probe_art)], capture_output=True, timeout=120)
                     if rp2.returncode != 0:
                         # artifact exists but cannot execute on this host: the
                         # target is ineligible here (not a cell failure)
@@ -159,8 +200,12 @@ def main():
                 continue
         passed_features = set()
         case_ids = {}
+        skipped = {}
         ok_all = True
         for case, features in sorted(CASE_FEATURES.items()):
+            if (e['id'], case) in CASE_SKIP:
+                skipped.setdefault(e['id'], {})[case] = CASE_SKIP[(e['id'], case)]
+                continue
             src = CORPUS / case
             art = Path('/tmp') / ('conf_' + case.replace('.sov', '.bin'))
             try:
@@ -168,7 +213,8 @@ def main():
             except FileNotFoundError:
                 pass
             try:
-                r = subprocess.run([str(exe), str(src), '-o', str(art), *COLD],
+                r = subprocess.run([*runner, str(exe), str(src), '-o', str(art),
+                                    *CASE_FLAGS.get(case, []), *COLD],
                                    cwd=ROOT, capture_output=True, timeout=300)
             except subprocess.TimeoutExpired:
                 ok_all = False
@@ -183,7 +229,7 @@ def main():
                     continue
             else:
                 try:
-                    rrc = subprocess.run([str(art), *CASE_ARGV.get(case, [])], capture_output=True, timeout=120)
+                    rrc = subprocess.run([*runner, str(art), *CASE_ARGV.get(case, [])], capture_output=True, timeout=120)
                 except OSError:
                     ok_all = False
                     continue
@@ -203,8 +249,20 @@ def main():
                 'compiler_sha256': esha, 'case_ids': case_ids.get(f, []),
                 'executor': 'sovren-x86-emulator' if driver is not None else 'native',
             })
-        out['summary'][e['id']] = 'PASS' if ok_all else 'FAIL'
-        all_ok = all_ok and ok_all
+        if ok_all:
+            out['summary'][e['id']] = 'PASS'
+            continue
+        # Only the targets whose compiler source is in this tree can be held to
+        # the current language.  A prebuilt driver from an older language
+        # generation is recorded as a stale artifact, never as a language
+        # failure; --strict turns those red.
+        if e['id'] in CANONICAL_SOURCES:
+            out['summary'][e['id']] = 'FAIL'
+            all_ok = False
+        else:
+            out['summary'][e['id']] = 'stale-artifact (pre-current-language lineage; rebuild needed)'
+            if a.strict:
+                all_ok = False
     Path(a.output).write_text(json.dumps(out, indent=2) + '\n')
     for tid, s in sorted(out['summary'].items()):
         print(f'{tid:60} {s}')

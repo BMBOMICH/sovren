@@ -1,0 +1,303 @@
+{
+  "compiler_sha256": "297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4",
+  "checks": [
+    {
+      "check": "selfhost",
+      "command": [
+        "sh",
+        "bootstrap.sh"
+      ],
+      "returncode": 0,
+      "seconds": 0.45137341800000286,
+      "stdout": "ok x86-64 shipped == gen1 == gen2 == gen3\nok x86-64 determinism (two seed builds identical)\nok launcher.sov builds\nbootstrap clean (SOV_X86_ONLY=1)\n",
+      "stderr": ""
+    },
+    {
+      "check": "conformance",
+      "command": [
+        "/usr/bin/python3",
+        "tests/conformance/native.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.510106020999956,
+      "stdout": "Native conformance 58 / 58\n",
+      "stderr": ""
+    },
+    {
+      "check": "f64",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/f64.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.09248410399959539,
+      "stdout": "ok   P0.4  binary64 matrix  pass (1805 op results bit-exact)\nok   P0.4  hang + battery   pass (hangex 18 lines, fpbattery 1312 lines)\n\n2/2 f64 cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "fma",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/fma.py"
+      ],
+      "returncode": 0,
+      "seconds": 1.6540853659971617,
+      "stdout": "native 2402 exact FMA cases, capability 1\nforced-soft 2402 exact FMA cases, capability 0\n{\n  \"compiler_sha256\": \"297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4\",\n  \"triples_sha256\": \"ac29c0ddbb6568fc0404cfee08746e28fa324a5ed305ab5acf9cc4e2640f6613\",\n  \"cases_per_lane\": 2402,\n  \"finite_libm_results_checked_against_exact_rationals\": 2241,\n  \"reference_flags\": [\n    \"-O2\",\n    \"-fno-builtin-fma\",\n    \"-lm\"\n  ],\n  \"results\": {\n    \"native\": {\n      \"cases\": 2402,\n      \"capability\": 1,\n      \"no_implicit_contraction\": true,\n      \"argument_order_and_nested_repeated_calls\": 4096\n    },\n    \"forced-soft\": {\n      \"cases\": 2402,\n      \"capability\": 0,\n      \"no_implicit_contraction\": true,\n      \"argument_order_and_nested_repeated_calls\": 4096\n    }\n  },\n  \"source_sha256\": {\n    \"tools/fast/native_core.sov\": \"2f0cbfb11b9625973216d72545be229d218bbe5de899de98f31fef8c102907d6\",\n    \"library/core/fma.sov\": \"f1c2a1a74965d43b6f2aeac16ad447febd3f773e802c4699e34b56c447028db7\",\n    \"tools/fast/kernels_fma.S\": \"f5b7f3234aef5edb50f3459f511ac80c3497d8e9e3826a7d2d2ea8f11dc7786b\"\n  }\n}\n",
+      "stderr": ""
+    },
+    {
+      "check": "loopvectors",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/loop_vectors.py"
+      ],
+      "returncode": 0,
+      "seconds": 3.371517734001827,
+      "stdout": "ok   checked-reduction-all-tails prefixes 1\nok   wrapping-reduction-all-tails prefixes 1\nok   checked-prefix-overflow prefixes 1\nok   wrapping-overflow prefixes 1\nok   byte-bounds prefixes 0\nok   u32-map-add prefixes 1\nok   u32-map-mul prefixes 1\nok   copy-alias-0 prefixes 1\nok   copy-alias-1 prefixes 1\nok   copy-alias--1 prefixes 1\nok   copy-alias-40 prefixes 1\nok   f64_add-bit-exact prefixes 1\nok   f64_sub-bit-exact prefixes 1\nok   f64_mul-bit-exact prefixes 1\nok   f64_div-bit-exact prefixes 1\nok   slp-32 prefixes 1\nok   slp-64 prefixes 1\nok   ordered-fp-reduction-all-tails prefixes 1\nok   negative-iv prefixes 0\nok   mutated-bound prefixes 0\n20/20 loop-vector cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "specialize",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/specialize_match.py"
+      ],
+      "returncode": 0,
+      "seconds": 2.195099186999869,
+      "stdout": "ok pure-inline-and-branches\nok partial-constant-branches\nok inline-argument-order\nok specialization-preserves-trap\nok inline-checked-overflow\nok address-taken-local-facts\nok cross-module-body-inline\nok cross-module-private-rejected rejected\nok private-forward-wrapper-rejected rejected\nok private-runtime-reachability\nok module-private-runtime-reachability\nok enum-table\nok negative-catchall\nok enum-corrupt-negative-trap\nok enum-corrupt-high-trap\nok missing-arm rejected\nok duplicate-arm rejected\nok catchall-first\nok catchall-specific-first\nok nested-table\nok wrong-owner rejected\nok arm-inline-body-rejected rejected\nok leave-outer-loop\nok arm-local-defer\nok second-arm-local-defer\nok blank-comment-lines\nok 64-entry-relaxed-table\nok sparse-signed-constants\nok sparse-catchall\nok dense-negative-constants\nok dense-negative-last\nok dense-negative-default\n32/32 specialization/match cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "printbuffer",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/print_buffer.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.27676251099910587,
+      "stdout": "ok straight-line-floor\nok dead-loop-floor\nok standalone-200k-integers\nok loop-helper\nok raw-write-after\nok raw-write-before\nok raw-dynamic-number\nok raw-dynamic-fd\nok raw-number-expression\nok stderr-independent\nok write-out-order\nok zero-iterations\nok stop-flush\nok large-string-flush\nok large-text-flush\nok mixed-literals\nok value-across-literal\nok signed-extremes\n18/18 print-buffer cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "chacha",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/chacha.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.2996336119977059,
+      "stdout": "native 59 ChaCha20 cases, all bytes and guards match\nforced-portable 59 ChaCha20 cases, all bytes and guards match\n{\n  \"compiler_sha256\": \"297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4\",\n  \"source_sha256\": \"1fa4da16aa7c40cf9b97be31d5c44b089e8a93042a47a6026f64feb281723bd6\",\n  \"reference\": \"independent RFC quarter-round Python, RFC 8439 2.3.2 anchor\",\n  \"lanes\": {\n    \"native\": {\n      \"cases\": 59,\n      \"bytes\": 27287,\n      \"output_sha256\": \"451af91e47086f695deca0eda68c53d7409fe10fa896c855fffb0148f80175d3\"\n    },\n    \"forced-portable\": {\n      \"cases\": 59,\n      \"bytes\": 27287,\n      \"output_sha256\": \"451af91e47086f695deca0eda68c53d7409fe10fa896c855fffb0148f80175d3\"\n    }\n  },\n  \"capability_emulated_cpu\": {\n    \"Nehalem\": 0,\n    \"SandyBridge\": 0,\n    \"Haswell\": 1,\n    \"Haswell,-xsave\": 0\n  },\n  \"qemu_present\": true\n}\n",
+      "stderr": ""
+    },
+    {
+      "check": "sha256",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/sha256.py"
+      ],
+      "returncode": 0,
+      "seconds": 3.2966851310011407,
+      "stdout": "native 151 digests and guards match hashlib\nforced-software 151 digests and guards match hashlib\nforced-baseline 151 digests and guards match hashlib\n512 MiB + 1 B zero mapping digest matches hashlib\n{\n  \"compiler_sha256\": \"297e3f7d30f7908c7470b78a47da7637597d3183c2db1c20e1718f70f2e5b6a4\",\n  \"source_sha256\": \"bb722724bd90aad971176384265f035db674d0c61b16355349b5a21cb32a0744\",\n  \"implementation_sha256\": {\n    \"library/crypto/sha256.sov\": \"940106982507b5526707ee492fab567ec14aa13a3186c3f2b798af87dd30eeaf\",\n    \"tools/fast/kernels_sha256.S\": \"fe111028458e47cd026ff42a72d6d34f4746206bb4c9303bf70cd6f56b9958ab\"\n  },\n  \"lanes\": {\n    \"native\": {\n      \"cases\": 151,\n      \"bytes\": 9344,\n      \"output_sha256\": \"22f7cf99f8a9dfc6875ada9164619802f6f67156cebd121b6a4cc55fc21e2d40\"\n    },\n    \"forced-software\": {\n      \"cases\": 151,\n      \"bytes\": 9344,\n      \"output_sha256\": \"22f7cf99f8a9dfc6875ada9164619802f6f67156cebd121b6a4cc55fc21e2d40\"\n    },\n    \"forced-baseline\": {\n      \"cases\": 151,\n      \"bytes\": 9344,\n      \"output_sha256\": \"22f7cf99f8a9dfc6875ada9164619802f6f67156cebd121b6a4cc55fc21e2d40\"\n    }\n  },\n  \"qemu_sha_ni\": true,\n  \"length_high_word_bytes\": 536870913,\n  \"hex_vectors\": 2\n}\n",
+      "stderr": ""
+    },
+    {
+      "check": "goose",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/goose.py",
+        "--verify-only"
+      ],
+      "returncode": 0,
+      "seconds": 3.5487648410016845,
+      "stdout": "ok   sum             15 B stdout  sha eafaccb921179b51\nok   push            12 B stdout  sha ef55be1f84500293\nok   strlist          6 B stdout  sha 55858cff5dc1b621\nok   records         12 B stdout  sha 84d8f6d4bbe2cb06\nok   tree             8 B stdout  sha 7ceb9566f73c9ae6\nok   interp           8 B stdout  sha b638b9e6a80bdca5\nok   graph            6 B stdout  sha 0be508172e87a2af\nok   words            8 B stdout  sha 4b464ec28942ac39\nok   particles        7 B stdout  sha 384eef658159a335\nok   sexp             5 B stdout  sha f414716706be8648\nok   lru              6 B stdout  sha a2bc4abbc979d7e7\nok   scene            6 B stdout  sha 6002457edf291931\nok   calc            10 B stdout  sha 00e81addb7ca7d24\nok   bintrees         6 B stdout  sha 0be508172e87a2af\nok   respond         10 B stdout  sha f5915a38ac4271af\nok   blur             8 B stdout  sha bfde59604483fc4f\n16/16 rows verified -> tools/fast/evidence/goose16.json\nGOOSE-16 PASS\n",
+      "stderr": ""
+    },
+    {
+      "check": "ir",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/ir.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.7660542300000088,
+      "stdout": "ok   equivalence  10/10 programs byte-identical with IR + SSA verification on (including the self-compile)\nok   liveness    4/4 perturbed verifiers rejected the program (dominators, IR round trip, SSA dominance)\n\npass\n",
+      "stderr": ""
+    },
+    {
+      "check": "cfg",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/cfg.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.7408559300019988,
+      "stdout": "     note: SOV_X86_ONLY=1 -> arm64 lane skipped\nok   x86-64  794 CFGs, 12162 blocks verified against CHK + set-fixpoint references (last tools/fast/native_core.sov)\n\npass\n",
+      "stderr": ""
+    },
+    {
+      "check": "irexec",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/ir_exec.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.1721578069991665,
+      "stdout": "pass x86-64: 11 fixtures, 534 rows executed, 0 documented gap(s), ops {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,25,26,27,30,31,36,38,39,40,45}\n",
+      "stderr": ""
+    },
+    {
+      "check": "lowerir",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/lower_ir.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.15389840599891613,
+      "stdout": "     note: SOV_X86_ONLY=1 -> arm64 lane skipped\nok   x86-64: 7 task(s) lowered across 3 cases\n",
+      "stderr": ""
+    },
+    {
+      "check": "irdiv",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/ir_div.py"
+      ],
+      "returncode": 0,
+      "seconds": 2.0449357819998113,
+      "stdout": "ok signed-magic-checked\nok signed-magic-wrapping\nok allocated-values-live\nok multiply-high-no-idiv\nok zero-19-dead0\nok zero-19-dead1\nok minimum-overflow-19\nok zero-20-dead0\nok zero-20-dead1\nok minimum-overflow-20\nok zero-trip-trap-order\n11/11 IR div/mod cases; 93746 exact results per checked/wrapping lane\n",
+      "stderr": ""
+    },
+    {
+      "check": "intervals",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/intervals.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.3425599130023329,
+      "stdout": "ok arith 2 tasks 0 loops 66 reads 0 IV homes\nok branch 2 tasks 0 loops 28 reads 0 IV homes\nok brk 2 tasks 1 loops 40 reads 1 IV homes\nok cmp 2 tasks 0 loops 66 reads 0 IV homes\nok deep 2 tasks 0 loops 130 reads 0 IV homes\nok letsem 2 tasks 0 loops 132 reads 0 IV homes\nok loop 2 tasks 2 loops 39 reads 2 IV homes\nok neg 2 tasks 0 loops 158 reads 0 IV homes\nok short 2 tasks 0 loops 86 reads 0 IV homes\nok side 2 tasks 0 loops 153 reads 0 IV homes\nok while 2 tasks 1 loops 32 reads 0 IV homes\nok goose-blur 27 tasks 21 loops 1733 reads 8 IV homes\nok goose-graph 27 tasks 17 loops 1717 reads 7 IV homes\nok float-constants 1 tasks 0 loops 9 reads 0 IV homes\nok nested-1 2 tasks 1 loops 16 reads 1 IV homes\nok nested-2 2 tasks 2 loops 25 reads 2 IV homes\nok nested-3 2 tasks 3 loops 34 reads 3 IV homes\nok nested-8 2 tasks 8 loops 79 reads 5 IV homes\nok seven-raw-params 2 tasks 1 loops 34 reads 1 IV homes\n19/19 interval fixtures match the per-loop reference\n",
+      "stderr": ""
+    },
+    {
+      "check": "ranges",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/ranges.py"
+      ],
+      "returncode": 0,
+      "seconds": 2.2366103889980877,
+      "stdout": "ok nested-index-proof 5 guards proved 1 loads forwarded\nok single-store-bound 5 guards proved 2 loads forwarded\nok negative-init 0 guards proved 0 loads forwarded\nok step-two 0 guards proved 0 loads forwarded\nok unknown-bound 0 guards proved 0 loads forwarded\nok multiple-counter-writes 0 guards proved 0 loads forwarded\nok mutated-bound 0 guards proved 0 loads forwarded\nok outer-update-inside-inner 1 guards proved 0 loads forwarded\nok zero-trip-trap-order 1 guards proved 0 loads forwarded\nok dead-overflow-retained 1 guards proved 0 loads forwarded\nok domain-cap-retains-overflow 1 guards proved 0 loads forwarded\nok signed-input-positive-mask 2 guards proved 198 loads forwarded\nok stored-value-is-snapshot 1 guards proved 199 loads forwarded\nok outer-definition-survives-inner 4 guards proved 198 loads forwarded\nok single-store-nondominating 0 guards proved 0 loads forwarded\nok address-taken-no-forward 0 guards proved 0 loads forwarded\nok nested-bce-matching-length 5 guards proved 196 loads forwarded\nok nested-bce-short-length-traps 5 guards proved 196 loads forwarded\nok unknown-initial-counter-overflow 1 guards proved 183 loads forwarded\nok serial-loop-slot-lifetime 1 guards proved 185 loads forwarded\nok counter-load-snapshot-crosses-stores 0 guards proved 2 loads forwarded\n21/21 range/forwarding cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "flags",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/flags.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.07020440199994482,
+      "stdout": "ok   N09  mode/unknown flags  pass (12 mode/unknown flags rejected, exit 2)\nok   N28  contract flags      pass (4 contract flags accepted)\nok   N44  no input            pass (exit 2, no input file)\nok   N27  atomic output       pass (symlink replaced, victim intact, mode 755, no temp left)\n\n4/4 CLI cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "kernels",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/kernels.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.42215911699895514,
+      "stdout": "ok   P0.6  CRC-32 16 MiB      pass 2.93 ms for 16 MiB (target 6 ms, 5457 MB/s)\nok   P0.7  memset 8 MiB x32   pass 17.6 ms for 8 MiB x 32 (14573 MB/s)\nok   P0.7  memcpy 8 MiB x32   pass 36.3 ms for 8 MiB x 32 (7046 MB/s, plan target 30 ms not met)\n\n3/3 kernel cases within budget\n",
+      "stderr": ""
+    },
+    {
+      "check": "sizes",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/sizes.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.6093101250007749,
+      "stdout": "ok   N36/P4.1 image sizes     pass (hello 1.6 KB / 4.3 KB target met, unused use string 1.3 KB / 2.0 KB target met, unused use f64 1.3 KB / 1.5 KB target met, floor (main: return 0) 1.3 KB / 4.0 KB target met)\nok   P4.2 image layout        pass rt-free: one RX load, 640 B header + 988 B data in one page, 0 RW mappings; runtime: RW page 0 + RX page 0x1000\nok   P4.2/\u00a74A front end       pass self 81 ms (7.5 MB/s, target 2.5-3.3 ms / 90-150 MB/s), hello 2.2 ms (target 0.6 ms), 620 KB source\n\n3/3 size/layout/speed cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "memory",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/memory.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.1613038060022518,
+      "stdout": "ok   P0.3  out of memory      pass (exit 3, diagnostic)\nok   P0.2  double free        pass (exit 73)\nok   P0.2  misaligned free    pass (exit 71)\nok   P0.2  null free          pass (null free is a no-op)\nok   P0.8  1M x 32 B churn    pass (4.1 ms, peak RSS 264 KB, target 8 ms)\n\n5/5 memory cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "escape",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/escape.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.05633940199913923,
+      "stdout": "fixture recursive_param_loss -> ['4'] (want 4)\ndistinct builder params ['4', '3', '3', '2', '2', '2', '1', '1', '1', '1'], nodes 4, sum 10\nstore-free recursion addresses ['138758653477152', '138758653477152', '138758653477152'] (want one repeated)\n3/3 arena escape checks passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "collections",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/collections_gate.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.10926620499958517,
+      "stdout": "ok   N48  dict 100k           pass (100000 keys)\nok   N38  collections smoke   pass (16 lines)\nok        list_set contract   pass (returns stored value, list intact)\n\n3/3 collection cases passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "sugar",
+      "command": [
+        "sh",
+        "tests/gates/sugar_reject.sh"
+      ],
+      "returncode": 0,
+      "seconds": 0.02581620099954307,
+      "stdout": "ok arrow\nok semi\nok usecolon\nok string\nsugar-reject: all checks passed\n",
+      "stderr": ""
+    },
+    {
+      "check": "diag",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/diag.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.18718060699757189,
+      "stdout": "ok undefined-name line 2 both lanes\nok undefined-call line 4 both lanes\nok zero-argument line 3 both lanes\nok nested-argument line 4 both lanes\nok loop-call line 4 both lanes\nok conditional-call line 3 both lanes\nok after-specialization line 6 both lanes\nok after-task-reuse line 7 both lanes\nok forward-call-before-unresolved line 3 both lanes\nok parser-fallback line 4 both lanes\nok unresolved-runtime-prefix line 2 both lanes\nok duplicate line 5 both lanes\n12/12 diagnostic fixtures, shipped/SSA diagnostics identical\n",
+      "stderr": ""
+    },
+    {
+      "check": "deadsyms",
+      "command": [
+        "/usr/bin/python3",
+        "tools/fast/dead_syms.py"
+      ],
+      "returncode": 0,
+      "seconds": 0.12828290499965078,
+      "stdout": "tools/fast/native_core.sov: 562 tasks, 540 reachable from main\n  clean: every unreachable task still only names defined symbols\ntools/fast/native_core_arm64.sov: 382 tasks, 356 reachable from main\n  clean: every unreachable task still only names defined symbols\n",
+      "stderr": ""
+    },
+    {
+      "check": "nocache",
+      "command": [
+        "/usr/bin/python3",
+        "tools/no_cache_policy.py"
+      ],
+      "returncode": 0,
+      "seconds": 1.0283555399983015,
+      "stdout": "no-cache source tripwire OK (50 reviewed constructs unchanged; no persisted sidecar literals in any .sov)\n",
+      "stderr": ""
+    }
+  ]
+}

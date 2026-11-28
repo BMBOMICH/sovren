@@ -1,0 +1,1131 @@
+    .text
+    .globl k_mset
+    .type k_mset,@function
+k_mset:
+    movq %rdi, %rax
+    testq %rdx, %rdx
+    jle 9f
+    movd %esi, %xmm0
+    vpbroadcastb %xmm0, %ymm0
+    cmpq $8388608, %rdx
+    jae 20f
+10:
+    testq %rdx, %rdx
+    jz 9f
+    movl %edi, %ecx
+    andl $4095, %ecx
+    movl $4096, %r8d
+    subq %rcx, %r8
+    cmpq %rdx, %r8
+    jbe 11f
+    movq %rdx, %r8
+11:
+    andq $-32, %r8
+    jz 13f
+    subq %r8, %rdx
+12:
+    cmpq $128, %r8
+    jb 15f
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu %ymm0, 32(%rdi)
+    vmovdqu %ymm0, 64(%rdi)
+    vmovdqu %ymm0, 96(%rdi)
+    addq $128, %rdi
+    subq $128, %r8
+    jmp 12b
+15:
+    testq %r8, %r8
+    jz 10b
+16:
+    vmovdqu %ymm0, (%rdi)
+    addq $32, %rdi
+    subq $32, %r8
+    jnz 16b
+    jmp 10b
+13:
+    testq %rdx, %rdx
+    jz 9f
+    movb %sil, (%rdi)
+    incq %rdi
+    decq %rdx
+    jmp 10b
+20:
+    movl %edi, %ecx
+    negl %ecx
+    andl $31, %ecx
+    jz 22f
+21:
+    movb %sil, (%rdi)
+    incq %rdi
+    decq %rdx
+    decq %rcx
+    jnz 21b
+22:
+    movq %rdx, %r8
+    andq $-32, %r8
+    jz 13b
+    subq %r8, %rdx
+23:
+    cmpq $128, %r8
+    jb 24f
+    vmovntdq %ymm0, (%rdi)
+    vmovntdq %ymm0, 32(%rdi)
+    vmovntdq %ymm0, 64(%rdi)
+    vmovntdq %ymm0, 96(%rdi)
+    addq $128, %rdi
+    subq $128, %r8
+    jmp 23b
+24:
+    testq %r8, %r8
+    jz 25f
+    vmovntdq %ymm0, (%rdi)
+    addq $32, %rdi
+    subq $32, %r8
+    jnz 24b
+25:
+    sfence
+    jmp 10b
+9:
+    vzeroupper
+    ret
+    .size k_mset,.-k_mset
+
+    .globl k_mcopy
+    .type k_mcopy,@function
+k_mcopy:
+    movq %rdi, %rax
+    testq %rdx, %rdx
+    jle 9f
+    cmpq $8388608, %rdx
+    jb 10f
+    movq %rdi, %rcx
+    xorq %rsi, %rcx
+    andl $31, %ecx
+    jnz 10f
+    movl %edi, %ecx
+    negl %ecx
+    andl $31, %ecx
+    jz 22f
+21:
+    movb (%rsi), %r8b
+    movb %r8b, (%rdi)
+    incq %rdi
+    incq %rsi
+    decq %rdx
+    decq %rcx
+    jnz 21b
+22:
+    movq %rdx, %r8
+    andq $-32, %r8
+    jz 13f
+    subq %r8, %rdx
+23:
+    vmovdqu (%rsi), %ymm0
+    vmovntdq %ymm0, (%rdi)
+    addq $32, %rdi
+    addq $32, %rsi
+    subq $32, %r8
+    jnz 23b
+    sfence
+10:
+    testq %rdx, %rdx
+    jz 9f
+    movl %edi, %ecx
+    andl $4095, %ecx
+    movl $4096, %r8d
+    subq %rcx, %r8
+    movl %esi, %ecx
+    andl $4095, %ecx
+    movl $4096, %r9d
+    subq %rcx, %r9
+    cmpq %r9, %r8
+    jbe 11f
+    movq %r9, %r8
+11:
+    cmpq %rdx, %r8
+    jbe 12f
+    movq %rdx, %r8
+12:
+    andq $-32, %r8
+    jz 13f
+    subq %r8, %rdx
+14:
+    cmpq $128, %r8
+    jb 15f
+    vmovdqu (%rsi), %ymm0
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu 32(%rsi), %ymm0
+    vmovdqu %ymm0, 32(%rdi)
+    vmovdqu 64(%rsi), %ymm0
+    vmovdqu %ymm0, 64(%rdi)
+    vmovdqu 96(%rsi), %ymm0
+    vmovdqu %ymm0, 96(%rdi)
+    addq $128, %rdi
+    addq $128, %rsi
+    subq $128, %r8
+    jmp 14b
+15:
+    testq %r8, %r8
+    jz 10b
+16:
+    vmovdqu (%rsi), %ymm0
+    vmovdqu %ymm0, (%rdi)
+    addq $32, %rdi
+    addq $32, %rsi
+    subq $32, %r8
+    jnz 16b
+    jmp 10b
+13:
+    testq %rdx, %rdx
+    jz 9f
+    movb (%rsi), %cl
+    movb %cl, (%rdi)
+    incq %rdi
+    incq %rsi
+    decq %rdx
+    jmp 10b
+9:
+    vzeroupper
+    ret
+    .size k_mcopy,.-k_mcopy
+
+    .globl k_str_eq
+    .type k_str_eq,@function
+k_str_eq:
+    cmpq %rsi, %rdi
+    je 7f
+    vpxor %ymm3, %ymm3, %ymm3
+1:
+    movl %edi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    ja 3f
+    movl %esi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    ja 3f
+    vmovdqu (%rdi), %ymm0
+    vmovdqu (%rsi), %ymm1
+    vpcmpeqb %ymm0, %ymm1, %ymm2
+    vpcmpeqb %ymm3, %ymm0, %ymm0
+    vpmovmskb %ymm2, %ecx
+    notl %ecx
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jz 5f
+    testl %ecx, %ecx
+    jz 7f
+    bsfl %edx, %edx
+    bsfl %ecx, %ecx
+    cmpl %edx, %ecx
+    jbe 6f
+    jmp 7f
+5:
+    testl %ecx, %ecx
+    jnz 6f
+    addq $32, %rdi
+    addq $32, %rsi
+    jmp 1b
+3:
+    movzbl (%rdi), %ecx
+    movzbl (%rsi), %edx
+    cmpl %edx, %ecx
+    jne 6f
+    testl %ecx, %ecx
+    jz 7f
+    incq %rdi
+    incq %rsi
+    movl %edi, %ecx
+    andl $4095, %ecx
+    testl %ecx, %ecx
+    jnz 3b
+    jmp 1b
+6:
+    vzeroupper
+    xorl %eax, %eax
+    ret
+7:
+    vzeroupper
+    movl $1, %eax
+    ret
+    .size k_str_eq,.-k_str_eq
+
+
+    .globl k_find
+    .type k_find,@function
+k_find:
+    movq $-1, %rax
+    testq %rsi, %rsi
+    jle 9f
+    movd %edx, %xmm0
+    vpbroadcastb %xmm0, %ymm0
+    xorl %r8d, %r8d
+1:
+    cmpq $32, %rsi
+    jb 5f
+    movl %edi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    ja 3f
+    vmovdqu (%rdi), %ymm1
+    vpcmpeqb %ymm0, %ymm1, %ymm1
+    vpmovmskb %ymm1, %ecx
+    testl %ecx, %ecx
+    jnz 4f
+    addq $32, %rdi
+    addq $32, %r8
+    subq $32, %rsi
+    jmp 1b
+4:
+    bsfl %ecx, %ecx
+    movq %r8, %rax
+    addq %rcx, %rax
+    jmp 9f
+3:
+    testq %rsi, %rsi
+    jz 9f
+    movl %edi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    jbe 1b
+    cmpb %dl, (%rdi)
+    je 8f
+    incq %rdi
+    incq %r8
+    decq %rsi
+    jmp 3b
+5:
+    testq %rsi, %rsi
+    jz 9f
+    cmpb %dl, (%rdi)
+    je 8f
+    incq %rdi
+    incq %r8
+    decq %rsi
+    jmp 5b
+8:
+    movq %r8, %rax
+9:
+    vzeroupper
+    ret
+    .size k_find,.-k_find
+
+# C3a-2: reflected IEEE CRC-32 (0xEDB88320) over 16-byte blocks with
+# PCLMULQDQ.  The fold constants were solved from the reflected CRC state
+# identity (state(F(S)) == state after 16 zero bytes) and verified against
+# zlib over every length 0..300 x 40 alignments plus 4 KiB/100 KB/1 MiB.
+# Leaf kernel: rax/rcx/rdx/rsi/rdi/r8-r11 + xmm0-5 only, no data references,
+# no relocations (214 bytes; checked by gen_kernels_c3.py).
+    .globl k_crc32
+    .type k_crc32,@function
+k_crc32:
+    movq %rsi, %r10
+    movq %rdx, %r11
+    cmpq $16, %rdx
+    jb 5f
+    movabsq $0x65673b4600000000, %rax
+    movq %rax, %xmm2
+    movabsq $0x9ba54c6f00000000, %rax
+    movq %rax, %xmm3
+    punpcklqdq %xmm3, %xmm2
+    movd %edi, %xmm1
+    movdqu (%rsi), %xmm0
+    pxor %xmm1, %xmm0
+    movq %rdx, %r8
+    andq $-16, %r8
+    leaq -16(%r8), %r9
+    movl $16, %ecx
+1:
+    cmpq %r9, %rcx
+    ja 2f
+    vpclmulqdq $0x00, %xmm2, %xmm0, %xmm4
+    vpclmulqdq $0x11, %xmm2, %xmm0, %xmm5
+    vpxor %xmm5, %xmm4, %xmm4
+    vpxor (%rsi,%rcx), %xmm4, %xmm0
+    addq $16, %rcx
+    jmp 1b
+2:
+    subq $24, %rsp
+    movdqu %xmm0, (%rsp)
+    xorl %edi, %edi
+    movq %rsp, %rsi
+    movl $16, %edx
+    call 4f
+    leaq (%r10,%r8), %rsi
+    movq %r11, %rdx
+    subq %r8, %rdx
+    call 4f
+    addq $24, %rsp
+    vzeroupper
+    movl %edi, %eax
+    ret
+5:
+    call 4f
+    vzeroupper
+    movl %edi, %eax
+    ret
+# local: edi = state, rsi = p, rdx = n -> edi = state
+4:
+    testq %rdx, %rdx
+    jz 9f
+6:
+    movzbl (%rsi), %eax
+    xorl %eax, %edi
+    movl $8, %ecx
+7:
+    movl %edi, %eax
+    shrl $1, %edi
+    andl $1, %eax
+    negl %eax
+    andl $0xEDB88320, %eax
+    xorl %eax, %edi
+    decl %ecx
+    jnz 7b
+    incq %rsi
+    decq %rdx
+    jnz 6b
+9:
+    ret
+    .size k_crc32,.-k_crc32
+
+# C3a-2: buffered stdout for the print group.  k_pw_append(rsi = bytes,
+# rdx = length) appends to a private 8 KiB buffer and flushes it with one
+# write(2) when a record does not fit; k_pw_flush drains it.  The buffer
+# pointer is a PC-relative cell (the fill level lives at cell+8192 inside the
+# same anonymous map), so a runtime-free image would need a writable page and
+# keeps the direct write path instead.  No callee-saved register is touched:
+# the group is entered from arbitrary code.  The three 0x7f0000xx values are
+# displacement placeholders; the emitter rewrites them as data references.
+    .globl k_pw_append
+    .type k_pw_append,@function
+k_pw_append:
+    testq %rdx, %rdx
+    jz 9f
+    cmpq $8192, %rdx
+    ja 6f
+    pushq %rsi
+    pushq %rdx
+    movq 0x7f000002(%rip), %r9
+    testq %r9, %r9
+    jnz 2f
+    pushq %rsi
+    pushq %rdx
+    xorl %edi, %edi
+    movl $12288, %esi
+    movl $3, %edx
+    movl $34, %r10d
+    movq $-1, %r8
+    xorl %r9d, %r9d
+    movl $9, %eax
+    syscall
+    popq %rdx
+    popq %rsi
+    testq %rax, %rax
+    js 8f
+    movq %rax, 0x7f000003(%rip)
+    movq %rax, %r9
+2:
+    movq 8192(%r9), %r8
+    movl $8192, %ecx
+    subq %r8, %rcx
+    cmpq %rdx, %rcx
+    jae 3f
+    call pw_flush_local
+    xorl %r8d, %r8d
+    movq 0x7f000002(%rip), %r9
+3:
+    popq %rdx
+    popq %rsi
+    movq %r9, %rdi
+    addq %r8, %rdi
+    movq %r8, %rcx
+    addq %rdx, %rcx
+    movq %rcx, 8192(%r9)
+    movq %rdx, %rcx
+    testq %rcx, %rcx
+    jz 9f
+4:
+    movzbl (%rsi), %eax
+    movb %al, (%rdi)
+    incq %rsi
+    incq %rdi
+    decq %rcx
+    jnz 4b
+9:
+    ret
+6:
+    call pw_flush_local
+    movl $1, %edi
+    movl $1, %eax
+    syscall
+    ret
+8:
+    popq %rdx
+    popq %rsi
+    movl $1, %edi
+    movl $1, %eax
+    syscall
+    ret
+    .size k_pw_append,.-k_pw_append
+
+# Flush the pending bytes.  Entered from the append path (record does not
+# fit), from the exit stub and from halt; rsi and rdx are preserved because
+# the append path still needs them.
+pw_flush_local:
+    pushq %rsi
+    pushq %rdx
+    movq 0x7f000001(%rip), %r9
+    testq %r9, %r9
+    jz 2f
+    movq 8192(%r9), %rdx
+    testq %rdx, %rdx
+    jz 2f
+    movq %r9, %rsi
+    movl $1, %edi
+    movl $1, %eax
+    syscall
+    movq $0, 8192(%r9)
+2:
+    popq %rdx
+    popq %rsi
+    ret
+    .size pw_flush_local,.-pw_flush_local
+# C3a-2: the decimal printer body, up to and including the "fd" register load.
+# The write itself is emitted by the compiler (direct syscall or the buffer
+# pump) so both paths keep a 12-byte slot.  Division by ten is the reciprocal
+# (mulq) rather than a 64-bit div, which is ~3x the cost per digit.
+    .globl k_pi
+    .type k_pi,@function
+k_pi:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $48, %rsp
+    leaq -1(%rbp), %r9
+    movq $0, -40(%rbp)
+    testq %rax, %rax
+    jns 1f
+    negq %rax
+    movq $1, -40(%rbp)
+1:
+    movabsq $0xcccccccccccccccd, %rcx
+    jmp 3f
+2:
+    movq %rdx, %rax
+3:
+    movq %rax, %r11
+    mulq %rcx
+    shrq $3, %rdx
+    leaq (%rdx,%rdx,4), %rax
+    addq %rax, %rax
+    subq %rax, %r11
+    addb $48, %r11b
+    decq %r9
+    movb %r11b, (%r9)
+    testq %rdx, %rdx
+    jne 2b
+    cmpq $0, -40(%rbp)
+    je 4f
+    decq %r9
+    movb $45, (%r9)
+4:
+    movb $10, -1(%rbp)
+    movq %rbp, %rdx
+    subq %r9, %rdx
+    movq %r9, %rsi
+    movl $1, %edi
+    .size k_pi,.-k_pi
+
+# C3b-2b: four independent ChaCha20 blocks per bulk iteration. Two
+# 128-bit blocks share each YMM register; two register groups interleave
+# dependent additions/rotations. Byte-shuffle rotations save two instructions
+# each for the 8- and 16-bit cases. All masks remain inside this copied blob.
+# rdi = initial state, rsi = input, rdx = output, rcx = multiple of 128 bytes.
+# The library owns shorter tails. Exact in-place operation is supported.
+    .macro C_ROTL reg, l, r
+    .if \l == 16
+    vpshufb %ymm13, \reg, \reg
+    .elseif \l == 8
+    vpshufb %ymm14, \reg, \reg
+    .else
+    vpslld $\l, \reg, %ymm15
+    vpsrld $\r, \reg, \reg
+    vpor %ymm15, \reg, \reg
+    .endif
+    .endm
+    .macro C_QR a, b, c, d
+    vpaddd \b, \a, \a
+    vpxor \a, \d, \d
+    C_ROTL \d, 16, 16
+    vpaddd \d, \c, \c
+    vpxor \c, \b, \b
+    C_ROTL \b, 12, 20
+    vpaddd \b, \a, \a
+    vpxor \a, \d, \d
+    C_ROTL \d, 8, 24
+    vpaddd \d, \c, \c
+    vpxor \c, \b, \b
+    C_ROTL \b, 7, 25
+    .endm
+    .macro C_QR2
+    vpaddd %ymm1, %ymm0, %ymm0
+    vpaddd %ymm5, %ymm4, %ymm4
+    vpxor %ymm0, %ymm3, %ymm3
+    vpxor %ymm4, %ymm7, %ymm7
+    C_ROTL %ymm3, 16, 16
+    C_ROTL %ymm7, 16, 16
+    vpaddd %ymm3, %ymm2, %ymm2
+    vpaddd %ymm7, %ymm6, %ymm6
+    vpxor %ymm2, %ymm1, %ymm1
+    vpxor %ymm6, %ymm5, %ymm5
+    C_ROTL %ymm1, 12, 20
+    C_ROTL %ymm5, 12, 20
+    vpaddd %ymm1, %ymm0, %ymm0
+    vpaddd %ymm5, %ymm4, %ymm4
+    vpxor %ymm0, %ymm3, %ymm3
+    vpxor %ymm4, %ymm7, %ymm7
+    C_ROTL %ymm3, 8, 24
+    C_ROTL %ymm7, 8, 24
+    vpaddd %ymm3, %ymm2, %ymm2
+    vpaddd %ymm7, %ymm6, %ymm6
+    vpxor %ymm2, %ymm1, %ymm1
+    vpxor %ymm6, %ymm5, %ymm5
+    C_ROTL %ymm1, 7, 25
+    C_ROTL %ymm5, 7, 25
+    .endm
+    .macro C_DIAG b, c, d
+    vpshufd $0x39, \b, \b
+    vpshufd $0x4e, \c, \c
+    vpshufd $0x93, \d, \d
+    .endm
+    .macro C_UNDIAG b, c, d
+    vpshufd $0x93, \b, \b
+    vpshufd $0x4e, \c, \c
+    vpshufd $0x39, \d, \d
+    .endm
+    .macro C_STORE a, b, c, d, off
+    vpxor \off(%rsi), %xmm\a, %xmm15
+    vmovdqu %xmm15, \off(%rdx)
+    vpxor (\off+16)(%rsi), %xmm\b, %xmm15
+    vmovdqu %xmm15, (\off+16)(%rdx)
+    vpxor (\off+32)(%rsi), %xmm\c, %xmm15
+    vmovdqu %xmm15, (\off+32)(%rdx)
+    vpxor (\off+48)(%rsi), %xmm\d, %xmm15
+    vmovdqu %xmm15, (\off+48)(%rdx)
+    vextracti128 $1, %ymm\a, %xmm15
+    vpxor (\off+64)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+64)(%rdx)
+    vextracti128 $1, %ymm\b, %xmm15
+    vpxor (\off+80)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+80)(%rdx)
+    vextracti128 $1, %ymm\c, %xmm15
+    vpxor (\off+96)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+96)(%rdx)
+    vextracti128 $1, %ymm\d, %xmm15
+    vpxor (\off+112)(%rsi), %xmm15, %xmm15
+    vmovdqu %xmm15, (\off+112)(%rdx)
+    .endm
+    .globl k_chacha20
+    .type k_chacha20,@function
+k_chacha20:
+    endbr64
+    # Eight independent blocks in word lanes; original order on overlap.
+    cmpq $512,%rcx
+    jb .Lcha_base
+    mov %rcx,%r8
+    add %rsi,%r8
+    jc .Lcha_base
+    cmp %rsi,%rdx
+    je .Lcha8_state_guard
+    cmp %r8,%rdx
+    jae .Lcha8_state_guard
+    mov %rcx,%r8
+    add %rdx,%r8
+    jc .Lcha_base
+    cmp %rsi,%r8
+    ja .Lcha_base
+.Lcha8_state_guard:
+    mov %rcx,%r8
+    add %rdx,%r8
+    jc .Lcha_base
+    cmp %r8,%rdi
+    jae .Lcha8_start
+    lea 64(%rdi),%r9
+    cmp %r9,%rdx
+    jb .Lcha_base
+.Lcha8_start:
+    push %rbp
+    mov %rsp,%rbp
+    and $-32,%rsp
+    sub $640,%rsp
+    vmovdqu (%rdi),%ymm0
+    vmovdqu 32(%rdi),%ymm1
+    vmovdqa %ymm0,576(%rsp)
+    vmovdqa %ymm1,608(%rsp)
+.Lcha8_bulk:
+    vpbroadcastd 576(%rsp),%ymm0
+    vmovdqa %ymm0,0(%rsp)
+    vpbroadcastd 580(%rsp),%ymm1
+    vmovdqa %ymm1,32(%rsp)
+    vpbroadcastd 584(%rsp),%ymm2
+    vmovdqa %ymm2,64(%rsp)
+    vpbroadcastd 588(%rsp),%ymm3
+    vmovdqa %ymm3,96(%rsp)
+    vpbroadcastd 592(%rsp),%ymm4
+    vmovdqa %ymm4,128(%rsp)
+    vpbroadcastd 596(%rsp),%ymm5
+    vmovdqa %ymm5,160(%rsp)
+    vpbroadcastd 600(%rsp),%ymm6
+    vmovdqa %ymm6,192(%rsp)
+    vpbroadcastd 604(%rsp),%ymm7
+    vmovdqa %ymm7,224(%rsp)
+    vpbroadcastd 608(%rsp),%ymm8
+    vmovdqa %ymm8,256(%rsp)
+    vpbroadcastd 612(%rsp),%ymm9
+    vmovdqa %ymm9,288(%rsp)
+    vpbroadcastd 616(%rsp),%ymm10
+    vmovdqa %ymm10,320(%rsp)
+    vpbroadcastd 620(%rsp),%ymm11
+    vmovdqa %ymm11,352(%rsp)
+    vpbroadcastd 624(%rsp),%ymm12
+    vpaddd .Lcha8_inc(%rip),%ymm12,%ymm12
+    vmovdqa %ymm12,384(%rsp)
+    vpbroadcastd 628(%rsp),%ymm13
+    vmovdqa %ymm13,416(%rsp)
+    vpbroadcastd 632(%rsp),%ymm14
+    vmovdqa %ymm14,448(%rsp)
+    vpbroadcastd 636(%rsp),%ymm15
+    vmovdqa %ymm15,480(%rsp)
+    # One schedule word stays in scratch so ymm13 is a permanent rotate temp.
+    vmovdqa %ymm13,512(%rsp)
+    mov $10,%eax
+.Lcha8_round:
+    vpaddd %ymm4,%ymm0,%ymm0
+    vpxor %ymm0,%ymm12,%ymm12
+    vpshufb .Lcha8_rot16(%rip),%ymm12,%ymm12
+    vpaddd %ymm12,%ymm8,%ymm8
+    vpxor %ymm8,%ymm4,%ymm4
+    vpslld $12,%ymm4,%ymm13
+    vpsrld $20,%ymm4,%ymm4
+    vpor %ymm13,%ymm4,%ymm4
+    vpaddd %ymm4,%ymm0,%ymm0
+    vpxor %ymm0,%ymm12,%ymm12
+    vpshufb .Lcha8_rot8(%rip),%ymm12,%ymm12
+    vpaddd %ymm12,%ymm8,%ymm8
+    vpxor %ymm8,%ymm4,%ymm4
+    vpslld $7,%ymm4,%ymm13
+    vpsrld $25,%ymm4,%ymm4
+    vpor %ymm13,%ymm4,%ymm4
+    vmovdqa %ymm0,544(%rsp)
+    vmovdqa 512(%rsp),%ymm0
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpxor %ymm1,%ymm0,%ymm0
+    vpshufb .Lcha8_rot16(%rip),%ymm0,%ymm0
+    vpaddd %ymm0,%ymm9,%ymm9
+    vpxor %ymm9,%ymm5,%ymm5
+    vpslld $12,%ymm5,%ymm13
+    vpsrld $20,%ymm5,%ymm5
+    vpor %ymm13,%ymm5,%ymm5
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpxor %ymm1,%ymm0,%ymm0
+    vpshufb .Lcha8_rot8(%rip),%ymm0,%ymm0
+    vpaddd %ymm0,%ymm9,%ymm9
+    vpxor %ymm9,%ymm5,%ymm5
+    vpslld $7,%ymm5,%ymm13
+    vpsrld $25,%ymm5,%ymm5
+    vpor %ymm13,%ymm5,%ymm5
+    vmovdqa %ymm0,512(%rsp)
+    vmovdqa 544(%rsp),%ymm0
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpxor %ymm2,%ymm14,%ymm14
+    vpshufb .Lcha8_rot16(%rip),%ymm14,%ymm14
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpxor %ymm10,%ymm6,%ymm6
+    vpslld $12,%ymm6,%ymm13
+    vpsrld $20,%ymm6,%ymm6
+    vpor %ymm13,%ymm6,%ymm6
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpxor %ymm2,%ymm14,%ymm14
+    vpshufb .Lcha8_rot8(%rip),%ymm14,%ymm14
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpxor %ymm10,%ymm6,%ymm6
+    vpslld $7,%ymm6,%ymm13
+    vpsrld $25,%ymm6,%ymm6
+    vpor %ymm13,%ymm6,%ymm6
+    vpaddd %ymm7,%ymm3,%ymm3
+    vpxor %ymm3,%ymm15,%ymm15
+    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
+    vpaddd %ymm15,%ymm11,%ymm11
+    vpxor %ymm11,%ymm7,%ymm7
+    vpslld $12,%ymm7,%ymm13
+    vpsrld $20,%ymm7,%ymm7
+    vpor %ymm13,%ymm7,%ymm7
+    vpaddd %ymm7,%ymm3,%ymm3
+    vpxor %ymm3,%ymm15,%ymm15
+    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
+    vpaddd %ymm15,%ymm11,%ymm11
+    vpxor %ymm11,%ymm7,%ymm7
+    vpslld $7,%ymm7,%ymm13
+    vpsrld $25,%ymm7,%ymm7
+    vpor %ymm13,%ymm7,%ymm7
+    vpaddd %ymm5,%ymm0,%ymm0
+    vpxor %ymm0,%ymm15,%ymm15
+    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpxor %ymm10,%ymm5,%ymm5
+    vpslld $12,%ymm5,%ymm13
+    vpsrld $20,%ymm5,%ymm5
+    vpor %ymm13,%ymm5,%ymm5
+    vpaddd %ymm5,%ymm0,%ymm0
+    vpxor %ymm0,%ymm15,%ymm15
+    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpxor %ymm10,%ymm5,%ymm5
+    vpslld $7,%ymm5,%ymm13
+    vpsrld $25,%ymm5,%ymm5
+    vpor %ymm13,%ymm5,%ymm5
+    vpaddd %ymm6,%ymm1,%ymm1
+    vpxor %ymm1,%ymm12,%ymm12
+    vpshufb .Lcha8_rot16(%rip),%ymm12,%ymm12
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpxor %ymm11,%ymm6,%ymm6
+    vpslld $12,%ymm6,%ymm13
+    vpsrld $20,%ymm6,%ymm6
+    vpor %ymm13,%ymm6,%ymm6
+    vpaddd %ymm6,%ymm1,%ymm1
+    vpxor %ymm1,%ymm12,%ymm12
+    vpshufb .Lcha8_rot8(%rip),%ymm12,%ymm12
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpxor %ymm11,%ymm6,%ymm6
+    vpslld $7,%ymm6,%ymm13
+    vpsrld $25,%ymm6,%ymm6
+    vpor %ymm13,%ymm6,%ymm6
+    vmovdqa %ymm0,544(%rsp)
+    vmovdqa 512(%rsp),%ymm0
+    vpaddd %ymm7,%ymm2,%ymm2
+    vpxor %ymm2,%ymm0,%ymm0
+    vpshufb .Lcha8_rot16(%rip),%ymm0,%ymm0
+    vpaddd %ymm0,%ymm8,%ymm8
+    vpxor %ymm8,%ymm7,%ymm7
+    vpslld $12,%ymm7,%ymm13
+    vpsrld $20,%ymm7,%ymm7
+    vpor %ymm13,%ymm7,%ymm7
+    vpaddd %ymm7,%ymm2,%ymm2
+    vpxor %ymm2,%ymm0,%ymm0
+    vpshufb .Lcha8_rot8(%rip),%ymm0,%ymm0
+    vpaddd %ymm0,%ymm8,%ymm8
+    vpxor %ymm8,%ymm7,%ymm7
+    vpslld $7,%ymm7,%ymm13
+    vpsrld $25,%ymm7,%ymm7
+    vpor %ymm13,%ymm7,%ymm7
+    vmovdqa %ymm0,512(%rsp)
+    vmovdqa 544(%rsp),%ymm0
+    vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm3,%ymm14,%ymm14
+    vpshufb .Lcha8_rot16(%rip),%ymm14,%ymm14
+    vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm9,%ymm4,%ymm4
+    vpslld $12,%ymm4,%ymm13
+    vpsrld $20,%ymm4,%ymm4
+    vpor %ymm13,%ymm4,%ymm4
+    vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm3,%ymm14,%ymm14
+    vpshufb .Lcha8_rot8(%rip),%ymm14,%ymm14
+    vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm9,%ymm4,%ymm4
+    vpslld $7,%ymm4,%ymm13
+    vpsrld $25,%ymm4,%ymm4
+    vpor %ymm13,%ymm4,%ymm4
+    sub $1,%eax
+    jne .Lcha8_round
+    vmovdqa 512(%rsp),%ymm13
+    vpaddd 0(%rsp),%ymm0,%ymm0
+    vmovdqa %ymm0,0(%rsp)
+    vpaddd 32(%rsp),%ymm1,%ymm1
+    vmovdqa %ymm1,32(%rsp)
+    vpaddd 64(%rsp),%ymm2,%ymm2
+    vmovdqa %ymm2,64(%rsp)
+    vpaddd 96(%rsp),%ymm3,%ymm3
+    vmovdqa %ymm3,96(%rsp)
+    vpaddd 128(%rsp),%ymm4,%ymm4
+    vmovdqa %ymm4,128(%rsp)
+    vpaddd 160(%rsp),%ymm5,%ymm5
+    vmovdqa %ymm5,160(%rsp)
+    vpaddd 192(%rsp),%ymm6,%ymm6
+    vmovdqa %ymm6,192(%rsp)
+    vpaddd 224(%rsp),%ymm7,%ymm7
+    vmovdqa %ymm7,224(%rsp)
+    vpaddd 256(%rsp),%ymm8,%ymm8
+    vmovdqa %ymm8,256(%rsp)
+    vpaddd 288(%rsp),%ymm9,%ymm9
+    vmovdqa %ymm9,288(%rsp)
+    vpaddd 320(%rsp),%ymm10,%ymm10
+    vmovdqa %ymm10,320(%rsp)
+    vpaddd 352(%rsp),%ymm11,%ymm11
+    vmovdqa %ymm11,352(%rsp)
+    vpaddd 384(%rsp),%ymm12,%ymm12
+    vmovdqa %ymm12,384(%rsp)
+    vpaddd 416(%rsp),%ymm13,%ymm13
+    vmovdqa %ymm13,416(%rsp)
+    vpaddd 448(%rsp),%ymm14,%ymm14
+    vmovdqa %ymm14,448(%rsp)
+    vpaddd 480(%rsp),%ymm15,%ymm15
+    vmovdqa %ymm15,480(%rsp)
+    vmovdqa 0(%rsp),%ymm0
+    vmovdqa 32(%rsp),%ymm1
+    vmovdqa 64(%rsp),%ymm2
+    vmovdqa 96(%rsp),%ymm3
+    vmovdqa 128(%rsp),%ymm4
+    vmovdqa 160(%rsp),%ymm5
+    vmovdqa 192(%rsp),%ymm6
+    vmovdqa 224(%rsp),%ymm7
+    vpunpckldq %ymm1,%ymm0,%ymm8
+    vpunpckhdq %ymm1,%ymm0,%ymm9
+    vpunpckldq %ymm3,%ymm2,%ymm10
+    vpunpckhdq %ymm3,%ymm2,%ymm11
+    vpunpckldq %ymm5,%ymm4,%ymm12
+    vpunpckhdq %ymm5,%ymm4,%ymm13
+    vpunpckldq %ymm7,%ymm6,%ymm14
+    vpunpckhdq %ymm7,%ymm6,%ymm15
+    vpunpcklqdq %ymm10,%ymm8,%ymm0
+    vpunpckhqdq %ymm10,%ymm8,%ymm1
+    vpunpcklqdq %ymm11,%ymm9,%ymm2
+    vpunpckhqdq %ymm11,%ymm9,%ymm3
+    vpunpcklqdq %ymm14,%ymm12,%ymm4
+    vpunpckhqdq %ymm14,%ymm12,%ymm5
+    vpunpcklqdq %ymm15,%ymm13,%ymm6
+    vpunpckhqdq %ymm15,%ymm13,%ymm7
+    vperm2i128 $32,%ymm4,%ymm0,%ymm8
+    vpxor 0(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,0(%rdx)
+    vperm2i128 $49,%ymm4,%ymm0,%ymm8
+    vpxor 256(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,256(%rdx)
+    vperm2i128 $32,%ymm5,%ymm1,%ymm8
+    vpxor 64(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,64(%rdx)
+    vperm2i128 $49,%ymm5,%ymm1,%ymm8
+    vpxor 320(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,320(%rdx)
+    vperm2i128 $32,%ymm6,%ymm2,%ymm8
+    vpxor 128(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,128(%rdx)
+    vperm2i128 $49,%ymm6,%ymm2,%ymm8
+    vpxor 384(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,384(%rdx)
+    vperm2i128 $32,%ymm7,%ymm3,%ymm8
+    vpxor 192(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,192(%rdx)
+    vperm2i128 $49,%ymm7,%ymm3,%ymm8
+    vpxor 448(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,448(%rdx)
+    vmovdqa 256(%rsp),%ymm0
+    vmovdqa 288(%rsp),%ymm1
+    vmovdqa 320(%rsp),%ymm2
+    vmovdqa 352(%rsp),%ymm3
+    vmovdqa 384(%rsp),%ymm4
+    vmovdqa 416(%rsp),%ymm5
+    vmovdqa 448(%rsp),%ymm6
+    vmovdqa 480(%rsp),%ymm7
+    vpunpckldq %ymm1,%ymm0,%ymm8
+    vpunpckhdq %ymm1,%ymm0,%ymm9
+    vpunpckldq %ymm3,%ymm2,%ymm10
+    vpunpckhdq %ymm3,%ymm2,%ymm11
+    vpunpckldq %ymm5,%ymm4,%ymm12
+    vpunpckhdq %ymm5,%ymm4,%ymm13
+    vpunpckldq %ymm7,%ymm6,%ymm14
+    vpunpckhdq %ymm7,%ymm6,%ymm15
+    vpunpcklqdq %ymm10,%ymm8,%ymm0
+    vpunpckhqdq %ymm10,%ymm8,%ymm1
+    vpunpcklqdq %ymm11,%ymm9,%ymm2
+    vpunpckhqdq %ymm11,%ymm9,%ymm3
+    vpunpcklqdq %ymm14,%ymm12,%ymm4
+    vpunpckhqdq %ymm14,%ymm12,%ymm5
+    vpunpcklqdq %ymm15,%ymm13,%ymm6
+    vpunpckhqdq %ymm15,%ymm13,%ymm7
+    vperm2i128 $32,%ymm4,%ymm0,%ymm8
+    vpxor 32(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,32(%rdx)
+    vperm2i128 $49,%ymm4,%ymm0,%ymm8
+    vpxor 288(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,288(%rdx)
+    vperm2i128 $32,%ymm5,%ymm1,%ymm8
+    vpxor 96(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,96(%rdx)
+    vperm2i128 $49,%ymm5,%ymm1,%ymm8
+    vpxor 352(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,352(%rdx)
+    vperm2i128 $32,%ymm6,%ymm2,%ymm8
+    vpxor 160(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,160(%rdx)
+    vperm2i128 $49,%ymm6,%ymm2,%ymm8
+    vpxor 416(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,416(%rdx)
+    vperm2i128 $32,%ymm7,%ymm3,%ymm8
+    vpxor 224(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,224(%rdx)
+    vperm2i128 $49,%ymm7,%ymm3,%ymm8
+    vpxor 480(%rsi),%ymm8,%ymm8
+    vmovdqu %ymm8,480(%rdx)
+    addl $8,624(%rsp)
+    add $512,%rsi
+    add $512,%rdx
+    sub $512,%rcx
+    cmp $512,%rcx
+    jae .Lcha8_bulk
+    cmp $128,%rcx
+    jb .Lcha8_wipe
+    lea 576(%rsp),%rdi
+    call .Lcha_base
+.Lcha8_wipe:
+    vpxor %ymm0,%ymm0,%ymm0
+    vmovdqa %ymm0,0(%rsp)
+    vmovdqa %ymm0,32(%rsp)
+    vmovdqa %ymm0,64(%rsp)
+    vmovdqa %ymm0,96(%rsp)
+    vmovdqa %ymm0,128(%rsp)
+    vmovdqa %ymm0,160(%rsp)
+    vmovdqa %ymm0,192(%rsp)
+    vmovdqa %ymm0,224(%rsp)
+    vmovdqa %ymm0,256(%rsp)
+    vmovdqa %ymm0,288(%rsp)
+    vmovdqa %ymm0,320(%rsp)
+    vmovdqa %ymm0,352(%rsp)
+    vmovdqa %ymm0,384(%rsp)
+    vmovdqa %ymm0,416(%rsp)
+    vmovdqa %ymm0,448(%rsp)
+    vmovdqa %ymm0,480(%rsp)
+    vmovdqa %ymm0,512(%rsp)
+    vmovdqa %ymm0,544(%rsp)
+    vmovdqa %ymm0,576(%rsp)
+    vmovdqa %ymm0,608(%rsp)
+    vzeroall
+    mov %rbp,%rsp
+    pop %rbp
+    ret
+    .balign 32
+.Lcha8_inc:
+    .long 0,1,2,3,4,5,6,7
+.Lcha8_rot16:
+    .byte 2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13
+.Lcha8_rot8:
+    .byte 3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14,3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14
+.Lcha_base:
+    cmpq $128, %rcx
+    jb .Lcha_done
+    vbroadcasti128 (%rdi), %ymm8
+    vbroadcasti128 16(%rdi), %ymm9
+    vbroadcasti128 32(%rdi), %ymm10
+    vbroadcasti128 48(%rdi), %ymm11
+    vpaddd .Lcha_inc1(%rip), %ymm11, %ymm11
+    vbroadcasti128 .Lcha_rot16(%rip), %ymm13
+    vbroadcasti128 .Lcha_rot8(%rip), %ymm14
+.Lcha_bulk:
+    cmpq $256, %rcx
+    jb .Lcha_tail
+    vmovdqa %ymm8, %ymm0
+    vmovdqa %ymm9, %ymm1
+    vmovdqa %ymm10, %ymm2
+    vmovdqa %ymm11, %ymm3
+    vmovdqa %ymm8, %ymm4
+    vmovdqa %ymm9, %ymm5
+    vmovdqa %ymm10, %ymm6
+    vpaddd .Lcha_inc2(%rip), %ymm11, %ymm12
+    vmovdqa %ymm12, %ymm7
+    movl $10, %eax
+    .p2align 4
+.Lcha_round4:
+    C_QR2
+    C_DIAG %ymm1, %ymm2, %ymm3
+    C_DIAG %ymm5, %ymm6, %ymm7
+    C_QR2
+    C_UNDIAG %ymm1, %ymm2, %ymm3
+    C_UNDIAG %ymm5, %ymm6, %ymm7
+    subl $1, %eax
+    jne .Lcha_round4
+    vpaddd %ymm8, %ymm0, %ymm0
+    vpaddd %ymm9, %ymm1, %ymm1
+    vpaddd %ymm10, %ymm2, %ymm2
+    vpaddd %ymm11, %ymm3, %ymm3
+    vpaddd %ymm8, %ymm4, %ymm4
+    vpaddd %ymm9, %ymm5, %ymm5
+    vpaddd %ymm10, %ymm6, %ymm6
+    vpaddd %ymm12, %ymm7, %ymm7
+    C_STORE 0, 1, 2, 3, 0
+    C_STORE 4, 5, 6, 7, 128
+    vpaddd .Lcha_inc4(%rip), %ymm11, %ymm11
+    addq $256, %rsi
+    addq $256, %rdx
+    subq $256, %rcx
+    jmp .Lcha_bulk
+.Lcha_tail:
+    cmpq $128, %rcx
+    jb .Lcha_done
+    vmovdqa %ymm8, %ymm0
+    vmovdqa %ymm9, %ymm1
+    vmovdqa %ymm10, %ymm2
+    vmovdqa %ymm11, %ymm3
+    movl $10, %eax
+.Lcha_round2:
+    C_QR %ymm0, %ymm1, %ymm2, %ymm3
+    C_DIAG %ymm1, %ymm2, %ymm3
+    C_QR %ymm0, %ymm1, %ymm2, %ymm3
+    C_UNDIAG %ymm1, %ymm2, %ymm3
+    subl $1, %eax
+    jne .Lcha_round2
+    vpaddd %ymm8, %ymm0, %ymm0
+    vpaddd %ymm9, %ymm1, %ymm1
+    vpaddd %ymm10, %ymm2, %ymm2
+    vpaddd %ymm11, %ymm3, %ymm3
+    C_STORE 0, 1, 2, 3, 0
+.Lcha_done:
+    vzeroupper
+    ret
+    .balign 16
+.Lcha_rot16:
+    .byte 2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13
+.Lcha_rot8:
+    .byte 3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14
+.Lcha_inc1:
+    .long 0,0,0,0,1,0,0,0
+.Lcha_inc2:
+    .long 2,0,0,0,2,0,0,0
+.Lcha_inc4:
+    .long 4,0,0,0,4,0,0,0
+    .size k_chacha20,.-k_chacha20
+
+# Shared AVX2 availability with OS-managed XMM/YMM state validation.
+    .globl k_avx2cap
+    .type k_avx2cap,@function
+k_avx2cap:
+    endbr64
+    pushq %rbx
+    xorl %eax, %eax
+    cpuid
+    cmpl $7, %eax
+    jb .Lavx_no
+    movl $1, %eax
+    cpuid
+    andl $0x1c000000, %ecx
+    cmpl $0x1c000000, %ecx
+    jne .Lavx_no
+    xorl %ecx, %ecx
+    xgetbv
+    andl $6, %eax
+    cmpl $6, %eax
+    jne .Lavx_no
+    movl $7, %eax
+    xorl %ecx, %ecx
+    cpuid
+    testl $32, %ebx
+    setne %al
+    movzbl %al, %eax
+    popq %rbx
+    ret
+.Lavx_no:
+    xorl %eax, %eax
+    popq %rbx
+    ret
+    .size k_avx2cap,.-k_avx2cap
+
+    .section .note.GNU-stack,"",@progbits
+

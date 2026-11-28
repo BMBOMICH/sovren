@@ -1,0 +1,35 @@
+use core/base
+# pad line so main is not first
+num_text n:
+    unsafe:
+        return as text _sov_num_text(n)
+u16_at p off:
+    unsafe:
+        a: peek_byte(p, off)
+        b: peek_byte(p, off + 1)
+        return a + b * 256
+u32_at p off:
+    unsafe:
+        a: peek_byte(p, off)
+        b: peek_byte(p, off + 1)
+        c: peek_byte(p, off + 2)
+        d: peek_byte(p, off + 3)
+        return a + b * 256 + c * 65536 + d * 16777216
+poke_u16 p off v:
+    unsafe:
+        poke_byte(p, off, v % 256)
+        poke_byte(p, off + 1, (v / 256) % 256)
+        return v
+poke_u32 p off v:
+    unsafe:
+        poke_byte(p, off, v % 256)
+        v: v / 256
+        poke_byte(p, off + 1, v % 256)
+        v: v / 256
+        poke_byte(p, off + 2, v % 256)
+        v: v / 256
+        poke_byte(p, off + 3, v % 256)
+        return 1
+htons v:
+    unsafe:
+        return (v % 256) * 256 + (v / 256)

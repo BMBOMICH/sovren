@@ -1,0 +1,29 @@
+# Goose-16 workload: bytecode interpreter loop over 1M dispatch steps.
+main:
+    unsafe:
+        prog: _sov_alloc(64)
+    unsafe:
+        poke_byte(prog, 0, 1)
+    unsafe:
+        poke_byte(prog, 1, 2)
+    unsafe:
+        poke_byte(prog, 2, 3)
+    unsafe:
+        poke_byte(prog, 3, 0)
+    acc: 0
+    pc: 0
+    i: 0
+    as long as i < 1000000
+        unsafe:
+            op: peek_byte(prog, pc)
+        if op is 1
+            acc: acc + 3
+        if op is 2
+            acc: acc + 5
+        if op is 3
+            acc: acc + 7
+        pc: pc + 1
+        if pc >= 3
+            pc: 0
+        i: i + 1
+    print acc

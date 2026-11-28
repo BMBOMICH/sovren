@@ -1,79 +1,336 @@
 # unsafe-module
 use kusb
-bad m:
+badn: 0
+fixture_fail m:
     print m
     badn: badn + 1
 main:
-    include inc/px00.sov 2767 6 (hid hid hid hid 25 hid hid)
-    hid + 7: poke_raw8 i, 0: 128 50 9 4 ;; hid + 12: poke_raw8 i, 0: 0 1 3 1 1
-    hid + 18: poke_raw8 i, 0: 7 5 129 3 ;; poke_raw16(hid + 22, 0, 8)
-    poke_raw8(hid + 24, 0, 10)
-    if kusb_configuration_classes(hid, 25) != KUSB_CLASS_HID -> bad('valid HID')
-    include inc/px00.sov 2767 6 (storage storage storage storage 32 storage storage)
-    storage + 7: poke_raw8 i, 0: 128 50 9 4 ;; storage + 13: poke_raw8 i, 0: 2 8 6 80
-    storage + 18: poke_raw8 i, 0: 7 5 2 2 ;; poke_raw16(storage + 22, 0, 64)
-    storage + 25: poke_raw8 i, 0: 7 5 129 2 ;; poke_raw16(storage + 29, 0, 64)
-    info: _sov_alloc(64)
-    if kusb_configuration_parse(storage, 32, info) != KUSB_CLASS_STORAGE -> bad('valid storage')
-    if peek_raw64(info + 8, 0) != 1 -> bad('configuration value')
-    if peek_raw64(info + 16, 0) != 129 -> bad('storage IN address')
-    if peek_raw64(info + 24, 0) != 2 -> bad('storage OUT address')
-    if peek_raw64(info + 32, 0) != 64 -> bad('storage IN packet')
-    if peek_raw64(info + 40, 0) != 64 -> bad('storage OUT packet')
-    if kusb_interface_token(hid, 25, 3) != 1 -> bad('HID interface token')
-    poke_raw8(storage + 11, 0, 3)
-    if kusb_interface_token(storage, 32, 8) != 4 -> bad('storage interface token')
-    if kusb_interface_token(storage, 32, 3) != 0 -> bad('missing interface token')
-    if kusb_setup_mass_reset(4) != 12884967201 -> bad('mass reset setup')
-    if kusb_setup_mass_reset(0) != 0 -> bad('mass reset interface')
-    if kusb_setup_clear_halt(2) != 8589934850 -> bad('clear OUT halt setup')
-    if kusb_setup_clear_halt(129) != 554050781442 -> bad('clear IN halt setup')
-    if kusb_setup_clear_halt(128) != 0 -> bad('endpoint zero halt')
-    if kusb_setup_clear_halt(18) != 0 -> bad('reserved endpoint bits')
-    poke_raw8(storage + 11, 0, 0) ;; poke_raw16(hid + 2, 0, 24)
-    if kusb_configuration_parse(hid, 25, info) != 0 -> bad('total mismatch')
-    if peek_raw64(info, 0) != 0 -> bad('malformed output not cleared')
-    if peek_raw64(info + 16, 0) != 0 -> bad('malformed endpoints not cleared')
-    poke_raw16(hid + 2, 0, 25) ;; poke_raw8(hid + 18, 0, 0)
-    if kusb_configuration_classes(hid, 25) != 0 -> bad('zero item length')
-    hid + 18: poke_raw8 i * 3, 0: 7 2
-    if kusb_configuration_classes(hid, 25) != 0 -> bad('HID bulk endpoint')
-    poke_raw8(hid + 21, 0, 3) ;; poke_raw8(hid + 20, 0, 128)
-    if kusb_configuration_classes(hid, 25) != 0 -> bad('endpoint zero')
-    poke_raw8(hid + 20, 0, 129) ;; poke_raw8(hid + 4, 0, 2)
-    if kusb_configuration_classes(hid, 25) != 0 -> bad('interface count')
-    poke_raw8(hid + 4, 0, 1) ;; poke_raw16(hid + 2, 0, 26)
-    poke_raw8(hid + 25, 0, 1)
-    if kusb_configuration_classes(hid, 26) != 0 -> bad('truncated item')
-    bot: _sov_alloc(64) ;; poke_raw8(bot + 15, 0, 18)
-    if kusb_bot_cbw(bot, 77, 36, 1, 6) != 1 -> bad('BOT CBW')
-    if peek_raw32(bot, 0) != 1128420181 -> bad('BOT CBW signature')
-    if peek_raw32(bot + 4, 0) != 77 -> bad('BOT CBW tag')
-    if peek_raw8(bot + 12, 0) != 128 -> bad('BOT CBW direction')
-    if peek_raw8(bot + 15, 0) != 18 -> bad('BOT CDB overwritten')
-    csw: bot + 32 ;; poke_raw32(csw, 0, 1396855637)
-    csw + 4: poke_raw32 i * 4, 0: 77 0 ;; poke_raw8(csw + 12, 0, 0)
-    if kusb_bot_csw(csw, 77, 36) != 1 -> bad('BOT CSW success')
-    poke_raw32(csw + 8, 0, 36) ;; poke_raw8(csw + 12, 0, 1)
-    if kusb_bot_csw(csw, 77, 36) != 2 -> bad('BOT CSW command failure')
-    poke_raw32(csw + 8, 0, 37)
-    if kusb_bot_csw(csw, 77, 36) != 0 -> bad('BOT CSW bad residue')
-    poke_raw32(csw + 8, 0, 0) ;; poke_raw8(csw + 12, 0, 2)
-    if kusb_bot_csw(csw, 77, 36) != 0 -> bad('BOT CSW phase error')
-    sense: _sov_alloc(18) ;; poke_raw8(sense, 0, 112)
-    sense + 2: poke_raw8 i * 10, 0: 5 33
-    if kusb_scsi_sense_matches(sense, 18, 5, 33) != 1 -> bad('SCSI sense')
-    if kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_FAIL -> bad('illegal request policy')
-    sense + 2: poke_raw8 i * 10, 0: 2 58
-    if kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_NO_MEDIA -> bad('no media policy')
-    sense + 12: poke_raw8 i, 0: 4 1
-    if kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_RETRY -> bad('becoming ready policy')
-    if kusb_scsi_sense_action(sense, 18, 3) != KUSB_SCSI_RESET -> bad('ready retry budget')
-    poke_raw8(sense + 2, 0, 6)
-    if kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_MEDIA_CHANGED -> bad('unit attention policy')
-    sense + 2: poke_raw8 i * 10, 0: 5 32
-    if kusb_scsi_sense_matches(sense, 18, 5, 33) != 0 -> bad('SCSI wrong sense')
-    be: _sov_alloc(4) ;; poke_raw8(be, 0, 18)
-    be + 1: poke_raw8 i, 0: 52 86 120
-    if kusb_be32(be) != 305419896 -> bad('big endian word')
+    unsafe:
+        hid: _sov_alloc(64)
+    unsafe:
+        poke_raw8(hid, 0, 9)
+    unsafe:
+        poke_raw8(hid + 1, 0, 2)
+    unsafe:
+        poke_raw16(hid + 2, 0, 25)
+    unsafe:
+        poke_raw8(hid + 4, 0, 1)
+    unsafe:
+        poke_raw8(hid + 5, 0, 1)
+    unsafe:
+        poke_raw8(hid + 7 + (0), 0, 128)
+    unsafe:
+        poke_raw8(hid + 7 + (1), 0, 50)
+    unsafe:
+        poke_raw8(hid + 7 + (2), 0, 9)
+    unsafe:
+        poke_raw8(hid + 7 + (3), 0, 4)
+    unsafe:
+        poke_raw8(hid + 12 + (0), 0, 0)
+    unsafe:
+        poke_raw8(hid + 12 + (1), 0, 1)
+    unsafe:
+        poke_raw8(hid + 12 + (2), 0, 3)
+    unsafe:
+        poke_raw8(hid + 12 + (3), 0, 1)
+    unsafe:
+        poke_raw8(hid + 12 + (4), 0, 1)
+    unsafe:
+        poke_raw8(hid + 18 + (0), 0, 7)
+    unsafe:
+        poke_raw8(hid + 18 + (1), 0, 5)
+    unsafe:
+        poke_raw8(hid + 18 + (2), 0, 129)
+    unsafe:
+        poke_raw8(hid + 18 + (3), 0, 3)
+    unsafe:
+        poke_raw16(hid + 22, 0, 8)
+    unsafe:
+        poke_raw8(hid + 24, 0, 10)
+    unsafe:
+        _fixture_predicate_97: kusb_configuration_classes(hid, 25) != KUSB_CLASS_HID
+    if _fixture_predicate_97
+        fixture_fail('valid HID')
+    unsafe:
+        storage: _sov_alloc(64)
+    unsafe:
+        poke_raw8(storage, 0, 9)
+    unsafe:
+        poke_raw8(storage + 1, 0, 2)
+    unsafe:
+        poke_raw16(storage + 2, 0, 32)
+    unsafe:
+        poke_raw8(storage + 4, 0, 1)
+    unsafe:
+        poke_raw8(storage + 5, 0, 1)
+    unsafe:
+        poke_raw8(storage + 7 + (0), 0, 128)
+    unsafe:
+        poke_raw8(storage + 7 + (1), 0, 50)
+    unsafe:
+        poke_raw8(storage + 7 + (2), 0, 9)
+    unsafe:
+        poke_raw8(storage + 7 + (3), 0, 4)
+    unsafe:
+        poke_raw8(storage + 13 + (0), 0, 2)
+    unsafe:
+        poke_raw8(storage + 13 + (1), 0, 8)
+    unsafe:
+        poke_raw8(storage + 13 + (2), 0, 6)
+    unsafe:
+        poke_raw8(storage + 13 + (3), 0, 80)
+    unsafe:
+        poke_raw8(storage + 18 + (0), 0, 7)
+    unsafe:
+        poke_raw8(storage + 18 + (1), 0, 5)
+    unsafe:
+        poke_raw8(storage + 18 + (2), 0, 2)
+    unsafe:
+        poke_raw8(storage + 18 + (3), 0, 2)
+    unsafe:
+        poke_raw16(storage + 22, 0, 64)
+    unsafe:
+        poke_raw8(storage + 25 + (0), 0, 7)
+    unsafe:
+        poke_raw8(storage + 25 + (1), 0, 5)
+    unsafe:
+        poke_raw8(storage + 25 + (2), 0, 129)
+    unsafe:
+        poke_raw8(storage + 25 + (3), 0, 2)
+    unsafe:
+        poke_raw16(storage + 29, 0, 64)
+    unsafe:
+        info: _sov_alloc(64)
+    unsafe:
+        _fixture_predicate_118: kusb_configuration_parse(storage, 32, info) != KUSB_CLASS_STORAGE
+    if _fixture_predicate_118
+        fixture_fail('valid storage')
+    unsafe:
+        _fixture_predicate_111: peek_raw64(info + 8, 0) != 1
+    if _fixture_predicate_111
+        fixture_fail('configuration value')
+    unsafe:
+        _fixture_predicate_112: peek_raw64(info + 16, 0) != 129
+    if _fixture_predicate_112
+        fixture_fail('storage IN address')
+    unsafe:
+        _fixture_predicate_113: peek_raw64(info + 24, 0) != 2
+    if _fixture_predicate_113
+        fixture_fail('storage OUT address')
+    unsafe:
+        _fixture_predicate_114: peek_raw64(info + 32, 0) != 64
+    if _fixture_predicate_114
+        fixture_fail('storage IN packet')
+    unsafe:
+        _fixture_predicate_115: peek_raw64(info + 40, 0) != 64
+    if _fixture_predicate_115
+        fixture_fail('storage OUT packet')
+    unsafe:
+        _fixture_predicate_120: kusb_interface_token(hid, 25, 3) != 1
+    if _fixture_predicate_120
+        fixture_fail('HID interface token')
+    unsafe:
+        poke_raw8(storage + 11, 0, 3)
+    unsafe:
+        _fixture_predicate_121: kusb_interface_token(storage, 32, 8) != 4
+    if _fixture_predicate_121
+        fixture_fail('storage interface token')
+    unsafe:
+        _fixture_predicate_122: kusb_interface_token(storage, 32, 3) != 0
+    if _fixture_predicate_122
+        fixture_fail('missing interface token')
+    if kusb_setup_mass_reset(4) != 12884967201
+        fixture_fail('mass reset setup')
+    if kusb_setup_mass_reset(0) != 0
+        fixture_fail('mass reset interface')
+    if kusb_setup_clear_halt(2) != 8589934850
+        fixture_fail('clear OUT halt setup')
+    if kusb_setup_clear_halt(129) != 554050781442
+        fixture_fail('clear IN halt setup')
+    if kusb_setup_clear_halt(128) != 0
+        fixture_fail('endpoint zero halt')
+    if kusb_setup_clear_halt(18) != 0
+        fixture_fail('reserved endpoint bits')
+    unsafe:
+        poke_raw8(storage + 11, 0, 0)
+    unsafe:
+        poke_raw16(hid + 2, 0, 24)
+    unsafe:
+        _fixture_predicate_119: kusb_configuration_parse(hid, 25, info) != 0
+    if _fixture_predicate_119
+        fixture_fail('total mismatch')
+    unsafe:
+        _fixture_predicate_116: peek_raw64(info, 0) != 0
+    if _fixture_predicate_116
+        fixture_fail('malformed output not cleared')
+    unsafe:
+        _fixture_predicate_117: peek_raw64(info + 16, 0) != 0
+    if _fixture_predicate_117
+        fixture_fail('malformed endpoints not cleared')
+    unsafe:
+        poke_raw16(hid + 2, 0, 25)
+    unsafe:
+        poke_raw8(hid + 18, 0, 0)
+    unsafe:
+        _fixture_predicate_98: kusb_configuration_classes(hid, 25) != 0
+    if _fixture_predicate_98
+        fixture_fail('zero item length')
+    unsafe:
+        poke_raw8(hid + 18 + (0 * 3), 0, 7)
+    unsafe:
+        poke_raw8(hid + 18 + (1 * 3), 0, 2)
+    unsafe:
+        _fixture_predicate_99: kusb_configuration_classes(hid, 25) != 0
+    if _fixture_predicate_99
+        fixture_fail('HID bulk endpoint')
+    unsafe:
+        poke_raw8(hid + 21, 0, 3)
+    unsafe:
+        poke_raw8(hid + 20, 0, 128)
+    unsafe:
+        _fixture_predicate_100: kusb_configuration_classes(hid, 25) != 0
+    if _fixture_predicate_100
+        fixture_fail('endpoint zero')
+    unsafe:
+        poke_raw8(hid + 20, 0, 129)
+    unsafe:
+        poke_raw8(hid + 4, 0, 2)
+    unsafe:
+        _fixture_predicate_101: kusb_configuration_classes(hid, 25) != 0
+    if _fixture_predicate_101
+        fixture_fail('interface count')
+    unsafe:
+        poke_raw8(hid + 4, 0, 1)
+    unsafe:
+        poke_raw16(hid + 2, 0, 26)
+    unsafe:
+        poke_raw8(hid + 25, 0, 1)
+    unsafe:
+        _fixture_predicate_102: kusb_configuration_classes(hid, 26) != 0
+    if _fixture_predicate_102
+        fixture_fail('truncated item')
+    unsafe:
+        bot: _sov_alloc(64)
+    unsafe:
+        poke_raw8(bot + 15, 0, 18)
+    unsafe:
+        _fixture_predicate_96: kusb_bot_cbw(bot, 77, 36, 1, 6) != 1
+    if _fixture_predicate_96
+        fixture_fail('BOT CBW')
+    unsafe:
+        _fixture_predicate_94: peek_raw32(bot, 0) != 1128420181
+    if _fixture_predicate_94
+        fixture_fail('BOT CBW signature')
+    unsafe:
+        _fixture_predicate_95: peek_raw32(bot + 4, 0) != 77
+    if _fixture_predicate_95
+        fixture_fail('BOT CBW tag')
+    unsafe:
+        _fixture_predicate_92: peek_raw8(bot + 12, 0) != 128
+    if _fixture_predicate_92
+        fixture_fail('BOT CBW direction')
+    unsafe:
+        _fixture_predicate_93: peek_raw8(bot + 15, 0) != 18
+    if _fixture_predicate_93
+        fixture_fail('BOT CDB overwritten')
+    csw: bot + 32
+    unsafe:
+        poke_raw32(csw, 0, 1396855637)
+    unsafe:
+        poke_raw32(csw + 4 + (0 * 4), 0, 77)
+    unsafe:
+        poke_raw32(csw + 4 + (1 * 4), 0, 0)
+    unsafe:
+        poke_raw8(csw + 12, 0, 0)
+    unsafe:
+        _fixture_predicate_82: kusb_bot_csw(csw, 77, 36) != 1
+    if _fixture_predicate_82
+        fixture_fail('BOT CSW success')
+    unsafe:
+        poke_raw32(csw + 8, 0, 36)
+    unsafe:
+        poke_raw8(csw + 12, 0, 1)
+    unsafe:
+        _fixture_predicate_83: kusb_bot_csw(csw, 77, 36) != 2
+    if _fixture_predicate_83
+        fixture_fail('BOT CSW command failure')
+    unsafe:
+        poke_raw32(csw + 8, 0, 37)
+    unsafe:
+        _fixture_predicate_84: kusb_bot_csw(csw, 77, 36) != 0
+    if _fixture_predicate_84
+        fixture_fail('BOT CSW fixture_fail residue')
+    unsafe:
+        poke_raw32(csw + 8, 0, 0)
+    unsafe:
+        poke_raw8(csw + 12, 0, 2)
+    unsafe:
+        _fixture_predicate_85: kusb_bot_csw(csw, 77, 36) != 0
+    if _fixture_predicate_85
+        fixture_fail('BOT CSW phase error')
+    unsafe:
+        sense: _sov_alloc(18)
+    unsafe:
+        poke_raw8(sense, 0, 112)
+    unsafe:
+        poke_raw8(sense + 2 + (0 * 10), 0, 5)
+    unsafe:
+        poke_raw8(sense + 2 + (1 * 10), 0, 33)
+    unsafe:
+        _fixture_predicate_75: kusb_scsi_sense_matches(sense, 18, 5, 33) != 1
+    if _fixture_predicate_75
+        fixture_fail('SCSI sense')
+    unsafe:
+        _fixture_predicate_77: kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_FAIL
+    if _fixture_predicate_77
+        fixture_fail('illegal request policy')
+    unsafe:
+        poke_raw8(sense + 2 + (0 * 10), 0, 2)
+    unsafe:
+        poke_raw8(sense + 2 + (1 * 10), 0, 58)
+    unsafe:
+        _fixture_predicate_78: kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_NO_MEDIA
+    if _fixture_predicate_78
+        fixture_fail('no media policy')
+    unsafe:
+        poke_raw8(sense + 12 + (0), 0, 4)
+    unsafe:
+        poke_raw8(sense + 12 + (1), 0, 1)
+    unsafe:
+        _fixture_predicate_79: kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_RETRY
+    if _fixture_predicate_79
+        fixture_fail('becoming ready policy')
+    unsafe:
+        _fixture_predicate_80: kusb_scsi_sense_action(sense, 18, 3) != KUSB_SCSI_RESET
+    if _fixture_predicate_80
+        fixture_fail('ready retry budget')
+    unsafe:
+        poke_raw8(sense + 2, 0, 6)
+    unsafe:
+        _fixture_predicate_81: kusb_scsi_sense_action(sense, 18, 0) != KUSB_SCSI_MEDIA_CHANGED
+    if _fixture_predicate_81
+        fixture_fail('unit attention policy')
+    unsafe:
+        poke_raw8(sense + 2 + (0 * 10), 0, 5)
+    unsafe:
+        poke_raw8(sense + 2 + (1 * 10), 0, 32)
+    unsafe:
+        _fixture_predicate_76: kusb_scsi_sense_matches(sense, 18, 5, 33) != 0
+    if _fixture_predicate_76
+        fixture_fail('SCSI wrong sense')
+    unsafe:
+        be: _sov_alloc(4)
+    unsafe:
+        poke_raw8(be, 0, 18)
+    unsafe:
+        poke_raw8(be + 1 + (0), 0, 52)
+    unsafe:
+        poke_raw8(be + 1 + (1), 0, 86)
+    unsafe:
+        poke_raw8(be + 1 + (2), 0, 120)
+    unsafe:
+        _fixture_predicate_1: kusb_be32(be) != 305419896
+    if _fixture_predicate_1
+        fixture_fail('big endian word')
     print 'kusb OK'
+    return badn

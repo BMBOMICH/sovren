@@ -1,0 +1,96 @@
+# Retained pre-Estrin series from 9c6ed17, for differential numerical checks.
+f64_exp x:
+    if f64_is_nan(x) is 1
+        return x
+    if f64_is_inf(x) is 1
+        if f64_sign(x) is 1
+            return 0
+        return x
+    if f64_is_zero(x) is 1
+        return F64C_ONE
+    if f64_cmp(x, f64_from_i64(710)) > 0
+        return F64_INFB
+    if f64_cmp(x, f64_from_i64(0 - 746)) < 0
+        return 0
+    k: f64_roundi(f64_mul(x, F64C_INVLN2))
+    kf: f64_from_i64(k)
+    r: f64_sub(x, f64_mul(kf, F64C_LN2HI))
+    r: f64_sub(r, f64_mul(kf, F64C_LN2LO))
+    # Taylor: term_{n} = term_{n-1} * r / n, |r| <= ln2/2 + eps
+    s: F64C_ONE
+    term: F64C_ONE
+    term: f64_mul(term, r)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R2)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R3)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R4)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R5)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R6)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R7)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R8)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R9)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R10)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R11)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R12)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R13)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r), F64C_R14)
+    s: f64_add(s, term)
+    return f64_ldexp(s, k)
+f64_poly_sin r:
+    r2: f64_mul(r, r)
+    term: r
+    s: r
+    term: f64_mul(f64_mul(term, r2), F64C_SS6)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_SS20)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_SS42)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_SS72)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_SS110)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_SS156)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_G15)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_G17)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_G19)
+    s: f64_sub(s, term)
+    return s
+f64_poly_cos r:
+    r2: f64_mul(r, r)
+    term: F64C_ONE
+    s: F64C_ONE
+    term: f64_mul(f64_mul(term, r2), F64C_CC2)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_CC12)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_CC30)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_CC56)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_CC90)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_CC132)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_H14)
+    s: f64_sub(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_H16)
+    s: f64_add(s, term)
+    term: f64_mul(f64_mul(term, r2), F64C_H18)
+    s: f64_sub(s, term)
+    return s

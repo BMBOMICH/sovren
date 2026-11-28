@@ -1,0 +1,163 @@
+# unsafe-module
+# Compiler-internal lexical records. Sources and completed body vectors stay
+# alive through their consumers. No record or translated result survives
+# compile(); rewritten vectors are validated and receive fresh records.
+bf_keys: 0
+bf_values: 0
+bf_cap: 0
+bf_count: 0
+bf_created: 0
+bf_reused: 0
+bf_scanned_bytes: 0
+bf_initcap: 16
+bf_reset:
+    bf_keys: 0
+    bf_values: 0
+    bf_cap: 0
+    bf_count: 0
+    bf_created: 0
+    bf_reused: 0
+    bf_scanned_bytes: 0
+    bf_initcap: 16
+    return 0
+bf_plan count:
+    bf_initcap: 16
+    as long as bf_initcap * 3 < (count + 1) * 4
+        bf_initcap: bf_initcap * 2
+    return 0
+bf_hash key cap:
+    return band(wrap_mul(bxor(bshr(key, 4), bshr(key, 13)), 2654435761), cap - 1)
+bf_grow:
+    nc: bf_initcap
+    if bf_cap > 0 
+         nc: bf_cap * 2
+    keys: _sov_heap_alloc(nc * 8)
+    vals: _sov_heap_alloc(nc * 8)
+    dummy: _sov_bzero(keys, nc * 8)
+    i: 0
+    as long as i < bf_cap
+        key: peek_i64(bf_keys, i * 8)
+        if key is not 0
+            j: bf_hash(key, nc)
+            as long as peek_i64(keys, j * 8) is not 0
+                j: band(j + 1, nc - 1)
+            poke_i64(keys, j * 8, key)
+            poke_i64(vals, j * 8, peek_i64(bf_values, i * 8))
+        i: i + 1
+    bf_keys: keys
+    bf_values: vals
+    bf_cap: nc
+    return 0
+bf_get lines:
+    if bf_cap is 0 
+         bf_grow()
+    j: bf_hash(lines, bf_cap)
+    key: peek_i64(bf_keys, j * 8)
+    as long as key is not 0 and key is not lines
+        j: band(j + 1, bf_cap - 1)
+        key: peek_i64(bf_keys, j * 8)
+    if key is lines
+        data: peek_i64(bf_values, j * 8)
+        if data is not 0
+            if _sov_bfacts_build(lines, data, 1) is 1
+                bf_reused: bf_reused + 1
+                return data
+    if key is 0
+        if (bf_count + 1) * 4 > bf_cap * 3
+            bf_grow()
+            j: bf_hash(lines, bf_cap)
+            as long as peek_i64(bf_keys, j * 8) is not 0
+                j: band(j + 1, bf_cap - 1)
+        bf_count: bf_count + 1
+    n: _sov_list_len(lines)
+    data: _sov_heap_alloc(16 + n * 64)
+    _sov_bfacts_build(lines, data, 0)
+    poke_i64(bf_keys, j * 8, lines)
+    poke_i64(bf_values, j * 8, data)
+    bf_created: bf_created + 1
+    return data
+bf_invalidate lines:
+    if bf_cap is 0 
+         return 0
+    j: bf_hash(lines, bf_cap)
+    key: peek_i64(bf_keys, j * 8)
+    as long as key is not 0 and key is not lines
+        j: band(j + 1, bf_cap - 1)
+        key: peek_i64(bf_keys, j * 8)
+    if key is lines 
+         poke_i64(bf_values, j * 8, 0)
+    return 0
+_sov_bfacts_build lines out validate:
+    n: _sov_list_len(lines)
+    if validate is 1
+        if peek_i64(out, 0) is not lines 
+             return 0
+        if peek_i64(out, 8) is not n 
+             return 0
+        i: 0
+        as long as i < n
+            if peek_i64(out, 16 + i * 64) is not peek_i64(lines, 16 + i * 8) 
+                 return 0
+            i: i + 1
+        return 1
+    poke_i64(out, 0, lines)
+    poke_i64(out, 8, n)
+    i: 0
+    as long as i < n
+        text: peek_i64(lines, 16 + i * 8)
+        size: length(text)
+        j: 0
+        indent: 0
+        quote: 0 - 1
+        col: 0 - 1
+        equal: 0 - 1
+        flags: 0
+        quoted: 0
+        leading: 1
+        as long as j < size
+            c: peek_byte(text, j)
+            if leading is 1
+                if c is 32
+                    indent: indent + 1
+                if not
+                    leading: 0
+            if quoted is 1
+                if c is 92 and j + 1 < size
+                    j: j + 1
+                if not
+                    if c is 34 
+                         quoted: 0
+            if not
+                if c is 34
+                    quoted: 1
+                    if quote < 0 
+                         quote: j
+                if not
+                    if c is 58 and col < 0 
+                         col: j
+                    if c is 61 and equal < 0 
+                         equal: j
+                    if c is 9 
+                         flags: bor(flags, 1)
+            j: j + 1
+        if size > 0
+            if peek_byte(text, size - 1) < 33 
+                 flags: bor(flags, 2)
+        head: indent
+        as long as head < size
+            c: peek_byte(text, head)
+            if c <= 32 or c is 58 or c is 40 
+                 leave
+            head: head + 1
+        dest: out + 16 + i * 64
+        poke_i64(dest, 0, text)
+        poke_i64(dest, 8, size)
+        poke_i64(dest, 16, indent)
+        poke_i64(dest, 24, quote)
+        poke_i64(dest, 32, col)
+        poke_i64(dest, 40, equal)
+        poke_i64(dest, 48, flags)
+        poke_i64(dest, 56, head)
+        i: i + 1
+    return out
+include compilers/shared/bodyfacts_native.sov

@@ -1,0 +1,55 @@
+name: full-release-gates
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: full-gates-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user gcc clang binutils python3 python3-mpmath strace util-linux nodejs libssl-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libmpfr6 wabt
+          chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
+      - name: Complete sequential cold verification
+        run: sh tools/verification/verify.sh
+      - name: Require reproducible generated release documents
+        run: |
+          python3 -B tools/verification/render.py --evidence tools/fast/evidence/final-suite.json --check
+          git diff --exit-code -- SYNTAX.md TARGETS.md FINAL_VERIFICATION_MATRIX.md MULTI_TARGET_ROLLOUT.md FINAL_SHA256_MANIFEST.md THREAT_MODEL.md README.md VERIFICATION.md release-files.json sovren-libraries.lock sovren-libraries/registry.json
+      - name: Retain actual verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-verification-evidence
+          path: tools/fast/evidence/final-suite.json
+          if-no-files-found: error
+
+  windows-package:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Preserve exact repository bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Native PowerShell installation and PE execution
+        run: python -B tools/verification/native_windows.py --output native-windows.json
+      - name: Retain native Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-package-evidence
+          path: native-windows.json
+          if-no-files-found: error

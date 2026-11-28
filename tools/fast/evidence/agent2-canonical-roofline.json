@@ -1,0 +1,206 @@
+{
+  "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+  "compiler_sha256": "e4fda1c698281756de89c269d266457a573066fcc9bd118a9955f8f7d512fc45",
+  "manifest_sha256": "5b68c0fc3a36aefefe91b074d14b36762af6e026e5e2c67dcd5c1cd85a22c070",
+  "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "host": [
+    "Linux",
+    "DESKTOP-6L2NOTT",
+    "6.18.54.1-microsoft-standard-WSL2",
+    "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+    "x86_64"
+  ],
+  "pinned_cpu": 0,
+  "processes": "fresh, serial, alternating order",
+  "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+  "rows": [
+    {
+      "name": "matmul256",
+      "source": "tools/fast/canonical_matmul.sov",
+      "twin": "tools/fast/canonical_matmul.c",
+      "source_sha256": "07c10bfed9a3e8d68b9eb19b1f4a505c3de7453cb8145b92a11ec7ef6b3cefc1",
+      "twin_sha256": "9538be87ca9a90789be5c970cb13311f89fcba3f339fb449438f285710415b1a",
+      "input": {
+        "dimension": 256,
+        "scalar_type": "signed i64",
+        "multiply_accumulates": 16777216,
+        "a": "A[q]=(17*q+3)%31-15",
+        "b": "B[q]=(13*q+11)%29-14",
+        "layout": "row-major; i/j/k loop order"
+      },
+      "kernel_scope": "kernel call only; input allocation/construction, result I/O excluded",
+      "result_description": "all 65536 signed i64 cells, little endian",
+      "result_bytes": 524288,
+      "result_sha256": "e31785cc47ad518060ca6a776af593fb3a3cb09ac429693d653d4567d5687f72",
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-flto"
+      ],
+      "link_flags": [],
+      "sov_flags": [],
+      "expect_rc": 0,
+      "commands": {
+        "sov": [
+          "/root/wt_2/compilers/linux/compiler",
+          "/root/wt_2/tools/fast/canonical_matmul.sov",
+          "-o",
+          "/tmp/sov-canonical-ars52kbq/sov"
+        ],
+        "gcc": [
+          "gcc",
+          "-O3",
+          "-march=native",
+          "-flto",
+          "/root/wt_2/tools/fast/canonical_matmul.c",
+          "-o",
+          "/tmp/sov-canonical-ars52kbq/gcc"
+        ]
+      },
+      "repeat": 5,
+      "image_sha256": {
+        "sov": "e1d203d644b947aa18b4de2debc31234a2fc5252ffdc3838ef508cdd689a5b81",
+        "gcc": "0f427376707d24a0710d3fbbf09f3ae54e20ad651645b810fa75b8b48fe56c88"
+      },
+      "kernel_samples_ns": {
+        "sov": [
+          1347900,
+          1591200,
+          1502301,
+          1482101,
+          1429101
+        ],
+        "gcc": [
+          22938810,
+          22380210,
+          22760110,
+          23293810,
+          23181710
+        ]
+      },
+      "wall_samples_ns": {
+        "sov": [
+          3759301,
+          3977202,
+          4009401,
+          4355201,
+          3882002
+        ],
+        "gcc": [
+          25417510,
+          24638911,
+          25038411,
+          26351011,
+          25568411
+        ]
+      },
+      "kernel_median_us": {
+        "sov": 1482.101,
+        "gcc": 22938.81
+      },
+      "wall_median_us": {
+        "sov": 3977.202,
+        "gcc": 25417.51
+      },
+      "kernel_ratio": 0.065,
+      "wall_ratio": 0.156,
+      "byte_equal": true,
+      "independent_reference": true
+    },
+    {
+      "name": "math1000",
+      "source": "tools/fast/canonical_math.sov",
+      "twin": "tools/fast/canonical_math.c",
+      "source_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+      "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+      "input": {
+        "steps": 1000,
+        "initial": "1.0",
+        "recurrence": "x=exp(sin(sqrt(x)))",
+        "scalar_type": "binary64"
+      },
+      "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+      "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+      "result_bytes": 8000,
+      "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-flto"
+      ],
+      "link_flags": [
+        "-lm"
+      ],
+      "sov_flags": [],
+      "expect_rc": 0,
+      "commands": {
+        "sov": [
+          "/root/wt_2/compilers/linux/compiler",
+          "/root/wt_2/tools/fast/canonical_math.sov",
+          "-o",
+          "/tmp/sov-canonical-ars52kbq/sov"
+        ],
+        "gcc": [
+          "gcc",
+          "-O3",
+          "-march=native",
+          "-flto",
+          "/root/wt_2/tools/fast/canonical_math.c",
+          "-o",
+          "/tmp/sov-canonical-ars52kbq/gcc",
+          "-lm"
+        ]
+      },
+      "repeat": 5,
+      "image_sha256": {
+        "sov": "a2994add6469c7fa0b9c8ce9e1f5b6f9c99dc3fb6850f148eec1add32464d656",
+        "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+      },
+      "kernel_samples_ns": {
+        "sov": [
+          33700,
+          30700,
+          30200,
+          31000,
+          32900
+        ],
+        "gcc": [
+          34600,
+          51800,
+          36700,
+          34800,
+          34500
+        ]
+      },
+      "wall_samples_ns": {
+        "sov": [
+          1877300,
+          1489000,
+          1473201,
+          1569301,
+          1448900
+        ],
+        "gcc": [
+          1459001,
+          1424801,
+          2521501,
+          2027201,
+          1699201
+        ]
+      },
+      "kernel_median_us": {
+        "sov": 31.0,
+        "gcc": 34.8
+      },
+      "wall_median_us": {
+        "sov": 1489.0,
+        "gcc": 1699.201
+      },
+      "kernel_ratio": 0.891,
+      "wall_ratio": 0.876,
+      "byte_equal": true,
+      "independent_reference": true
+    }
+  ],
+  "passed": true
+}

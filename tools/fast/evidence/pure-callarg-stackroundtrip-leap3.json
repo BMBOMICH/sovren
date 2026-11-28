@@ -1,0 +1,123 @@
+{
+  "milestone": "Leap 3: compact direct call-argument stores replacing the push/poke stack round-trip",
+  "date": "2026-11-16",
+  "rules": {
+    "translation_result_caching": false,
+    "persistent_translation_state": false,
+    "build_caches": false,
+    "rep_string_instructions": false,
+    "new_ternaries": false,
+    "new_define_constants": false,
+    "new_array_initializers": false,
+    "madv_hugepage_on_sparse_tables": false,
+    "full_pipeline": [
+      "clang -Xclang -ast-dump=json -fsyntax-only tools/fast_singlepass.c > /tmp/m7/port-ast.json",
+      "python3 tools/fast/port_source.py",
+      "python3 tools/fast/guard.py tools/fast/pure_engine.sov",
+      "python3 tools/fast/refuse.py tools/fast/pure_engine.sov"
+    ]
+  },
+  "changes": [
+    "Call arguments are stored directly to their destination slot instead of being pushed and then re-read from the stack, so the emitted static push rax / pop site pairs around calls and poke_* round-trips disappear.",
+    "No source edit was made in this session: the working tree already carried this cut unbuilt and unpromoted. This milestone rebuilds it through the full pipeline, gates it, benchmarks it and installs it."
+  ],
+  "pipeline_reproducibility": {
+    "note": "Regenerating the AST and rerunning port_source/guard/refuse reproduces tools/fast/pure_engine.sov byte-identically (703cb9b1), so the port and the C prototype are in step.",
+    "pure_engine_regenerated_sha256": "703cb9b18c935cb004283aa9f9cea0f01c355a16492f08cd7c858e381535f6c9",
+    "pure_engine_bytes": 549353
+  },
+  "hashes": {
+    "baseline_compiler": "e642462bdfb6f977d7572f50a0b3fe6d285672b01cc609f9faa2441ed246899d",
+    "compiler": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52",
+    "gen1": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52",
+    "gen2": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52",
+    "gen3": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52",
+    "fast_singlepass_c": "efb8d4442f881d6a7974d6a2fe38515602308ca3edb65a0cf7196680417d9d79",
+    "pure_engine_sov": "703cb9b18c935cb004283aa9f9cea0f01c355a16492f08cd7c858e381535f6c9",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+  "binary_bytes": {
+    "baseline": 376192,
+    "candidate": 355160,
+    "delta": -21032,
+    "delta_percent": -5.5908
+  },
+  "emitted_code": {
+    "static_push_rax_sites_baseline": 10631,
+    "static_push_rax_sites_candidate": 8384,
+    "removed": 2247,
+    "method": "objdump -D -b binary -m i386:x86-64 over the file payload from offset 0x80 (single RWE LOAD segment, no section headers); counts include data bytes decoded as code, so treat the absolute values as approximate and the delta as the signal"
+  },
+  "fixed_point": "gen1 == gen2 == gen3 == installed compiler (fc0ccedf), byte-identical; installed compiler reproduces itself as post1 == post2 == post3; determinism re-check on a repeated build is byte-identical",
+  "gates": {
+    "generations": "gen1 == gen2 == gen3 == fc0ccedf",
+    "workload51": "51/51 (post-promotion determinism gate, control == gen2 == fc0ccedf)",
+    "behaviour_over_51": "49 exact + 2 differing only in the ASLR address lines already verified by the address gate; 27 identical refusals; 24 executed cases, 0 behavioral mismatches outside those 2 address lines",
+    "semantics": "15/15 (baseline e642462b vs promoted fc0ccedf, 9 exact behaviour + 6 refusal matches)",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073 verified",
+    "sweep": "20 match + 2 address-verified + 18 skip, unchanged baseline shape",
+    "address_verified": ["abi_probe", "termkit-demo"],
+    "lane_note": "workload51 asserts gen2 == control and is therefore a post-promotion determinism gate; the pre-promotion behavioral evidence is the 51-source execute-and-compare run recorded above."
+  },
+  "paired_101": {
+    "conditions": "WSL2 Ubuntu-24.04; Linux filesystem source snapshot (/tmp/m7/linux-project, the four dependency files the compiler actually loads); alternating fresh processes; zero translation cache; OS page cache uncontrolled",
+    "workload": "compiler compiles compilers/linux/compiler.sov (its own source)",
+    "baseline": {
+      "min_ms": 35.173,
+      "median_ms": 38.592
+    },
+    "candidate": {
+      "min_ms": 34.949,
+      "median_ms": 38.557
+    },
+    "median_change_percent": -0.091,
+    "candidate_faster": "54/101",
+    "image_sha256": {
+      "baseline_emit": "0e461cedcc26e0ae4dab4d871b970a344410e457e3fef1e4ff78db23e2ef5dda",
+      "candidate_emit": "fc0ccedfa687b2e6f575c7198b3f8747af06f57084093ce1483fe4ff39b94a52"
+    },
+    "note": "Wall time is neutral. The candidate also writes a 5.59% smaller self-image, which slightly reduces its own output work, so the neutral result is not masking a regression. The absolute medians are not comparable to earlier records (31.2 ms on e642462b) because host load and page-cache state differ between sessions; only the paired delta within this session is meaningful."
+  },
+  "perf_stat": {
+    "method": "3 interleaved single-process runs per lane on the Linux snapshot; medians reported",
+    "baseline": {
+      "instructions": 353900881,
+      "cycles": 156459097,
+      "ipc": 2.26,
+      "branches": 26975300,
+      "branch_misses": 322309,
+      "d_tlb_load_misses": 8579,
+      "minor_faults": 636
+    },
+    "candidate": {
+      "instructions": 348558223,
+      "cycles": 155477374,
+      "ipc": 2.24,
+      "branches": 26740124,
+      "branch_misses": 323993,
+      "d_tlb_load_misses": 8537,
+      "minor_faults": 632
+    },
+    "change_percent": {
+      "instructions": -1.51,
+      "cycles": -0.63,
+      "branches": -0.87,
+      "d_tlb_load_misses": -0.49,
+      "minor_faults": -0.63
+    },
+    "explanation": "Instruction count falls by 1.51% with non-overlapping per-run ranges across all three repetitions; cycles and wall time are within noise. The push/poke stack round-trip is a short dependency chain rather than a throughput cost, which is why cycles do not follow the instruction count."
+  },
+  "not_present_in_tree": {
+    "single_virtual_arena": "The handoff described an in-progress cut collapsing allocator mmaps from 12 to 1. tools/fast_singlepass.c has only two mmap call sites (8 MB BSS arena growth and the fused-ingest token reservation) and the arena has no madvise at all, so there is no single-arena cut to promote. Minor faults confirm this: 636 -> 632, not the expected 214.",
+    "arena_madv_hugepage": "Absent, as required. The only madvise is the pre-existing token-reservation MADV_HUGEPAGE that was accepted in an earlier milestone and is gated on input >= 512 KiB."
+  },
+  "pre_existing_divergence_observed": {
+    "case": "initial_self_reference",
+    "detail": "The C prototype compiles `badn: badn + 1` with rc 0 while both pure compilers refuse it, because the self-assignment refusal is inserted into the port by tools/fast/refuse.py and has no counterpart in fast_singlepass.c. Reproduced in all four combinations of the old/new pure compiler against the old/new prototype, so this is pre-existing and unrelated to this promotion. The semantics gate is therefore run pure-vs-pure here.",
+    "action": "Not changed in this session; recorded so the harness lane assignment does not silently mislead a later pass."
+  },
+  "promotion": "accepted and installed at compilers/linux/compiler"
+}

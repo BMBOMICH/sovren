@@ -1,0 +1,39 @@
+Step 5 (commit 2): back-edge unlock, call_at rows, folded branches, call-site positions
+
+The slice stops bailing on back edges.  The interval pass records every label's row and
+the loop fixup extends the interval of every value defined before the loop head and read
+at or after it to the jump row: the loop-carried value keeps one register across the edge.
+Values defined inside the body keep their short intervals, so registers still turn over
+inside an iteration.  A task whose source said `stop` keeps the parser's emission, since
+the halt is raw bytes with no rows.
+
+`print` records rows instead of poisoning them: IROP_CALL_AT for expression prints (the
+print-helper target rides the side table with F_SIDE) and IROP_PRINT_TXT for literal
+`print "text"` on x86-64.  The parser's own bytes still ship for a declined task, so the
+decline path is byte-identical to the previous commit.  The slice's call records now carry
+the owning task id and the call site's source position (matched from the parser's records
+before the commit compacts them), which keeps mark_reach's flood and the positioned
+diagnostics correct for lowered bodies -- the diag gate's undefined-call line was wrong
+under lowered calls and is right again.
+
+Branch folding: a comparison whose result feeds exactly the branch behind it (four label
+rows at most, last-reader only) emits no 0/1; the branch compares the operand homes
+directly and jumps on the comparison's own condition.  All new opcode bytes were computed
+and verified in Python first (setcc/jcc 0x90+cc / 0x80+cc identity; b.cond = field 21,
+imm19 patches through the cbz form).
+
+The phi-coalescing chain pass ships behind COAL_CAP = 0: implemented with straight-line
+and single-incoming-edge guards on the reaching store, but its self-host interaction is
+not yet clean, so the residency this step targets is delivered by the interval extension
+alone.  Raising the cap is a one-constant change next iteration.
+
+Canonical metrics: x86-64 slice on native_core_arm64.sov 2.681x -> 1.761x (43 -> 94 tasks
+lowered); on the current core 2.618x -> 1.699x (123 -> 186); shipped x86-64 compiler
+433,632 -> 422,202 B at gen2 == gen3.  Goose-16 16/16 byte-identical to the C twins; the
+three-way wall-time table (old-cport / gen2 / cc -O2) ships in evidence for P2.5.  The
+`use f64` image misses its 26 KB ceiling by 0.5 KB because small loops pay slot traffic
+until the coalescing ships; the ceiling returns with COAL_CAP = 3.
+
+The ARM64 core mirrors every change line for line, but this sandbox has no
+qemu-aarch64: the ARM64 twin must be rebuilt and bootstrapped on the host PC
+(rebuild.py, then bootstrap.sh) before this commit is promoted there.

@@ -1,0 +1,153 @@
+{
+  "compiler_sha256": "e9b5ab1db1d42517b2217167b6c0e5e0db74a9ea4f481a288c65edc235b98617",
+  "openssl": "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "processes": "fresh, serial, interleaved, pinned to one allowed CPU",
+  "timing_method": "blocking communicate/waitpid with SIGALRM deadline; no timeout polling",
+  "repeat": 15,
+  "warm_iterations": 8,
+  "source_sha256": {
+    "tools/fast/rt.sov": "2f68fdd026250ce78041221139c1700a9b43b7f194d4e87306e26c8831361278",
+    "library/crypto/sha256.sov": "940106982507b5526707ee492fab567ec14aa13a3186c3f2b798af87dd30eeaf",
+    "library/crypto/chacha20.sov": "518cbc59aa7e1a6c55a4294442b913ac5db3e563b7f9d6c9988bde168caa0064",
+    "library/crypto/aes.sov": "d226f2ce603ee18fd1611f85ecbc17f2a5d783d998ad4cbef4e0949a4690bc74"
+  },
+  "cases": [
+    {
+      "name": "chacha20",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "9ad3ea2f6ef1f497d5c35219971a03f271be0e3033abf56596fcb68f6424d294",
+      "c_image_sha256": "c0bff2dfa1d875532424555865c6c16cfb8c21906832d06ca0574b11aa86de7b",
+      "sov_source_sha256": "57250150006f55b4aade3c4169899325971665a22bb18e409950198bab382e57",
+      "c_source_sha256": "7f186a46386124788261492a5b9878665be9147e7f1cdecc8976e7146a90beed",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          649200,
+          690000,
+          655301,
+          653600,
+          652600,
+          654900,
+          684201,
+          771200,
+          832500,
+          806200,
+          651101,
+          656500,
+          724700,
+          654300,
+          655300
+        ],
+        "openssl_gcc": [
+          3145700,
+          1870900,
+          1972700,
+          2095100,
+          2028900,
+          1999600,
+          2227900,
+          1889500,
+          1912900,
+          1866000,
+          1878100,
+          2064800,
+          1891400,
+          1909100,
+          2151300
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 649200,
+          "median_ns": 655301
+        },
+        "openssl_gcc": {
+          "min_ns": 1866000,
+          "median_ns": 1972700
+        }
+      },
+      "ratio_min": 0.348,
+      "ratio_median": 0.332,
+      "sov_MB_s": 1600.1,
+      "openssl_MB_s": 531.5,
+      "within_2x": true
+    },
+    {
+      "name": "chacha20",
+      "mode": "warm",
+      "iterations_per_sample": 8,
+      "sov_image_sha256": "5ecd62bffe3185654b30a31f98b8de99d7d3989012eb1ccc9ddb84b6507809fd",
+      "c_image_sha256": "c0842a3827e5e47a1aec1b4e535d44e5346bec23bba994dacc783ecc501248bf",
+      "sov_source_sha256": "bcb50b80339c2fb05dbf22a9af457d7e5551a32847e3e9395a7c6950e90449c7",
+      "c_source_sha256": "f881d9e21cad746537ec46c31c16beda982735105933714b1bd308853a0f4e80",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "repeated public message operations after one warm-up; AES expanded key and OpenSSL contexts reused; message reset, Sovren API allocations/copies included; input construction and output excluded",
+      "samples_ns": {
+        "sov": [
+          3332500,
+          3240600,
+          3277000,
+          3543301,
+          3719000,
+          3420201,
+          3238800,
+          3421801,
+          3283100,
+          3255201,
+          3260600,
+          3347701,
+          3285000,
+          3391101,
+          3388000
+        ],
+        "openssl_gcc": [
+          2368500,
+          2393200,
+          2390600,
+          2441400,
+          2428900,
+          2410900,
+          2454500,
+          2340200,
+          2600100,
+          2556200,
+          2643900,
+          2414400,
+          2429200,
+          2530200,
+          2443500
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 3238800,
+          "median_ns": 3332500
+        },
+        "openssl_gcc": {
+          "min_ns": 2340200,
+          "median_ns": 2429200
+        }
+      },
+      "ratio_min": 1.384,
+      "ratio_median": 1.372,
+      "sov_MB_s": 2517.2,
+      "openssl_MB_s": 3453.2,
+      "within_2x": true
+    }
+  ]
+}

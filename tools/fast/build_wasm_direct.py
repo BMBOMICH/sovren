@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Build the maintained frontend and pure Sovren Wasm writer as one native driver."""
+from pathlib import Path
+import argparse,hashlib,json,re,subprocess,tempfile
+from build_shared import replace_task
+ROOT=Path(__file__).resolve().parents[2]
+PROFILES={"wasm32-unknown-unknown":0,"webassembly-system-interface":1,
+"wasm32-single-instruction-multiple-data":2,"wasm32-threads-atomics":3,
+"wasm64-memory64":4,"webassembly-text":5,"browser":6,"edge":7,
+"emscripten":8,"component-model":9}
+HELPERS="""wb_udiv a b:
+  if b is 0
+    stop 74
+  if b < 0
+    if bxor(a,9223372036854775808) >= bxor(b,9223372036854775808)
+      return 1
+    return 0
+  if a >= 0
+    return a / b
+  q: (bshr(a,1) / b) * 2
+  r: a - q * b
+  if bxor(r,9223372036854775808) >= bxor(b,9223372036854775808)
+    q: q + 1
+  return q
+wb_urem a b:
+  return a - wb_udiv(a,b) * b
+wb_sp: 0
+wb_stack_end: 0
+wb_heap: 0
+wb_heap_end: 0
+wb_fd: 0
+wb_alloc_callback n:
+  n: band(n + 15,0 - 16)
+  if n < 0 or n > 536870912
+    stop 74
+  if wb_heap + n > wb_heap_end or wb_heap is 0
+    size: 4194304
+    if n > size
+      size: band(n + 4095,0 - 4096)
+    wb_heap: syscall(9,0,size,3,34,0 - 1,0)
+    if wb_heap < 0
+      stop 74
+    wb_heap_end: wb_heap + size
+  p: wb_heap
+  wb_heap: wb_heap + n
+  return p
+wb_write_callback path ptr n:
+  return syscall(1,path,ptr,n,0,0,0)
+wb_clone p n:
+  q: wb_alloc_callback(n)
+  dummy: wb_copy(q,p,n)
+  return q
+wb_hex p text n:
+  i: 0
+  as long as i < n
+    a: peek_byte(text,i) - 48
+    if a > 9
+      a: a - 39
+    b: peek_byte(text,i + 1) - 48
+    if b > 9
+      b: b - 39
+    poke_byte(p,i / 2,a * 16 + b)
+    i: i + 2
+  return 0
+"""
+def frontend_policy(core):
+ # The combined pure-Sovren writer exceeds the historical dynamic bootstrap
+ # buffer before legacy emitters can grow it. Keep this target within the
+ # existing fixed-layout ceiling without changing other compiler targets.
+ old="    CODE_CAP: 67108864\n    code: p3_region(0,0,CODE_CAP)"
+ new="    CODE_CAP: 268435456\n    code: p3_region(0,0,CODE_CAP)"
+ if core.count(old)!=1:raise ValueError("dynamic code-capacity initializer changed")
+ core=core.replace(old,new,1)
+ core=replace_task(core,"main",lambda body:body.replace("  simd_off: 0\n","  simd_off: 1\n",1).replace("  dummy: dce_scan(nlen)\n","  dummy: dce_scan(nlen)\n  buf_on: 0\n",1))
+ core=replace_task(core,"emit_simd",lambda body:body.replace("      dummy: emit_bcopy()\n","      dummy: emit_bcopy()\n      dummy: wb_emit_sse_eq()\n",1))
+ return core+"\n"+(ROOT/"tools/fast/wasm_simd.sov").read_text()
+def source_for(variant):
+ core=(ROOT/"tools/fast/native_core.sov").read_text()
+ # Static translator handles SSE2, not VEX. This is the existing scalar
+ # lowering decision, made by this backend rather than a new user mode.
+ core=frontend_policy(core)
+ core=replace_task(core,"close_task",lambda body:body.replace("  if lower_ir_x64() is 1\n","  dummy: wb_fast_capture()\n  if lower_ir_x64() is 1\n",1))
+ writer="""write_image_fd fd csz dsz:
+  fast: wb_fast_write(fd,VARIANT)
+  if fast is 1
+    return 0
+  if fast < 0
+    return 1
+  hdr: arena + 15732736
+  dd: dsz
+  if rf_n is 0
+    dd: 0
+  ro: 0
+  if dd > 0
+    if dat_mut is 0
+      ro: 1
+  elf_header(hdr,csz,dd,ro)
+  co: DAT_AT
+  if dd > 0
+    if ro is 1
+      co: DAT_AT + dd
+    if ro is 0
+      co: band(DAT_AT + dd + 4095,0 - 4096)
+  k: 0
+  as long as k < rf_n
+    rpos: peek_i64(arena + RF_POS,k * 8)
+    roff: peek_i64(arena + RF_OFF,k * 8)
+    poke_i32(code,rpos,DAT_AT + roff - co - rpos - 4)
+    k: k + 1
+  dummy: wb_init()
+  img: wb_alloc_callback(co + csz)
+  dummy: copy_str(hdr,DAT_AT,img)
+  dummy: copy_str(dbuf,dd,img + DAT_AT)
+  dummy: copy_str(code,csz,img + co)
+  state: wb_alloc_callback(80)
+  poke_i64(state,64,VARIANT)
+  wb_fd: fd
+  result: wb_sov_wasm_backend(state,img,co + csz,fd)
+  if result > 0
+    return 0
+  print peek_i64(state,40)
+  print peek_i64(state,48)
+  return 1
+""".replace("VARIANT",str(variant))
+ core=replace_task(core,"write_image_fd",lambda _:writer)
+ backend=(ROOT/"tools/fast/wasm_writer.sov").read_text()
+ backend=replace_task(backend,"wb_zero",lambda _:"""wb_zero p n:
+  i: 0
+  as long as i + 8 <= n
+    poke_i64(p,i,0)
+    i: i + 8
+  as long as i < n
+    poke_byte(p,i,0)
+    i: i + 1
+  return 0
+""")
+ backend=replace_task(backend,"wb_copy",lambda _:"""wb_copy dest source n:
+  i: 0
+  as long as i + 8 <= n
+    poke_i64(dest,i,peek_i64(source,i))
+    i: i + 8
+  as long as i < n
+    poke_byte(dest,i,peek_byte(source,i))
+    i: i + 1
+  return 0
+""")
+ return core+"\n"+HELPERS+"\n"+backend+"\n"+(ROOT/"tools/fast/wasm_ir.sov").read_text()
+
+def build(profile,output):
+ source=source_for(PROFILES[profile])
+ with tempfile.TemporaryDirectory(prefix="sov8-wasm-build-") as td:
+  p=Path(td)/"compiler.sov";p.write_text(source)
+  subprocess.run(["timeout","-k","2s","15s",str(ROOT/"compilers/linux/compiler"),str(p),"-o",str(output),"--unsafe"],cwd=ROOT,check=True)
+ return dict(profile=profile,variant=PROFILES[profile],source_sha256=hashlib.sha256(source.encode()).hexdigest(),driver_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),driver_bytes=output.stat().st_size,direct_sov_writer=True,lowering="maintained frontend, in-memory static x86 lowering, pure .sov Wasm binary encoding")
+def main():
+ ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("profile",choices=PROFILES);ap.add_argument("-o",required=True,type=Path);a=ap.parse_args()
+ print(json.dumps(build(a.profile,a.o),indent=2))
+if __name__=="__main__":main()

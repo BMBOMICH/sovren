@@ -1,0 +1,367 @@
+{
+  "compiler_sha256": "e4fda1c698281756de89c269d266457a573066fcc9bd118a9955f8f7d512fc45",
+  "openssl": "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "processes": "fresh, serial, interleaved, pinned to one allowed CPU",
+  "timing_method": "CLOCK_MONOTONIC in both lanes; kernel <= monotonic process wall; blocking communicate/waitpid with SIGALRM deadline; no timeout polling",
+  "repeat": 3,
+  "warm_iterations": 8,
+  "sov_flags": [],
+  "source_sha256": {
+    "tools/fast/rt.sov": "18bfbb2e0af3c2e9f5ac7bc0c862eceb35af53c8e4aa07d5a80059d99a8d6dd8",
+    "library/crypto/sha256.sov": "940106982507b5526707ee492fab567ec14aa13a3186c3f2b798af87dd30eeaf",
+    "library/crypto/chacha20.sov": "518cbc59aa7e1a6c55a4294442b913ac5db3e563b7f9d6c9988bde168caa0064",
+    "library/crypto/aes.sov": "301c1c7e41876d6bea7fb455b24bdb6f7b4ee34c2bbfb9ec6b4215bd744a53ec"
+  },
+  "cases": [
+    {
+      "name": "print",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "bf75d7af891447a14554f45b654894c5e4c744d28c6968c0b68435c0f2534eb4",
+      "c_image_sha256": "e7a54856590553e57ee79a54094b067aecaee24b59288169cb39bde1280cbe2c",
+      "sov_source_sha256": "a959bfd858455c9de80bb1207599b61e95cc57a879a8532e26fc5304c7215dc2",
+      "c_source_sha256": "6254ea5b290577a0a3357ebfc2f2c7f18413a1f749a9f798a5da0add6e754883",
+      "result_sha256": "6f90caf91bd7362f38cdd423e205c1738dd29f3ff95e6db3cc2b0eafc806547a",
+      "result_bytes": 1288890,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "process startup, formatting and output",
+      "samples_ns": {
+        "sov": [
+          5371702,
+          5011002,
+          5303602
+        ],
+        "openssl_gcc": [
+          13733406,
+          13288906,
+          12978905
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 5011002,
+          "median_ns": 5303602
+        },
+        "openssl_gcc": {
+          "min_ns": 12978905,
+          "median_ns": 13288906
+        }
+      },
+      "ratio_min": 0.386,
+      "ratio_median": 0.399,
+      "target_met": true
+    },
+    {
+      "name": "buf",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "b77f76ba7c5ef49c68b3d83f43f17ff2e1eb99f4ed2ce163b886dddd09a9daf4",
+      "c_image_sha256": "f031376f28cb58a7089aa22649ac29338f63215b5735af54aeeb00f7bd94acee",
+      "sov_source_sha256": "0de29c3aaacc40b484c96f16c164901ba06195d7a1256e3304b3443e57ae6002",
+      "c_source_sha256": "a72c984ae6fe6a4926200fe8738ee32aa0d49d5a36541911d3da85a51797c07c",
+      "result_sha256": "25383878dbb486e4bd09527b2db6bcc32f27337bbdbbba8152dafdb79826973d",
+      "result_bytes": 240000,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          195200,
+          186200,
+          204100
+        ],
+        "openssl_gcc": [
+          214300,
+          213500,
+          214500
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 186200,
+          "median_ns": 195200
+        },
+        "openssl_gcc": {
+          "min_ns": 213500,
+          "median_ns": 214300
+        }
+      },
+      "ratio_min": 0.872,
+      "ratio_median": 0.911,
+      "sov_MB_s": 1229.5,
+      "target_met": true
+    },
+    {
+      "name": "aes128ecb",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "f4697b8f45cf5867cd0dfd65f1176015fc256fc8b21740435fde884536fa1bf3",
+      "c_image_sha256": "30b1357d4b53b76d1163e598cb7f12b075dff117e64a2c5186644ea82bca8cad",
+      "sov_source_sha256": "5e29ee9a01a197b9f6fdc4efc2d49926f138168dda1824cc19e45cf25799a04d",
+      "c_source_sha256": "9d4362d49225f05925ee02225cbeb7de61926cbd71a6e8516085468a5ada7c6b",
+      "result_sha256": "c0f1af47364c761c27122c520beaa044991d2eda0f43aca4dbcf350213a0a658",
+      "result_bytes": 1600000,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          724500,
+          670600,
+          670500
+        ],
+        "openssl_gcc": [
+          2036101,
+          1984200,
+          2099400
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 670500,
+          "median_ns": 670600
+        },
+        "openssl_gcc": {
+          "min_ns": 1984200,
+          "median_ns": 2036101
+        }
+      },
+      "ratio_min": 0.338,
+      "ratio_median": 0.329,
+      "sov_MB_s": 2385.9,
+      "openssl_MB_s": 785.8,
+      "within_2x": true
+    },
+    {
+      "name": "aes128ecb",
+      "mode": "warm",
+      "iterations_per_sample": 8,
+      "sov_image_sha256": "652903d68b7a20708e16a4fc219548d31fbb7b9a3ecc834e7a33541a5470462b",
+      "c_image_sha256": "ce6a0eea3ba499fa0baa1eebeb42d4acb9c2674abe56704e6c7cffbc9fdb9931",
+      "sov_source_sha256": "6d13b27f515e789db542e716d191c78234c4da832a53b6b194360df88a66f22f",
+      "c_source_sha256": "ce273237399d608de39849868a2450d4c104a923afd16512a56c898b03b126c3",
+      "result_sha256": "c0f1af47364c761c27122c520beaa044991d2eda0f43aca4dbcf350213a0a658",
+      "result_bytes": 1600000,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "repeated public message operations after one warm-up; AES expanded key and OpenSSL contexts reused; message reset, Sovren API allocations/copies included; input construction and output excluded",
+      "samples_ns": {
+        "sov": [
+          1974101,
+          1947801,
+          1966701
+        ],
+        "openssl_gcc": [
+          1916001,
+          1996700,
+          2035401
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 1947801,
+          "median_ns": 1966701
+        },
+        "openssl_gcc": {
+          "min_ns": 1916001,
+          "median_ns": 1996700
+        }
+      },
+      "ratio_min": 1.017,
+      "ratio_median": 0.985,
+      "sov_MB_s": 6508.4,
+      "openssl_MB_s": 6410.6,
+      "within_2x": true
+    },
+    {
+      "name": "chacha20",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "162a35ad96b095572160538316bad4559e37e22880da5cc56e3dd7fb6cf84276",
+      "c_image_sha256": "c0bff2dfa1d875532424555865c6c16cfb8c21906832d06ca0574b11aa86de7b",
+      "sov_source_sha256": "014f849726bc7fb18edcd69e343a98221439051bd25a7679aaffd2b770c7767d",
+      "c_source_sha256": "7f186a46386124788261492a5b9878665be9147e7f1cdecc8976e7146a90beed",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          562300,
+          570801,
+          636000
+        ],
+        "openssl_gcc": [
+          1929801,
+          1920301,
+          2013101
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 562300,
+          "median_ns": 570801
+        },
+        "openssl_gcc": {
+          "min_ns": 1920301,
+          "median_ns": 1929801
+        }
+      },
+      "ratio_min": 0.293,
+      "ratio_median": 0.296,
+      "sov_MB_s": 1837.0,
+      "openssl_MB_s": 543.4,
+      "within_2x": true
+    },
+    {
+      "name": "chacha20",
+      "mode": "warm",
+      "iterations_per_sample": 8,
+      "sov_image_sha256": "ce611f259ae75d0ddf265b83b65cfa5a7ef6099e584c58796917163425ed4547",
+      "c_image_sha256": "c0842a3827e5e47a1aec1b4e535d44e5346bec23bba994dacc783ecc501248bf",
+      "sov_source_sha256": "1490c7a1202a319e479a178ecbddccd6425b2fa61dbeeb475f9b1a566e012fa2",
+      "c_source_sha256": "f881d9e21cad746537ec46c31c16beda982735105933714b1bd308853a0f4e80",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "repeated public message operations after one warm-up; AES expanded key and OpenSSL contexts reused; message reset, Sovren API allocations/copies included; input construction and output excluded",
+      "samples_ns": {
+        "sov": [
+          2591301,
+          2545001,
+          2491501
+        ],
+        "openssl_gcc": [
+          2358101,
+          2340201,
+          2474001
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 2491501,
+          "median_ns": 2545001
+        },
+        "openssl_gcc": {
+          "min_ns": 2340201,
+          "median_ns": 2358101
+        }
+      },
+      "ratio_min": 1.065,
+      "ratio_median": 1.079,
+      "sov_MB_s": 3296.1,
+      "openssl_MB_s": 3557.4,
+      "within_2x": true
+    },
+    {
+      "name": "sha256",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "307ae4c0e62c19d038c3dea72bb991f1f0ba6479bf004d2a1c44e5f338adbdde",
+      "c_image_sha256": "6ff3c60fc5f7fa90ec21540673e68fe420e457541155470c399ffaaec146410a",
+      "sov_source_sha256": "612cd2c5a7ef4ff01851e79e7832649694e7219317bd90abb57cf750bc502d08",
+      "c_source_sha256": "91295291fbc717b3a0a91f7bfeca04f2b2db20d38bd577e1f260f8a08320535a",
+      "result_sha256": "599d71033d700ac892a0e48fa61b125d2f59941bb45da1909444d43c6ee0bab2",
+      "result_bytes": 32,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          2512201,
+          2375401,
+          2323401
+        ],
+        "openssl_gcc": [
+          3049201,
+          2998002,
+          2987801
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 2323401,
+          "median_ns": 2375401
+        },
+        "openssl_gcc": {
+          "min_ns": 2987801,
+          "median_ns": 2998002
+        }
+      },
+      "ratio_min": 0.778,
+      "ratio_median": 0.792,
+      "sov_MB_s": 441.4,
+      "openssl_MB_s": 349.8,
+      "within_2x": true
+    },
+    {
+      "name": "sha256",
+      "mode": "warm",
+      "iterations_per_sample": 8,
+      "sov_image_sha256": "755b9cea3923ccefa134dfff35cc5b6f0873d018709b190c0639b3e9d0adf69f",
+      "c_image_sha256": "4b3fd3e2eabb2f41752ea5eb50e71c0ab548c55fa841ac3eece212af8a0e34bb",
+      "sov_source_sha256": "1238eeb1aca15c9299145b8f88315ab8a7e1e01d63d496f3c70a560a6b3c0e07",
+      "c_source_sha256": "4e15b11e86c1960cf535b66f4d8ac2749f856ea773e613e9172e44030b102761",
+      "result_sha256": "599d71033d700ac892a0e48fa61b125d2f59941bb45da1909444d43c6ee0bab2",
+      "result_bytes": 32,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "repeated public message operations after one warm-up; AES expanded key and OpenSSL contexts reused; message reset, Sovren API allocations/copies included; input construction and output excluded",
+      "samples_ns": {
+        "sov": [
+          19072908,
+          19102908,
+          18746608
+        ],
+        "openssl_gcc": [
+          15596107,
+          15614007,
+          15990807
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 18746608,
+          "median_ns": 19072908
+        },
+        "openssl_gcc": {
+          "min_ns": 15596107,
+          "median_ns": 15614007
+        }
+      },
+      "ratio_min": 1.202,
+      "ratio_median": 1.222,
+      "sov_MB_s": 439.8,
+      "openssl_MB_s": 537.2,
+      "within_2x": true
+    }
+  ]
+}

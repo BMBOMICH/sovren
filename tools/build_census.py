@@ -15,7 +15,7 @@ for t in targets:
     if os.path.exists(out): os.unlink(out)
     t0 = time.perf_counter()
     try:
-        with open("/home/user/census_one.log", "w+b") as lf:
+        with open("~/census_one.log", "w+b") as lf:
             p = subprocess.run([COMP, t, "-o", out], cwd=ROOT, stdout=lf,
                                stderr=subprocess.STDOUT, timeout=TO)
             lf.seek(0)

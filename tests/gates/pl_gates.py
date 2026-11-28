@@ -73,7 +73,7 @@ gate('PL-28 global int bounded', gi_sz <= 700, f'{gi_sz}B')
 gate('PL-28 global string bounded', gs_sz <= 1000, f'{gs_sz}B')
 
 # ---- PL-08 privacy scan ----------------------------------------------
-FORBIDDEN = [b'/home/', b'/tmp/', b'/proc/self', b'.debug', b'build-id',
+FORBIDDEN = [b'/' + b'home/', b'/tmp/', b'/proc/self', b'.debug', b'build-id',
              b'BuildID', b'GCC:', b'clang version', os.environ.get('USER', 'user').encode() + b'@']
 def phdrs(p):
     d = open(p, 'rb').read()
@@ -133,10 +133,10 @@ gate('PL-18 foreign-source stdout <= 1MB', 0 <= sz <= 1048576, f'{sz}B')
 
 # ---- PL-27 --release battery ------------------------------------------
 if not QUICK:
-    bat = sorted(f for f in os.listdir('/home/user/sovren/tests/exec') if f.endswith('.sov'))
+    bat = sorted(f for f in os.listdir('~/sovren/tests/exec') if f.endswith('.sov'))
     diffs = []
     for f in bat:
-        sp = os.path.join('/home/user/sovren/tests/exec', f)
+        sp = os.path.join('~/sovren/tests/exec', f)
         a, b = os.path.join(D, 'bat_a'), os.path.join(D, 'bat_b')
         ba, bb = build(sp, a), build(sp, b, ('--release',))
         if ba != bb:

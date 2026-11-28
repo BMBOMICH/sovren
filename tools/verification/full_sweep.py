@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Sequential, locked, cold release verification. No quick mode or result reuse."""
+from __future__ import annotations
+import argparse
+import ast
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from common import ROOT,pins,sha
+
+PY=sys.executable
+def plan():
+    checks=[]
+    def add(name,cmd,**meta):checks.append(dict(id=name,command=list(map(str,cmd)),**meta))
+    # Twice, independently, including both architecture chains each time.
+    add("bootstrap-1",["sh","bootstrap.sh"])
+    add("bootstrap-2",["sh","bootstrap.sh"])
+    add("environment-inventory",[PY,"tools/verification/environment.py"],json_output=True)
+    add("verification-coordinator",[PY,"tools/verification/coordinator.py"],json_output=True)
+    for lane,compiler,runner,parts in [
+        ("x86","compilers/linux/compiler","",16),
+        ("arm64","compilers/linux/arm64/compiler.arm64","qemu-aarch64",16)]:
+        for part in range(1,parts+1):
+            add(f"conformance233-{lane}-{part:02}",
+                [PY,"tools/verification/conformance.py","--compiler",ROOT/compiler,
+                 "--runner",runner,"--shard",f"{part}/{parts}"],json_output=True)
+    library_count=len(list((ROOT/"library").glob("*.sov")))+len(list((ROOT/"library/nonportable").glob("*.sov")))
+    for part in range(1,library_count+1):
+        add(f"libraries-{part:03}",[PY,"tools/verification/libraries.py","--shard",f"{part}/{library_count}"],json_output=True)
+    for lane in ("x86","arm64"):
+        for part in range(1,17):
+            add(f"library-public-surface-{lane}-{part:02}",
+                [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
+        add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
+        add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
+    workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
+    for part in range(1,workload_count+1):
+        add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)
+    for part in range(1,5):
+        add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
+    for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):
+        add("performance-"+name,[PY,"tools/verification/performance.py","--case",name],json_output=True)
+    add("hardware-counter",[PY,"tools/verification/hardware_counter.py"],json_output=True)
+    add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
+    for case in ("parser","transport","https"):
+        add("web-"+case,[PY,"tools/verification/web.py","--case",case],json_output=True)
+    add("release-installers",[PY,"tools/verification/installers.py"],json_output=True)
+    add("workflow-policy",[PY,"tools/verification/workflow_policy.py"],json_output=True)
+    add("release-policy",[PY,"tools/verification/policy.py"],json_output=True)
+    # Importing defines the inventory without invoking main() or running tests.
+    spec=importlib.util.spec_from_file_location("fast_inventory",ROOT/"tools/fast/fast_verify.py")
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    for cid,desc,cmd,_ in mod.CHECKS:
+        if cid in {"selfhost","goose","conformance"}:continue
+        if cid in {"p5_values","p5_composites","p5_effects","p5_threads","p5_ffi","p5_generics","p5_async"}:
+            for shard in range(1,9):
+                add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/8"],description=desc)
+        elif cid == "compiler_graph":
+            for shard in range(1,5):
+                add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/4"],description=desc)
+        elif cid == "p5_scaling":
+            # Preserve every sample and threshold in coordinator-owned evidence.
+            # A previous side report may never stand in for the current run.
+            current = list(cmd)
+            if "--output" in current:
+                position = current.index("--output")
+                del current[position:position + 2]
+            add("fast-"+cid,current,description=desc,json_output=True)
+        else:
+            add("fast-"+cid,cmd,description=desc)
+    # The same P5 contracts must execute on the maintained ARM64 emitter.
+    for gate in ("values","composites","generics","effects","threads","async","ffi"):
+        for shard in range(1,9):
+            command=[PY,"tools/fast/p5_"+gate+".py","--compiler",ROOT/"compilers/linux/arm64/compiler",
+                     "--runner","qemu-aarch64 -L /usr/aarch64-linux-gnu","--shard",f"{shard}/8"]
+            if gate=="ffi":
+                command=["env","CC=aarch64-linux-gnu-gcc",*command]
+            add(f"p5-arm64-{gate}-{shard}",command)
+    for name in ("sum","push","strlist","records","tree","interp","graph","words",
+                 "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
+        add("goose-"+name,[PY,"tools/fast/goose.py","--only",name,"--verify-only"],json_output=True)
+    for name in ("sum","push","strlist","records","tree","interp","graph","words",
+                 "particles","sexp","lru","scene","calc","bintrees","respond","blur"):
+        add("goose-arm64-"+name,[PY,"tools/verification/goose_arm64.py","--name",name],json_output=True)
+    from dudect import inventory, check_id
+    for lane, cipher, index in inventory():
+        add(check_id(lane, cipher, index), [PY, "tools/verification/dudect.py",
+            "--lane", lane, "--cipher", cipher, "--index", index], json_output=True)
+    add("security-dudect-statistics", [PY, "tools/verification/dudect.py"],
+        json_output=True, aggregate_timing=True)
+    from tls_pkix import CASES
+    for lane in ("x86", "arm64"):
+        for case in CASES:
+            add(f"security-tls-{lane}-{case}",
+                [PY, "tools/verification/tls_pkix.py", "--lane", lane, "--case", case],
+                json_output=True)
+    # Every owner gate runs on the integrated compiler, never old audit JSON.
+    for lane in ("x86", "arm"):
+        for section in ("flow", "memory", "ieee", "io", "privacy", "contract"):
+            add(f"security-runtime-{lane}-{section}",
+                [PY, "tools/fast/runtime_contract.py", "--lane", lane, "--section", section],
+                json_output=True)
+    for lane in ("x86","arm64"):
+        add("native-loops-"+lane,[PY,"tools/verification/native_loops.py","--lane",lane],json_output=True)
+        add("native-semantics-"+lane,[PY,"tools/verification/native_semantics.py","--lane",lane],json_output=True)
+        for part in range(1,5):
+            add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
+                "--lane",lane,"--shard",f"{part}/4"],json_output=True)
+    from domains import TOOLS
+    for domain in TOOLS:
+        add("domain-measure-" + domain, [PY, "tools/verification/domains.py", "--case", domain],
+            json_output=True)
+    from strict_metrics import PROFILES
+    for profile in PROFILES:
+        add("acceptance-" + profile,
+            [PY, "tools/verification/strict_metrics.py", "--profile", profile], json_output=True,
+            aggregate_domains=profile == "domain-inventory")
+    vector_root=ROOT/"tests/gates/fixtures/crypto"
+    populations={}
+    for profile, filename in (("gcm","aes_gcm_test.json"), ("chacha","chacha20_poly1305_test.json"),
+                              ("x25519","x25519_test.json"), ("ed25519","ed25519_test.json"),
+                              ("p256vectors","ecdsa_secp256r1_sha256_test.json")):
+        groups=json.loads((vector_root/filename).read_bytes())["testGroups"]
+        if profile in ("gcm","chacha"):
+            populations[profile]=sum(len(g["tests"]) for g in groups
+                if g["ivSize"]==96 and g["tagSize"]==128 and (profile=="gcm" or g["keySize"]==256))
+        else:
+            populations[profile]=sum(len(g["tests"]) for g in groups)
+    for lane in ("x86","arm64"):
+        arm=["--arm64"] if lane=="arm64" else []
+        for profile,total in populations.items():
+            # Expensive curve cases remain separate bounded processes under QEMU.
+            count=4 if arm and profile=="ed25519" else 16
+            for start in range(0,total,count):
+                add(f"crypto-{lane}-{profile}-{start:04}",
+                    [PY,"tests/gates/crypto_tls_gate.py",profile,*arm,
+                     "--start",start,"--count",min(count,total-start)],
+                    vector_count=min(count,total-start), vector_population=total)
+        for profile in ("aes","sha","p256","rsa","handshake","integration","vaultfile","authfile",
+                        "aeadtiming","tls12","tls","timing","assembly","state"):
+            add(f"crypto-{lane}-{profile}",[PY,"tests/gates/crypto_tls_gate.py",profile,*arm])
+    for profile in ("interop","dudect","dudectfull","throughput"):
+        add("crypto-native-"+profile,[PY,"tests/gates/crypto_tls_gate.py",profile])
+    crypto_spec=importlib.util.spec_from_file_location("crypto_acceptance_inventory",ROOT/"tests/gates/crypto_acceptance_gate.py")
+    crypto_mod=importlib.util.module_from_spec(crypto_spec);crypto_spec.loader.exec_module(crypto_mod)
+    for group,jobs in crypto_mod.jobs().items():
+        for index,job in enumerate(jobs,1):
+            add(f"crypto-closeout-{group}-{index:03}",[PY,ROOT/"tests/gates"/job[0],*job[1:]])
+    for section in ("lsp","fmt","project","debug","upgrade","upgrade_tls"):
+        add("tooling-"+section,[PY,"tools/fast/agent8_tooling_gate.py","--section",section],json_output=True)
+    for section in ("core","arm","shared","pe","bridge-abi"):
+        add("backend-"+section,[PY,"tools/fast/agent8_backend_gate.py","--section",section,"--verify-only"],json_output=True)
+    for target in ("dragonfly","freebsd","haiku","illumos","netbsd","openbsd","redox","serenityos","sovrenos"):
+        add("backend-"+target,[PY,"tools/fast/agent8_backend_gate.py","--section","foreign",
+            "--target",target,"--verify-only"],json_output=True)
+    add("backend-wasm",[PY,"tools/verification/wasm.py"],json_output=True)
+    for case in ("smoke","protected","extended-abi"):
+        add("sovrenos-local-"+case,[PY,"tools/verification/sovrenos.py","--case",case],json_output=True)
+    scale=ROOT/"tools/fast/phase3_scale.py"
+    if scale.is_file():
+        # The owner inventory is a literal tuple; parsing does not execute it.
+        tree=ast.parse(scale.read_text())
+        choices=None
+        for node in tree.body:
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="CASE_NAMES" for t in node.targets):
+                choices=ast.literal_eval(node.value)
+        for node in ast.walk(tree):
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=="add_argument":
+                if any(isinstance(x,ast.Constant) and x.value=="--case" for x in node.args):
+                    for keyword in node.keywords:
+                        if keyword.arg=="choices":
+                            try: choices=ast.literal_eval(keyword.value)
+                            except (ValueError,TypeError): pass
+        if choices is None:
+            raise SystemExit("Phase 3 inventory must be an explicit literal tuple")
+        for case in choices:
+            add("scale-phase3-"+case,[PY,str(scale),"--case",case],json_output=True)
+    # Explicitly avoid the legacy full master entry point and quick mode.
+    spec=importlib.util.spec_from_file_location("master_inventory",ROOT/"tools/verification/master_check.py")
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    for name in mod.CHECKS:
+        add(name,[PY,"tools/verification/master_check.py","--check",name],json_output=True)
+    add("autores",[PY,"tools/fast/autores_gate.py"])
+    add("output-failure-paths",[PY,"tests/conformance/output_safety.py"],json_output=True)
+    add("output-failure-paths-arm64",[PY,"tests/conformance/output_safety.py","--native",ROOT/"compilers/linux/arm64/compiler.arm64","--runner","qemu-aarch64"],json_output=True)
+    add("release-pins",[PY,"tools/release_pins.py","--check"])
+    add("registry-pins",[PY,"tools/release/registry.py","--check"])
+    add("compiler-registry-pins",[PY,"tools/registry_refresh.py","--check"])
+    for entry in json.loads((ROOT/"compilers/registry.json").read_bytes())["entries"]:
+        add("fleet-"+entry["id"],[PY,"tools/fast/rollout_probe.py","--only",entry["id"]],
+            json_output=True,fleet=True)
+    add("scale-phase3-inventory",[PY,"-c",
+        "from pathlib import Path; raise SystemExit(0 if Path('tools/fast/phase3_scale.py').is_file() else 1)"])
+    return checks
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--list",action="store_true")
+    ap.add_argument("--only",help="comma-separated exact check IDs for iteration")
+    ap.add_argument("--output",type=Path,default=ROOT/"tools/fast/evidence/final-suite.json")
+    a=ap.parse_args()
+    checks=plan();all_ids=[c["id"] for c in checks]
+    if len(set(all_ids))!=len(all_ids):raise SystemExit("duplicate check ID")
+    if a.list:
+        for c in checks:print(c["id"])
+        return 0
+    wanted=set(a.only.split(",")) if a.only else set(all_ids)
+    unknown=wanted-set(all_ids)
+    if unknown:ap.error("unknown checks: "+",".join(sorted(unknown)))
+    checks=[c for c in checks if c["id"] in wanted]
+    initial=pins();rows=[]
+    initial_commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    started=datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with tempfile.TemporaryDirectory(prefix="sov-final-suite-") as td:
+        d=Path(td)
+        for i,check in enumerate(checks):
+            evidence=d/"result.json";evidence.unlink(missing_ok=True)
+            command=check["command"][:]
+            if check.get("aggregate_timing"):
+                samples=d/"current-timing-samples.json"
+                samples.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
+                    checks={r["id"]:r for r in rows if r["id"].startswith("security-dudect-")})))
+                command.extend(["--aggregate", str(samples)])
+            if check.get("aggregate_domains"):
+                current = d/"current-domain-samples.json"
+                current.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
+                    checks={r["id"]:r for r in rows if r["id"].startswith("domain-measure-")})))
+                command.extend(["--aggregate", str(current)])
+            if check.get("json_output"):command.extend(["--output",str(evidence)])
+            # Legacy owner gates may create scoped fixture modules outside TMPDIR.
+            # Unwind their finally blocks on the standard watchdog's SIGTERM.
+            if command[0] == PY and len(command) > 1 and command[1].endswith(".py"):
+                command = [PY, "-B", "tools/verification/bounded_python.py", *command[1:]]
+            # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
+            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
+            shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
+                   f"export TMPDIR={shlex.quote(str(scratch))}; "
+                   "timeout -k 2s 15s "+shlex.join(command))
+            t0=time.monotonic()
+            lock_retries=0
+            while True:
+                try:
+                    # Exit 200 is reserved for a lock conflict; the test never ran.
+                    p=subprocess.run(["flock","-E","200","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
+                                     cwd=ROOT,capture_output=True)
+                    if p.returncode==200:
+                        lock_retries+=1
+                        print(f"WAIT {check['id']}: lock timed out; retry {lock_retries}",flush=True)
+                        continue
+                    rc=p.returncode
+                    log=(p.stdout+p.stderr).decode(errors="replace").replace(td,"<scratch>")
+                except (OSError,subprocess.TimeoutExpired) as exc:
+                    rc=125;log=str(exc)
+                break
+            payload=None
+            if evidence.is_file():
+                try:payload=json.loads(evidence.read_bytes())
+                except (ValueError,OSError):rc=1
+            passed=rc==0
+            if check.get("json_output") and payload is None:passed=False
+            if payload and "pass_all" in payload:passed=passed and payload["pass_all"]
+            if check.get("fleet"):
+                fleet=payload.get("rows",[]) if payload else []
+                passed=passed and len(fleet)==1 and fleet[0]["emit"]=="yes"
+            row=dict(id=check["id"],passed=passed,rc=rc,seconds=round(time.monotonic()-t0,4),
+                     command=check["command"],tail=log.splitlines()[-16:],lock_retries=lock_retries)
+            row.update({key:check[key] for key in ("vector_count","vector_population") if key in check})
+            if payload is not None:
+                # Evidence is retained as audit output only; never an input to a test.
+                row["evidence"]=payload
+            rows.append(row)
+            print(f"{i+1}/{len(checks)} {'PASS' if passed else 'FAIL'} {check['id']} {row['seconds']:.2f}s",flush=True)
+            if not passed:
+                for line in row["tail"][-3:]:print("  "+line,flush=True)
+            import shutil
+            shutil.rmtree(scratch)
+            input_error=None
+            try:
+                final=pins()
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                # A concurrent merge may temporarily make a manifest unreadable.
+                # Retain only checks that actually ran; no missing check is scored.
+                final=None
+                input_error=f"{type(exc).__name__}: {exc}"
+            drift=final!=initial
+            doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=drift,
+                     complete_sweep=not a.only and len(rows)==len(checks) and not drift,required_checks=all_ids,
+                     passed=sum(r["passed"] for r in rows),total=len(rows),checks=rows,
+                     pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
+                     guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
+                                     timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
+                                     result_cache=False,python_sigterm_cleanup=True),git_commit=initial_commit)
+            if drift:
+                doc["aborted_reason"]=input_error or "verification inputs changed during the sweep"
+            if len(rows)%25==0 or len(rows)==len(checks) or drift:
+                a.output.parent.mkdir(parents=True,exist_ok=True)
+                writing=a.output.with_name(a.output.name+".writing")
+                writing.write_text(json.dumps(doc,indent=2,sort_keys=True)+"\n")
+                writing.replace(a.output)
+            if drift:
+                print("STOP: inputs changed; evidence is incomplete; restart from stable inputs.",flush=True)
+                break
+    print(f"{doc['passed']}/{doc['total']} checks passed; complete={doc['complete_sweep']}; drift={doc['input_drift']}")
+    return 0 if all(r["passed"] for r in rows) and not doc["input_drift"] else 1
+if __name__=="__main__":raise SystemExit(main())

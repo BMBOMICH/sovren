@@ -1,0 +1,29 @@
+# unsafe-module
+# JavaScript and HTML contain loaders and OS services; all program logic
+# remains in the statically compiled WebAssembly module.
+use base64
+wasm_package path image size:
+    if wasm_variant is 6
+        payload: b64_encode(image, size)
+        host: wasm_host_text()
+        prefix: "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sovren</title></head><body><label>Files <input id=\"files\" type=\"file\" multiple webkitdirectory></label><label>Arguments (JSON array) <input id=\"args\" value=\"[]\"></label><button id=\"run\">Run</button><pre id=\"output\"></pre><div id=\"downloads\"></div><script type=\"module\">\n"
+        body: join(prefix, host)
+        body: join(body, "\nconst payload=Uint8Array.from(atob(\"")
+        body: join(body, payload)
+        body: join(body, "\"),c=>c.charCodeAt(0));\nconst files=new MemoryFS(); const output=document.getElementById('output'); document.getElementById('files').onchange=async event=>{for(const file of event.target.files){const parts=(file.webkitRelativePath||file.name).split('/');if(parts.length>1)parts.shift();files.add('/'+parts.join('/'),new Uint8Array(await file.arrayBuffer()));}}; const run=async()=>{output.textContent='';try{const argv=JSON.parse(document.getElementById('args').value);if(!Array.isArray(argv))throw new Error('Arguments must be a JSON array');const runtime=await new Runtime({filesystem:files,cwd:'/'}).instantiate(payload);const result=await runtime.run(argv);output.dataset.exitCode=String(result.rc);output.textContent=result.stdout+result.stderr;const downloads=document.getElementById('downloads');downloads.replaceChildren();for(const name of files.changed){const data=files.files.get(name);if(!data)continue;const link=document.createElement('a');link.textContent=name;link.download=name.split('/').pop();link.href=URL.createObjectURL(new Blob([data]));downloads.append(link,document.createElement('br'));}}catch(error){output.dataset.exitCode='1';output.textContent=String(error);}};document.getElementById('run').onclick=run;await run();\n</script></body></html>\n")
+        return _sov_write_n(path, body, length(body))
+    if wasm_variant is 7
+        payload: b64_encode(image, size)
+        body: wasm_host_text()
+        body: join(body, "\nconst payload=Uint8Array.from(atob(\"")
+        body: join(body, payload)
+        body: join(body, "\"),c=>c.charCodeAt(0));\nexport async function createSovren(options={}){return new Runtime(options).instantiate(payload);} export default {async fetch(request){const input=request.method==='POST'?await request.json():{args:new URL(request.url).searchParams.getAll('arg')};const runtime=await createSovren({filesystem:new MemoryFS(input.files||{}),cwd:'/'});const result=await runtime.run(input.args||[]);return new Response(result.stdout+result.stderr,{status:result.rc?500:200,headers:{'content-type':'text/plain; charset=utf-8'}});}};\n")
+        return _sov_write_n(path, body, length(body))
+    if wasm_variant is 8
+        payload: b64_encode(image, size)
+        body: wasm_host_text()
+        body: join(body, "\nconst payload=Uint8Array.from(atob(\"")
+        body: join(body, payload)
+        body: join(body, "\"),c=>c.charCodeAt(0));\nexport default async function createSovrenModule(options={}){const filesystem=options.filesystem||new MemoryFS(options.files||{});const runtime=await new Runtime({...options,filesystem,cwd:options.cwd||'/'}).instantiate(payload);return {FS:filesystem,wasmExports:runtime.exports,callMain:args=>runtime.run(args||[]),runtime};}\n")
+        return _sov_write_n(path, body, length(body))
+    return _sov_write_n(path, image, size)

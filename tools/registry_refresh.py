@@ -45,6 +45,7 @@ def main():
         fail_ids = {l.strip() for l in open(f) if l.strip()}
     reg = json.load(open(REG))
     stale, missing = [], []
+    historical = 0
     for e in reg["entries"]:
         pairs = [("source", "source_sha256"), ("executable", "executable_sha256"),
                  ("compatibility_source", "compatibility_source_sha256")]
@@ -52,6 +53,9 @@ def main():
             if path_key in e and e[path_key]:
                 h = sha(e[path_key])
                 if h is None:
+                    if path_key != "executable" and e.get("host", {}).get("source_retired"):
+                        historical += 1
+                        continue
                     missing.append((e["id"], e[path_key]))
                 if e.get(hash_key) != h:
                     stale.append((e["id"], hash_key))
@@ -59,13 +63,29 @@ def main():
                         e[hash_key] = h
         for group in ("shared_source_sha256", "entrypoint_sha256"):
             for path in list(e.get(group, {})):
+                # Schema 2 retains provenance for deleted legacy sources in
+                # these maps, alongside explicit retirement metadata.
+                if path in {"source_retired", "buildability"}:
+                    continue
                 h = sha(path)
                 if h is None:
+                    if e[group].get("source_retired"):
+                        historical += 1
+                        continue
                     missing.append((e["id"], path))
                 if e[group][path] != h:
                     stale.append((e["id"], f"{group}:{path}"))
                     if not check:
                         e[group][path] = h
+        for native in e.get("native_host_executables", []):
+            path = native["path"]
+            h = sha(path)
+            if h is None:
+                missing.append((e["id"], path))
+            if native.get("sha256") != h:
+                stale.append((e["id"], "native_host_executables:" + path))
+                if not check:
+                    native["sha256"] = h
         if not check:
             if e["id"] in fail_ids and e.get("full_language_certified"):
                 e["full_language_certified"] = False
@@ -73,7 +93,7 @@ def main():
             if e.get("kind") == "evaluator":
                 e["capability_profile"] = \
                     "compile-time evaluator (constant-fold subset, not a general compiler)"
-    print(f"entries={len(reg['entries'])} stale={len(stale)} missing={len(missing)}")
+    print(f"entries={len(reg['entries'])} stale={len(stale)} missing={len(missing)} historical={historical}")
     for i, k in stale[:20]:
         print(f"  STALE {i} {k}")
     for i, p in missing[:20]:

@@ -1,0 +1,148 @@
+# RSA PUBLIC verification only. Never use bigint for private RSA operations.
+use bigint
+use sha256
+use sha384
+use constant
+use mem
+# Strict public representative and key checks before variable-time modpow.
+rsa_public sig sn mod mn exp en out:
+    unsafe:
+        if mn < 256 or mn > 512 or sn is not mn or en < 1 or en > 4
+            return 0
+        if peek_byte(mod, 0) < 128 or band(peek_byte(mod, mn - 1), 1) is 0 or peek_byte(exp, 0) is 0
+            return 0
+        e: 0
+        i: 0
+        as long as i < en
+            e: e * 256 + peek_byte(exp, i)
+            i: i + 1
+        if e < 3 or band(e, 1) is 0
+            return 0
+        less: 0
+        i: 0
+        as long as i < mn
+            a: peek_byte(sig, i)
+            b: peek_byte(mod, i)
+            if a < b
+                less: 1
+                leave
+            if a > b
+                return 0
+            i: i + 1
+        if less is 0
+            return 0
+        bi_mont_pow(sig, sn, out, mod, mn, exp, en)
+        return 1
+# Public PSS profiles use equal message/MGF digests and digest-sized salts.
+# Unknown digests and non-profile salt/trailer parameters fail closed.
+rsa_pss_digest data n out hlen:
+    unsafe:
+        if hlen is 32
+            sha256_bytes(data, n, out)
+            return 1
+        if hlen is 48
+            sha384_bytes(data, n, out)
+            return 1
+        return 0
+rsa_mgf_hash h out n hlen:
+    unsafe:
+        if n < 0 or n > 512 or (hlen is not 32 and hlen is not 48)
+            return 0
+        src: _sov_heap_alloc(hlen + 4)
+        defer _sov_free(src)
+        block: _sov_heap_alloc(hlen)
+        defer _sov_free(block)
+        mem_copy(src, h, hlen)
+        i: 0
+        count: 0
+        as long as i < n
+            poke_byte(src, hlen, 0)
+            poke_byte(src, hlen + 1, 0)
+            poke_byte(src, hlen + 2, 0)
+            poke_byte(src, hlen + 3, count)
+            if rsa_pss_digest(src, hlen + 4, block, hlen) is 0
+                return 0
+            take: hlen
+            if n - i < take
+                take: n - i
+            mem_copy(out + i, block, take)
+            i: i + take
+            count: count + 1
+        return 1
+rsa_mgf256 h out n:
+    unsafe:
+        return rsa_mgf_hash(h, out, n, 32)
+rsa_pss_hash mod mn exp en sig digest hlen:
+    unsafe:
+        if mn < 256 or mn > 512 or (hlen is not 32 and hlen is not 48)
+            return 0
+        em: _sov_heap_alloc(mn)
+        defer _sov_free(em)
+        if rsa_public(sig, mn, mod, mn, exp, en, em) is 0
+            return 0
+        if peek_byte(em, mn - 1) is not 188 or band(peek_byte(em, 0), 128) is not 0
+            return 0
+        dbl: mn - hlen - 1
+        db: _sov_heap_alloc(dbl)
+        defer _sov_free(db)
+        h: em + dbl
+        if rsa_mgf_hash(h, db, dbl, hlen) is 0
+            return 0
+        i: 0
+        as long as i < dbl
+            poke_byte(db, i, bxor(peek_byte(db, i), peek_byte(em, i)))
+            i: i + 1
+        poke_byte(db, 0, band(peek_byte(db, 0), 127))
+        i: 0
+        as long as i < dbl - hlen - 1
+            if peek_byte(db, i) is not 0
+                return 0
+            i: i + 1
+        if peek_byte(db, dbl - hlen - 1) is not 1
+            return 0
+        msg: _sov_heap_alloc(8 + hlen * 2)
+        defer _sov_free(msg)
+        mem_zero(msg, 8)
+        mem_copy(msg + 8, digest, hlen)
+        mem_copy(msg + 8 + hlen, db + dbl - hlen, hlen)
+        want: _sov_heap_alloc(hlen)
+        defer _sov_free(want)
+        if rsa_pss_digest(msg, 8 + hlen * 2, want, hlen) is 0
+            return 0
+        return ct_eq(want, h, hlen)
+rsa_pss_sha256 mod mn exp en sig sn digest:
+    unsafe:
+        if sn is not mn
+            return 0
+        return rsa_pss_hash(mod, mn, exp, en, sig, digest, 32)
+rsa_pss_sha384 mod mn exp en sig sn digest:
+    unsafe:
+        if sn is not mn
+            return 0
+        return rsa_pss_hash(mod, mn, exp, en, sig, digest, 48)
+rsa_pkcs1_sha256 mod mn exp en sig sn digest:
+    unsafe:
+        if mn < 256 or mn > 512
+            return 0
+        em: _sov_heap_alloc(mn)
+        defer _sov_free(em)
+        if rsa_public(sig, sn, mod, mn, exp, en, em) is 0
+            return 0
+        if peek_byte(em, 0) is not 0 or peek_byte(em, 1) is not 1
+            return 0
+        i: 2
+        as long as i < mn - 52
+            if peek_byte(em, i) is not 255
+                return 0
+            i: i + 1
+        if peek_byte(em, mn - 52) is not 0
+            return 0
+        # SHA-256 DigestInfo, fixed NULL parameter and exact 32-byte OCTET STRING.
+        p: em + mn - 51
+        if peek_byte(p, 0) is not 48 or peek_byte(p, 1) is not 49 or peek_byte(p, 2) is not 48 or peek_byte(p, 3) is not 13 or peek_byte(p, 4) is not 6 or peek_byte(p, 5) is not 9
+            return 0
+        if peek_byte(p, 6) is not 96 or peek_byte(p, 7) is not 134 or peek_byte(p, 8) is not 72 or peek_byte(p, 9) is not 1 or peek_byte(p, 10) is not 101 or peek_byte(p, 11) is not 3 or peek_byte(p, 12) is not 4 or peek_byte(p, 13) is not 2 or peek_byte(p, 14) is not 1
+            return 0
+        if peek_byte(p, 15) is not 5 or peek_byte(p, 16) is not 0 or peek_byte(p, 17) is not 4 or peek_byte(p, 18) is not 32
+            return 0
+        return ct_eq(em + mn - 32, digest, 32)

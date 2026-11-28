@@ -1,0 +1,24 @@
+docs: measured S0 result and the S1 spec it implies
+
+S0 (IR/CFG live in shipped builds) was implemented and measured, then
+deliberately reverted:
+
+  - removing the five bookkeeping guards plus the ir_verify guard works and is
+    nearly free: self-compile 65-70 ms unchanged, peak RSS 3.5 -> 4.0 MB,
+    ir_verify() on every task, shipped == gen1 == gen2 on both ISAs
+  - it breaks one acceptance criterion: the N34 8 MB single-function case is
+    640,000 statements, which produce >= 1,280,000 rows; the IR region is
+    25,673,408 B = 1,069,725 rows of 24 bytes, so 30.7 MB is needed and 20.5 MB
+    at 16 bytes/row would fit
+  - with the flip in place tools/fast/limits.py reports 6/7 (correctly), so the
+    flip was reverted and the limit case is 7/7 again
+
+That is the sequencing IR-1 already asks for: the always-on flip and the row
+schema change must land together. VERIFICATION.md now records the capacity table
+and the five concrete S1 items (16-byte row or re-laid-out arena, operand
+type/width/ABI class, IR label ids decoupled from code offsets, 12 -> ~30 ops,
+then the guards with ir_over fatal).
+
+Also refreshed: artifact SHA-256 values and the sweep wall time (19/19 in 45 s),
+and the misplaced C2.1-scoping section moved out of the middle of the check
+table.
