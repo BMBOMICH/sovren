@@ -25,6 +25,10 @@ A compiler without this surface fails the visibility case. The jobs case
 compares fresh -j 1/2/4 builds and executions, retains median speedup evidence,
 and traces real in-memory workers plus disk access. Its median -j 4 build
 must reach 3.5x over -j 1 on four physical cores. A miss remains a failed gate.
+The additional jobs8 lane keeps the same workload and compares -j 1/2/4/8
+on eight logical CPUs spanning at least four physical cores. It enforces
+3.5x at -j 8 and reports worker, logical-CPU, and physical-core counts
+separately; it does not change the four-worker acceptance criterion.
 """
 from __future__ import annotations
 
@@ -56,7 +60,7 @@ ADDRESS_LIMIT = 4 * 1024 * 1024 * 1024
 CASE_NAMES = (
     "imports", "source200", "globals", "defers", "fixups", "calls",
     "blocks", "matches", "enums", "params", "argchains", "argoverflow", "typedargs", "structfields", "irrows", "values", "locals", "writeonly", "oom",
-    "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
+    "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "jobs8", "openat", "digest", "frontend", "conformance",
 )
 RSS_TAG = "__PHASE3_RSS_KIB__="
 
@@ -874,6 +878,27 @@ def complete_strace_calls(trace):
 
 
 def case_jobs(cc, directory):
+    # Keep the existing, stricter four-worker acceptance lane intact.
+    return parallel_jobs(cc, directory)
+
+
+def case_jobs8(cc, directory):
+    # The scale target permits four or more physical cores. Exercise every
+    # hardware thread while attesting physical cores separately from workers.
+    physical = physical_cpus()
+    available = sorted(os.sched_getaffinity(0))
+    if len(physical) < 4 or len(available) < 8:
+        raise Pending("eight-worker acceptance requires eight logical CPUs on at least four physical cores")
+    selected = physical[:8]
+    for cpu in available:
+        if len(selected) == 8:
+            break
+        if cpu not in selected:
+            selected.append(cpu)
+    return parallel_jobs(cc, directory, (1, 2, 4, 8), 8, sorted(selected))
+
+
+def parallel_jobs(cc, directory, worker_counts=(1, 2, 4), target_workers=4, affinity_cpus=None):
     # Eight retained parameter-dependent tasks exercise parsing, dominance,
     # definite assignment, optimization and native emission. The larger CFG
     # amortizes cold process/worker startup; every branch affects the oracle.
@@ -881,7 +906,7 @@ def case_jobs(cc, directory):
     cpus = physical_cpus()
     if len(cpus) < 4:
         raise Pending("the four-physical-core acceptance run requires four available cores")
-    affinity_cpus = cpus[:4]
+    affinity_cpus = cpus[:4] if affinity_cpus is None else affinity_cpus
     affinity_text = ",".join(map(str, affinity_cpus))
     source = directory / "cold_jobs.sov"
     parts = [f"mod unit{i}\n" for i in range(task_count - 1)]
@@ -913,7 +938,7 @@ def case_jobs(cc, directory):
         source_digest.update(path.name.encode() + b"\0")
         source_digest.update(path.read_bytes())
     want = f"{expected}\n"
-    measurements = {workers: [] for workers in (1, 2, 4)}
+    measurements = {workers: [] for workers in worker_counts}
     executions = []
     reference_hash = None
     reference_size = None
@@ -934,7 +959,8 @@ def case_jobs(cc, directory):
 
     # Rotating launch order limits a systematic warm-host timing advantage.
     # Every invocation is a fresh compiler process and unique output path.
-    for repetition, order in enumerate(((1, 2, 4), (2, 4, 1), (4, 1, 2))):
+    orders = [worker_counts[i:] + worker_counts[:i] for i in range(3)]
+    for repetition, order in enumerate(orders):
         for workers in order:
             output = directory / f"round{repetition}-j{workers}.image"
             command = ["taskset", "-c", affinity_text, cc, "build", source,
@@ -950,18 +976,18 @@ def case_jobs(cc, directory):
         workers: sorted(item["elapsed_ns"] for item in samples)[1]
         for workers, samples in measurements.items()
     }
-    speedups = {workers: medians[1] / medians[workers] for workers in (2, 4)}
+    speedups = {workers: medians[1] / medians[workers] for workers in worker_counts if workers != 1}
 
     if not shutil.which("strace"):
         raise CheckFailed("strace is required to verify workers and zero disk intermediates")
     trace_path = directory / "cold_jobs.trace"
-    trace_output = directory / "trace-j4.image"
+    trace_output = directory / f"trace-j{target_workers}.image"
     traced = run([
         "strace", "-f", "-qq", "-s", "4096", "-o", trace_path, "-e",
         "trace=open,openat,memfd_create,clone,fork,wait4,sched_setaffinity",
-        "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
+        "taskset", "-c", affinity_text, cc, "build", source, "-j", target_workers, "-o", trace_output,
     ], timeout_seconds=60)
-    executions.append(checked_image(trace_output, "trace-j4"))
+    executions.append(checked_image(trace_output, f"trace-j{target_workers}"))
     raw_trace = trace_path.read_text()
     trace = complete_strace_calls(raw_trace)
     fork_pids, waited_pids, memfd_pids, memfd_count = set(), set(), set(), 0
@@ -1035,7 +1061,7 @@ def case_jobs(cc, directory):
         raise CheckFailed("unexpected disk access during cold compile: " + "; ".join(forbidden[:5]))
     if not write_paths or not write_paths <= allowed_outputs:
         raise CheckFailed("trace did not show the specified output as the only disk write")
-    if len(fork_pids) < 4 or memfd_count < 4:
+    if len(fork_pids) < target_workers or memfd_count != target_workers:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
     affinity_masks = {}
     for line in trace.splitlines():
@@ -1050,8 +1076,8 @@ def case_jobs(cc, directory):
     compile_worker_masks = {
         pid: affinity_masks[pid] for pid in sorted(fork_pids & affinity_masks.keys())
     }
-    if len(compile_worker_masks) != 4:
-        raise CheckFailed(f'expected four compile workers to restore caller affinity, got {compile_worker_masks}')
+    if len(compile_worker_masks) != target_workers:
+        raise CheckFailed(f'expected {target_workers} compile workers to restore caller affinity, got {compile_worker_masks}')
     for pid, masks in compile_worker_masks.items():
         if masks != [affinity_cpus]:
             raise CheckFailed(f'worker {pid} did not restore the caller CPU mask after fork: {masks}')
@@ -1063,27 +1089,27 @@ def case_jobs(cc, directory):
     taskset_established_mask = parent_masks[:1] == [affinity_cpus]
     if taskset_established_mask:
         parent_masks = parent_masks[1:]
-    if len(parent_masks) != 8:
-        raise CheckFailed(f'expected four parent pre-fork placements and restorations, got {parent_masks}')
-    for i in range(0, 8, 2):
+    if len(parent_masks) != target_workers * 2:
+        raise CheckFailed(f'expected {target_workers} parent pre-fork placements and restorations, got {parent_masks}')
+    for i in range(0, target_workers * 2, 2):
         if len(parent_masks[i]) != 1 or parent_masks[i + 1] != affinity_cpus:
             raise CheckFailed(f'parent did not restore caller affinity after worker fork {i // 2}: {parent_masks}')
-        if parent_masks[i] != [affinity_cpus[i // 2]]:
+        if parent_masks[i] != [affinity_cpus[(i // 2) * len(affinity_cpus) // target_workers]]:
             raise CheckFailed(f'parent did not distribute initial worker CPUs: {parent_masks}')
     link_workers = len(fork_pids) - memfd_count
-    if link_workers < 3:
+    if link_workers < target_workers - 1:
         raise CheckFailed(
-            "expected three parallel section-link workers in addition to four compile workers; "
+            f"expected {target_workers - 1} parallel section-link workers in addition to {target_workers} compile workers; "
             f"forks={len(fork_pids)}, compile_memfds={memfd_count}"
         )
     if fork_pids - waited_pids:
         raise CheckFailed(f"compiler did not reap workers {sorted(fork_pids - waited_pids)}")
-    if maximum_active < 2 or maximum_active > 4:
-        raise CheckFailed(f"-j 4 trace observed {maximum_active} live unreaped workers")
+    if maximum_active < 2 or maximum_active > target_workers:
+        raise CheckFailed(f"-j {target_workers} trace observed {maximum_active} live unreaped workers")
     if open_calls != 0 or openat_calls == 0:
         raise CheckFailed("all compiler file opens must be visible to an openat-only audit")
     best_speedup = max(speedups.values())
-    target_met = speedups[4] >= 3.5
+    target_met = speedups[target_workers] >= 3.5
     affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     result = {
         "retained_integer_tasks": task_count, "conditionals_per_task": steps,
@@ -1092,7 +1118,7 @@ def case_jobs(cc, directory):
         "source_files": len(source_files), "independent_task_files": task_count,
         "source_bytes": sum(item.stat().st_size for item in source_files),
         "source_sha256": source_digest.hexdigest(),
-        "workers_tested": [1, 2, 4], "fresh_repetitions_per_worker_count": 3,
+        "workers_tested": list(worker_counts), "fresh_repetitions_per_worker_count": 3,
         "sample_count_per_worker_count": 3,
         "byte_identical_images": True, "image_sha256": reference_hash,
         "image_bytes": reference_size, "expected_stdout": want,
@@ -1102,6 +1128,9 @@ def case_jobs(cc, directory):
         "best_observed_median_speedup": best_speedup,
         "available_cpu_affinity_count": affinity,
         "benchmark_cpu_affinity": affinity_cpus,
+        "available_physical_core_cpus": cpus,
+        "physical_cores_available": len(cpus),
+        "speedup_target_workers": target_workers,
         "scheduler_policy": os.sched_getscheduler(0),
         "scheduler_priority": os.sched_getparam(0).sched_priority,
         "scheduler_policy_name": "SCHED_FIFO" if os.sched_getscheduler(0) == os.SCHED_FIFO else "SCHED_OTHER",
@@ -1110,7 +1139,7 @@ def case_jobs(cc, directory):
             "processor": platform.processor(), "cpu_count": os.cpu_count(),
         },
         "compiler_flags": [],
-        "j4_speedup_target": 3.5,
+        f"j{target_workers}_speedup_target": 3.5,
         "performance_target_status": "met" if target_met else "not_demonstrated",
         "speedup_target_met": target_met,
         "measurement_scope": (
@@ -1140,7 +1169,7 @@ def case_jobs(cc, directory):
     }
     if not target_met:
         result["status"] = "fail"
-        result["reason"] = "correctness and worker isolation passed; median -j 4 speedup is below the 3.5x target"
+        result["reason"] = f"correctness and worker isolation passed; median -j {target_workers} speedup is below the 3.5x target"
     return result
 
 
@@ -1552,7 +1581,7 @@ def case_workers(cc, directory):
     audit_image, audit_trace = directory / 'audited-output', directory / 'mutations.trace'
     audit_compile = run(['strace', '-f', '-qq', '-yy', '-s', '128', '-o', audit_trace,
                          '-e', 'trace=open,openat,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
-                         cc, 'build', root_source, '-j', 4, '-o', audit_image])
+                         cc, 'build', root_source, '-j', 8, '-o', audit_image])
     if audit_image.read_bytes() != reference:
         raise CheckFailed('filesystem mutation audit changed the final image')
     mutation_audit = audit_output_mutations(audit_trace.read_text(), audit_image)
@@ -1648,7 +1677,7 @@ def case_workers(cc, directory):
             'invalid_worker_body_no_output_and_same_diagnostic': errors,
             'whitespace_feature_fallback': {'exception': whitespace_exception, 'secret_rejection': whitespace_secret},
             'link_copy_exact_bounds': copy_checks,
-            'output_mutation_audit': {'compile': audit_compile, **mutation_audit},
+            'output_mutation_audit': {'workers': 8, 'compile': audit_compile, **mutation_audit},
             'byte_identical_mixed_images': True}
 
 
