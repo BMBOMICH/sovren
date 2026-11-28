@@ -34,6 +34,13 @@ versus 226.853701 ms for production on the 1,544,188-byte core. The inclusive
 pass table is recorded in `tools/fast/evidence/T2-2026-11-28.json`. This run
 does not meet the separate `sa` wall-time target, so the evidence records the
 gap instead of claiming parity.
+
+### T3 hello compile gate (2026-11-28)
+The pinned tmpfs hello probe uses `tests/hello.sov` (211 bytes) and three fresh
+compiler processes. It reports a **101.591621 ms** median (95.624532 ms
+minimum) against the 0.6 ms budget. Provenance and the deterministic output
+hash are in `tools/fast/evidence/T3-2026-11-28.json`; the row remains open
+until compiler initialization is reduced without changing generated behavior.
 4. Keep `compilers/linux/compiler.old-cport` (`4a2861c3…`) and legacy `compilers/linux/arm64/compiler` (`830c1b6d…`) untouched unless explicitly retired.
 5. **No flag sprawl:** Fastest execution, minimal binary size, privacy, and security must work automatically out of the box without forcing users to memorize optimization/size flags.
 6. Never claim a target is verified beyond what actually executed; every promotion requires fresh-process reproducible gates and byte-verified differential outputs.
