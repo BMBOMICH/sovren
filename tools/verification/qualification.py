@@ -18,7 +18,7 @@ from native_fleet import PROFILES, native_image
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--suite', choices=('R2', 'R3'), required=True)
+    ap.add_argument('--suite', choices=('R2', 'R3', 'R4'), required=True)
     ap.add_argument('--profile', choices=('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64'), required=True)
     ap.add_argument('--runner', default='', help='Explicit QEMU user runner; never native certification')
     ap.add_argument('--output', type=Path, required=True)
@@ -47,8 +47,11 @@ def main():
             signed = run(['codesign', '--force', '--sign', '-', selected_compiler])
             observations.append(dict(name='ad-hoc-sign-compiler-copy', passed=signed['rc'] == 0,
                                      result=signed, signed_sha256=sha(selected_compiler.read_bytes())))
-        if all(r['passed'] for r in observations) and a.suite == 'R3':
-            from workload_population import qualify
+        if all(r['passed'] for r in observations) and a.suite in ('R3', 'R4'):
+            if a.suite == 'R3':
+                from workload_population import qualify
+            else:
+                from library_population import qualify
             rows, required_population, population_metadata = qualify(selected_compiler, a.runner, scratch)
         if all(r['passed'] for r in observations) and a.suite == 'R2':
             for shard in range(1, 17):
