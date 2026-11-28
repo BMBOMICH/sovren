@@ -20,12 +20,12 @@ def main():
    assert sha(src)==item['source_sha256']
    build.run([driver,src,'-o',out]);assert sha(out)==item['image_sha256']
    b=out.read_bytes();h=struct.unpack_from('<I',b,60)[0]+24
-   assert struct.unpack_from('<H',b,h+70)[0]==0x160
+   assert struct.unpack_from('<H',b,h+70)[0]==0x4160
    assert all(r['rc']==0 for r in item['native'])
-   images[name]=dict(bytes=len(b),sha256=sha(out),dll_characteristics='0x160')
-  assert images['hello']['bytes']<=2048
+   images[name]=dict(bytes=len(b),sha256=sha(out),dll_characteristics='0x4160')
+  assert images['hello']['bytes']<=2560
   shutil.copy2(driver,ROOT/'compilers/windows/compiler');shutil.copy2(exe,ROOT/'compilers/windows/compiler.exe')
- receipt.update(schema=2,date='2026-11-27',images=images,entropy='ADVAPI32!SystemFunction036',dll_characteristics='0x160',native_verified=True)
+ receipt.update(schema=2,date='2026-11-27',images=images,entropy='ADVAPI32!SystemFunction036',dll_characteristics='0x4160',native_verified=True)
  evidence=ROOT/'tools/fast/evidence'
  (evidence/'agent8-pe-2026-11-27.json').write_text(json.dumps(receipt,indent=2)+'\n')
  native.update(driver='compilers/windows/compiler',driver_sha256=receipt['compiler_sha256'],fixture_sha256=sha(ROOT/'tools/fast/fixtures/rollout_hello.sov'),entropy_fixture_sha256=sha(ROOT/'tools/fast/fixtures/windows_entropy.sov'))

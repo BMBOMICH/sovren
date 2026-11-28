@@ -43,13 +43,17 @@ def main():
             binary = Path(td) / "hello"
             shutil.copyfile(a.artifact, binary)
             binary.chmod(0o755)
-            sign = invoke(["codesign", "--force", "--sign", "-", binary])
+            from security_desktop import macho
+            report["structural_hardening"] = macho(binary, a.arch)
+            display = invoke(["codesign", "-d", "--verbose=4", binary])
+            report["hardened_runtime"] = display["rc"] == 0 and "runtime" in display["stderr"]
+            sign = invoke(["codesign", "--verify", "--strict", binary])
             verify = invoke(["codesign", "--verify", "--strict", binary]) if sign["rc"] == 0 else None
             execute = invoke([binary]) if verify and verify["rc"] == 0 else None
             report.update(sign=sign, verify=verify, execute=execute,
                           signed_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                           apple_signed_size=signed_size(binary) if sign["rc"]==0 else None,
-                          passed=bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) == (0, "42\n", "")))
+                          passed=bool(report["hardened_runtime"] and hashlib.sha256(binary.read_bytes()).hexdigest() == digest and execute and (execute["rc"], execute["stdout"], execute["stderr"]) == (0, "42\n", "")))
     a.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
     return 0 if report["passed"] else 1
