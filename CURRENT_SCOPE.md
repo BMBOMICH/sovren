@@ -68,3 +68,18 @@ The complete 39-ID registry matrix has zero blank capability, proving-lane or ru
 All twelve Apple profiles, all ten registered foreign OS profiles (including MenuetOS), all ten Wasm profiles, Windows Store, Android, Android shared-object and Linux ARM64 shared-object are populated. Desktop execution of the Store-profile PE does not establish Store sandbox policy; QEMU/Linux and glibc execution do not establish Android/Bionic or native ARM64 hardware qualification. The registry excludes Windows ARM64; its supplemental row records all three public CLI build failures caused by a non-executable retained driver.
 
 The matrix is in [MASTER_PLAN_ROWS.md](MASTER_PLAN_ROWS.md), with [full R21 evidence](tools/fast/evidence/R21-2026-11-28.json). CI run `46158935856` was pending after 250 seconds, so it supplies no completed certification. The pinned local evidence supports the authorized admin merge. Later input changes require fresh matching evidence.
+
+## C3 scope — 2026-11-28
+
+The HTTP/DNS implementation uses connected UDP queries, bounded DNS decoding,
+nonblocking TCP connection establishment, and bounded response parsing. The
+obsolete constant-return `web_find_helper` API was removed. Plain HTTP transfers
+now share a five-second CLOCK_MONOTONIC deadline across partial writes/reads,
+with poll and MSG_DONTWAIT; slow peers cannot reset that deadline. DNS queries
+have a one-second socket timeout and TCP connection establishment is bounded by
+two seconds. HTTPS uses the existing authenticated TLS 1.3 provider and requires
+caller-supplied trust anchors. IPv6, DNSSEC and redirects are outside this API.
+Three pinned runs from `/tmp/sovren-agent8-c3` passed all four gates (12/12):
+HTTP/DNS parser cases, loopback transport, authenticated HTTPS and fail-closed
+closure, and stalled/slow-drip timeout cases. `tools/fast/evidence/C3-2026-11-28.json`
+retains the earlier fixture timeout failure and final complete passing samples.
