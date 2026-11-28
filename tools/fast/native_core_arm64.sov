@@ -7199,8 +7199,12 @@ open_task q wl np_pos colon ln:
   as long as a < colon
     pw: word_len(a, colon)
     if pw > 0
-      if i >= 7 
-           bad: 37
+      if i >= 7
+        bad: 37
+      if loc_find(src + a,pw) >= 0
+        bad: 1
+        bad_at: a
+        return 0
       s: loc_new(src + a, pw)
       a: skip_space(a + pw,colon)
       t: tx_read_type(a,colon)
@@ -17204,8 +17208,8 @@ af_poll:
   ex_k: 0
   return 0
 
-# Explicit unsafe C function pointers adapt the separate SysV register classes
-# to native typed task registers. The body is emitted directly, with no thunk
+# Explicit unsafe C function pointers adapt the AAPCS64 integer and SIMD
+# register classes to native typed task stack slots. The body is emitted directly, with no thunk
 # source, external compiler or host linker.
 
 ff_callback:

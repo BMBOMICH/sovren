@@ -432,6 +432,14 @@ CHECKS.append(("web_deadlines", "monotonic HTTP and DNS timeout enforcement",
     [PY, "tools/verification/web.py", "--case", "deadlines"],15))
 
 
+# The full L12 parity lane spans several independently bounded entries.
+# --only arm64_parity selects this complete group without a longer deadline.
+for _section,_parts in [('exceptions',2),('utf8',3),('ffi',3),('fixedpoint',1),('cli',1)]:
+    for _part in range(1,_parts+1):
+        CHECKS.append((f'arm64_parity_{_section}_{_part}',f'ARM64 parity {_section} {_part}/{_parts}',
+            [PY,'tools/fast/l12_arm64_parity.py','--section',_section,'--shard',f'{_part}/{_parts}'],15))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', default='')
@@ -443,6 +451,9 @@ def main():
             print(f'{cid:<12} {desc}')
         return 0
     wanted = set(a.only.split(',')) if a.only else {c[0] for c in CHECKS}
+    if 'arm64_parity' in wanted:
+        wanted.remove('arm64_parity')
+        wanted.update(c[0] for c in CHECKS if c[0].startswith('arm64_parity_'))
     unknown = wanted - {c[0] for c in CHECKS}
     if unknown:
         ap.error("unknown check(s): " + ", ".join(sorted(unknown)))

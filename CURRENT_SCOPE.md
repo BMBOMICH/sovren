@@ -117,3 +117,13 @@ The emulator uses CLOCK_MONOTONIC nanoseconds because this host's emulated
 CNTVCT readings were occasionally nonmonotonic. Native probes use a serialized
 DSB/ISB/CNTVCT reader in a private W^X page; its units are timer ticks, not core
 cycles. Bounded timing screens do not prove constant-time behavior.
+
+## L12 Linux ARM64 parity — 2026-11-28
+
+The same exception, UTF-8, and bounded C ABI contracts now run on x86-64 and
+AArch64 under QEMU through `tools/fast/l12_arm64_parity.py`. The lane includes
+three identical ARM64 self-host generations and `sov build/test --target
+linux-arm64`. See [ARM64 parity scope](docs/ARM64_PARITY.md) and
+`tools/fast/evidence/L12-2026-11-28.json`. This qualifies only the stated
+contracts under emulation; native ARM64 hardware and full-release
+qualification remain separate.
