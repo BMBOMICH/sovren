@@ -46,7 +46,7 @@ def main():
             if "uses" in step:
                 assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step
     rows.append(dict(name="external-hardware-and-guest-workflows", passed=True,
-        scope="Configuration checks only; all external qualification is pending CI run"))
+        scope="Configuration checks only; external qualification requires a completed run and matching evidence artifact"))
     rows.append(dict(name="complete-native-fleet-ready",passed=True,
         scope="Workflow structure only; no remote execution is claimed",runners=sorted(runners),
         bsd_scope="Actual BSD guest kernels in VM actions; not physical bare-metal hardware"))

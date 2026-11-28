@@ -1,9 +1,9 @@
 # Sovren target census — 2026-11-28
 
 **Canonical census.** This dated table replaces the former Agent 8 status and multi-target rollout reports.
-It is anchored to live `main` commit `4a0ccf6690235351707f045686a854c9c066a74f` and records what is certified by matching evidence, not what a registry entry promises.
+It is anchored to live `main` commit `99a4b3ba83d3d5d892837a38a1c65d23ab965338` and records what is certified by matching evidence, not what a registry entry promises.
 
-CI references: main snapshot run `46089913636`; D1 documentation dispatch `46091537510` (ARM64 BTI/native-fleet failures are retained). The local fast gate still reports a self-host or array-sum failure, so no complete release qualification is claimed.
+CI reference: matching-main run `46092054306` was queued when this census was refreshed. The most recent completed full-verification artifact is run `46089913636` for older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2`; it reports 49/50 checks and an incomplete sweep, so it does not certify the current snapshot. The local fast gate reports failures.
 
 | Target | Kind | Current certified status | Evidence boundary |
 |---|---|---|---|
@@ -23,7 +23,7 @@ CI references: main snapshot run `46089913636`; D1 documentation dispatch `46091
 | `apple/watchos-simulator` | native | Unverified | No matching current native OS/device execution evidence |
 | `linux/arm64` | native | Timing lane passed; BTI/native execution unverified | Native ARM64 timing job; BTI job failed |
 | `linux/arm64-shared-object` | native | Unverified | No matching current native OS/device execution evidence |
-| `linux` | native | Compiler artifact retained; full current CI certification pending | Linux x86-64 host lane; fast fixed-point gate currently failing |
+| `linux` | native | Not certified for this snapshot | Linux x86-64 host lane; fast fixed-point gate currently failing |
 | `operating-systems/dragonfly` | native | Unverified | No matching current native OS/device execution evidence |
 | `operating-systems/freebsd` | native | Unverified | No matching current native OS/device execution evidence |
 | `operating-systems/haiku` | native | Unverified | No matching current native OS/device execution evidence |

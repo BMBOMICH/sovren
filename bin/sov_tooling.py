@@ -511,7 +511,7 @@ def cmd_upgrade(url, digest, prefix, check=False):
         print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
         return 0
     if not url or not digest:
-        raise ValueError("configure SOVREN_UPDATE_URL and SOVREN_UPDATE_SHA256, or supply --url and --sha256")
+        raise ValueError("an update URL and archive SHA-256 are required; the CLI defaults to the v0.1.0 GitHub release asset URL")
     _https(url)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
         raise ValueError("distribution SHA-256 must contain exactly 64 hex digits")

@@ -1,54 +1,22 @@
-# Threat model
+# Threat model — current evidence boundary
 
-<!-- LIMITED-CLOSEOUT:BEGIN -->
-## Final closeout scope — 2026-11-27
+## Trust boundaries
 
-The final closeout reruns only `sh bootstrap.sh --x86-only` and the native
-Windows package/`compiler.exe` hello PE check. The x86-64 three-generation
-bootstrap, determinism and launcher checks passed. The native Windows check
-covers archive creation, PowerShell installation, both aliases, compilation
-and execution of hello; its matching report is `tools/fast/evidence/native-windows.json`.
+Sovren accepts untrusted source text, imported source, output paths, release archives, network responses, and concurrent program inputs. The compiler, runtime, installer, and generated program are separate trust boundaries. The OS kernel, loader, local bootstrap compiler, Python host, and the separately supplied archive digest remain trusted components.
 
-**The complete `full_sweep.py` and slow QEMU ARM64 suites were not rerun for
-this final closeout.** Earlier suite results retain their original input
-identities and do not establish a complete pass after the final fixes.
-Release qualification remains **UNVERIFIED**. See `VERIFICATION.md` for the
-exact skipped scope. Earlier measurements below are historical.
-<!-- LIMITED-CLOSEOUT:END -->
+## Current controls and limits
 
-The current validation boundary is Linux x86-64 on WSL2, Linux ARM64 under
-QEMU user mode, and a Windows x64 package smoke test. These results describe
-the checked programs and compiler hashes in the verification matrix.
+| Boundary | Current control evidenced in source or prior scoped probes | Remaining limit |
+|---|---|---|
+| Compiler input | Bounded source windows, positioned diagnostics, symbol/value limits, and current lexical `unsafe` checks | R18 found foreign compiler-driver rebuild failures; general hostile-source safety is not certified by a complete current-main CI sweep |
+| Generated code | Linux images have hardened ELF layout paths; Windows and Apple writers are retained | Current CI has not completed matching-main validation of every platform; native ARM64 BTI enforcement failed in run `46089913636` on older commit |
+| Runtime isolation | Capability grants are explicit; Linux runtime paths use bounded mappings and no executable disk cache | Unsafe code, granted capabilities, compromised kernel, and arbitrary memory corruption remain outside complete proof |
+| Secrets and cryptography | Secret-flow, wiping, and crypto implementations have scoped regression checks | No independent audit or end-to-end constant-time proof; fatal-signal/register-copy coverage and full TLS/PKIX certification remain incomplete |
+| Release/update package | Installer verifies pinned member hashes; upgrade verifies archive SHA-256, rejects unsafe ZIP paths, and requires HTTPS | Archive digest is an out-of-band trust anchor; no signed publisher metadata or published release was tested here |
+| Control-flow enforcement | Landing pads and hardened image metadata exist | Native BTI failed; CET and hardware IBT enforcement were skipped/unverified |
 
-## Protected assets
+## CI evidence boundary
 
-Program data, filesystem and network access, secret key material, output
-integrity, and the identity of compiler and library inputs.
+Run `46089913636` completed on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2`; it was cancelled overall, and its full-sweep artifact reports 49/50 checks with `complete_sweep: false`. Matching-main run `46092054306` was queued when this document was refreshed. No claim in the historical run is silently promoted to current-main artifacts.
 
-| Boundary | Current mitigation | Coverage limit |
-| --- | --- | --- |
-| Source and imports | Bounded input windows, private mappings, checked symbol and value limits, positioned diagnostics | Files are expected to stay stable during compilation; large graph and value capacities remain |
-| Generated Linux code | W^X ELF mappings, PIE, non-executable stack, resolved endbr64/bti c task entries, process-random stack canaries and checked arithmetic where enabled | Canaries cover frames selected by the existing eight-slot policy; unsafe code and explicitly granted capabilities can exceed the checked policy |
-| Run and output | Sealed Linux memory file for default run, explicit-output ELF written via a temporary file and rename | Native ARM64 memory-file execution still needs a host run; QEMU execveat was unsuccessful |
-| Secrets and crypto | Conservative secret-flow inference, dynamic heap lockdown, exit/free wiping, per-call AES contexts and table-free portable substitution | Lexical unsafe/provenance checks, fatal-signal/register-copy erasure, crypto timing and independent audits remain incomplete |
-| Control-flow entry | ENDBR64/BTI landing pads and checked resolved task entry addresses | Host IBT enforcement was not observed; native ARM BTI is unverified |
-| Local package | SHA-256 pins verified before installing the package or reusing an existing release directory | The local manifest is the trust root; no signed remote registry or update channel is provided |
-| External targets | Separate emit, load, execute and native columns | Binary format recognition and emulation do not confer native OS or device verification |
-
-Linux canary keys come from the first eight bytes of the kernel-provided
-AT_RANDOM entry before any generated task executes. Missing or null seed
-entries trap; there is no predictable fallback. The key is shared within the
-process and kept in a writable data cell. Arbitrary memory disclosure or
-arbitrary writes can defeat this mitigation. The binary file still contains
-only a zero initializer; output bytes and build IDs remain deterministic.
-The native x86 and ARM64 QEMU tests compare the live key with their actual
-auxiliary vectors and corrupt every cookie bit. This does not certify CET/BTI
-enforcement on the WSL CPU or any native ARM64 device.
-
-A compromised kernel, compiler, or installer trust root can defeat these
-controls. See [SECURITY.md](SECURITY.md) for responsible disclosure and
-[VERIFICATION.md](VERIFICATION.md) for the gates and observed failures.
-
-[AGENT4_RUNTIME_AUDIT.md](AGENT4_RUNTIME_AUDIT.md) records the current runtime
-evidence and explicit default safe-memory blockers, including initialization,
-null/scale checks and lexical unsafe enforcement.
+A compromised compiler, kernel, installer trust root, or supplied archive digest can defeat the controls above. See [SECURITY.md](SECURITY.md), [CURRENT_SCOPE.md](CURRENT_SCOPE.md), and [OPEN_FAILURES.md](tools/verification/OPEN_FAILURES.md) for the current boundaries.

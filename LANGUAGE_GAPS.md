@@ -1,5 +1,12 @@
 # Language gaps — what other languages have that sovren does not
 
+**Source snapshot:** `main` at `99a4b3ba83d3d5d892837a38a1c65d23ab965338` (2026-11-28).
+The inventory below is a source-tree audit of that commit; unsupported features
+are not claimed to be silently accepted. Matching-main CI run `46092054306` was
+queued when this file was refreshed. Run `46089913636` completed on older commit
+`b85cdf5043ed0527b819ec3e03b811133a8845e2`; its results are historical and do
+not certify changed current artifacts.
+
 Verified by grepping the whole tree (`library/`, `compilers/`, `runtime.sov`).
 "Hits" = number of files in `library/*.sov` that mention the feature.
 

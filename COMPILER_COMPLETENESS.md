@@ -1,8 +1,12 @@
 # Compiler capability and completeness status
 
-**Current snapshot:** `main` at `99a4b3ba83d3d5d892837a38a1c65d23ab965338` (2026-11-28).
+**Current snapshot:** `main` at `99a4b3ba83d3d5d892837a38a1c65d23ab965338` (2026-11-28). Matching-main CI run `46092054306` was queued when this document was refreshed.
 
 This document reports capabilities established by evidence whose scope is visible in the repository. A backend directory, retained executable, registry certification field, or historical report does not prove current execution on that target.
+
+## Latest completed CI observations
+
+The observations in this table are from run `46089913636` on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2`. The compiler core changed afterward; these rows are not certification of current-main bytes.
 
 ## What current CI establishes
 
@@ -15,7 +19,7 @@ This document reports capabilities established by evidence whose scope is visibl
 | Current complete language corpus across compilers | Not certified | The active CI does not provide a successful current all-backend language certification artifact. |
 | Remaining OS and device backends | Not certified by this census | Emission, format checks, emulation, and historical evidence do not establish native execution. |
 
-The workflow run `46091968516` on the census change was still queued at the time of this snapshot and is not evidence of a passing result. The local `tools/fast/fast_verify.py` invocation on the current integration line also reports failures (array-sum compile and self-host gate); those outcomes remain failures and are not waived by unrelated passing jobs.
+The matching-main workflow run `46092054306` was still queued at the time of this snapshot and is not evidence of a passing result. The local `tools/fast/fast_verify.py` invocation on the current integration line also reports failures (array-sum compile and self-host gate); those outcomes remain failures and are not waived by unrelated passing jobs.
 
 ## Inventory boundary
 
