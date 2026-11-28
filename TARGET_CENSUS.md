@@ -53,3 +53,5 @@ The registry contains twelve Apple IDs, ten `operating-systems/*` IDs (including
 [Machine-readable result and all 39 driver/image hashes](tools/fast/evidence/R10-2026-11-28.json). Raw measured samples: [run 1](tools/fast/evidence/R10-2026-11-28/run-1.json), [run 2](tools/fast/evidence/R10-2026-11-28/run-2.json), [run 3](tools/fast/evidence/R10-2026-11-28/run-3.json).
 
 No native execution is inferred from historical registry certification flags, queued CI, signature structure, successful emission, or a Linux trap-rewritten harness.
+
+CI run `46158700271` for `6dc4fcb841706329f6491aec27cb9ac36cd87bae` was `queued` / `not completed` after 108 seconds. These are local census results, with no completed CI certification inferred.
