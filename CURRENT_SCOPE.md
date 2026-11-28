@@ -11,3 +11,14 @@ The exact current-main evidence claims in this repository are:
 - CI run `46089913636` passed its Linux x86-64 host lane, Windows package/hello smoke, ARM64 timing, Android QEMU, Wasm Node, and DragonFly guest job. It failed ARM64 BTI, ARM64 native fleet, Windows native-fleet lanes, FreeBSD/OpenBSD/NetBSD, and Haiku. Redox/illumos/macOS execution and the complete sweep were cancelled; dedicated-core/CET and configured-image jobs were skipped. These results belong to the older commit named above.
 
 No CI evidence currently certifies the complete language corpus across all targets, native execution across all 39 target IDs, complete cryptographic security, eight-physical-core scaling, CET/BTI enforcement, or a public update installation. The local full verification and master gate outcomes must be recorded separately from CI and must retain failures. Translation parity remains unfinished. The compiler/runtime has one mode, no added flags, no disk cache, no telemetry/network access, and retains `MADV_NOHUGEPAGE = 15`.
+
+## R16 scope — 2026-11-28
+
+A pinned Linux x86-64 WSL2 matrix gate ran three times for each of the ten
+registered WebAssembly profiles. All ten emitted an image; nine loaded under
+the selected validators/engines; none produced the expected successful
+program execution; none are certified for a native target kernel or device.
+The Component Model image did not load under the selected Wasmtime command.
+This records measured capability gaps rather than claiming complete Wasm
+execution parity. Full hashes, outputs, tool identities, per-profile medians,
+local run IDs, and artifacts are in [the R16 matrix](tools/fast/evidence/R16-2026-11-28.json).
