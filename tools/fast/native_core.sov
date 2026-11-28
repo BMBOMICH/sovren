@@ -11587,9 +11587,9 @@ cfg_dominators:
 # otherwise point at bytes the allocator hands out again.  This is the true
 # cause of the "parameter lost in recursion" fixture - the parameter arrived
 # intact; the node it was written into had been bumped back and reused.
-# NOTE: this language has no shadowing - a declaration of a name that is also a
-# top-level global updates that global - so the locals below are unique on
-# purpose (bpw_*), and the keywords are matched byte-wise, no calls.
+# Task-local/parameter bindings win over globals. A fresh assignment to an
+# existing global updates that global, so these fresh locals use unique
+# spellings (bpw_*). Keywords are matched byte-wise, without calls.
 body_publishes bpw0:
   bpw_c: bpw0
   bpw_g: 0
@@ -11770,6 +11770,12 @@ open_task q wl np_pos colon ln:
     p3_code_room(4096)
     pw: word_len(a, colon)
     if pw > 0
+      # Parameters introduce task-local bindings. A repeated spelling would
+      # leave an unreachable slot and silently select the first argument.
+      if p3_loc_find(src + a,pw) >= 0
+        bad: 1
+        bad_at: a
+        return 0
       s: loc_new(src + a, pw)
       ta: skip_space(a + pw,colon)
       tr: tx_read_type(ta,colon)
