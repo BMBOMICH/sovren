@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "date": "2026-11-28",
+  "source_commit": "555035164ba2900138378eda677ffd4e420da796",
+  "run_id": "local-r12-20261128T150834Z",
+  "host": {
+    "system": "Linux",
+    "release": "6.18.54.1-microsoft-standard-WSL2",
+    "machine": "x86_64"
+  },
+  "cpu_pin": [
+    2
+  ],
+  "commands": [
+    {
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "python3",
+        "-B",
+        "tools/fast/rollout_probe.py",
+        "--output",
+        "/tmp/sovren-agent9-r12/tools/fast/evidence/R12-2026-11-28/probe.json",
+        "--target",
+        "linux/arm64",
+        "--target",
+        "apple/macos",
+        "--target",
+        "apple/macos-arm64",
+        "--target",
+        "android",
+        "--target",
+        "operating-systems/freebsd",
+        "--target",
+        "operating-systems/openbsd",
+        "--target",
+        "operating-systems/netbsd",
+        "--target",
+        "operating-systems/dragonfly",
+        "--target",
+        "operating-systems/haiku",
+        "--target",
+        "operating-systems/redox",
+        "--target",
+        "operating-systems/illumos",
+        "--target",
+        "operating-systems/serenityos",
+        "--target",
+        "operating-systems/sovrenos"
+      ],
+      "rc": 0,
+      "stdout": "android                                          emit=yes load=unverified execute=unverified \napple/macos                                      emit=yes load=unverified execute=unverified \napple/macos-arm64                                emit=yes load=unverified execute=unverified \nlinux/arm64                                      emit=yes load=QEMU user mode execute=QEMU user mode \noperating-systems/dragonfly                      emit=yes load=unverified execute=unverified \noperating-systems/freebsd                        emit=yes load=unverified execute=unverified \noperating-systems/haiku                          emit=yes load=unverified execute=unverified \noperating-systems/illumos                        emit=yes load=unverified execute=unverified \noperating-systems/netbsd                         emit=yes load=unverified execute=unverified \noperating-systems/openbsd                        emit=yes load=unverified execute=unverified \noperating-systems/redox                          emit=yes load=unverified execute=unverified \noperating-systems/serenityos                     emit=yes load=unverified execute=unverified \noperating-systems/sovrenos                       emit=yes load=unverified execute=unverified \n",
+      "stderr": "",
+      "seconds": 0.23689749999994092
+    },
+    {
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "python3",
+        "-B",
+        "tools/verification/android_qemu.py",
+        "--output",
+        "/tmp/sovren-agent9-r12/tools/fast/evidence/R12-2026-11-28/android-qemu.json"
+      ],
+      "rc": 0,
+      "stdout": "{\"passed\": true, \"samples\": 3}\n",
+      "stderr": "",
+      "seconds": 1.3353766999999834
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/physical_cores.py",
+        "--output",
+        "/tmp/sovren-agent9-r12/tools/fast/evidence/R12-2026-11-28/physical-cores.json"
+      ],
+      "rc": 1,
+      "stdout": "{\"passed\": false, \"distinct_cores\": 4, \"affinity\": [0, 1, 2, 3, 4, 5, 6, 7], \"cpu_siblings\": {\"0-1\": [0, 1], \"2-3\": [2, 3], \"4-5\": [4, 5], \"6-7\": [6, 7]}, \"cgroup_v2\": true, \"quotas\": {}}\n",
+      "stderr": "",
+      "seconds": 0.060001300000067204
+    },
+    {
+      "command": [
+        "taskset",
+        "-c",
+        "2",
+        "python3",
+        "-B",
+        "tools/verification/strict_metrics.py",
+        "--profile",
+        "cfi-hardware",
+        "--output",
+        "/tmp/sovren-agent9-r12/tools/fast/evidence/R12-2026-11-28/intel-cet.json"
+      ],
+      "rc": 1,
+      "stdout": "FAIL {\"name\": \"hardware-IBT-enforcement\", \"observation\": {\"arm64\": \"QEMU user mode only; native BTI hardware enforcement UNVERIFIED\", \"hardware_ibt_enforced\": false, \"host_arch\": \"x86_64\", \"kernel\": \"6.18.54.1-microsoft-standard-WSL2\", \"probe\": {\"cpu_ibt\": 0, \"cpu_shstk\": 0, \"non_landing_indirect_call_returned\": 1, \"shstk_status\": 0, \"shstk_status_rc\": -1}, \"probe_exit\": 0, \"qualification\": \"landing pads only; actual hardware IBT enforcement not observed\"}, \"passed\": false, \"scope\": \"host hardware observation; landing pads alone do not qualify enforcement\"}\nstrict-cfi-hardware: 1/2\n",
+      "stderr": "",
+      "seconds": 1.6788295000000062
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "--version"
+      ],
+      "rc": 0,
+      "stdout": "qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)\nCopyright (c) 2003-2023 Fabrice Bellard and the QEMU Project developers\n",
+      "stderr": "",
+      "seconds": 0.004891899999961424
+    },
+    {
+      "command": [
+        "uname",
+        "-a"
+      ],
+      "rc": 0,
+      "stdout": "Linux DESKTOP-6L2NOTT 6.18.54.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux\n",
+      "stderr": "",
+      "seconds": 0.003298800000038682
+    }
+  ],
+  "source_hashes": {
+    "compilers/registry.json": "e583f7a4f1ee0f9fd6b9d50eab38fce0643a79084443ef04a0dd0258a18680e8",
+    "compilers/linux/compiler": "826ab9b1f54289d634f557ad4ad0970655439c4ebbe9223f2f4e06e93624f761",
+    "tools/fast/rollout_probe.py": "9b3a29f04053a63dae754193bf33e7ec4845bd0d0ee94ee9e0894996956dcfce",
+    "tools/verification/android_qemu.py": "9a2611727cc00c3b51a8f51933a5ebcafb28541a2cdbb951a25413c9f9bf482a",
+    "tools/verification/physical_cores.py": "d3044d9c72864d3203934a8a66320c5a8c324f5ef1ecb5c55e0430fd78450fdf",
+    "tools/fast/cfi_hardware.py": "9f055969016d527accd9d90806316ab733f9eebe880f21bce661f267c24a0827",
+    "tools/verification/strict_metrics.py": "9e426f7b193e24f3bf633fafee7bdce07be7b6eaf60491fbb7741fcc2d0520f8",
+    "tools/fast/fixtures/rollout_hello.sov": "14b5a393ebc3a00dd09c6f7109e4cdc68b2405ba8bea39c73991da1a9e604e9b"
+  },
+  "cpu_pin_scope": "Probe launcher and CET command pin CPU 2; Android helper explicitly pins measured children to CPU 0; topology qualification intentionally reads full affinity."
+}
