@@ -101,9 +101,90 @@ def x25519():
     out=sov(text)
     assert out.hex()==shared,out.hex()
     print('x25519: RFC 7748 shared-secret vector passed')
+def tls13_advanced():
+    import hashlib
+    import hmac
+    import tempfile
+
+    random = bytes.fromhex('cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c')
+    exts = bytes.fromhex('002b00020304002c00080006636f6f6b6965')
+    body = bytes.fromhex('0303') + random + b'\0' + bytes.fromhex('130100') + len(exts).to_bytes(2, 'big') + exts
+    hrr = b'\x02' + len(body).to_bytes(3, 'big') + body
+    malformed = bytearray(hrr)
+    malformed[6] ^= 1
+    nonce = b'\x07'
+    ticket = b'resume'
+    lifetime = 600
+    age_add = 0x10203040
+    new_ticket = (lifetime.to_bytes(4, 'big') + age_add.to_bytes(4, 'big') +
+                  bytes([len(nonce)]) + nonce + len(ticket).to_bytes(2, 'big') + ticket + b'\0\0')
+    rms = bytes(range(32))
+    text = 'use tls\nuse crypto/ed25519\n' + PRE + 'main:\n'
+    text += val('hrr', hrr.hex()) + val('bad_hrr', bytes(malformed).hex())
+    text += f'    fields: _sov_heap_alloc(4112)\n    print tl13_hrr_parse(hrr, {len(hrr)}, fields)\n'
+    text += '    print peek_i64(fields, 0)\n    print peek_i64(fields, 8)\n    send(fields + 16, peek_i64(fields, 8))\n'
+    text += f'    print tl13_hrr_parse(bad_hrr, {len(hrr)}, fields)\n'
+    text += val('rms', rms.hex()) + val('new_ticket', new_ticket.hex())
+    text += '    tc: tl_context_new()\n'
+    text += f'    print tl13_ticket_cache(tc, rms, new_ticket, {len(new_ticket)})\n'
+    text += '    identity: _sov_heap_alloc(256)\n    psk: _sov_heap_alloc(32)\n'
+    text += '    identity_len: tl13_session_export(tc, identity, 256, psk)\n    print identity_len\n'
+    text += '    send(identity, identity_len)\n    send(psk, 32)\n'
+    bad_ticket = bytearray(new_ticket)
+    bad_ticket[0:4] = (604801).to_bytes(4, 'big')
+    text += val('bad_ticket', bytes(bad_ticket).hex())
+    text += f'    print tl13_ticket_cache(tc, rms, bad_ticket, {len(new_ticket)})\n'
+    expected = b'1\n0\n6\ncookie0\n1\n6\nresume'
+    label = b'tls13 resumption'
+    info = len(rms).to_bytes(2, 'big') + bytes([len(label)]) + label + bytes([len(nonce)]) + nonce
+    prk = rms
+    prev = b''
+    okm = b''
+    for i in range(1, 2):
+        prev = hmac.digest(prk, prev + info + bytes([i]), 'sha256')
+        okm += prev
+    expected += okm + b'0\n'
+    with tempfile.TemporaryDirectory(prefix='sovren-tls13-auth-') as td:
+        td = Path(td)
+        run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', td/'client.key'])
+        run(['openssl', 'req', '-new', '-x509', '-key', td/'client.key', '-out', td/'client.pem',
+             '-days', '2', '-subj', '/CN=sovren client'])
+        cert = run(['openssl', 'x509', '-in', td/'client.pem', '-outform', 'DER'])
+        key = run(['openssl', 'pkey', '-in', td/'client.key', '-outform', 'DER'])
+        seed = key[-32:]
+        wrong_seed = bytes([seed[0] ^ 1]) + seed[1:]
+        text += val('cert', cert.hex()) + val('seed', seed.hex()) + val('wrong_seed', wrong_seed.hex())
+        text += f'    print tl_client_auth_set(tc, cert, {len(cert)}, seed)\n'
+        text += '    print tl_client_auth_ready(tc)\n'
+        text += f'    print tl_client_auth_set(tc, cert, {len(cert)}, wrong_seed)\n'
+        text += '    print tl_client_auth_ready(tc)\n'
+        text += val('request', '01520008000d000400020807')
+        text += '    print tl13_cert_request(tc, request, 12)\n    hs: _sov_heap_alloc(20000)\n'
+        text += '    hlen: tl13_client_auth_append(tc, hs, 0)\n    print hlen\n'
+        text += '    cert_end: peek_byte(hs, 1) * 65536 + peek_byte(hs, 2) * 256 + peek_byte(hs, 3) + 4\n'
+        text += '    print peek_byte(hs, 0)\n    print peek_byte(hs, 4)\n    print peek_byte(hs, 5)\n'
+        text += '    cv: cert_end\n    print peek_byte(hs, cv)\n'
+        text += '    print peek_byte(hs, cv + 4) * 256 + peek_byte(hs, cv + 5)\n'
+        text += '    print peek_byte(hs, cv + 6) * 256 + peek_byte(hs, cv + 7)\n'
+        text += '    rawhash: _sov_heap_alloc(64)\n    th: _sov_heap_alloc(32)\n    content: _sov_heap_alloc(130)\n'
+        text += '    sha256_bytes(hs, cert_end, rawhash)\n    tl13_pack32(rawhash, th)\n    mem_zero(content, 130)\n'
+        text += '    i: 0\n    as long as i < 64\n        poke_byte(content, i, 32)\n        i: i + 1\n'
+        text += '    cvlabel: "TLS 1.3, client CertificateVerify"\n    i: 0\n'
+        text += '    as long as i < 33\n        poke_byte(content, 64 + i, peek_byte(cvlabel, i))\n        i: i + 1\n'
+        text += '    poke_byte(content, 97, 0)\n    mem_copy(content + 98, th, 32)\n'
+        text += '    pub: ed_pub(seed)\n    print ed_verify(pub, content, 130, hs + cv + 8)\n'
+        text += '    print tl_client_auth_clear(tc)\n'
+        text += '    print tl_client_auth_ready(tc)\n    tl_context_free(tc)\n    return 0\n'
+        expected += b'1\n1\n0\n1\n1\n'
+        expected += f'{len(cert) + 86}\n11\n1\n82\n15\n2055\n64\n1\n1\n0\n'.encode()
+        actual = sov(text)
+        assert actual == expected, ('TLS 1.3 advanced state', actual[:160], expected[:160])
+    print('TLS 1.3: HRR parsing, ticket PSK derivation/cache, and Ed25519 client identity passed')
+
+
 def main():
     global ARM, START, COUNT
-    ap=argparse.ArgumentParser(); ap.add_argument('profile',choices=['aes','gcm','chacha','sha','x25519','ed25519','p256','p256vectors','rsa','handshake','integration','vaultfile','authfile','aeadtiming','tls12','tls','interop','timing','dudect','dudectfull','throughput','assembly','state']); ap.add_argument('--arm64',action='store_true')
+    ap=argparse.ArgumentParser(); ap.add_argument('profile',choices=['aes','gcm','chacha','sha','x25519','ed25519','p256','p256vectors','rsa','handshake','integration','vaultfile','authfile','aeadtiming','tls12','tls','interop','timing','dudect','dudectfull','throughput','assembly','state','advanced']); ap.add_argument('--arm64',action='store_true')
     ap.add_argument('--start',type=int,default=0); ap.add_argument('--count',type=int,default=16)
     a=ap.parse_args(); ARM=a.arm64; START=a.start; COUNT=a.count
     if START < 0 or COUNT < 1 or COUNT > 1024:ap.error("invalid vector slice")
@@ -130,6 +211,7 @@ def main():
     elif a.profile=='throughput': throughput()
     elif a.profile=='assembly': assembly()
     elif a.profile=='state': state()
+    elif a.profile=='advanced': tls13_advanced()
 
 
 def x_vectors():
