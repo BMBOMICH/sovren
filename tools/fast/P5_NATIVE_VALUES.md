@@ -70,6 +70,17 @@ result. Explicit unsafe addresses represent pointers. cfn(task) emits a native
 integer/XMM callback adapter whose exact signature must be honored. Variadic
 and by-value aggregate C declarations are outside this grammar.
 
+## L2 scale qualification (2026-11-28)
+
+The pinned 200 MiB source-input gate passed three fresh samples. The production
+Linux compiler executable matches its registry hash, but the registry's source
+hash does not match `compilers/android/compiler.sov`, and rebuilding that source
+fails on a duplicate top-level `in_path` definition. Therefore no generic,
+trait, async, or module-qualification bound
+was increased. The existing values above remain the qualified limits until the
+compiler artifact and source are brought back into agreement. Evidence:
+[`tools/fast/evidence/L2-2026-11-28.json`](evidence/L2-2026-11-28.json).
+
 ARM64 feature propagation, other target rollouts, float-to-integer conversion,
 a compiler-size promotion and whole-release performance qualification are not
 claimed by this Linux x86-64 implementation.
