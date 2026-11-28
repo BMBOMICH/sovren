@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('borrow_slice', 'native explicit borrow regions and compile-time rejections',
+     [PY, 'tools/fast/l8_borrow_gate.py'], 30),
     ('tooling_registry', 'commit-pinned library registry and offline upgrade',
      [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'registry'], 60),
     ('tooling_test', 'structured assertions and isolated test fixtures',
