@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('tooling_test', 'structured assertions and isolated test fixtures',
+     [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'test'], 30),
     ('tooling_fmt', 'canonical zero-sugar formatter',
      [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'fmt'], 30),
     ('tooling_lsp', 'project LSP index, rename and references',

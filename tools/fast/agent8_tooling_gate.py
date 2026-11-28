@@ -148,6 +148,47 @@ def fmt(d):
                        "stdin", "formatted program executed", "invalid indentation/encoding refused",
                        "canonical token spacing", "CRLF normalization", "zero-sugar refusal", "rejected input preserved"]}
 
+def test(d):
+    suite = d / "suite"
+    suite.mkdir()
+    a = suite / "test_ok.sov"
+    a.write_text("main:\n    print 42\n    return 0\n")
+    fixture = a.with_suffix('.test.json')
+    fixture.write_text(json.dumps({'schema': 1, 'assertions': [{'stream': 'stdout', 'equals': '42\n'}]}))
+    nested = suite / 'nested'; nested.mkdir()
+    bad = nested / 'reject_test.sov'
+    bad.write_text('main:\n    print missing_function()\n')
+    bad.with_suffix('.test.json').write_text(json.dumps({'compile_exit': 2, 'assertions': [
+        {'phase': 'compile', 'stream': 'stderr', 'contains': 'error:'}]}))
+    report = d / 'tests.json'
+    ok(run(CLI + ['test', suite, '--json', report]))
+    result = json.loads(report.read_text())
+    assert result['passed'] and result['total'] == 2
+    fixture.write_text(json.dumps({'assertions': [{'stream': 'stdout', 'equals': 'wrong'}]}))
+    assert run(CLI + ['test', a, '--json', report]).returncode == 1
+    assert not json.loads(report.read_text())['tests'][0]['assertions'][-1]['passed']
+    fixture.write_text(json.dumps({'files': {'../escape': 'bad'}}))
+    assert run(CLI + ['test', a]).returncode == 2
+    fixture.unlink()
+    a.write_text('main:\n    as long as 1\n        print 1\n')
+    assert run(CLI + ['test', a, '--timeout', '0.05']).returncode == 1
+    # Each invocation gets a new, removed working directory and private HOME.
+    proxy = d / 'compiler.py'
+    proxy.write_text("import pathlib,sys\np=pathlib.Path(sys.argv[sys.argv.index('-o')+1])\np.write_text('#!/bin/sh\\npwd\\n')\np.chmod(0o755)\n")
+    a.write_text('main:\n    return 0\n')
+    reports = []
+    for index in range(2):
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert tooling.cmd_test(a, [sys.executable, str(proxy)], report=report) == 0
+        row = json.loads(report.read_text())['tests'][0]
+        cwd = Path(row['phases']['run']['stdout'].strip())
+        assert cwd.name.startswith('sov-test-') and not cwd.exists()
+        reports.append(str(cwd))
+    assert reports[0] != reports[1]
+    return {'checks': ['structured output/exit assertions', 'compile rejection fixtures', 'recursive discovery',
+                       'nonzero failed assertions', 'path traversal refused', 'timeout/output bounds',
+                       'fresh isolated processes/directories', 'temporary directory cleanup']}
+
 def project(d):
     p = d / "project"
     ok(run(CLI + ["new", str(p)]))
@@ -321,14 +362,14 @@ def upgrade_tls(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--section", choices=("lsp", "fmt", "project", "debug", "upgrade", "upgrade_tls", "all"), default="all")
+    ap.add_argument("--section", choices=("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "all"), default="all")
     ap.add_argument("--output", type=Path)
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     rows = []
     with tempfile.TemporaryDirectory(prefix="sov8-tooling-") as td:
-        for name in (("lsp", "fmt", "project", "debug", "upgrade", "upgrade_tls") if a.section == "all" else (a.section,)):
+        for name in (("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls") if a.section == "all" else (a.section,)):
             d = Path(td) / name
             d.mkdir()
             detail = globals()[name](d)
