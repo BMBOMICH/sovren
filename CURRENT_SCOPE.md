@@ -52,3 +52,5 @@ in `tools/fast/evidence/L3-2026-11-28.json`.
 All twelve registry Apple IDs were refreshed on the pinned Linux x86-64 WSL2 host, three runs per profile and four fixtures per run. The exact profile counts are: emit **12/12**, custom signature hashes verified **12/12**, Apple codesign executed **0/12**, Apple loader load **0/12**, Apple OS execute **0/12**, native verified **0/12**. The trap-rewritten Linux differential harness passes for macOS x64 only (**1/12**); the eleven ARM64 profiles retain their observed QEMU failures. These harness results do not qualify Apple loading or execution.
 
 The argv fixture now places its raw pointer access inside lexical `unsafe`. No shipping compiler was replaced. Generated image bytes, input/driver hashes, all 36 measured runs, medians and diagnostics are retained in [R17 evidence](tools/fast/evidence/R17-2026-11-28.json). Source snapshot: `56171d62c05eb60e1d80c6aa8bc716fb28de47c4`.
+
+R17 branch CI run `46158201378` for `82133425e11423cb8b2a9ed0aa2c3ee0e3cf31a9` was observed as `queued` / `not completed` after 77 seconds. It supplies no Apple execution certification.
