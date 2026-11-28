@@ -44,10 +44,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p arm64-leakage
+          status=0
           for cipher in aes chacha20 poly1305 sha256 x25519 ed25519; do
-            python3 -B tests/gates/arm64_leakage_gate.py --native --cipher "$cipher" --batches 16 --samples 2048 --output "arm64-leakage/$cipher.json"
+            python3 -B tests/gates/arm64_leakage_gate.py --native --cipher "$cipher" --batches 16 --samples 2048 --output "arm64-leakage/$cipher.json" || status=1
           done
-          python3 -B tests/gates/arm64_leakage_gate.py --native --cipher control --batches 1 --samples 512 --output arm64-leakage/control.json
+          python3 -B tests/gates/arm64_leakage_gate.py --native --cipher control --batches 1 --samples 512 --output arm64-leakage/control.json || status=1
+          exit "$status"
       - name: Retain native ARM64 timing samples
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
