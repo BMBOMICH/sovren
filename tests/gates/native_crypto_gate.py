@@ -13,13 +13,17 @@ def run(args):
 def audit(elf,prefix):
     dis=run([prefix+'objdump','-d',elf]).decode()
     symbols=run([prefix+'nm','-n','-S','--defined-only',elf]).decode()
+    # Decode each disassembly row once. Retain every symbol/instruction check
+    # without rescanning and reparsing the complete dump for each function.
+    decoded=[]
+    for row in dis.splitlines():
+        m=re.match(r'\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,8}\s+)+(.+)',row)
+        if m:decoded.append((int(m[1],16),m[2]))
     for line in symbols.splitlines():
         fields=line.split()
         if len(fields)!=4 or fields[2] not in ['t','T']:continue
-        start,size=int(fields[0],16),int(fields[1],16);name=fields[3];inst=[]
-        for row in dis.splitlines():
-            m=re.match(r'\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,8}\s+)+(.+)',row)
-            if m and start<=int(m[1],16)<start+size:inst.append(m[2])
+        start,size=int(fields[0],16),int(fields[1],16);name=fields[3]
+        inst=[text for address,text in decoded if start<=address<start+size]
         branches=[x for x in inst if re.match(r'(?:j(?!mp)\w+|b\.\w+|cbn?z|tbn?z)\b',x)]
         divides=[x for x in inst if re.match(r'(?:i?div|[su]div)\b',x)]
         assert not divides,(name,'native crypto division',divides)
