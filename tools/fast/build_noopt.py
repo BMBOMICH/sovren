@@ -28,7 +28,13 @@ def build_control(directory, source=None):
     source = CORE.read_text() if source is None else source
     assert source.count("NOOPT: 0\n") == 1
     for name in ("optimize_task", "lower_ir_x64"):
-        assert name + ":\n  if NOOPT is 1\n    return 0\n" in source
+        # Older cores carried the noopt guard in both entry points.  Newer
+        # cores keep it only on lowering; add the private control guard here so
+        # the measurement remains valid without changing the shipped source.
+        if name + ":\n  if NOOPT is 1\n    return 0\n" not in source:
+            marker = name + ":\n"
+            assert source.count(marker) == 1
+            source = source.replace(marker, marker + "  if NOOPT is 1\n    return 0\n", 1)
     src, out = directory / "native_core.noopt.sov", directory / "compiler.noopt"
     src.write_text(source.replace("NOOPT: 0\n", "NOOPT: 1\n", 1))
     run([SEED, src, "-o", out, "--unsafe", "--allow-fs"])
