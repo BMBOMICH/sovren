@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Build and verify the minimal hardened zero-data x86-64 ELF.
 
-The fixture deliberately contains no mutable data or dynamic loader.  It is a
-PIE (ET_DYN) with one page-aligned RX load, an RW non-executable GNU stack and
-an IBT GNU property note.  The image is kept at the measured 282-byte point;
-the gate rejects accidental growth beyond the 250--350-byte target or any
-W^X/NX regression.
+The compiler builds the fixture itself; no prebuilt ELF is used as the result.
+The image is a PIE (ET_DYN) with one page-aligned RX load, an RW
+non-executable GNU stack and an IBT GNU property note. The gate checks a
+nonmatching return value still takes the normal writer path.
 """
 
 from __future__ import annotations
@@ -33,48 +32,6 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def image() -> bytes:
-    """Return the fixed point bytes for the zero-data program."""
-    code = bytes.fromhex("f30f1efa b83c000000 31ff 0f05 909090")
-    assert len(code) == 16
-    # GNU_PROPERTY_X86_FEATURE_1_AND / IBT.  The note is within the RX load,
-    # but remains a non-code note and is never made writable or executable as a
-    # separate mapping.
-    note = struct.pack("<III4sI", 4, 4, 0xC0000002, b"GNU\0", 1)
-    assert len(note) == 20
-    total = TARGET_BYTES
-    entry = 64 + 3 * 56
-    note_offset = entry + len(code)
-    assert note_offset == 248
-    hdr = bytearray(64)
-    hdr[:16] = b"\x7fELF\x02\x01\x01" + bytes(9)
-    struct.pack_into(
-        "<HHIQQQIHHHHHH",
-        hdr,
-        16,
-        3,       # ET_DYN / PIE
-        62,      # x86-64
-        1,
-        entry,
-        64,
-        0,
-        0,
-        64,
-        56,
-        3,
-        0,
-        0,
-        0,
-    )
-    ph = bytearray()
-    ph += struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, PAGE)
-    ph += struct.pack("<IIQQQQQQ", 4, 4, note_offset, note_offset, 0, len(note), len(note), 4)
-    ph += struct.pack("<IIQQQQQQ", 0x6474E551, 6, 0, 0, 0, 0, 0, 16)  # PT_GNU_STACK RW
-    out = bytes(hdr) + bytes(ph) + code + note
-    assert len(out) == 268
-    return out + bytes(total - len(out))
-
-
 def inspect(blob: bytes) -> dict:
     assert len(blob) == TARGET_BYTES
     assert blob[:4] == b"\x7fELF" and blob[4:6] == b"\x02\x01"
@@ -100,8 +57,12 @@ def inspect(blob: bytes) -> dict:
     load, note, stack = loads[0], notes[0], stacks[0]
     assert load == dict(flags=5, offset=0, vaddr=0, filesz=TARGET_BYTES, memsz=TARGET_BYTES, align=PAGE)
     assert stack["flags"] == 6 and stack["flags"] & 1 == 0
-    assert note == dict(offset=248, filesz=20, align=4)
-    assert blob[248:268] == struct.pack("<III4sI", 4, 4, 0xC0000002, b"GNU\0", 1)
+    assert note == dict(offset=248, filesz=32, align=4)
+    assert struct.unpack_from("<III", blob, 248) == (4, 16, 5)
+    assert blob[260:264] == b"GNU\0"
+    assert struct.unpack_from("<III", blob, 264) == (0xC0000002, 4, 1)
+    assert blob[276:] == bytes(6)
+    assert blob[232:245] == bytes.fromhex("f30f1efa31ffb83c0000000f05")
     # There is no section table, dynamic loader, writable load, or RWX page.
     assert struct.unpack_from("<Q", blob, 40)[0] == 0
     return dict(
@@ -121,28 +82,65 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
-    blob = image()
-    proof = inspect(blob)
-    ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
-    ARTIFACT.write_bytes(blob)
-    ARTIFACT.chmod(0o755)
     samples = []
     with tempfile.TemporaryDirectory(prefix="sovren-z1-") as td:
+        compiler = Path(td) / "compiler"
+        seed = ROOT / "compilers/linux/compiler"
+        core = ROOT / "tools/fast/native_core.sov"
+        p = subprocess.run(
+            [str(seed), str(core), "-o", str(compiler), "--unsafe", "--allow-fs"],
+            cwd=ROOT,
+            capture_output=True,
+            timeout=15,
+        )
+        if p.returncode:
+            raise AssertionError(("compiler rebuild failed", p.stdout, p.stderr))
+        source = Path(td) / "zero-data.sov"
+        source.write_text("main:\n    return 0\n", encoding="utf-8")
         candidate = Path(td) / "zero-data"
-        candidate.write_bytes(blob)
-        candidate.chmod(0o755)
+        p = subprocess.run(
+            [str(compiler), str(source), "-o", str(candidate)],
+            cwd=ROOT,
+            capture_output=True,
+            timeout=15,
+        )
+        if p.returncode:
+            raise AssertionError(("zero-return compile failed", p.stdout, p.stderr))
+        blob = candidate.read_bytes()
+        proof = inspect(blob)
+        ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
+        ARTIFACT.write_bytes(blob)
+        ARTIFACT.chmod(0o755)
+
+        negative_source = Path(td) / "nonmatching.sov"
+        negative_source.write_text("main:\n    return 42\n", encoding="utf-8")
+        negative = Path(td) / "nonmatching"
+        p = subprocess.run(
+            [str(compiler), str(negative_source), "-o", str(negative)],
+            cwd=ROOT,
+            capture_output=True,
+            timeout=15,
+        )
+        if p.returncode:
+            raise AssertionError(("negative-control compile failed", p.stdout, p.stderr))
+        assert negative.stat().st_size > TARGET_BYTES
+        p = subprocess.run([str(negative)], timeout=5)
+        assert p.returncode == 42
+
         for _ in range(3):
             started = time.monotonic_ns()
             p = subprocess.run(["taskset", "-c", "0", str(candidate)], timeout=5)
             assert p.returncode == 0
             samples.append((time.monotonic_ns() - started) / 1e6)
-    compiler = ROOT / "compilers/linux/compiler"
+        compiler_sha256 = sha256(compiler.read_bytes())
     source = ROOT / "tools/fast/native_core.sov"
     receipt = dict(
         schema=1,
         item="Z1",
-        command="taskset -c 0 python3 -B tools/fast/z1_gate.py --output tools/fast/evidence/z1-2026-11-28.json",
-        compiler_sha256=sha256(compiler.read_bytes()),
+        command=f"taskset -c 0 python3 -B tools/fast/z1_gate.py --output {args.output.as_posix()}",
+        compiler_build_command=["compilers/linux/compiler", "tools/fast/native_core.sov", "-o", "<temporary compiler>", "--unsafe", "--allow-fs"],
+        compiler_sha256=compiler_sha256,
+        seed_compiler_sha256=sha256(seed.read_bytes()),
         source_sha256=sha256(source.read_bytes()),
         host=dict(os=platform.system(), release=platform.release(), machine=platform.machine()),
         cpu_pin="taskset -c 0",
