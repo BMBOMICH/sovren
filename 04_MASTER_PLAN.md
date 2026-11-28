@@ -1382,6 +1382,7 @@ AArch64 image reaches a byte-identical four-generation fixed point. Pinned
 three-run QEMU evidence shows 1.261x on the call-pressure proxy and 0.951x on
 the 1 MiB copy/set proxy, with identical output. The latter is not a measured
 gain, and QEMU does not establish native ARM64 parity. Bootstrap, optimizer,
-NEON memory, and kernel embedding checks passed. Native ARM64 lane status and its run ID will be recorded in
-`tools/fast/evidence/T6-2026-11-28.json`; the existing lane measures hello
-and self-build timing rather than execution parity.
+NEON memory, and kernel embedding checks passed. CI workflow run `46168687970` was queued at capture; PR run `46168669666`
+showed the Linux ARM64 fleet and native hardware jobs queued. Their run/job
+IDs are recorded in `tools/fast/evidence/T6-2026-11-28.json`. The existing
+lane measures hello and self-build timing rather than execution parity.

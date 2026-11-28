@@ -6669,6 +6669,9 @@ native ARM64 parity. Bootstrap, five optimizer checks, four NEON checks, and
 the embedded-kernel consistency check passed. Full raw samples and hashes are
 in `tools/fast/evidence/T6-2026-11-28.json`.
 
-The native Linux ARM64 hardware lane is pending dispatch; its run ID and
-observed state will be recorded in the same receipt. Its hello and self-build
-timing checks do not substitute for a native execution-parity benchmark.
+The native ARM64 lane was dispatched in CI run `46168687970` (queued when
+captured). PR run `46168669666` also showed the Linux ARM64 fleet, native
+ARM64 hardware timing, and BTI jobs queued; no native results were available
+at capture. The run IDs and job IDs are in the T6 receipt. The existing hello
+and self-build timing checks do not substitute for an execution-parity
+benchmark.
