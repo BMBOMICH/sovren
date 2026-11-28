@@ -123,6 +123,12 @@ def plan():
         add("acceptance-" + profile,
             [PY, "tools/verification/strict_metrics.py", "--profile", profile], json_output=True,
             aggregate_domains=profile == "domain-inventory")
+    for lane in ("x86", "arm64"):
+        for idx in range(5):
+            add(f"pkix-aki-{lane}-{idx}", [PY, "tests/gates/pkix_limbo_gate.py", "--corpus", "aki",
+                "--start", idx, "--count", 1, *(["--arm64"] if lane=="arm64" else [])])
+    for profile in ("hmac-raw", "poly1305"):
+        add("emitted-taint-"+profile, [PY, "tests/gates/crypto_taint_gate.py", profile])
     vector_root=ROOT/"tests/gates/fixtures/crypto"
     populations={}
     for profile, filename in (("gcm","aes_gcm_test.json"), ("chacha","chacha20_poly1305_test.json"),

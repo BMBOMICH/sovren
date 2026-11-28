@@ -146,7 +146,7 @@ def main():
         "unit": "i64 elements across 100 x 1,000,000-element reductions",
         "logical_input_bytes_per_full_workload": 800000000,
         "scope": "full process wall time including allocation, initialization, reduction, and output",
-        "compiler_sha256": hashes,
+        "lane_compiler_sha256": hashes,
         "source_sha256": source_hashes,
         "host": {
             "platform": platform.platform(),

@@ -8574,6 +8574,8 @@ legacy_do_call wp wl:
         return 0
     if c0 is 116
       if kid is 39
+        # trap has an observable effect with no IR value; retain its original body.
+        hi: 1
         ep: ep + 1
         eskip()
         if peek_byte(src,ep) is 41
@@ -31326,6 +31328,8 @@ z1_entry_ir first last:
   if val_of(task_id) is not main_addr
     return 0
   z1_leaf: 0
+  if hi is not 0 or hc_at is not 0 or hmark is not 0 or af_task is not 0
+    return 0
   if last - first > 8 or cfg_n > 2
     return 0
   value: 0

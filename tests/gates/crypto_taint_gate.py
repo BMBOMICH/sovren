@@ -75,6 +75,15 @@ WRAPPERS={
     _sov_free(iv)
 """)}
 
+WRAPPERS['hmac-raw']=('hmac',"""    out: _sov_heap_alloc(32)
+    hmac_raw(data, 32, "public transcript", 17, out)
+    _sov_free(out)
+""")
+WRAPPERS['poly1305']=('poly1305',"""    tag: _sov_heap_alloc(16)
+    p1305(data, "non-aligned public message", 26, tag)
+    _sov_free(tag)
+""")
+
 WRAPPERS['aesdecrypt']=('aes',"""    rk: _sov_heap_alloc(240)
     out: _sov_heap_alloc(16)
     ae_expand_k(data, 16, rk)

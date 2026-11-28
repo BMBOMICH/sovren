@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse,hashlib,json,re,subprocess,tempfile
 from build_shared import replace_task
+from compiler_sources import read_source
 from source_dependencies import stage_relative_includes
 ROOT=Path(__file__).resolve().parents[2]
 PROFILES={"wasm32-unknown-unknown":0,"webassembly-system-interface":1,
@@ -93,8 +94,7 @@ def frontend_policy(core):
 """)
  return core+"\n"+(ROOT/"tools/fast/wasm_simd.sov").read_text()
 def read_core():
- core=(ROOT/"tools/fast/native_core.sov").read_text()
- return re.sub(r"(?m)^include ([^\n]+)$",lambda m:(ROOT/"tools/fast"/m[1]).read_text(),core)
+ return read_source()
 def source_for(variant):
  core=read_core()
  # Static translator handles SSE2, not VEX. This is the existing scalar

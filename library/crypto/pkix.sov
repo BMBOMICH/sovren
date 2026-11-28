@@ -712,6 +712,14 @@ pk_path_ordered tc offs n:
         i: 0
         as long as i < n
             cert: peek_i64(path, i * 8)
+            # The explicit RFC 5280 certificate profile also checks 4.2.1.1
+            # on the selected chain and trust anchor. Only a self-signed
+            # certificate may omit its authority key identifier; matching
+            # issuer and subject names alone do not establish that exception.
+            if peek_i64(tc, 408) > 0
+                if tl_ext_find(tc, cert, 85, 29, 35) is 0
+                    if pk_self(tc, cert) is 0 or tl_key_of(tc, cert, key) is 0 or tl_cert_signed(tc, cert, key) is 0
+                        return 0
             if i is 0
                 target: 0
                 if peek_i64(tc, 408) > 0

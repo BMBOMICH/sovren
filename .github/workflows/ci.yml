@@ -14,7 +14,7 @@ permissions:
   contents: read
 concurrency:
   group: sovren-ci-${{ github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   security-audit:
@@ -69,11 +69,11 @@ jobs:
             mode: windows
             python: python
             arch: x86_64
-          - runner: macos-14
+          - runner: macos-15
             mode: macos
             python: python3
             arch: arm64
-          - runner: macos-13
+          - runner: macos-15-intel
             mode: macos
             python: python3
             arch: x86_64
@@ -227,6 +227,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user gcc clang binutils python3 python3-mpmath strace util-linux nodejs libssl-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libmpfr6 wabt
           chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
+      - name: Provision ARM64 kernel enforcement probe
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          python3 -B tools/verification/fetch_arm64_test_kernel.py "$RUNNER_TEMP/arm64-kernel"
+          echo "SOVREN_ARM64_KERNEL=$RUNNER_TEMP/arm64-kernel" >> "$GITHUB_ENV"
       - name: Run the complete cold verification suite
         run: sh tools/verification/verify.sh
       - name: Require reproducible generated release documents

@@ -15,6 +15,7 @@ import json
 import os
 import platform
 import struct
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -143,6 +144,14 @@ def main() -> int:
             flat_receipt(out.read_bytes())  # validate standard IBT+SHSTK/W^X/NX
             p = subprocess.run([out], capture_output=True, timeout=5)
             assert (p.returncode, p.stdout, p.stderr) == (0, expected, b""), label
+
+        # A trap produces no value. It still prevents the pure-exit shortcut.
+        control = Path(td) / "trap.sov"
+        control.write_text("main:\n    trap()\n    return 0\n")
+        out = Path(td) / "trapping"
+        subprocess.run([seed, control, "-o", out], cwd=ROOT, check=True, timeout=15)
+        flat_receipt(out.read_bytes())
+        assert subprocess.run([out], cwd=td, timeout=5).returncode == -signal.SIGILL
 
         for _ in range(3):
             started = time.monotonic_ns()

@@ -64,6 +64,10 @@ main argc argv:
 
 
 def main():
+    import argparse
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--output",type=Path,default=ROOT/"tools/fast/evidence/E2-2026-11-28.json")
+    output=ap.parse_args().output
     from e2_contracts import verify
     result=dict(item='E2',date='2026-11-28',host=host(),ceiling=1.2,
                 workload_semantics='same trees, preorder node links, allocation sizes, depth/rounds; bounded traversal unrolling; same dictionary operations and decimal bytes in independent contiguous owned key slots; same IO bytes with exact borrow-free SWAR LF count; no computed-answer substitution',rows=[])
@@ -78,11 +82,11 @@ def main():
             build_sov(source,images['sov'],*(['--allow-fs'] if name=='io' else []))
             run(['gcc','-O3','-march=native',twin,'-o',images['gcc']])
             row=dict(name=name,source_sha256=sha(source),twin_sha256=sha(twin),**compare(images,expected))
-            row['passed']=row['wall_ratio']<=1.2
+            row['passed']=row['wall_ratio']<=1.0
             result['rows'].append(row)
             print(name,row['median_cpu_ms'],row['ratio'],flush=True)
     result['passed']=all(r['passed'] for r in result['rows'])
-    target=ROOT/'tools/fast/evidence/E2-2026-11-28.json'
+    target=output
     target.write_text(json.dumps(result,indent=2)+'\n')
     assert result['passed'], 'E2 elapsed parity ceiling failed; complete samples retained'
 

@@ -19,13 +19,14 @@ temp dir (``/dev/shm`` when present) and are removed before the gate returns.
 """
 from __future__ import annotations
 import argparse, datetime, json, math, os, platform, re, shutil, signal, stat, statistics, struct, subprocess, sys, tempfile, time
+import statistics
 from pathlib import Path
 from source_dependencies import relative_includes, stage_relative_includes
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "tools/fast/targets/baseline_lock.json"
 SOV = "sov"
-EXIT_TMP = Path("/dev/shm") if Path("/dev/shm").is_dir() else Path("/tmp")
+EXIT_TMP = Path("/tmp")
 PASS, FAIL, UNV = "PASS", "FAIL", "UNVERIFIED"
 rows: list[tuple[str, str, str, str]] = []
 COMMANDS = []
@@ -465,14 +466,27 @@ def c_p16_seccomp(tmp: Path) -> tuple[str, str]:
                 expected_denied=[-1, -1], observed_denied=denied)
             if trc != 0 or not re.search(r"prctl\(22,2,.*= -1 errno=22", trace):
                 return FAIL, f"ARM64 policy mismatch without proven QEMU limitation: {denied} rc={trc}"
-            notes.append(f"ARM64 QEMU cannot install target seccomp (EINVAL); observed {denied}; native kernel policy UNVERIFIED")
+            notes.append(f"ARM64 QEMU cannot install target seccomp (EINVAL); observed {denied}; user-mode emulation alone cannot verify kernel policy")
         elif rc0 != 0 or denied != [-1, -1]:
             return FAIL, f"{label} default={denied} rc={rc0}, want -1/-1"
         if rc1 != 0 or len(allowed) != 2 or allowed[0] < 0 or allowed[1] < 0:
             return FAIL, f"{label} opt-in={allowed} rc={rc1}"
         if not emulated:
             notes.append(f"{label} default=-1/-1 opt-in={allowed[0]}/{allowed[1]}")
-    return (UNV if any("UNVERIFIED" in n for n in notes) else PASS), "; ".join(notes)
+    for mode in ("native", "vm"):
+        if mode == "vm" and platform.machine().lower() in ("aarch64", "arm64"):
+            continue
+        output = tmp / ("kernel-seccomp-" + mode + ".json")
+        rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
+                            "--mode", mode, "--output", output], timeout=150)
+        if rc or not output.is_file():
+            return FAIL, f"{mode} kernel enforcement: {(out + err)[-240:]}"
+        proof = json.loads(output.read_bytes())
+        if not proof["passed"] or len(proof["observed"]) != 4:
+            return FAIL, f"{mode} kernel enforcement: {proof['observed']}"
+        DETAILS["seccomp_" + mode] = proof
+        notes.append(f"{proof['architecture']} {mode}: all four capability combinations, seccomp=2, no_new_privs=1")
+    return PASS, "; ".join(notes)
 
 
 def c_p17_secret(tmp: Path) -> tuple[str, str]:
@@ -1160,7 +1174,7 @@ def c_goose(tmp: Path) -> tuple[str, str]:
 
 
 UNVERIFIED_ROWS = [
-    ("sa-parity", "no same-input Sovren-vs-assembler parity proof; fresh separate-workload timings are recorded in translation; roadmap target remains open"),
+
 ]
 
 
@@ -2236,6 +2250,91 @@ def c_tooling(tmp, section):
     return PASS, ", ".join(data["rows"][0]["checks"])
 
 
+def c_required_report(tmp, name, script):
+    out = tmp / (name + ".json")
+    cmd = [sys.executable, "-B", ROOT / script, "--output", out]
+    if name == "Z1":
+        cmd += ["--artifact", tmp / "zero.elf"]
+    rc, stdout, stderr = run(cmd, timeout=600)
+    if not out.is_file():
+        return FAIL, (stdout + stderr)[-500:]
+    result = json.loads(out.read_bytes())
+    DETAILS[name] = result
+    if name == "wasm-features":
+        ok = result["all_profiles_execute"] and len(result["rows"]) == 10
+        note = f"{sum(r['passed'] for r in result['rows'])}/10 profiles, " + ", ".join(
+            r["name"] + "=" + str(r["passed"]) for r in result["features"])
+    else:
+        if result["compiler_sha256"] != sha(ROOT / "compilers/linux/compiler"):
+            return FAIL, "measured compiler mismatch"
+        if name == "E1":
+            ms = statistics.median(result["samples_ns"]["optimized"]) / 1e6
+            ok = result["target_met"] and ms <= 15
+            note = f"{ms:.3f} ms; ceiling 15 ms"
+        elif name == "E4":
+            ms = next(r["median_ms"]["sov"] for d in result["measurements"] for r in d["rows"]
+                      if r["name"] == "copy" and r["bytes_per_operation"] == 8388608 and r["operations"] == 32)
+            ok = result["passed"] and ms <= 30
+            note = f"{ms:.3f} ms; ceiling 30 ms; " + result["correctness"]["guard"]
+        else:
+            ok = result["status"] == "VERIFIED" and result["security"]["bytes"] <= 282
+            note = f"{result['security']['bytes']} bytes, exit(0); regular image controls verified"
+    return (PASS if rc == 0 and ok else FAIL), note
+
+
+def c_image_sizes(names):
+    measured = {name: (ROOT / name).stat().st_size for name in names}
+    return (PASS if all(v <= 100000 for v in measured.values()) else FAIL), (
+        "; ".join(f"{k}: {v:,} B" for k, v in measured.items()) + "; ceiling 100,000 B each")
+
+
+def c_fleet_language(tmp):
+    output = tmp / "language-fleet.json"
+    rc, stdout, err = run([sys.executable, "-B", ROOT / "tools/language_gate.py", "--output", output])
+    if not output.is_file():
+        return FAIL, (stdout + err)[-400:]
+    proof = json.loads(output.read_bytes())
+    DETAILS["fleet_language"] = proof
+    return (PASS if rc == 0 and proof.get("full_language_complete") else FAIL), proof.get("error", "39-target certificate inventory")
+
+
+def c_t1():
+    t = DETAILS.get("translation", {})
+    samples = t.get("self_compile_ms", [])
+    if len(samples) < 3 or t.get("compiler_sha256") != sha(ROOT / "compilers/linux/compiler"):
+        return FAIL, "missing current self-build timing"
+    ms = statistics.median(samples)
+    rate = (ROOT/"tools/fast/native_core.sov").stat().st_size / (ms * 1000)
+    DETAILS["T1"] = dict(milliseconds=ms, decimal_mb_s=rate, minimum_mb_s=30)
+    return (PASS if rate >= 30 else FAIL), f"{ms:.3f} ms, {rate:.3f} MB/s; floor 30 MB/s"
+
+
+def c_sa_parity(tmp):
+    # Both programs must consume the same source and produce the shipped
+    # self-build. Timing separate Sovren and assembler programs is insufficient.
+    src = ROOT / "tools/fast/native_core.sov"
+    sa, cc = ROOT / "sovren-assembler/sa", ROOT / "compilers/linux/compiler"
+    inputs = dict(input_sha256=sha(src), assembler_sha256=sha(sa), compiler_sha256=sha(cc))
+    times = {"sa": [], "sovren": []}
+    for i in range(7):
+        order = ("sa", "sovren") if i % 2 == 0 else ("sovren", "sa")
+        for label in order:
+            output = tmp / ("same-input-" + label)
+            output.unlink(missing_ok=True)
+            args = [sa, src, output] if label == "sa" else [cc, src, "-o", output, "--unsafe", "--allow-fs"]
+            start = time.perf_counter_ns()
+            rc, out, err = run(args, timeout=60)
+            elapsed = time.perf_counter_ns() - start
+            if rc or not output.is_file() or sha(output) != inputs["compiler_sha256"]:
+                failure = dict(**inputs, proven=False, tool=label, rc=rc, diagnostic=(out+err)[:250])
+                DETAILS["sa_parity"] = failure
+                return FAIL, label + " did not self-build the same input: " + (out+err).strip()[:140]
+            times[label].append(elapsed)
+    ratio = statistics.median(times["sovren"]) / statistics.median(times["sa"])
+    DETAILS["sa_parity"] = dict(**inputs, proven=ratio <= 1, samples_ns=times, ratio=ratio)
+    return (PASS if ratio <= 1 else FAIL), f"same input and output, median ratio {ratio:.3f}"
+
+
 def c_full_conformance(tmp):
     notes = []
     for label, path, runner in (("x64", "compilers/linux/compiler", []),
@@ -2310,6 +2409,7 @@ def main() -> int:
         evaluate("compiler.noopt", c_noopt, tmp)
         evaluate("conformance", c_conformance, tmp)
         evaluate("conformance-233", c_full_conformance, tmp)
+        evaluate("language-fleet", c_fleet_language, tmp)
         evaluate("dwarf-debugger", c_tooling, tmp, "debug")
         evaluate("lsp", c_tooling, tmp, "lsp")
         evaluate("cli-surface", c_cli, tmp)
@@ -2324,7 +2424,15 @@ def main() -> int:
         evaluate("privacy", c_privacy, tmp)
         evaluate("cwd-independence", c_cwd, tmp, known=KNOWN["cwd-independence"])
         evaluate("no-cache-policy", c_no_cache)
+        evaluate("Z1", c_required_report, tmp, "Z1", "tools/fast/z1_gate.py")
+        evaluate("Z2", c_image_sizes, ["compilers/linux/compiler", "compilers/linux/arm64/compiler.arm64"])
+        evaluate("Z3", c_image_sizes, ["compilers/windows/compiler.exe"])
+        evaluate("E1", c_required_report, tmp, "E1", "tools/fast/e1_array_sum_gate.py")
+        evaluate("E4", c_required_report, tmp, "E4", "tools/fast/e4_gate.py")
+        evaluate("wasm-features", c_required_report, tmp, "wasm-features", "tools/verification/wasm_capabilities.py")
         evaluate("translation", c_timing, tmp)
+        evaluate("T1", c_t1)
+        evaluate("sa-parity", c_sa_parity, tmp)
         evaluate("cross-gate", c_cross, tmp)
         evaluate("goose-16", c_goose, tmp)
         for name, why in UNVERIFIED_ROWS:
@@ -2350,11 +2458,11 @@ def main() -> int:
                  "measured_bytes": (ROOT/"compilers/linux/compiler").stat().st_size,
                  "met": (ROOT/"compilers/linux/compiler").stat().st_size <= 100000,
                  "scope": "Open T4 roadmap goal; current flat-PIE representation accepted in master plan"},
-                 "same_input_assembler_parity": {"proven": False}},
+                 "same_input_assembler_parity": DETAILS.get("sa_parity", {"proven": False})},
              "rows": [{"check": n, "status": s, "detail": d, "known": k}
                       for n, s, d, k in rows],
              "seconds": round(dt, 2)}, indent=2) + "\n")
-    fatal = new or (a.strict and known)
+    fatal = new or (a.strict and known) or (not a.quick and unv)
     return 1 if fatal else 0
 
 

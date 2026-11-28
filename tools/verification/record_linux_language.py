@@ -37,7 +37,7 @@ def main():
             executed=report["accepted_execution"], trapped=report["accepted_trap"],
             refused=report["accepted_rejection"], cases=[{
                 "name": r["name"], "source_sha256": r["source_sha256"], "image_sha256": r["image_sha256"],
-                "expectation": r["expectation"], "passed": r["passed"], "build_rc": r["build"]["rc"],
+                "expectation": r["expectation"], "passed": r["passed"], "build_rc": r["build"]["rc"], "diagnostic": r["build"]["stderr"].split(": error: ")[-1].strip() if r["build"]["rc"] else None,
                 "execution": {key: r["execute"][key] for key in ("rc", "stdout", "stderr")} if r["execute"] else None,
                 "legacy_refusal": (r["legacy_control"] or {}).get("verified_rejection")
             } for r in report["rows"]]))

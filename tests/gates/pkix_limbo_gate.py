@@ -39,8 +39,9 @@ def check(c):
     print(c['id'],c['expected_result'],'PASS',flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--start',type=int,default=0);p.add_argument('--count',type=int,default=2);p.add_argument('--arm64',action='store_true');a=p.parse_args();base.ARM=a.arm64
-    data=(V/'x509_limbo.json').read_bytes();assert hashlib.sha256(data).hexdigest()==PIN
+    p=argparse.ArgumentParser();p.add_argument('--start',type=int,default=0);p.add_argument('--count',type=int,default=2);p.add_argument('--arm64',action='store_true');p.add_argument('--corpus',choices=('default','aki'),default='default');a=p.parse_args();base.ARM=a.arm64
+    name, pin = ('x509_limbo.json', PIN) if a.corpus=='default' else ('x509_limbo_aki.json', '834470cc0f862485a54bd55d417f7820114b31215f6b6ae478e83981db2e7a11')
+    data=(V/name).read_bytes();assert hashlib.sha256(data).hexdigest()==pin
     cases=json.loads(data)['testcases'][a.start:a.start+a.count];assert cases and a.start>=0 and 1<=a.count<=64
     for case in cases:check(case)
 if __name__=='__main__':main()
