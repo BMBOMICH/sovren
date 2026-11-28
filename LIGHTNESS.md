@@ -52,3 +52,22 @@ signature allocation before and after Apple's codesign, along with the
 signed hash and execution result. A Linux Mach-O/signature gate establishes
 writer structure and hashes only; it does not certify Apple's loader,
 notarization, App Store eligibility or the native signing result.
+
+## Z5 - Windows Store packaging and MenuetOS boot
+
+The native Windows SDK gate builds an unsigned MSIX with a CI-only identity,
+checks the archive payload against the layout, runs a freshly compiled hello
+from that layout, and refuses a compiler PE with DEP removed. The manifest,
+logo inputs, AppxManifest.xml filename and Windows runtime subdirectories are
+maintained package inputs. The windows-x64 CI lane repeats this gate and
+uploads the unsigned package. Packaging is verified; Partner Center identity
+reservation, Store certification and installation are not implied.
+
+The system-QEMU gate boots an independently supplied, hash-pinned MenuetOS
+1.64 floppy read-only with networking disabled. The retained desktop
+framebuffer and 64-bit CPU register state prove an actual guest boot. The
+external OS disk is not redistributed in this repository. This test is
+distinct from the older INT 0x60 ABI model and does not certify compilation
+or runtime security on MenuetOS. Exact commands, SDK results, image hashes
+and the reviewed desktop screenshot are pinned in
+tools/fast/evidence/Z5-2026-11-28.json.

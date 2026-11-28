@@ -13,7 +13,8 @@ param(
     [string] $Version,
 
     [string] $SourceExe,
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    [string] $EvidencePath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +22,7 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
     $PSNativeCommandUseErrorActionPreference = $true
 }
 
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 if ([string]::IsNullOrWhiteSpace($SourceExe)) {
     $SourceExe = Join-Path $root 'sovren.exe'
 }
@@ -56,6 +57,20 @@ if ($IdentityName.Contains('@@') -or $Publisher.Contains('@@')) {
     throw 'Replace all placeholder Partner Center identity values before packaging.'
 }
 
+# Require the native x64 PE security contract before packaging any payload.
+$sourceBytes = [IO.File]::ReadAllBytes((Get-Item -LiteralPath $SourceExe).FullName)
+if ($sourceBytes.Length -lt 256 -or $sourceBytes[0] -ne 0x4d -or $sourceBytes[1] -ne 0x5a) {
+    throw 'SourceExe must be a native PE executable.'
+}
+$peOffset = [BitConverter]::ToInt32($sourceBytes, 60)
+if ($peOffset -lt 64 -or $peOffset + 96 -gt $sourceBytes.Length -or
+    [BitConverter]::ToUInt32($sourceBytes, $peOffset) -ne 0x4550 -or
+    [BitConverter]::ToUInt16($sourceBytes, $peOffset + 4) -ne 0x8664 -or
+    [BitConverter]::ToUInt16($sourceBytes, $peOffset + 24) -ne 0x20b -or
+    [BitConverter]::ToUInt16($sourceBytes, $peOffset + 94) -ne 0x160) {
+    throw 'SourceExe must be x64 PE32+ with DllCharacteristics 0x160 (DEP, ASLR, HighEntropyVA).'
+}
+
 $layout = Join-Path $OutputDirectory 'layout'
 $packagePath = Join-Path $OutputDirectory ("Sovren-{0}-x64.msix" -f $Version)
 if (Test-Path -LiteralPath $layout) {
@@ -66,6 +81,12 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 Copy-Item -LiteralPath $SourceExe -Destination (Join-Path $layout 'sovren.exe')
 Copy-Item -LiteralPath (Join-Path $root 'runtime.sov') -Destination $layout
+# Both native-core and legacy Windows runtime paths must survive packaging.
+$windowsLayout = Join-Path $layout 'compilers\windows'
+New-Item -ItemType Directory -Path $windowsLayout -Force | Out-Null
+foreach ($runtimeName in @('rt.sov', 'runtime.sov', 'windows_runtime_native.sov')) {
+    Copy-Item -LiteralPath (Join-Path $root "compilers\windows\$runtimeName") -Destination $windowsLayout
+}
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $layout
 Copy-Item -LiteralPath (Join-Path $root 'library') -Destination (Join-Path $layout 'library') -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'store\Assets\StoreLogo.png') -Destination (Join-Path $layout 'Assets\StoreLogo.png')
@@ -84,7 +105,7 @@ $manifest = $manifest.Replace('@@VERSION@@', $Version)
 if ($manifest.Contains('@@')) {
     throw 'The generated manifest still contains an unresolved placeholder.'
 }
-$manifestPath = Join-Path $layout 'Package.appxmanifest'
+$manifestPath = Join-Path $layout 'AppxManifest.xml'
 [IO.File]::WriteAllText($manifestPath, $manifest, [Text.UTF8Encoding]::new($false))
 $null = [xml] (Get-Content -LiteralPath $manifestPath -Raw)
 
@@ -117,7 +138,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($packagePath)
 try {
     $entryNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-    foreach ($required in @('AppxManifest.xml', 'sovren.exe', 'runtime.sov', 'library/file.sov')) {
+    foreach ($required in @('AppxManifest.xml', 'sovren.exe', 'runtime.sov', 'library/file.sov', 'compilers/windows/rt.sov', 'compilers/windows/runtime.sov', 'compilers/windows/windows_runtime_native.sov', 'Assets/StoreLogo.png', 'Assets/Square150x150Logo.png', 'Assets/Square44x44Logo.png')) {
         if ($entryNames -notcontains $required) {
             throw "Generated package is missing required entry '$required'."
         }
@@ -129,6 +150,28 @@ try {
 $hash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $hashPath = "$packagePath.sha256"
 [IO.File]::WriteAllText($hashPath, "$hash  $([IO.Path]::GetFileName($packagePath))`n", [Text.UTF8Encoding]::new($false))
+
+if (-not [string]::IsNullOrWhiteSpace($EvidencePath)) {
+    $evidence = [ordered]@{
+        schema = 1
+        kind = 'native-windows-store-package'
+        packaging_verified = $true
+        store_certification_verified = $false
+        identity_name = $IdentityName
+        publisher = $Publisher
+        version = $Version
+        package_bytes = (Get-Item -LiteralPath $packagePath).Length
+        package_sha256 = $hash
+        source_exe_sha256 = (Get-FileHash -LiteralPath $SourceExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        dll_characteristics = '0x160'
+        makeappx_path = $makeAppx
+        makeappx_version = (Get-Item -LiteralPath $makeAppx).VersionInfo.FileVersion
+        required_entries_verified = $true
+        archive_entry_count = $entryNames.Count
+        signing = 'unsigned package for Partner Center signing; CI test identity is not a Store reservation'
+    }
+    [IO.File]::WriteAllText($EvidencePath, ($evidence | ConvertTo-Json -Depth 5) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+}
 
 Write-Host "MSIX package: $packagePath"
 Write-Host "SHA-256:      $hash"
