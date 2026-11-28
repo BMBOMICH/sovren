@@ -1,4 +1,10 @@
-# Language gaps — what other languages have that sovren does not
+# Language gaps — what other languages have that Sovren does not
+
+**Verified main snapshot:** `b85cdf5043ed0527b819ec3e03b811133a8845e2` (2026-11-28).
+The inventory below is a source-tree audit of this commit; it is not a claim that
+unsupported features are silently accepted. The current CI dispatch is
+`46089913636`; its native ARM64 BTI and macOS execution lanes remain failing or
+unavailable, so this document reports language surface only.
 
 Verified by grepping the whole tree (`library/`, `compilers/`, `runtime.sov`).
 "Hits" = number of files in `library/*.sov` that mention the feature.
