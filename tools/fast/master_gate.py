@@ -20,6 +20,7 @@ temp dir (``/dev/shm`` when present) and are removed before the gate returns.
 from __future__ import annotations
 import argparse, datetime, json, math, os, platform, re, shutil, signal, stat, statistics, struct, subprocess, sys, tempfile, time
 from pathlib import Path
+from source_dependencies import relative_includes, stage_relative_includes
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "tools/fast/targets/baseline_lock.json"
@@ -88,6 +89,11 @@ LOCKED = [
     # compilers/*/compiler.sov facades were stale copies and are gone.
     "tools/fast/native_core.sov",
     "tools/fast/rt.sov",
+    "tools/fast/borrow_check.sov",
+    "tools/fast/float_narrow.sov",
+    "tools/fast/native_core_arm64.sov",
+    "tools/fast/rt_arm64.sov",
+    "compilers/linux/arm64/compiler.hosted",
     "compilers/linux/arm64/compiler.arm64",
     "compilers/windows/compiler",
     "compilers/windows/compiler.sov",
@@ -975,7 +981,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     wall_lock = lock.get("self_compile_ms_min")
     insn_lock = lock.get("self_compile_insn")
     timing_input = dict(source_sha256=sha(src), source_bytes=src.stat().st_size,
-        includes={"borrow_check.sov": sha(ROOT/"tools/fast/borrow_check.sov")},
+        includes={str(relative): sha(dependency) for relative, dependency in relative_includes(src)},
         flags=["--unsafe", "--allow-fs"], cpu=platform.processor(),
         machine=platform.machine())
     same_input = lock.get("timing_input") == timing_input
@@ -1052,6 +1058,7 @@ def c_noopt(tmp: Path) -> tuple[str, str]:
         return FAIL, "the core carries no NOOPT switch"
     noopt_src = tmp / "core-noopt.sov"
     noopt_src.write_text(text.replace("NOOPT: 0", "NOOPT: 1", 1))
+    stage_relative_includes(src, tmp, text)
     cc = ROOT / "compilers/linux/compiler"
     ncc = tmp / "compiler.noopt"
     rc, _, err = run([cc, "--unsafe", "--allow-fs", noopt_src, "-o", ncc], timeout=600)
@@ -1080,9 +1087,8 @@ def c_noopt(tmp: Path) -> tuple[str, str]:
         ts = []
         for _ in range(5):
             t = time.perf_counter()
-            r = subprocess.run([c, "--unsafe", str(src), "-o", str(tmp / "no-t.bin")],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if r.returncode == 0:
+            rc, _out, _err = run([c, "--unsafe", "--allow-fs", src, "-o", tmp / "no-t.bin"], timeout=600)
+            if rc == 0:
                 ts.append(time.perf_counter() - t)
         return min(ts) * 1000 if ts else 0.0
     t_off, t_on = tmin(ncc), tmin(cc)
@@ -1590,6 +1596,8 @@ def c_conformance(tmp: Path) -> tuple[str, str]:
         if crunner:
             argv += ["--compiler-runner", crunner, "--runner", runner]
         rc, out, err = run(argv, timeout=900)
+        if report.is_file():
+            DETAILS.setdefault("native_conformance", []).append(dict(lane=label, report=json.loads(report.read_text())))
         if rc != 0 or not report.is_file():
             bad.append(f"{label} native rc={rc} {(out + err).strip()[-80:]}")
             continue
