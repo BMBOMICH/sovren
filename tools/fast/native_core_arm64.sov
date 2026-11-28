@@ -994,6 +994,16 @@ ir_rec_bin2 op lf rf left right:
        irr_fl: F_WRAP
   if op is 15 
        irr_fl: F_SIGN
+  if bor(lf,rf) is 0 and safe_checks() is 0
+    if op is 16
+      irr_op: 22
+      irr_fl: F_WRAP
+    if op is 17
+      irr_op: 23
+      irr_fl: F_WRAP
+    if op is 18
+      irr_op: 24
+      irr_fl: F_WRAP
   if bor(lf,rf) is not 0
     irr_tw: TW_F64
     if op is 16 
@@ -9743,6 +9753,9 @@ dce_scan n:
     dummy: dce_seed(arena + NAME_AT + 192, 16)
   dummy: dce_seed(arena + NAME_AT + 224, 6)
   dummy: dce_seed("_sov_exit",9)
+  # Raw syscall lowering injects these permission calls after source DCE.
+  dummy: dce_seed("_sov_net_allowed",16)
+  dummy: dce_seed("_sov_fs_allowed",15)
   dummy: dce_seed("_sov_check_slice",16)
   dummy: dce_seed(arena + NAME_AT + 288, 20)
   dummy: dce_seed(arena + NAME_AT + 320, 19)

@@ -170,8 +170,9 @@ static U widthmask(int n){return n>=8?~0ULL:(1ULL<<(n*8))-1;}
 static void trunc(Buf *b,int n){if(n<8){qcon(b,widthmask(n));op(b,0x83);}}
 static void signextend(Buf *b,int n){if(n<8){qcon(b,64-n*8);op(b,0x86);qcon(b,64-n*8);op(b,0x87);}}
 static void effective(Buf *b,Arg a,Ins *in){
- /* GS TLS slots use a zero-based low-memory prefix in the Wasm model. A GS override changes RIP-relative addressing into an absolute segment offset. */
- if(in->segment==0x65){if(a.base>=0&&a.base!=16)getr(b,a.base);else qcon(b,0);}
+ /* Virtual TLS bases belong to each execution context, ahead of XMM slots.
+    Segment-relative offsets are absolute rather than RIP relative. */
+ if(in->segment==0x65||in->segment==0x64){ctx(b,in->segment==0x65?160:168);mem(b,0x29,3,0);if(a.base>=0&&a.base!=16){getr(b,a.base);op(b,0x7c);}}
  else if(a.base==16)qcon(b,in->next);else if(a.base>=0)getr(b,a.base);else qcon(b,0);
  if(a.index>=0){getr(b,a.index);qcon(b,a.scale);op(b,0x7e);op(b,0x7c);}if(a.disp){qcon(b,a.disp);op(b,0x7c);}
 }
@@ -329,8 +330,15 @@ static void lower(Compiler *c,Ins *in,Buf *b){
   for(int h=0;h<2;h++){qcon(b,0);for(int j=0;j<8/sz;j++){int lane=h*8/sz+j;lget(b,lane%2?2:1);qcon(b,lane/2*sz*8);op(b,0x88);trunc(b,sz);qcon(b,j*sz*8);op(b,0x86);op(b,0x84);}put(b,in->d,in,h);}break;
  }
  case VSHUFFLE:{
-  if(in->extra!=2){c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);break;}
-  get(b,in->a,in,0);lset(b,1);get(b,in->a,in,1);lset(b,2);qcon(b,0);for(int j=0;j<4;j++){lget(b,1);qcon(b,((in->cond>>(j*2))&3)*16);op(b,0x88);qcon(b,65535);op(b,0x83);qcon(b,j*16);op(b,0x86);op(b,0x84);}put(b,in->d,in,0);lget(b,2);put(b,in->d,in,1);break;
+  get(b,in->a,in,0);lset(b,1);get(b,in->a,in,1);lset(b,2);
+  if(in->extra==2||in->extra==3){
+   int half=in->extra==3;qcon(b,0);
+   for(int j=0;j<4;j++){lget(b,half?2:1);qcon(b,((in->cond>>(j*2))&3)*16);op(b,0x88);qcon(b,65535);op(b,0x83);qcon(b,j*16);op(b,0x86);op(b,0x84);}
+   put(b,in->d,in,half);lget(b,half?1:2);put(b,in->d,in,1-half);
+  }else if(in->extra==4){
+   for(int half=0;half<2;half++){qcon(b,0);for(int j=0;j<2;j++){int lane=(in->cond>>((half*2+j)*2))&3;lget(b,lane<2?1:2);qcon(b,(lane&1)*32);op(b,0x88);qcon(b,0xffffffffULL);op(b,0x83);qcon(b,j*32);op(b,0x86);op(b,0x84);}put(b,in->d,in,half);}
+  }else{c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);}
+  break;
  }
  case FADD:case FSUB:case FMUL:case FDIV:case FSQRT:
   if(in->extra!=8){c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);break;}
@@ -373,6 +381,16 @@ U sov_wasm_backend(State *s,U image,U length,U path){
  if(length<64||rd(c.image,4)!=0x464c457f||c.image[4]!=2||rd(c.image+18,2)!=62){s->error_op=1;return 0;}
  U ph=rd(c.image+32,8),ps=rd(c.image+54,2),np=rd(c.image+56,2),loads=0;
  if(ps<56||ph>length||np>(length-ph)/ps){s->error_op=2;return 0;}
+ // A flat PIE can place literals below page one. Native code adds a high
+ // load bias, while linear-memory pointers would otherwise look like null
+ // guard-page addresses to the maintained runtime. Rebase the virtual view
+ // of such PIEs by one page; RIP displacements and relative calls stay exact.
+ int low=0;for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)==1&&rd(h+16,8)<4096)low=1;}
+ if(low&&rd(c.image+16,2)==3){
+  B *view=(B*)s->alloc(length);copy(view,c.image,length);c.image=view;
+  U entry=rd(view+24,8)+4096;for(int j=0;j<8;j++)view[24+j]=(B)(entry>>(j*8));
+  for(U i=0;i<np;i++){B *h=view+ph+i*ps;if(rd(h,4)==1){U va=rd(h+16,8)+4096;for(int j=0;j<8;j++)h[16+j]=(B)(va>>(j*8));}}
+ }
  c.base=~0ULL;c.entry=rd(c.image+24,8);
  for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)!=1)continue;U va=rd(h+16,8),off=rd(h+8,8),sz=rd(h+32,8),ms=rd(h+40,8);
   if(off>length||sz>length-off||ms<sz||va+ms>0x1800000){s->error_op=3;return 0;}loads++;
@@ -429,7 +447,16 @@ U sov_wasm_backend(State *s,U image,U length,U path){
   icon(&start,0x6010000);lget(&start,1);icon(&start,2);op(&start,0x74);op(&start,0x6a);mem(&start,0x28,2,0);op(&start,0xad);mem(&start,0x37,3,0);
   lget(&start,1);icon(&start,1);op(&start,0x6a);lset(&start,1);op(&start,0x0c);leb(&start,0);op(&start,0x0b);op(&start,0x0b);
   icon(&start,0x6000008);lget(&start,0);icon(&start,3);op(&start,0x74);op(&start,0x6a);qcon(&start,0);mem(&start,0x37,3,0);
+  // Native frames seed their canary from AT_RANDOM. Supply real WASI entropy
+  // in the initial auxiliary vector rather than leaving the seed path to trap.
+  icon(&start,0x6000300);icon(&start,16);callraw(&start,WASM_WASI_RANDOM);
+  op(&start,0x04);byte(&start,0x40);op(&start,0);op(&start,0x0b);
   icon(&start,0x6000010);lget(&start,0);icon(&start,3);op(&start,0x74);op(&start,0x6a);qcon(&start,0);mem(&start,0x37,3,0);
+  icon(&start,0x6000018);lget(&start,0);icon(&start,3);op(&start,0x74);op(&start,0x6a);lset(&start,1);
+  lget(&start,1);qcon(&start,25);mem(&start,0x37,3,0);
+  lget(&start,1);qcon(&start,0x6000300);mem(&start,0x37,3,8);
+  lget(&start,1);qcon(&start,0);mem(&start,0x37,3,16);
+  lget(&start,1);qcon(&start,0);mem(&start,0x37,3,24);
   icon(&start,0x4000020);qcon(&start,0x6000000);mem(&start,0x37,3,0);
   icon(&start,0x4000088);icon(&start,c.entry);mem(&start,0x36,2,0);icon(&start,0x4000090);icon(&start,1);mem(&start,0x36,2,0);
   callraw(&start,first+c.nblocks+6);

@@ -12,6 +12,7 @@ import tempfile
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tests/gates'))
 from fixture_source import unsafe_tasks
+from source_dependencies import stage_relative_includes
 
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'verification'))
@@ -170,6 +171,7 @@ def main():
             assert core.count(needle) == 1
             src, spy = tmp / f"{lane}-cc.sov", tmp / f"{lane}-cc"
             src.write_text(core.replace(needle, needle + probe))
+            stage_relative_includes(ROOT / core_path, tmp, core)
             p = run([*prefix, cc, src, "-o", spy, "--unsafe", "--allow-fs"])
             assert p.returncode == 0, (lane, p.stderr)
             out = tmp / f"{lane}-entropy"

@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse,hashlib,json,re,subprocess,tempfile
 from build_shared import replace_task
+from source_dependencies import stage_relative_includes
 ROOT=Path(__file__).resolve().parents[2]
 PROFILES={"wasm32-unknown-unknown":0,"webassembly-system-interface":1,
 "wasm32-single-instruction-multiple-data":2,"wasm32-threads-atomics":3,
@@ -183,7 +184,8 @@ def build(profile,output):
  source=source_for(PROFILES[profile])
  with tempfile.TemporaryDirectory(prefix="sov8-wasm-build-") as td:
   p=Path(td)/"compiler.sov";p.write_text(source)
-  subprocess.run(["timeout","-k","2s","15s",str(ROOT/"compilers/linux/compiler"),str(p),"-o",str(output),"--unsafe"],cwd=ROOT,check=True)
+  stage_relative_includes(ROOT/"tools/fast/native_core.sov",td,source)
+  subprocess.run(["timeout","-k","2s","15s",str(ROOT/"compilers/linux/compiler"),str(p),"-o",str(output),"--unsafe","--allow-fs"],cwd=ROOT,check=True)
  return dict(profile=profile,variant=PROFILES[profile],source_sha256=hashlib.sha256(source.encode()).hexdigest(),driver_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),driver_bytes=output.stat().st_size,direct_sov_writer=True,lowering="maintained frontend, in-memory static x86 lowering, pure .sov Wasm binary encoding")
 def main():
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("profile",choices=PROFILES);ap.add_argument("-o",required=True,type=Path);a=ap.parse_args()
