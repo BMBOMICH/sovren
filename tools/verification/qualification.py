@@ -18,7 +18,7 @@ from native_fleet import PROFILES, native_image
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--suite', choices=('R2',), required=True)
+    ap.add_argument('--suite', choices=('R2', 'R3'), required=True)
     ap.add_argument('--profile', choices=('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64'), required=True)
     ap.add_argument('--runner', default='', help='Explicit QEMU user runner; never native certification')
     ap.add_argument('--output', type=Path, required=True)
@@ -37,6 +37,7 @@ def main():
                          host_matches_profile=host_matches, runner=shlex.split(a.runner)),
                     dict(name='compiler-container', passed=container_ok, description=description)]
     rows = []
+    population_metadata = {}
     with tempfile.TemporaryDirectory(prefix='sov-qualification-') as td:
         scratch = Path(td)
         selected_compiler = compiler
@@ -46,7 +47,10 @@ def main():
             signed = run(['codesign', '--force', '--sign', '-', selected_compiler])
             observations.append(dict(name='ad-hoc-sign-compiler-copy', passed=signed['rc'] == 0,
                                      result=signed, signed_sha256=sha(selected_compiler.read_bytes())))
-        if all(r['passed'] for r in observations):
+        if all(r['passed'] for r in observations) and a.suite == 'R3':
+            from workload_population import qualify
+            rows, required_population, population_metadata = qualify(selected_compiler, a.runner, scratch)
+        if all(r['passed'] for r in observations) and a.suite == 'R2':
             for shard in range(1, 17):
                 evidence = scratch / f'conformance-{shard}.json'
                 command = [sys.executable, '-B', ROOT/'tools/verification/conformance.py',
@@ -58,8 +62,13 @@ def main():
                                  result=result, evidence=payload,
                                  passed=result['rc'] == 0 and bool(payload and payload['pass_all'])))
                 print(f"{a.profile} {shard}/16 {'PASS' if rows[-1]['passed'] else 'FAIL'}", flush=True)
-    cases = [case for row in rows for case in (row.get('evidence') or {}).get('rows', [])]
-    population_complete = len(cases) == 233 and len({r['name'] for r in cases}) == 233
+    if a.suite == 'R2':
+        cases = [case for row in rows for case in (row.get('evidence') or {}).get('rows', [])]
+        required_population = 233
+    else:
+        cases = rows
+        required_population = population_metadata.get('current_combined_inventory', 0)
+    population_complete = required_population > 0 and len(cases) == required_population and len({r['name'] for r in cases}) == required_population
     after = pins()
     result = dict(schema=1, kind='release-qualification', suite=a.suite, profile=a.profile,
                   recorded_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), git_commit=commit,
@@ -68,11 +77,12 @@ def main():
                   compiler=relative, compiler_sha256=sha(compiler.read_bytes()) if compiler.is_file() else None,
                   input_sha256=before, input_drift=before != after, runner=shlex.split(a.runner),
                   execution='QEMU user emulation' if emulated else 'native host',
-                  native_verified=host_matches and not emulated and population_complete and all(r['passed'] for r in observations+rows),
-                  observations=observations, rows=rows, required_population=233, total=len(cases),
+                  native_verified=before == after and host_matches and not emulated and population_complete and all(r['passed'] for r in observations+rows),
+                  observations=observations, rows=rows, required_population=required_population, total=len(cases),
+                  population_metadata=population_metadata,
                   passed=sum(r['passed'] for r in cases), population_complete=population_complete,
                   pass_all=population_complete and before == after and all(r['passed'] for r in observations+rows),
-                  scope='All 233 retained cases, including canonical rejection/trap oracles; no historical timing or foreign native claim.')
+                  scope='All retained cases for the named population; per-row execution limits are explicit. No historical timing or foreign native claim.')
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(f"{a.suite} {a.profile}: {result['passed']}/{result['total']}; complete={population_complete}", flush=True)
