@@ -17,18 +17,17 @@ import sys
 import tempfile
 import time
 from build_noopt import run, ROOT, CORE, SEED
+from source_dependencies import stage_relative_includes
 
 DUMP = '''
 agent_symbol_dump:
-  si: 0
-  as long as si <= TAB_MASK
-    se: syms + si * 16
-    sid: peek_i32(se,12)
-    if sid > 0
-      if kind_of(sid) is 1
-        dummy: syscall(1,1,peek_i64(se,0),peek_i32(se,8),0,0,0)
-        print ""
-        print val_of(sid)
+  si: 1
+  as long as si <= nsym
+    if kind_of(si) is 1 and val_of(si) > 0
+      se: p3_symnames + si * 16
+      dummy: syscall(1,1,peek_i64(se,0),peek_i32(se,8),0,0,0)
+      print ""
+      print val_of(si)
     si: si + 1
   return 0
 '''
@@ -43,11 +42,12 @@ def main():
     assert 0 < a.seconds <= 10
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
     source=CORE.read_text()
-    marker='  if cli_mode is 1\n    poke_i64(av,0,out_path)\n'
+    marker='  if band(cli_mode,1) is 1\n    poke_i64(av,0,out_path)\n'
     assert source.count(marker)==1
     source=source.replace(marker,'  dummy: agent_symbol_dump()\n'+marker,1)+DUMP
     with tempfile.TemporaryDirectory(prefix='sov-sampled-') as td:
         t=Path(td);src=t/'spy.sov';src.write_text(source);spy=t/'spy';out=t/'image'
+        stage_relative_includes(CORE, t, source)
         run([SEED,src,'-o',spy,'--unsafe','--allow-fs'])
         result=run([spy,CORE,'-o',out,'--unsafe','--allow-fs'])
         data=out.read_bytes()
@@ -57,6 +57,7 @@ def main():
         lines=result.stdout.splitlines();assert len(lines)%2==0
         symbols=sorted((int(lines[i+1])+co,lines[i].decode()) for i in range(0,len(lines),2))
         starts=[addr for addr,name in symbols]
+        assert starts and all(0 < addr < len(data) for addr in starts), 'empty or invalid final task-address map'
         command=[str(SEED),str(a.input.resolve()),'-o',str(out)]
         if a.input.resolve()==CORE:command+=['--unsafe','--allow-fs']
         loop=t/'loop.py'
@@ -73,7 +74,7 @@ def main():
                 counts[symbols[i][1] if i>=0 else 'prelude']+=n;total+=n
         assert total>0,raw[:500]
         rows=[dict(name=name,samples=n,share=n/total) for name,n in counts.most_common()]
-        report=dict(compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),input=str(a.input),input_sha256=hashlib.sha256(a.input.read_bytes()).hexdigest(),identical_symbol_target=True,event=a.event,pinned_cpu=min(os.sched_getaffinity(0)),samples=total,rows=rows)
+        report=dict(compiler_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),input=str(a.input),input_sha256=hashlib.sha256(a.input.read_bytes()).hexdigest(),identical_symbol_target=True,symbol_count=len(symbols),event=a.event,pinned_cpu=min(os.sched_getaffinity(0)),samples=total,rows=rows)
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
     print(total,'compiler samples; exact final task-address map')
     for row in rows[:45]:print(f'{row["share"]*100:6.2f}% {row["samples"]:5} {row["name"]}')

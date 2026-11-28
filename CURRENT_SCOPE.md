@@ -1,36 +1,48 @@
 # Current verification scope
 
-Independent audit date: November 28, 2026. Compiler baseline: `ffc4c8341910ebeeb134d4893b1e1761e04f4c9a` (PR #88).
-The [complete row-by-row audit](docs/audits/2026-11-28-independent-master-plan.md) and its JSON receipts are the current
-authority for measured results. Older scope notes are retained in
-[the archive](docs/archive/CURRENT_SCOPE_PRE_INDEPENDENT_AUDIT.md).
+Updated November 29, 2026 (Asia/Baku), on PR #91 baseline
+`79178b3abf5ebdf89c8892c4dc25f170534827fb`.
+The [post-PR #91 qualification report](docs/audits/2026-11-29-post-pr91-qualification.md)
+and its fresh receipts describe this checkout. The
+[November 28 independent audit](docs/audits/2026-11-28-independent-master-plan.md)
+retains the earlier baseline and measurements.
 
-The full strict master gate has 42 PASS, zero FAIL and two UNVERIFIED rows.
-Fresh canonical conformance is 233/233 on x64 and 233/233 on QEMU ARM64;
-crypto/TLS is 367/367. Current direct library imports pass 230/230 and the
-lockfile pins 494 recursive library sources. All eight post-cleanup tooling
-sections pass. Passing these gates does not close all master-plan targets.
+The full, uncancelled cold sweep attempted **1,703/1,703 inventory entries**:
+**1,548 PASS / 155 FAIL**, `complete_sweep=true`, `pass_all=false`,
+and no input drift. Completing the inventory does not qualify the failed checks.
+Canonical conformance passes **233/233 x86 and 233/233 ARM64 QEMU**; both full
+bootstrap chains pass twice. The exact 367-gate crypto/TLS closeout subset is
+**367/367**. Full commands and failures remain in
+[the cold-sweep receipt](tools/fast/evidence/agent2-2026-11-29/cold-suite.json).
 
-Current measurements miss array-sum speed (161.967103 ms versus 15 ms),
-the 282-byte zero-return target (4,499 B), the 100 KB compiler size targets
-(Linux 1,479,924 B; Windows 1,227,264 B), copy speed (62.966401 ms versus
-30 ms), and assembler-class translation. Thirteen target source forks remain.
-The complete cold sweep is unfinished. See [the matrix](FINAL_VERIFICATION_MATRIX.md).
+Fresh runs preserve PR #91's **282-byte ELF** and confirm **9.238094 ms array sum**
+against the 15 ms ceiling. Remaining budgets still fail: Linux compiler
+**1,479,860 B**, Windows driver/native PE
+**1,177,972/1,227,264 B**
+against 100,000 B each; self-build **165.140479 ms / 9.655222 MB/s**
+against 30 MB/s; copy **36.368265 ms** against 30 ms. The immutable assembler
+rejects the Sovren self-build input, so same-input parity is unproven.
 
-Ten Wasm profile programs emit, load and execute, but the separate atomic-add
-feature control fails. The registry contains 39 IDs; this is an inventory,
-not proof of universal language, ABI, loader or native-hardware support.
-The retained eight foreign-kernel results run in full-system QEMU; the twelve
-Apple profiles have emitted/signature-hashed images and zero Apple OS executions.
-This audit did not rerun all foreign VMs. Native Windows x64 compile/execute smoke passes.
+Fresh Wasm execution passes all ten profiles, Component Model, atomic-add, SIMD
+and guest-policy controls; six Node WASI fixture outputs match native execution.
+See the distinct receipts in the qualification report.
 
-ARM64 runtime/conformance checks on this host use QEMU. Native ARM seccomp,
-mlock, BTI enforcement, physical CET/SHSTK and eight-physical-core scaling
-remain unqualified. Constant-time source/timing screens are bounded evidence;
-the crypto and TLS implementations have not received independent cryptographic
-certification. Current queued/cancelled CI runs are not passing certification.
+The owner-gate import path and compiler profiler were repaired. A byte-identical
+private symbol-dump build now labels 9,519 samples with a nonempty,
+validated task-address map. Failed scratch copy-kernel alternatives were not
+promoted. Production compiler/runtime source and executable bytes are unchanged
+from the PR #91 baseline.
 
-Standard modules and their metadata live in `library/` (`stdlib.lock` and
-`registry.json`). The compiler/runtime retains its one production mode, no
-persisted build cache and `MADV_NOHUGEPAGE = 15`. No Git release tag or GitHub
-Release was created by this audit.
+The initial missing-history registry and release-policy checks pass after fetching
+their exact pinned commits; supplemental receipts retain those reruns separately.
+The separate canonical library source-commit metadata check remains stale.
+Other failed and timed-out checks remain open. Native ARM64 kernel enforcement,
+Apple loader/OS execution, physical CET/BTI, eight-physical-core scaling, complete
+foreign ABI coverage and independent cryptographic certification are not
+established by this WSL/QEMU run. Queued or failed CI is not passing certification.
+
+The 39-ID compiler registry is an inventory of capabilities, not universal native
+execution. Standard library metadata remains in `library/stdlib.lock` and
+`library/registry.json`. The exact-byte and security audit manifests pin the
+delivered files; hashes do not close failed budgets. No Git tag or GitHub Release
+was created. See [the matrix](FINAL_VERIFICATION_MATRIX.md).

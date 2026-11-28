@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "scope": "Scratch-only assembly comparison; not the E4 production-compiler acceptance receipt.",
+  "compiler_sha256": "ee1d0a387a99936b4761ae52e795a1a533a8a2ed83ab556b7a5359c3db324e10",
+  "cpu_pin": 0,
+  "sample_order": "7 alternating serial fresh processes for each fixture while holding /tmp/sovren_wsl.lock",
+  "fixtures": [
+    {
+      "bytes": 8388608,
+      "operations": 32
+    },
+    {
+      "bytes": 67108864,
+      "operations": 1
+    }
+  ],
+  "production_assembly_sha256": "0c0c35958c8b6397db001a835036648911027d559c602c771f358fc973433b97",
+  "assembly_sha256": {
+    "pr91": "0c0c35958c8b6397db001a835036648911027d559c602c771f358fc973433b97",
+    "sse2": "122e486ef6aacadcd92933ee1827a82db10647bf02c37021a36d8f5e381e1c0a",
+    "vex128": "eb3c0854454ab627019359cde8713878e0e15c4196591c970d135970a8feda06"
+  },
+  "variant_description": {
+    "pr91": "Production 256-bit AVX2 load/non-temporal-store loop",
+    "sse2": "Replace each 256-bit large-copy load/store with two legacy 128-bit SSE2 operations",
+    "vex128": "Replace each 256-bit large-copy load/store with two VEX-encoded 128-bit operations"
+  },
+  "results": {
+    "8388608": {
+      "samples_ns": {
+        "pr91": [
+          37433102,
+          34929894,
+          37241963,
+          34145434,
+          35290867,
+          34275161,
+          34718951
+        ],
+        "sse2": [
+          37776071,
+          35331175,
+          35493008,
+          34113528,
+          41729874,
+          42141358,
+          34085122
+        ],
+        "vex128": [
+          35498509,
+          34341974,
+          35714653,
+          35136235,
+          34337173,
+          37497315,
+          35469303
+        ]
+      },
+      "medians_ms": {
+        "pr91": 34.929894,
+        "sse2": 35.493008,
+        "vex128": 35.469303
+      }
+    },
+    "67108864": {
+      "samples_ns": {
+        "pr91": [
+          10971628,
+          11303096,
+          10677068,
+          10494432,
+          10595252,
+          10573848,
+          10045840
+        ],
+        "sse2": [
+          11096854,
+          10959826,
+          10101551,
+          10380408,
+          10711875,
+          10387509,
+          9515832
+        ],
+        "vex128": [
+          11246784,
+          11453826,
+          10216575,
+          10145160,
+          10200671,
+          11744785,
+          9419613
+        ]
+      },
+      "medians_ms": {
+        "pr91": 10.595252,
+        "sse2": 10.387509,
+        "vex128": 10.216575
+      }
+    }
+  },
+  "promoted": false,
+  "conclusion": "Both narrower-store alternatives miss the 30 ms 8 MiB x32 limit; production kernel unchanged.",
+  "harness_c": "#include <stdio.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n#include <time.h>\nextern void*k_mcopy(void*,const void*,int64_t);\nstatic uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ULL+t.tv_nsec;}\nint main(int argc,char**argv){size_t n=strtoull(argv[1],0,10);int rounds=atoi(argv[2]);char*p=malloc(n),*q=malloc(n);memset(p,52,n);memset(q,0,n);uint64_t t=now();for(int i=0;i<rounds;i++)k_mcopy(q,p,n);t=now()-t;if(memcmp(p,q,n))return 2;printf(\"%llu\\n\",(unsigned long long)t);}\n",
+  "reproduction_script": "import fcntl,json,os,re,statistics,subprocess\nfrom pathlib import Path\np=Path(__file__).resolve().parent\nos.sched_setaffinity(0,{0})\noriginal=(p/\"pr91.S\").read_text()\nbefore,copy=original.split(\"k_mcopy:\",1)\nload=re.compile(r\"    vmovdqu (\\d+)\\(%rsi\\),%ymm(\\d+)\")\nstore=re.compile(r\"    vmovntdq %ymm(\\d+),(\\d+)\\(%rdi\\)\")\nfor variant,prefix in ((\"sse2\",\"\"),(\"vex128\",\"v\")):\n    def loads(m):\n        off,reg=map(int,m.groups())\n        return \"\\n\".join(f\"    {prefix}movdqu {off+16*j}(%rsi),%xmm{2*reg+j}\" for j in range(2))\n    def stores(m):\n        reg,off=map(int,m.groups())\n        return \"\\n\".join(f\"    {prefix}movntdq %xmm{2*reg+j},{off+16*j}(%rdi)\" for j in range(2))\n    asm=before+\"k_mcopy:\"+store.sub(stores,load.sub(loads,copy))\n    (p/(variant+\".S\")).write_text(asm)\n    subprocess.run([\"gcc\",\"-O2\",p/\"bench.c\",p/(variant+\".S\"),\"-o\",p/variant],check=True,timeout=15)\nresults={}\nwith open(\"/tmp/sovren_wsl.lock\",\"w\") as lock:\n    fcntl.flock(lock,fcntl.LOCK_EX)\n    for size,count in ((8388608,32),(67108864,1)):\n        rows={v:[] for v in (\"pr91\",\"sse2\",\"vex128\")}\n        for i in range(7):\n            for variant in (list(rows) if i%2==0 else list(rows)[::-1]):\n                r=subprocess.run([\"timeout\",\"-k\",\"2s\",\"15s\",str(p/variant),str(size),str(count)],capture_output=True,check=True)\n                rows[variant].append(int(r.stdout))\n        results[str(size)]={\"samples_ns\":rows,\"medians_ms\":{v:statistics.median(a)/1e6 for v,a in rows.items()}}\n(p/\"sse2.json\").write_text(json.dumps(results,indent=2)+\"\\n\")\nprint(json.dumps(results,indent=2))\n",
+  "reproduction_setup": [
+    "Create a disposable directory. Save harness_c as bench.c and reproduction_script as sse2_trial.py there.",
+    "Copy tools/fast/kernels_c3.S from the tested revision to pr91.S and verify its recorded SHA-256.",
+    "Build the reference: gcc -O2 bench.c pr91.S -o pr91",
+    "Run with a scratch TMPDIR: taskset -c 0 python3 -B sse2_trial.py. The script serializes samples under the shared lock."
+  ]
+}
