@@ -1611,6 +1611,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/evidence/E2-2026-11-28.json | 40400 | 51686b030f749a0ae2966cdd4e3c4faa48affc2f2b8f9d211caa349a00580c09 |
 | tools/fast/evidence/E3-2026-11-28.json | 41178 | cdddde9f36abe3d34c8e3c46f67379f34897f2822105d50b2b6239bdbe8439ec |
 | tools/fast/evidence/E4-2026-11-28.json | 19148 | 2ea840e89aceb221e98ecabbc9a1bac57277094d138e5e99f550ce78c7a8bb33 |
+| tools/fast/evidence/E4-2026-11-29.json | 5451 | 041a89801d8b3efed82423ffa66d372a2bf47495d73eac26ba94e19a8d879287 |
 | tools/fast/evidence/E5-2026-11-28.json | 32706 | f60a6046c3ee863778dface990a20825ed4ed98a339399c5fc334004d72a8e75 |
 | tools/fast/evidence/E6-2026-11-28.json | 677681 | 42459be2a25eed5165536822cb9ff55c427645a2300649f47718abca3875d7ef |
 | tools/fast/evidence/E7-2026-11-28.json | 140183 | b99da2b7f6eafb662d37f2a9b5017b09d63dbbc05926223a3bf162fc1ad923a8 |
@@ -1853,6 +1854,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/evidence/S4-2026-11-28.json | 135623 | 11e1a15c6ca4ca97254d3539708965eec98138f39a3afbcb8f1404a3bfba0c4e |
 | tools/fast/evidence/S5-2026-11-28.json | 135431 | ee9f6465cdbedd4aa3068c865e6a94086392a4e2d8113e2ef5fef977111c069a |
 | tools/fast/evidence/T1-2026-11-28.json | 2862 | 53c0f8aad40ea6e77a603f32fd7265567ebe0c23746ce26a1693082cda131bd4 |
+| tools/fast/evidence/T1-2026-11-29.json | 1834 | c6416c31db7d3fd349079f0f2b4d4bab59303a7cec642c1f342ffcc5fc448265 |
 | tools/fast/evidence/T2-2026-11-28.json | 9613 | 366eb684be9e0bf6905396c4cea063e2affe0e107d3515daf24a8bc1713f294c |
 | tools/fast/evidence/T3-2026-11-28.json | 4083 | 260a20397ce0d559a2648f55f8baae66571b2038ceb6f1ec46a78fbd6de966c3 |
 | tools/fast/evidence/T4-2026-11-28.json | 5141 | 9947cc065758d27932e6f9167619c2d9b721c25ded9a079df5ed1702aa2760d0 |
@@ -2963,7 +2965,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/m7_trace.py | 1079 | 46f94dc3328d9b19a9bf96d86ffab611476ff23a019bb68917d68825139d35cf |
 | tools/fast/m7_workloads_local.py | 3497 | 9243f7c9414416143507b39cc61b11c3c62e79b56cf06f3d95184a8eefb66b73 |
 | tools/fast/macho_argv32.S | 474 | 2ca7a8c0aa9a10d8bd3235142e14313f124962a9818eaa1d19013b7e1bb31ee6 |
-| tools/fast/master_gate.py | 155370 | 0ce303bba640098b51e9894b822287a8e72e6979779207ac9f04d12749757a31 |
+| tools/fast/master_gate.py | 156429 | f274657781bb8732a96ccbd101bfa0d45fcd7f7e12154457daa617033b1484c6 |
 | tools/fast/math_kernels.S | 5743 | 134cb45f370d9ac4df4cf689eabb59045a361c7e1df57fd5727839863411d880 |
 | tools/fast/matrix_kernel.py | 15764 | 69260175063339ed0d5bf13a7e3034805a6a658fe39f227ef8e5e6339e12bb25 |
 | tools/fast/matrix_kernel_x64.S | 771 | f1aea36e3e46971808f5c5bc39791598cac09b01d11034c7495e4bee792b1cdb |
