@@ -50,6 +50,24 @@ inherited 1 GiB process job. No compiler modes or disk caches were added.
 The integration `master` and all `/root/wt_1` through `/root/wt_9` worktrees
 are retained. Desktop is synchronized on `wt-9` for review.
 
+## P2 — whole-program secret flow (2026-11-28)
+
+`tools/fast/runtime_contract.py --section flow` checks the whole-program
+source pass on Linux x86-64 and ARM64. The corpus rejects direct and aliased
+output, interprocedural and recursive leaks, secret-dependent branches,
+short-circuit expressions, array subscripts (including taint returned from a
+callee), raw stores, syscalls, global publication, deferred escapes, and
+top-level return values. Positive controls cover wiped secret locals, wide
+secret frames and ordinary task parameters named `secret`.
+
+The final evidence is
+[`tools/fast/evidence/security-p2-2026-11-28.json`](tools/fast/evidence/security-p2-2026-11-28.json).
+It records three pinned runs per lane, per-run compiler/source hashes, host,
+CPU affinity, elapsed samples, medians, receipts and the artifact path. The
+x86 lane is WSL2 Linux x86-64; ARM64 runs under QEMU user mode and is not native
+ARM64 qualification. The static source pass does not certify arbitrary
+`unsafe`, external native, or handwritten assembly code.
+
 ---
 
 ## Historical verification record
