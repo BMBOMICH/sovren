@@ -46,12 +46,15 @@ jobs:
         include:
           - runner: windows-2022
             mode: windows
+            python: python
             arch: x86_64
           - runner: macos-14
             mode: macos
+            python: python3
             arch: arm64
           - runner: macos-13
             mode: macos
+            python: python3
             arch: x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -66,7 +69,7 @@ jobs:
           name: security-desktop-artifacts
           path: desktop-artifacts
       - name: Require native kernel hardening on unchanged pinned artifacts
-        run: python3 -B tools/verification/security_desktop.py --mode '${{ matrix.mode }}' --arch '${{ matrix.arch }}' --artifacts desktop-artifacts --output P6-native.json
+        run: ${{ matrix.python }} -B tools/verification/security_desktop.py --mode '${{ matrix.mode }}' --arch '${{ matrix.arch }}' --artifacts desktop-artifacts --output P6-native.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
