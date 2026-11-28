@@ -422,6 +422,9 @@ CHECKS.append(("path_independent", "ELF, PE, Mach-O and Wasm output bytes are pa
 CHECKS.append(("x509_revocation", "bounded CRL/OCSP checks and platform trust-store discovery",
     [PY, "tests/gates/x509_revocation_gate.py"],15))
 
+CHECKS.append(("web_deadlines", "monotonic HTTP and DNS timeout enforcement",
+    [PY, "tools/verification/web.py", "--case", "deadlines"],15))
+
 
 def main():
     ap = argparse.ArgumentParser()

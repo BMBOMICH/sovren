@@ -5,6 +5,51 @@ use num
 use mem
 # Shared bounded transport/DNS primitives. No resolver or response disk cache.
 # DNS is an IPv4 stub resolver, not an authenticated DNSSEC validator.
+# CLOCK_MONOTONIC prevents wall-clock adjustments from extending a deadline.
+web_now_ms:
+    unsafe:
+        ts: _sov_heap_alloc(16)
+        defer _sov_free(ts)
+        sn: 228
+        if arch_arm64() is 1
+            sn: 113
+        if syscall(sn, 1, ts, 0, 0, 0, 0) is not 0
+            return 0 - 1
+        return peek_i64(ts, 0) * 1000 + peek_i64(ts, 8) / 1000000
+web_wait_io fd events until:
+    unsafe:
+        now: web_now_ms()
+        if now < 0 or until <= now or until - now > 30000
+            return 0
+        p: _sov_heap_alloc(8)
+        defer _sov_free(p)
+        mem_zero(p, 8)
+        poke_i32(p, 0, fd)
+        poke_u16(p, 4, events)
+        ready: sys_poll(p, 1, until - now)
+        return ready > 0 and band(bshr(peek_i32(p, 4), 16), 32) is 0
+# Poll plus MSG_DONTWAIT enforces the same deadline across partial I/O.
+# A peer that drips bytes cannot restart the request's timeout.
+web_io_until fd data n sending until:
+    unsafe:
+        if fd < 0 or n < 1 or n > 1048577
+            return 0 - 1
+        events: 1
+        sn: 45
+        flags: 64
+        if arch_arm64() is 1
+            sn: 207
+        if sending is 1
+            events: 4
+            sn: 44
+            flags: 16448
+            if arch_arm64() is 1
+                sn: 206
+        as long as web_wait_io(fd, events, until) is 1
+            take: syscall(sn, fd, data, n, flags, 0, 0)
+            if take is not 0 - 11 and take is not 0 - 4
+                return take
+        return 0 - 1
 web_socket_limits fd timeout_ms:
     unsafe:
         if fd < 0 or timeout_ms < 1 or timeout_ms > 30000
@@ -295,6 +340,8 @@ web_dns_equal a b n:
 
 web_tcp_connect host port:
     unsafe:
+        if port < 1 or port > 65535
+            return 0 - 1
         ip: web_lookup(host)
         if ip is 0
             return 0 - 1

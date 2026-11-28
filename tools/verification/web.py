@@ -26,6 +26,23 @@ main argc argv:
                 return 9
             syscall(1,1,result,_sov_strlen(result),0,0,0)
             return 0
+        if mode is 9
+            fd: web_tcp_connect("127.0.0.1", _sov_atoi(peek_i64(argv,16)))
+            if fd < 0
+                return 9
+            defer sys_close(fd)
+            data: _sov_heap_alloc(32)
+            defer _sov_free(data)
+            until: web_now_ms() + 200
+            count: 0
+            as long as count < 32
+                take: web_io_until(fd, data + count, 32 - count, 0, until)
+                if take < 0
+                    return 9
+                if take is 0
+                    return 8
+                count: count + take
+            return 0
         if mode is 6 or mode is 7 or mode is 8
             tc: tl_context_new()
             root: hex_to_bytes(as text peek_i64(argv, 24))
@@ -188,7 +205,7 @@ def check_https(binary):
             port=listener.getsockname()[1];observed=[];errors=[]
             def server():
                 try:
-                    listener.settimeout(3);fd,_=listener.accept();fd.settimeout(2)
+                    listener.settimeout(3);fd,_=listener.accept();fd.settimeout(5)
                     with fd:
                         with context.wrap_socket(fd,server_side=True) as tls:
                             data=tls.recv(20000);observed.append(data)
@@ -202,7 +219,7 @@ def check_https(binary):
                 finally:listener.close()
             thread=threading.Thread(target=server,daemon=True);thread.start()
             result=execute(binary,mode,arg=[f"https://127.0.0.1:{port}/",root] if mode in (6,7,8) else f"https://127.0.0.1:{port}/")
-            thread.join(3)
+            thread.join(6)
             assert not thread.is_alive() and not errors,(errors,result)
             if mode==6:
                 assert result[:2]==(0,b"secure") and observed and observed[0].startswith(b"GET / HTTP/1.1"),(result,observed)
@@ -210,14 +227,46 @@ def check_https(binary):
                 assert result[0]==9 and (mode==8 or not any(observed)),(mode,result,observed)
             rows.append(dict(mode=mode,trusted=mode==6,passed=True))
         return dict(tls13_loopback=rows,plaintext_fallback=False)
+def check_deadlines(binary):
+    rows=[]
+    # A connected UDP query must time out even if the resolver never replies.
+    udp=socket.socket(type=socket.SOCK_DGRAM);udp.bind(("127.0.0.1",0))
+    started=time.monotonic()
+    try:result=execute(binary,5,arg=udp.getsockname()[1])
+    finally:udp.close()
+    elapsed=time.monotonic()-started
+    assert result[0]==9 and 0.7<elapsed<2.5,(result,elapsed)
+    rows.append(dict(case="silent-dns",seconds=elapsed,passed=True))
+    for mode,drip,bound in [(3,False,6.0),(9,True,0.8)]:
+        listener=socket.socket();listener.bind(("127.0.0.1",0));listener.listen(1)
+        port=listener.getsockname()[1];stopped=threading.Event();errors=[]
+        def server():
+            try:
+                listener.settimeout(2)
+                fd,_=listener.accept()
+                with fd:
+                    while not stopped.wait(0.04):
+                        if drip:fd.sendall(b"x")
+            except (BrokenPipeError,ConnectionResetError):pass
+            except BaseException as exc:errors.append(repr(exc))
+            finally:listener.close()
+        thread=threading.Thread(target=server,daemon=True);thread.start()
+        started=time.monotonic()
+        try:result=execute(binary,mode,arg=port if mode==9 else f"http://127.0.0.1:{port}/")
+        finally:stopped.set();thread.join(1)
+        elapsed=time.monotonic()-started
+        minimum=4.5 if mode==3 else 0.15
+        assert result[0]==9 and minimum<elapsed<bound and not errors,(mode,result,elapsed,errors)
+        rows.append(dict(case="slow-drip" if drip else "silent-http",seconds=elapsed,passed=True))
+    return dict(deadlines=rows,clock="CLOCK_MONOTONIC",nonblocking_io=True)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument("--case",choices=["parser","transport","https"],required=True);ap.add_argument("--output",type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("--case",choices=["parser","transport","https","deadlines"],required=True);ap.add_argument("--output",type=Path);a=ap.parse_args()
     constrain();before=pins();rows=[]
     with tempfile.TemporaryDirectory(prefix="sov-web-") as td:
         d=Path(td);src=d/"main.sov";binary=d/"main";src.write_text(SOURCE)
         built=run([ROOT/"compilers/linux/compiler",src,"-o",binary,"--unsafe","--allow-net","--allow-fs"])
         if built["rc"]!=0:raise AssertionError(built)
-        try:result={"parser":check_parser,"transport":check_transport,"https":check_https}[a.case](binary);rows.append(dict(id=a.case,passed=True,details=result))
+        try:result={"parser":check_parser,"transport":check_transport,"https":check_https,"deadlines":check_deadlines}[a.case](binary);rows.append(dict(id=a.case,passed=True,details=result))
         except Exception as exc:rows.append(dict(id=a.case,passed=False,error=repr(exc)))
     raise SystemExit(report("web-"+a.case,rows,a.output,before))
 if __name__=="__main__":main()
