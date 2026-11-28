@@ -6,6 +6,7 @@ fixture, and cannot establish provenance of a missing historical workload.
 """
 import argparse,hashlib,json,os,resource,statistics,struct,subprocess,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 N=8*1024*1024
 REPEAT=32
@@ -56,7 +57,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-membw-') as td:
         t=Path(td)
         for name,sop,cop,output,byte in [('set','_sov_mem_set(p,i,8388608)','memset(p,i,8388608)','p',31),('copy','mem_copy(q,p,8388608)','memcpy(q,p,8388608)','q',52)]:
-            src=t/f'{name}.sov';src.write_text(SOV.replace('OPERATION',sop).replace('OUTPUT',output).replace('8388608',str(size)).replace('i < 32','i < '+str(operations)))
+            src=t/f'{name}.sov';src.write_text(unsafe_tasks(SOV.replace('OPERATION',sop).replace('OUTPUT',output).replace('8388608',str(size)).replace('i < 32','i < '+str(operations))))
             twin=t/f'{name}.c';twin.write_text(C.replace('OPERATION',cop).replace('OUTPUT',output).replace('8388608',str(size)).replace('i<32','i<'+str(operations)))
             images={'sov':t/f'{name}-sov','glibc':t/f'{name}-glibc'}
             commands=[[cc,src,'-o',images['sov']],['gcc','-O3','-march=native','-fno-builtin-memset','-fno-builtin-memcpy',twin,'-o',images['glibc']]]
