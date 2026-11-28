@@ -1043,7 +1043,7 @@ def case_jobs(cc, directory):
             continue
         if call.startswith('<... sched_setaffinity resumed>'):
             call = unfinished_affinity.pop(pid, '') + call.split('resumed>', 1)[1]
-        match = re.match(r'sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\)\s*=\s*0', call)
+        match = re.match(r'sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\s*\)\s*=\s*0', call)
         if match:
             affinity_masks.setdefault(pid, []).append(
                 [int(cpu) for cpu in match.group(1).split()])
