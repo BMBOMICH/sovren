@@ -24199,6 +24199,14 @@ p3_io fd ptr n writing:
         return 1
       p3io_at: p3io_at + p3io_got
   return 0
+# Reaped workers have finished their immutable streams. Map the memfd
+# directly instead of copying all code bytes into a second private region.
+p3_result_map fd size:
+  p3rm_ptr: syscall(9,0,size,1,2,fd,0)
+  if p3rm_ptr < 0
+    return p3_oom(size)
+  syscall(28,p3rm_ptr,(size + 4095) / 4096 * 4096,15,0,0,0)
+  return p3rm_ptr
 # File workers keep an isolated parser/optimizer state for the entire cold
 # build. Eligibility requires every reached non-entry task to be a large,
 # local-only integer body, so no worker can change symbols, literals, globals
@@ -24357,10 +24365,7 @@ p3_batch_wait i:
   if p3bw_got is not p3bw_pid or peek_i32(p3bw_status,0) is not 0 or p3bw_size < 0 or (p3bw_size > 0 and p3bw_size < 64)
     bad: 208
   if bad is 0 and p3bw_size > 0
-    p3bw_buf: p3_region(0,0,p3bw_size)
-    syscall(8,p3bw_fd,0,0,0,0,0)
-    if p3_io(p3bw_fd,p3bw_buf,p3bw_size,0) is not 0
-      bad: 208
+    p3bw_buf: p3_result_map(p3bw_fd,p3bw_size)
     poke_i64(p3_batch_maps,i * 16,p3bw_buf)
     poke_i64(p3_batch_maps,i * 16 + 8,p3bw_size)
     p3bw_at: 0
@@ -24422,10 +24427,7 @@ p3_job_wait i:
     bad: 208
     bad_at: task_src
   if not
-    p3jw_buf: p3_region(0,0,p3jw_size)
-    syscall(8,p3jw_fd,0,0,0,0,0)
-    if p3_io(p3jw_fd,p3jw_buf,p3jw_size,0) is not 0
-      bad: 208
+    p3jw_buf: p3_result_map(p3jw_fd,p3jw_size)
     if peek_i64(p3jw_buf,0) is not 1345538627
       bad: 208
     if peek_i64(p3jw_buf,8) is not 0
