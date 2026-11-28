@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 import shlex
 import signal
+import platform
 import tempfile
 from common import ROOT, constrain, pins, report, run, sha
 
@@ -86,6 +87,8 @@ def main():
                 flags.append("--allow-fs")
             command = [*shlex.split(a.runner), a.compiler, src, "-o", image, *flags]
             build = run(command)
+            signature = (run(["codesign", "--force", "--sign", "-", image])
+                         if platform.system() == "Darwin" and build["rc"] == 0 and image.is_file() else None)
             execute = (run([*shlex.split(a.runner), image, *case.get("args", [])])
                        if build["rc"] == 0 and image.is_file() else None)
             token = removed(case["source"])
@@ -135,7 +138,7 @@ def main():
             rows.append(dict(name=case["name"], source_sha256=sha(src.read_bytes()),
                              expectation=expectation, policy_change=reason,
                              source_migration=case.get("source_migration"),
-                             historical_oracle_agrees=historical, build=build, execute=execute,
+                             historical_oracle_agrees=historical, build=build, signature=signature, execute=execute,
                              passed=ok))
             if not ok:
                 got = execute or build
