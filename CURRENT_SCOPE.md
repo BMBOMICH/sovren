@@ -127,3 +127,28 @@ linux-arm64`. See [ARM64 parity scope](docs/ARM64_PARITY.md) and
 `tools/fast/evidence/L12-2026-11-28.json`. This qualifies only the stated
 contracts under emulation; native ARM64 hardware and full-release
 qualification remain separate.
+
+## R6 crypto/TLS sweep — 2026-11-28
+
+A complete fresh run from `/tmp/sovren-agent8-r6`, pinned to CPU 0,
+passed **367/367 gates**: 6 source/memory, 138 vector, 46 portable arithmetic,
+16 storage/KDF, 110 PKIX, 28 TLS, 18 assembly/taint/timing, and 5 performance
+checks. Every gate has a 15-second process deadline and a 1 GiB address-space
+limit. ARM64 executions in this local sweep use `qemu-aarch64`.
+
+The first full attempt exposed secret-dependent checked-overflow branches in
+portable P-256 Montgomery carry arithmetic. Explicit wrapping additions and
+subtraction remove those branches. The unchanged portable point and exponent
+taint checks pass in the subsequent complete sweep. The evidence retains the
+first failure diagnostics and input hashes alongside every clean-run result.
+
+`tools/fast/evidence/R6-2026-11-28.json` records the measured commit,
+compiler/source hashes, exact commands, outputs, and group counts. PKIX coverage
+remains the 64 checked-in Limbo cases and 55 edge vectors per ISA for Sovren's
+supported RSA/ECDSA/Ed25519 WebPKI profile, as specified under C4.
+
+CI workflow dispatch `46171896434` at `aa5d8cebbbb53e38dcbc62e8e3af5e622086aba7` was observed as
+`queued` with conclusion `not completed` when
+the evidence was written. It includes the full crypto/TLS sweep and the native
+`linux-arm64` timing lane. Incomplete CI jobs provide no CI pass or native ARM64
+qualification. These bounded measurements do not prove constant-time behavior.
