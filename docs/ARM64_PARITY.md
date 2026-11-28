@@ -37,7 +37,8 @@ appropriate local sysroot when running elsewhere. The three dated evidence
 samples record compiler/runtime hashes, the identical case contracts, CPU
 pinning, and the CLI check. No tags or releases are needed.
 
-Run the focused lane:
+Run the focused lane (the alias selects ten entries, each with the existing
+15-second verifier deadline):
 
 ```sh
 taskset -c 0 python3 -B tools/fast/fast_verify.py --only arm64_parity
