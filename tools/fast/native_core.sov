@@ -3684,6 +3684,16 @@ source_parens p q z st state:
     if quote is 0
       if c is 35
         leave
+      # Thread candidates share the delimiter walk. The full thread lexer
+      # still owns token/quote semantics whenever a candidate is present.
+      if c is 115
+        if q is 0 or is_wordc(peek_byte(p,q - 1)) is 0
+          if kw_at(p,q,"spawn",5) is 1
+            p3_scan_features: bor(p3_scan_features,8)
+      if c is 99
+        if q is 0 or is_wordc(peek_byte(p,q - 1)) is 0
+          if kw_at(p,q,"chan",4) is 1
+            p3_scan_features: bor(p3_scan_features,8)
       if c is 34 or c is 39
         quote: c
       if c is 40
@@ -3748,6 +3758,9 @@ source_lines p n st g:
           dummy: line_hdr(p,lo,le)
       # Conservative line-head facts share the indexed source walk. Comments
       # may retain an extra analysis but can never suppress a required one.
+      if c is 9 or c is 13
+        # Rare lexer whitespace keeps every complete feature analysis.
+        p3_scan_features: bor(p3_scan_features,31)
       if c is 116 or c is 114 or c is 97
         if kw_at(p,f,"try",3) is 1 or kw_at(p,f,"raise",5) is 1 or kw_at(p,f,"async",5) is 1
           p3_scan_features: bor(p3_scan_features,1)
@@ -3757,6 +3770,10 @@ source_lines p n st g:
       if c is 115 or c is 100
         if kw_at(p,f,"secret",6) is 1 or kw_at(p,f,"defer",5) is 1
           p3_scan_features: bor(p3_scan_features,4)
+      if f is lo
+        if c is 112 or c is 115 or c is 101
+          if kw_at(p,f,"private",7) is 1 or kw_at(p,f,"struct",6) is 1 or kw_at(p,f,"enum",4) is 1
+            p3_scan_features: bor(p3_scan_features,16)
       if bad is 0
         if c is not 35 or paren_state is not 0
           paren_state: source_parens(p,f,le,st,paren_state)
@@ -24492,7 +24509,15 @@ p3_job_cpu:
         p3jc_count: p3jc_count + 1
       p3jc_i: p3jc_i + 1
     if p3jc_count > 0
-      p3jc_slot: p3_jobn % p3jc_count
+      # Spread a partial worker set across the inherited mask. Adjacent
+      # logical CPUs often share a physical core; taking its first N bits
+      # needlessly crowds a -j 2/4 build onto half the available cores.
+      p3jc_workers: cli_jobs
+      if p3jc_workers > p3jc_count
+        p3jc_workers: p3jc_count
+      if p3jc_workers < 1
+        p3jc_workers: 1
+      p3jc_slot: (p3_jobn % p3jc_workers) * p3jc_count / p3jc_workers
       p3jc_i: 0
       as long as p3jc_i < p3jc_got * 8
         if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
@@ -24630,20 +24655,9 @@ p3_job_inside x:
 # Link workers copy independently emitted task sections into disjoint ranges
 # of one shared output mapping. Do not write a terminator at the range edge.
 p3_link_copy src n dst:
-  p3lc_i: 0
-  as long as p3lc_i + 32 <= n
-    poke_i64(dst,p3lc_i,peek_i64(src,p3lc_i))
-    poke_i64(dst,p3lc_i + 8,peek_i64(src,p3lc_i + 8))
-    poke_i64(dst,p3lc_i + 16,peek_i64(src,p3lc_i + 16))
-    poke_i64(dst,p3lc_i + 24,peek_i64(src,p3lc_i + 24))
-    p3lc_i: p3lc_i + 32
-  as long as p3lc_i + 8 <= n
-    poke_i64(dst,p3lc_i,peek_i64(src,p3lc_i))
-    p3lc_i: p3lc_i + 8
-  as long as p3lc_i < n
-    poke_byte(dst,p3lc_i,peek_byte(src,p3lc_i))
-    p3lc_i: p3lc_i + 1
+  dummy: simd_copy(dst,src,n)
   return n
+
 p3_job_link_copy lane stride out:
   p3jlc_i: lane
   as long as p3jlc_i < p3_jobn
@@ -32179,7 +32193,9 @@ main argc argv:
   # matter what main reached:  carried 68 tasks and ~19 KB of
   # code.  nlen is the normalised length of root plus tail (and of the expanded
   # modules on the  path), so unreachable helpers now cost nothing.
-  ex_enabled: band(p3_scan_features,1)
+  ex_enabled: 0
+  if band(p3_scan_features,1) is not 0
+    ex_enabled: ex_scan(nlen)
   nt_enabled: nt_maybe(nlen)
   nt_cabi: 0
   if nt_enabled is 1
@@ -33577,6 +33593,8 @@ tx_repeat q lim:
 # Only a declaration header forces the allocation runtime for struct values;
 # words inside comments and literals do not become definitions.
 tx_has_struct n:
+  if band(p3_scan_features,16) is 0
+    return 0
   q: 0
   as long as q < n
     e: line_end(q,n)
@@ -34389,30 +34407,11 @@ ex_verify:
 # OS-thread operations own their parser and native lowering. Thread entry
 # parameters are scalar copies or shared typed channel handles; owned arena
 # references never cross the boundary.
-# SIMD candidate searches retain the full lexer whenever a threading token
-# might exist. Quotes, comments and word boundaries remain nt_scan's job.
+# Indexed source candidates retain the full thread lexer whenever needed.
 nt_maybe n:
-  q: 0
-  as long as q < n
-    found: simd_find(src + q,n - q,115)
-    if found < 0
-      leave
-    q: q + found
-    if q + 5 <= n
-      if str_eq(src + q,"spawn",5) is 1
-        return nt_scan(n)
-    q: q + 1
-  q: 0
-  as long as q < n
-    found: simd_find(src + q,n - q,99)
-    if found < 0
-      return 0
-    q: q + found
-    if q + 4 <= n
-      if str_eq(src + q,"chan",4) is 1
-        return nt_scan(n)
-    q: q + 1
-  return 0
+  if band(p3_scan_features,8) is 0
+    return 0
+  return nt_scan(n)
 
 nt_scan n:
   q: 0

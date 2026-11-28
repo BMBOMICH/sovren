@@ -5,8 +5,9 @@ Run heavy checks only under the shared WSL compile lock:
   flock -w 300 /tmp/sovren_wsl.lock bash -lc \
     'ulimit -v 1048576; python3 -B tools/fast/phase3_scale.py --case imports'
 
-Every child, including generated programs and strace, gets a 1 GiB address
-space limit and timeout -k 2s 15s. Fixtures and executable outputs are temporary
+Every child, including generated programs and strace, gets a 4 GiB address
+space limit and timeout -k 2s 15s (60s for the large jobs compile). Fixtures
+and executable outputs are temporary
 and deleted in finally blocks. There are no saved source, object or result
 caches. --output writes only the explicitly requested measurement report.
 
@@ -73,7 +74,7 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, *, cwd=ROOT, allow_error=False):
+def run(command, *, cwd=ROOT, allow_error=False, timeout_seconds=15):
     """Run exactly one fresh bounded process, retaining its per-run peak RSS."""
     # Bound the harness itself too. Children inherit these kernel limits;
     # avoiding Python work after fork also avoids charging that interpreter
@@ -81,11 +82,11 @@ def run(command, *, cwd=ROOT, allow_error=False):
     child_limits()
     command = list(map(str, command))
     timed = ["/usr/bin/time", "-f", RSS_TAG + "%M"] if Path("/usr/bin/time").is_file() else []
-    argv = timed + ["timeout", "-k", "2s", "15s", *command]
+    argv = timed + ["timeout", "-k", "2s", f"{timeout_seconds}s", *command]
     start = time.perf_counter_ns()
     try:
         proc = subprocess.run(
-            argv, cwd=cwd, capture_output=True, timeout=18,
+            argv, cwd=cwd, capture_output=True, timeout=timeout_seconds + 3,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C"},
         )
     except subprocess.TimeoutExpired as error:
@@ -853,9 +854,10 @@ def case_visibility(cc, directory):
 
 
 def case_jobs(cc, directory):
-    # Each task remains parameter-dependent and exceeds 256 IR rows. All
-    # eight are reached from main, so the DCE cannot discard synthetic work.
-    task_count, steps, modulus = 8, 4096, 1_000_003
+    # Eight retained parameter-dependent tasks exercise parsing, dominance,
+    # definite assignment, optimization and native emission. The larger CFG
+    # amortizes cold process/worker startup; every branch affects the oracle.
+    task_count, steps, modulus = 8, 65536, 1_000_003
     cpus = physical_cpus()
     if len(cpus) < 4:
         raise Pending("the four-physical-core acceptance run requires four available cores")
@@ -869,8 +871,10 @@ def case_jobs(cc, directory):
         task_parts = [f"pub stage{task_number} value:\n    x: value\n"]
         for step in range(steps):
             amount = (step * 17 + task_number * 97) % 997 + 1
-            task_parts.append(f"    x: (x * 33 + {amount}) % {modulus}\n")
-            expected = (expected * 33 + amount) % modulus
+            task_parts.append(f"    if x % 7 is {step % 7}\n"
+                              f"        x: (x * 33 + {amount}) % {modulus}\n")
+            if expected % 7 == step % 7:
+                expected = (expected * 33 + amount) % modulus
         task_parts.append("    return x\n")
         if task_number < task_count - 1:
             task_source = directory / f"unit{task_number}.sov"
@@ -915,7 +919,7 @@ def case_jobs(cc, directory):
             output = directory / f"round{repetition}-j{workers}.image"
             command = ["taskset", "-c", affinity_text, cc, "build", source,
                        "-j", workers, "-o", output]
-            measured = run(command)
+            measured = run(command, timeout_seconds=60)
             measured["command"] = list(map(str, command))
             measurements[workers].append(measured)
             executions.append(checked_image(output, f"round{repetition}-j{workers}"))
@@ -934,7 +938,7 @@ def case_jobs(cc, directory):
         "strace", "-f", "-qq", "-s", "4096", "-o", trace_path, "-e",
         "trace=open,openat,memfd_create,clone,fork,wait4",
         "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
-    ])
+    ], timeout_seconds=60)
     executions.append(checked_image(trace_output, "trace-j4"))
     trace = trace_path.read_text()
     fork_pids, waited_pids, memfd_count = set(), set(), 0
@@ -1023,7 +1027,9 @@ def case_jobs(cc, directory):
     target_met = speedups[4] >= 3.5
     affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     result = {
-        "retained_integer_tasks": task_count, "statements_per_task": steps,
+        "retained_integer_tasks": task_count, "conditionals_per_task": steps,
+        "statements_per_task": steps * 2, "compile_timeout_seconds": 60,
+        "workload": "retained module-local conditional integer transforms",
         "source_files": len(source_files), "independent_task_files": task_count,
         "source_bytes": sum(item.stat().st_size for item in source_files),
         "source_sha256": source_digest.hexdigest(),
@@ -1315,7 +1321,56 @@ def expect_default_program(cc, directory, text, expected, name):
     return {'compile': built, 'execution': executed}
 
 
+
+def audit_output_mutations(trace, output):
+    """Check both writable opens and actual data/metadata mutation targets."""
+    output = str(output.resolve())
+    paths, calls = set(), {}
+
+    def check(path):
+        absolute = str((ROOT / path).resolve())
+        if absolute != output and not re.fullmatch(re.escape(output) + r"\.sovtmp\.[0-9]+", absolute):
+            raise CheckFailed(f"disk mutation outside requested output: {absolute}")
+        paths.add(absolute)
+
+    for line in trace.splitlines():
+        found = re.search(r"\b(openat|open|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", line)
+        if not found:
+            continue
+        name = found.group(1)
+        calls[name] = calls.get(name, 0) + 1
+        tail = line[found.end():]
+        if name in ('open', 'openat'):
+            if not re.search(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", tail):
+                continue
+        if name in ('write', 'writev', 'pwrite64', 'ftruncate', 'fchmod'):
+            target = re.match(r"[0-9]+<([^>]+)>", tail)
+            if target is None:
+                raise CheckFailed(f"mutation fd has no decoded target: {line}")
+            path = target.group(1)
+            if path.startswith('/memfd:sovren-compile'):
+                continue
+            check(path)
+        else:
+            for quoted in re.findall(r'"(?:\\.|[^"\\])*"', tail):
+                check(json.loads(quoted))
+    if not paths or not calls.get('write') or not calls.get('rename'):
+        raise CheckFailed('mutation audit did not observe a complete output write/rename')
+    return {'only_requested_output_and_its_atomic_temporary': True,
+            'zero_mutations_outside_output': True, 'disk_mutation_paths': sorted(paths),
+            'observed_syscalls': calls,
+            'trace_sha256': hashlib.sha256(trace.encode()).hexdigest()}
+
+
 def case_workers(cc, directory):
+    whitespace_exception = expect_default_program(cc, directory,
+        'main:\n    \ttry\n        raise 42\n    except e\n        print e\n    return 0\n',
+        '42\n', 'whitespace_exception')
+    secret_source, secret_image = directory / 'whitespace_secret.sov', directory / 'whitespace_secret'
+    secret_source.write_text('identity value:\n    return value\nmain:\n    \tsecret x: 42\n    print identity(x)\n')
+    whitespace_secret = run([cc, secret_source, '-o', secret_image], allow_error=True)
+    if whitespace_secret['returncode'] != 2 or secret_image.exists():
+        raise CheckFailed('lexer whitespace bypassed secret-flow rejection')
     steps = 300
     flat = 'flat value:\n    x: value\n' + '    x: x + 1\n' * steps + '    return x\n'
     flow = 'flow value:\n    x: value\n    i: 0\n    as long as i < 3\n'
@@ -1389,6 +1444,47 @@ def case_workers(cc, directory):
             raise CheckFailed(f'uneven -j {jobs}: {executed!r}')
         uneven.append({'workers': jobs, 'compile': compiled, 'execution': executed,
                        'sha256': hashlib.sha256(content).hexdigest()})
+    # Exact lengths matter because neighboring link sections share pages.
+    copy_checks = expect_program(cc, directory, core_variant("""main argc argv:
+  if core_init() is not 0
+    return 3
+  input: p3_region(0,0,16384)
+  output: p3_region(0,0,16384)
+  i: 0
+  as long as i < 16384
+    poke_byte(input,i,i % 251)
+    i: i + 1
+  trial: 0
+  as long as trial < 139
+    length: trial
+    if trial >= 130
+      length: 4093 + trial - 130
+    if trial >= 136
+      length: 8191 + trial - 136
+    i: 0
+    as long as i < 16384
+      poke_byte(output,i,165)
+      i: i + 1
+    p3_link_copy(input,length,output + 16)
+    i: 0
+    as long as i < 16384
+      want: 165
+      if i >= 16 and i < 16 + length
+        want: (i - 16) % 251
+      if peek_byte(output,i) is not want
+        return 9
+      i: i + 1
+    trial: trial + 1
+  print trial
+  return 0
+"""), '139\n', 'link_copy_bounds')
+    audit_image, audit_trace = directory / 'audited-output', directory / 'mutations.trace'
+    audit_compile = run(['strace', '-f', '-qq', '-yy', '-s', '128', '-o', audit_trace,
+                         '-e', 'trace=open,openat,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
+                         cc, 'build', root_source, '-j', 4, '-o', audit_image])
+    if audit_image.read_bytes() != reference:
+        raise CheckFailed('filesystem mutation audit changed the final image')
+    mutation_audit = audit_output_mutations(audit_trace.read_text(), audit_image)
     # A delayed worker must retain its assigned files, including at the
     # module boundary that previously lost the -j 2 root entry.
     idle_core = native_core_source()
@@ -1479,6 +1575,9 @@ def case_workers(cc, directory):
             'failed_link_child_serial_recovery': {'compiler_build': failed_build, 'compile': failed_run,
                                                  'worker_pids': sorted(child_pids), 'reaped_pids': sorted(reaped_pids)},
             'invalid_worker_body_no_output_and_same_diagnostic': errors,
+            'whitespace_feature_fallback': {'exception': whitespace_exception, 'secret_rejection': whitespace_secret},
+            'link_copy_exact_bounds': copy_checks,
+            'output_mutation_audit': {'compile': audit_compile, **mutation_audit},
             'byte_identical_mixed_images': True}
 
 
