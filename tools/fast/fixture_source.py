@@ -99,3 +99,10 @@ def unsafe_tasks(source):
         out.append(" "*indent+"unsafe:\n")
         out.extend("    "+x if x.strip() else x for x in lines[i:end]);i=end
     return "".join(out)
+
+
+def relocated_core(source):
+    """Keep canonical relative includes valid in a private /tmp compiler."""
+    for name in ('borrow_check.sov', 'float_narrow.sov'):
+        source = source.replace('include ' + name, 'include ' + str(ROOT/'tools/fast'/name))
+    return source

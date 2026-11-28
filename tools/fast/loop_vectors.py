@@ -13,7 +13,7 @@ import resource
 import struct
 import subprocess
 import tempfile
-from fixture_source import unsafe_tasks
+from fixture_source import unsafe_tasks, relocated_core
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP=bytes.fromhex('f7c320000000')
@@ -36,7 +36,7 @@ def main():
         core=(ROOT/'tools/fast/native_core.sov').read_text()
         assert core.count('SSA_CHECK: 0')==1
         checked_src=tmp/'checked.sov'
-        checked_src.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1'))
+        checked_src.write_text(relocated_core(core.replace('SSA_CHECK: 0','SSA_CHECK: 1')))
         checked=tmp/'checked'
         built=run([a.compiler,checked_src,'-o',checked,'--unsafe','--allow-fs'])
         assert built.returncode==0,('checked compiler',built.returncode,built.stderr)

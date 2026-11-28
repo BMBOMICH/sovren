@@ -33,6 +33,8 @@ def build_sov(source, image, *flags):
 
 
 def compare(images, expected=None, samples=3, cpu='0'):
+    assert len(images) == 2, 'comparison requires exactly two lanes'
+    numerator, denominator = list(images)
     times = {name: [] for name in images}
     output = expected
     for index in range(samples):
@@ -58,7 +60,7 @@ def compare(images, expected=None, samples=3, cpu='0'):
     cpu_ms = {k: statistics.median(x['cpu_ns'] for x in v)/1e6 for k,v in times.items()}
     wall_ms = {k: statistics.median(x['wall_ns'] for x in v)/1e6 for k,v in times.items()}
     return dict(samples=times, median_cpu_ms=cpu_ms, median_wall_ms=wall_ms,
-                ratio=wall_ms['sov']/wall_ms['gcc'], cpu_ratio=cpu_ms['sov']/cpu_ms['gcc'], wall_ratio=wall_ms['sov']/wall_ms['gcc'],
+                ratio=wall_ms[numerator]/wall_ms[denominator], cpu_ratio=cpu_ms[numerator]/cpu_ms[denominator], wall_ratio=wall_ms[numerator]/wall_ms[denominator],
                 comparison_metric='median elapsed wall time; child user+system CPU retained as diagnostics',
                 sample_count=samples, cpu_pin='taskset -c '+cpu,
                 scheduler='SCHED_FIFO priority 1' if os.environ.get('SOV_BENCH_FIFO') == '1' else 'inherited',
