@@ -409,6 +409,8 @@ CHECKS.append(('print_emitters','stdout assembly matches embedded bytes',
     [PY,'tools/fast/print_emitters.py'],15))
 CHECKS.append(("path_independent", "ELF, PE, Mach-O and Wasm output bytes are path-independent",
     [PY, "tests/gates/path_independent.py"],180))
+CHECKS.append(("x509_revocation", "bounded CRL/OCSP checks and platform trust-store discovery",
+    [PY, "tests/gates/x509_revocation_gate.py"],15))
 
 
 def main():

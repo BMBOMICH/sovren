@@ -23,3 +23,15 @@ The Component Model image did not load under the selected Wasmtime command.
 This records measured capability gaps rather than claiming complete Wasm
 execution parity. Full hashes, outputs, tool identities, per-profile medians,
 local run IDs, and artifacts are in [the R16 matrix](tools/fast/evidence/R16-2026-11-28.json).
+
+## C2 scope — 2026-11-28
+
+`tools/verification/x509_revocation.py` verifies caller-supplied CRLs and
+single-response OCSP evidence, rejects issuer/responder mismatches, applies
+bounded HTTP retrieval, and discovers system roots through Linux certificates,
+macOS Keychain, or Windows CryptoAPI. Missing or unverifiable evidence remains
+unknown/invalid and is not accepted in hard-fail mode. This helper does not
+perform full certificate path validation; the caller supplies a certificate and
+its already selected issuer. The gate exercises platform adapters with mocked
+OS APIs and records three pinned Linux runs in
+`tools/fast/evidence/C2-2026-11-28.json`.
