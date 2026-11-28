@@ -93,99 +93,69 @@ k_mset:
     .globl k_mcopy
     .type k_mcopy,@function
 k_mcopy:
+    # All loads/stores stay in the requested interval, including the final
+    # guarded page. The caller selects forward-safe ranges (memmove retains
+    # its backwards overlap path). ERMS is an acceleration, not a requirement
+    # for the architectural REP MOVSB instruction.
     movq %rdi, %rax
     testq %rdx, %rdx
     jle 9f
-    cmpq $8388608, %rdx
-    jb 10f
-    movq %rdi, %rcx
-    xorq %rsi, %rcx
-    andl $31, %ecx
-    jnz 10f
+    cmpq $1048576, %rdx
+    jb 5f
+    # Align only the destination; every source load remains byte-exact.
     movl %edi, %ecx
     negl %ecx
     andl $31, %ecx
-    jz 22f
-21:
-    movb (%rsi), %r8b
-    movb %r8b, (%rdi)
-    incq %rdi
-    incq %rsi
-    decq %rdx
-    decq %rcx
-    jnz 21b
-22:
+    subq %rcx, %rdx
+    rep movsb
     movq %rdx, %r8
-    andq $-32, %r8
-    jz 13f
+    andq $-256, %r8
     subq %r8, %rdx
-23:
-    vmovdqu (%rsi), %ymm0
-    vmovntdq %ymm0, (%rdi)
-    addq $32, %rdi
-    addq $32, %rsi
-    subq $32, %r8
-    jnz 23b
+4:
+    vmovdqu 0(%rsi), %ymm0
+    vmovdqu 32(%rsi), %ymm1
+    vmovdqu 64(%rsi), %ymm2
+    vmovdqu 96(%rsi), %ymm3
+    vmovdqu 128(%rsi), %ymm4
+    vmovdqu 160(%rsi), %ymm5
+    vmovdqu 192(%rsi), %ymm6
+    vmovdqu 224(%rsi), %ymm7
+    vmovntdq %ymm0, 0(%rdi)
+    vmovntdq %ymm1, 32(%rdi)
+    vmovntdq %ymm2, 64(%rdi)
+    vmovntdq %ymm3, 96(%rdi)
+    vmovntdq %ymm4, 128(%rdi)
+    vmovntdq %ymm5, 160(%rdi)
+    vmovntdq %ymm6, 192(%rdi)
+    vmovntdq %ymm7, 224(%rdi)
+    addq $256, %rsi
+    addq $256, %rdi
+    subq $256, %r8
+    jnz 4b
     sfence
-10:
-    testq %rdx, %rdx
-    jz 9f
-    movl %edi, %ecx
-    andl $4095, %ecx
-    movl $4096, %r8d
-    subq %rcx, %r8
-    movl %esi, %ecx
-    andl $4095, %ecx
-    movl $4096, %r9d
-    subq %rcx, %r9
-    cmpq %r9, %r8
-    jbe 11f
-    movq %r9, %r8
-11:
-    cmpq %rdx, %r8
-    jbe 12f
-    movq %rdx, %r8
-12:
-    andq $-32, %r8
-    jz 13f
-    subq %r8, %rdx
-14:
-    cmpq $128, %r8
-    jb 15f
-    vmovdqu (%rsi), %ymm0
-    vmovdqu %ymm0, (%rdi)
-    vmovdqu 32(%rsi), %ymm0
-    vmovdqu %ymm0, 32(%rdi)
-    vmovdqu 64(%rsi), %ymm0
-    vmovdqu %ymm0, 64(%rdi)
-    vmovdqu 96(%rsi), %ymm0
-    vmovdqu %ymm0, 96(%rdi)
-    addq $128, %rdi
-    addq $128, %rsi
-    subq $128, %r8
-    jmp 14b
-15:
-    testq %r8, %r8
-    jz 10b
-16:
-    vmovdqu (%rsi), %ymm0
-    vmovdqu %ymm0, (%rdi)
-    addq $32, %rdi
-    addq $32, %rsi
-    subq $32, %r8
-    jnz 16b
-    jmp 10b
-13:
-    testq %rdx, %rdx
-    jz 9f
-    movb (%rsi), %cl
-    movb %cl, (%rdi)
-    incq %rdi
-    incq %rsi
-    decq %rdx
-    jmp 10b
-9:
     vzeroupper
+5:
+    cmpq $256, %rdx
+    jb 1f
+    movq %rdx, %rcx
+    rep movsb
+    ret
+1:
+    cmpq $32, %rdx
+    jb 3f
+2:
+    vmovdqu (%rsi), %ymm0
+    vmovdqu %ymm0, (%rdi)
+    addq $32, %rsi
+    addq $32, %rdi
+    subq $32, %rdx
+    cmpq $32, %rdx
+    jae 2b
+    vzeroupper
+3:
+    movq %rdx, %rcx
+    rep movsb
+9:
     ret
     .size k_mcopy,.-k_mcopy
 

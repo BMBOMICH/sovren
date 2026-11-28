@@ -349,13 +349,11 @@ def _compiler_diagnostics(uri, text):
             result = subprocess.run([str(compiler), str(temporary), "-o", str(Path(output) / "image")],
                     cwd=ROOT, capture_output=True, timeout=15,
                     env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-        if result.returncode == 0:
-            return []
         diagnostics = []
         lines = text.splitlines() or [""]
         stderr = result.stderr.decode("utf-8", errors="replace")
-        for match in re.finditer(r"(?m)^(.+?):(\d+):(\d+): error: (.+)$", stderr):
-            filename, lineno, column, message = match.groups()
+        for match in re.finditer(r"(?m)^(.+?):(\d+):(\d+): (error|warning): (.+)$", stderr):
+            filename, lineno, column, level, message = match.groups()
             line = min(max(int(lineno) - 1, 0), len(lines) - 1)
             # Native diagnostics count UTF-8 bytes; LSP positions count UTF-16.
             prefix = lines[line].encode("utf-8")[:max(int(column) - 1, 0)]
@@ -364,8 +362,8 @@ def _compiler_diagnostics(uri, text):
             if Path(filename).resolve() != temporary.resolve():
                 message = filename + ":" + lineno + ": " + message
             diagnostics.append({"range": _range(line, start, max(start, end)),
-                    "severity": 1, "source": "sovren", "message": message})
-        if diagnostics:
+                    "severity": 1 if level == "error" else 2, "source": "sovren", "message": message})
+        if diagnostics or result.returncode == 0:
             return diagnostics
         return [{"range": _range(0, 0, 0), "severity": 1, "source": "sovren",
                  "message": stderr.strip() or "Compiler rejected this buffer (exit " + str(result.returncode) + ")"}]

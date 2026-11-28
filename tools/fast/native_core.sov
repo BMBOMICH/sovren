@@ -957,6 +957,12 @@ epos_raw: 0
 epos: 0
 diag_line: 1
 diag_col: 1
+diag_path: 0
+diag_spans: 0
+diag_span_n: 0
+diag_span_cap: 64
+diag_warning_n: 0
+warning_mode: 1
 # N09: CLI state filled by cli_flag before the pipeline starts.
 cli_mode: 0
 cli_unsafe: 0
@@ -1970,6 +1976,7 @@ p3_source_copy file at n out:
   p3sc_view: peek_i64(fptr_tab,file * 8)
   # Eight KiB is the minimum that leaves a complete page after alignment.
   if n < 8192
+    dummy: diag_span_add(out,n,file,at)
     copy_str(p3sc_view + at,n,p3_stage + out)
     return out + n
   p3sc_pad: band(at - out,4095)
@@ -1982,6 +1989,7 @@ p3_source_copy file at n out:
     p3sc_i: p3sc_i + 1
   poke_byte(p3_stage,out + p3sc_pad - 1,10)
   out: out + p3sc_pad
+  dummy: diag_span_add(out,n,file,at)
   p3sc_head: band(0 - at,4095)
   if p3sc_head > n
     p3sc_head: n
@@ -7143,6 +7151,7 @@ primary:
       return 0
   if is_wordc(c) is 0
     bad: 1
+    bad_at: ep
     mov_imm(0)
     return 0
   wp: ep
@@ -7233,8 +7242,8 @@ addr_name wp wl:
         lea_data(val_of(id))
       return 0
   if task_id > 0
-    if bad_at is 0 
-         bad_at: epos
+    if bad_at is 0
+      bad_at: wp
     p3_print_room()
     if psn_n < P3_PRINTCAP
       poke_i64(psn,psn_n * 8,0 - id)
@@ -8678,6 +8687,7 @@ legacy_do_call wp wl:
     dg: 1
     n: 0 - n
   if n > 7
+    epos: wp
     p3_many_call(id,n)
     dummy: srestore()
     ex_k: 0
@@ -8723,6 +8733,7 @@ legacy_do_call wp wl:
       clen: clen+2
     fwd_ok: 1
     fwd_last: id
+    epos: wp
     call_task(id, n)
     if n > 6
       poke_i32(code,clen,147096392)
@@ -9078,17 +9089,20 @@ emit_print_text a lim:
 st_print q lim:
   a: skip_space(q + 5,lim)
   if a >= lim
-    bad: 47
+    bad: 1
+    bad_at: a
     return lim
   if secret_expr(a,lim) is 1
     bad_at: a
     bad: 61
     return lim
   end: print_one(a,lim)
+  if bad is not 0
+    return lim
   end: skip_space(end,lim)
   if end < lim
     if peek_byte(src,end) is not 35
-      bad: 47
+      bad: 1
       bad_at: end
   return lim
 # C3b-2: the two prelude printer calls as rows.  A prelude address is final
@@ -28725,7 +28739,10 @@ resolve_calls:
       if kind_of(id) is 1
         if peek_i64(cf_argc,i * 8) is not 0 - 1
           if peek_i64(cf_argc,i * 8) != peek_i32(params,(id) * 4)
-               bad: 38
+            bad: 38
+            bad_at: peek_i64(cf_src,i * 8)
+            unres_id: id
+            return 0
         poke_i32(code,pos,t - pos - 4)
       if not
         # N08: an unresolved `_sov_*` used to be patched to a silent 0-stub, so a
@@ -29334,9 +29351,9 @@ emit_vset:
 
 emit_copy:
   vcp_addr: clen
-  dummy: emit_hex("4889f84885d20f8e1f0100004881fa0000800072514889f94831f183e11f754689f9f7d983e11f7414448a0644880748ffc748ffc648ffca48ffc975ec4989d04983e0e00f84ca0000004c29c2c5fe6f06c5fde7074883c7204883c6204983e82075ea0faef84885d20f84bc00000089f981e1ff0f000041b8001000004929c889f181e1ff0f000041b9001000004929c94d39c876034d89c84939d076034989d04983e0e0746d4c29c24981f880000000723dc5fe6f06c5fe7f07c5fe6f4620c5fe7f4720c5fe6f4640c5fe7f4740c5fe6f4660c5fe7f47604881c7800000004881c6800000004981e880000000ebba4d85c00f846dffffffc5fe6f06c5fe7f",256)
-  dummy: emit_hex("074883c7204883c6204983e82075eae952ffffff4885d274128a0e880f48ffc748ffc648ffcae93bffffffc5f877c3",47)
+  dummy: emit_hex("4889f84885d20f8ee00000004881fa000010000f829c00000089f9f7d983e11f4829caf3a44989d04981e000ffffff4c29c2c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fe6fa680000000c5fe6faea0000000c5fe6fb6c0000000c5fe6fbee0000000c5fde707c5fde74f20c5fde75740c5fde75f60c5fde7a780000000c5fde7afa0000000c5fde7b7c0000000c5fde7bfe00000004881c6000100004881c7000100004981e80001000075830faef8c5f8774881fa0001000072064889d1f3a4c34883fa20721dc5fe6f06c5fe7f074883c6204883c7204883ea204883fa2073e6c5f8774889d1f3a4c3",237)
   return 0
+
 
 emit_veq:
   veq_addr: clen
@@ -30627,8 +30644,106 @@ u_dec v dst:
     poke_byte(dst,d,48 + t % 10)
     t: t / 10
   return n
+# Preserve physical source spans independently of canonical owner namespaces.
+# Textual includes share an owner but retain their own path and byte offset.
+diag_span_add out n file at:
+  if diag_spans is 0
+    diag_spans: p3_region(0,0,diag_span_cap * 32)
+  if diag_span_n >= diag_span_cap
+    diag_spans: p3_region(diag_spans,diag_span_cap * 32,diag_span_cap * 64)
+    diag_span_cap: diag_span_cap * 2
+  row: diag_spans + diag_span_n * 32
+  poke_i64(row,0,out)
+  poke_i64(row,8,n)
+  poke_i64(row,16,file)
+  poke_i64(row,24,at)
+  diag_span_n: diag_span_n + 1
+  return 0
+diag_remap at:
+  lo: 0
+  hi: diag_span_n
+  as long as lo < hi
+    mid: (lo + hi) / 2
+    if peek_i64(diag_spans,mid * 32) <= at
+      lo: mid + 1
+    if not
+      hi: mid
+  if lo is 0
+    return 0
+  row: diag_spans + (lo - 1) * 32
+  start: peek_i64(row,0)
+  if at > start + peek_i64(row,8)
+    return 0
+  file: peek_i64(row,16)
+  original: peek_i64(row,24) + at - start
+  path: fpath_tab + file * 320
+  fd: syscall(257,0 - 100,path,0,0,0,0)
+  if fd < 0
+    return 0
+  size: peek_i64(flen_tab,file * 8)
+  view: syscall(9,0,size + 1,1,2,fd,0)
+  syscall(3,fd,0,0,0,0,0)
+  if view < 0
+    return 0
+  if original > size
+    original: size
+  k: 0
+  line: 1
+  last: 0
+  as long as k < original
+    if peek_byte(view,k) is 10
+      line: line + 1
+      last: k + 1
+    k: k + 1
+  diag_line: line
+  diag_col: original - last + 1
+  diag_path: path
+  syscall(11,view,size + 1,0,0,0,0)
+  return 1
+# W001 is conservative: only lexical statements following a direct return
+# before a dedent are diagnosed. No branch feasibility is guessed.
+diag_warn_scan n:
+  if warning_mode is 0
+    return 0
+  at: 0
+  ended: 0 - 1
+  as long as at < n
+    last: line_end(at,n)
+    q: skip_space(at,last)
+    depth: q - at
+    if q < last and peek_byte(src,q) is not 35
+      if depth is 0 or depth < ended
+        ended: 0 - 1
+      if ended >= 0
+        dummy: diag_warning(q)
+      if kw_is(q,"return",6) is 1
+        ended: depth
+    at: last + 1
+  return 0
+diag_warning at:
+  dummy: dloc(at,1)
+  b: arena + DIAG_AT
+  o: copy_str(diag_path,s_len(diag_path),b)
+  o: cat_lit(":",1,b,o)
+  o: o + u_dec(diag_line,b + o)
+  o: cat_lit(":",1,b,o)
+  o: o + u_dec(diag_col,b + o)
+  if warning_mode is 2
+    o: cat_lit(": error: ",9,b,o)
+  if not
+    o: cat_lit(": warning: ",11,b,o)
+  msg: "W001: unreachable statement after return"
+  o: o + copy_str(msg,s_len(msg),b + o)
+  poke_byte(b,o,10)
+  dummy: ewrite(b,o + 1)
+  diag_warning_n: diag_warning_n + 1
+  return 0
 # map a byte offset in the compiled buffer to a line and a column
 dloc at insertion:
+  diag_path: in_path
+  if epos_raw is 0 and diag_span_n > 0
+    if diag_remap(at) is 1
+      return 0
   if at < 0 
        at: 0
   if at < slen
@@ -30690,14 +30805,14 @@ report code:
   o: 0
   if in_path is 0 
        in_path: "?"
-  o: o + copy_str(in_path, s_len(in_path), b + o)
-  o: cat_lit(":", 1, b, o)
-  if bad_at != 0 
-       epos: bad_at
+  if bad_at != 0
+    epos: bad_at
   insertion: 0
   if code is 209
     insertion: 1
   dloc(epos,insertion)
+  o: o + copy_str(diag_path,s_len(diag_path),b + o)
+  o: cat_lit(":",1,b,o)
   o: o + u_dec(diag_line, b + o)
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
@@ -30856,15 +30971,17 @@ report_sugar:
   o: 0
   if in_path is 0 
        in_path: "?"
-  o: o + copy_str(in_path, s_len(in_path), b + o)
-  o: cat_lit(":", 1, b, o)
   epos: sug_at
   saved: in_buf
   if sug_src is not 0
     in_buf: sug_src
   epos_raw: 1
+  if sug_src is src and diag_span_n > 0
+    epos_raw: 0
   dloc(epos,0)
   in_buf: saved
+  o: o + copy_str(diag_path,s_len(diag_path),b + o)
+  o: cat_lit(":",1,b,o)
   o: o + u_dec(diag_line, b + o)
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
@@ -30901,6 +31018,7 @@ cli_help:
   print "usage: sovren [build|run] <file.sov> [-o <out>] [--unsafe]"
   print "       sovren --help | --version"
   print "  -j N    overlap cold task compiles in N isolated memory workers"
+  print "  --no-warnings | --warnings-as-errors    control W001 diagnostics"
   print "  build   compile to <out> (default a.out)"
   print "  run     execute the program; use -- before its arguments"
   return 1
@@ -30909,6 +31027,12 @@ cli_version:
   return 1
 # returns 0 = handled, 1 = printed help/version, 2 = error already reported
 cli_flag a argv argc:
+  if s_eq(a,"--no-warnings") is 1
+    warning_mode: 0
+    return 0
+  if s_eq(a,"--warnings-as-errors") is 1
+    warning_mode: 2
+    return 0
   if s_eq(a, "--debug-symbols") is 1
     cli_mode: bor(cli_mode,2)
     return 0
@@ -31310,6 +31434,9 @@ main argc argv:
   as long as band(dlen, 7) != 0
     poke_byte(dbuf,dlen,0)
     dlen: dlen + 1
+  dummy: diag_warn_scan(nlen)
+  if warning_mode is 2 and diag_warning_n > 0
+    return 2
   csz: clen
   dsz: dlen
   # Reuse argv's existing NULL-terminated suffix. The preceding slot

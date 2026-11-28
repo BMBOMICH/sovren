@@ -83,3 +83,37 @@ Three pinned runs from `/tmp/sovren-agent8-c3` passed all four gates (12/12):
 HTTP/DNS parser cases, loopback transport, authenticated HTTPS and fail-closed
 closure, and stalled/slow-drip timeout cases. `tools/fast/evidence/C3-2026-11-28.json`
 retains the earlier fixture timeout failure and final complete passing samples.
+
+## C4 scope — 2026-11-28
+
+All 64 checked-in x509-limbo cases and all 55 PKIX edge vectors passed on
+x86-64 and ARM64 under QEMU in three pinned samples from
+`/tmp/sovren-agent8-c4` (330/330 bounded gate executions). Each edge profile
+now compiles its independent validation tasks together, keeping the original
+case assertions while fitting the 15-second gate limit. Evidence and exact
+input hashes are in `tools/fast/evidence/C4-2026-11-28.json`.
+
+This certifies Sovren's supported RSA/ECDSA/Ed25519 WebPKI profile against
+the selected corpus and edge suite. It does not certify the full 9,807-case
+upstream corpus, which also includes conflicting RFC 5280/WebPKI expectations
+and ML-DSA cases. ARM64 execution here uses QEMU. These samples apply to their
+recorded compiler/library hashes; subsequent integrated inputs are measured
+separately by R6.
+
+## C5 scope — 2026-11-28
+
+Three CPU-pinned QEMU samples passed all six emitted ARM64 operation screens
+and their deliberate leakage controls (21/21 checks). Operations cover AES-128
+key expansion/encryption, ChaCha20, Poly1305, SHA-256, X25519 with a public base
+point, and Ed25519 public-key derivation. Raw Welch and centered second-moment
+tests use |t| < 4.5, 2,048 measurements per algorithm/sample, and lossless
+duration/class traces. The native `linux-arm64` CI lane requests 32,768
+measurements per algorithm and uploads all results, including failures.
+
+`tools/fast/evidence/C5-2026-11-28.json` records the three local samples and
+native CI dispatch `46161075376`. That dispatch was queued without an assigned
+runner when recorded, so this evidence supplies no native ARM64 qualification.
+The emulator uses CLOCK_MONOTONIC nanoseconds because this host's emulated
+CNTVCT readings were occasionally nonmonotonic. Native probes use a serialized
+DSB/ISB/CNTVCT reader in a private W^X page; its units are timer ticks, not core
+cycles. Bounded timing screens do not prove constant-time behavior.

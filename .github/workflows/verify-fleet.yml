@@ -67,11 +67,17 @@ jobs:
           persist-credentials: false
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
+      - name: Verify Store MSIX with the native Windows SDK
+        if: always() && matrix.profile == 'windows-x64'
+        run: python -B tools/verification/store_package.py --output store-package.json --package-dir store-artifacts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-${{ matrix.profile }}
-          path: native-fleet.json
+          path: |
+            native-fleet.json
+            store-package.json
+            store-artifacts/*.msix
           if-no-files-found: error
   freebsd:
     runs-on: ubuntu-24.04
