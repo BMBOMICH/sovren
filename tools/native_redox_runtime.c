@@ -42,6 +42,22 @@ static I stat(U n,U a,U b,U c,U f){
  q[9]=s[9];q[10]=*(D*)(native+80);q[11]=s[7];q[12]=*(D*)(native+64);q[13]=s[11];q[14]=*(D*)(native+96);return 0;
 }
 H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f){
+ if(n==19 || n==20) {
+  if(c>1024)return -22;
+  if(c && !b)return -14;
+  U *v=(U*)b; I total=0;
+  for(U i=0;i<c;++i) {
+   U size=v[2*i+1];
+   if(size>0x7fffffffffffffffULL-(U)total)return -22;
+   if(!size)continue;
+   I done=bp_dispatch(n==19?0:1,a,v[2*i],size,0,0,0);
+   if(done<0)return total?total:done;
+   total+=done;
+   if((U)done<size)break;
+  }
+  return total;
+ }
+
  if(n==0)return call(SYS_READ,a,b,c,0,0,0);
  if(n==1)return call(SYS_WRITE,a,b,c,0,0,0);
  if(n==2)return open(a,b,c);
@@ -49,22 +65,46 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f){
  if(n==3)return call(SYS_CLOSE,a,0,0,0,0,0);
  if(n==4||n==5||n==6||n==262)return stat(n,a,b,c,d);
  if(n==8)return call(SYS_LSEEK,a,b,c,0,0,0);
- if(n==9){struct {U offset,size,flags,address;} map={f,b,prot(c)|(d&3),a};
+ if(n==9){
+  struct {U offset,size,flags,address;} map={f,(b+4095)&~4095ULL,prot(c)|(d&3),a};
   if(d&16)map.flags|=4;
-  return call(SYS_FMAP,(d&32)?(U)-1:e,(U)&map,sizeof(map),0,0,0);}
- if(n==10)return call(SYS_MPROTECT,a,b,prot(c),0,0,0);
- if(n==11)return call(SYS_FUNMAP,a,b,0,0,0,0);
+  if(d&32)return call(SYS_FMAP,(U)-1,(U)&map,sizeof(map),0,0,0);
+  /* RedoxFS does not expose Linux-style private file mappings. Implement
+   * a private snapshot with native anonymous memory and positioned reads.
+   * A fixed snapshot fills the caller's already reserved anonymous window.
+   * Shared mappings cannot be represented by this adapter. */
+  if(!(d&2))return -95;
+  I memory=(I)a;
+  if(!(d&16)) {map.offset=0;map.flags=prot(3)|2;map.address=0;
+   memory=call(SYS_FMAP,(U)-1,(U)&map,sizeof(map),0,0,0);if(memory<0)return memory;}
+  if(!memory)return -22;
+  I saved=call(SYS_LSEEK,e,0,1,0,0,0);if(saved<0)return saved;
+  I rc=call(SYS_LSEEK,e,f,0,0,0,0);if(rc<0)return rc;
+  U done=0;while(done<b){rc=call(SYS_READ,e,(U)memory+done,b-done,0,0,0);if(rc<0)break;if(!rc)break;done+=(U)rc;}
+  call(SYS_LSEEK,e,(U)saved,0,0,0,0);
+  if(rc<0)return rc;
+  rc=call(SYS_MPROTECT,(U)memory,(b+4095)&~4095ULL,prot(c),0,0,0);return rc<0?rc:memory;
+ }
+ if(n==10)return call(SYS_MPROTECT,a,(b+4095)&~4095ULL,prot(c),0,0,0);
+ if(n==11)return call(SYS_FUNMAP,a,(b+4095)&~4095ULL,0,0,0,0);
  if(n==35)return call(SYS_NANOSLEEP,a,b,0,0,0,0);
  if(n==39||n==186)return call(SYS_GETPID,0,0,0,0,0,0);
- if(n==60||n==231)return call(SYS_EXIT,a,0,0,0,0,0);
+ if(n==60||n==231)return call(SYS_EXIT,(a&255)<<8,0,0,0,0,0);
  if(n==61)return call(SYS_WAITPID,a,b,c,0,0,0);
  if(n==62)return call(SYS_KILL,a,b,0,0,0,0);
  if(n==72)return call(SYS_FCNTL,a,b,c,0,0,0);
  if(n==74||n==75)return call(SYS_FSYNC,a,0,0,0,0,0);
  if(n==77)return call(SYS_FTRUNCATE,a,b,0,0,0,0);
+ if(n==82) {I fd=open(a,0,0);if(fd<0)return fd;I rc=call(SYS_FRENAME,(U)fd,b,length(b),0,0,0);call(SYS_CLOSE,(U)fd,0,0,0,0,0);return rc;}
+ if(n==87)return call(SYS_UNLINK,a,length(a),0,0,0,0);
  if(n==90){I fd=open(a,0,0);if(fd<0)return fd;I r=call(SYS_FCHMOD,fd,b,0,0,0,0);call(SYS_CLOSE,fd,0,0,0,0,0);return r;}
  if(n==91)return call(SYS_FCHMOD,a,b,0,0,0,0);
  if(n==228)return call(SYS_CLOCK_GETTIME,a,b,0,0,0,0);
+ if(n==318){
+  if(c&~3ULL)return -22;
+  I fd=open((U)"rand:",0,0);if(fd<0)return fd;
+  I rc=call(SYS_READ,(U)fd,a,b,0,0,0);call(SYS_CLOSE,(U)fd,0,0,0,0,0);return rc;
+ }
  return -38;
 }
 H I _sov_redox_syscall(U n,U a,U b,U c,U d,U e,U f){return bp_dispatch(n,a,b,c,d,e,f);}

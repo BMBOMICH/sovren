@@ -44,6 +44,22 @@ static I stack_page(U addr,U size) {
  return 0;
 }
 H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
+ if(n==19 || n==20) {
+  if(c>1024)return -22;
+  if(c && !b)return -14;
+  U *v=(U*)b; I total=0;
+  for(U i=0;i<c;++i) {
+   U size=v[2*i+1];
+   if(size>0x7fffffffffffffffULL-(U)total)return -22;
+   if(!size)continue;
+   I done=bp_dispatch(n==19?0:1,a,v[2*i],size,0,0,0);
+   if(done<0)return total?total:done;
+   total+=done;
+   if((U)done<size)break;
+  }
+  return total;
+ }
+
  if(n==65536)return stack_page(a,b);
  if(n==0)return call(SC_read,a,b,c,0);
  if(n==1)return call(SC_write,a,b,c,0);
@@ -68,6 +84,8 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==72)return call(SC_fcntl,a,b,c,0);
  if(n==74||n==75)return call(SC_fsync,a,0,0,0);
  if(n==77)return call(SC_ftruncate,a,b,0,0);
+ if(n==82){struct {int oldfd;String oldpath;int newfd;String newpath;} p={-100,str(a),-100,str(b)};return call(SC_rename,(U)&p,0,0,0);}
+ if(n==87){String path=str(a);return call(SC_unlink,(U)-100,(U)path.text,path.len,0);}
  if(n==90){struct {int fd;String path;W mode;int follow;} p={-100,str(a),(W)b,1};return call(SC_chmod,(U)&p,0,0,0);}
  if(n==91)return call(SC_fchmod,a,b,0,0);
  if(n==228)return call(SC_clock_gettime,a,b,0,0);
