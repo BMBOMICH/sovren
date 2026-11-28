@@ -6,6 +6,24 @@
 1. Zero persisted build/result caches across runs (`tools/no_cache_policy.py`).
 2. Keep `MADV_NOHUGEPAGE = 15` on Linux/Android compiler arenas; never emit slow `rep` memory string operations on compiler arena hot paths without benchmark proof.
 3. Preserve `tools/fast/native_core.sov` globals-block discipline (bit-pack flags into existing globals where needed).
+
+
+### T1 canonical self-build measurement (2026-11-28)
+The canonical measurement is the fresh-process run from Linux tmpfs `/tmp`, pinned
+with `taskset -c 0`, with two warmups and 31 measured samples. The source is
+`tools/fast/native_core.sov` (1,544,188 bytes, SHA-256
+`fd285894d395e0ef998bbc8484a887bf949d0891634ee2d201077959399c3c5e`) and the
+compiler is `compilers/linux/compiler` (SHA-256
+`44420a3f7d129624883d05d3d1d0959df57fa3af0d758536c4c2b610689cb097`). The
+median is **221.248742 ms**, or **6.979420 MB/s**; the output hash is
+`6d2fcbef309034147bd0988e34029a59038e4277193f10ace0c426d437e0e319`. Full
+samples and provenance are in
+`tools/fast/evidence/T1-2026-11-28.json`, with the output at
+`/tmp/sovren-full/out.bin` on host `DESKTOP-6L2NOTT` (WSL2 Linux
+6.18.54.1-microsoft-standard-WSL2). Historical 13–18 ms and 96–127 ms ranges
+had no source-size/hash provenance and are retained as non-canonical; they are
+not mixed into this number. Subsequent speed rows use this source and command
+unless they name a different input explicitly.
 4. Keep `compilers/linux/compiler.old-cport` (`4a2861c3…`) and legacy `compilers/linux/arm64/compiler` (`830c1b6d…`) untouched unless explicitly retired.
 5. **No flag sprawl:** Fastest execution, minimal binary size, privacy, and security must work automatically out of the box without forcing users to memorize optimization/size flags.
 6. Never claim a target is verified beyond what actually executed; every promotion requires fresh-process reproducible gates and byte-verified differential outputs.
