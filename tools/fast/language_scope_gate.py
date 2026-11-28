@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -24,6 +25,15 @@ COMPILER_SOURCE = ROOT / "compilers/linux/compiler.sov"
 REGISTRY = ROOT / "compilers/registry.json"
 OUTPUT = ROOT / "tools/fast/evidence/L1-2026-11-28.json"
 CONFORMANCE = ROOT / "tests/conformance/language_conformance.py"
+FAST_VERIFY = ROOT / "tools/fast/fast_verify.py"
+SCOPE_GATE = ROOT / "tools/fast/language_scope_gate.py"
+ARM64_FIXTURE = ROOT / "tests/arm64/hello"
+ARM64_VERIFIER_SOURCE = ROOT / "tests/arm64/check.sov"
+ARM64_COMPILER = ROOT / "compilers/linux/arm64/compiler"
+ARM64_COMPILER_SOURCE = ROOT / "compilers/linux/arm64/compiler.sov"
+ARM64_BUILD_MARKER = ROOT / "compilers/linux/arm64/.build-failed"
+QEMU = shutil.which("qemu-aarch64")
+ARM64_EXPECTED = ["Hello from Sovren! Fully self-hosted!", "30", "z is big"]
 KNOWN_EXCLUDED_OUTPUTS = {
     "c08_text.sov": ["11", "formance", "50", "d 99"],
     "c15_float.sov": [
@@ -86,7 +96,29 @@ def run_sample(expected, argv_map):
                 "matches_recorded_behavior": matches,
                 "observed_lines": actual,
             })
-    return results
+        arm64_started = time.perf_counter()
+        if QEMU is None or not ARM64_FIXTURE.is_file():
+            arm64 = {"case": "arm64-prebuilt-fixture", "status": "qemu-missing", "matches_recorded_behavior": False}
+        else:
+            execution = subprocess.run(
+                [QEMU, str(ARM64_FIXTURE)],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            actual = execution.stdout.decode(errors="replace").split("\n")
+            if actual and actual[-1] == "":
+                actual.pop()
+            arm64 = {
+                "case": "arm64-prebuilt-fixture",
+                "status": "prebuilt-smoke-only",
+                "matches_recorded_behavior": execution.returncode == 0 and actual == ARM64_EXPECTED,
+                "observed_lines": actual,
+            }
+        arm64_elapsed = time.perf_counter() - arm64_started
+        results.append(arm64)
+    return results, arm64_elapsed
 
 
 def main() -> int:
@@ -102,6 +134,10 @@ def main() -> int:
     source_files = {
         str(COMPILER_SOURCE.relative_to(ROOT)): sha256(COMPILER_SOURCE),
         str(CONFORMANCE.relative_to(ROOT)): sha256(CONFORMANCE),
+        str(FAST_VERIFY.relative_to(ROOT)): sha256(FAST_VERIFY),
+        str(SCOPE_GATE.relative_to(ROOT)): sha256(SCOPE_GATE),
+        str(ARM64_COMPILER_SOURCE.relative_to(ROOT)): sha256(ARM64_COMPILER_SOURCE),
+        str(ARM64_VERIFIER_SOURCE.relative_to(ROOT)): sha256(ARM64_VERIFIER_SOURCE),
         **{
             str((ROOT / "tests/conformance/corpus" / name).relative_to(ROOT)): sha256(
                 ROOT / "tests/conformance/corpus" / name
@@ -122,19 +158,21 @@ def main() -> int:
     }
 
     samples = []
+    arm64_samples = []
     failures = []
     for sample_number in range(1, 4):
         started = time.perf_counter()
-        results = run_sample(expected, argv_map)
+        results, arm64_elapsed = run_sample(expected, argv_map)
         elapsed = time.perf_counter() - started
         samples.append({"sample": sample_number, "elapsed_seconds": elapsed})
+        arm64_samples.append({"sample": sample_number, "elapsed_seconds": arm64_elapsed})
         failures.extend(result for result in results if not result["matches_recorded_behavior"])
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "item": "L1",
-        "scope": "Linux x86-64 reference compiler artifact; maintained expected-output subset only; not P5 certification",
-        "command": "taskset -c 0 python3 tools/fast/language_scope_gate.py",
+        "scope": "Linux x86-64 artifact corpus subset plus a prebuilt ARM64 QEMU smoke; neither is P5 certification",
+        "command": "taskset -c 0 python3 -B tools/fast/fast_verify.py",
         "compiler": "compilers/linux/compiler",
         "compiler_sha256": compiler_digest,
         "compiler_source": "compilers/linux/compiler.sov",
@@ -149,6 +187,30 @@ def main() -> int:
         "artifact_path": str(OUTPUT.resolve()),
         "verified_cases": [result["case"] for result in results if result["status"] == "verified-reference-output"],
         "excluded_known_mismatches": [result for result in results if result["status"] == "known-excluded-mismatch"],
+        "arm64_qemu_smoke": {
+            "status": "PREBUILT_FIXTURE_ONLY",
+            "command": "qemu-aarch64 tests/arm64/hello",
+            "compiler_sha256": None,
+            "related_verifier_source": str(ARM64_VERIFIER_SOURCE.relative_to(ROOT)),
+            "source_sha256": source_files[str(ARM64_VERIFIER_SOURCE.relative_to(ROOT))],
+            "fixture_sha256": sha256(ARM64_FIXTURE),
+            "qemu_executable": QEMU,
+            "qemu_sha256": sha256(Path(QEMU)) if QEMU else None,
+            "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine()},
+            "cpu_pin": "taskset -c 0",
+            "sample_count": len(arm64_samples),
+            "samples": arm64_samples,
+            "median_seconds": statistics.median(sample["elapsed_seconds"] for sample in arm64_samples),
+            "artifact_path": str(ARM64_FIXTURE.resolve()),
+            "observed_output": next(result["observed_lines"] for result in results if result["case"] == "arm64-prebuilt-fixture"),
+        },
+        "arm64_compiler_inventory": {
+            "executable": str(ARM64_COMPILER.relative_to(ROOT)),
+            "executable_present": ARM64_COMPILER.is_file(),
+            "source": str(ARM64_COMPILER_SOURCE.relative_to(ROOT)),
+            "source_sha256": source_files[str(ARM64_COMPILER_SOURCE.relative_to(ROOT))],
+            "build_failure_marker_present": ARM64_BUILD_MARKER.is_file(),
+        },
         "registry_binding": registry_binding,
         "unmatched_cases": failures,
         "result": "PASS_NARROW_ARTIFACT_OBSERVATION" if not failures else "FAIL",

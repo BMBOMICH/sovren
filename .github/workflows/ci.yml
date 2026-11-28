@@ -1,0 +1,49 @@
+name: Sovren CI
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sovren-ci-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-and-arm64-qemu:
+    name: Linux scope gate and ARM64 QEMU smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU user emulation when absent
+        run: |
+          if ! command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y qemu-user
+          fi
+      - name: Run cold fast verification pinned to one CPU
+        run: taskset -c 0 python3 -B tools/fast/fast_verify.py
+      - name: Retain scoped evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-scope-evidence
+          path: tools/fast/evidence/L1-2026-11-28.json
+          if-no-files-found: warn
+
+  evidence-schema:
+    name: Scope evidence parses on hosted macOS and Windows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Parse the scope record without writing bytecode
+        run: |
+          python -B -c 'import json; json.load(open("tools/fast/evidence/L1-2026-11-28.json", encoding="utf-8"))'
