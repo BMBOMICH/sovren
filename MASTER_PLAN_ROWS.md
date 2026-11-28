@@ -18,3 +18,24 @@ R16 reports a complete capability inventory, not universal execution. Each row r
 Totals: emit 10/10, load 9/10, execute 0/10, native verified 0/10. `all_profiles_execute` is `false`.
 
 The three reports are local run identifiers, not GitHub Actions run IDs. Expected `42\n` execution failed in all ten probes (exit code 79 for nine profiles); the Component Model probe did not load. See the per-run JSON and tool output for exact errors and commands.
+
+## R17 Apple profile inventory - 2026-11-28
+
+Three pinned runs per profile; all four fixtures must emit and pass custom signature-page hashes before either profile count is yes. Apple OS columns require Apple evidence.
+
+| Apple registry ID | Emit | Custom signature hashes | Apple codesign executed | Apple loader load | Apple OS execute | Native Verified | Linux harness | Median gate (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: |
+| apple/arm64_32 | yes | yes | no | no | no | no | fail | 3.944184 |
+| apple/arm64e | yes | yes | no | no | no | no | fail | 4.638038 |
+| apple/ios | yes | yes | no | no | no | no | fail | 3.402255 |
+| apple/ios-simulator | yes | yes | no | no | no | no | fail | 4.524342 |
+| apple/macos | yes | yes | no | no | no | no | pass | 1.378017 |
+| apple/macos-arm64 | yes | yes | no | no | no | no | fail | 3.207571 |
+| apple/tvos | yes | yes | no | no | no | no | fail | 3.149861 |
+| apple/tvos-simulator | yes | yes | no | no | no | no | fail | 3.165055 |
+| apple/visionos | yes | yes | no | no | no | no | fail | 2.656669 |
+| apple/visionos-simulator | yes | yes | no | no | no | no | fail | 3.251146 |
+| apple/watchos | yes | yes | no | no | no | no | fail | 4.058901 |
+| apple/watchos-simulator | yes | yes | no | no | no | no | fail | 2.461287 |
+
+Totals: emit 12/12; custom signature hashes verified 12/12; Apple codesign executed 0/12; Apple loader load 0/12; Apple OS execute 0/12; native verified 0/12. Linux differential harness 1/12. See [R17 dated evidence](tools/fast/evidence/R17-2026-11-28.json) for local run ID, fixture artifacts, commands, hashes and failures.
