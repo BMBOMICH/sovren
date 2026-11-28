@@ -124,10 +124,36 @@ actual native PE, and checks the production PE/CFG inspector. The path without
 .exe is a Linux-hosted ELF cross driver; counting it as a PE was incorrect.
 The dated Z3-2026-11-28.json receipt also records that driver separately.
 
-The native Windows run compiles and executes hello in eleven fresh processes.
+The native Windows run compiles hello in eleven fresh compiler processes,
+then executes the produced program.
 The 1,227,264 B PE passes DEP, ASLR, high entropy, real CFG metadata, relocations
 and W^X inspection, but **FAILS** the 100,000 B footprint ceiling by 1,127,264 B.
 The current DllCharacteristics are 0x4160: the requested 0x160 baseline plus
 the subsequently added CFG bit. Clearing CFG merely to return to 0x160 would
 weaken security and is prohibited. Neither a compressed PE stream nor a Linux
 cross driver is accepted as a native Windows compiler size result.
+
+## Z6 - canonical target rebuilds and outstanding source forks
+
+The maintained foreign driver pipeline now expands implementation includes
+relative to their owning canonical source before relocating the driver into a
+temporary build directory. This fixes the source-expansion error introduced
+when borrow_check.sov and float_narrow.sov became includes. Include cycles and
+paths escaping the repository are rejected. The Windows runtime snapshot is
+regenerated from the shared runtime through its existing platform derivation.
+
+The Z6 audit rebuilds all nine maintained foreign targets, macOS x86-64 and
+Windows x86-64 from the canonical path. Each rebuilt compiler passes complete
+host ELF hardening checks and fresh hello, mutable-global and unknown-task
+refusal fixtures. Foreign outputs receive container and available permission
+inspection; foreign programs are not executed on the Linux host.
+
+Full Z6 consolidation remains **FAILED**. Thirteen per-target compiler.sov
+files still exist, active legacy consumers still depend on them, and the
+maintained ARM64 core still contains an independent frontend. Android and
+Windows ARM64 have no equivalent qualified single-core adapter in this
+pipeline. The experimental ARM graft warns of UDF traps and cannot safely
+replace those sources. The audit records exact source hashes, retained fork
+counts, missing adapters, each rebuild and each fixture in
+tools/fast/evidence/Z6-2026-11-28.json. Rebuilding eleven modern target paths is
+not represented as having removed or consolidated thirteen forks.

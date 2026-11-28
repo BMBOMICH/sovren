@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 from build_shared import replace_task
+from compiler_sources import read_source
 ROOT = Path(__file__).resolve().parents[2]
 OSABI = {"freebsd": 9, "openbsd": 12, "netbsd": 2, "dragonfly": 0,
          "illumos": 6, "redox": 0, "haiku": 0, "serenityos": 0, "sovrenos": 0}
@@ -67,7 +68,7 @@ def bridge(target, d):
                   "bridge_source_sha256": hashlib.sha256((ROOT / ("tools/native_" + target + "_runtime.c")).read_bytes()).hexdigest()}
 
 def source_for(target, blob_task):
-    core = (ROOT / "tools/fast/native_core.sov").read_text()
+    core = read_source(ROOT / "tools/fast/native_core.sov")
     # A bridge replaces Linux-specific policy installation. No foreign sandbox
     # certification is inferred. The core's W^X, static PIE and NX stay intact.
     core = replace_task(core, "emit_coresec", lambda _: "emit_coresec:\n  return 0\n")
