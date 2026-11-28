@@ -645,6 +645,12 @@ def c_diag(tmp: Path) -> tuple[str, str]:
         malformed.append(f"synthetic rc={rc}")
     elif not pat.match(hand):
         malformed.append(f"synthetic message {hand[:60]!r}")
+    unmatched = tmp / "unmatched-paren.sov"
+    unmatched.write_text("main:\n    print (((1\n")
+    rc, _, err = run([cc, unmatched, "-o", tmp / "unmatched-paren.elf"])
+    expected = f"{unmatched}:2:15: error: expected ')'"
+    if rc != 2 or err.strip() != expected:
+        malformed.append(f"unmatched-paren diagnostic rc={rc}: {err.strip()!r}")
     if silent:
         return FAIL, f"{len(silent)} silent rc=2: " + ", ".join(silent[:4])
     if malformed:

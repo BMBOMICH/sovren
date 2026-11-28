@@ -3641,7 +3641,7 @@ source_parens p q z st state:
           quote: 0
     q: q + 1
   if quote is 0 and depth is not 0
-    bad: 1
+    bad: 209
     bad_at: st + q
   return bor(bshl(depth,16),bor(bshl(quote,8),esc))
 source_lines p n st g:
@@ -30508,12 +30508,13 @@ u_dec v dst:
     t: t / 10
   return n
 # map a byte offset in the compiled buffer to a line and a column
-dloc at:
+dloc at insertion:
   if at < 0 
        at: 0
   if at < slen
-    if peek_byte(src,at) is 10 
-         at: at + 1
+    if peek_byte(src,at) is 10
+      if insertion is 0
+        at: at + 1
   if epos_raw is 1
     ln: 1
     ls: 0
@@ -30573,7 +30574,10 @@ report code:
   o: cat_lit(":", 1, b, o)
   if bad_at != 0 
        epos: bad_at
-  dloc(epos)
+  insertion: 0
+  if code is 209
+    insertion: 1
+  dloc(epos,insertion)
   o: o + u_dec(diag_line, b + o)
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
@@ -30608,6 +30612,11 @@ report code:
     return 2
   if code is 208
     o: cat_lit("in-memory compilation worker failed", 35, b, o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
+  if code is 209
+    o: cat_lit("expected ')'", 12, b, o)
     poke_byte(b,o,10)
     ewrite(b,o + 1)
     return 2
@@ -30729,7 +30738,7 @@ report_sugar:
   if sug_src is not 0
     in_buf: sug_src
   epos_raw: 1
-  dloc(epos)
+  dloc(epos,0)
   in_buf: saved
   o: o + u_dec(diag_line, b + o)
   o: cat_lit(":", 1, b, o)
