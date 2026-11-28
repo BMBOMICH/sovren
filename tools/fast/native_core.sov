@@ -530,6 +530,7 @@ P3_MATCHCAP: 16
 P3_PRINTCAP: 255
 p3_files: 0
 p3_module_src: 0
+p3_scan_features: 0
 p3_edges: 0
 p3_edgen: 0
 p3_chunks: 0
@@ -3745,6 +3746,17 @@ source_lines p n st g:
             psc: bor(psc,1)
         if f is lo
           dummy: line_hdr(p,lo,le)
+      # Conservative line-head facts share the indexed source walk. Comments
+      # may retain an extra analysis but can never suppress a required one.
+      if c is 116 or c is 114 or c is 97
+        if kw_at(p,f,"try",3) is 1 or kw_at(p,f,"raise",5) is 1 or kw_at(p,f,"async",5) is 1
+          p3_scan_features: bor(p3_scan_features,1)
+      if c is 98
+        if kw_at(p,f,"borrowed",8) is 1
+          p3_scan_features: bor(p3_scan_features,2)
+      if c is 115 or c is 100
+        if kw_at(p,f,"secret",6) is 1 or kw_at(p,f,"defer",5) is 1
+          p3_scan_features: bor(p3_scan_features,4)
       if bad is 0
         if c is not 35 or paren_state is not 0
           paren_state: source_parens(p,f,le,st,paren_state)
@@ -9965,6 +9977,23 @@ raw_check p n:
       unres_p: p
       unres_n: n
   return 0
+# Return the next declaration only for a body already proven to contain
+# local integer operations. Calls, quotes, globals and unsupported words set
+# the DCE opaque bit, so text/raw effect scans still visit every such body.
+p3_pure_end q lim:
+  if band(psc,8) is 0
+    return 0
+  if kw_is(q,"private",7) is 1
+    q: skip_space(q + 7,lim)
+  if kw_is(q,"pub",3) is 1
+    q: skip_space(q + 3,lim)
+  p3pe_id: p3_definition_find(src + q,word_len(q,lim))
+  if p3pe_id <= 0 or peek_byte(p3_decl_kind,p3pe_id) is not 1
+    return 0
+  if band(peek_i64(arena + DCE_HASH,p3pe_id * 32 + 16),1048576) is not 0
+    return 0
+  return peek_i32(p3_decl_pos,p3pe_id * 4)
+
 raw_analyze n:
   if cli_unsafe is 1
     return 0
@@ -9976,10 +10005,17 @@ raw_analyze n:
   edges: raw_state + 786432
   ec: 0
   owner: 0 - 1
+  raw_mod: cur_mod
+  cur_mod: p3_mod_root
   p: 0
   as long as p < n
     le: line_end(p,n)
     q: skip_space(p,le)
+    raw_next: 0
+    if q < le and peek_byte(src,q) is 35 and peek_byte(src,q + 1) is 64
+      cur_mod: num_at(q + 2,le)
+    if q is p
+      raw_next: p3_pure_end(q,le)
     if q < le and peek_byte(src,q) is not 35
       if q is p
         owner: 0 - 1
@@ -10027,6 +10063,9 @@ raw_analyze n:
               if not
                 i: i + 1
     p: le + 1
+    if raw_next > p
+      p: raw_next
+  cur_mod: raw_mod
   changed: 1
   as long as changed is 1
     changed: 0
@@ -24676,6 +24715,7 @@ p3_job_link:
     if p3jl_spawned + 1 is p3jl_workers
       p3_job_link_copy(0,p3jl_workers,p3jl_new)
     p3jl_lane: 0
+    p3jl_failed: 0
     as long as p3jl_lane < p3jl_spawned
       p3jl_row: p3_jobs + p3jl_lane * 64
       p3jl_pid: peek_i64(p3jl_row,16)
@@ -24686,9 +24726,9 @@ p3_job_link:
         p3jl_got: syscall(61,p3jl_pid,p3jl_status,0,0,0,0)
       poke_i64(p3jl_row,16,0)
       if p3jl_got is not p3jl_pid or peek_i32(p3jl_status,0) is not 0
-        p3jl_spawned: 0 - 1
+        p3jl_failed: 1
       p3jl_lane: p3jl_lane + 1
-    if p3jl_spawned + 1 is not p3jl_workers
+    if p3jl_spawned + 1 is not p3jl_workers or p3jl_failed is 1
       # Resource pressure or a failed child falls back after all live workers
       # are reaped; the serial pass rewrites every section deterministically.
       p3_job_link_copy(0,1,p3jl_new)
@@ -32137,18 +32177,22 @@ main argc argv:
   # matter what main reached:  carried 68 tasks and ~19 KB of
   # code.  nlen is the normalised length of root plus tail (and of the expanded
   # modules on the  path), so unreachable helpers now cost nothing.
-  ex_enabled: ex_scan(nlen)
-  nt_enabled: nt_scan(nlen)
-  nt_cabi: nt_foreign(exp_rt_at)
+  ex_enabled: band(p3_scan_features,1)
+  nt_enabled: nt_maybe(nlen)
+  nt_cabi: 0
+  if nt_enabled is 1
+    nt_cabi: nt_foreign(exp_rt_at)
   p3_mod_index(nlen)
   if bad is not 0
     return report(bad)
-  dummy: bc_validate()
+  if band(p3_scan_features,2) is not 0
+    dummy: bc_validate()
   if bad is not 0
     return report(bad)
-  dummy: text_prescan(nlen)
   dummy: dce_scan(nlen)
-  dummy: sec_analyze(nlen)
+  dummy: text_prescan(nlen)
+  if band(p3_scan_features,4) is not 0
+    dummy: sec_analyze(nlen)
   if bad is 0
     dummy: raw_analyze(nlen)
   if bad is not 0
@@ -34343,6 +34387,31 @@ ex_verify:
 # OS-thread operations own their parser and native lowering. Thread entry
 # parameters are scalar copies or shared typed channel handles; owned arena
 # references never cross the boundary.
+# SIMD candidate searches retain the full lexer whenever a threading token
+# might exist. Quotes, comments and word boundaries remain nt_scan's job.
+nt_maybe n:
+  q: 0
+  as long as q < n
+    found: simd_find(src + q,n - q,115)
+    if found < 0
+      leave
+    q: q + found
+    if q + 5 <= n
+      if str_eq(src + q,"spawn",5) is 1
+        return nt_scan(n)
+    q: q + 1
+  q: 0
+  as long as q < n
+    found: simd_find(src + q,n - q,99)
+    if found < 0
+      return 0
+    q: q + found
+    if q + 4 <= n
+      if str_eq(src + q,"chan",4) is 1
+        return nt_scan(n)
+    q: q + 1
+  return 0
+
 nt_scan n:
   q: 0
   as long as q < n
@@ -34980,6 +35049,9 @@ text_prescan n:
     as long as p < n
       e: line_end(p,n)
       q: skip_space(p,e)
+      tps_next: 0
+      if q is p
+        tps_next: p3_pure_end(q,e)
       if q < e and peek_byte(src,q) is 35
         if peek_byte(src,q + 1) is 64
           cur_mod: num_at(q + 2,e)
@@ -35021,6 +35093,8 @@ text_prescan n:
               poke_byte(id_t,owner,bor(peek_byte(id_t,owner),1))
               changed: 1
       p: e + 1
+      if tps_next > p
+        p: tps_next
   cur_mod: tps_saved_mod
   return 0
 

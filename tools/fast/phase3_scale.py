@@ -1427,6 +1427,39 @@ def case_workers(cc, directory):
         raise CheckFailed('successful empty worker changed the final image')
     if run([empty_output])['stdout'] != f'{total}\n':
         raise CheckFailed('successful empty worker lost a task')
+    # An early failed link child must not shorten the wait loop: later
+    # children may still write shared sections while serial recovery begins.
+    failed_core = native_core_source()
+    link_call = '        p3_job_link_copy(p3jl_lane,p3jl_workers,p3jl_new)\n'
+    failed_call = """        if p3jl_lane is 1
+          syscall(60,77,0,0,0,0,0)
+        if p3jl_lane is 2
+          p3delay: p3_region(0,0,4096)
+          poke_i64(p3delay,8,100000000)
+          syscall(35,p3delay,0,0,0,0,0)
+""" + link_call
+    if failed_core.count(link_call) != 1:
+        raise CheckFailed('link-failure instrumentation anchor changed')
+    failed_source, failed_cc = directory / 'failed-link.sov', directory / 'failed-link-compiler'
+    failed_source.write_text(failed_core.replace(link_call, failed_call, 1))
+    failed_build = compile_source(cc, failed_source, failed_cc)
+    failed_output, failed_trace = directory / 'failed-link-image', directory / 'failed-link.trace'
+    failed_run = run(['strace', '-f', '-qq', '-o', failed_trace, '-e', 'trace=fork,wait4',
+                      failed_cc, 'build', root_source, '-j', 4, '-o', failed_output])
+    if failed_output.read_bytes() != reference or run([failed_output])['stdout'] != f'{total}\n':
+        raise CheckFailed('failed link child changed serial recovery output')
+    child_pids, reaped_pids = set(), set()
+    for line in failed_trace.read_text().splitlines():
+        found = re.search(r'=\s*([0-9]+)\s*$', line)
+        if not found:
+            continue
+        pid = int(found.group(1))
+        if 'fork(' in line or '<... fork resumed>' in line:
+            child_pids.add(pid)
+        if 'wait4(' in line or '<... wait4 resumed>' in line:
+            reaped_pids.add(pid)
+    if len(child_pids) < 7 or child_pids - reaped_pids:
+        raise CheckFailed(f'link recovery left unreaped children: {child_pids - reaped_pids}')
     affinity_policy = expect_default_program(cc, directory,
         'main:\n    unsafe:\n        mask: _sov_alloc(4096)\n'
         '        print syscall(204,0,128,mask,0,0,0) > 0\n'
@@ -1443,6 +1476,8 @@ def case_workers(cc, directory):
             'uneven_file_claiming': uneven, 'uneven_task_sizes': task_sizes,
             'delayed_worker_owned_ranges': {'compiler_build': idle_build, 'compile': idle_run},
             'successful_empty_worker': {'compiler_build': empty_build, 'compile': empty_run},
+            'failed_link_child_serial_recovery': {'compiler_build': failed_build, 'compile': failed_run,
+                                                 'worker_pids': sorted(child_pids), 'reaped_pids': sorted(reaped_pids)},
             'invalid_worker_body_no_output_and_same_diagnostic': errors,
             'byte_identical_mixed_images': True}
 
