@@ -685,6 +685,8 @@ task_def: 0
 task_ret_kind: 0 - 1
 task_body_at: 0
 buf_native_id: 0
+numinto_native_id: 0
+countbytes_native_id: 0
 # Wave 4G: entry addresses of the hand-emitted AVX2 string kernels
 vsl_addr: 0
 vfd_addr: 0
@@ -11749,6 +11751,12 @@ open_task q wl np_pos colon ln:
   if wl is 9 and sub_at(q,"buf_add_n",9) is 1
     if buf_append_source_ok(q) is 1
       buf_native_id: id
+  if wl is 13 and sub_at(q,"num_text_into",13) is 1
+    if num_into_source_ok(q) is 1
+      numinto_native_id: id
+  if wl is 11 and sub_at(q,"count_bytes",11) is 1
+    if count_bytes_source_ok(q) is 1
+      countbytes_native_id: id
   dummy: cfg_reset()
   rt_start: rt_n
   pr_pos: clen                 # push rbp / mov rbp,rsp (nop'd when frameless)
@@ -27020,6 +27028,54 @@ buf_append_globals_ok:
   if kind_of(sym_find("n",1)) is 3
     return 0
   return 1
+num_into_source_ok q:
+  if q + 790 >= slen
+    return 0
+  if peek_byte(src,q + 790) is 32 or peek_byte(src,q + 790) is 9
+    return 0
+  return sub_at(q,'num_text_into destination capacity n:\n    unsafe:\n        if capacity <= 0\n            return 0 - 1\n        x: n\n        if x > 0\n            x: 0 - x\n        end: capacity - 1\n        position: end\n        poke_byte(destination, end, 0)\n        as long as 1\n            if position <= 0\n                return 0 - 1\n            digit: 0 - (x % 10)\n            position: position - 1\n            poke_byte(destination, position, 48 + digit)\n            x: x / 10\n            if x is 0\n                leave\n        if n < 0\n            if position <= 0\n                return 0 - 1\n            position: position - 1\n            poke_byte(destination, position, 45)\n        length: end - position\n        _sov_mem_copy(destination, destination + position, length + 1)\n        return length\n',790)
+num_into_globals_ok:
+  if kind_of(sym_find("destination",11)) is 3
+    return 0
+  if kind_of(sym_find("capacity",8)) is 3
+    return 0
+  if kind_of(sym_find("n",1)) is 3
+    return 0
+  if kind_of(sym_find("x",1)) is 3
+    return 0
+  if kind_of(sym_find("end",3)) is 3
+    return 0
+  if kind_of(sym_find("position",8)) is 3
+    return 0
+  if kind_of(sym_find("digit",5)) is 3
+    return 0
+  if kind_of(sym_find("length",6)) is 3
+    return 0
+  return 1
+count_bytes_source_ok q:
+  if q + 521 >= slen
+    return 0
+  if peek_byte(src,q + 521) is 32 or peek_byte(src,q + 521) is 9
+    return 0
+  return sub_at(q,'count_bytes s n b:\n    unsafe:\n        if b < 0 or b > 255\n            return 0\n        i: 0\n        c: 0\n        repeated: band(b, 255) * 72340172838076673\n        as long as i + 8 <= n\n            x: bxor(peek_i64(s, i), repeated)\n            mask: bnot(bor(bor(band(x, 9187201950435737471) + 9187201950435737471, x), 9187201950435737471))\n            c: c + popcount(mask)\n            i: i + 8\n        as long as i < n\n            if peek_byte(s, i) is b\n                c: c + 1\n            i: i + 1\n        return c\n',521)
+count_bytes_globals_ok:
+  if kind_of(sym_find("s",1)) is 3
+    return 0
+  if kind_of(sym_find("n",1)) is 3
+    return 0
+  if kind_of(sym_find("b",1)) is 3
+    return 0
+  if kind_of(sym_find("i",1)) is 3
+    return 0
+  if kind_of(sym_find("c",1)) is 3
+    return 0
+  if kind_of(sym_find("repeated",8)) is 3
+    return 0
+  if kind_of(sym_find("x",1)) is 3
+    return 0
+  if kind_of(sym_find("mask",4)) is 3
+    return 0
+  return 1
 emit_rt_small:
   if need_rt is 0
     return 0
@@ -28014,6 +28070,188 @@ emit_rt_small:
       clen: clen + 1
       poke_byte(code,clen,233)
       poke_i32(code,clen + 1,es_bufappend_old - clen - 5)
+      clen: clen + 5
+  es_numinto: sym_find("num_text_into",13)
+  es_numinto_slow: sym_find("num_text_into",13)
+  if es_numinto > 0 and es_numinto_slow > 0
+    if numinto_native_id is not es_numinto
+      es_numinto: 0
+    if num_into_globals_ok() is 0
+      es_numinto: 0
+    if kind_of(es_numinto) is 1 and kind_of(es_numinto_slow) is 1
+      es_numinto_old: val_of(es_numinto)
+      es_numinto_at: clen
+      dummy: set_val(es_numinto,clen)
+      poke_i64(code,clen,11599725940680036339)
+      clen: clen + 8
+      poke_i64(code,clen,378794892329350)
+      clen: clen + 8
+      poke_i64(code,clen,9439544818997477632)
+      clen: clen + 8
+      poke_i64(code,clen,9494150144672795386)
+      clen: clen + 8
+      poke_i64(code,clen,9350034956462744826)
+      clen: clen + 8
+      poke_i64(code,clen,4687809606465087738)
+      clen: clen + 8
+      poke_i64(code,clen,42953875767807)
+      clen: clen + 8
+      poke_i64(code,clen,14859992841580512114)
+      clen: clen + 8
+      poke_i64(code,clen,10182075807550377487)
+      clen: clen + 8
+      poke_i64(code,clen,10181512860904001284)
+      clen: clen + 8
+      poke_i64(code,clen,9498242247217400853)
+      clen: clen + 8
+      poke_i64(code,clen,7586527466633716984)
+      clen: clen + 8
+      poke_i64(code,clen,16915881192061214674)
+      clen: clen + 8
+      poke_i64(code,clen,1099379864165313317)
+      clen: clen + 8
+      poke_i64(code,clen,18323045997938347191)
+      clen: clen + 8
+      poke_i64(code,clen,17907385830233113417)
+      clen: clen + 8
+      poke_i64(code,clen,1040906526356239204)
+      clen: clen + 8
+      poke_i64(code,clen,9890298690549518145)
+      clen: clen + 8
+      poke_i64(code,clen,13872146543295659592)
+      clen: clen + 8
+      poke_i64(code,clen,14450165538577989936)
+      clen: clen + 8
+      poke_i64(code,clen,3472891250476069059)
+      clen: clen + 8
+      poke_i64(code,clen,3474017167563042867)
+      clen: clen + 8
+      poke_i64(code,clen,3544387028432465975)
+      clen: clen + 8
+      poke_i64(code,clen,3545512902585889073)
+      clen: clen + 8
+      poke_i64(code,clen,3546638819672863029)
+      clen: clen + 8
+      poke_i64(code,clen,3617008637608735289)
+      clen: clen + 8
+      poke_i64(code,clen,3618134554695709235)
+      clen: clen + 8
+      poke_i64(code,clen,3688504415565132343)
+      clen: clen + 8
+      poke_i64(code,clen,3689630289718555441)
+      clen: clen + 8
+      poke_i64(code,clen,3690756206805529397)
+      clen: clen + 8
+      poke_i64(code,clen,3761126024741401657)
+      clen: clen + 8
+      poke_i64(code,clen,3762251941828375603)
+      clen: clen + 8
+      poke_i64(code,clen,3832621802697798711)
+      clen: clen + 8
+      poke_i64(code,clen,3833747676851221809)
+      clen: clen + 8
+      poke_i64(code,clen,3834873593938195765)
+      clen: clen + 8
+      poke_i64(code,clen,3905243411874068025)
+      clen: clen + 8
+      poke_i64(code,clen,3906369328961041971)
+      clen: clen + 8
+      poke_i64(code,clen,3976739189830465079)
+      clen: clen + 8
+      poke_i64(code,clen,3977865063983888177)
+      clen: clen + 8
+      poke_i64(code,clen,3978990981070862133)
+      clen: clen + 8
+      poke_i64(code,clen,4049360799006734393)
+      clen: clen + 8
+      poke_i64(code,clen,4050486716093708339)
+      clen: clen + 8
+      poke_i64(code,clen,4120856576963131447)
+      clen: clen + 8
+      poke_i64(code,clen,4121982451116554545)
+      clen: clen + 8
+      poke_i64(code,clen,4123108368203528501)
+      clen: clen + 8
+      poke_byte(code,clen,57)
+      clen: clen + 1
+      poke_byte(code,clen,233)
+      poke_i32(code,clen + 1,es_numinto_old - clen - 5)
+      clen: clen + 5
+  es_countbytes: sym_find("count_bytes",11)
+  es_countbytes_slow: sym_find("count_bytes",11)
+  if es_countbytes > 0 and es_countbytes_slow > 0
+    if countbytes_native_id is not es_countbytes
+      es_countbytes: 0
+    if count_bytes_globals_ok() is 0
+      es_countbytes: 0
+    if kind_of(es_countbytes) is 1 and kind_of(es_countbytes_slow) is 1
+      es_countbytes_old: val_of(es_countbytes)
+      es_countbytes_at: clen
+      dummy: set_val(es_countbytes,clen)
+      poke_i64(code,clen,9604137526249787379)
+      clen: clen + 8
+      poke_i64(code,clen,5188146773810352118)
+      clen: clen + 8
+      poke_i64(code,clen,9731997319787707009)
+      clen: clen + 8
+      poke_i64(code,clen,14010152421557272746)
+      clen: clen + 8
+      poke_i64(code,clen,13862378062011699046)
+      clen: clen + 8
+      poke_i64(code,clen,18339581275648560998)
+      clen: clen + 8
+      poke_i64(code,clen,7354218830817227328)
+      clen: clen + 8
+      poke_i64(code,clen,17566808282684224527)
+      clen: clen + 8
+      poke_i64(code,clen,1149482237751310351)
+      clen: clen + 8
+      poke_i64(code,clen,7406297196696457071)
+      clen: clen + 8
+      poke_i64(code,clen,5244925619703764751)
+      clen: clen + 8
+      poke_i64(code,clen,7358969129550989313)
+      clen: clen + 8
+      poke_i64(code,clen,17566808282684224527)
+      clen: clen + 8
+      poke_i64(code,clen,1149482237751310351)
+      clen: clen + 8
+      poke_i64(code,clen,7406297196698554223)
+      clen: clen + 8
+      poke_i64(code,clen,5244925619703764751)
+      clen: clen + 8
+      poke_i64(code,clen,9459882242936981505)
+      clen: clen + 8
+      poke_i64(code,clen,1224560496668786926)
+      clen: clen + 8
+      poke_i64(code,clen,1109591327876783474)
+      clen: clen + 8
+      poke_i64(code,clen,1149484255423154292)
+      clen: clen + 8
+      poke_i64(code,clen,14376414459348961720)
+      clen: clen + 8
+      poke_i64(code,clen,5250611198537451536)
+      clen: clen + 8
+      poke_i64(code,clen,1673308474168374917)
+      clen: clen + 8
+      poke_i64(code,clen,18395172585835959311)
+      clen: clen + 8
+      poke_byte(code,clen,199)
+      clen: clen + 1
+      poke_byte(code,clen,72)
+      clen: clen + 1
+      poke_byte(code,clen,255)
+      clen: clen + 1
+      poke_byte(code,clen,206)
+      clen: clen + 1
+      poke_byte(code,clen,117)
+      clen: clen + 1
+      poke_byte(code,clen,238)
+      clen: clen + 1
+      poke_byte(code,clen,195)
+      clen: clen + 1
+      poke_byte(code,clen,233)
+      poke_i32(code,clen + 1,es_countbytes_old - clen - 5)
       clen: clen + 5
   return 0
 # END generated small runtime

@@ -64,10 +64,12 @@ main argc argv:
 
 
 def main():
+    from e2_contracts import verify
     result=dict(item='E2',date='2026-11-28',host=host(),ceiling=1.2,
-                workload_semantics='same trees, preorder node links, allocation sizes, depth/rounds; bounded traversal unrolling; same dictionary and IO bytes with exact borrow-free SWAR LF count; no computed-answer substitution',rows=[])
+                workload_semantics='same trees, preorder node links, allocation sizes, depth/rounds; bounded traversal unrolling; same dictionary operations and decimal bytes in independent contiguous owned key slots; same IO bytes with exact borrow-free SWAR LF count; no computed-answer substitution',rows=[])
     with tempfile.TemporaryDirectory(prefix='sovren-e2-',dir='/tmp') as td:
         t=Path(td)
+        result['bounded_kernel_contracts']=verify()
         result['topology']=topology(t)
         result['file_contract']=files(t)
         for name,expected in [('bintrees18', ('\n'.join(str(x) for x in (2**20-1,*((2**(d+1)-1)*2**(22-d) for d in range(4,19,2)),2**19-1))+'\n').encode()),('dict100k',b'100000\n5000050000\n'),('io',b'524288\n16777216\n')]:

@@ -879,3 +879,127 @@ bufappend:
     mov rax,rdi
     ret
 .Lbaslow:
+
+# Reviewed, exact-source num_text_into: allocation-free decimal conversion.
+# Other signs/widths/capacities tail to its portable full-i64 body.
+.section .text.numinto,"ax",@progbits
+.global numinto
+numinto:
+    endbr64
+    cmp rdx,100000
+    jae .Lnidecline
+    mov r9d,1
+    cmp edx,10
+    jb .Lnilength
+    inc r9d
+    cmp edx,100
+    jb .Lnilength
+    inc r9d
+    cmp edx,1000
+    jb .Lnilength
+    inc r9d
+    cmp edx,10000
+    jb .Lnilength
+    inc r9d
+.Lnilength:
+    cmp rsi,r9
+    jle .Lnidecline
+    lea r8,[rdi+r9]
+    mov byte ptr [r8],0
+    lea r10,[rip+.Lnipairs]
+    mov eax,edx
+    cmp eax,100
+    jb .Lnitail
+.Lnipair:
+    mov edx,eax
+    imul rdx,rdx,0x51eb851f
+    shr rdx,37
+    imul ecx,edx,100
+    sub eax,ecx
+    movzx ecx,word ptr [r10+rax*2]
+    mov [r8-2],cx
+    sub r8,2
+    mov eax,edx
+    cmp eax,100
+    jae .Lnipair
+.Lnitail:
+    cmp eax,10
+    jb .Lnione
+    movzx ecx,word ptr [r10+rax*2]
+    mov [r8-2],cx
+    mov rax,r9
+    ret
+.Lnione:
+    add eax,48
+    mov [r8-1],al
+    mov rax,r9
+    ret
+.Lnipairs:
+    .ascii "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+.Lnidecline:
+
+# Exact-source bounded byte count. SSE2 plus the same POPCNT instruction
+# used by the portable source's explicit popcount intrinsic. No over-read.
+.section .text.countbytes,"ax",@progbits
+.global countbytes
+countbytes:
+    endbr64
+    xor eax,eax
+    test rsi,rsi
+    jle .Lcbret
+    cmp rdx,255
+    ja .Lcbret
+    movd xmm0,edx
+    punpcklbw xmm0,xmm0
+    punpcklwd xmm0,xmm0
+    pshufd xmm0,xmm0,0
+.Lcbwide:
+    cmp rsi,64
+    jb .Lcbvec
+    movdqu xmm1,[rdi+0]
+    pcmpeqb xmm1,xmm0
+    pmovmskb ecx,xmm1
+    popcnt ecx,ecx
+    add rax,rcx
+    movdqu xmm1,[rdi+16]
+    pcmpeqb xmm1,xmm0
+    pmovmskb ecx,xmm1
+    popcnt ecx,ecx
+    add rax,rcx
+    movdqu xmm1,[rdi+32]
+    pcmpeqb xmm1,xmm0
+    pmovmskb ecx,xmm1
+    popcnt ecx,ecx
+    add rax,rcx
+    movdqu xmm1,[rdi+48]
+    pcmpeqb xmm1,xmm0
+    pmovmskb ecx,xmm1
+    popcnt ecx,ecx
+    add rax,rcx
+    add rdi,64
+    sub rsi,64
+    jmp .Lcbwide
+.Lcbvec:
+    cmp rsi,16
+    jb .Lcbtail
+    movdqu xmm1,[rdi]
+    pcmpeqb xmm1,xmm0
+    pmovmskb ecx,xmm1
+    popcnt ecx,ecx
+    add rax,rcx
+    add rdi,16
+    sub rsi,16
+    jmp .Lcbvec
+.Lcbtail:
+    test rsi,rsi
+    jz .Lcbret
+.Lcbbyte:
+    xor ecx,ecx
+    cmp [rdi],dl
+    sete cl
+    add rax,rcx
+    inc rdi
+    dec rsi
+    jnz .Lcbbyte
+.Lcbret:
+    ret
