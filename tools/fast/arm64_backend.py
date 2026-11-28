@@ -282,7 +282,12 @@ main argc argv:
             pressure += '    print ' + ' + '.join('v'+str(i) for i in range(13)) + '\n'
             def bank(image):
                 ws = struct.unpack('<'+'I'*(len(image)//4),image[:len(image)//4*4])
-                assert any(w & 0xffc003ff == 0xf90003fc for w in ws), 'x28 callee save not used'
+                saved_x28 = any(w & 0xffc003ff == 0xf90003fc for w in ws)
+                restored_x28 = any(w & 0xffc003ff == 0xf94003fc for w in ws)
+                saved_pair = any((w & 0xffc00000) == 0xa9000000 and (w & 31) == 27 and ((w >> 10) & 31) == 28 and ((w >> 5) & 31) == 31 for w in ws)
+                restored_pair = any((w & 0xffc00000) == 0xa9400000 and (w & 31) == 27 and ((w >> 10) & 31) == 28 and ((w >> 5) & 31) == 31 for w in ws)
+                assert saved_x28 or saved_pair, "x28 callee save not used"
+                assert restored_x28 or restored_pair, "x28 callee restore not emitted"
             case('x19-through-x28-call-pressure', pressure, b'91\n', structural=bank)
             case('alias-stores-are-visible', '''change p:
     poke_i64(p,0,9)

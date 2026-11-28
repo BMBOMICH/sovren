@@ -6649,3 +6649,29 @@ Evidence: tools/fast/evidence/T5-2026-11-28.json and its named validation
 receipts. **The 90 MB/s isolated frontend target and native ARM64 speed remain
 unqualified.** QEMU is not native timing evidence. The linux-arm64 CI lane
 now generates its own pinned /tmp T5 receipt on actual ARM64 hardware.
+
+
+## 2026-11-28 — T6 ARM64 allocator and memory kernels
+
+The ARM64 allocator now uses caller-saved x11–x18 for intervals that do not
+cross calls, retains x19–x28 for call-crossing intervals, and emits paired
+callee-save accesses where adjacent registers are live. The embedded NEON
+copy and set kernels process 32-byte blocks before their smaller tails. The
+shipped ARM64 compiler was rebuilt from this source; shipped, gen1, gen2 and
+gen3 match at SHA-256 `a0a06413219129f1ba7d3237ae32bc7c25bb926317931d07ee7f1e175f8409aa`.
+
+Pinned to CPU 0, three fresh QEMU runs produced identical outputs against the
+previous compiler. The call-pressure fixture median changed from 5.989 ms to
+4.751 ms (1.261x), with six `stp` and six `ldp` callee-save pairs. The 1 MiB
+copy/set fixture changed from 354.608 ms to 373.045 ms (0.951x); this sample
+shows no memory-kernel speedup. QEMU timings are diagnostic and do not qualify
+native ARM64 parity. Bootstrap, five optimizer checks, four NEON checks, and
+the embedded-kernel consistency check passed. Full raw samples and hashes are
+in `tools/fast/evidence/T6-2026-11-28.json`.
+
+The native ARM64 lane was dispatched in CI run `46168687970` (queued when
+captured). PR run `46168669666` also showed the Linux ARM64 fleet, native
+ARM64 hardware timing, and BTI jobs queued; no native results were available
+at capture. The run IDs and job IDs are in the T6 receipt. The existing hello
+and self-build timing checks do not substitute for an execution-parity
+benchmark.
