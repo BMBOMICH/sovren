@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('arm64_parity', 'QEMU ARM64 exceptions, Unicode and C ABI parity',
+     [PY, 'tools/fast/l12_arm64_parity.py'], 180),
     ('diagnostics', 'physical source spans and compiler/LSP warnings',
      [PY, 'tools/fast/l11_diagnostic_gate.py'], 30),
     ('shadowing', 'task binding and variable shadowing conformance',

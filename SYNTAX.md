@@ -632,7 +632,7 @@ pthread_join. Native-only programs use the direct clone/CHILD_CLEARTID/futex
 entry. This selection adds no language mode or flag.
 
 
-### Extern C ABI and dynamic shared libraries (Linux x86-64)
+### Extern C ABI and dynamic shared libraries (Linux x86-64 and ARM64)
 
 ```sov
 extern "libc.so.6" abs value i32 returns i32
@@ -646,10 +646,11 @@ main:
 native declaration with no body or trailing colon. A library is an ELF loader
 name or path, and the symbol name is exactly the declared name. There are no
 symbol aliases or implicit argument conversions. Up to six fixed scalar
-parameters and one scalar result use the System V AMD64 C ABI, including
-separate integer/XMM register allocation, C signed/unsigned result extension,
-and binary32/binary64 argument/result representations. Calls require an
-explicit `unsafe:` scope and reject secret-derived arguments. C pointer
+parameters and one scalar result use the System V AMD64 C ABI on x86-64 or
+AAPCS64 on ARM64, including separate integer/SIMD register allocation, C
+signed/unsigned result extension, and binary32/binary64 argument/result
+representations. ARM64 uses x0-x7 and v0-v7 for these classes within the same
+six-parameter declaration bound. Calls require an explicit `unsafe:` scope and reject secret-derived arguments. C pointer
 parameters/results use explicit unsafe machine-word addresses; this interface
 does not infer lifetimes. Variadic calls and by-value aggregate C signatures
 are not accepted by this bounded declaration grammar.
@@ -662,10 +663,13 @@ DF_BIND_NOW and DF_1_NOW. It preserves non-executable stack and separate W/X
 loads. Unused extern declarations do not introduce a dynamic dependency.
 Registered C-library worker entries automatically link the standard pthread
 symbols from libc.so.6. Foreign and raw indirect calls anchor and align their
-actual stack before a System V call and restore it exactly afterward.
-Native integer task addresses may be passed as explicitly unsafe matching C
-callbacks. `cfn(task)` emits a native C ABI adapter for an already defined task,
-including separate integer/XMM argument classes and f32/f64 results. It requires
+actual stack before a foreign call and restore it exactly afterward.
+Use `cfn(task)` for callbacks on ARM64: raw native task addresses use Sovren's
+stack argument convention. `addr_of task` also emits the adapter in an ARM64
+program with extern declarations. On x86-64, matching native integer task
+addresses may also be used as explicitly unsafe C callbacks. `cfn(task)` emits a native C ABI
+adapter for an already defined task, including separate integer/SIMD argument
+classes and f32/f64 results. It requires
 an `unsafe:` scope. The returned explicit address has the declared task's fixed
 scalar signature; a foreign caller must honor that signature and lifetime.
 
@@ -787,12 +791,16 @@ ordering rule above. A text reinterpretation never formats a number; printing
 an address in the unmapped low page takes a checked trap before dereferencing.
 This guard does not make arbitrary raw pointers safe.
 
-Native ARM64 supports untyped integer `try`, `raise`, and `except` using normal
-return propagation. It runs each frame's deferred statements, scoped arena
-cleanup, and canary checks. A catch binding ends with its handler's scope, and
-a deferred callee that may raise is rejected. Uncaught exceptions on both ISAs
-exit with status 79 and the fixed diagnostic `sovren: uncaught exception` on
-stderr. Exception payloads are not printed on this path. ARM64 typed exception
-payloads and native OS-thread exception isolation require separate qualification.
+Native ARM64 supports `try`, `raise`, and `except` with typed integer, f32,
+and owned enum payloads using normal return propagation. It runs each frame's
+deferred statements, scoped arena cleanup, and canary checks. A catch binding
+ends with its handler's scope, and a deferred callee that may raise is rejected.
+Uncaught exceptions on both ISAs exit with status 79 and the fixed diagnostic
+`sovren: uncaught exception` on stderr. Exception payloads are not printed on
+this path. ARM64 typed propagation, scoped payload lifetime, worker exception
+isolation, strict UTF-8 scalar validation, and bounded C ABI calls/callbacks are
+qualified under QEMU by `tools/fast/l12_arm64_parity.py`; see
+[docs/ARM64_PARITY.md](docs/ARM64_PARITY.md) for the exact scope. This does not
+establish native ARM64 hardware or general C++/foreign exception unwinding.
 The retained historical oracles remain recorded alongside these explicit
 canonical contracts in the conformance evidence.

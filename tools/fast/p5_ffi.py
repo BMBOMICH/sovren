@@ -2,6 +2,7 @@
 """Fresh C ABI interop and dynamic loader RELRO/NOW gate."""
 import os
 import signal
+import shlex
 import struct
 import subprocess
 import sys
@@ -11,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import p5_values as v
 v.CASES.clear()
 v.GATE_SOURCE=Path(__file__)
-v.GATE_SCOPE='Linux x86-64 scalar SysV C ABI, .so linking and GNU_RELRO/BIND_NOW'
+v.GATE_SCOPE='Linux x86-64 scalar C ABI, .so linking and GNU_RELRO/BIND_NOW'
 C = r'''#define _GNU_SOURCE
 #include <stdint.h>
 #include <stdlib.h>
@@ -38,6 +39,33 @@ static _Thread_local int64_t thread_value;
 int64_t c_tls(int64_t value) { thread_value=value; usleep(10000); return thread_value; }
 int64_t c_malloc(int64_t value) { int64_t *p=malloc(sizeof *p); if(!p) return -1; *p=value; int64_t result=*p; free(p); return result; }
 
+int64_t c_stack_aligned(int64_t x) {
+ uintptr_t p;
+#if defined(__aarch64__)
+ __asm__ volatile("mov %0, sp" : "=r"(p));
+#else
+ __asm__ volatile("mov %%rsp, %0" : "=r"(p));
+#endif
+ return (p & 15)==0 && x==42;
+}
+int64_t c_preserved(int64_t (*f)(int64_t)) {
+#if defined(__aarch64__)
+ register uint64_t a __asm__("x19")=0x1122334455667788;
+ register uint64_t b __asm__("x20")=0x2233445566778899;
+ register uint64_t c __asm__("x21")=0x33445566778899aa;
+ register uint64_t d __asm__("x28")=0x445566778899aabb;
+#else
+ register uint64_t a __asm__("r12")=0x1122334455667788;
+ register uint64_t b __asm__("r13")=0x2233445566778899;
+ register uint64_t c __asm__("r14")=0x33445566778899aa;
+ register uint64_t d __asm__("r15")=0x445566778899aabb;
+#endif
+ __asm__ volatile("" : "+r"(a),"+r"(b),"+r"(c),"+r"(d));
+ int64_t result=f(41);
+ __asm__ volatile("" : "+r"(a),"+r"(b),"+r"(c),"+r"(d));
+ return result==42 && a==0x1122334455667788 && b==0x2233445566778899 && c==0x33445566778899aa && d==0x445566778899aabb;
+}
+
 float c_cbfloat(float (*f)(float,float)) { return f(20.5f,21.5f); }
 double c_cbmix(double (*f)(int32_t,float,double)) { return f(10,11.5f,20.5); }
 static int probe(struct dl_phdr_info *p, size_t n, void *arg) {
@@ -59,10 +87,19 @@ int64_t c_relro(void) {
 '''
 
 def main():
+ compiler=v.ROOT/'compilers/linux/compiler'
+ if '--compiler' in sys.argv:
+  compiler=(v.ROOT/sys.argv[sys.argv.index('--compiler')+1]).resolve()
+ compiler_runner=shlex.split(sys.argv[sys.argv.index('--compiler-runner')+1]) if '--compiler-runner' in sys.argv else []
+ machine=struct.unpack_from('<H',compiler.read_bytes(),18)[0]
+ assert machine in (62,183),f'unsupported ELF machine {machine}'
+ cc=os.environ.get('CC','aarch64-linux-gnu-gcc' if machine==183 else 'gcc')
+ deadline=float(sys.argv[sys.argv.index('--timeout')+1]) if '--timeout' in sys.argv else 4
+ assert 0 < deadline <= 60, 'timeout must be in (0,60]'
  with tempfile.TemporaryDirectory(prefix='sov-wt7-ffi-') as directory:
   root=Path(directory); source=root/'interop.c'; lib=root/'interop.so'
   source.write_text(C)
-  c=subprocess.run([os.environ.get('CC','gcc'),'-shared','-fPIC',str(source),'-o',str(lib)],capture_output=True,timeout=4)
+  c=subprocess.run([cc,'-shared','-fPIC',str(source),'-o',str(lib)],capture_output=True,timeout=deadline)
   if c.returncode:
    raise RuntimeError(c.stderr.decode())
   def decl(name,args,ret): return f'extern "{lib}" {name} {args} returns {ret}\n'
@@ -92,16 +129,16 @@ def main():
   v.case('C-callback-nested-malloc',decl('c_callback','callback i64 value i64','i64')+decl('c_malloc','a i64','i64')+'native value:\n    unsafe:\n        return c_malloc(value)\nmain:\n    unsafe:\n        print c_callback(cfn(native),42)\n','42\n')
   v.case('C-primitive-name-binding',decl('send','value i64','i64')+v.main_body('unsafe:\n    print send(41)'),'42\n')
   v.case('C-standard-pthread-declaration','extern "libc.so.6" pthread_join thread i64 result i64 returns i32\n'+decl('c_i64','a i64','i64')+'worker value:\n    unsafe:\n        return c_i64(value)\nmain:\n    t: spawn(worker,42)\n    print join(t)\n','42\n')
+  v.case('C-stack-alignment',decl('c_stack_aligned','value i64','i64')+'main:\n    unsafe:\n        print 1 + c_stack_aligned(42)\n','2\n')
+  v.case('C-callback-preserved-registers',decl('c_preserved','callback i64','i64')+decl('c_malloc','value i64','i64')+'native value:\n    a: value + 1\n    b: value + 2\n    c: value + 3\n    d: value + 4\n    unsafe:\n        result: c_malloc(42)\n    return result + (a + b + c + d) - (value * 4 + 10)\nmain:\n    unsafe:\n        print c_preserved(cfn(native))\n','1\n')
   # Structural checks use a fresh image, then actual loader protection is
   # independently exercised above by a child attempting a RELRO write.
-  compiler=v.ROOT/'compilers/linux/compiler'
-  if '--compiler' in sys.argv:
-   compiler=(v.ROOT/sys.argv[sys.argv.index('--compiler')+1]).resolve()
   program=root/'structural.sov'; binary=root/'structural'
   program.write_text(decl('c_i64','a i64','i64')+'main:\n    unsafe:\n        print c_i64(42)\n')
-  c=subprocess.run([str(compiler),str(program),'-o',str(binary)],capture_output=True,timeout=4,cwd=v.ROOT)
+  c=subprocess.run([*compiler_runner,str(compiler),str(program),'-o',str(binary)],capture_output=True,timeout=deadline,cwd=v.ROOT)
   assert c.returncode==0,c.stderr
-  data=binary.read_bytes();off=struct.unpack_from('<Q',data,32)[0];ent,num=struct.unpack_from('<HH',data,54)
+  data=binary.read_bytes();assert struct.unpack_from('<H',data,18)[0]==machine
+  off=struct.unpack_from('<Q',data,32)[0];ent,num=struct.unpack_from('<HH',data,54)
   ph=[struct.unpack_from('<IIQQQQQQ',data,off+i*ent) for i in range(num)]
   assert any(p[0]==3 for p in ph),'PT_INTERP missing'
   relro=next(p for p in ph if p[0]==0x6474e552)

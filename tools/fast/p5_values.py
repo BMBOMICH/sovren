@@ -129,6 +129,16 @@ case('utf8-index-high',UTF.replace('print t[0]','print t[2]'),rc=76)
 case('utf8-immutable',UTF+'    t[0]: 1\n',reject=True)
 case('utf8-kind-required',main_body('t: utf8(42)'),reject=True)
 
+# Every UTF-8 width boundary, including U+0000, noncharacters, and U+10FFFF.
+for i,scalar in enumerate([0,127,128,2047,2048,55295,57344,65535,65536,1114111]):
+    encoded=chr(scalar).encode('utf-8')
+    body=f'b: array(u8,{len(encoded)})\n'+''.join(f'b[{i}]: u8({value})\n' for i,value in enumerate(encoded))
+    body+='t: utf8(b)\nprint t.len\nprint t.chars\nprint t[0]'
+    case('utf8-scalar-boundary-'+str(i),main_body(body),f'{len(encoded)}\n1\n{scalar}\n')
+for i,encoded in enumerate([[240],[240,159],[240,159,152],[240,128,128,128],[237,191,191],[244,144,128,128],[254],[255]]):
+    body=f'b: array(u8,{len(encoded)})\n'+''.join(f'b[{i}]: u8({value})\n' for i,value in enumerate(encoded))+'t: utf8(b)'
+    case('utf8-invalid-boundary-'+str(i),main_body(body),rc=76)
+
 
 case('function-reference','plus x:\n    return x + 1\n'+main_body('f: fn(plus)\nprint f(41)'),'42\n')
 case('function-reference-param','plus x:\n    return x + 1\napply f fn[plus] x:\n    return f(x)\n'+main_body('f: fn(plus)\nprint apply(f,41)'),'42\n')
@@ -219,7 +229,9 @@ def main():
     parser.add_argument('--shard',default='1/1')
     parser.add_argument('--case',action='append',dest='names')
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--timeout',type=float,default=4,help='Per compiler/target child deadline in seconds')
     args=parser.parse_args()
+    assert 0 < args.timeout <= 60, 'timeout must be in (0,60]'
     part,total=map(int,args.shard.split('/'))
     assert 1 <= part <= total
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
@@ -245,14 +257,14 @@ def main():
             result=None
             error=None
             try:
-                build=subprocess.run([*compiler_runner,str(compiler),str(path),'-o',str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
+                build=subprocess.run([*compiler_runner,str(compiler),str(path),'-o',str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
                 if reject:
                     ok=build.returncode==2 and b'error:' in build.stderr and not binary.exists()
                     result=build
                 elif build.returncode:
                     ok=False; result=build
                 else:
-                    result=subprocess.run([*runner,str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=4)
+                    result=subprocess.run([*runner,str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
                     if trap:
                         ok=result.returncode in ((-signal.SIGILL,-signal.SIGABRT,-signal.SIGTRAP) if runner else (-signal.SIGILL,-signal.SIGABRT))
                     elif rc:
@@ -273,7 +285,7 @@ def main():
                 print('FAIL',name, error or ('rc '+str(result.returncode)+' stdout '+repr(result.stdout[:250])+' stderr '+repr(result.stderr[:400])),flush=True)
     if args.output:
         report={'schema':1,'scope':GATE_SCOPE.replace('Linux x86-64','Linux ARM64 under QEMU' if runner else 'Linux x86-64'),
-                'runner':runner,'compiler_runner':compiler_runner,
+                'runner':runner,'compiler_runner':compiler_runner,'child_timeout_seconds':args.timeout,
                 'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 'gate_sha256':hashlib.sha256(GATE_SOURCE.read_bytes()).hexdigest(),
                 'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
