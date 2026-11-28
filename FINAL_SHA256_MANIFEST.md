@@ -1,6 +1,6 @@
 # Final SHA-256 manifest
 
-Generated from live main commit e0f3d7e049b2f7722ffb661232feb28f9b0e8ba9 on 2026-11-28.
+Generated from live main commit `af9d50aefeea37707da79706294c5484660a1974` on 2026-11-28.
 
 Every row is computed from exact current bytes; no line-ending normalization is applied. The live artifact and evidence inventories below are the source of the R13 hash audit.
 
@@ -68,9 +68,9 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | compilers/linux/arm64-shared-object/compiler | 567074 | 3605a5f6cea83eeaec105eb08c3c038b3fa2313da22a0f69e5aa9b7444dccc9e |
 | compilers/linux/arm64/.build-failed | 13 | 637578f64218650d2b23b44cddbbfb95420d46a047154def48c17510b1a03353 |
 | compilers/linux/arm64/compiler | 566063 | 25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba |
-| compilers/linux/arm64/compiler.arm64 | 1016516 | 766355c97eb1dfb9cf90068e9e18a31d9aef5996a9c75d58f9bff328af85efca |
+| compilers/linux/arm64/compiler.arm64 | 1003448 | a0a06413219129f1ba7d3237ae32bc7c25bb926317931d07ee7f1e175f8409aa |
 | compilers/linux/arm64/compiler.hosted | 566063 | 25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba |
-| compilers/linux/compiler | 1514004 | 07af383c66c3dac6ba1f32ae7e3c2b406cf463edcdd43033bea72050be627a5a |
+| compilers/linux/compiler | 1471812 | a79d9106f6da4a42893f56dd4bf84c211956f2a1ac7b0e6d1b0e58a5134513d4 |
 | compilers/linux/compiler.old-cport | 320304 | 4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7 |
 | compilers/linux/compiler.sov | 332280 | 6715a91f83e567e898c156fd4a573542a10f028fd5ec4216d0c55c9e5ab43bfa |
 | compilers/linux/launcher | 44026 | 1638da621f25faace67175e6450cacc1e876d3963f89c650c6847391c416a0cf |
@@ -366,7 +366,7 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | compilers/operating-systems/sovrenos/syntax.sov | 31358 | fbd04f914659d456cf2083e9fc4a2467dd273751c641db1076bcb94b644c0cda |
 | compilers/operating-systems/sovrenos/syntax_native.sov | 15975 | 035d3f6399791d93d7230de6fbf639ebd3121a2303661ea3346fee1575e8313f |
 | compilers/operating-systems/sovrenos/uscan_native.sov | 5269 | 38693e3b5adfb00a999c90280111b4048800b41cbef6a89b151ab4f5d852b9f3 |
-| compilers/registry.json | 166360 | 7f3c8d00f74a983e8cd7e22f2b937401f416f17125c8cf7cea6a3bc6d4e65eb8 |
+| compilers/registry.json | 166360 | 92b12a4265995ccab474cb46ec76229b0d38572b0aee612109182ff1a232dbed |
 | compilers/required-matrix.json | 1758 | 475286f4536a93b20d539332e6c4603c25ee914caecbc8c11e33c8cc41eb4f7a |
 | compilers/shared/body_facts.sov | 4735 | 51441d37457309cc5f2d78c0aff026d1e14fb31b95c0abe1604827dfcd488d60 |
 | compilers/shared/bodyfacts_native.sov | 2934 | ed40e40e4abe591304e371c65f6e369d88960a9f4ed889985712259e7b8abb7d |
@@ -504,7 +504,7 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | library/core/arena.sov | 369 | 222f5da9dc0a769711309756a8f2f8775acc3ffb43d11d7face9c98e4a1e4f8f |
 | library/core/arg.sov | 982 | 763cc29cc527f574d34174e07b22c3b475f9b4c2d22fe35bd404f3fa17c6d09a |
 | library/core/base.sov | 33 | 657c8a35231d870816cb6a9802b3e6970e562f075c8b45bc9ec43833810b39ff |
-| library/core/bit32.sov | 702 | 0de841e46dc9c8617e5ed5f7a17357293f30ce5c4cf9dfd9d771efcba904f98a |
+| library/core/bit32.sov | 744 | 3a76880a86e2890bb454ec2db5871ac0462f5fc20c91fa8430237d93d93b6d8d |
 | library/core/bit64.sov | 640 | 0d18a6d5f9e56284f09d3d78950e4c6c10a234c43dd0e527fdcf3790d817d9fe |
 | library/core/block.sov | 500 | 2d18ae274a291e6e84b5ec46ae71814ca4b7e63a7ebd1ff5c1d951dcfc475a63 |
 | library/core/bounds.sov | 2024 | bdb61c1471d567b8cb0df80d948b0ed08d6124e49ebc59804c7d6c2c5f7b33e1 |
@@ -568,7 +568,7 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | library/crypto/UNICODE_LICENSE.txt | 1995 | e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96 |
 | library/crypto/aes.sov | 21653 | 4be1ccf8a731531461ed4be8d499955600bc8d4e3a6fe82373ba88c491cbbb29 |
 | library/crypto/auth.sov | 4050 | bab0b5d8ad2164441ab8b9bc3548c22572cb9921e79cae845211c0bcb57409b4 |
-| library/crypto/chacha20.sov | 4750 | 740aeb805e86c48d167781965ffdc8f6cac6127895b15db57b2209346442b33d |
+| library/crypto/chacha20.sov | 4778 | c4b947d15c1b0ddd7d9041bd250b0399c318a96884c2ea197a2ffee931d2c290 |
 | library/crypto/chachapoly.sov | 3841 | 4533ba7b34d165016da23a748c4ffb9aeac1f31cae46648badbfe2eede20c2c4 |
 | library/crypto/crc32.sov | 2196 | 64617f67b8f339cf6886f498e9d06d895af9a1cc3dd88a1670b5300870b14522 |
 | library/crypto/ed25519.sov | 27819 | 35773e33eb17c630423eefb04991f31a8ee7603a1be7333591e295ce5f13c268 |
@@ -936,13 +936,13 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | library/x86.sov | 13 | b11d06f158fba4d02eeeb2cac604a4b7ca6c6843d2796fa715200af0a4d8f5b7 |
 | library/x86os.sov | 13 | fc3817b3f3e7a9ac34a52b9aa5dc5235bdef3634b60dea04bdb58cd12f3a99a5 |
 | library/zzprobe.sov | 17 | 557eb40112f9dc10e11e9f7ba5d398fe3e17c27eebf743568343623969465756 |
-| release-files.json | 2737 | 49c8ca7ecb3fbf7362ac60cdab7d744ace4bb37f027f85b29528ef3b949be94f |
+| release-files.json | 2737 | 9a6058e5c3a9f68c143b5e804c755c4b9abb0ade9d1c65cafedd25047208aaba |
 | runtime.sov | 43642 | 5a4028275aed5fa503de1d2ebf08ecd44b1f55f01adf73d50d14b1643848090d |
 | sov | 107 | 23786996db1dc61d4d3a37c75119885f2c1b31f57e33b6eba882a77bf4bddf69 |
 | sovren-libraries.lock | 48210 | 8575a2ff02810c94b2a3b530a7eaa16983b74676a6002dc6f2feb56dbbfea390 |
 | sovren-libraries/registry.json | 100484 | 6f14193ea69c8c8c8d91c83817d4cd2670fa688ff2b7cde360c4b167a6cfe54d |
-| tools/fast/native_core.sov | 1585505 | 08665b7db54fdbc84215f8a3512ea6e8cc7860b419ce309547f7754d10ab7311 |
-| tools/fast/native_core_arm64.sov | 557564 | 5c90455e5451877be6650bdca9030f8668f45d0ffdb5762b4a3e73b2047119dc |
+| tools/fast/native_core.sov | 1585380 | 73c24056fcfc6ba69d1b328a4bf7b3f6001d231977b175ed9091dbb12c8374c2 |
+| tools/fast/native_core_arm64.sov | 558213 | 568da1d909042e72195a7c005098be363c1c9251990ca35b63367a59e18b15b3 |
 | tools/fast/rt.sov | 86473 | d7cee3773fc2a0a17a6b6258aa9e5ad82647d0e2cd4b3c87e61553a3e3b8a143 |
 | tools/fast/rt_arm64.sov | 87573 | 67c0b42682aee9cd8861f41c636042dd140e1e03123b50ce7f0631f2a5a82b7d |
 
@@ -965,8 +965,11 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | tools/fast/evidence/D8-2026-11-28.json | 231 | 4e4ad53ac8b38a646a66820052c25210faa58816386f2b4251249dd1e77fd7b3 |
 | tools/fast/evidence/E2-2026-11-28.json | 40400 | 51686b030f749a0ae2966cdd4e3c4faa48affc2f2b8f9d211caa349a00580c09 |
 | tools/fast/evidence/E3-2026-11-28.json | 41178 | cdddde9f36abe3d34c8e3c46f67379f34897f2822105d50b2b6239bdbe8439ec |
-| tools/fast/evidence/E4-2026-11-28.json | 9982 | 7029fc3f5292a9492325dadaa6b447fa0fe8da016e826d11dbf40c9daa786b98 |
+| tools/fast/evidence/E4-2026-11-28.json | 19148 | 2ea840e89aceb221e98ecabbc9a1bac57277094d138e5e99f550ce78c7a8bb33 |
 | tools/fast/evidence/E5-2026-11-28.json | 32706 | f60a6046c3ee863778dface990a20825ed4ed98a339399c5fc334004d72a8e75 |
+| tools/fast/evidence/E6-2026-11-28.json | 677681 | 42459be2a25eed5165536822cb9ff55c427645a2300649f47718abca3875d7ef |
+| tools/fast/evidence/E7-2026-11-28.json | 140183 | b99da2b7f6eafb662d37f2a9b5017b09d63dbbc05926223a3bf162fc1ad923a8 |
+| tools/fast/evidence/E8-2026-11-28.json | 33598 | 2f28f52e4fc51e6ac82503bb4faa766e02f9fac33af88b12f3e6d3fbc79d7d55 |
 | tools/fast/evidence/L10-2026-11-28.json | 2117 | 453889d82933d0c7c45838fd5a5ed341d844169c842703e98e5b03cff50bdd54 |
 | tools/fast/evidence/L11-2026-11-28.json | 2483 | 6a1550e5c449d94f9c5a2ba0e386da93ba089b9464b5cf8e8eb522b549038df3 |
 | tools/fast/evidence/L12-2026-11-28.json | 20990 | 66713a402b94e6d63b1dd1ddaf4911929e6c48d538b18716e86466c5dabe2257 |
@@ -996,7 +999,7 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | tools/fast/evidence/R12-2026-11-28/local.json | 6235 | 523fd27cce5d88301342860d4ad6c1fdce8d258560c2c4d0ec7bae74af8b1d64 |
 | tools/fast/evidence/R12-2026-11-28/physical-cores.json | 330 | 74f1905fec7d81bbd74a483c7d79b44e662e3f04d970534539c125d722edb863 |
 | tools/fast/evidence/R12-2026-11-28/probe.json | 6549 | c501a8b2a87d571b5254b456ac3f21875d3dc7dd79ae0c181d5fb673f5f78317 |
-| tools/fast/evidence/R13-2026-11-28.json | 4455 | 706ba95dc736af53d135c9796583ab7b1cd52faf360e9e093826c0933df069e2 |
+| tools/fast/evidence/R13-2026-11-28.json | 5267 | 37f867f659c1bd59adeb2b84fb1dff0f0d4d43acbdeb835eee588645be58a04b |
 | tools/fast/evidence/R14b-2026-11-28.json | 1924 | 71f6c3cb2278d2f70622742d4b28c413e01b0c517ac3bc5629c7024a3ae196c5 |
 | tools/fast/evidence/R16-2026-11-28.json | 41287 | 7e4e207b99b2ba2363826b06d9580ff09457029902fc3893b5e01485a583ce5d |
 | tools/fast/evidence/R16-2026-11-28/runs/run-1.json | 28478 | 90962ac0ca6121a4b4f60c8b7aa1d1f182a4f43d005f8a395ba67bdbf8377fbe |
@@ -1079,6 +1082,7 @@ Every row is computed from exact current bytes; no line-ending normalization is 
 | tools/fast/evidence/T5-cfi-2026-11-28.json | 1686 | 6a072e86e6db09e7a7ab8bfb7fd4b8f77524218c64014d5661384bbe58d7ecf0 |
 | tools/fast/evidence/T5-control-2026-11-28.json | 3244 | cb6301579dc9369b2b021295b536a6c0dae3387224b72bcfe8290c9f3477f57f |
 | tools/fast/evidence/T5-semantics-2026-11-28.json | 31463 | 68df1b4fef17d673701c80b1a1a221324120e6c6edcd6e3cd8b1aea9c4b80872 |
+| tools/fast/evidence/T6-2026-11-28.json | 6549 | 5d91995780064f54368b50ed7b4aa2a16051367c11534add526213ec03cde958 |
 | tools/fast/evidence/Z2-2026-11-28.json | 3043 | f0ebad0b4ea6abca37b3b517daabb21b4bb378cfd48df03a578e79c81d5879ac |
 | tools/fast/evidence/Z3-2026-11-28.json | 22174 | dd4e4bcac3abe468f1e3cc8787e0c6976fa33c0ba5e5ca58d3cdf709448f2ae6 |
 | tools/fast/evidence/Z4-2026-11-28.json | 5190 | 3fc76c7c84e256d31540021b9b2289de1475a264c58d4d7baf302dc7eb915649 |
