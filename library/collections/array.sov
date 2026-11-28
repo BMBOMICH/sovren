@@ -24,16 +24,17 @@ arr_fill a v:
         return a
 arr_sum a:
     unsafe:
-        return _sov_arr_sum(a)
+        n: peek_i64(a, 0)
+        data: a + 8
+        i: 0
+        total: 0
+        as long as i < n
+            total: wrap_add(total, peek_i64(data, i * 8))
+            i: i + 1
+        return total
 _sov_arr_sum a:
     unsafe:
-        t: 0
-        n: arr_len(a)
-        i: 0
-        as long as i < n
-            t: t + peek_i64(a, 8 + i * 8)
-            i: i + 1
-        return t
+        return arr_sum(a)
 arr_max a:
     unsafe:
         if arr_len(a) is 0

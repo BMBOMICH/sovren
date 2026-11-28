@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pinned E1 array_sum gate with baseline and optimized compiler lanes."""
+import argparse
 import hashlib
+import struct
 import json
 import os
 import platform
@@ -13,11 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "compilers/linux/compiler"
-COMPILER_SOURCE = ROOT / "compilers/linux/compiler.sov"
+COMPILER_SOURCE = ROOT / "tools/fast/native_core.sov"
 BASELINE_SOURCE = ROOT / "tests/exec/array_sum_100m_baseline.sov"
 OPTIMIZED_SOURCE = ROOT / "tests/exec/array_sum_100m.sov"
 EXPECTED = "49950000000\n"
-SAMPLES = 3
+SAMPLES = 7
+CPU = min(os.sched_getaffinity(0))
 EVIDENCE = ROOT / "tools/fast/evidence/e1-2026-11-28.json"
 
 
@@ -41,7 +44,7 @@ def build(command, cwd=ROOT):
 
 
 def sample(binary):
-    command = ["taskset", "-c", "0", str(binary)]
+    command = ["taskset", "-c", str(CPU), str(binary)]
     start = time.perf_counter_ns()
     p = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
     elapsed = time.perf_counter_ns() - start
@@ -65,14 +68,16 @@ def cpu_model():
 def main():
     if platform.system() != "Linux":
         raise SystemExit("E1 gate requires Linux taskset")
-    EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=EVIDENCE)
+    evidence = parser.parse_args().output
+    evidence.parent.mkdir(parents=True, exist_ok=True)
     source_hashes = {
         rel: sha(ROOT / rel)
         for rel in (
             "library/array.sov",
-            "compilers/shared/cx86_p1.sov",
-            "compilers/shared/cx86_p3.sov",
-            "compilers/shared/cx86_p6.sov",
+            "library/collections/array.sov",
+            "tools/fast/kernels_loop.S",
         )
     }
     lanes = {"baseline": [], "optimized": []}
@@ -82,15 +87,32 @@ def main():
         compiler = t / "compiler"
         baseline = t / "array_sum_baseline"
         optimized = t / "array_sum_optimized"
-        compiler_build = [SEED, COMPILER_SOURCE, "-o", compiler]
+        compiler_build = [SEED, COMPILER_SOURCE, "-o", compiler, "--unsafe", "--allow-fs"]
         baseline_build = [SEED, BASELINE_SOURCE, "-o", baseline]
         optimized_build = [compiler, OPTIMIZED_SOURCE, "-o", optimized]
         build(compiler_build)
+        assert compiler.read_bytes() == SEED.read_bytes(), "rebuilt compiler differs from shipped image"
         compiler.chmod(0o755)
         build(baseline_build)
         baseline.chmod(0o755)
         build(optimized_build)
         optimized.chmod(0o755)
+        probe = t / "symbols"
+        dbg = build([SEED, OPTIMIZED_SOURCE, "--debug-symbols", "-o", probe]).stdout.splitlines()
+        assert dbg[0] == "SOVDBG1" and (len(dbg) - 2) % 3 == 0
+        syms = sorted((int(dbg[i + 2]), dbg[i]) for i in range(2, len(dbg), 3))
+        start = next(addr for addr, name in syms if name == "arr_sum")
+        end = min([addr for addr, _ in syms if addr > start] + [int(dbg[1])])
+        blob = probe.read_bytes()
+        entry = struct.unpack_from("<Q", blob, 24)[0]
+        body = blob[entry + start:entry + end]
+        # Require the four independent AVX2 memory additions in the array task.
+        assert all(bytes.fromhex(code) in body for code in (
+            "c4a17dd404d7", "c4a175d44cd720", "c4210dd474d740", "c42105d47cd760"))
+        oracle = t / "edge-cases"
+        build([SEED, ROOT / "tests/exec/array_sum.sov", "-o", oracle])
+        expected = list(range(17))
+        assert build([oracle]).stdout.splitlines() == [str(n*(n+1)//2) for n in expected] + ["-7", "-9223372036854775808"]
         images = {"baseline": baseline, "optimized": optimized}
         hashes = {
             "baseline": sha(SEED),
@@ -100,7 +122,7 @@ def main():
             {
                 "tests/exec/array_sum_100m_baseline.sov": sha(BASELINE_SOURCE),
                 "tests/exec/array_sum_100m.sov": sha(OPTIMIZED_SOURCE),
-                "compilers/linux/compiler.sov": sha(COMPILER_SOURCE),
+                "tools/fast/native_core.sov": sha(COMPILER_SOURCE),
             }
         )
         commands = {
@@ -108,7 +130,7 @@ def main():
             "build_baseline": list(map(str, baseline_build)),
             "build_optimized": list(map(str, optimized_build)),
         }
-        run_commands = {k: ["taskset", "-c", "0", str(v)] for k, v in images.items()}
+        run_commands = {k: ["taskset", "-c", str(CPU), str(v)] for k, v in images.items()}
         commands["run"] = run_commands
         for index in range(SAMPLES):
             order = ("baseline", "optimized") if index % 2 == 0 else ("optimized", "baseline")
@@ -131,8 +153,11 @@ def main():
             "uname": list(platform.uname()),
             "cpu_model": cpu_model(),
         },
-        "cpu_pin": "taskset -c 0",
+        "cpu_pin": CPU,
         "sample_count_per_lane": SAMPLES,
+        "compiler_sha256": sha(SEED),
+        "vectorized_function": "arr_sum",
+        "note": "100 source-level reductions of one immutable payload; loop-invariant code may run once.",
         "samples_ns": lanes,
         "median_ns": medians,
         "median_ms": {k: round(v / 1000000, 3) for k, v in medians.items()},
@@ -140,9 +165,9 @@ def main():
         "target_ms": [9, 15],
         "target_met": medians["optimized"] <= 15000000,
         "expected_stdout": EXPECTED.rstrip("\n"),
-        "artifact_path": EVIDENCE.relative_to(ROOT).as_posix(),
+        "artifact_path": str(evidence),
     }
-    EVIDENCE.write_text(json.dumps(result, indent=2) + "\n")
+    evidence.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     if not result["target_met"]:
         raise SystemExit("E1 target failed: optimized median exceeds 15 ms")
