@@ -345,9 +345,11 @@ web_request_ctx tc url body post:
 # A new context has no trust anchors. Call tl_trust_add on a caller-owned
 # context before HTTPS. The convenience entry points fail closed for HTTPS.
 web_get_ctx tc url:
-    return web_request_ctx(tc, url, "", 0)
+    unsafe:
+        return web_request_ctx(tc, url, "", 0)
 web_post_ctx tc url body:
-    return web_request_ctx(tc, url, body, 1)
+    unsafe:
+        return web_request_ctx(tc, url, body, 1)
 web_request url body post:
     unsafe:
         tc: tl_context_new()
@@ -355,6 +357,8 @@ web_request url body post:
         tl_context_free(tc)
         return result
 web_get url:
-    return web_request(url, "", 0)
+    unsafe:
+        return web_request(url, "", 0)
 web_post url body:
-    return web_request(url, body, 1)
+    unsafe:
+        return web_request(url, body, 1)

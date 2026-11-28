@@ -9,6 +9,7 @@ not a proof for all possible inputs. ELF segment protections are preserved.
 import argparse, re, struct, tempfile, subprocess
 from pathlib import Path
 from crypto_tls_gate import ROOT, run
+from fixture_source import unsafe_tasks
 
 WRAPPERS={
 'aes':("aes", """    rk: _sov_heap_alloc(240)
@@ -137,7 +138,7 @@ main:
     return 0
 """
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-taint-') as temp:
-        td=Path(temp);src=td/'taint.sov';elf=td/'taint';exe=td/'ctgrind';src.write_text(source)
+        td=Path(temp);src=td/'taint.sov';elf=td/'taint';exe=td/'ctgrind';src.write_text(unsafe_tasks(source))
         run([ROOT/'compilers/linux/compiler',src,'-o',elf])
         delta=int(run([elf]));blob=elf.read_bytes();mark=blob.index(b'WT5_EMITTED_SECRET_TAINT_ANCHOR');phoff=struct.unpack_from('<Q',blob,32)[0];size,count=struct.unpack_from('<HH',blob,54)
         addr=None

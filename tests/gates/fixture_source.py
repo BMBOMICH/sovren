@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-TASK = re.compile(r"^([A-Za-z_]\w*)(?: [^:\n]*)?:\s*$")
+TASK = re.compile(r"^(?:private )?([A-Za-z_]\w*)(?: [^:\n]*)?:\s*$")
 SAFE = set("wrap_add wrap_sub wrap_mul _sov_slice_new _sov_slice_len _sov_slice_sub _sov_slice_free _sov_secret_active _sov_secret_last_word _sov_secret_last_byte _sov_secret_wipe_failures".split())
 RAW = set("rt_fault_exit peek_byte peek_i64 peek_i32 peek_ptr poke_byte poke_i64 poke_i32 cfunc syscall addr_of arena_alloc atomic_add atomic_load atomic_store atomic_swap atomic_cas array_sum array_sum_i64 array_sum_f64 dot_product dot_product_i64 dot_product_f64 simd_strlen simd_copy simd_find simd_memmem simd_set simd_eq sw_sha256 hw_crc32 hw_sha256 hw_ecb_enc hw_ecb_dec hw_aesctr hw_chacha20 hw_matmul_f64 hw_sin_fma wipe".split())
 

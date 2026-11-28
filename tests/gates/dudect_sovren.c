@@ -11,6 +11,7 @@
 #include <ucontext.h>
 #define DUDECT_IMPLEMENTATION
 #include "fixtures/crypto/dudect.h"
+#include "emitted_x86_runtime.h"
 static uintptr_t target;
 /* The pinned compiler documents a conservative all-clobber internal ABI. */
 __attribute__((noinline)) static void invoke(void *p) {
@@ -49,6 +50,7 @@ int main(int argc,char **argv) {
     if((prot&(PROT_WRITE|PROT_EXEC))==(PROT_WRITE|PROT_EXEC)||mprotect(mem,sz,prot))return 11;
   }
   fclose(f);target=loadbase+strtoull(argv[2],NULL,0);
+  if(emitted_runtime_start())return 12;
   uint8_t warm[16]={0};invoke(warm);
   /* FIPS-197 SubBytes of an all-zero state must be 0x63 in all lanes. */
   static const uint8_t aes_zero[16]={0x66,0xe9,0x4b,0xd4,0xef,0x8a,0x2c,0x3b,0x88,0x4c,0xfa,0x59,0xca,0x34,0x2b,0x2e};
