@@ -13,7 +13,7 @@ def main():
     ap.add_argument("--output",required=True,type=Path)
     args=ap.parse_args();constrain();before=pins()
     system=platform.system();machine=platform.machine()
-    registry=json.loads((ROOT/"sovren-libraries/registry.json").read_bytes())
+    registry=json.loads((ROOT/"library/registry.json").read_bytes())
     remotes=subprocess.check_output(["git","remote"],cwd=ROOT,text=True).splitlines()
     observation=dict(system=system,machine=machine,kernel=platform.release(),
         native_linux_x64=system=="Linux" and machine in ("x86_64","AMD64"),

@@ -1,4 +1,4 @@
-> **Current inventory (2026-11-09):** 30 native compiler drivers and 10 WebAssembly variants are retained. Ancient evaluator/emitter targets, standalone IR and other transpilers were removed after a verified Desktop backup. Windows compiler binaries are currently missing; translation parity and full self-compilation remain unfinished. See [CURRENT_SCOPE.md](CURRENT_SCOPE.md). Earlier claims below are historical.
+> **Current inventory (2026-11-09):** 30 native compiler drivers and 10 WebAssembly variants are retained. Ancient evaluator/emitter targets, standalone IR and other transpilers were removed after a verified Desktop backup. Windows compiler binaries are currently missing; translation parity and full self-compilation remain unfinished. See [CURRENT_SCOPE.md](../../CURRENT_SCOPE.md). Earlier claims below are historical.
 
 # PURGE NOTICE (2026-10-25, Track 0.0)
 All cache machinery described below (artifact cache, .prebuilt, .ac/.ac.bin, .plk, .lsug/.sug/runtime.sug, state dumps, deep/.deepoc replay, prefix replay, cache flags) has been **fully removed from this tree** in Track 0.0; every compile is cold and no persisted intermediate can ever be produced again. Sections below are retained as dated history. See `work/attic/purge20261025/PURGE_REPORT.md`.
@@ -3666,7 +3666,7 @@ shared by every backend, with the same fresh-process gate per backend.
 
 ## B. SA_PARITY.md (verbatim)
 
-> **Current inventory (2026-11-09):** 30 native compiler drivers and 10 WebAssembly variants are retained. Ancient evaluator/emitter targets, standalone IR and other transpilers were removed after a verified Desktop backup. Windows compiler binaries are currently missing; translation parity and full self-compilation remain unfinished. See [CURRENT_SCOPE.md](CURRENT_SCOPE.md). Earlier claims below are historical.
+> **Current inventory (2026-11-09):** 30 native compiler drivers and 10 WebAssembly variants are retained. Ancient evaluator/emitter targets, standalone IR and other transpilers were removed after a verified Desktop backup. Windows compiler binaries are currently missing; translation parity and full self-compilation remain unfinished. See [CURRENT_SCOPE.md](../../CURRENT_SCOPE.md). Earlier claims below are historical.
 
 > **PASS 8 baseline update (2026-11-09, Asia/Baku).** With the user's explicit
 > full permission, the certified **C.2/C.3 `pull_uses` stable-chunk work-queue

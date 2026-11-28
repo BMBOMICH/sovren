@@ -50,7 +50,7 @@ Each process has a 15-second deadline and 1 GiB address-space ceiling; all three
 
 The registry contains twelve Apple IDs, ten `operating-systems/*` IDs (including MenuetOS), ten Wasm IDs, and seven other IDs. `windows-arm64` is absent from the registry and is an additional CI profile; it is tracked separately in R21.
 
-[Machine-readable result and all 39 driver/image hashes](tools/fast/evidence/R10-2026-11-28.json). Raw measured samples: [run 1](tools/fast/evidence/R10-2026-11-28/run-1.json), [run 2](tools/fast/evidence/R10-2026-11-28/run-2.json), [run 3](tools/fast/evidence/R10-2026-11-28/run-3.json).
+[Machine-readable result and all 39 driver/image hashes](../tools/fast/evidence/R10-2026-11-28.json). Raw measured samples: [run 1](../tools/fast/evidence/R10-2026-11-28/run-1.json), [run 2](../tools/fast/evidence/R10-2026-11-28/run-2.json), [run 3](../tools/fast/evidence/R10-2026-11-28/run-3.json).
 
 No native execution is inferred from historical registry certification flags, queued CI, signature structure, successful emission, or a Linux trap-rewritten harness.
 

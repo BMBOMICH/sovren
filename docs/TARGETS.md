@@ -28,4 +28,4 @@ Older registry certifications refer to historical artifact hashes.
 | Other retained targets | See the evidence | Native target OS execution remains unverified |
 
 Use `sov targets` for driver routing names. For fresh details, see
-[the final verification matrix](FINAL_VERIFICATION_MATRIX.md).
+[the final verification matrix](../FINAL_VERIFICATION_MATRIX.md).

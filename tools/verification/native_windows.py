@@ -16,14 +16,14 @@ def input_pins(root):
     # Cover every archive member as well as the verifier itself. Generated
     # documents are real package inputs too; their absence from this identity
     # would silently qualify a different archive after release rendering.
-    names = {"release-files.json", "sovren-libraries.lock", "install.ps1", "install.sh",
+    names = {"release-files.json", "library/stdlib.lock", "install.ps1", "install.sh",
              "tools/install_local.py", "tools/release/archive.py", "tools/release/install.py",
-             "tools/verification/native_windows.py", "LICENSE", "README.md", "TARGETS.md",
-             "FINAL_VERIFICATION_MATRIX.md", "THREAT_MODEL.md"}
+             "tools/verification/native_windows.py", "LICENSE", "README.md", "docs/TARGETS.md",
+             "FINAL_VERIFICATION_MATRIX.md", "docs/THREAT_MODEL.md"}
     release = json.loads((root / "release-files.json").read_bytes())
     names.update(release["common"])
     names.update(release["profiles"]["windows-x64"])
-    names.update(json.loads((root / "sovren-libraries.lock").read_bytes())["files"])
+    names.update(json.loads((root / "library/stdlib.lock").read_bytes())["files"])
     return {name: sha((root / name).read_bytes()) for name in sorted(names)}
 
 def memory_job():

@@ -6,7 +6,7 @@ process, and prints one line per check with its wall time.  No disk cache is
 consulted or written: every check recompiles from source.
 
 The 6-minute master_gate.py --quick is deliberately NOT part of this sweep; the
-contract is a targeted check per change (see 04_MASTER_PLAN.md §1 rules).
+contract is a targeted check per change (see docs/archive/04_MASTER_PLAN.md §1 rules).
 
 Usage:
   tools/fast/fast_verify.py            # all checks
