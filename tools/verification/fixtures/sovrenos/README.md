@@ -20,9 +20,9 @@ attempts. Missing support or exhausted retries traps before entering main.
 The emulated CPU explicitly exposes RDRAND. No deterministic entropy fallback
 is accepted. This does not constitute a hardware entropy quality measurement.
 
-The scalar and protected-frame fixtures have exact stdout and process-exit
-oracles. The extended fixture additionally requires argv, anonymous mapping,
-loads/stores, unmapping, and the native ENOSYS result. It is intentionally a
-strict failing gate until the hosted runtime has a supported native TLS and
-sandbox initialization path. Exit 78 is a failure, not a successful ABI test.
-All three cases remain in the complete verification inventory.
+The scalar, protected-frame, and extended-ABI fixtures have exact stdout and
+process-exit oracles. The extended case verifies argv, anonymous mapping,
+loads/stores, unmapping, and the native ENOSYS result under the local QEMU
+kernel with its explicit compatibility patch. All three cases passed three
+times on 2026-11-28; see the R9 evidence. This does not qualify SSE, hosted
+threads, native hardware, or an unmodified kernel.

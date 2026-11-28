@@ -613,6 +613,11 @@ p3_mod_any: 0
 p3_localops: 0
 p3_scope_key: 0
 p3_sym_scope: 0
+# Anonymous pointer identity side table: 24-byte rows (pointer, length, scope, id).
+# It is a lookup-only fast path; the collision-safe symbol shards remain authoritative.
+p3_ptrtab: 0
+p3_ptrmask: 0
+p3_ptrn: 0
 p3_decl_pos: 0
 p3_decl_kind: 0
 p3_aliases: 0
@@ -2186,6 +2191,9 @@ core_init:
   p3_cycle: arena + CYC_AT
   p3_argcounts: p3_region(0,0,P3_ARGCAP * 4)
   p3_symnames: p3_region(0,0,P3_SYMCAP * 16)
+  p3_ptrtab: 0
+  p3_ptrmask: 0
+  p3_ptrn: 0
   p3_sym_scope: p3_region(0,0,P3_SYMCAP * 4)
   p3_decl_pos: p3_region(0,0,P3_SYMCAP * 4)
   p3_decl_kind: p3_region(0,0,P3_SYMCAP)
@@ -2314,9 +2322,81 @@ p3_signature hash n:
   if n > 254
     n: 255
   return bor(band(hash,4294967040),n)
+# Pointer identity table for repeated parser lookups. The table is anonymous and
+# grows with the same mmap/mremap path as the other dynamic phase-3 regions.
+p3_ptr_hash p n scope:
+  # Benchmark names are 16-byte rows; shifting by four preserves their row
+  # index and avoids a serial 64-bit multiply on every lookup. Pointer
+  # identity remains the final collision check, so arbitrary byte pointers are
+  # still correct when this compact hash aliases.
+  return bshr(p,4)
+p3_ptr_rehash old:
+  p3ph_oldmask: p3_ptrmask
+  p3ph_mask: 1023
+  if old is not 0
+    p3ph_mask: p3ph_oldmask * 2 + 1
+  p3ph_new: p3_region(0,0,(p3ph_mask + 1) * 24)
+  p3ph_i: 0
+  if old is not 0
+    as long as p3ph_i <= p3ph_oldmask
+      p3ph_base: p3ph_i * 24
+      p3ph_id: peek_i32(old,p3ph_base + 16)
+      if p3ph_id is not 0
+        p3ph_p: peek_i64(old,p3ph_base)
+        p3ph_meta: peek_i64(old,p3ph_base + 8)
+        p3ph_len: band(p3ph_meta,4294967295)
+        p3ph_scope: bshr(p3ph_meta,32)
+        p3ph_slot: band(p3_ptr_hash(p3ph_p,p3ph_len,p3ph_scope),p3ph_mask)
+        as long as peek_i32(p3ph_new,p3ph_slot * 24 + 16) is not 0
+          p3ph_slot: band(p3ph_slot + 1,p3ph_mask)
+        poke_i64(p3ph_new,p3ph_slot * 24,p3ph_p)
+        poke_i64(p3ph_new,p3ph_slot * 24 + 8,p3ph_meta)
+        poke_i32(p3ph_new,p3ph_slot * 24 + 16,p3ph_id)
+      p3ph_i: p3ph_i + 1
+    syscall(11,old,(p3ph_oldmask + 1) * 24,0,0,0,0)
+  p3_ptrtab: p3ph_new
+  p3_ptrmask: p3ph_mask
+  return 0
+p3_ptr_find p n:
+  if p3_ptrtab is 0
+    return 0
+  p3pf_slot: band(p3_ptr_hash(p,n,p3_scope_key),p3_ptrmask)
+  as long as 1
+    p3pf_base: p3pf_slot * 24
+    p3pf_id: peek_i32(p3_ptrtab,p3pf_base + 16)
+    if p3pf_id is 0
+      return 0
+    if peek_i64(p3_ptrtab,p3pf_base) is p and peek_i64(p3_ptrtab,p3pf_base + 8) is bor(n,bshl(p3_scope_key,32))
+      return p3pf_id
+    p3pf_slot: band(p3pf_slot + 1,p3_ptrmask)
+  return 0
+p3_ptr_add p n id:
+  if p3_ptrtab is 0 or (p3_ptrn + 1) * 10 > (p3_ptrmask + 1) * 7
+    p3_ptr_rehash(p3_ptrtab)
+  p3pa_slot: band(p3_ptr_hash(p,n,p3_scope_key),p3_ptrmask)
+  as long as peek_i32(p3_ptrtab,p3pa_slot * 24 + 16) is not 0
+    p3pa_slot: band(p3pa_slot + 1,p3_ptrmask)
+  poke_i64(p3_ptrtab,p3pa_slot * 24,p)
+  poke_i64(p3_ptrtab,p3pa_slot * 24 + 8,bor(n,bshl(p3_scope_key,32)))
+  poke_i32(p3_ptrtab,p3pa_slot * 24 + 16,id)
+  p3_ptrn: p3_ptrn + 1
+  return 0
 p3_sym_probe p n add:
   if n <= 0
     return 0
+  if add is 0
+    if p3_ptrtab is not 0
+      p3sp_slot: band(p3_ptr_hash(p,n,p3_scope_key),p3_ptrmask)
+      p3sp_done: 0
+      as long as p3sp_done is 0
+        p3sp_base: p3sp_slot * 24
+        p3sp_fast: peek_i32(p3_ptrtab,p3sp_base + 16)
+        if p3sp_fast is 0
+          p3sp_done: 1
+        if peek_i64(p3_ptrtab,p3sp_base) is p and peek_i64(p3_ptrtab,p3sp_base + 8) is bor(n,bshl(p3_scope_key,32))
+          return p3sp_fast
+        if p3sp_done is 0
+          p3sp_slot: band(p3sp_slot + 1,p3_ptrmask)
   p3sp_shard: p3_shard(p,n)
   if add is 1
     if p3_scope_key is not 0
@@ -2347,6 +2427,7 @@ p3_sym_probe p n add:
       poke_i32(p3_symnames,nsym * 16 + 8,n)
       poke_byte(id_sov,nsym,is_sov(p,n))
       poke_i32(p3_sym_scope,nsym * 4,p3_scope_key)
+      p3_ptr_add(p,n,nsym)
       return nsym
     if cur is p3sp_sig
       p3sp_id: peek_i32(p3sp_table,base + 12)

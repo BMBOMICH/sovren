@@ -1188,8 +1188,8 @@ tl_span tc p:
     # current host, sequence number, record buffer, parse cursor or root table.
 tl_context_new:
     unsafe:
-        tc: _sov_heap_alloc(416)
-        mem_zero(tc, 416)
+        tc: _sov_heap_alloc(592)
+        mem_zero(tc, 592)
         poke_i64(tc, 24, 1)
         poke_i64(tc, 184, 0 - 1)
         return tc
@@ -1203,7 +1203,37 @@ tl_context_free tc:
         _sov_free(peek_i64(tc, 208))
         _sov_free(peek_i64(tc, 120))
         _sov_free(peek_i64(tc, 328))
-        _sov_wipe(tc, 416)
+        if peek_i64(tc, 416) is not 0
+            _sov_wipe(peek_i64(tc, 416), peek_i64(tc, 424))
+        if peek_i64(tc, 432) is not 0
+            _sov_wipe(peek_i64(tc, 432), 32)
+        if peek_i64(tc, 440) is not 0
+            _sov_wipe(peek_i64(tc, 440), peek_i64(tc, 448))
+        if peek_i64(tc, 456) is not 0
+            _sov_wipe(peek_i64(tc, 456), 32)
+        if peek_i64(tc, 488) is not 0
+            _sov_wipe(peek_i64(tc, 488), peek_i64(tc, 496))
+        if peek_i64(tc, 504) is not 0
+            _sov_wipe(peek_i64(tc, 504), 32)
+        if peek_i64(tc, 512) is not 0
+            _sov_wipe(peek_i64(tc, 512), peek_i64(tc, 520))
+        if peek_i64(tc, 528) is not 0
+            _sov_wipe(peek_i64(tc, 528), peek_i64(tc, 536))
+        if peek_i64(tc, 544) is not 0
+            _sov_wipe(peek_i64(tc, 544), peek_i64(tc, 552))
+        if peek_i64(tc, 560) is not 0
+            _sov_wipe(peek_i64(tc, 560), 32)
+        _sov_free(peek_i64(tc, 416))
+        _sov_free(peek_i64(tc, 432))
+        _sov_free(peek_i64(tc, 440))
+        _sov_free(peek_i64(tc, 456))
+        _sov_free(peek_i64(tc, 488))
+        _sov_free(peek_i64(tc, 504))
+        _sov_free(peek_i64(tc, 512))
+        _sov_free(peek_i64(tc, 528))
+        _sov_free(peek_i64(tc, 544))
+        _sov_free(peek_i64(tc, 560))
+        _sov_wipe(tc, 592)
         _sov_free(tc)
         return 0
 

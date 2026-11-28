@@ -32,3 +32,32 @@ available shared four-core/eight-SMT-CPU WSL2 host; blocking scaling is measured
 separately. [VERIFICATION.md](VERIFICATION.md) records the exact evidence and
 unavailable hardware qualification. New P5 behavior on other target backends
 is not certified by their retained bootstrap/container checks.
+
+## R18 scope — 2026-11-28
+
+The eight historical foreign-kernel ELF crash cases remain unverified and are
+not claimed fixed. The pinned `driver_repair_gate.py` run was repeated three
+times for FreeBSD, OpenBSD, NetBSD, DragonFly, Haiku, Redox, illumos, and
+SerenityOS. All eight current drivers failed to rebuild before an ELF was
+emitted: six fail the current lexical-`unsafe` check at `poke_i64`, and two
+fail on duplicate `hw_tab` definitions. No foreign kernel was exercised. The
+exact commands, per-target source hashes, host, CPU pin, run count, median gate
+time, and failure logs are in
+[the R18 gate evidence](tools/fast/evidence/R18-2026-11-28.json).
+
+At the time of the R18 gate, the local SovrenOS scalar smoke gate passed under
+QEMU using the pinned local kernel inputs and compatibility patch. The later
+R9 suite records smoke, protected-frame, and extended-ABI results. Neither
+suite establishes execution on an unmodified kernel, SIMD, hosted threads, or
+native hardware.
+See [the R18 smoke evidence](tools/fast/evidence/R18-sovrenos-smoke-2026-11-28.json).
+
+## R9 scope — 2026-11-28
+
+The local SovrenOS QEMU verification suite passed its smoke, protected-frame,
+and extended-ABI fixtures three times each. It exercises the real local
+ring-3 loader, process path, and INT 0x80 service path with the explicitly
+pinned compatibility patch. This is scalar QEMU evidence; native hardware,
+SSE, hosted threads, and the unmodified kernel remain unverified. Commands,
+input hashes, CPU pin, run count, medians, and per-run artifact paths are in
+[the R9 evidence](tools/fast/evidence/R9-2026-11-28.json).
