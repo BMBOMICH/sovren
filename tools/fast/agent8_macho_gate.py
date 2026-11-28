@@ -152,7 +152,7 @@ def main():
             ("empty","main:\n    return 0\n",b""),
             ("hello",(ROOT/"tools/fast/fixtures/rollout_hello.sov").read_text(),b"42\n"),
             ("mutable","g: 0\nmain:\n    g: 42\n    print g\n    return 0\n",b"42\n"),
-            ("argv","main argc argv:\n    print argc\n    print as text peek_ptr(argv,1)\n    return 0\n",b"2\nalpha\n")):
+            ("argv","main argc argv:\n    print argc\n    unsafe:\n        print as text peek_ptr(argv,1)\n    return 0\n",b"2\nalpha\n")):
             src=d/(name+".sov");src.write_text(source);image=d/name
             run([driver,src,"-o",image])
             first=image.read_bytes()
