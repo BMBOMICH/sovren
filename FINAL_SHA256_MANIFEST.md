@@ -26,8 +26,8 @@ See VERIFICATION.md for the final limited check scope.
 | compilers/apple/watchos/compiler | 580863 | a8225859299c688ff0b5886897b153178162a4e98b1ccae55c4eb773cb205688 |
 | compilers/linux/arm64-shared-object/compiler | 567074 | 3605a5f6cea83eeaec105eb08c3c038b3fa2313da22a0f69e5aa9b7444dccc9e |
 | compilers/linux/arm64/compiler | 566063 | 25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba |
-| compilers/linux/arm64/compiler.arm64 | 944600 | b29a3b8964536e8d86f62eaa9ef8d34ed1f36b5922a2551af3f64df23cbd7a68 |
-| compilers/linux/compiler | 480622 | 44420a3f7d129624883d05d3d1d0959df57fa3af0d758536c4c2b610689cb097 |
+| compilers/linux/arm64/compiler.arm64 | 944956 | 75ab78305c9de63c59b9f883e89eb89a832cb235fba0fd93adc59eccc3392c51 |
+| compilers/linux/compiler | 479607 | 826ab9b1f54289d634f557ad4ad0970655439c4ebbe9223f2f4e06e93624f761 |
 | compilers/operating-systems/dragonfly/compiler | 1068820 | d3b55e4cfe852f85711ff1ec82554fa4788811c9fd199e0332170876fee67a45 |
 | compilers/operating-systems/freebsd/compiler | 1069860 | b72f1c51b96ec0f31be2679cf59e5648200cf685fc592fa4bcc3a6adc1256ab4 |
 | compilers/operating-systems/haiku/compiler | 1064420 | db001a9a9e17e676c6ad2bd579d60e5c9007a9d89c414e7df2e4a83b73125e47 |
@@ -38,7 +38,7 @@ See VERIFICATION.md for the final limited check scope.
 | compilers/operating-systems/redox/compiler | 1064452 | 7832e5c9edd5e67f7e29c51cd060a196bab34d9e75645ffb96ba7a98fffb36b9 |
 | compilers/operating-systems/serenityos/compiler | 1068660 | ac467e8bcd9f037e6d24a148261b1377d7885be1c13bbbece7aa2f4f946a81a6 |
 | compilers/operating-systems/sovrenos/compiler | 1048084 | 662ffe123def6b6865628093f705cb8441b3049c087fa99b94f6d4a27c50a09b |
-| compilers/registry.json | 166019 | ae5809a9bdf6165a6c8cb157c38db0df1be2be30c32ed85c5a085120e89f60b8 |
+| compilers/registry.json | 166019 | e583f7a4f1ee0f9fd6b9d50eab38fce0643a79084443ef04a0dd0258a18680e8 |
 | compilers/webassembly/browser/compiler | 1882036 | 3b2e49cce0b956a1fdda76bee36211bbcf0169278afa8c2b23b9154a465c2841 |
 | compilers/webassembly/component-model/compiler | 1882036 | 770f447e4223964502e8961a7b01c54747180f912a5821e997a0396ff1cddf6f |
 | compilers/webassembly/edge/compiler | 1882036 | c51fd40012ee5383a8a83f9bf7548b52977bedc4b151637812698760282603d6 |
@@ -58,10 +58,10 @@ See VERIFICATION.md for the final limited check scope.
 | compilers/windows/windows_runtime_native.sov | 20147 | 9b809ede88741d444d501d139ddfa8ac69146cffe1e913bdc916ac46555d405d |
 | install.ps1 | 5822 | 4ef9fe8f6236cbc2e0be7a28d3cc3936dd06cca256e7bbec799f57e85019ef5a |
 | install.sh | 4954 | a6107fd183a3a074640641d75eb32f5a1bd7e6d93fdda831bdbb2b959f8a745e |
-| release-files.json | 2737 | 9f0e1034dec08a1b8b706951a0a1cbad8194900fb7b1cb51176e013cfb71845c |
+| release-files.json | 2737 | a0ce7effb1df7fc907179aacd0dff4a11094f088986a9fdd8aec173cc0ccc118 |
 | sovren-libraries.lock | 48146 | e7cc8807537101aaac174db905234898e80c2cbd71d8a8d118427b0121fd8542 |
 | sovren-libraries/registry.json | 100420 | 0f31cd964aee9eca0f344abeffe0fc88995951d01b0e4729f237b6badb453a8a |
-| tools/fast/native_core.sov | 1544188 | fd285894d395e0ef998bbc8484a887bf949d0891634ee2d201077959399c3c5e |
-| tools/fast/native_core_arm64.sov | 543574 | 68687038b5dd9e583a329680ed5abffd182e22e08ddf2e09209e75beee479b67 |
+| tools/fast/native_core.sov | 1547943 | 5f1fc32fe66d8966bbb76bfc2de68eb0092205d9854ca3bebc4b39ff8e96a3ae |
+| tools/fast/native_core_arm64.sov | 543964 | a29efb94f9cc70ef751cc5f080b46a139348775bd7ca67df71083a99c0d6fac5 |
 | tools/fast/rt.sov | 84888 | e696c67dfbb4b39089e2a17cae1f7917f14bda5182134833972400103088d24a |
 | tools/fast/rt_arm64.sov | 87573 | 67c0b42682aee9cd8861f41c636042dd140e1e03123b50ce7f0631f2a5a82b7d |

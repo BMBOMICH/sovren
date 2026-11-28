@@ -53,6 +53,23 @@ The current Linux x86-64 and emulated ARM64 validation scopes are recorded in
 [THREAT_MODEL.md](THREAT_MODEL.md). The separate Windows x64 package smoke test
 does not extend those security claims to Windows or to other retained targets.
 
+## Secret-value flow
+
+Declaring a local with `secret` enables a conservative whole-program flow
+analysis in the Linux x86-64 and ARM64 compiler cores. It propagates taint
+through assignments, aliases, user-task parameters and returns, recursive
+calls, and deferred operations. The compiler rejects secret-derived output,
+secret-dependent branches and short-circuit expressions, array indices,
+top-level returns, and publication through globals, raw stores, syscalls, or
+unverified callees. Secret frames are registered for cleanup and wiped on
+their handled exits; fatal-signal cleanup is covered separately by the P1
+gate.
+
+This is a conservative source-level check, not a formal proof of arbitrary
+machine code. `unsafe` code, external native functions, handwritten assembly,
+and unsupported target backends remain outside its guarantee. The ARM64 flow
+gate currently runs under QEMU on the available host.
+
 ## Cryptography and TLS
 
 The built-in cryptographic primitives, X.509/PKIX validation, and TLS 1.3

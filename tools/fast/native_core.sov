@@ -10037,6 +10037,8 @@ sec_expr owner q lim:
   poke_i64(sec_state,8,depth + 1)
   taint: 0
   conditional: 0
+  index_depth: 0
+  index_taint: 0
   i: q
   as long as i < lim
     c: peek_byte(src,i)
@@ -10045,6 +10047,10 @@ sec_expr owner q lim:
     if c is 34 or c is 39
       i: quote_end(i,lim) + 1
     if not
+      if c is 91
+        index_depth: index_depth + 1
+      if c is 93 and index_depth > 0
+        index_depth: index_depth - 1
       wl: p3_value_len(i,lim)
       if wl is 0
         i: i + 1
@@ -10053,6 +10059,8 @@ sec_expr owner q lim:
           conditional: 1
         if sec_value(owner,i,wl) is 1
           taint: 1
+          if index_depth > 0
+            index_taint: 1
         r: skip_space(i + wl,lim)
         if r < lim and peek_byte(src,r) is 40
           callee: sec_node(0,i,wl,0)
@@ -10092,6 +10100,8 @@ sec_expr owner q lim:
             j: j + 1
           if args_secret is 1
             taint: 1
+            if index_depth > 0
+              index_taint: 1
             if pend > 0
               dummy: sec_set(callee)
             if not
@@ -10101,9 +10111,14 @@ sec_expr owner q lim:
           if callee > 0
             if band(peek_i64(callee,24),1) is 1
               taint: 1
+              if index_depth > 0
+                index_taint: 1
           i: j + 1
         if not
           i: r
+  if index_taint is 1
+    bad: 61
+    bad_at: q
   if taint is 1 and conditional is 1
     bad: 61
     bad_at: q
