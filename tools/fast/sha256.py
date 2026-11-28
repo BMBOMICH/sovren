@@ -85,16 +85,17 @@ main:
         sw_code=instruction_bytes(block)
         assert image.count(sw_code)==1,('software blob selection',image.count(sw_code))
         sw_at=image.index(sw_code)
-        def patch_sw(binary,pattern,replacement):
+        def patch_sw(binary,pattern,replacement,count=1):
             part=binary[sw_at:sw_at+len(sw_code)]
-            assert part.count(pattern)==1,('software capability',pattern.hex(),part.count(pattern))
+            assert part.count(pattern)==count,('software capability',pattern.hex(),part.count(pattern))
             return binary[:sw_at]+part.replace(pattern,replacement)+binary[sw_at+len(sw_code):]
         soft=image.replace(SHA_CAP,SHA_CAP[:-1]+b'\0')
         scalar=soft.replace(BMI2_CAP,bytes.fromhex('f7c300000000'))
         bmi2=soft.replace(SSSE3_CAP,bytes.fromhex('f7c100000000'))
         ssse3=patch_sw(soft,AVX2_CAP,bytes.fromhex('f7c300000000'))
         no_os=patch_sw(soft,OS_AVX_CAP,bytes.fromhex('2500000000'))
-        no_xcr0=patch_sw(soft,XCR0_CAP,bytes.fromhex('83e00083f806'))
+        # Both the eight-block entry and pair/scalar fallback guard XCR0.
+        no_xcr0=patch_sw(soft,XCR0_CAP,bytes.fromhex('83e00083f806'),count=2)
         results={}
         for lane,data in [('native',image),('forced-software',soft),('forced-ssse3',ssse3),('forced-no-avx-os',no_os),('forced-no-ymm-state',no_xcr0),('forced-bmi2',bmi2),('forced-baseline',scalar)]:
             binary=tmp/lane;binary.write_bytes(data);binary.chmod(0o755)
@@ -103,15 +104,26 @@ main:
             results[lane]={'cases':len(cases),'bytes':len(got),'output_sha256':hashlib.sha256(got).hexdigest()}
             print(lane,len(cases),'digests and guards match hashlib',flush=True)
         qemu=False
+        qemu_observation={"status":"not installed"}
         if shutil.which('qemu-x86_64'):
             capsrc=tmp/'sha-cap.sov';capsrc.write_text(unsafe_tasks('main:\n    print hw_sha_have()\n'))
             capout=tmp/'sha-cap';run([cc,capsrc,'-o',capout])
             cap=run(['qemu-x86_64','-cpu','max',capout]).strip()
             assert cap in (b'0',b'1'),cap
             if cap==b'1':
-                got=run(['qemu-x86_64','-cpu','max',out])
-                assert got==expected,'QEMU SHA-NI digest lane'
-                qemu=True
+                probe=subprocess.run(['qemu-x86_64','-cpu','max',out],cwd=ROOT,capture_output=True,timeout=4)
+                if probe.returncode==79:
+                    # Recent runtime sandboxes fail closed under user-mode QEMU.
+                    # Prove the same startup rejection on a CPU without SHA-NI;
+                    # never weaken the executable sandbox to force emulation.
+                    control=subprocess.run(['qemu-x86_64','-strace','-cpu','Nehalem',out],cwd=ROOT,capture_output=True,timeout=4)
+                    trace=control.stderr.decode(errors='replace')
+                    assert control.returncode==79 and 'prctl(22,2,' in trace and 'errno=22' in trace and 'exit_group(79)' in trace,trace
+                    qemu_observation={"status":"unavailable: QEMU rejects runtime seccomp installation", "sha_cpu_exit":probe.returncode,"no_sha_cpu_exit":control.returncode,"control_trace":trace,"qualified":False}
+                else:
+                    assert probe.returncode==0 and probe.stdout==expected,('QEMU SHA-NI digest lane',probe.returncode,probe.stderr[:300])
+                    qemu=True
+                    qemu_observation={"status":"verified","qualified":True}
         # Exercise the length high word with a zero-filled anonymous mapping;
         # it is never copied or dumped. Virtual size stays below the 1 GiB cap.
         large='''use crypto/sha256
@@ -133,7 +145,7 @@ main:
         src=tmp/'hex.sov';src.write_text(unsafe_tasks('use crypto/sha256\nmain:\n    print sha256_hex("")\n    print sha256_hex("abc")\n'))
         out=tmp/'hex';run([cc,src,'-o',out])
         assert run([out])==b''.join(hashlib.sha256(x).hexdigest().encode()+b'\n' for x in (b'',b'abc'))
-        result={'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['library/crypto/sha256.sov','tools/fast/kernels_sha256.S','tools/fast/kernels_sha256_avx2.S']},'lanes':results,'qemu_sha_ni':qemu,'length_high_word_bytes':536870913,'hex_vectors':2}
+        result={'compiler_sha256':hashlib.sha256(cc.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ['library/crypto/sha256.sov','tools/fast/kernels_sha256.S','tools/fast/kernels_sha256_avx2.S']},'lanes':results,'qemu_sha_ni':qemu,'qemu_observation':qemu_observation,'length_high_word_bytes':536870913,'hex_vectors':2}
         print(json.dumps(result,indent=2))
         if a.output:Path(a.output).write_text(json.dumps(result,indent=2)+'\n')
 

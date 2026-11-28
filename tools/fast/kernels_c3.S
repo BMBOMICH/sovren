@@ -665,149 +665,148 @@ k_chacha20:
     vmovdqa %ymm14,448(%rsp)
     vpbroadcastd 636(%rsp),%ymm15
     vmovdqa %ymm15,480(%rsp)
-    # One schedule word stays in scratch so ymm13 is a permanent rotate temp.
-    vmovdqa %ymm13,512(%rsp)
+    # All sixteen state words remain live in YMM registers. Borrow word
+    # zero only during the b rotations, when no quarter round consumes a.
     mov $10,%eax
 .Lcha8_round:
     vpaddd %ymm4,%ymm0,%ymm0
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpaddd %ymm7,%ymm3,%ymm3
     vpxor %ymm0,%ymm12,%ymm12
+    vpxor %ymm1,%ymm13,%ymm13
+    vpxor %ymm2,%ymm14,%ymm14
+    vpxor %ymm3,%ymm15,%ymm15
     vpshufb .Lcha8_rot16(%rip),%ymm12,%ymm12
+    vpshufb .Lcha8_rot16(%rip),%ymm13,%ymm13
+    vpshufb .Lcha8_rot16(%rip),%ymm14,%ymm14
+    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
     vpaddd %ymm12,%ymm8,%ymm8
+    vpaddd %ymm13,%ymm9,%ymm9
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpaddd %ymm15,%ymm11,%ymm11
     vpxor %ymm8,%ymm4,%ymm4
-    vpslld $12,%ymm4,%ymm13
+    vpxor %ymm9,%ymm5,%ymm5
+    vpxor %ymm10,%ymm6,%ymm6
+    vpxor %ymm11,%ymm7,%ymm7
+    vmovdqa %ymm0,544(%rsp)
+    vpslld $12,%ymm4,%ymm0
     vpsrld $20,%ymm4,%ymm4
-    vpor %ymm13,%ymm4,%ymm4
+    vpor %ymm0,%ymm4,%ymm4
+    vpslld $12,%ymm5,%ymm0
+    vpsrld $20,%ymm5,%ymm5
+    vpor %ymm0,%ymm5,%ymm5
+    vpslld $12,%ymm6,%ymm0
+    vpsrld $20,%ymm6,%ymm6
+    vpor %ymm0,%ymm6,%ymm6
+    vpslld $12,%ymm7,%ymm0
+    vpsrld $20,%ymm7,%ymm7
+    vpor %ymm0,%ymm7,%ymm7
+    vmovdqa 544(%rsp),%ymm0
     vpaddd %ymm4,%ymm0,%ymm0
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpaddd %ymm7,%ymm3,%ymm3
     vpxor %ymm0,%ymm12,%ymm12
+    vpxor %ymm1,%ymm13,%ymm13
+    vpxor %ymm2,%ymm14,%ymm14
+    vpxor %ymm3,%ymm15,%ymm15
     vpshufb .Lcha8_rot8(%rip),%ymm12,%ymm12
+    vpshufb .Lcha8_rot8(%rip),%ymm13,%ymm13
+    vpshufb .Lcha8_rot8(%rip),%ymm14,%ymm14
+    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
     vpaddd %ymm12,%ymm8,%ymm8
+    vpaddd %ymm13,%ymm9,%ymm9
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpaddd %ymm15,%ymm11,%ymm11
     vpxor %ymm8,%ymm4,%ymm4
-    vpslld $7,%ymm4,%ymm13
-    vpsrld $25,%ymm4,%ymm4
-    vpor %ymm13,%ymm4,%ymm4
+    vpxor %ymm9,%ymm5,%ymm5
+    vpxor %ymm10,%ymm6,%ymm6
+    vpxor %ymm11,%ymm7,%ymm7
     vmovdqa %ymm0,544(%rsp)
-    vmovdqa 512(%rsp),%ymm0
-    vpaddd %ymm5,%ymm1,%ymm1
-    vpxor %ymm1,%ymm0,%ymm0
-    vpshufb .Lcha8_rot16(%rip),%ymm0,%ymm0
-    vpaddd %ymm0,%ymm9,%ymm9
-    vpxor %ymm9,%ymm5,%ymm5
-    vpslld $12,%ymm5,%ymm13
-    vpsrld $20,%ymm5,%ymm5
-    vpor %ymm13,%ymm5,%ymm5
-    vpaddd %ymm5,%ymm1,%ymm1
-    vpxor %ymm1,%ymm0,%ymm0
-    vpshufb .Lcha8_rot8(%rip),%ymm0,%ymm0
-    vpaddd %ymm0,%ymm9,%ymm9
-    vpxor %ymm9,%ymm5,%ymm5
-    vpslld $7,%ymm5,%ymm13
+    vpslld $7,%ymm4,%ymm0
+    vpsrld $25,%ymm4,%ymm4
+    vpor %ymm0,%ymm4,%ymm4
+    vpslld $7,%ymm5,%ymm0
     vpsrld $25,%ymm5,%ymm5
-    vpor %ymm13,%ymm5,%ymm5
-    vmovdqa %ymm0,512(%rsp)
-    vmovdqa 544(%rsp),%ymm0
-    vpaddd %ymm6,%ymm2,%ymm2
-    vpxor %ymm2,%ymm14,%ymm14
-    vpshufb .Lcha8_rot16(%rip),%ymm14,%ymm14
-    vpaddd %ymm14,%ymm10,%ymm10
-    vpxor %ymm10,%ymm6,%ymm6
-    vpslld $12,%ymm6,%ymm13
-    vpsrld $20,%ymm6,%ymm6
-    vpor %ymm13,%ymm6,%ymm6
-    vpaddd %ymm6,%ymm2,%ymm2
-    vpxor %ymm2,%ymm14,%ymm14
-    vpshufb .Lcha8_rot8(%rip),%ymm14,%ymm14
-    vpaddd %ymm14,%ymm10,%ymm10
-    vpxor %ymm10,%ymm6,%ymm6
-    vpslld $7,%ymm6,%ymm13
+    vpor %ymm0,%ymm5,%ymm5
+    vpslld $7,%ymm6,%ymm0
     vpsrld $25,%ymm6,%ymm6
-    vpor %ymm13,%ymm6,%ymm6
-    vpaddd %ymm7,%ymm3,%ymm3
-    vpxor %ymm3,%ymm15,%ymm15
-    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
-    vpaddd %ymm15,%ymm11,%ymm11
-    vpxor %ymm11,%ymm7,%ymm7
-    vpslld $12,%ymm7,%ymm13
-    vpsrld $20,%ymm7,%ymm7
-    vpor %ymm13,%ymm7,%ymm7
-    vpaddd %ymm7,%ymm3,%ymm3
-    vpxor %ymm3,%ymm15,%ymm15
-    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
-    vpaddd %ymm15,%ymm11,%ymm11
-    vpxor %ymm11,%ymm7,%ymm7
-    vpslld $7,%ymm7,%ymm13
+    vpor %ymm0,%ymm6,%ymm6
+    vpslld $7,%ymm7,%ymm0
     vpsrld $25,%ymm7,%ymm7
-    vpor %ymm13,%ymm7,%ymm7
+    vpor %ymm0,%ymm7,%ymm7
+    vmovdqa 544(%rsp),%ymm0
     vpaddd %ymm5,%ymm0,%ymm0
-    vpxor %ymm0,%ymm15,%ymm15
-    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
-    vpaddd %ymm15,%ymm10,%ymm10
-    vpxor %ymm10,%ymm5,%ymm5
-    vpslld $12,%ymm5,%ymm13
-    vpsrld $20,%ymm5,%ymm5
-    vpor %ymm13,%ymm5,%ymm5
-    vpaddd %ymm5,%ymm0,%ymm0
-    vpxor %ymm0,%ymm15,%ymm15
-    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
-    vpaddd %ymm15,%ymm10,%ymm10
-    vpxor %ymm10,%ymm5,%ymm5
-    vpslld $7,%ymm5,%ymm13
-    vpsrld $25,%ymm5,%ymm5
-    vpor %ymm13,%ymm5,%ymm5
     vpaddd %ymm6,%ymm1,%ymm1
+    vpaddd %ymm7,%ymm2,%ymm2
+    vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm0,%ymm15,%ymm15
     vpxor %ymm1,%ymm12,%ymm12
+    vpxor %ymm2,%ymm13,%ymm13
+    vpxor %ymm3,%ymm14,%ymm14
+    vpshufb .Lcha8_rot16(%rip),%ymm15,%ymm15
     vpshufb .Lcha8_rot16(%rip),%ymm12,%ymm12
-    vpaddd %ymm12,%ymm11,%ymm11
-    vpxor %ymm11,%ymm6,%ymm6
-    vpslld $12,%ymm6,%ymm13
-    vpsrld $20,%ymm6,%ymm6
-    vpor %ymm13,%ymm6,%ymm6
-    vpaddd %ymm6,%ymm1,%ymm1
-    vpxor %ymm1,%ymm12,%ymm12
-    vpshufb .Lcha8_rot8(%rip),%ymm12,%ymm12
-    vpaddd %ymm12,%ymm11,%ymm11
-    vpxor %ymm11,%ymm6,%ymm6
-    vpslld $7,%ymm6,%ymm13
-    vpsrld $25,%ymm6,%ymm6
-    vpor %ymm13,%ymm6,%ymm6
-    vmovdqa %ymm0,544(%rsp)
-    vmovdqa 512(%rsp),%ymm0
-    vpaddd %ymm7,%ymm2,%ymm2
-    vpxor %ymm2,%ymm0,%ymm0
-    vpshufb .Lcha8_rot16(%rip),%ymm0,%ymm0
-    vpaddd %ymm0,%ymm8,%ymm8
-    vpxor %ymm8,%ymm7,%ymm7
-    vpslld $12,%ymm7,%ymm13
-    vpsrld $20,%ymm7,%ymm7
-    vpor %ymm13,%ymm7,%ymm7
-    vpaddd %ymm7,%ymm2,%ymm2
-    vpxor %ymm2,%ymm0,%ymm0
-    vpshufb .Lcha8_rot8(%rip),%ymm0,%ymm0
-    vpaddd %ymm0,%ymm8,%ymm8
-    vpxor %ymm8,%ymm7,%ymm7
-    vpslld $7,%ymm7,%ymm13
-    vpsrld $25,%ymm7,%ymm7
-    vpor %ymm13,%ymm7,%ymm7
-    vmovdqa %ymm0,512(%rsp)
-    vmovdqa 544(%rsp),%ymm0
-    vpaddd %ymm4,%ymm3,%ymm3
-    vpxor %ymm3,%ymm14,%ymm14
+    vpshufb .Lcha8_rot16(%rip),%ymm13,%ymm13
     vpshufb .Lcha8_rot16(%rip),%ymm14,%ymm14
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpaddd %ymm13,%ymm8,%ymm8
     vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm10,%ymm5,%ymm5
+    vpxor %ymm11,%ymm6,%ymm6
+    vpxor %ymm8,%ymm7,%ymm7
     vpxor %ymm9,%ymm4,%ymm4
-    vpslld $12,%ymm4,%ymm13
+    vmovdqa %ymm0,544(%rsp)
+    vpslld $12,%ymm5,%ymm0
+    vpsrld $20,%ymm5,%ymm5
+    vpor %ymm0,%ymm5,%ymm5
+    vpslld $12,%ymm6,%ymm0
+    vpsrld $20,%ymm6,%ymm6
+    vpor %ymm0,%ymm6,%ymm6
+    vpslld $12,%ymm7,%ymm0
+    vpsrld $20,%ymm7,%ymm7
+    vpor %ymm0,%ymm7,%ymm7
+    vpslld $12,%ymm4,%ymm0
     vpsrld $20,%ymm4,%ymm4
-    vpor %ymm13,%ymm4,%ymm4
+    vpor %ymm0,%ymm4,%ymm4
+    vmovdqa 544(%rsp),%ymm0
+    vpaddd %ymm5,%ymm0,%ymm0
+    vpaddd %ymm6,%ymm1,%ymm1
+    vpaddd %ymm7,%ymm2,%ymm2
     vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm0,%ymm15,%ymm15
+    vpxor %ymm1,%ymm12,%ymm12
+    vpxor %ymm2,%ymm13,%ymm13
     vpxor %ymm3,%ymm14,%ymm14
+    vpshufb .Lcha8_rot8(%rip),%ymm15,%ymm15
+    vpshufb .Lcha8_rot8(%rip),%ymm12,%ymm12
+    vpshufb .Lcha8_rot8(%rip),%ymm13,%ymm13
     vpshufb .Lcha8_rot8(%rip),%ymm14,%ymm14
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpaddd %ymm13,%ymm8,%ymm8
     vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm10,%ymm5,%ymm5
+    vpxor %ymm11,%ymm6,%ymm6
+    vpxor %ymm8,%ymm7,%ymm7
     vpxor %ymm9,%ymm4,%ymm4
-    vpslld $7,%ymm4,%ymm13
+    vmovdqa %ymm0,544(%rsp)
+    vpslld $7,%ymm5,%ymm0
+    vpsrld $25,%ymm5,%ymm5
+    vpor %ymm0,%ymm5,%ymm5
+    vpslld $7,%ymm6,%ymm0
+    vpsrld $25,%ymm6,%ymm6
+    vpor %ymm0,%ymm6,%ymm6
+    vpslld $7,%ymm7,%ymm0
+    vpsrld $25,%ymm7,%ymm7
+    vpor %ymm0,%ymm7,%ymm7
+    vpslld $7,%ymm4,%ymm0
     vpsrld $25,%ymm4,%ymm4
-    vpor %ymm13,%ymm4,%ymm4
+    vpor %ymm0,%ymm4,%ymm4
+    vmovdqa 544(%rsp),%ymm0
     sub $1,%eax
     jne .Lcha8_round
-    vmovdqa 512(%rsp),%ymm13
     vpaddd 0(%rsp),%ymm0,%ymm0
     vmovdqa %ymm0,0(%rsp)
     vpaddd 32(%rsp),%ymm1,%ymm1

@@ -14,7 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from fixture_source import unsafe_tasks
+from fixture_source import unsafe_tasks, relocated_core
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 MASK=(1<<32)-1
@@ -106,7 +106,7 @@ main:
         tmp=Path(td)
         core=(ROOT/'tools/fast/native_core.sov').read_text()
         assert core.count('simd_off: 0')==2
-        forced_src=tmp/'forced.sov';forced_src.write_text(core.replace('simd_off: 0','simd_off: 1'))
+        forced_src=tmp/'forced.sov';forced_src.write_text(relocated_core(core.replace('simd_off: 0','simd_off: 1')))
         forced=tmp/'forced';run([cc,forced_src,'-o',forced,'--unsafe','--allow-fs'])
         # Public encryption refuses counter exhaustion before touching bytes.
         # The raw primitive lane retains every original modulo-counter vector.

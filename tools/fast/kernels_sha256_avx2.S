@@ -6,32 +6,32 @@
 # The independent lanes hold schedule words for eight consecutive blocks.
 # Compression still feeds each state forward in original message order.
 .section .text.k_sha256_sw,"ax",@progbits
-    .macro S8_ROUND off, a,b,c,d,e,f,g,h
+    .macro S8_ROUND off, a,b,c,d,e,f,g,h,bc,ab
     addl \off(%rdi),\h
     rorx $6,\e,%r12d
     rorx $11,\e,%r13d
-    rorx $25,\e,%r14d
     xorl %r13d,%r12d
-    xorl %r14d,%r12d
+    rorx $25,\e,%r13d
+    xorl %r13d,%r12d
     movl \f,%r13d
     xorl \g,%r13d
     andl \e,%r13d
     xorl \g,%r13d
-    addl %r13d,%r12d
+    addl %r13d,\h
     addl %r12d,\h
     addl \h,\d
     rorx $2,\a,%r12d
     rorx $13,\a,%r13d
-    rorx $22,\a,%r14d
     xorl %r13d,%r12d
-    xorl %r14d,%r12d
-    movl \a,%r13d
-    andl \b,%r13d
-    movl \a,%r14d
-    xorl \b,%r14d
-    andl \c,%r14d
-    xorl %r14d,%r13d
-    addl %r13d,%r12d
+    rorx $22,\a,%r13d
+    xorl %r13d,%r12d
+    # Maj(a,b,c) = b ^ ((a ^ b) & (b ^ c)). Carry a^b into
+    # the next round as its b^c; alternating scratch registers avoid a move.
+    movl \a,\ab
+    xorl \b,\ab
+    andl \ab,\bc
+    xorl \b,\bc
+    addl \bc,%r12d
     addl %r12d,\h
     .endm
 .global k_sha256_avx2
@@ -255,18 +255,20 @@ k_sha256_avx2:
     mov 20(%rbp),%r9d
     mov 24(%rbp),%r10d
     mov 28(%rbp),%r11d
-    mov $8,%r15d
+    mov %ebx,%r14d
+    xor %ecx,%r14d
+    lea 2048(%rdi),%rsi
 .Lsha8_round_group:
-    S8_ROUND 0,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d
-    S8_ROUND 32,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d
-    S8_ROUND 64,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d
-    S8_ROUND 96,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d
-    S8_ROUND 128,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx
-    S8_ROUND 160,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx
-    S8_ROUND 192,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx
-    S8_ROUND 224,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax
+    S8_ROUND 0,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%r14d,%r15d
+    S8_ROUND 32,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r15d,%r14d
+    S8_ROUND 64,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r9d,%r14d,%r15d
+    S8_ROUND 96,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r8d,%r15d,%r14d
+    S8_ROUND 128,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%edx,%r14d,%r15d
+    S8_ROUND 160,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%ecx,%r15d,%r14d
+    S8_ROUND 192,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%ebx,%r14d,%r15d
+    S8_ROUND 224,%ebx,%ecx,%edx,%r8d,%r9d,%r10d,%r11d,%eax,%r15d,%r14d
     add $256,%rdi
-    dec %r15d
+    cmp %rsi,%rdi
     jne .Lsha8_round_group
 
     add %eax,0(%rbp)
