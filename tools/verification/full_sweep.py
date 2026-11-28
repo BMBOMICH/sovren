@@ -281,7 +281,13 @@ def main():
             if not passed:
                 for line in row["tail"][-3:]:print("  "+line,flush=True)
             import shutil
-            shutil.rmtree(scratch)
+            # A watchdog-terminated process can finish its own finally cleanup
+            # while this walk is in progress. Already-removed descendants are
+            # benign; every other cleanup error remains fatal.
+            def cleanup_error(function, path, exception):
+                if not isinstance(exception, FileNotFoundError):
+                    raise exception
+            shutil.rmtree(scratch, onexc=cleanup_error)
             input_error=None
             try:
                 final=pins()
