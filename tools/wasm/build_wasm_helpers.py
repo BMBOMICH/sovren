@@ -74,7 +74,7 @@ wasmtime.Module(wasmtime.Engine(),wasi_module)
 wp=sections(wasi_module)
 nc,iat=uleb(wp[2],0);nh,hat=uleb(wp[3],0);nb,bat=uleb(wp[10],0)
 assert nc==20 and nh==nb==11
-header+='#define WASM_WASI_IMPORTS 20\n#define WASM_WASI_HELPERS 11\n#define WASM_WASI_ARGS_SIZES 16\n#define WASM_WASI_ARGS_GET 17\n#define WASM_WASI_EXIT 15\n'
+header+='#define WASM_WASI_IMPORTS 20\n#define WASM_WASI_HELPERS 11\n#define WASM_WASI_ARGS_SIZES 16\n#define WASM_WASI_ARGS_GET 17\n#define WASM_WASI_EXIT 15\n#define WASM_WASI_RANDOM 14\n'
 header+=array('wasm_wasi_types',wp[1])+array('wasm_wasi_imports',wp[2])+array('wasm_wasi_globals',wp[6])
 header+=array('wasm_wasi_helper_types',wp[3][hat:])+array('wasm_wasi_helper_bodies',wp[10][bat:])
 (HERE/'wasm_helpers.h').write_text(header)

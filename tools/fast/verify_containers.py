@@ -404,8 +404,33 @@ def leb_in(buf: bytes, i: int):
             return r, i
 
 
+def v_sxe(b: bytes) -> tuple[bool, list[str], dict]:
+    """SXE v1: bounded page-aligned executable/data spans and executable entry."""
+    if len(b) < 32:
+        return False, ["truncated SXE header"], {"format": "SXE"}
+    magic, version, entry, count = struct.unpack_from("<4Q", b)
+    ok = magic == 4544595 and version == 1 and 1 <= count <= (4096 - 32) // 24
+    spans = []
+    if ok and len(b) >= 32 + count * 24:
+        for i in range(count):
+            flags, offset, size = struct.unpack_from("<3Q", b, 32 + i * 24)
+            ok &= flags in (1, 3) and offset >= 4096 and offset % 4096 == 0
+            ok &= size > 0 and offset <= len(b) and size <= len(b) - offset
+            spans.append((flags, offset, size))
+        ok &= any(flags == 1 and off <= entry < off + size for flags, off, size in spans)
+        for i, (_, off, size) in enumerate(spans):
+            ok &= all(off + size <= other or other + n <= off
+                      for _, other, n in spans[i + 1:])
+    else:
+        ok = False
+    return bool(ok), [f"SXE version={version} segments={count} entry={entry:#x}"], {
+        "format": "SXE", "version": version, "segments": count}
+
+
 def verify(path: Path) -> tuple[bool, list[str], dict]:
     b = path.read_bytes()
+    if b[:8] == struct.pack("<Q", 4544595):
+        return v_sxe(b)
     if b[:4] == b"\x7fELF":
         return v_elf(b)
     if b[:4] == b"\0asm":
