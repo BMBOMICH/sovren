@@ -58,7 +58,13 @@ jobs:
           ulimit -v 1048576
           ulimit -c 0
           timeout -k 2s 15s python3 -B tools/verification/physical_cores.py --output physical-cores.json
-          timeout -k 2s 15s python3 -B tools/fast/p5_scaling.py --pin --output eight-core-scaling.json
+          scaling_status=0
+          timeout -k 2s 15s python3 -B tools/fast/p5_scaling.py --pin --output eight-core-scaling.json || scaling_status=$?
+          workload_status=0
+          timeout -k 2s 240s python3 -B tools/fast/e6_scaling.py --output eight-core-workloads.json || workload_status=$?
+          contention_status=0
+          timeout -k 2s 60s python3 -B tools/fast/agent2_contention.py --repeat 3 --output eight-core-contention.json || contention_status=$?
+          test "$scaling_status" -eq 0 && test "$workload_status" -eq 0 && test "$contention_status" -eq 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
