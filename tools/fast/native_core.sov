@@ -531,6 +531,8 @@ P3_PRINTCAP: 255
 p3_files: 0
 p3_module_src: 0
 p3_scan_features: 0
+p3_cpu_saved_mask: 0
+p3_cpu_saved_bytes: 0
 p3_edges: 0
 p3_edgen: 0
 p3_chunks: 0
@@ -24493,6 +24495,9 @@ p3_job_begin:
 # Place isolated workers across the inherited set for cold startup, then
 # restore that whole set so long compiles can migrate off a contended CPU.
 # This reads no topology/environment files and honors the caller's affinity.
+# Give a new compile child an initial physical-CPU placement at fork time.
+# The child inherits the chosen singleton mask, then restores the complete
+# caller mask before it starts parsing or lowering so Linux can rebalance it.
 p3_job_cpu:
   p3jc_bytes: 128
   p3jc_mask: p3_region(0,0,p3jc_bytes * 2)
@@ -24501,36 +24506,46 @@ p3_job_cpu:
     p3jc_mask: p3_region(p3jc_mask,p3jc_bytes * 2,p3jc_bytes * 4)
     p3jc_bytes: p3jc_bytes * 2
     p3jc_got: syscall(204,0,p3jc_bytes,p3jc_mask,0,0,0)
-  if p3jc_got > 0
-    p3jc_count: 0
-    p3jc_i: 0
-    as long as p3jc_i < p3jc_got * 8
-      if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
-        p3jc_count: p3jc_count + 1
-      p3jc_i: p3jc_i + 1
-    if p3jc_count > 0
-      # Spread a partial worker set across the inherited mask. Adjacent
-      # logical CPUs often share a physical core; taking its first N bits
-      # needlessly crowds a -j 2/4 build onto half the available cores.
-      p3jc_workers: cli_jobs
-      if p3jc_workers > p3jc_count
-        p3jc_workers: p3jc_count
-      if p3jc_workers < 1
-        p3jc_workers: 1
-      p3jc_slot: (p3_jobn % p3jc_workers) * p3jc_count / p3jc_workers
-      p3jc_i: 0
-      as long as p3jc_i < p3jc_got * 8
-        if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
-          if p3jc_slot is 0
-            poke_byte(p3jc_mask,p3jc_bytes + p3jc_i / 8,bshl(1,p3jc_i % 8))
-            syscall(203,0,p3jc_bytes,p3jc_mask + p3jc_bytes,0,0,0)
-            # Keep startup placement without pinning a long worker to one
-            # busy CPU after its peers have finished on the other cores.
-            syscall(203,0,p3jc_bytes,p3jc_mask,0,0,0)
-            leave
-          p3jc_slot: p3jc_slot - 1
-        p3jc_i: p3jc_i + 1
-  syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+  if p3jc_got <= 0
+    syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+    return 0
+  p3jc_count: 0
+  p3jc_i: 0
+  as long as p3jc_i < p3jc_got * 8
+    if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
+      p3jc_count: p3jc_count + 1
+    p3jc_i: p3jc_i + 1
+  if p3jc_count <= 0
+    syscall(11,p3jc_mask,p3jc_bytes * 2,0,0,0,0)
+    return 0
+  # Evenly spread the first scheduling hint over the inherited CPU set.
+  p3jc_workers: cli_jobs
+  if p3jc_workers > p3jc_count
+    p3jc_workers: p3jc_count
+  if p3jc_workers < 1
+    p3jc_workers: 1
+  p3jc_slot: (p3_jobn % p3jc_workers) * p3jc_count / p3jc_workers
+  p3_cpu_saved_mask: p3jc_mask
+  p3_cpu_saved_bytes: p3jc_bytes
+  p3jc_i: 0
+  as long as p3jc_i < p3jc_got * 8
+    if band(bshr(peek_byte(p3jc_mask,p3jc_i / 8),p3jc_i % 8),1) is 1
+      if p3jc_slot is 0
+        poke_byte(p3jc_mask,p3jc_bytes + p3jc_i / 8,bshl(1,p3jc_i % 8))
+        syscall(203,0,p3jc_bytes,p3jc_mask + p3jc_bytes,0,0,0)
+        leave
+      p3jc_slot: p3jc_slot - 1
+    p3jc_i: p3jc_i + 1
+  return 0
+
+# Parent and forked child hold independent copies of the saved affinity mask.
+# Each restores its own allowed set and unmaps its private scratch afterward.
+p3_job_cpu_restore:
+  if p3_cpu_saved_mask > 0 and p3_cpu_saved_bytes > 0
+    syscall(203,0,p3_cpu_saved_bytes,p3_cpu_saved_mask,0,0,0)
+    syscall(11,p3_cpu_saved_mask,p3_cpu_saved_bytes * 2,0,0,0,0)
+    p3_cpu_saved_mask: 0
+    p3_cpu_saved_bytes: 0
   return 0
 p3_job_spawn:
   as long as p3_joblive >= cli_jobs
@@ -24547,13 +24562,15 @@ p3_job_spawn:
   if p3jb_fd < 0
     bad: 208
     return 0
+  p3_job_cpu()
   p3jb_pid: syscall(57,0,0,0,0,0,0)
   if p3jb_pid < 0
+    p3_job_cpu_restore()
     syscall(3,p3jb_fd,0,0,0,0,0)
     bad: 208
     return 0
   if p3jb_pid is 0
-    p3_job_cpu()
+    p3_job_cpu_restore()
     p3_childfd: p3jb_fd
     p3_childstart: fn_start - 4
     p3_childsyms: nsym
@@ -24565,6 +24582,7 @@ p3_job_spawn:
         syscall(3,p3jb_other,0,0,0,0,0)
       p3jb_i: p3jb_i + 1
     return 0
+  p3_job_cpu_restore()
   p3jb_row: p3_jobs + p3_jobn * 64
   poke_i64(p3jb_row,0,fn_start - 4)
   poke_i64(p3jb_row,16,p3jb_pid)

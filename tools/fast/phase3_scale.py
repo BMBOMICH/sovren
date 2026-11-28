@@ -942,6 +942,8 @@ def case_jobs(cc, directory):
             measured = run(command, timeout_seconds=60)
             measured["command"] = list(map(str, command))
             measurements[workers].append(measured)
+            print(f"jobs round {repetition + 1} -j {workers}: "
+                  f"{measured['elapsed_ns'] / 1e9:.3f} s", flush=True)
             executions.append(checked_image(output, f"round{repetition}-j{workers}"))
             output.unlink()
     medians = {
