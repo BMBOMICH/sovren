@@ -1568,10 +1568,9 @@ _sov_list_add l x:
             d: _sov_alloc(16 + nc * 8)
             poke_i64(d, 0, nc)
             poke_i64(d, 8, n)
-            i: 0
-            as long as i < n
-                poke_i64(d, 16 + i * 8, peek_i64(l, 16 + i * 8))
-                i: i + 1
+            # Both list payloads are contiguous and disjoint. Preserve the
+            # old list for aliases and copy precisely its live elements.
+            _sov_mem_copy(d + 16, l + 16, n * 8)
             l: d
         poke_i64(l, 16 + n * 8, x)
         poke_i64(l, 8, n + 1)
@@ -1605,6 +1604,40 @@ _sov_strcat a b:
     unsafe:
         return _sov_strcat_slow(a,b)
 
+# A consumed last-allocation self append may grow its owned large mapping.
+# The former slow path releases this exact left operand after copying; moving
+# the mapping therefore has the same ownership lifetime. Preserve the registry
+# slot, block header and secret policy; any declined remap keeps the old path.
+_sov_strcat_grow_self a la need:
+    unsafe:
+        if a is not rt_last or rt_secret_mode is not 0
+            return 0
+        if need <= 8388608 or need > 9223372036854775775
+            return 0
+        if peek_i64(a, -24) is not 0 - 2 or peek_i64(a, -8) is not RT_MAGIC
+            return 0
+        if rt_sr is 0
+            return 0
+        cap: peek_i64(a, -32)
+        i: 0
+        as long as i < peek_i64(rt_sr, 0)
+            if peek_i64(rt_sr, 16 + i * 16) is a - 32
+                if peek_i64(rt_sr, 24 + i * 16) is not cap + 32
+                    return 0
+                base: syscall(25, a - 32, cap + 32, need + 32, 1, 0, 0)
+                if base < 0
+                    return 0
+                poke_i64(rt_sr, 16 + i * 16, base)
+                poke_i64(rt_sr, 24 + i * 16, need + 32)
+                poke_i64(base, 0, need)
+                out: base + 32
+                rt_last: out
+                _sov_mem_copy(out + la, out, la)
+                poke_byte(out, la + la, 0)
+                return out
+            i: i + 1
+        return 0
+
 _sov_strcat_slow a b:
     unsafe:
         if a is 0
@@ -1626,6 +1659,10 @@ _sov_strcat_slow a b:
                     dummy: _sov_mem_copy(a + la, b, lb)
                     poke_byte(a, la + lb, 0)
                     return a
+        if a is b and a is rt_last
+            grown: _sov_strcat_grow_self(a, la, need)
+            if grown is not 0
+                return grown
         was: 0
         if a is rt_last
             k2: peek_i64(a, -24)

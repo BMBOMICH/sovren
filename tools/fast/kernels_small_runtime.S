@@ -276,6 +276,68 @@ dictprobe dictslot,1
 .global smallnum
 smallnum:
     endbr64
+    # A positive short decimal needs class zero only. Avoid a call/frame on
+    # a freelist hit; empty/refill cases retain the original allocator below.
+    test rdi,rdi
+    jle .Lnframe
+    cmp rdi,100000
+    jae .Lnframe
+    mov rax,RT_BASE
+    test rax,rax
+    jz .Lnframe
+    mov r8,[rax]
+    test r8,r8
+    jz .Lnframe
+    mov r10,[r8-16]
+    mov [rax],r10
+    mov r10,[rip+RT_MAGIC]
+    mov [r8-8],r10
+    mov RT_LAST,r8
+    mov r11d,1
+    cmp edi,10
+    jb .Lnleaflength
+    inc r11d
+    cmp edi,100
+    jb .Lnleaflength
+    inc r11d
+    cmp edi,1000
+    jb .Lnleaflength
+    inc r11d
+    cmp edi,10000
+    jb .Lnleaflength
+    inc r11d
+.Lnleaflength:
+    lea rsi,[r8+r11]
+    mov byte ptr [rsi],0
+    lea r10,[rip+.Lnpairs]
+    mov eax,edi
+    cmp eax,100
+    jb .Lnleaftail
+.Lnleafpair:
+    mov edx,eax
+    imul rdx,rdx,0x51eb851f
+    shr rdx,37
+    imul ecx,edx,100
+    sub eax,ecx
+    movzx ecx,word ptr [r10+rax*2]
+    mov [rsi-2],cx
+    sub rsi,2
+    mov eax,edx
+    cmp eax,100
+    jae .Lnleafpair
+.Lnleaftail:
+    cmp eax,10
+    jb .Lnleafone
+    movzx ecx,word ptr [r10+rax*2]
+    mov [rsi-2],cx
+    mov rax,r8
+    ret
+.Lnleafone:
+    add eax,48
+    mov [rsi-1],al
+    mov rax,r8
+    ret
+.Lnframe:
     test rdi,rdi
     jle .Lnslow
     push rbx

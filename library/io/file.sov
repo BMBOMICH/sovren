@@ -49,6 +49,22 @@ file_read_all path:
         if fd < 0
             return 0
         cap: 8192
+        # Regular files expose their size through seek.  Reserve the complete
+        # payload once, avoiding repeated allocate-and-copy growth on large
+        # reads.  Streams and other non-seekable inputs keep the growth path.
+        size: sys_seek(fd, 0, 2)
+        if size >= 0 and size < 9223372036854775806
+            if sys_seek(fd, 0, 0) >= 0
+                # Keep one spare payload byte so EOF is observed before the
+                # growth check at the top of the next read iteration.
+                cap: size + 2
+                if cap < 8192
+                    cap: 8192
+            if not
+                sys_close(fd)
+                fd: file_open_read(path)
+                if fd < 0
+                    return 0
         buf: _sov_heap_alloc(cap)
         used: 0
         as long as 1
@@ -62,7 +78,12 @@ file_read_all path:
                 _sov_free(buf)
                 buf: bigger
                 cap: cap * 2
-            got: sys_read(fd, buf + used, cap - 1 - used)
+            # Bound each transfer to a large block so stream progress and
+            # interrupts stay responsive without returning to 8 KiB reads.
+            take: cap - 1 - used
+            if take > 1048576
+                take: 1048576
+            got: sys_read(fd, buf + used, take)
             if got is 0
                 poke_byte(buf, used, 0)
                 if sys_close(fd) is not 0
