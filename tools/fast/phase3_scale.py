@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import resource
@@ -883,6 +884,10 @@ def case_jobs(cc, directory):
         parts.append(f"    result: {qualifier}stage{task_number}(result)\n")
     parts.append("    print result\n    return 0\n")
     source.write_text("".join(parts))
+    source_digest = hashlib.sha256()
+    for path in source_files:
+        source_digest.update(path.name.encode() + b"\0")
+        source_digest.update(path.read_bytes())
     want = f"{expected}\n"
     measurements = {workers: [] for workers in (1, 2, 4)}
     executions = []
@@ -908,8 +913,10 @@ def case_jobs(cc, directory):
     for repetition, order in enumerate(((1, 2, 4), (2, 4, 1), (4, 1, 2))):
         for workers in order:
             output = directory / f"round{repetition}-j{workers}.image"
-            measured = run(["taskset", "-c", affinity_text, cc, "build", source,
-                            "-j", workers, "-o", output])
+            command = ["taskset", "-c", affinity_text, cc, "build", source,
+                       "-j", workers, "-o", output]
+            measured = run(command)
+            measured["command"] = list(map(str, command))
             measurements[workers].append(measured)
             executions.append(checked_image(output, f"round{repetition}-j{workers}"))
             output.unlink()
@@ -1000,6 +1007,12 @@ def case_jobs(cc, directory):
         raise CheckFailed("trace did not show the specified output as the only disk write")
     if len(fork_pids) < 4 or memfd_count < 4:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
+    link_workers = len(fork_pids) - memfd_count
+    if link_workers < 3:
+        raise CheckFailed(
+            "expected three parallel section-link workers in addition to four compile workers; "
+            f"forks={len(fork_pids)}, compile_memfds={memfd_count}"
+        )
     if fork_pids - waited_pids:
         raise CheckFailed(f"compiler did not reap workers {sorted(fork_pids - waited_pids)}")
     if maximum_active < 2 or maximum_active > 4:
@@ -1013,7 +1026,9 @@ def case_jobs(cc, directory):
         "retained_integer_tasks": task_count, "statements_per_task": steps,
         "source_files": len(source_files), "independent_task_files": task_count,
         "source_bytes": sum(item.stat().st_size for item in source_files),
+        "source_sha256": source_digest.hexdigest(),
         "workers_tested": [1, 2, 4], "fresh_repetitions_per_worker_count": 3,
+        "sample_count_per_worker_count": 3,
         "byte_identical_images": True, "image_sha256": reference_hash,
         "image_bytes": reference_size, "expected_stdout": want,
         "compile_runs": {str(k): v for k, v in measurements.items()},
@@ -1022,6 +1037,10 @@ def case_jobs(cc, directory):
         "best_observed_median_speedup": best_speedup,
         "available_cpu_affinity_count": affinity,
         "benchmark_cpu_affinity": affinity_cpus,
+        "host": {
+            "platform": platform.platform(), "machine": platform.machine(),
+            "processor": platform.processor(), "cpu_count": os.cpu_count(),
+        },
         "compiler_flags": [],
         "j4_speedup_target": 3.5,
         "performance_target_status": "met" if target_met else "not_demonstrated",
@@ -1035,6 +1054,7 @@ def case_jobs(cc, directory):
             "open_calls": open_calls, "openat_calls": openat_calls,
             "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
             "worker_memfds": memfd_count,
+            "parallel_link_workers": link_workers,
             "maximum_live_unreaped_workers": maximum_active,
             "write_paths": sorted(write_paths), "read_paths": sorted(read_paths),
             "only_output_and_its_atomic_temp_file_written": True,
@@ -1615,6 +1635,7 @@ def main():
         "address_space_limit_bytes": ADDRESS_LIMIT,
         "test_timeout": "timeout -k 2s 15s",
         "cache_policy": "no persisted build or result caches",
+        "artifact_path": str(args.output.resolve()) if args.output else None,
         "cases": [],
     }
     for name in selected:

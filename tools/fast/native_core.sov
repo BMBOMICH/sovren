@@ -529,6 +529,7 @@ P3_CALLCAP: 8000
 P3_MATCHCAP: 16
 P3_PRINTCAP: 255
 p3_files: 0
+p3_module_src: 0
 p3_edges: 0
 p3_edgen: 0
 p3_chunks: 0
@@ -1942,6 +1943,7 @@ p3_file_room:
   stk_p: p3_region(stk_p,P3_FILECAP * 8,p3f_cap * 8)
   stk_ub: p3_region(stk_ub,P3_FILECAP * 8,p3f_cap * 8)
   p3_files: p3_region(p3_files,P3_FILECAP * 32,p3f_cap * 32)
+  p3_module_src: p3_region(p3_module_src,P3_FILECAP * 16,p3f_cap * 16)
   p3_heap: p3_region(p3_heap,P3_FILECAP * 4,p3f_cap * 4)
   P3_FILECAP: p3f_cap
   return 0
@@ -2257,6 +2259,7 @@ core_init:
   p3_aliases: p3_initial(P3_ALIAS_CAP * 24)
   p3_alias_text: p3_initial(P3_ALIAS_TEXTCAP)
   p3_files: p3_initial(P3_FILECAP * 32)
+  p3_module_src: p3_initial(P3_FILECAP * 16)
   p3_heap: p3_initial(P3_FILECAP * 4)
   p3_edges: p3_initial(P3_EDGECAP * 16)
   p3_chunks: p3_initial(P3_CHUNKCAP * 32)
@@ -4091,6 +4094,7 @@ canonical_modules:
         p3_heap_add(p3m_a)
       p3m_e: peek_i32(p3_edges,(p3m_e - 1) * 16 + 4)
     p3m_ch: peek_i32(p3_files,p3m_fi * 32 + 8)
+    p3m_src_start: p3m_out
     if p3m_ch > 0
       poke_byte(p3_stage,p3m_out,35)
       poke_byte(p3_stage,p3m_out + 1,64)
@@ -4098,6 +4102,7 @@ canonical_modules:
       p3m_out: p3m_out + u_dec(p3m_rank,p3_stage + p3m_out)
       poke_byte(p3_stage,p3m_out,10)
       p3m_out: p3m_out + 1
+      p3m_src_start: p3m_out
     as long as p3m_ch > 0
       p3m_at: peek_i64(p3_chunks,(p3m_ch - 1) * 32)
       p3m_n: peek_i64(p3_chunks,(p3m_ch - 1) * 32 + 8)
@@ -4127,6 +4132,8 @@ canonical_modules:
         dummy: copy_str(p3m_bytes,p3m_n,p3_stage + p3m_out)
         p3m_out: p3m_out + p3m_n
       p3m_ch: peek_i64(p3_chunks,(p3m_ch - 1) * 32 + 16)
+    poke_i64(p3_module_src,p3m_rank * 16,p3m_src_start)
+    poke_i64(p3_module_src,p3m_rank * 16 + 8,p3m_out)
     p3m_rank: p3m_rank + 1
   if p3m_rank is not exp_nf
     bad: 62
@@ -24217,6 +24224,15 @@ p3_batch_begin:
   p3_batch_n: cli_jobs
   if p3_batch_n > p3bb_files
     p3_batch_n: p3bb_files
+  # Assign complete source ranges before forking so a delayed child still
+  # owns work. A fast child cannot claim every file before its peers start.
+  p3bb_next: 0
+  p3bb_i: 0
+  as long as p3bb_i < exp_nf
+    if peek_i64(p3_batch_owners,p3bb_i * 8) is 1
+      poke_i64(p3_batch_owners,p3bb_i * 8,p3bb_next % p3_batch_n + 2)
+      p3bb_next: p3bb_next + 1
+    p3bb_i: p3bb_i + 1
   as long as P3_JOBCAP < p3bb_count
     P3_JOBCAP: P3_JOBCAP * 2
   p3_jobs: p3_region(0,0,P3_JOBCAP * 64)
@@ -24263,6 +24279,27 @@ p3_batch_begin:
     p3_joblive: p3_joblive + 1
     p3bb_i: p3bb_i + 1
   return 1
+
+# Workers claim a module at its marker and skip every unowned byte range.
+# The parent must retain headers, even in a module containing only worker
+# tasks, because they reserve canonical addresses for the ordered linker.
+p3_batch_skip n:
+  if p3_batch is not 1
+    return 0
+  if cur_mod >= exp_nf
+    if p3_batch_worker > 0
+      return n
+    return 0
+  p3bs_claim: p3_batch_owners + cur_mod * 8
+  if p3_batch_worker > 0
+    if peek_i64(p3bs_claim,0) is 1
+      atomic_cas(p3bs_claim,1,p3_batch_worker + 1)
+    if peek_i64(p3bs_claim,0) is p3_batch_worker + 1
+      return 0
+    return peek_i64(p3_module_src,cur_mod * 16 + 8)
+  # The parent still visits declaration headers to reserve canonical task
+  # addresses and to compile mixed-module globals and the root entry.
+  return 0
 
 p3_batch_wait i:
   p3bw_row: p3_jobs + i * 64
@@ -24550,6 +24587,32 @@ p3_job_inside x:
   if p3ji_i < 0
     return 0
   return x < peek_i64(p3_jobs + p3ji_i * 64,8)
+# Link workers copy independently emitted task sections into disjoint ranges
+# of one shared output mapping. Do not write a terminator at the range edge.
+p3_link_copy src n dst:
+  p3lc_i: 0
+  as long as p3lc_i + 32 <= n
+    poke_i64(dst,p3lc_i,peek_i64(src,p3lc_i))
+    poke_i64(dst,p3lc_i + 8,peek_i64(src,p3lc_i + 8))
+    poke_i64(dst,p3lc_i + 16,peek_i64(src,p3lc_i + 16))
+    poke_i64(dst,p3lc_i + 24,peek_i64(src,p3lc_i + 24))
+    p3lc_i: p3lc_i + 32
+  as long as p3lc_i + 8 <= n
+    poke_i64(dst,p3lc_i,peek_i64(src,p3lc_i))
+    p3lc_i: p3lc_i + 8
+  as long as p3lc_i < n
+    poke_byte(dst,p3lc_i,peek_byte(src,p3lc_i))
+    p3lc_i: p3lc_i + 1
+  return n
+p3_job_link_copy lane stride out:
+  p3jlc_i: lane
+  as long as p3jlc_i < p3_jobn
+    p3jlc_row: p3_jobs + p3jlc_i * 64
+    p3jlc_hdr: peek_i64(p3jlc_row,32)
+    p3jlc_n: peek_i64(p3jlc_row,56)
+    dummy: p3_link_copy(p3jlc_hdr + 64,p3jlc_n,out + peek_i64(p3jlc_row,48))
+    p3jlc_i: p3jlc_i + stride
+  return 0
 p3_job_link:
   as long as p3_jobwait < p3_jobn
     p3_job_wait(p3_jobwait)
@@ -24568,7 +24631,19 @@ p3_job_link:
     p3jl_row: p3_jobs + p3jl_i * 64
     p3jl_size: p3jl_size + peek_i64(peek_i64(p3jl_row,32),24) - peek_i64(p3jl_row,8) + peek_i64(p3jl_row,0)
     p3jl_i: p3jl_i + 1
-  p3jl_new: p3_region(0,0,p3jl_size + 65536)
+  p3jl_workers: 1
+  if cli_jobs > 1 and p3_jobn > 1
+    p3jl_workers: cli_jobs
+    if p3jl_workers > p3_jobn
+      p3jl_workers: p3_jobn
+  p3jl_cap: (p3jl_size + 69631) / 4096 * 4096
+  if p3jl_workers > 1
+    p3jl_new: syscall(9,0,p3jl_cap,3,33,0 - 1,0)
+    if p3jl_new < 0
+      return p3_oom(p3jl_cap)
+    syscall(28,p3jl_new,p3jl_cap,15,0,0,0)
+  if not
+    p3jl_new: p3_region(0,0,p3jl_size + 65536)
   p3jl_oldat: 0
   p3jl_at: 0
   p3jl_i: 0
@@ -24579,13 +24654,47 @@ p3_job_link:
     p3jl_n: p3jl_begin - p3jl_oldat
     dummy: copy_str(code + p3jl_oldat,p3jl_n,p3jl_new + p3jl_at)
     p3jl_at: p3jl_at + p3jl_n
-    poke_i64(p3jl_row,48,p3jl_at)
     p3jl_n: peek_i64(p3jl_buf,24)
-    dummy: copy_str(p3jl_buf + 64,p3jl_n,p3jl_new + p3jl_at)
+    poke_i64(p3jl_row,48,p3jl_at)
+    poke_i64(p3jl_row,56,p3jl_n)
     p3jl_at: p3jl_at + p3jl_n
     p3jl_oldat: peek_i64(p3jl_row,8)
     p3jl_i: p3jl_i + 1
   dummy: copy_str(code + p3jl_oldat,clen - p3jl_oldat,p3jl_new + p3jl_at)
+  if p3jl_workers > 1
+    p3jl_spawned: 0
+    p3jl_lane: 1
+    as long as p3jl_lane < p3jl_workers
+      p3jl_pid: syscall(57,0,0,0,0,0,0)
+      if p3jl_pid < 0
+        leave
+      if p3jl_pid is 0
+        p3_job_link_copy(p3jl_lane,p3jl_workers,p3jl_new)
+        syscall(60,0,0,0,0,0,0)
+      poke_i64(p3_jobs,(p3jl_lane - 1) * 64 + 16,p3jl_pid)
+      p3jl_spawned: p3jl_spawned + 1
+      p3jl_lane: p3jl_lane + 1
+    if p3jl_spawned + 1 is p3jl_workers
+      p3_job_link_copy(0,p3jl_workers,p3jl_new)
+    p3jl_lane: 0
+    as long as p3jl_lane < p3jl_spawned
+      p3jl_row: p3_jobs + p3jl_lane * 64
+      p3jl_pid: peek_i64(p3jl_row,16)
+      p3jl_status: arena + DIAG_AT + 1024
+      poke_i32(p3jl_status,0,0)
+      p3jl_got: 0 - 4
+      as long as p3jl_got is 0 - 4
+        p3jl_got: syscall(61,p3jl_pid,p3jl_status,0,0,0,0)
+      poke_i64(p3jl_row,16,0)
+      if p3jl_got is not p3jl_pid or peek_i32(p3jl_status,0) is not 0
+        p3jl_spawned: 0 - 1
+      p3jl_lane: p3jl_lane + 1
+    if p3jl_spawned + 1 is not p3jl_workers
+      # Resource pressure or a failed child falls back after all live workers
+      # are reaped; the serial pass rewrites every section deterministically.
+      p3_job_link_copy(0,1,p3jl_new)
+  if not
+    p3_job_link_copy(0,1,p3jl_new)
   # Retain serial sites and append each worker's symbolic relocation rows.
   p3jl_i: 0
   p3jl_keep: 0
@@ -29298,6 +29407,11 @@ compile_src n:
     if ind is 0
       psc: band(psc,0 - 17)
       top_line(p,le,ln + 1)
+      if p3_batch is 1 and peek_byte(src,p) is 35 and peek_byte(src,p + 1) is 64
+        p3cs_batch_skip: p3_batch_skip(n)
+        if p3cs_batch_skip > le + 1
+          task_body_at: p3cs_batch_skip
+          psc: bor(psc,256)
     if not
       if band(psc,16) is 0 
            body_line(p, le)
