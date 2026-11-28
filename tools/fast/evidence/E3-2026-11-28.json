@@ -1,0 +1,1179 @@
+{
+  "item": "E3",
+  "date": "2026-11-28",
+  "ceiling": 1.2,
+  "comparison_metric": "in-process monotonic elapsed time for the complete 1000-step dependent sqrt/sin/exp kernel and all snapshot stores",
+  "cpu_pin": "taskset -c 0",
+  "scheduler": "SCHED_FIFO priority 1 for both languages",
+  "build_and_run_directory": "/tmp; fresh builds, no disk caches",
+  "performance": {
+    "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+    "compiler_sha256": "f01e53d5d0182658316369bade747fb5aa2ac46a786da2b053d7c02f0b0d2b7d",
+    "manifest_sha256": "07495b294b1f3499ba9e6fefa7c0ee557f364bff8f6d521da6392845ce8028a9",
+    "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "host": [
+      "Linux",
+      "DESKTOP-6L2NOTT",
+      "6.18.54.1-microsoft-standard-WSL2",
+      "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+      "x86_64"
+    ],
+    "pinned_cpu": 0,
+    "processes": "fresh, serial, alternating order",
+    "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+    "rows": [
+      {
+        "name": "math1000",
+        "source": "tools/fast/canonical_math.sov",
+        "twin": "tools/fast/canonical_math.c",
+        "source_sha256": "a4aa05b6f6709809e6f66805ded5191733a9b7766117a3c83d74f7f9358b4dc5",
+        "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+        "input": {
+          "steps": 1000,
+          "initial": "1.0",
+          "recurrence": "x=exp(sin(sqrt(x)))",
+          "scalar_type": "binary64"
+        },
+        "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+        "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+        "result_bytes": 8000,
+        "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+        "gcc_flags": [
+          "-O3",
+          "-march=native",
+          "-flto"
+        ],
+        "link_flags": [
+          "-lm"
+        ],
+        "sov_flags": [],
+        "expect_rc": 0,
+        "source_migration": {
+          "prior_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+          "reason": "Narrow lexical unsafe declarations acknowledge raw memory, syscall and timer ABI; arithmetic, dimensions, recurrence, independent payload oracle and timing ceilings retained."
+        },
+        "commands": {
+          "sov": [
+            "/tmp/sovren-agent3-e3/compilers/linux/compiler",
+            "/tmp/sovren-agent3-e3/tools/fast/canonical_math.sov",
+            "-o",
+            "/tmp/sov-canonical-ws_nwhvf/sov"
+          ],
+          "gcc": [
+            "gcc",
+            "-O3",
+            "-march=native",
+            "-flto",
+            "/tmp/sovren-agent3-e3/tools/fast/canonical_math.c",
+            "-o",
+            "/tmp/sov-canonical-ws_nwhvf/gcc",
+            "-lm"
+          ]
+        },
+        "repeat": 3,
+        "image_sha256": {
+          "sov": "42924efe8355af2d04e3b011166b11dc08badf2501d6163868d324d1aab7e879",
+          "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+        },
+        "kernel_samples_ns": {
+          "sov": [
+            32100,
+            31800,
+            31800
+          ],
+          "gcc": [
+            35300,
+            34100,
+            34800
+          ]
+        },
+        "wall_samples_ns": {
+          "sov": [
+            2003801,
+            1016900,
+            1208700
+          ],
+          "gcc": [
+            1390300,
+            1231800,
+            1391601
+          ]
+        },
+        "kernel_median_us": {
+          "sov": 31.8,
+          "gcc": 34.8
+        },
+        "wall_median_us": {
+          "sov": 1208.7,
+          "gcc": 1390.3
+        },
+        "kernel_ratio": 0.914,
+        "wall_ratio": 0.869,
+        "byte_equal": true,
+        "independent_reference": true
+      }
+    ],
+    "passed": true
+  },
+  "accuracy": {
+    "passed": true,
+    "mpfr_precisions": [
+      256,
+      384
+    ],
+    "reciprocal_constant": {
+      "bits": 1632,
+      "mpfr_precisions": [
+        2304,
+        2560
+      ],
+      "decimal_precisions": [
+        600,
+        700
+      ],
+      "identical_floor": true,
+      "sha256": "98c84507c74b1062cd2729c19bde49e449393318eb3325fa48eb99642972d9ea"
+    },
+    "deterministic_sqrt_exponents": 2047,
+    "sampled_accuracy_not_proof_of_correct_rounding": true,
+    "finite_ulp_ceiling": 3,
+    "sqrt_ulp_ceiling": 0,
+    "lanes": [
+      {
+        "lane": "native",
+        "source_sha256": "6013efa14950c688b93530298174bc1b6a8b34f35fcdc692aa642157580afb9d",
+        "image_sha256": "4d27001eb0224a60cfb2cb6498a7c7b040a882b17960ca83fb3f174a95598e6b",
+        "output_sha256": "3323eda0450e72e8b8c2193974690bd18ff3d4af9722c23031791d083d1da74b",
+        "hardware_sqrt_instructions": [
+          "a565:\tf2 0f 51 c0          \tsqrtsd %xmm0,%xmm0"
+        ],
+        "max_ulp": {
+          "poly_sin": 2,
+          "poly_cos": 2,
+          "sin": 2,
+          "cos": 2,
+          "exp": 3,
+          "sqrt": 0
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "0xbfe0a0dba8e09b56",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2"
+          },
+          "poly_cos": {
+            "input": "0xbfe8e3265ff182a7",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1"
+          },
+          "sin": {
+            "input": "0x4193d78aec1cf690",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3"
+          },
+          "cos": {
+            "input": "0x4182a092089ffa14",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5"
+          },
+          "exp": {
+            "input": "0xc05232db64768c18",
+            "actual": "0x1.f8c9a64b3d40dp-106",
+            "reference": "0x1.f8c9a64b3d410p-106"
+          }
+        },
+        "cases": 105232
+      },
+      {
+        "lane": "portable-polynomial",
+        "source_sha256": "c14e523ed4b3677867e8c7ce81520fce6b8afdf4588d1d17d273c0b32f96c08f",
+        "image_sha256": "503e0256acdda37afccd77f4b106974665df086d732c91401fe12917727bdd19",
+        "output_sha256": "7582cb7ae3c94fd22d3aa6bc7a6d12023523055e28140a4a43e5c75c6af36e05",
+        "hardware_sqrt_instructions": [
+          "a565:\tf2 0f 51 c0          \tsqrtsd %xmm0,%xmm0"
+        ],
+        "max_ulp": {
+          "poly_sin": 2,
+          "poly_cos": 2,
+          "sin": 2,
+          "cos": 2,
+          "exp": 3,
+          "sqrt": 0
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "0xbfe0a0dba8e09b56",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2"
+          },
+          "poly_cos": {
+            "input": "0xbfe8e3265ff182a7",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1"
+          },
+          "sin": {
+            "input": "0x4193d78aec1cf690",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3"
+          },
+          "cos": {
+            "input": "0x4182a092089ffa14",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5"
+          },
+          "exp": {
+            "input": "0xc05232db64768c18",
+            "actual": "0x1.f8c9a64b3d40dp-106",
+            "reference": "0x1.f8c9a64b3d410p-106"
+          }
+        },
+        "cases": 105232
+      }
+    ],
+    "failures": [],
+    "failure_count": 0
+  },
+  "regression": {
+    "compiler_sha256": "f01e53d5d0182658316369bade747fb5aa2ac46a786da2b053d7c02f0b0d2b7d",
+    "library_sha256": "0f60d38be8321b287ef1b505aaddca9fa4854e24df16084fb4baef7197e8f111",
+    "portable_lane_capability": 0,
+    "retained_sha256": "06e6e82a52981a6b512288e4a7ad34ddaa150ece13e432d224ef842ba11e4486",
+    "scaling_reference_sha256": "5048a5f1d17fb6eb9e89dfdb1827ccc903b87492425b30323153b7e1cff6f3b3",
+    "reduction_reference_sha256": "39540d46d64760ea5b40e17ff6903ad59b922570f5025fb4caa7abf765e7691b",
+    "reduction_boundaries": [
+      {
+        "last_magnitude_bits": 4605249457297304854,
+        "last_quadrant": 0,
+        "next_quadrant": 1,
+        "exact_rational_binary64_operations": true,
+        "monotone_interval": true
+      },
+      {
+        "last_magnitude_bits": 4612488097114038737,
+        "last_quadrant": 1,
+        "next_quadrant": 2,
+        "exact_rational_binary64_operations": true,
+        "monotone_interval": true
+      }
+    ],
+    "exp_reference_sha256": "a4f00ded7c1ffcb120866a15cd5127fc8427f17d642d11ad6033efe0fcd9109e",
+    "fast_exp_proof": {
+      "table_entries": 32,
+      "degree": 6,
+      "coefficient_precisions": [
+        100,
+        160
+      ],
+      "coefficient_bits_agree": true,
+      "table_sha256": "10d3890458c097b9aa77fb30d6ebd4ac744898a7d970e7aa2663c125d22f9042",
+      "table_independent_mpfr_exp2": true,
+      "exact_rational_residual_bound": "0.010830424696452177",
+      "exact_rational_evaluation_interval": [
+        "0.9889392775552792",
+        "1.0110607224447208"
+      ],
+      "exact_rational_mantissa_interval": [
+        "0.988939277555279",
+        "1.9787915521172206"
+      ],
+      "reciprocal_bits": 4631694138158056190,
+      "exact_rational_source_expansion": true,
+      "real_arithmetic_radius": ".011",
+      "real_arithmetic_taylor_tail_bound": "3.909268490012656356268499543919395691948952534426626722454611924082339814817648837423740896059927309035377802145385196969538703380979677244045093580787094260085E-18",
+      "stored_coefficient_absolute_error_bound": "1.2348106549182134657348540606057617373557554350958930121527777777777777777777777777777777777777777777777777777777777777777777777777777777777777822193193897271E-23",
+      "integer_k_absolute_bound": 32318,
+      "scale_exponent_bounds": [
+        -1010,
+        1009
+      ],
+      "output_normal_exponent_bounds": [
+        12,
+        2032
+      ],
+      "limits": "real polynomial bounds exclude floating evaluation; sampled total error checked with MPFR"
+    },
+    "small_trig_reference_sha256": "7f68c8afb8c4b1c2ed360774e1ade3ec3ffbdea68467779eb03a632f8dd165f9",
+    "small_trig_proofs": [
+      {
+        "function": "f64_poly_sin",
+        "degree": 11,
+        "radius": "1/8",
+        "cutoff_bits": 4593671619917905920,
+        "exact_rational_expansion": true,
+        "coefficients": 6,
+        "real_arithmetic_taylor_tail_bound": 2.921123057025691e-22,
+        "stored_coefficient_absolute_error_bound": 1.8073565595484982e-20,
+        "limits": "real bounds exclude binary64 evaluation; total error sampled against dual-precision MPFR"
+      },
+      {
+        "function": "f64_poly_cos",
+        "degree": 10,
+        "radius": "1/8",
+        "cutoff_bits": 4593671619917905920,
+        "exact_rational_expansion": true,
+        "coefficients": 6,
+        "real_arithmetic_taylor_tail_bound": 3.037967979306719e-20,
+        "stored_coefficient_absolute_error_bound": 5.64890832512505e-22,
+        "limits": "real bounds exclude binary64 evaluation; total error sampled against dual-precision MPFR"
+      }
+    ],
+    "input_sha256": "7479f0c0fcac9b829b8ac69d3fbc7a494a5571bbc765c801fb55a369f315ebbd",
+    "cases_per_lane": 74497,
+    "output_bytes_per_lane": 1787928,
+    "reference": {
+      "library": "MPFR",
+      "version": "4.2.1",
+      "precision_bits": [
+        256,
+        384
+      ],
+      "rounding": "nearest-even",
+      "distinct_values": 96430,
+      "precision_results_agree": true
+    },
+    "polynomial_proofs": [
+      {
+        "function": "exp",
+        "degree": 14,
+        "coefficients": 15,
+        "exact_rational_expansion": true
+      },
+      {
+        "function": "poly_sin",
+        "degree": 19,
+        "coefficients": 10,
+        "exact_rational_expansion": true
+      },
+      {
+        "function": "poly_cos",
+        "degree": 18,
+        "coefficients": 10,
+        "exact_rational_expansion": true
+      }
+    ],
+    "accuracy_limits": {
+      "all_finite_exp_sin_cos_and_reduced_kernels_ulp": 3,
+      "retained_series_ulp": 4,
+      "sampled_not_correct_rounding_proof": true
+    },
+    "lanes": [
+      {
+        "lane": "retained-series",
+        "source_sha256": "03ba500c0a49882c7c74663f6b80c636800836249f5dbecb58d18f7c8c3acdda",
+        "image_sha256": "a463ec06b06f39ae5184f2965b679de260df2fae2dbd54aaca1c9ba4d6284b0d",
+        "output_sha256": "e1a521eb9916ebf975006d2c66301beffb81e2f9bf5a65b49eeb72e7350b8307",
+        "rows": {
+          "poly_sin": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "poly_cos": {
+            "cases": 10807,
+            "max_ulp": 3,
+            "max_absolute_error": 3.3306690738754696e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "sin": {
+            "cases": 14257,
+            "max_ulp": 3,
+            "max_absolute_error": 3.3306690738754696e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "cos": {
+            "cases": 14257,
+            "max_ulp": 3,
+            "max_absolute_error": 3.3306690738754696e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "exp": {
+            "cases": 24369,
+            "max_ulp": 4,
+            "max_absolute_error": 3.99168061906944e+292,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          }
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "-0x1.9156a569a0b01p-1",
+            "actual": "-0x1.697b9e686941ap-1",
+            "reference": "-0x1.697b9e686941cp-1",
+            "ulps": 2
+          },
+          "poly_cos": {
+            "input": "-0x1.8d69562476091p-1",
+            "actual": "0x1.6d5afef4aafcap-1",
+            "reference": "0x1.6d5afef4aafcdp-1",
+            "ulps": 3
+          },
+          "sin": {
+            "input": "-0x1.2437c79920bfcp+24",
+            "actual": "-0x1.98693f294dcf2p-1",
+            "reference": "-0x1.98693f294dcf5p-1",
+            "ulps": 3
+          },
+          "cos": {
+            "input": "0x1.5637c98fdd150p+22",
+            "actual": "-0x1.a8cc216567738p-1",
+            "reference": "-0x1.a8cc21656773bp-1",
+            "ulps": 3
+          },
+          "exp": {
+            "input": "-0x1.5e907fbed16fap+9",
+            "actual": "0x1.663f81cc5183bp-1012",
+            "reference": "0x1.663f81cc51837p-1012",
+            "ulps": 4
+          }
+        },
+        "dispatch_checks": 28492
+      },
+      {
+        "lane": "estrin",
+        "source_sha256": "dbdc13fd273a23ed260694c99f6e5d20b5f0615c70b4f5252c587198b9dbc754",
+        "image_sha256": "cececdceb7ee908e0886ae87bceb9988867220eead95bcff0fba5328dee5bf92",
+        "output_sha256": "19ff2665960c5e8490a20b3c96f7a4d8e70933b34fab4133c797ce22b730e193",
+        "rows": {
+          "poly_sin": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "poly_cos": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "sin": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "cos": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "exp": {
+            "cases": 24369,
+            "max_ulp": 3,
+            "max_absolute_error": 1.99584030953472e+292,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          }
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "-0x1.0a0dba8e09b56p-1",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2",
+            "ulps": 2
+          },
+          "poly_cos": {
+            "input": "-0x1.8e3265ff182a7p-1",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1",
+            "ulps": 2
+          },
+          "sin": {
+            "input": "0x1.3d78aec1cf690p+26",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3",
+            "ulps": 2
+          },
+          "cos": {
+            "input": "0x1.2a092089ffa14p+25",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5",
+            "ulps": 2
+          },
+          "exp": {
+            "input": "-0x1.232db64768c18p+6",
+            "actual": "0x1.f8c9a64b3d40dp-106",
+            "reference": "0x1.f8c9a64b3d410p-106",
+            "ulps": 3
+          }
+        },
+        "dispatch_checks": 28492
+      },
+      {
+        "lane": "native-fma",
+        "source_sha256": "0f1ad93a9029dc23b000a01d79000fae67d1befb33a07d19787882b5f9ee9e50",
+        "image_sha256": "a7691d8dc36e40e6fafb27fd280071cacf7f05cbdd8fff60873b323500d665d6",
+        "output_sha256": "e93ee5ee07d30b77f068e425ddbb676d38400acee4ff8cc92887887c2314fe42",
+        "rows": {
+          "poly_sin": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "poly_cos": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "sin": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "cos": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "exp": {
+            "cases": 24369,
+            "max_ulp": 3,
+            "max_absolute_error": 1.99584030953472e+292,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          }
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "-0x1.0a0dba8e09b56p-1",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2",
+            "ulps": 2
+          },
+          "poly_cos": {
+            "input": "-0x1.8e3265ff182a7p-1",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1",
+            "ulps": 2
+          },
+          "sin": {
+            "input": "0x1.3d78aec1cf690p+26",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3",
+            "ulps": 2
+          },
+          "cos": {
+            "input": "0x1.2a092089ffa14p+25",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5",
+            "ulps": 2
+          },
+          "exp": {
+            "input": "-0x1.232db64768c18p+6",
+            "actual": "0x1.f8c9a64b3d40dp-106",
+            "reference": "0x1.f8c9a64b3d410p-106",
+            "ulps": 3
+          }
+        },
+        "dispatch_checks": 28492
+      },
+      {
+        "lane": "ssa",
+        "source_sha256": "dbdc13fd273a23ed260694c99f6e5d20b5f0615c70b4f5252c587198b9dbc754",
+        "image_sha256": "cececdceb7ee908e0886ae87bceb9988867220eead95bcff0fba5328dee5bf92",
+        "output_sha256": "19ff2665960c5e8490a20b3c96f7a4d8e70933b34fab4133c797ce22b730e193"
+      },
+      {
+        "lane": "retained-exp-scaling",
+        "source_sha256": "c1d075f378243acb4992f7a33d4f5cca3c2310e4ae487a7eb827c074f943ca3a",
+        "image_sha256": "8b1b3928eb507e9f25e4522ecd4533310948412246846cc52618539a3aaeed65",
+        "output_sha256": "19ff2665960c5e8490a20b3c96f7a4d8e70933b34fab4133c797ce22b730e193",
+        "bit_exact_current": true
+      },
+      {
+        "lane": "retained-reduction",
+        "source_sha256": "9790e3b3e60fd4051194065a4b27ca0cd24d8e2884b0fb70c9e93955cd35ca92",
+        "image_sha256": "b20cd6647628ec75706184a5b33c8038d986f60b4cc847672fca126a88afa4ff",
+        "output_sha256": "89868c3e1fb9a61991925b4036260470fc37d7b759abbeb8427c28d7171ecc54",
+        "zero_quadrant_and_nontrig_bit_exact": true,
+        "unchanged_cases": 51033,
+        "improved_reduction_cases": 11304,
+        "historical_large_reducer_is_not_accuracy_oracle": true
+      },
+      {
+        "lane": "retained-taylor-exp",
+        "source_sha256": "598313a5f735379bfd24b40d211198959d2199f7e59584ec5464d4eab994a0d5",
+        "image_sha256": "58b43d8e52ee2485c0ca148c4bd0af246d688791b04b0bb1771e7e318744394a",
+        "output_sha256": "7c863d7059337ac94c76a19107d25716e3ad37a27e03a66559949565b7a90c1d",
+        "rows": {
+          "poly_sin": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "poly_cos": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "sin": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "cos": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "exp": {
+            "cases": 24369,
+            "max_ulp": 2,
+            "max_absolute_error": 1.99584030953472e+292,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          }
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "-0x1.0a0dba8e09b56p-1",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2",
+            "ulps": 2
+          },
+          "poly_cos": {
+            "input": "-0x1.8e3265ff182a7p-1",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1",
+            "ulps": 2
+          },
+          "sin": {
+            "input": "0x1.3d78aec1cf690p+26",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3",
+            "ulps": 2
+          },
+          "cos": {
+            "input": "0x1.2a092089ffa14p+25",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5",
+            "ulps": 2
+          },
+          "exp": {
+            "input": "-0x1.5f4098f1ce917p+9",
+            "actual": "0x1.6a09e667f3c2dp-1014",
+            "reference": "0x1.6a09e667f3c2bp-1014",
+            "ulps": 2
+          }
+        },
+        "dispatch_checks": 28492
+      },
+      {
+        "lane": "retained-broad-trig",
+        "source_sha256": "5bc8f81de3a4d9b8f410fff2fde686c7ee5532f19d05898423da0c55e5456d07",
+        "image_sha256": "a1e6729dba7f8e8aca161989e8466e6c030032d4c54aaab50ebc9ca469f8dcf7",
+        "output_sha256": "19ff2665960c5e8490a20b3c96f7a4d8e70933b34fab4133c797ce22b730e193",
+        "rows": {
+          "poly_sin": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "poly_cos": {
+            "cases": 10807,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "sin": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "cos": {
+            "cases": 14257,
+            "max_ulp": 2,
+            "max_absolute_error": 2.220446049250313e-16,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          },
+          "exp": {
+            "cases": 24369,
+            "max_ulp": 3,
+            "max_absolute_error": 1.99584030953472e+292,
+            "class_mismatches": 0,
+            "over_4ulp": 0
+          }
+        },
+        "worst": {
+          "poly_sin": {
+            "input": "-0x1.0a0dba8e09b56p-1",
+            "actual": "-0x1.fc7b5426c53c0p-2",
+            "reference": "-0x1.fc7b5426c53c2p-2",
+            "ulps": 2
+          },
+          "poly_cos": {
+            "input": "-0x1.8e3265ff182a7p-1",
+            "actual": "0x1.6cce0739567a0p-1",
+            "reference": "0x1.6cce07395679ep-1",
+            "ulps": 2
+          },
+          "sin": {
+            "input": "0x1.3d78aec1cf690p+26",
+            "actual": "-0x1.e937fbd9adee9p-3",
+            "reference": "-0x1.e937fbd9adeebp-3",
+            "ulps": 2
+          },
+          "cos": {
+            "input": "0x1.2a092089ffa14p+25",
+            "actual": "0x1.efcd1172c7119p-5",
+            "reference": "0x1.efcd1172c711bp-5",
+            "ulps": 2
+          },
+          "exp": {
+            "input": "-0x1.232db64768c18p+6",
+            "actual": "0x1.f8c9a64b3d40dp-106",
+            "reference": "0x1.f8c9a64b3d410p-106",
+            "ulps": 3
+          }
+        },
+        "dispatch_checks": 28492,
+        "outside_small_interval_bit_exact": true
+      },
+      {
+        "lane": "direct-outside-kernel-interval",
+        "source_sha256": "fe0c34c11d4140fca727ee48a6ab9ef43ea110e2f572da4bc1dfbf6bbda0791f",
+        "image_sha256": "4201c1f19b52410acc54c7b83ea03a32ca6e0ddb1e6072714dd9cc99d3fc028d",
+        "output_sha256": "eb8ab7a90c3c263e70b61875ff8bf6331fba04199f4bed3f7bc0389fe3aa9be6",
+        "cases": 16,
+        "bit_exact_series_fallback": true
+      }
+    ],
+    "mutants": [
+      {
+        "name": "small-sin-sign",
+        "rejected": true,
+        "reason": "('poly_sin', '0xbfbff4b50fa4af56', 'ULP bound', -0.12515211557552558, -0.12450376259572966, 41238214617381)"
+      },
+      {
+        "name": "small-cos-sign",
+        "rejected": true,
+        "reason": "('poly_cos', '0xbfbff4b50fa4af56', 'ULP bound', 1.0078010869699898, 0.9922191356245385, 105216768175029)"
+      },
+      {
+        "name": "small-sin-power",
+        "rejected": true,
+        "reason": "('poly_sin', '0xbfbff4b50fa4af56', 'ULP bound', -0.12451971301884426, -0.12450376259572966, 1149349113525)"
+      },
+      {
+        "name": "small-cos-power",
+        "rejected": true,
+        "reason": "('poly_cos', '0xbfbff4b50fa4af56', 'ULP bound', 0.992857941102371, 0.9922191356245385, 5753848223858)"
+      },
+      {
+        "name": "small-sin-guard",
+        "rejected": true,
+        "reason": "('poly_sin', '0xbfe921fb54442d18', 'ULP bound', -0.7071067811796194, -0.7071067811865475, 62402)"
+      },
+      {
+        "name": "small-cos-guard",
+        "rejected": true,
+        "reason": "('poly_cos', '0xbfe921fb54442d18', 'ULP bound', 0.7071067810719247, 0.7071067811865476, 1032431)"
+      },
+      {
+        "name": "exp-table-entry",
+        "rejected": true,
+        "reason": "('exp', '0x405551c0c86c43d8', 'ULP bound', 1.0619238802179625e+37, 1.0851769852824517e+37, 104657787844720)"
+      },
+      {
+        "name": "exp-table-index",
+        "rejected": true,
+        "reason": "('exp', '0xc085dddb4c1deedd', 'ULP bound', 9.113902524445701e-305, 1.2889004556217498e-304, 1865452045155318)"
+      },
+      {
+        "name": "exp-table-signed-scale",
+        "rejected": true,
+        "reason": "('exp-table-signed-scale', 'execute', -4, 0, b'')"
+      },
+      {
+        "name": "reduction-zero-upper-edge",
+        "rejected": true,
+        "reason": ""
+      },
+      {
+        "name": "reduction-one-upper-edge",
+        "rejected": true,
+        "reason": ""
+      },
+      {
+        "name": "reduction-negative-quadrant",
+        "rejected": true,
+        "reason": "('sin', 'reduction changed', '0xc00161f67b2c9a40')"
+      },
+      {
+        "name": "reduction-negative-piece",
+        "rejected": true,
+        "reason": "('sin', 'reduction changed', '0xc00161f67b2c9a40')"
+      },
+      {
+        "name": "sin-coefficient-sign",
+        "rejected": true,
+        "reason": "('poly_sin', '0xbfe921fb54442d18', 'ULP bound', -13.707134243499754, -0.7071067811865475, 19361777420874069)"
+      },
+      {
+        "name": "cos-lost-power",
+        "rejected": true,
+        "reason": "('poly_cos', '0xbfe921fb54442d18', 'ULP bound', 0.7167578520360928, 0.7071067811865476, 86929118163476)"
+      },
+      {
+        "name": "exp-lost-power",
+        "rejected": true,
+        "reason": "('exp', '0xc086d1d82d12af5a', 'ULP bound', 7.32657e-318, 7.32655e-318, 4)"
+      },
+      {
+        "name": "sin-wrong-quadrant",
+        "rejected": true,
+        "reason": "('sin', '0xc18ced29c555b121', 0.32219689405746554, 0.9466726791556427, 'full-range trig ULP bound')"
+      },
+      {
+        "name": "sin-lost-interval-fallback",
+        "rejected": true,
+        "reason": "out-of-interval fallback mutation detected"
+      },
+      {
+        "name": "exp-normal-bias",
+        "rejected": true,
+        "reason": "('exp', '0xc08625f1a5da9c19', 'ULP bound', 3.1467296279828904e-308, 1.573364813991445e-308, 3184525836263062)"
+      },
+      {
+        "name": "exp-normal-low-bound",
+        "rejected": true,
+        "reason": "('exp', '0xc087464b0ccd510a', 'ULP bound', -1.1290177736300476e+293, 5e-324, 8991050308276665751)"
+      },
+      {
+        "name": "exp-normal-high-bound",
+        "rejected": true,
+        "reason": "('exp', '0x40862b7d369a5aa8', 'nonfinite result')"
+      },
+      {
+        "name": "exp-lost-scaling",
+        "rejected": true,
+        "reason": "('exp', '0xc0874e9c65eceee0', 'ULP bound', 1.0000000000000404, 0.0, 4607182418800017590)"
+      },
+      {
+        "name": "exp-high-coefficient-omission",
+        "rejected": true,
+        "reason": "exact rational coefficient proof"
+      },
+      {
+        "name": "exp-table-high-coefficient-omission",
+        "rejected": true,
+        "reason": "exact rational coefficient proof"
+      },
+      {
+        "name": "f64_poly_sin-small-coefficient-omission",
+        "rejected": true,
+        "reason": "exact rational coefficient proof"
+      },
+      {
+        "name": "f64_poly_cos-small-coefficient-omission",
+        "rejected": true,
+        "reason": "exact rational coefficient proof"
+      }
+    ],
+    "passed": true
+  },
+  "implementation": {
+    "sqrt": "Existing exact hardware sqrtsd lowering verified using runtime-loaded inputs and opcode disassembly; no unnecessary replacement.",
+    "sin_exp": "Existing bounded FMA/Estrin fast paths retained. Added 1632-bit full-range Payne-Hanek reduction, normalized 106-bit residual reconstruction, and a fourth small-quadrant pi/2 residual.",
+    "scratch": "Slow reducer owns one anonymous page, applies MADV_NOHUGEPAGE=15, and unmaps it before return. No shared table or disk cache."
+  },
+  "prior_diagnostic_timing_sets": [
+    {
+      "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+      "compiler_sha256": "eb508aa773e952fcba66181f3363f82dfe37ebd79211bca18878fcd275914f33",
+      "manifest_sha256": "07495b294b1f3499ba9e6fefa7c0ee557f364bff8f6d521da6392845ce8028a9",
+      "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "host": [
+        "Linux",
+        "DESKTOP-6L2NOTT",
+        "6.18.54.1-microsoft-standard-WSL2",
+        "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+        "x86_64"
+      ],
+      "pinned_cpu": 0,
+      "processes": "fresh, serial, alternating order",
+      "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+      "rows": [
+        {
+          "name": "math1000",
+          "source": "tools/fast/canonical_math.sov",
+          "twin": "tools/fast/canonical_math.c",
+          "source_sha256": "a4aa05b6f6709809e6f66805ded5191733a9b7766117a3c83d74f7f9358b4dc5",
+          "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+          "input": {
+            "steps": 1000,
+            "initial": "1.0",
+            "recurrence": "x=exp(sin(sqrt(x)))",
+            "scalar_type": "binary64"
+          },
+          "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+          "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+          "result_bytes": 8000,
+          "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+          "gcc_flags": [
+            "-O3",
+            "-march=native",
+            "-flto"
+          ],
+          "link_flags": [
+            "-lm"
+          ],
+          "sov_flags": [],
+          "expect_rc": 0,
+          "source_migration": {
+            "prior_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+            "reason": "Narrow lexical unsafe declarations acknowledge raw memory, syscall and timer ABI; arithmetic, dimensions, recurrence, independent payload oracle and timing ceilings retained."
+          },
+          "commands": {
+            "sov": [
+              "/tmp/sovren-agent3-e3/compilers/linux/compiler",
+              "/tmp/sovren-agent3-e3/tools/fast/canonical_math.sov",
+              "-o",
+              "/tmp/sov-canonical-h_6fjpbf/sov"
+            ],
+            "gcc": [
+              "gcc",
+              "-O3",
+              "-march=native",
+              "-flto",
+              "/tmp/sovren-agent3-e3/tools/fast/canonical_math.c",
+              "-o",
+              "/tmp/sov-canonical-h_6fjpbf/gcc",
+              "-lm"
+            ]
+          },
+          "repeat": 3,
+          "image_sha256": {
+            "sov": "8f9ca11152b36ceb2b2d225e0d694df368419eea7eb5cee322262bbc719a8c20",
+            "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+          },
+          "kernel_samples_ns": {
+            "sov": [
+              98258,
+              112125,
+              56008
+            ],
+            "gcc": [
+              40950,
+              39975,
+              41600
+            ]
+          },
+          "wall_samples_ns": {
+            "sov": [
+              2713967,
+              2503909,
+              1860950
+            ],
+            "gcc": [
+              2476609,
+              2044684,
+              1918259
+            ]
+          },
+          "kernel_median_us": {
+            "sov": 98.258,
+            "gcc": 40.95
+          },
+          "wall_median_us": {
+            "sov": 2503.909,
+            "gcc": 2044.684
+          },
+          "kernel_ratio": 2.399,
+          "wall_ratio": 1.225,
+          "byte_equal": true,
+          "independent_reference": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+      "compiler_sha256": "eb508aa773e952fcba66181f3363f82dfe37ebd79211bca18878fcd275914f33",
+      "manifest_sha256": "07495b294b1f3499ba9e6fefa7c0ee557f364bff8f6d521da6392845ce8028a9",
+      "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "host": [
+        "Linux",
+        "DESKTOP-6L2NOTT",
+        "6.18.54.1-microsoft-standard-WSL2",
+        "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+        "x86_64"
+      ],
+      "pinned_cpu": 0,
+      "processes": "fresh, serial, alternating order",
+      "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+      "rows": [
+        {
+          "name": "math1000",
+          "source": "tools/fast/canonical_math.sov",
+          "twin": "tools/fast/canonical_math.c",
+          "source_sha256": "a4aa05b6f6709809e6f66805ded5191733a9b7766117a3c83d74f7f9358b4dc5",
+          "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+          "input": {
+            "steps": 1000,
+            "initial": "1.0",
+            "recurrence": "x=exp(sin(sqrt(x)))",
+            "scalar_type": "binary64"
+          },
+          "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+          "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+          "result_bytes": 8000,
+          "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+          "gcc_flags": [
+            "-O3",
+            "-march=native",
+            "-flto"
+          ],
+          "link_flags": [
+            "-lm"
+          ],
+          "sov_flags": [],
+          "expect_rc": 0,
+          "source_migration": {
+            "prior_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+            "reason": "Narrow lexical unsafe declarations acknowledge raw memory, syscall and timer ABI; arithmetic, dimensions, recurrence, independent payload oracle and timing ceilings retained."
+          },
+          "commands": {
+            "sov": [
+              "/tmp/sovren-agent3-e3/compilers/linux/compiler",
+              "/tmp/sovren-agent3-e3/tools/fast/canonical_math.sov",
+              "-o",
+              "/tmp/sov-canonical-34s7o236/sov"
+            ],
+            "gcc": [
+              "gcc",
+              "-O3",
+              "-march=native",
+              "-flto",
+              "/tmp/sovren-agent3-e3/tools/fast/canonical_math.c",
+              "-o",
+              "/tmp/sov-canonical-34s7o236/gcc",
+              "-lm"
+            ]
+          },
+          "repeat": 3,
+          "image_sha256": {
+            "sov": "8f9ca11152b36ceb2b2d225e0d694df368419eea7eb5cee322262bbc719a8c20",
+            "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+          },
+          "kernel_samples_ns": {
+            "sov": [
+              52300,
+              163200,
+              102900
+            ],
+            "gcc": [
+              39700,
+              36400,
+              36300
+            ]
+          },
+          "wall_samples_ns": {
+            "sov": [
+              2047501,
+              1635300,
+              1531601
+            ],
+            "gcc": [
+              2004600,
+              1863400,
+              1662000
+            ]
+          },
+          "kernel_median_us": {
+            "sov": 102.9,
+            "gcc": 36.4
+          },
+          "wall_median_us": {
+            "sov": 1635.3,
+            "gcc": 1863.4
+          },
+          "kernel_ratio": 2.827,
+          "wall_ratio": 0.878,
+          "byte_equal": true,
+          "independent_reference": true
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "resolved_regression": "Initial allocator-backed scratch made all sine callers arena-bearing. Replaced that slow-path-only scratch with an owned anonymous page, restoring fast-call arena elision.",
+  "compiler_sha256": "f01e53d5d0182658316369bade747fb5aa2ac46a786da2b053d7c02f0b0d2b7d",
+  "library_sha256": "0f60d38be8321b287ef1b505aaddca9fa4854e24df16084fb4baef7197e8f111",
+  "finished_at": "2026-11-28T16:13:36.667142+00:00",
+  "passed": true,
+  "ci": {
+    "runs": [
+      {
+        "conclusion": "",
+        "createdAt": "2026-11-28T16:13:47Z",
+        "databaseId": 46164017454,
+        "status": "queued",
+        "url": "https://github.com/BMBOMICH/sovren/actions/runs/46164017454",
+        "workflowName": "sovren CI",
+        "age_seconds": 60.729446
+      },
+      {
+        "conclusion": "",
+        "createdAt": "2026-11-28T16:13:47Z",
+        "databaseId": 46164017383,
+        "status": "queued",
+        "url": "https://github.com/BMBOMICH/sovren/actions/runs/46164017383",
+        "workflowName": "crypto and TLS acceptance",
+        "age_seconds": 60.729446
+      },
+      {
+        "conclusion": "",
+        "createdAt": "2026-11-28T16:13:42Z",
+        "databaseId": 46164009766,
+        "status": "queued",
+        "url": "https://github.com/BMBOMICH/sovren/actions/runs/46164009766",
+        "workflowName": "sovren CI",
+        "age_seconds": 65.729446
+      },
+      {
+        "conclusion": "",
+        "createdAt": "2026-11-28T16:13:42Z",
+        "databaseId": 46164009774,
+        "status": "queued",
+        "url": "https://github.com/BMBOMICH/sovren/actions/runs/46164009774",
+        "workflowName": "crypto and TLS acceptance",
+        "age_seconds": 65.729446
+      }
+    ],
+    "queued_over_60_seconds": true,
+    "pinned_local_evidence": "105232 runtime-loaded MPFR cases per hardware/portable lane; 9 regression lanes, 26 rejected mutants; three taskset -c 0 canonical runs, kernel ratio 0.914"
+  }
+}
