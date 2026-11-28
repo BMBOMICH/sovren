@@ -60,3 +60,11 @@ R17 branch CI run `46158201378` for `82133425e11423cb8b2a9ed0aa2c3ee0e3cf31a9` w
 Fifteen requested lanes are recorded in [R12 evidence](tools/fast/evidence/R12-2026-11-28.json). The CI run is `46158267136`; dedicated hardware was separately dispatched on main as `46158278233`. Both were queued beyond 60 seconds. The two image-dependent guest lanes are skipped because repository image/input variables are absent. There are zero registered self-hosted runners.
 
 Local pinned Linux ARM64 and Android QEMU hello executions passed. This establishes instruction execution under QEMU, not native ARM64 hardware or Android/Bionic certification. The local core topology has four distinct cores, and the CET enforcement gate failed. All local commands, compiler/input hashes, outputs, run IDs, and CI job IDs/statuses are retained.
+
+## R21 complete capability inventory - 2026-11-28
+
+The complete 39-ID registry matrix has zero blank capability, proving-lane or run-ID cells. Its measured snapshot is `67f302ed2355a47e324e5ac704339c0364945b9d`, with exact driver/fixture/image checks before reuse of earlier evidence. Counts are emit **39/39**, load **16/39**, execute **7/39**, native verified **2/39**. Load/execute includes explicitly identified Wasm engines and Linux/QEMU harnesses. Native results are limited Linux x64 under WSL2 and Windows x64 hello smokes; this is not full-language, ABI, security or device certification.
+
+All twelve Apple profiles, all ten registered foreign OS profiles (including MenuetOS), all ten Wasm profiles, Windows Store, Android, Android shared-object and Linux ARM64 shared-object are populated. Desktop execution of the Store-profile PE does not establish Store sandbox policy; QEMU/Linux and glibc execution do not establish Android/Bionic or native ARM64 hardware qualification. The registry excludes Windows ARM64; its supplemental row records all three public CLI build failures caused by a non-executable retained driver.
+
+The matrix is in [MASTER_PLAN_ROWS.md](MASTER_PLAN_ROWS.md), with [full R21 evidence](tools/fast/evidence/R21-2026-11-28.json). CI run `46158935856` was pending after 250 seconds, so it supplies no completed certification. The pinned local evidence supports the authorized admin merge. Later input changes require fresh matching evidence.
