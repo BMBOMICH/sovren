@@ -6,6 +6,8 @@ import build_wasm_direct
 from port_wasm import build_driver
 from build_shared import replace_task
 ROOT=Path(__file__).resolve().parents[2]
+# The atomic instruction gate uses a reserved, in-bounds guest page. It does
+# not infer Linux allocator/TLS compatibility from an opcode test.
 FIXTURES={
 "empty":("main:\n    return 0\n",""),
 "hello":("main:\n    print 42\n    return 0\n","42\n"),
@@ -13,7 +15,7 @@ FIXTURES={
 "mutable":("g: 0\nmain:\n    g: 42\n    print g\n    return 0\n","42\n"),
 "integer_edges":("main:\n    print 0 - 9223372036854775807 - 1\n    print 9223372036854775807\n    return 0\n","-9223372036854775808\n9223372036854775807\n"),
 "first_return":("main:\n    return 0\n    return 42\n",""),
-"atomics":("main:\n    p: _sov_alloc(16)\n    poke_i64(p,0,40)\n    print atomic_add(p,2)\n    print peek_i64(p,0)\n    return 0\n","40\n42\n"),
+"atomics":("main:\n    p: 80000000\n    poke_i64(p,0,40)\n    print atomic_add(p,2)\n    print peek_i64(p,0)\n    return 0\n","40\n42\n"),
 "concurrent_atomics":("main:\n    i: 0\n    as long as i < 1000\n        old: atomic_add(117440512,1)\n        i: i + 1\n    return 0\n",""),
 "simd":("main:\n    print simd_eq('abcdefghijklmnop','abcdefghijklmnop')\n    print simd_eq('abcdefghijklmnop','abcdefghijklmnoq')\n    print simd_eq('a','ab')\n    print simd_eq('','')\n    return 0\n","1\n0\n0\n1\n")}
 def run(args,**kw):
@@ -26,7 +28,7 @@ def main():
  resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
  with tempfile.TemporaryDirectory(prefix="sov8-wasm-gate-") as td:
   d=Path(td);driver=d/"compiler";receipt=build_wasm_direct.build(a.profile,driver);oracle=build_driver(d);rows=[]
-  reference_source=(ROOT/"tools/fast/native_core.sov").read_text()
+  reference_source=build_wasm_direct.read_core()
   reference_source=build_wasm_direct.frontend_policy(reference_source)
   (d/"reference.sov").write_text(reference_source)
   frontend=d/"reference-frontend";run([ROOT/"compilers/linux/compiler",d/"reference.sov","-o",frontend,"--unsafe"])
@@ -34,6 +36,9 @@ def main():
   for name,(source,expected) in FIXTURES.items():
    if name in ("atomics","concurrent_atomics") and a.profile!="wasm32-threads-atomics":continue
    if name=="simd" and a.profile!="wasm32-single-instruction-multiple-data":continue
+   if name in ("atomics","concurrent_atomics","simd"):
+    lines=source.splitlines()
+    source=lines[0]+"\n    unsafe:\n"+"\n".join("    "+line for line in lines[1:])+"\n"
    src=d/(name+".sov");src.write_text(source);out=d/(name+".wasm")
    times=[]
    for _ in range(5):
@@ -52,8 +57,8 @@ def main():
    else:
     assert blob.startswith(b"\0asm\x01\0\0\0");raw=out
    if raw:run(["wasm-validate","--enable-all",raw])
-   fast=raw and raw.stat().st_size<=200
-   if name=="empty" and a.profile not in ("component-model","webassembly-text"):assert fast,raw.stat().st_size
+   fast=b'(export "main"' in run(["wasm-tools","print",out]) if a.profile!="webassembly-text" else b'(export "main"' in blob
+   if name=="empty" and a.profile not in ("component-model","webassembly-text"):assert fast and raw.stat().st_size<=200,raw.stat().st_size
    reference=d/"reference.wasm"
    if not fast:
     elf=d/"reference.elf";run([frontend,src,"-o",elf])
@@ -73,6 +78,6 @@ def main():
     a.export_dir.mkdir(parents=True,exist_ok=True);shutil.copy2(out,a.export_dir/(a.profile+"--"+name+(".wat" if a.profile=="webassembly-text" else ".wasm")))
   destination=ROOT/"compilers/webassembly"/a.profile/"compiler"
   shutil.copy2(driver,destination);destination.chmod(0o755)
- receipt.update(date="2026-11-27",rows=rows,scope="Typed C-oracle byte equality, deterministic emission, WABT core validation; engine results recorded separately")
+ receipt.update(date="2026-11-28",rows=rows,scope="Typed C-oracle byte equality, deterministic emission, WABT core validation; engine results recorded separately")
  a.output.write_text(json.dumps(receipt,indent=2)+"\n");print(a.profile+": direct .sov writer gates passed")
 if __name__=="__main__":main()

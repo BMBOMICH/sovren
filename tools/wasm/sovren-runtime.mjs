@@ -136,7 +136,7 @@ export class Runtime {
     if(typeof this.exports.context!=='function') {
       if(typeof this.exports.main!=='function')throw new Error('missing Sovren entry');
       const value=this.exports.main();
-      return {rc:Number(BigInt.asUintN(8,BigInt(value))),stdout:'',stderr:''};
+      return {rc:Number(BigInt.asUintN(8,BigInt(value))),stdout:this.stdout.map(p=>decoder.decode(p)).join(''),stderr:this.stderr.map(p=>decoder.decode(p)).join('')};
     }
     const fs=this.native?nativeFs:null;
     const ctx=this.exports.context(),stack=this.exports.stack();let p=stack+4096;const values=[];
