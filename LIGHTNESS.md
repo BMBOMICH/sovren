@@ -6,11 +6,15 @@ PIE/ASLR, and target-specific hardening remain required.
 
 ## Z1 — zero-data Linux ELF
 
-`tools/fast/z1_gate.py` builds a deterministic 282-byte x86-64 `ET_DYN`
-image. It has one page-aligned RX `PT_LOAD`, an RW `PT_GNU_STACK`, and a GNU
-IBT property note. There are no mutable loads, section headers, dynamic loader,
-or RWX mappings. The gate runs the image three times pinned with
-`taskset -c 0` and records the median in
+`tools/fast/z1_gate.py` rebuilds a temporary compiler from
+`tools/fast/native_core.sov`, then compiles `main: return 0`. The writer uses
+the 282-byte form only when its emitted code matches the exact zero-return
+shape and has no mutable writes or external fixups. The ELF has one page-aligned RX
+`PT_LOAD`, an RW `PT_GNU_STACK`, and a correctly padded GNU IBT property note.
+There are no mutable loads, section headers, dynamic loader, or RWX mappings.
+The gate also compiles and runs a `return 42` control through the normal writer,
+then runs the compact image three times pinned with `taskset -c 0` and records
+the compiler and source hashes, samples, and median in
 `tools/fast/evidence/z1-2026-11-28.json`.
 
 The binary is retained at
