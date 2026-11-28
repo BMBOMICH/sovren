@@ -25,3 +25,33 @@ jobs:
 
       - name: Wycheproof, dudect, emitted assembly, PKIX and live TLS
         run: /usr/bin/python3 -B tests/gates/crypto_acceptance_gate.py
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the measured sources
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install native timing dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-cryptography
+      - name: Measure fixed/random inputs and the deliberate leakage control
+        run: |
+          set -euo pipefail
+          mkdir -p arm64-leakage
+          for cipher in aes chacha20 poly1305 sha256 x25519 ed25519; do
+            python3 -B tests/gates/arm64_leakage_gate.py --native --cipher "$cipher" --batches 16 --samples 2048 --output "arm64-leakage/$cipher.json"
+          done
+          python3 -B tests/gates/arm64_leakage_gate.py --native --cipher control --batches 1 --samples 512 --output arm64-leakage/control.json
+      - name: Retain native ARM64 timing samples
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-arm64-leakage
+          path: arm64-leakage/*.json
+          if-no-files-found: error
