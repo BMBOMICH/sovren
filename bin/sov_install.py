@@ -49,8 +49,8 @@ def host():
 
 
 def locked_library(root, release):
-    library = json.loads(checked(root, "sovren-libraries.lock", release["files"]["sovren-libraries.lock"]))
-    registry_raw = checked(root, "sovren-libraries/registry.json", release["files"]["sovren-libraries/registry.json"])
+    library = json.loads(checked(root, "library/stdlib.lock", release["files"]["library/stdlib.lock"]))
+    registry_raw = checked(root, "library/registry.json", release["files"]["library/registry.json"])
     if sha(registry_raw) != library.get("registry_sha256"):
         raise ValueError("library registry SHA-256 does not match lockfile")
     registry = json.loads(registry_raw)

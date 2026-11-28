@@ -1,6 +1,6 @@
 # Agent 8 status (retired)
 
-The canonical 2026-11-28 result is the [target census](TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.
+The canonical 2026-11-28 result is the [target census](../TARGET_CENSUS.md), backed by [R10 machine-readable evidence](../../tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.
 
 ## C1 - TLS 1.3 resumption, HRR, and client certificate authentication (2026-11-28)
 

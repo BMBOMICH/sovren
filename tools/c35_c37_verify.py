@@ -6,7 +6,7 @@ Checks, from disk, not chat memory:
   * no --no-ac / --no-learn flags and no .plk cleanup literal in compiler.sov;
   * no sidecar FILES exist anywhere under the compiler tree (C.35);
   * no_cache_policy.py contains sidecar_scan() and the frozen inventory;
-  * the merged historical record (STATE.md) still carries PURGE NOTICE (C.37);
+  * the merged historical record (docs/archive/STATE.md) still carries PURGE NOTICE (C.37);
   * the root parity doc's dated "exits 1" text is explicitly marked as
     history, and no source reintroduces serve/uncached/warm paths.
 
@@ -23,7 +23,7 @@ ROOT = Path('~')
 E = Path('~/evidence')
 SIDECAR_SUFFIXES = ('.plk', '.ac', '.ac.bin', '.lsug', '.sug', '.dsug',
                     '.state', '.deepoc')
-DOCS = [R / 'STATE.md']
+DOCS = [R / 'docs/archive/STATE.md']
 
 
 def main():

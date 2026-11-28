@@ -21,7 +21,7 @@ def main():
         if 'look(t, " -> ")' in text or re.search(r"^sg_\w+.*:",text,re.M):
             violations.append(path.relative_to(ROOT).as_posix())
     rows.append(dict(name="no-legacy-sugar-engine",passed=not violations,violations=violations))
-    rows.append(dict(name="canonical-grammar-present",passed=(ROOT/"SYNTAX.md").is_file()))
+    rows.append(dict(name="canonical-grammar-present",passed=(ROOT/"docs/SYNTAX.md").is_file()))
     rows.append(dict(name="legacy-artifacts-untouched",passed=not __import__("subprocess").check_output(
         ["git","diff","43018ab","--","compilers/linux/compiler.old-cport"], cwd=ROOT)))
     # The integrator assignment explicitly replaces the old ARM64 facade with

@@ -1,29 +1,26 @@
-# Sovren close-out notes — 2026-11-28
+# Independent audit and repository cleanup — November 28, 2026
 
-This close-out is a regular commit on `main`. No Git tag and no GitHub Release were created.
+This is an ordinary commit and pull request. No Git tag or GitHub Release was created.
+Baseline: `ffc4c8341910ebeeb134d4893b1e1761e04f4c9a`. The requested R4 #85, R5 #86, S3 #75, R1 #87 and R11 #88
+were already merged before the audit; open conflicting PR #1 was left untouched.
 
-## Verified benchmark and delivery results
+The [full report](docs/audits/2026-11-28-independent-master-plan.md) replaces historical success claims with current
+measurements. The strict master gate, 233-case canonical corpus on x64 and QEMU
+ARM, 367-check crypto/TLS suite and eight tooling sections pass their stated
+scope. Array reduction, tiny ELF, compiler sizes, copy speed, translation,
+full sweep and native-hardware qualification remain unfinished.
 
-| Receipt | Exact result | Run or evidence ID |
-| --- | --- | --- |
-| AVX2 `array_sum` | 456.845 ms baseline median; **6.183 ms optimized median** over three fresh processes | E1, `tools/fast/evidence/e1-2026-11-28.json` |
-| One-million-symbol lookup | **18.771895 ns** sequential median; **7.604868 ns** hot-key median | S2, `tools/fast/evidence/s2-2026-11-28.json` |
-| Zero-return hardened ELF | **282 bytes**, PIE, NX/W^X, IBT note, no dynamic loader | Z1, `tools/fast/evidence/z1-2026-11-28.json` |
-| Target census | **39/39 emitted** in three pinned runs; 2/39 loaded and executed, 1/39 native verified | `local-r10-20261128-2c65e2ca8541`, R10 |
-| Registry capability matrix | **39/39 emit; 16/39 load; 7/39 execute; 2/39 native verified**; zero blank capability cells | `local-r21-shared-20261128T151759Z`, R21 |
-| Local bundle upgrade | **3/3 passed** (`R14b-1`, `R14b-2`, `R14b-3`); ZIP 1,910,240 bytes, SHA-256 `75a20df1809fab9ca4d659547a5261cb849430d9f5bb75f25e600339cadd05ea` | R14b, `tools/fast/evidence/R14b-2026-11-28.json` |
+Scratch files `a` and `b` were removed. Internal agent/audit notes moved to
+`docs/archive/`; reference documents moved to `docs/`. Modules, registry and
+lockfile now live together in `library/`. Installer, archive, verification and
+workflow consumers use those paths. Essential CLI/build entrypoints remain.
 
-The final SHA-256 manifest covers 937 live release/support files and all 984 retained evidence JSON records. The R13 hash audit reports zero mismatches against the bytes in this checkout.
+The Windows ARM64 emission driver now has the correct executable Git mode;
+its bytes are unchanged. The tooling gate now checks successful byte-identical
+`-j1`/`-j2` builds instead of expecting the implemented parallel option to fail.
+One malformed historical JSON terminator was repaired without changing numbers.
 
-## Verification and CI run IDs
-
-- The requested full-sweep close-out invocation was started with 1,690 planned checks. The retained progress checkpoint is **472/500**; the complete current sweep was not awaited and is not presented as a release qualification.
-- `master_gate.py --quick` was bounded to 30 seconds after restoring the README inventory section: 27 rows were observed (8 PASS, 19 FAIL) before capture ended. The incomplete run is recorded in `tools/fast/evidence/R13-2026-11-28.json`; it is not converted into a pass.
-- Main CI runs queued for the close-out commit: `46166036499` (`sovren CI`) and `46166036334` (`crypto and TLS acceptance`). Historical mixed CI run: `46089913636`.
-- Local pinned receipts: `R14b-1..3`, `local-r10-20261128-2c65e2ca8541`, `local-r21-shared-20261128T151759Z`, E1, S2 and Z1.
-
-## Remaining risks
-
-1. The 1,690-check full sweep is incomplete; the 472/500 checkpoint is progress evidence only, and unresolved or unsupported checks remain outside release qualification.
-2. Native ARM64, Apple, foreign-kernel, CET/IBT and BTI enforcement are not certified by this WSL2 host; QEMU and Linux/Windows smoke coverage do not replace those lanes.
-3. Target execution coverage remains partial (7/39 execute and 2/39 native verified), while the latest main CI lanes are still queued.
+`tools/final_manifest.py` provides exact-byte hash/size and tracked-inventory
+checks. Earlier manifest mismatches and failed legacy probes remain in the
+audit evidence. Historical release notes are preserved in
+[the archive](docs/archive/RELEASE_NOTES_PRE_INDEPENDENT_AUDIT.md).

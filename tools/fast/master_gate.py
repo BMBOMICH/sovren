@@ -539,14 +539,14 @@ def c_p18_argv_output(tmp: Path) -> tuple[str, str]:
 def c_p19_inventory() -> tuple[str, str]:
     """Check the maintained source inventory without depending on README headings."""
     readme = (ROOT / "README.md").read_text(errors="replace")
-    lock = json.loads((ROOT / "sovren-libraries.lock").read_bytes())["files"]
+    lock = json.loads((ROOT / "library/stdlib.lock").read_bytes())["files"]
     actual = {p.relative_to(ROOT).as_posix(): sha(p) for p in (ROOT / "library").rglob("*.sov")}
     missing = sorted(set(actual) - set(lock))
     stale = sorted(name for name, digest in actual.items() if name in lock and lock[name] != digest)
     extra = sorted(name for name in lock if name.startswith("library/") and name not in actual)
     if missing or stale or extra:
         return FAIL, f"library lock inventory: missing={missing[:3]}, drift={stale[:3]}, extra={extra[:3]}"
-    if "sovren-libraries.lock" not in readme or "independently audited" not in readme:
+    if "library/stdlib.lock" not in readme or "independently audited" not in readme:
         return FAIL, "README must link the library pins and state the independent audit boundary"
     return PASS, f"{len(actual)} library sources match lock; README links pins and states audit boundary"
 
@@ -2139,9 +2139,9 @@ def c_wave6_cli_ffi(tmp: Path) -> tuple[str, str]:
 def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
     """Wave 7: public docs, security policy, license, version/help, path hygiene."""
     readme = ROOT / "README.md"
-    security = ROOT / "SECURITY.md"
+    security = ROOT / "docs/SECURITY.md"
     license_file = ROOT / "LICENSE"
-    notices = ROOT / "THIRD_PARTY_NOTICES.md"
+    notices = ROOT / "docs/THIRD_PARTY_NOTICES.md"
     toc = readme.read_text(errors="replace") if readme.is_file() else ""
     sec = security.read_text(errors="replace") if security.is_file() else ""
     lic = license_file.read_text(errors="replace") if license_file.is_file() else ""
@@ -2149,11 +2149,11 @@ def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
     if not toc:
         return FAIL, "README.md missing or empty"
     if not sec:
-        return FAIL, "SECURITY.md missing or empty"
+        return FAIL, "docs/SECURITY.md missing or empty"
     if not lic:
         return FAIL, "LICENSE missing or empty"
     if not ntc:
-        return FAIL, "THIRD_PARTY_NOTICES.md missing"
+        return FAIL, "docs/THIRD_PARTY_NOTICES.md missing"
     if "early evaluation" not in toc.lower() or "v0.1.0" not in sec:
         return FAIL, "README must state evaluation scope; SECURITY must identify the supported alpha"
     for cmd in ("sov build", "sov run", "sov check", "sov test"):
@@ -2164,11 +2164,11 @@ def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
         return FAIL, "maintained C FFI module omits its open/find interface"
     for word in ("W^X", "ET_DYN", "mlock", "PR_SET_DUMPABLE", "CAP_"):
         if word not in sec:
-            return FAIL, f"SECURITY.md omits {word}"
+            return FAIL, f"docs/SECURITY.md omits {word}"
     if "independent third-party audit" not in sec and "independent third-party" not in sec:
-        return FAIL, "SECURITY.md omits the crypto audit boundary"
+        return FAIL, "docs/SECURITY.md omits the crypto audit boundary"
     if "RFC" not in ntc and "NIST" not in ntc:
-        return FAIL, "THIRD_PARTY_NOTICES.md has no RFC/NIST vector attribution"
+        return FAIL, "docs/THIRD_PARTY_NOTICES.md has no RFC/NIST vector attribution"
     if "PROPRIETARY" not in lic.upper() and "PROPRIETARY" not in lic.upper():
         return FAIL, "LICENSE does not look like the project license"
     sov = ROOT / "sov"
@@ -2189,7 +2189,7 @@ def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
     # Personal/developer paths must not ship in docs or source.
     needles = ["/Users/" + "Elxan", "/mnt/" + "c/", "/" + "root/", "/" + "home/"]
     bad = []
-    public_sources = [ROOT / name for name in ("README.md", "SECURITY.md", "SYNTAX.md", "sov")]
+    public_sources = [ROOT / name for name in ("README.md", "docs/SECURITY.md", "docs/SYNTAX.md", "sov")]
     public_sources += list((ROOT / "library").rglob("*.sov"))
     public_sources += list((ROOT / "compilers").rglob("*.sov"))
     for p in public_sources:

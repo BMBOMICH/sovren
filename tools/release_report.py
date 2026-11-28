@@ -79,7 +79,7 @@ def main():
                "[Windows package probe](tools/fast/evidence/rollout-windows-native.json)."]
     write("FINAL_VERIFICATION_MATRIX.md", matrix, args.check)
 
-    write("TARGETS.md", [
+    write("docs/TARGETS.md", [
         "# Targets", "",
         f"`compilers/registry.json` retains {len(rows)} target IDs. The target ID names the",
         "output format and ABI; the driver may be hosted on a different OS.",
@@ -93,7 +93,7 @@ def main():
         "[the final verification matrix](FINAL_VERIFICATION_MATRIX.md).",
     ], args.check)
 
-    write("MULTI_TARGET_ROLLOUT.md", [
+    write("docs/MULTI_TARGET_ROLLOUT.md", [
         "# Multi-target rollout", "",
         f"Fresh {DATE} probe: {counts['yes']} expected containers, {counts['fail']} failed builds",
         f"and {counts['wrong format']} format mismatches across {len(rows)} registry entries.", "",
@@ -112,31 +112,9 @@ def main():
         "and fixture hashes. See [the matrix](FINAL_VERIFICATION_MATRIX.md).",
     ], args.check)
 
-    hashes = [
-        "# Final SHA-256 manifest", "",
-        f"Snapshot reflected in {DATE} verification. Compiler executables are",
-        "hashed byte for byte. Text entries are normalized only for CRLF/LF",
-        "checkout differences. Release installs also verify",
-        "[release-files.json](release-files.json) and [sovren-libraries.lock](sovren-libraries.lock).",
-        "", "| Path | Bytes | SHA-256 |", "| --- | ---: | --- |",
-    ]
-    paths = {e["executable"] for e in registry if e.get("executable")}
-    paths.update({
-        "compilers/linux/arm64/compiler.arm64", "compilers/windows/compiler.exe",
-        "compilers/linux/compiler.old-cport", "tools/fast/native_core.sov",
-        "tools/fast/native_core_arm64.sov", "tools/fast/rt.sov", "tools/fast/rt_arm64.sov",
-        "bin/sov.py", "install.sh", "install.ps1", "release-files.json", "sovren-libraries.lock",
-    })
-    for path in sorted(paths):
-        f = ROOT / path
-        if not f.is_file():
-            hashes.append(f"| `{path}` | — | Missing |")
-            continue
-        data = f.read_bytes()
-        if f.suffix in (".sov", ".py", ".sh", ".ps1", ".json", ".lock"):
-            data = data.replace(b"\r\n", b"\n")
-        hashes.append(f"| `{path}` | {len(data)} | `{sha(data)}` |")
-    write("FINAL_SHA256_MANIFEST.md", hashes, args.check)
+    import subprocess, sys
+    subprocess.run([sys.executable, str(ROOT / "tools/final_manifest.py"),
+                    *(["--check"] if args.check else [])], check=True)
     print(f"Rendered verification and hashes for {len(rows)} registered targets")
 
 

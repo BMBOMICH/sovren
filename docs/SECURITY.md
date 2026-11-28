@@ -96,5 +96,5 @@ This policy does not promise:
 
 ## License
 
-Sovren is source-visible proprietary software under [`LICENSE`](LICENSE).
+Sovren is source-visible proprietary software under [`LICENSE`](../LICENSE).
 This security policy does not change the license.

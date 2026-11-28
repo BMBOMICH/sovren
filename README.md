@@ -1,19 +1,15 @@
 # Sovren
 
 <!-- LIMITED-CLOSEOUT:BEGIN -->
-## Final closeout scope — 2026-11-27
+## Independent audit — November 28, 2026
 
-The final closeout reruns only `sh bootstrap.sh --x86-only` and the native
-Windows package/`compiler.exe` hello PE check. The x86-64 three-generation
-bootstrap, determinism and launcher checks passed. The native Windows check
-covers archive creation, PowerShell installation, both aliases, compilation
-and execution of hello; its matching report is `tools/fast/evidence/native-windows.json`.
-
-**The complete `full_sweep.py` and slow QEMU ARM64 suites were not rerun for
-this final closeout.** Earlier suite results retain their original input
-identities and do not establish a complete pass after the final fixes.
-Release qualification remains **UNVERIFIED**. See `VERIFICATION.md` for the
-exact skipped scope. Earlier measurements below are historical.
+The current audit records fresh 233/233 canonical cases on x64 and
+QEMU ARM, 367/367 crypto/TLS checks, and a full strict master gate with
+42 PASS, zero FAIL and two UNVERIFIED rows. It also records missed performance
+and size targets: array sum 161.967–213 ms, zero-return ELF 4,499 B, oversized
+compiler binaries and copy/translation gaps. Full cold-sweep and hardware
+qualification remain **UNVERIFIED**. See [CURRENT_SCOPE.md](CURRENT_SCOPE.md)
+and [the matrix](FINAL_VERIFICATION_MATRIX.md) before relying on older receipts.
 <!-- LIMITED-CLOSEOUT:END -->
 
 Sovren is a small self-hosting systems compiler and an early evaluation
@@ -66,12 +62,13 @@ The Windows installer also accepts `-Python` to select an interpreter.
 
 Directory tests select `test_*.sov` and `*_test.sov` programs. The
 `upgrade` command honors `SOVREN_NO_UPDATE=1`; a remote update source is
-still unconfigured. Parallel project linking is unfinished.
+still unconfigured. Parallel project builds are checked with exact output and
+byte equality; measured speedup depends on the worker count and workload.
 
 ## Language and libraries
 
-[SYNTAX.md](SYNTAX.md) is the canonical grammar. A program imports library
-source with `use <module>`. The [library lockfile](sovren-libraries.lock)
+[SYNTAX.md](docs/SYNTAX.md) is the canonical grammar. A program imports library
+source with `use <module>`. The [library lockfile](library/stdlib.lock)
 pins source files for the local package. A digest pin is separate from a
 claim that every module or advanced language feature passed validation.
 
@@ -314,7 +311,7 @@ The top-level modules shipped in `library/` are inventoried here; nested platfor
 
 ## Security
 
-Security claims are limited to the concrete gates and fixtures recorded in [THREAT_MODEL.md](THREAT_MODEL.md).
+Security claims are limited to the concrete gates and fixtures recorded in [THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ## Verification
 
@@ -325,10 +322,10 @@ python3 tools/fast/fast_verify.py --only conformance,goose,atomics
 ```
 
 Bootstrap requires x86-64 and QEMU ARM64 on the WSL validation host.
-See [VERIFICATION.md](VERIFICATION.md) for compiler gates,
+See [VERIFICATION.md](docs/VERIFICATION.md) for compiler gates,
 [FINAL_VERIFICATION_MATRIX.md](FINAL_VERIFICATION_MATRIX.md) for fresh target
-results, and [TARGETS.md](TARGETS.md) for driver scope.
+results, and [TARGETS.md](docs/TARGETS.md) for driver scope.
 
-[THREAT_MODEL.md](THREAT_MODEL.md) describes the checked security boundary.
+[THREAT_MODEL.md](docs/THREAT_MODEL.md) describes the checked security boundary.
 The library crypto and TLS code have not been independently audited.
 Sovren is source-visible proprietary software under [LICENSE](LICENSE).

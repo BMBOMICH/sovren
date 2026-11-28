@@ -203,7 +203,7 @@ def markdown(data):
         + " ms. The per-profile evidence retains all samples, including outliers and misses. "
         "No all-workload timing guarantee is claimed. The native Windows compiler itself is "
         "663,040 B; the <=100 KB complete-compiler result is Linux x64 only.", "",
-        "VERIFICATION.md records the remaining native Apple/device-signing, Android/Bionic, "
+        "docs/VERIFICATION.md records the remaining native Apple/device-signing, Android/Bionic, "
         "real ARM, foreign kernel/loader and production distribution requirements. "
         "Structural emission does not certify those environments. A hello census also does not "
         "certify every library or target-specific security policy.", "",

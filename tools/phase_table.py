@@ -17,7 +17,7 @@ WORKLOADS = [
     ('all', 'tests/all.sov'),
     ('x86ins', 'tests/x86ins.sov'),
 ]
-# canonical phase descriptions (from the SA_PARITY tables, now merged into STATE.md)
+# canonical phase descriptions (from the SA_PARITY tables, now merged into docs/archive/STATE.md)
 WHAT = {
     'bw': 'per-task body statement codegen (interpreted lowering)',
     'W-walk0': 'the task walk',

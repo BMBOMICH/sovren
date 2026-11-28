@@ -18,8 +18,8 @@ Current, independently authored workloads qualify only their named source bytes,
 input sizes and output oracles. They do not close missing November 17 rows, even
 when names match. Later dated sections and source-pinned evidence (including the
 T1/T2/T3 reports below) retain their recorded date and scope; no historical value
-is promoted to current certification. See [R19 evidence policy](docs/R19_EVIDENCE_POLICY.md)
-and [verification](VERIFICATION.md) for the provenance boundary.
+is promoted to current certification. See [R19 evidence policy](../R19_EVIDENCE_POLICY.md)
+and [verification](../VERIFICATION.md) for the provenance boundary.
 
 ## Live closeout addendum — 2026-11-28
 

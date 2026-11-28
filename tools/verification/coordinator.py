@@ -60,9 +60,9 @@ def main():
     # Exercise metadata-only archive edits as independent synthetic fixtures.
     # The native smoke must invalidate when any distributed document changes.
     from native_windows import input_pins
-    documents = ("LICENSE", "README.md", "TARGETS.md", "FINAL_VERIFICATION_MATRIX.md", "THREAT_MODEL.md")
+    documents = ("LICENSE", "README.md", "docs/TARGETS.md", "FINAL_VERIFICATION_MATRIX.md", "docs/THREAT_MODEL.md")
     release = json.loads((ROOT / "release-files.json").read_bytes())
-    libraries = json.loads((ROOT / "sovren-libraries.lock").read_bytes())
+    libraries = json.loads((ROOT / "library/stdlib.lock").read_bytes())
     actual = input_pins(ROOT)
     expected = set(release["common"]) | set(release["profiles"]["windows-x64"]) | set(libraries["files"])
     expected.update(("tools/install_local.py", "release-files.json", "install.sh", "install.ps1", *documents))
@@ -75,7 +75,7 @@ def main():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"synthetic package input\n")
         (root / "release-files.json").write_text(json.dumps(release))
-        (root / "sovren-libraries.lock").write_text(json.dumps(libraries))
+        (root / "library/stdlib.lock").write_text(json.dumps(libraries))
         baseline = input_pins(root)
         for name in documents:
             path = root / name

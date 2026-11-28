@@ -289,7 +289,7 @@ def main():
                 'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 'gate_sha256':hashlib.sha256(GATE_SOURCE.read_bytes()).hexdigest(),
                 'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-                                         for name in (['tools/fast/native_core_arm64.sov','tools/fast/rt_arm64.sov'] if runner else ['tools/fast/native_core.sov','tools/fast/rt.sov'])+['SYNTAX.md','tools/fast/p5_values.py']},
+                                         for name in (['tools/fast/native_core_arm64.sov','tools/fast/rt_arm64.sov'] if runner else ['tools/fast/native_core.sov','tools/fast/rt.sov'])+['docs/SYNTAX.md','tools/fast/p5_values.py']},
                 'shard':args.shard,'pass_all':not failures,'cases':rows}
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(report,indent=2)+'\n')
