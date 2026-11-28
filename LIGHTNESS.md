@@ -28,3 +28,27 @@ Each subsequent Z row adds a dated JSON receipt containing the exact command,
 compiler and source SHA-256 values, host, CPU pin, sample count, median, and
 artifact path. A receipt marked `VERIFIED` means the row's gate passed; an
 external loader or signing service is never inferred from a structural probe.
+
+## Z4 - signed Mach-O size policy
+
+The hello fixture is measured as a complete ad-hoc signed file, including
+alignment gaps, writable data, load commands and the code signature. The
+measured SHA-256 signature is 180 B on x86-64 (two 4 KiB hash slots) and
+372 B on ARM64 (eight slots). Its size is 116 + 32 * ceil(codeLimit / 4096);
+the signature includes the superblob, CodeDirectory, identifier and every
+page hash. The x86-64 writer uses 4 KiB segment alignment; ARM64 uses 16 KiB.
+Signature removal, executable stacks and shared writable/executable pages
+are disallowed size optimizations.
+
+The z4_gate.py gate rebuilds both cross compilers from their maintained
+sources, checks every code-signature page hash and records complete artifact
+sizes in tools/fast/evidence/Z4-2026-11-28.json. The signed hello ceilings are
+12,288 B for macOS x86-64 and 36,864 B for macOS ARM64, the measured signed
+writer sizes rounded up to the next 4 KiB budget. These are application
+artifact limits, not compiler payload limits.
+
+The macos-execution CI lane also records the actual signed file size and
+signature allocation before and after Apple's codesign, along with the
+signed hash and execution result. A Linux Mach-O/signature gate establishes
+writer structure and hashes only; it does not certify Apple's loader,
+notarization, App Store eligibility or the native signing result.
