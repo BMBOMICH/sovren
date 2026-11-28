@@ -70,6 +70,15 @@ ARM64 qualification. The static source pass does not certify arbitrary
 
 ---
 
+## November 17 fixture provenance — R19, 2026-11-28
+
+The original November 17 fixture sources and complete measurement records remain
+unrecovered. All associated timings, comparisons and coverage counts in
+`04_MASTER_PLAN.md` are explicitly historical and unverified. Independently
+pinned later fixtures retain their own dates, hashes and results; matching names
+do not establish equivalence with missing originals. See
+[the evidence policy](docs/R19_EVIDENCE_POLICY.md).
+
 ## Historical verification record
 
 The following predates the final closeout and retains its original scope.
