@@ -2,6 +2,10 @@
 
 **Baseline Date:** 2026-11-17  
 **Host Verified On:** Intel Core i3-10100 @ 3.60 GHz (4C/8T, L1d 128 KiB, L2 1 MiB, L3 6 MiB, AVX2/FMA/AES-NI/PCLMUL/ADX/BMI1-2/RDRAND/RDSEED, no AVX-512, DDR4-2666 ~42.7 GB/s peak), WSL2 Linux 6.18.54.1, GCC 13.3.0, Clang 18.1.3, TCC 0.9.28rc (`9735f06a…`), OpenSSL 3.0.13, Node v18.19.1, Python 3.12.3, QEMU-AArch64 8.2.2.  
+## Live closeout addendum — 2026-11-28
+
+The acceptance floor remains strict W^X, NX stack, PIE/ASLR, and the platform-specific control-flow protections already required above. A smaller artifact is never accepted by weakening those properties. The current main CI run `46092054306` was queued when this addendum was written; run `46089913636` on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2` is not current certification. The `p_align=1` tiny-output idea is not an accepted security tradeoff or a row in this plan. Current artifact results belong in the verification matrix and ledger, not in historical plan estimates.
+
 **Standing Rules:**
 1. Zero persisted build/result caches across runs (`tools/no_cache_policy.py`).
 2. Keep `MADV_NOHUGEPAGE = 15` on Linux/Android compiler arenas; never emit slow `rep` memory string operations on compiler arena hot paths without benchmark proof.

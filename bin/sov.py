@@ -14,6 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 from sov_tooling import cmd_fmt, cmd_lsp, cmd_new, cmd_upgrade, project
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_UPDATE_URL = "https://github.com/BMBOMICH/sovren/releases/download/v0.1.0/sovren-v0.1.0.zip"
 
 TARGETS = {
     "linux-x64": "compilers/linux/compiler",
@@ -283,7 +284,7 @@ def main() -> int:
             print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
             return 0
         ap = argparse.ArgumentParser(prog="sov upgrade")
-        ap.add_argument("--url", default=os.environ.get("SOVREN_UPDATE_URL"))
+        ap.add_argument("--url", default=os.environ.get("SOVREN_UPDATE_URL") or DEFAULT_UPDATE_URL)
         ap.add_argument("--sha256", default=os.environ.get("SOVREN_UPDATE_SHA256"))
         ap.add_argument("--prefix", default=str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local")))) + ("/Sovren" if sys.platform == "win32" else ""))
         ap.add_argument("--check", action="store_true")
