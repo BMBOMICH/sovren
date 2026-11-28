@@ -127,6 +127,8 @@ seed_key:
 
 def source_for(target, blob_task):
     core = read_source(ROOT / "tools/fast/native_core.sov")
+    # The Linux process-exit stub is not a target ABI or a shared object.
+    core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
     if target == "openbsd":
         core = "ob_sys: 0\nob_pin: 0\n" + core
     # A bridge replaces Linux-specific policy installation. No foreign sandbox

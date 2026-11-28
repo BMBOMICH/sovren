@@ -930,6 +930,7 @@ pi_addr: 0
 ps_addr: 0
 nl_off: 0
 main_addr: 0
+z1_leaf: 0
 first_task: 0
 root_entry: 0
 entry_next: 0
@@ -24918,6 +24919,8 @@ close_task:
   # lowering slice reads the body's own rows, so its output cannot depend on
   # whether the checker ran.
   ir_body_n: ir_n
+  if main_addr > 0 and val_of(task_id) is main_addr
+    dummy: z1_entry_ir(ir_fn_start,ir_body_n)
   p3ct_plan: optimize_prefix()
   p3ct_async: 0
   if p3ct_plan is 1
@@ -31317,30 +31320,45 @@ phdr img ph typ fl off va fsz:
        al: 16
   poke_i64(img,ph + 48,al)
   return 0
+# Capture the semantic entry before worker forking or backend prologue layout.
+# A call, store, branch, argument, second return, or nonzero literal declines.
+z1_entry_ir first last:
+  if task_id is not sym_find("main",4) or main_addr is 0
+    return 0
+  if val_of(task_id) is not main_addr
+    return 0
+  z1_leaf: 0
+  if last - first > 8 or cfg_n > 2
+    return 0
+  value: 0
+  returned: 0
+  idx: first
+  as long as idx < last
+    row: ir_base + idx * 16
+    w0: peek_i64(row,0)
+    w1: peek_i64(row,8)
+    op: band(w0,255)
+    if op is IROP_CONST_I
+      if value is not 0 or returned is 1 or band(bshr(w0,16),255) is not 0 or band(bshr(w1,8),16777215) is not 1
+        return 0
+      value: band(bshr(w0,48),65535) + band(w1,255) * 65536
+    if not
+      if op is IROP_RET
+        if value is 0 or returned is 1 or band(bshr(w1,8),16777215) is not value
+          return 0
+        returned: 1
+      if not
+        if op is not IROP_ENTER and op is not IROP_LABEL
+          return 0
+    idx: idx + 1
+  z1_leaf: returned
+  return 0
 z1_zero_return csz dsz:
-  if csz is not 276 or ff_used > 0 or dat_mut > 0
+  if ff_used > 0 or need_rt is not 0 or cli_allow_fs is not 0 or cli_allow_net is not 0
     return 0
-  # This is the exact emitted machine-code tail for `main: return 0`.
-  at: csz - 31
-  if peek_byte(code,at) is not 243 or peek_byte(code,at + 1) is not 15 or peek_byte(code,at + 2) is not 30 or peek_byte(code,at + 3) is not 250
+  if band(cli_mode,2) is not 0
     return 0
-  if peek_byte(code,at + 4) is not 85 or peek_byte(code,at + 5) is not 72 or peek_byte(code,at + 6) is not 137 or peek_byte(code,at + 7) is not 229
-    return 0
-  if peek_byte(code,at + 8) is not 72 or peek_byte(code,at + 9) is not 129 or peek_byte(code,at + 10) is not 236 or peek_byte(code,at + 11) is not 0
-    return 0
-  if peek_byte(code,at + 12) is not 0 or peek_byte(code,at + 13) is not 0 or peek_byte(code,at + 14) is not 0
-    return 0
-  if peek_byte(code,at + 15) is not 72 or peek_byte(code,at + 16) is not 199 or peek_byte(code,at + 17) is not 198
-    return 0
-  if peek_byte(code,at + 18) is not 0 or peek_byte(code,at + 19) is not 0 or peek_byte(code,at + 20) is not 0 or peek_byte(code,at + 21) is not 0
-    return 0
-  if peek_byte(code,at + 22) is not 72 or peek_byte(code,at + 23) is not 137 or peek_byte(code,at + 24) is not 240
-    return 0
-  if peek_byte(code,at + 25) is not 201 or peek_byte(code,at + 26) is not 195 or peek_byte(code,at + 27) is not 49 or peek_byte(code,at + 28) is not 192
-    return 0
-  if peek_byte(code,at + 29) is not 201 or peek_byte(code,at + 30) is not 195
-    return 0
-  return 1
+  return z1_leaf
 z1_write_image fd img:
   i: 0
   as long as i < 282
