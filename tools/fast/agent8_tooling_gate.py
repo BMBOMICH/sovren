@@ -135,8 +135,18 @@ def fmt(d):
     bad = d / "invalid.sov"
     bad.write_bytes(b"\xff")
     assert run(CLI + ["fmt", str(bad)]).returncode == 2
+    golden = "use core/slice\r\n\r\nmain :\r\n  x : 1+2*-3\r\n  print foo( x ,2.5e-3 ) # untouched -> ;;\r\n"
+    want = "use core/slice\n\nmain:\n    x: 1 + 2 * -3\n    print foo(x, 2.5e-3)  # untouched -> ;;\n"
+    assert tooling._fmt_text(golden) == want, tooling._fmt_text(golden)
+    assert tooling._fmt_text(want) == want
+    for source in ("main:\n    if 1 -> print 3\n", "main:\n    print 1 ;; print 2\n",
+                   "main:\n    if 1\n        print 2\n      return 0\n", "main:\n    print 'unterminated\n"):
+        p.write_text(source)
+        assert run(CLI + ["fmt", str(p)]).returncode == 2
+        assert p.read_text() == source, "formatter overwrote rejected input"
     return {"checks": ["canonical indentation", "string/comment preservation", "idempotence",
-                       "stdin", "formatted program executed", "invalid indentation/encoding refused"]}
+                       "stdin", "formatted program executed", "invalid indentation/encoding refused",
+                       "canonical token spacing", "CRLF normalization", "zero-sugar refusal", "rejected input preserved"]}
 
 def project(d):
     p = d / "project"
