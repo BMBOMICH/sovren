@@ -5,8 +5,9 @@ Run heavy checks only under the shared WSL compile lock:
   flock -w 300 /tmp/sovren_wsl.lock bash -lc \
     'ulimit -v 1048576; python3 -B tools/fast/phase3_scale.py --case imports'
 
-Every child, including generated programs and strace, gets a 1 GiB address
-space limit and timeout -k 2s 15s. Fixtures and executable outputs are temporary
+Every child, including generated programs and strace, gets a 4 GiB address
+space limit and timeout -k 2s 15s (60s for the large jobs compile). Fixtures
+and executable outputs are temporary
 and deleted in finally blocks. There are no saved source, object or result
 caches. --output writes only the explicitly requested measurement report.
 
@@ -24,6 +25,10 @@ A compiler without this surface fails the visibility case. The jobs case
 compares fresh -j 1/2/4 builds and executions, retains median speedup evidence,
 and traces real in-memory workers plus disk access. Its median -j 4 build
 must reach 3.5x over -j 1 on four physical cores. A miss remains a failed gate.
+The additional jobs8 lane keeps the same workload and compares -j 1/2/4/8
+on eight logical CPUs spanning at least four physical cores. It enforces
+3.5x at -j 8 and reports worker, logical-CPU, and physical-core counts
+separately; it does not change the four-worker acceptance criterion.
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import resource
@@ -54,7 +60,7 @@ ADDRESS_LIMIT = 4 * 1024 * 1024 * 1024
 CASE_NAMES = (
     "imports", "source200", "globals", "defers", "fixups", "calls",
     "blocks", "matches", "enums", "params", "argchains", "argoverflow", "typedargs", "structfields", "irrows", "values", "locals", "writeonly", "oom",
-    "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
+    "symbols", "symbolkeys", "visibility", "qualification", "library", "workers", "jobs", "jobs8", "openat", "digest", "frontend", "conformance",
 )
 RSS_TAG = "__PHASE3_RSS_KIB__="
 
@@ -72,7 +78,7 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, *, cwd=ROOT, allow_error=False):
+def run(command, *, cwd=ROOT, allow_error=False, timeout_seconds=15):
     """Run exactly one fresh bounded process, retaining its per-run peak RSS."""
     # Bound the harness itself too. Children inherit these kernel limits;
     # avoiding Python work after fork also avoids charging that interpreter
@@ -80,11 +86,11 @@ def run(command, *, cwd=ROOT, allow_error=False):
     child_limits()
     command = list(map(str, command))
     timed = ["/usr/bin/time", "-f", RSS_TAG + "%M"] if Path("/usr/bin/time").is_file() else []
-    argv = timed + ["timeout", "-k", "2s", "15s", *command]
+    argv = timed + ["timeout", "-k", "2s", f"{timeout_seconds}s", *command]
     start = time.perf_counter_ns()
     try:
         proc = subprocess.run(
-            argv, cwd=cwd, capture_output=True, timeout=18,
+            argv, cwd=cwd, capture_output=True, timeout=timeout_seconds + 3,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C"},
         )
     except subprocess.TimeoutExpired as error:
@@ -851,14 +857,56 @@ def case_visibility(cc, directory):
     }
 
 
+
+def complete_strace_calls(trace):
+    """Rejoin syscalls split by strace while concurrently tracing children."""
+    pending, lines = {}, []
+    for line in trace.splitlines():
+        entry = re.match(r"^(\d+)\s+(.*)", line)
+        if entry:
+            pid, call = entry.groups()
+            if "<unfinished ...>" in call:
+                pending[pid] = line.split("<unfinished ...>", 1)[0]
+                continue
+            resumed = re.match(r"<\.\.\. (\w+) resumed>(.*)", call)
+            if resumed and pid in pending:
+                line = pending.pop(pid) + resumed.group(2)
+        lines.append(line)
+    if pending:
+        raise CheckFailed(f"unfinished traced syscalls at compiler exit: {pending}")
+    return "\n".join(lines)
+
+
 def case_jobs(cc, directory):
-    # Each task remains parameter-dependent and exceeds 256 IR rows. All
-    # eight are reached from main, so the DCE cannot discard synthetic work.
-    task_count, steps, modulus = 8, 4096, 1_000_003
+    # Keep the existing, stricter four-worker acceptance lane intact.
+    return parallel_jobs(cc, directory)
+
+
+def case_jobs8(cc, directory):
+    # The scale target permits four or more physical cores. Exercise every
+    # hardware thread while attesting physical cores separately from workers.
+    physical = physical_cpus()
+    available = sorted(os.sched_getaffinity(0))
+    if len(physical) < 4 or len(available) < 8:
+        raise Pending("eight-worker acceptance requires eight logical CPUs on at least four physical cores")
+    selected = physical[:8]
+    for cpu in available:
+        if len(selected) == 8:
+            break
+        if cpu not in selected:
+            selected.append(cpu)
+    return parallel_jobs(cc, directory, (1, 2, 4, 8), 8, sorted(selected))
+
+
+def parallel_jobs(cc, directory, worker_counts=(1, 2, 4), target_workers=4, affinity_cpus=None):
+    # Eight retained parameter-dependent tasks exercise parsing, dominance,
+    # definite assignment, optimization and native emission. The larger CFG
+    # amortizes cold process/worker startup; every branch affects the oracle.
+    task_count, steps, modulus = 8, 65536, 1_000_003
     cpus = physical_cpus()
     if len(cpus) < 4:
         raise Pending("the four-physical-core acceptance run requires four available cores")
-    affinity_cpus = cpus[:4]
+    affinity_cpus = cpus[:4] if affinity_cpus is None else affinity_cpus
     affinity_text = ",".join(map(str, affinity_cpus))
     source = directory / "cold_jobs.sov"
     parts = [f"mod unit{i}\n" for i in range(task_count - 1)]
@@ -868,8 +916,10 @@ def case_jobs(cc, directory):
         task_parts = [f"pub stage{task_number} value:\n    x: value\n"]
         for step in range(steps):
             amount = (step * 17 + task_number * 97) % 997 + 1
-            task_parts.append(f"    x: (x * 33 + {amount}) % {modulus}\n")
-            expected = (expected * 33 + amount) % modulus
+            task_parts.append(f"    if x % 7 is {step % 7}\n"
+                              f"        x: (x * 33 + {amount}) % {modulus}\n")
+            if expected % 7 == step % 7:
+                expected = (expected * 33 + amount) % modulus
         task_parts.append("    return x\n")
         if task_number < task_count - 1:
             task_source = directory / f"unit{task_number}.sov"
@@ -883,8 +933,12 @@ def case_jobs(cc, directory):
         parts.append(f"    result: {qualifier}stage{task_number}(result)\n")
     parts.append("    print result\n    return 0\n")
     source.write_text("".join(parts))
+    source_digest = hashlib.sha256()
+    for path in source_files:
+        source_digest.update(path.name.encode() + b"\0")
+        source_digest.update(path.read_bytes())
     want = f"{expected}\n"
-    measurements = {workers: [] for workers in (1, 2, 4)}
+    measurements = {workers: [] for workers in worker_counts}
     executions = []
     reference_hash = None
     reference_size = None
@@ -905,32 +959,38 @@ def case_jobs(cc, directory):
 
     # Rotating launch order limits a systematic warm-host timing advantage.
     # Every invocation is a fresh compiler process and unique output path.
-    for repetition, order in enumerate(((1, 2, 4), (2, 4, 1), (4, 1, 2))):
+    orders = [worker_counts[i:] + worker_counts[:i] for i in range(3)]
+    for repetition, order in enumerate(orders):
         for workers in order:
             output = directory / f"round{repetition}-j{workers}.image"
-            measured = run(["taskset", "-c", affinity_text, cc, "build", source,
-                            "-j", workers, "-o", output])
+            command = ["taskset", "-c", affinity_text, cc, "build", source,
+                       "-j", workers, "-o", output]
+            measured = run(command, timeout_seconds=60)
+            measured["command"] = list(map(str, command))
             measurements[workers].append(measured)
+            print(f"jobs round {repetition + 1} -j {workers}: "
+                  f"{measured['elapsed_ns'] / 1e9:.3f} s", flush=True)
             executions.append(checked_image(output, f"round{repetition}-j{workers}"))
             output.unlink()
     medians = {
         workers: sorted(item["elapsed_ns"] for item in samples)[1]
         for workers, samples in measurements.items()
     }
-    speedups = {workers: medians[1] / medians[workers] for workers in (2, 4)}
+    speedups = {workers: medians[1] / medians[workers] for workers in worker_counts if workers != 1}
 
     if not shutil.which("strace"):
         raise CheckFailed("strace is required to verify workers and zero disk intermediates")
     trace_path = directory / "cold_jobs.trace"
-    trace_output = directory / "trace-j4.image"
+    trace_output = directory / f"trace-j{target_workers}.image"
     traced = run([
         "strace", "-f", "-qq", "-s", "4096", "-o", trace_path, "-e",
-        "trace=open,openat,memfd_create,clone,fork,wait4",
-        "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
-    ])
-    executions.append(checked_image(trace_output, "trace-j4"))
-    trace = trace_path.read_text()
-    fork_pids, waited_pids, memfd_count = set(), set(), 0
+        "trace=open,openat,memfd_create,clone,fork,wait4,sched_setaffinity",
+        "taskset", "-c", affinity_text, cc, "build", source, "-j", target_workers, "-o", trace_output,
+    ], timeout_seconds=60)
+    executions.append(checked_image(trace_output, f"trace-j{target_workers}"))
+    raw_trace = trace_path.read_text()
+    trace = complete_strace_calls(raw_trace)
+    fork_pids, waited_pids, memfd_pids, memfd_count = set(), set(), set(), 0
     active, maximum_active = set(), 0
     write_paths, read_paths, forbidden = set(), set(), []
     open_calls, openat_calls = 0, 0
@@ -955,6 +1015,9 @@ def case_jobs(cc, directory):
         if "memfd_create(" in line and '"sovren-compile"' in line:
             if returned:
                 memfd_count += 1
+                entry = re.match(r"^(\d+)\s+", line)
+                if entry:
+                    memfd_pids.add(int(entry.group(1)))
         match = opened.search(line)
         if not match:
             continue
@@ -998,22 +1061,65 @@ def case_jobs(cc, directory):
         raise CheckFailed("unexpected disk access during cold compile: " + "; ".join(forbidden[:5]))
     if not write_paths or not write_paths <= allowed_outputs:
         raise CheckFailed("trace did not show the specified output as the only disk write")
-    if len(fork_pids) < 4 or memfd_count < 4:
+    if len(fork_pids) < target_workers or memfd_count != target_workers:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
+    affinity_masks = {}
+    for line in trace.splitlines():
+        entry = re.match(r'^(\d+)\s+(.*)', line)
+        if not entry:
+            continue
+        pid, call = int(entry.group(1)), entry.group(2)
+        match = re.match(r'sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\s*\)\s*=\s*0', call)
+        if match:
+            affinity_masks.setdefault(pid, []).append(
+                [int(cpu) for cpu in match.group(1).split()])
+    compile_worker_masks = {
+        pid: affinity_masks[pid] for pid in sorted(fork_pids & affinity_masks.keys())
+    }
+    if len(compile_worker_masks) != target_workers:
+        raise CheckFailed(f'expected {target_workers} compile workers to restore caller affinity, got {compile_worker_masks}')
+    for pid, masks in compile_worker_masks.items():
+        if masks != [affinity_cpus]:
+            raise CheckFailed(f'worker {pid} did not restore the caller CPU mask after fork: {masks}')
+    if len(memfd_pids) != 1:
+        raise CheckFailed(f'expected one parent creating compile memfds, got {memfd_pids}')
+    parent_pid = next(iter(memfd_pids))
+    parent_masks = affinity_masks.get(parent_pid, [])
+    # taskset establishes the caller mask before exec in the same process.
+    taskset_established_mask = parent_masks[:1] == [affinity_cpus]
+    if taskset_established_mask:
+        parent_masks = parent_masks[1:]
+    if len(parent_masks) != target_workers * 2:
+        raise CheckFailed(f'expected {target_workers} parent pre-fork placements and restorations, got {parent_masks}')
+    for i in range(0, target_workers * 2, 2):
+        if len(parent_masks[i]) != 1 or parent_masks[i + 1] != affinity_cpus:
+            raise CheckFailed(f'parent did not restore caller affinity after worker fork {i // 2}: {parent_masks}')
+        if parent_masks[i] != [affinity_cpus[(i // 2) * len(affinity_cpus) // target_workers]]:
+            raise CheckFailed(f'parent did not distribute initial worker CPUs: {parent_masks}')
+    link_workers = len(fork_pids) - memfd_count
+    if link_workers < target_workers - 1:
+        raise CheckFailed(
+            f"expected {target_workers - 1} parallel section-link workers in addition to {target_workers} compile workers; "
+            f"forks={len(fork_pids)}, compile_memfds={memfd_count}"
+        )
     if fork_pids - waited_pids:
         raise CheckFailed(f"compiler did not reap workers {sorted(fork_pids - waited_pids)}")
-    if maximum_active < 2 or maximum_active > 4:
-        raise CheckFailed(f"-j 4 trace observed {maximum_active} live unreaped workers")
+    if maximum_active < 2 or maximum_active > target_workers:
+        raise CheckFailed(f"-j {target_workers} trace observed {maximum_active} live unreaped workers")
     if open_calls != 0 or openat_calls == 0:
         raise CheckFailed("all compiler file opens must be visible to an openat-only audit")
     best_speedup = max(speedups.values())
-    target_met = speedups[4] >= 3.5
+    target_met = speedups[target_workers] >= 3.5
     affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     result = {
-        "retained_integer_tasks": task_count, "statements_per_task": steps,
+        "retained_integer_tasks": task_count, "conditionals_per_task": steps,
+        "statements_per_task": steps * 2, "compile_timeout_seconds": 60,
+        "workload": "retained module-local conditional integer transforms",
         "source_files": len(source_files), "independent_task_files": task_count,
         "source_bytes": sum(item.stat().st_size for item in source_files),
-        "workers_tested": [1, 2, 4], "fresh_repetitions_per_worker_count": 3,
+        "source_sha256": source_digest.hexdigest(),
+        "workers_tested": list(worker_counts), "fresh_repetitions_per_worker_count": 3,
+        "sample_count_per_worker_count": 3,
         "byte_identical_images": True, "image_sha256": reference_hash,
         "image_bytes": reference_size, "expected_stdout": want,
         "compile_runs": {str(k): v for k, v in measurements.items()},
@@ -1022,8 +1128,18 @@ def case_jobs(cc, directory):
         "best_observed_median_speedup": best_speedup,
         "available_cpu_affinity_count": affinity,
         "benchmark_cpu_affinity": affinity_cpus,
+        "available_physical_core_cpus": cpus,
+        "physical_cores_available": len(cpus),
+        "speedup_target_workers": target_workers,
+        "scheduler_policy": os.sched_getscheduler(0),
+        "scheduler_priority": os.sched_getparam(0).sched_priority,
+        "scheduler_policy_name": "SCHED_FIFO" if os.sched_getscheduler(0) == os.SCHED_FIFO else "SCHED_OTHER",
+        "host": {
+            "platform": platform.platform(), "machine": platform.machine(),
+            "processor": platform.processor(), "cpu_count": os.cpu_count(),
+        },
         "compiler_flags": [],
-        "j4_speedup_target": 3.5,
+        f"j{target_workers}_speedup_target": 3.5,
         "performance_target_status": "met" if target_met else "not_demonstrated",
         "speedup_target_met": target_met,
         "measurement_scope": (
@@ -1032,9 +1148,19 @@ def case_jobs(cc, directory):
         ),
         "execution_runs": executions, "traced_compile": traced,
         "trace_evidence": {
+            "trace_sha256": hashlib.sha256(raw_trace.encode()).hexdigest(),
+            "raw_trace_lines": len(raw_trace.splitlines()),
+            "completed_trace_lines": len(trace.splitlines()),
+            "split_syscalls_reassembled": True,
             "open_calls": open_calls, "openat_calls": openat_calls,
             "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
             "worker_memfds": memfd_count,
+            "parallel_link_workers": link_workers,
+            "compile_worker_affinity_masks": {str(pid): masks for pid, masks in compile_worker_masks.items()},
+            "parent_prefork_affinity_masks": {str(parent_pid): parent_masks},
+            "taskset_established_caller_affinity": taskset_established_mask,
+            "workers_restore_caller_affinity_after_initial_placement": True,
+            "parent_restores_caller_affinity_after_each_fork": True,
             "maximum_live_unreaped_workers": maximum_active,
             "write_paths": sorted(write_paths), "read_paths": sorted(read_paths),
             "only_output_and_its_atomic_temp_file_written": True,
@@ -1043,7 +1169,7 @@ def case_jobs(cc, directory):
     }
     if not target_met:
         result["status"] = "fail"
-        result["reason"] = "correctness and worker isolation passed; median -j 4 speedup is below the 3.5x target"
+        result["reason"] = f"correctness and worker isolation passed; median -j {target_workers} speedup is below the 3.5x target"
     return result
 
 
@@ -1295,7 +1421,56 @@ def expect_default_program(cc, directory, text, expected, name):
     return {'compile': built, 'execution': executed}
 
 
+
+def audit_output_mutations(trace, output):
+    """Check both writable opens and actual data/metadata mutation targets."""
+    output = str(output.resolve())
+    paths, calls = set(), {}
+
+    def check(path):
+        absolute = str((ROOT / path).resolve())
+        if absolute != output and not re.fullmatch(re.escape(output) + r"\.sovtmp\.[0-9]+", absolute):
+            raise CheckFailed(f"disk mutation outside requested output: {absolute}")
+        paths.add(absolute)
+
+    for line in trace.splitlines():
+        found = re.search(r"\b(openat|open|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", line)
+        if not found:
+            continue
+        name = found.group(1)
+        calls[name] = calls.get(name, 0) + 1
+        tail = line[found.end():]
+        if name in ('open', 'openat'):
+            if not re.search(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", tail):
+                continue
+        if name in ('write', 'writev', 'pwrite64', 'ftruncate', 'fchmod'):
+            target = re.match(r"[0-9]+<([^>]+)>", tail)
+            if target is None:
+                raise CheckFailed(f"mutation fd has no decoded target: {line}")
+            path = target.group(1)
+            if path.startswith('/memfd:sovren-compile'):
+                continue
+            check(path)
+        else:
+            for quoted in re.findall(r'"(?:\\.|[^"\\])*"', tail):
+                check(json.loads(quoted))
+    if not paths or not calls.get('write') or not calls.get('rename'):
+        raise CheckFailed('mutation audit did not observe a complete output write/rename')
+    return {'only_requested_output_and_its_atomic_temporary': True,
+            'zero_mutations_outside_output': True, 'disk_mutation_paths': sorted(paths),
+            'observed_syscalls': calls,
+            'trace_sha256': hashlib.sha256(trace.encode()).hexdigest()}
+
+
 def case_workers(cc, directory):
+    whitespace_exception = expect_default_program(cc, directory,
+        'main:\n    \ttry\n        raise 42\n    except e\n        print e\n    return 0\n',
+        '42\n', 'whitespace_exception')
+    secret_source, secret_image = directory / 'whitespace_secret.sov', directory / 'whitespace_secret'
+    secret_source.write_text('identity value:\n    return value\nmain:\n    \tsecret x: 42\n    print identity(x)\n')
+    whitespace_secret = run([cc, secret_source, '-o', secret_image], allow_error=True)
+    if whitespace_secret['returncode'] != 2 or secret_image.exists():
+        raise CheckFailed('lexer whitespace bypassed secret-flow rejection')
     steps = 300
     flat = 'flat value:\n    x: value\n' + '    x: x + 1\n' * steps + '    return x\n'
     flow = 'flow value:\n    x: value\n    i: 0\n    as long as i < 3\n'
@@ -1369,10 +1544,50 @@ def case_workers(cc, directory):
             raise CheckFailed(f'uneven -j {jobs}: {executed!r}')
         uneven.append({'workers': jobs, 'compile': compiled, 'execution': executed,
                        'sha256': hashlib.sha256(content).hexdigest()})
-    # Delay the last worker in a test-only core. Other workers claim all
-    # files before it starts, deterministically exercising a successful empty
-    # memfd stream without changing production scheduling or adding a flag.
-    idle_core = (ROOT / 'tools/fast/native_core.sov').read_text()
+    # Exact lengths matter because neighboring link sections share pages.
+    copy_checks = expect_program(cc, directory, core_variant("""main argc argv:
+  if core_init() is not 0
+    return 3
+  input: p3_region(0,0,16384)
+  output: p3_region(0,0,16384)
+  i: 0
+  as long as i < 16384
+    poke_byte(input,i,i % 251)
+    i: i + 1
+  trial: 0
+  as long as trial < 139
+    length: trial
+    if trial >= 130
+      length: 4093 + trial - 130
+    if trial >= 136
+      length: 8191 + trial - 136
+    i: 0
+    as long as i < 16384
+      poke_byte(output,i,165)
+      i: i + 1
+    p3_link_copy(input,length,output + 16)
+    i: 0
+    as long as i < 16384
+      want: 165
+      if i >= 16 and i < 16 + length
+        want: (i - 16) % 251
+      if peek_byte(output,i) is not want
+        return 9
+      i: i + 1
+    trial: trial + 1
+  print trial
+  return 0
+"""), '139\n', 'link_copy_bounds')
+    audit_image, audit_trace = directory / 'audited-output', directory / 'mutations.trace'
+    audit_compile = run(['strace', '-f', '-qq', '-yy', '-s', '128', '-o', audit_trace,
+                         '-e', 'trace=open,openat,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
+                         cc, 'build', root_source, '-j', 8, '-o', audit_image])
+    if audit_image.read_bytes() != reference:
+        raise CheckFailed('filesystem mutation audit changed the final image')
+    mutation_audit = audit_output_mutations(audit_trace.read_text(), audit_image)
+    # A delayed worker must retain its assigned files, including at the
+    # module boundary that previously lost the -j 2 root entry.
+    idle_core = native_core_source()
     old = '      p3_batch_worker: p3bb_i + 1\n'
     new = old + """      if p3_batch_worker is 4
         p3idle: p3_region(0,0,4096)
@@ -1388,9 +1603,59 @@ def case_workers(cc, directory):
     idle_output = directory / 'idle-image'
     idle_run = run([idle_cc, 'build', root_source, '-j', 4, '-o', idle_output])
     if idle_output.read_bytes() != reference:
-        raise CheckFailed('empty successful worker changed the final image')
+        raise CheckFailed('delayed worker changed the final image')
     if run([idle_output])['stdout'] != f'{total}\n':
-        raise CheckFailed('empty successful worker lost a task')
+        raise CheckFailed('delayed worker lost a task')
+    empty_core = native_core_source()
+    owner_assignment = 'p3bb_next % p3_batch_n + 2'
+    if empty_core.count(owner_assignment) != 1:
+        raise CheckFailed('empty-worker instrumentation anchor changed')
+    # Reserve the fourth lane without assigning it a file. This exercises
+    # successful empty memfd collection independently of OS launch timing.
+    empty_core = empty_core.replace(owner_assignment,
+                                    'p3bb_next % (p3_batch_n - 1) + 2', 1)
+    empty_source, empty_cc = directory / 'empty-core.sov', directory / 'empty-compiler'
+    empty_source.write_text(empty_core)
+    empty_build = compile_source(cc, empty_source, empty_cc)
+    empty_output = directory / 'empty-image'
+    empty_run = run([empty_cc, 'build', root_source, '-j', 4, '-o', empty_output])
+    if empty_output.read_bytes() != reference:
+        raise CheckFailed('successful empty worker changed the final image')
+    if run([empty_output])['stdout'] != f'{total}\n':
+        raise CheckFailed('successful empty worker lost a task')
+    # An early failed link child must not shorten the wait loop: later
+    # children may still write shared sections while serial recovery begins.
+    failed_core = native_core_source()
+    link_call = '        p3_job_link_copy(p3jl_lane,p3jl_workers,p3jl_new)\n'
+    failed_call = """        if p3jl_lane is 1
+          syscall(60,77,0,0,0,0,0)
+        if p3jl_lane is 2
+          p3delay: p3_region(0,0,4096)
+          poke_i64(p3delay,8,100000000)
+          syscall(35,p3delay,0,0,0,0,0)
+""" + link_call
+    if failed_core.count(link_call) != 1:
+        raise CheckFailed('link-failure instrumentation anchor changed')
+    failed_source, failed_cc = directory / 'failed-link.sov', directory / 'failed-link-compiler'
+    failed_source.write_text(failed_core.replace(link_call, failed_call, 1))
+    failed_build = compile_source(cc, failed_source, failed_cc)
+    failed_output, failed_trace = directory / 'failed-link-image', directory / 'failed-link.trace'
+    failed_run = run(['strace', '-f', '-qq', '-o', failed_trace, '-e', 'trace=fork,wait4',
+                      failed_cc, 'build', root_source, '-j', 4, '-o', failed_output])
+    if failed_output.read_bytes() != reference or run([failed_output])['stdout'] != f'{total}\n':
+        raise CheckFailed('failed link child changed serial recovery output')
+    child_pids, reaped_pids = set(), set()
+    for line in failed_trace.read_text().splitlines():
+        found = re.search(r'=\s*([0-9]+)\s*$', line)
+        if not found:
+            continue
+        pid = int(found.group(1))
+        if 'fork(' in line or '<... fork resumed>' in line:
+            child_pids.add(pid)
+        if 'wait4(' in line or '<... wait4 resumed>' in line:
+            reaped_pids.add(pid)
+    if len(child_pids) < 7 or child_pids - reaped_pids:
+        raise CheckFailed(f'link recovery left unreaped children: {child_pids - reaped_pids}')
     affinity_policy = expect_default_program(cc, directory,
         'main:\n    unsafe:\n        mask: _sov_alloc(4096)\n'
         '        print syscall(204,0,128,mask,0,0,0) > 0\n'
@@ -1405,8 +1670,14 @@ def case_workers(cc, directory):
     return {'calling_process_affinity_only': affinity_policy,
             'workers_tested': [1,2,4], 'mixed_statement_oracles': images,
             'uneven_file_claiming': uneven, 'uneven_task_sizes': task_sizes,
-            'successful_empty_worker': {'compiler_build': idle_build, 'compile': idle_run},
+            'delayed_worker_owned_ranges': {'compiler_build': idle_build, 'compile': idle_run},
+            'successful_empty_worker': {'compiler_build': empty_build, 'compile': empty_run},
+            'failed_link_child_serial_recovery': {'compiler_build': failed_build, 'compile': failed_run,
+                                                 'worker_pids': sorted(child_pids), 'reaped_pids': sorted(reaped_pids)},
             'invalid_worker_body_no_output_and_same_diagnostic': errors,
+            'whitespace_feature_fallback': {'exception': whitespace_exception, 'secret_rejection': whitespace_secret},
+            'link_copy_exact_bounds': copy_checks,
+            'output_mutation_audit': {'workers': 8, 'compile': audit_compile, **mutation_audit},
             'byte_identical_mixed_images': True}
 
 
@@ -1615,6 +1886,7 @@ def main():
         "address_space_limit_bytes": ADDRESS_LIMIT,
         "test_timeout": "timeout -k 2s 15s",
         "cache_policy": "no persisted build or result caches",
+        "artifact_path": str(args.output.resolve()) if args.output else None,
         "cases": [],
     }
     for name in selected:
