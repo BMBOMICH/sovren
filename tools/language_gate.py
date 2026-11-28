@@ -12,7 +12,7 @@ def verify():
     entries=load();ledger=read(ROOT/'work/language/ledger.json')
     fixtures=read(ROOT/'tests/conformance/full_language_cases.json')
     contract=read(ROOT/'compilers/capabilities.json')
-    assert len(entries)==len(ledger['targets'])==39
+    assert len(entries)==len(ledger['targets'])==39, f"qualified lane reports: {len(ledger['targets'])}/39; the complete fleet ledger is required"
     assert len(fixtures)==233 and len({c['name'] for c in fixtures})==233
     assert ledger['implementation_sources_sha256']==source_snapshot(),'implementation sources changed since execution'
     assert ledger['fixture_sha256']==digest(ROOT/'tests/conformance/full_language_cases.json')

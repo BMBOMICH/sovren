@@ -151,6 +151,18 @@ def c_fixed_point(tmp: Path) -> tuple[str, str]:
     if not qemu or not arm.is_file():
         return FAIL, "ARM64 fixed point requires compiler.arm64 and qemu-aarch64"
     targets.append(("arm64", arm, ROOT / "tools/fast/native_core_arm64.sov", [qemu]))
+    # The installed source entry must also bootstrap the canonical core. Its own
+    # build ID may differ because the root source text is part of that identity.
+    seed, canonical = targets[0][1:3]
+    entry = tmp / "compiler-from-public-source"
+    stage = tmp / "canonical-from-public-compiler"
+    for cc, source, output in ((seed, ROOT / "compilers/linux/compiler.sov", entry),
+                               (entry, canonical, stage)):
+        rc, _, err = run([cc, source, "-o", output, "--unsafe", "--allow-fs"], timeout=600)
+        if rc or not output.is_file():
+            return FAIL, f"public Linux compiler source: {err.strip()[:160]}"
+    if sha(stage) != sha(seed):
+        return FAIL, "public Linux compiler source does not reproduce the shipped compiler"
     notes = []
     for label, shipped, src, runner in targets:
         gens = []
@@ -2209,6 +2221,38 @@ def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
         return FAIL, "hardcoded developer path in: " + ", ".join(sorted(set(bad))[:5])
     return PASS, "README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)"
 
+def c_tooling(tmp, section):
+    output = tmp / (section + ".json")
+    rc, stdout, err = run([sys.executable, "-B", ROOT / "tools/fast/agent8_tooling_gate.py",
+                           "--section", section, "--output", output], timeout=180)
+    if rc or not output.is_file():
+        return FAIL, (stdout + err)[-600:]
+    data = json.loads(output.read_bytes())
+    if data["compiler_sha256"] != sha(ROOT / "compilers/linux/compiler"):
+        return FAIL, "tooling compiler identity mismatch"
+    if len(data["rows"]) != 1 or data["rows"][0]["id"] != section or not data["rows"][0]["passed"]:
+        return FAIL, "missing or failing " + section + " execution"
+    DETAILS[section] = data
+    return PASS, ", ".join(data["rows"][0]["checks"])
+
+
+def c_full_conformance(tmp):
+    notes = []
+    for label, path, runner in (("x64", "compilers/linux/compiler", []),
+                                ("arm64-qemu", "compilers/linux/arm64/compiler.arm64", ["--runner", "qemu-aarch64"])):
+        output = tmp / ("full-language-" + label + ".json")
+        cc = ROOT / path
+        rc, stdout, err = run([sys.executable, "-B", ROOT / "tools/verification/conformance.py",
+            "--compiler", cc, *runner, "--output", output], timeout=900)
+        if rc or not output.is_file():
+            return FAIL, label + ": " + (stdout + err)[-450:]
+        data = json.loads(output.read_bytes())
+        if not data["pass_all"] or data["total"] != 233 or data["passed"] != 233 or data["compiler_sha256"] != sha(cc):
+            return FAIL, label + ": missing, stale, or failing corpus"
+        notes.append(f"{label} 233/233 ({data['accepted_execution']} execute, {data['accepted_trap']} trap, {data['accepted_rejection']} reject)")
+    return PASS, "; ".join(notes)
+
+
 def evaluate(name, function, *arguments, known=""):
     """A broken check remains a failure and cannot discard subsequent evidence."""
     global ACTIVE_CHECK
@@ -2265,6 +2309,9 @@ def main() -> int:
         evaluate("n40-tco", c_n40, tmp)
         evaluate("compiler.noopt", c_noopt, tmp)
         evaluate("conformance", c_conformance, tmp)
+        evaluate("conformance-233", c_full_conformance, tmp)
+        evaluate("dwarf-debugger", c_tooling, tmp, "debug")
+        evaluate("lsp", c_tooling, tmp, "lsp")
         evaluate("cli-surface", c_cli, tmp)
         evaluate("diag-clean", c_diag, tmp)
         evaluate("hardening-wx", c_hardening, tmp, False)
