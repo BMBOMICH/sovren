@@ -24319,12 +24319,15 @@ p3_batch_begin:
     if p3bb_fd < 0
       bad: 208
       return 0
+    p3_job_cpu(p3bb_i)
     p3bb_pid: syscall(57,0,0,0,0,0,0)
     if p3bb_pid < 0
+      p3_job_cpu_restore()
       syscall(3,p3bb_fd,0,0,0,0,0)
       bad: 208
       return 0
     if p3bb_pid is 0
+      p3_job_cpu_restore()
       p3_batch_worker: p3bb_i + 1
       p3_childfd: p3bb_fd
       p3_childsyms: nsym
@@ -24333,12 +24336,11 @@ p3_batch_begin:
       as long as p3bb_j < p3bb_i
         syscall(3,peek_i64(p3_jobs,p3bb_j * 64 + 24),0,0,0,0,0)
         p3bb_j: p3bb_j + 1
-      p3_jobn: p3bb_i
-      p3_job_cpu()
       p3_jobn: 0
       p3_joblive: 0
       p3_parentjob: 0
       return 1
+    p3_job_cpu_restore()
     poke_i64(p3_jobs,p3bb_i * 64 + 16,p3bb_pid)
     poke_i64(p3_jobs,p3bb_i * 64 + 24,p3bb_fd)
     p3_joblive: p3_joblive + 1
@@ -24498,7 +24500,7 @@ p3_job_begin:
 # Give a new compile child an initial physical-CPU placement at fork time.
 # The child inherits the chosen singleton mask, then restores the complete
 # caller mask before it starts parsing or lowering so Linux can rebalance it.
-p3_job_cpu:
+p3_job_cpu lane:
   p3jc_bytes: 128
   p3jc_mask: p3_region(0,0,p3jc_bytes * 2)
   p3jc_got: syscall(204,0,p3jc_bytes,p3jc_mask,0,0,0)
@@ -24524,7 +24526,7 @@ p3_job_cpu:
     p3jc_workers: p3jc_count
   if p3jc_workers < 1
     p3jc_workers: 1
-  p3jc_slot: (p3_jobn % p3jc_workers) * p3jc_count / p3jc_workers
+  p3jc_slot: (lane % p3jc_workers) * p3jc_count / p3jc_workers
   p3_cpu_saved_mask: p3jc_mask
   p3_cpu_saved_bytes: p3jc_bytes
   p3jc_i: 0
@@ -24562,7 +24564,7 @@ p3_job_spawn:
   if p3jb_fd < 0
     bad: 208
     return 0
-  p3_job_cpu()
+  p3_job_cpu(p3_jobn)
   p3jb_pid: syscall(57,0,0,0,0,0,0)
   if p3jb_pid < 0
     p3_job_cpu_restore()

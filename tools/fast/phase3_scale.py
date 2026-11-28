@@ -1059,13 +1059,17 @@ def case_jobs(cc, directory):
         raise CheckFailed(f'expected one parent creating compile memfds, got {memfd_pids}')
     parent_pid = next(iter(memfd_pids))
     parent_masks = affinity_masks.get(parent_pid, [])
+    # taskset establishes the caller mask before exec in the same process.
+    taskset_established_mask = parent_masks[:1] == [affinity_cpus]
+    if taskset_established_mask:
+        parent_masks = parent_masks[1:]
     if len(parent_masks) != 8:
         raise CheckFailed(f'expected four parent pre-fork placements and restorations, got {parent_masks}')
     for i in range(0, 8, 2):
         if len(parent_masks[i]) != 1 or parent_masks[i + 1] != affinity_cpus:
             raise CheckFailed(f'parent did not restore caller affinity after worker fork {i // 2}: {parent_masks}')
-        if not set(parent_masks[i]) <= set(affinity_cpus):
-            raise CheckFailed(f'parent selected an initial worker CPU outside caller mask: {parent_masks[i]}')
+        if parent_masks[i] != [affinity_cpus[i // 2]]:
+            raise CheckFailed(f'parent did not distribute initial worker CPUs: {parent_masks}')
     link_workers = len(fork_pids) - memfd_count
     if link_workers < 3:
         raise CheckFailed(
@@ -1125,6 +1129,7 @@ def case_jobs(cc, directory):
             "parallel_link_workers": link_workers,
             "compile_worker_affinity_masks": {str(pid): masks for pid, masks in compile_worker_masks.items()},
             "parent_prefork_affinity_masks": {str(parent_pid): parent_masks},
+            "taskset_established_caller_affinity": taskset_established_mask,
             "workers_restore_caller_affinity_after_initial_placement": True,
             "parent_restores_caller_affinity_after_each_fork": True,
             "maximum_live_unreaped_workers": maximum_active,
