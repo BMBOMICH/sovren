@@ -98,3 +98,21 @@ instance; the backend uses engine randomness and memory isolation instead.
 The atomic opcode fixture uses a reserved guest page and does not certify
 Linux allocator/TLS startup on Wasm. Run tools/fast/z7_gate.py to reproduce
 the receipt at tools/fast/evidence/Z7-2026-11-28.json.
+
+## Z2 - current Linux compiler size gate
+
+The compiler_size_gate.py --target linux gate measures the **complete shipped
+file**, verifies the production flat-ELF hardening policy, then records pinned
+fresh hello compilation and execution. It writes a failed receipt and exits
+nonzero when the 100,000 B ceiling is missed. It never counts a compressed scratch
+stream, extracted payload, external launcher, or historical binary as the
+compiler. The current receipt is FAILED: 1,500,756 B, or 1,400,756 B over budget.
+This is a measured open target, not a completed size optimization.
+
+The exploratory native C lowering and bytecode representations remain outside
+the shipping tree: neither provides a qualified complete compiler under the
+limit. Existing direct kernel mapping, W^X, NX, PIE, stack guards, IBT and shadow
+stack metadata are preserved. Restoring an old envelope that omits those guards
+is prohibited. The dated Z2-2026-11-28.json receipt identifies canonical
+source/include hashes and the complete compiler hash so source growth cannot
+be hidden behind the former approximately 481 KB package measurement.
