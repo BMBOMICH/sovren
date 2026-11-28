@@ -827,3 +827,122 @@ def cmd_upgrade(url, digest, prefix, check=False):
         bindir, count, profile = install(Path(prefix), root=package)
     print("Upgraded " + profile + " with " + str(count) + " pinned sources: " + str(bindir))
     return 0
+
+def _test_spec(source):
+    sidecar = source.with_suffix('.test.json')
+    spec = json.loads(sidecar.read_text(encoding='utf-8')) if sidecar.is_file() else {}
+    if not isinstance(spec, dict) or set(spec) - {'schema', 'args', 'stdin', 'files', 'assertions', 'compile_exit', 'allow_fs'}:
+        raise ValueError(str(sidecar) + ': unknown fixture fields')
+    if spec.get('schema', 1) != 1:
+        raise ValueError('unsupported test fixture schema')
+    if not isinstance(spec.get('args', []), list) or any(not isinstance(x, str) for x in spec.get('args', [])):
+        raise ValueError('fixture args must be strings')
+    if not isinstance(spec.get('stdin', ''), str) or not isinstance(spec.get('allow_fs', False), bool):
+        raise ValueError('invalid fixture stdin/allow_fs')
+    if type(spec.get('compile_exit', 0)) is not int:
+        raise ValueError('fixture compile_exit must be an integer')
+    files = spec.get('files', {})
+    if not isinstance(files, dict):
+        raise ValueError('fixture files must map relative paths to text')
+    for name, value in files.items():
+        path = PurePosixPath(name)
+        if not name or path.is_absolute() or '..' in path.parts or '\\' in name or ':' in name or not isinstance(value, str):
+            raise ValueError('invalid fixture file path/content')
+    assertions = spec.get('assertions', [])
+    if not isinstance(assertions, list):
+        raise ValueError('fixture assertions must be a list')
+    for item in assertions:
+        if (not isinstance(item, dict) or set(item) - {'phase', 'stream', 'equals', 'contains'} or
+            item.get('phase', 'run') not in ('compile', 'run') or
+            item.get('stream') not in ('stdout', 'stderr', 'exit') or
+            ('equals' in item) == ('contains' in item)):
+            raise ValueError('invalid structured assertion')
+        expected = item.get('equals', item.get('contains'))
+        if item['stream'] == 'exit':
+            if type(expected) is not int or 'contains' in item:
+                raise ValueError('exit assertion requires integer equals')
+        elif not isinstance(expected, str):
+            raise ValueError('stream assertion requires text')
+        if spec.get('compile_exit', 0) != 0 and item.get('phase', 'run') == 'run':
+            raise ValueError('compile rejection fixture cannot assert runtime output')
+    return spec
+
+def _test_process(command, cwd, timeout, data, env):
+    """Bound child time/output and reap its process group on timeout."""
+    import signal
+    def limits():
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,
+                stdout=stdout, stderr=stderr, start_new_session=os.name != 'nt',
+                preexec_fn=limits if os.name != 'nt' else None)
+        timed_out = False
+        try:
+            process.communicate(data.encode('utf-8'), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if os.name == 'nt':
+                process.kill()
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+        stdout.seek(0); stderr.seek(0)
+        out, err = stdout.read(1024 * 1024 + 1), stderr.read(1024 * 1024 + 1)
+        return {'exit': process.returncode, 'stdout': out.decode('utf-8', errors='replace'),
+                'stderr': err.decode('utf-8', errors='replace'), 'timed_out': timed_out,
+                'output_limit': len(out) >= 1024 * 1024 or len(err) >= 1024 * 1024}
+
+def cmd_test(path, compiler, runner=(), report=None, timeout=10):
+    import math
+    if not math.isfinite(timeout) or not 0 < timeout <= 60:
+        raise ValueError('test timeout must be greater than zero and at most 60 seconds')
+    path = Path(path).resolve() if not Path(path).is_symlink() else Path(path)
+    files = _sov_files(path)
+    if path.is_dir():
+        files = [p for p in files if p.name.startswith('test_') or p.name.endswith('_test.sov')]
+    if not files:
+        raise ValueError('no test files')
+    specs = [(p.resolve(), _test_spec(p)) for p in files]
+    rows = []
+    for source, spec in specs:
+        with tempfile.TemporaryDirectory(prefix='sov-test-') as temporary:
+            work = Path(temporary)
+            env = dict(os.environ, HOME=temporary, TMPDIR=temporary, TEMP=temporary, TMP=temporary,
+                       PYTHONDONTWRITEBYTECODE='1', LC_ALL='C.UTF-8')
+            image = work / ('image.exe' if os.name == 'nt' else 'image')
+            phases = {'compile': _test_process([*compiler, str(source), '-o', str(image),
+                    *(['--allow-fs'] if spec.get('allow_fs') else [])], ROOT, timeout, '', env)}
+            checks = []
+            def assertion(phase, stream, expected, contains=False):
+                actual = phases.get(phase, {}).get(stream)
+                passed = actual is not None and (expected in actual if contains else actual == expected)
+                checks.append(dict(phase=phase, stream=stream, operation='contains' if contains else 'equals',
+                                   expected=expected, actual=actual, passed=passed))
+            expected_compile = spec.get('compile_exit', 0)
+            assertion('compile', 'exit', expected_compile)
+            if phases['compile']['exit'] == 0 and expected_compile == 0:
+                for name, value in spec.get('files', {}).items():
+                    dest = work.joinpath(*PurePosixPath(name).parts)
+                    if dest == image:
+                        raise ValueError('fixture cannot replace its compiled image')
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(value, encoding='utf-8')
+                phases['run'] = _test_process([*runner, str(image), *spec.get('args', [])],
+                                              work, timeout, spec.get('stdin', ''), env)
+                if not any(a.get('phase', 'run') == 'run' and a['stream'] == 'exit' for a in spec.get('assertions', [])):
+                    assertion('run', 'exit', 0)
+            for item in spec.get('assertions', []):
+                assertion(item.get('phase', 'run'), item['stream'], item.get('equals', item.get('contains')), 'contains' in item)
+            passed = all(c['passed'] for c in checks) and not any(p['timed_out'] or p['output_limit'] for p in phases.values())
+            rows.append(dict(file=str(source), passed=passed, assertions=checks, phases=phases))
+            print(('PASS ' if passed else 'FAIL ') + str(source))
+            if not passed:
+                print(json.dumps(rows[-1], ensure_ascii=False, indent=2))
+    result = dict(schema=1, passed=all(r['passed'] for r in rows), tests=rows,
+                  total=len(rows), passed_count=sum(r['passed'] for r in rows))
+    if report:
+        Path(report).write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    print('sov test: ' + str(result['passed_count']) + '/' + str(len(rows)) + ' passed')
+    return 0 if result['passed'] else 1

@@ -14,3 +14,22 @@ definitions, completion, document/workspace symbols, scoped references and
 multi-file rename. Unopened workspace files are read for each request; open
 buffers overlay disk content. Ambiguous symbols and colliding renames are
 refused. The compiler and runtime retain their zero-network contract.
+
+`sov test [path] [--json report.json] [--timeout seconds] [--target linux-arm64]`
+recursively discovers `test_*.sov` and `*_test.sov`, or executes one explicit
+source. Every fixture compiles in a fresh process and runs in a new temporary
+working directory with private HOME/TMP. The default timeout is ten seconds
+per phase; timed out POSIX process groups are killed and reaped. Output is
+bounded and all temporary files are removed. Failures do not skip later tests.
+
+An optional `name.test.json` beside `name.sov` describes schema 1 fixtures:
+`args` (strings), `stdin` (text), `files` (relative path to text), `allow_fs`
+(boolean, default false), `compile_exit` (default 0), and `assertions`.
+Each assertion has `phase` (`compile` or default `run`), `stream` (`stdout`,
+`stderr`, `exit`) and either `equals` or `contains`. Exit assertions use integer
+`equals`. Runtime exit defaults to zero unless explicitly asserted. A nonzero
+`compile_exit` fixture can assert compiler diagnostics without executing an
+image. Reports retain expected and actual values and phase failures. Invalid
+fixture schemas and escaping file paths return 2; failed tests return 1.
+For in-program assertions from `use test/assert`, return `as_report()` from
+`main` so accumulated failures propagate to the runner.

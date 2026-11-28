@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from sov_tooling import cmd_fmt, cmd_lsp, cmd_new, cmd_upgrade, project
+from sov_tooling import cmd_fmt, cmd_lsp, cmd_new, cmd_upgrade, cmd_test, project
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_UPDATE_URL = "https://github.com/BMBOMICH/sovren/releases/download/v0.1.0/sovren-v0.1.0.zip"
 
@@ -337,17 +337,20 @@ def main() -> int:
         return cmd_build(a.src, a.output, target, flags, a.debug, a.j)
     if cmd == "test":
         ap = argparse.ArgumentParser(prog="sov test")
-        ap.add_argument("path", type=Path)
+        ap.add_argument("path", type=Path, nargs="?", default=Path("tests"))
+        ap.add_argument("--target")
+        ap.add_argument("--json", type=Path)
+        ap.add_argument("--timeout", type=float, default=10)
         a = ap.parse_args(rest)
-        files = ([a.path] if a.path.is_file() else
-                 sorted(set(a.path.glob("test_*.sov")) | set(a.path.glob("*_test.sov"))))
-        if not files:
-            print("sov test: no test files", file=sys.stderr)
+        try:
+            target = _target(a.target)
+            runner = RUNNERS.get(target, []) if target != _host() else []
+            if target != _host() and not runner:
+                raise ValueError("no test runner for " + target)
+            return cmd_test(a.path, _compiler(target), runner, a.json, a.timeout)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print("sov test: " + str(exc), file=sys.stderr)
             return 2
-        host = _host()
-        passed = sum(cmd_run(str(f), host, [], []) == 0 for f in files)
-        print(f"sov test: {passed}/{len(files)} passed")
-        return 0 if passed == len(files) else 1
     print(f"sov: unknown command '{cmd}'", file=sys.stderr)
     return 2
 
