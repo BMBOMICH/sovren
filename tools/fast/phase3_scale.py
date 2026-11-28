@@ -1389,10 +1389,9 @@ def case_workers(cc, directory):
             raise CheckFailed(f'uneven -j {jobs}: {executed!r}')
         uneven.append({'workers': jobs, 'compile': compiled, 'execution': executed,
                        'sha256': hashlib.sha256(content).hexdigest()})
-    # Delay the last worker in a test-only core. Other workers claim all
-    # files before it starts, deterministically exercising a successful empty
-    # memfd stream without changing production scheduling or adding a flag.
-    idle_core = (ROOT / 'tools/fast/native_core.sov').read_text()
+    # A delayed worker must retain its assigned files, including at the
+    # module boundary that previously lost the -j 2 root entry.
+    idle_core = native_core_source()
     old = '      p3_batch_worker: p3bb_i + 1\n'
     new = old + """      if p3_batch_worker is 4
         p3idle: p3_region(0,0,4096)
@@ -1408,9 +1407,26 @@ def case_workers(cc, directory):
     idle_output = directory / 'idle-image'
     idle_run = run([idle_cc, 'build', root_source, '-j', 4, '-o', idle_output])
     if idle_output.read_bytes() != reference:
-        raise CheckFailed('empty successful worker changed the final image')
+        raise CheckFailed('delayed worker changed the final image')
     if run([idle_output])['stdout'] != f'{total}\n':
-        raise CheckFailed('empty successful worker lost a task')
+        raise CheckFailed('delayed worker lost a task')
+    empty_core = native_core_source()
+    owner_assignment = 'p3bb_next % p3_batch_n + 2'
+    if empty_core.count(owner_assignment) != 1:
+        raise CheckFailed('empty-worker instrumentation anchor changed')
+    # Reserve the fourth lane without assigning it a file. This exercises
+    # successful empty memfd collection independently of OS launch timing.
+    empty_core = empty_core.replace(owner_assignment,
+                                    'p3bb_next % (p3_batch_n - 1) + 2', 1)
+    empty_source, empty_cc = directory / 'empty-core.sov', directory / 'empty-compiler'
+    empty_source.write_text(empty_core)
+    empty_build = compile_source(cc, empty_source, empty_cc)
+    empty_output = directory / 'empty-image'
+    empty_run = run([empty_cc, 'build', root_source, '-j', 4, '-o', empty_output])
+    if empty_output.read_bytes() != reference:
+        raise CheckFailed('successful empty worker changed the final image')
+    if run([empty_output])['stdout'] != f'{total}\n':
+        raise CheckFailed('successful empty worker lost a task')
     affinity_policy = expect_default_program(cc, directory,
         'main:\n    unsafe:\n        mask: _sov_alloc(4096)\n'
         '        print syscall(204,0,128,mask,0,0,0) > 0\n'
@@ -1425,7 +1441,8 @@ def case_workers(cc, directory):
     return {'calling_process_affinity_only': affinity_policy,
             'workers_tested': [1,2,4], 'mixed_statement_oracles': images,
             'uneven_file_claiming': uneven, 'uneven_task_sizes': task_sizes,
-            'successful_empty_worker': {'compiler_build': idle_build, 'compile': idle_run},
+            'delayed_worker_owned_ranges': {'compiler_build': idle_build, 'compile': idle_run},
+            'successful_empty_worker': {'compiler_build': empty_build, 'compile': empty_run},
             'invalid_worker_body_no_output_and_same_diagnostic': errors,
             'byte_identical_mixed_images': True}
 

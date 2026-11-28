@@ -11688,9 +11688,8 @@ open_task q wl np_pos colon ln:
     p3bt_slot: peek_i32(p3_batch_ids,p3bt_id * 4)
     p3bt_skip: 1
     if p3bt_slot > 0
-      # The first worker reaching a file claims all its tasks. Workers that
-      # finish a short file can claim the next pending file immediately.
-      # Only this scheduler word is shared; parser/IR/code state stays COW.
+      # A module and all its eligible tasks share one preassigned owner.
+      # Only scheduler words are shared; parser/IR/code state stays COW.
       p3bt_claim: p3_batch_owners + cur_mod * 8
       if peek_i64(p3bt_claim,0) is 1
         atomic_cas(p3bt_claim,1,p3_batch_worker + 1)
@@ -24200,7 +24199,7 @@ p3_batch_begin:
     return 0
   p3_batch_ids: p3_region(0,0,(nsym + 1) * 4)
   # MAP_SHARED | MAP_ANONYMOUS scheduler words: 0 = no job, 1 = pending,
-  # worker index + 1 = claimed. File results still link in canonical order.
+  # worker index + 1 = assigned. File results still link in canonical order.
   p3_batch_owners: syscall(9,0,(exp_nf * 8 + 4095) / 4096 * 4096,3,33,0 - 1,0)
   if p3_batch_owners < 0
     return p3_oom(exp_nf * 8)
@@ -24280,7 +24279,7 @@ p3_batch_begin:
     p3bb_i: p3bb_i + 1
   return 1
 
-# Workers claim a module at its marker and skip every unowned byte range.
+# Workers check ownership at a module marker and skip every unowned range.
 # The parent must retain headers, even in a module containing only worker
 # tasks, because they reserve canonical addresses for the ordered linker.
 p3_batch_skip n:
@@ -24313,8 +24312,8 @@ p3_batch_wait i:
     p3bw_got: syscall(61,p3bw_pid,p3bw_status,0,0,0,0)
   p3bw_fd: peek_i64(p3bw_row,24)
   p3bw_size: syscall(8,p3bw_fd,0,2,0,0,0)
-  # A worker may run after every pending file has already been claimed.
-  # Its successful empty stream is valid; final coverage still requires one
+  # A successful empty stream is valid even if a worker has no results.
+  # Final coverage still requires one
   # result for every task. A truncated nonempty stream remains an error.
   if p3bw_got is not p3bw_pid or peek_i32(p3bw_status,0) is not 0 or p3bw_size < 0 or (p3bw_size > 0 and p3bw_size < 64)
     bad: 208
@@ -34349,17 +34348,20 @@ nt_scan n:
   as long as q < n
     c: peek_byte(src,q)
     if c is 35
-      q: line_end(q,n)
-    if c is 34 or c is 39
-      q: quote_end(q,n)
-    boundary: 1
-    if q > 0
-      if is_wordc(peek_byte(src,q - 1)) is 1
-        boundary: 0
-    if boundary is 1
-      if kw_is(q,"spawn",5) is 1 or kw_is(q,"chan",4) is 1
-        return 1
-    q: q + 1
+      q: line_end(q,n) + 1
+    if not
+      if c is 34 or c is 39
+        q: quote_end(q,n) + 1
+      if not
+        if is_wordc(c) is 1
+          w: word_len(q,n)
+          if w is 5 and kw_is(q,"spawn",5) is 1
+            return 1
+          if w is 4 and kw_is(q,"chan",4) is 1
+            return 1
+          q: q + w
+        if not
+          q: q + 1
   return 0
 nt_edge id:
   if nt_enabled is 0 or task_id < 1
