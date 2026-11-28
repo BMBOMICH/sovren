@@ -38,6 +38,16 @@ int main(void){
   if(dst[n]!=0xa7)return 10;
   munmap(a,span+8192);munmap(b,span+8192);count++;
  }
+ // Large forward overlap must keep stream order even at page-sized offsets.
+ for(int delta=1;delta<=8192;delta*=2){
+  size_t n=1024*1024+384, len=n+(size_t)delta;
+  unsigned char *data=malloc(len),*want=malloc(len);
+  if(!data||!want)return 11;
+  for(size_t i=0;i<len;i++)data[i]=want[i]=(unsigned char)((i*13+i/4093)%251);
+  memmove(want,want+delta,n);
+  if(k_mcopy(data,data+delta,n)!=data||memcmp(data,want,len))return 12;
+  free(data);free(want);count++;
+ }
  printf("%u page-boundary and forward-overlap cases passed\n",count);
  return 0;
 }
