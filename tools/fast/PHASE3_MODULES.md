@@ -27,7 +27,12 @@ main:
 
 A file loaded through `mod` uses an owner namespace. Its declarations are
 private by default; `pub` grants access through an importing alias. `private`
-spells that default explicitly. Qualification contains one alias and one member.
+spells that default explicitly. Qualification may traverse multiple aliases:
+`a.b.c.answer()` follows alias `a` in the caller, `b` in that module and `c`
+in the next module, then resolves public declaration `answer` in the final
+module. Intermediate aliases use their defining module's import environment;
+private final declarations remain inaccessible to an outside caller. Path
+traversal is iterative and has no fixed hop count.
 Aliases derive from the final component of the directive's path, without an
 optional `.sov` suffix.
 
@@ -63,7 +68,7 @@ before an imported source mmap is unmapped. Reachability nodes use stable symbol
 IDs, growable adjacency records, and an iterative queue, with no graph-depth or
 flood-round limit. The runtime tail keeps its legacy public owner.
 
-`phase3_scale.py --case visibility,library` exercises qualified exports,
+`phase3_scale.py --case visibility,qualification,library` exercises qualified exports,
 separate private names, inaccessible tasks and globals, missing and ambiguous
 unqualified names, duplicate definitions, local shadowing, every public facade
 individually and all facades together. Its report identifies the compiler and source hashes.

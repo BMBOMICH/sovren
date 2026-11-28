@@ -2468,17 +2468,19 @@ p3_mod_explicit rank:
     return 0
   p3me_f: peek_i32(mod_order,rank * 4)
   return peek_i32(p3_files,p3me_f * 32 + 24)
-p3_alias_find p n:
+p3_alias_in owner p n:
   p3af_i: 0
   as long as p3af_i < p3_alias_n
     p3af_r: p3_aliases + p3af_i * 24
     p3af_f: peek_i32(p3af_r,0)
-    if peek_i32(p3_files,p3af_f * 32 + 28) is cur_mod
+    if peek_i32(p3_files,p3af_f * 32 + 28) is owner
       if peek_i32(p3af_r,8) is n
         if str_eq(p3_alias_text + peek_i64(p3af_r,16),p,n) is 1
           return peek_i32(p3_files,peek_i32(p3af_r,4) * 32 + 28)
     p3af_i: p3af_i + 1
   return 0 - 1
+p3_alias_find p n:
+  return p3_alias_in(cur_mod,p,n)
 # Every imported module owns its declarations. Legacy use exports also
 # have a spelling index, allowing qualification without global rebinding.
 p3_mod_scoped rank:
@@ -2512,23 +2514,25 @@ p3_resolve p n add:
   if p3_mod_any is 0
     p3_scope_key: 0
     return p3_sym_probe(p,n,add)
+  # Each prefix is an alias in the module reached by the previous prefix.
+  # Keep cur_mod unchanged so final visibility is checked for the caller.
+  p3rs_rank: cur_mod
+  p3rs_part: 0
   p3rs_dot: 0 - 1
   p3rs_i: 0
   as long as p3rs_i < n
     if peek_byte(p,p3rs_i) is 46
-      if p3rs_dot >= 0
+      if p3rs_i is p3rs_part or p3rs_i + 1 >= n
+        bad: 207
+        return 0
+      p3rs_rank: p3_alias_in(p3rs_rank,p + p3rs_part,p3rs_i - p3rs_part)
+      if p3rs_rank < 0
         bad: 207
         return 0
       p3rs_dot: p3rs_i
+      p3rs_part: p3rs_i + 1
     p3rs_i: p3rs_i + 1
   if p3rs_dot >= 0
-    if p3rs_dot is 0 or p3rs_dot + 1 >= n
-      bad: 207
-      return 0
-    p3rs_rank: p3_alias_find(p,p3rs_dot)
-    if p3rs_rank < 0
-      bad: 207
-      return 0
     p3_scope_key: p3rs_rank + 1
     p3rs_id: p3_sym_probe(p + p3rs_dot + 1,n - p3rs_dot - 1,0)
     if p3rs_id is 0
