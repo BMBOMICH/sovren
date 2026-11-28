@@ -97,18 +97,26 @@ def cases(profile):
         invalid=x509.UnrecognizedExtension(ObjectIdentifier('2.5.29.33'),bytes.fromhex('300e300c0604551d200006042a030402'))
         yield entry('anyPolicy mapping forbidden',False,intext=[(policy(P1),True),(invalid,True)])
         yield entry('duplicate certificate policy',False,intext=[(x509.UnrecognizedExtension(ObjectIdentifier('2.5.29.32'),bytes.fromhex('3010300606042a030401300606042a030401')),True)])
-def check(label,root,chain,want):
-    text='use x509\n'+PRE+'main:\n    tc: tl_context_new()\n'+val('root',root.hex())+f'    print tl_trust_add(tc, root, {len(root)})\n    path: _sov_heap_alloc(64)\n'
-    expected=b'1\n'
-    for i,der in enumerate(chain):
-        text+=val('der',der.hex())+f'    print tl_cert_register(tc, der, {len(der)})\n    poke_i64(path, {i*8}, der)\n'
-        expected+=b'1\n'
-    text+=f'    print tl_chain_check(tc, path, {len(chain)}, "service.example.test")\n    print peek_i64(tc, 232)\n    tl_context_free(tc)\n    return 0\n'
-    out=sov(text)
-    lines=out.splitlines();assert out.startswith(expected),(label,'registration',out)
-    assert lines[-2]==(b'1' if want else b'0'),(label,out,want)
-    if want:assert lines[-1]==b'0',(label,'sticky parser error',out)
-    print(label,'PASS',flush=True)
+def check_all(selected):
+    # One fresh compiler output per profile. Each vector still owns a new
+    # context/path; no certificate registration or parser state is reused.
+    selected=list(selected);assert selected
+    text='use x509\n'+PRE
+    for index,(label,root,chain,want) in enumerate(selected):
+        text+=f'case_{index}:\n    tc: tl_context_new()\n'+val('root',root.hex())+f'    print tl_trust_add(tc, root, {len(root)})\n    path: _sov_heap_alloc(64)\n'
+        for i,der in enumerate(chain):
+            text+=val('der',der.hex())+f'    print tl_cert_register(tc, der, {len(der)})\n    poke_i64(path, {i*8}, der)\n'
+        text+=f'    print tl_chain_check(tc, path, {len(chain)}, "service.example.test")\n    print peek_i64(tc, 232)\n    tl_context_free(tc)\n    _sov_free(path)\n    return 0\n'
+    text+='main:\n'
+    for index in range(len(selected)):text+=f'    case_{index}()\n'
+    lines=sov(text+'    return 0\n').splitlines();offset=0
+    for label,root,chain,want in selected:
+        count=len(chain)+3;out=lines[offset:offset+count];offset+=count
+        assert out[:len(chain)+1]==[b'1']*(len(chain)+1),(label,'registration',out)
+        assert out[-2]==(b'1' if want else b'0'),(label,out,want)
+        if want:assert out[-1]==b'0',(label,'sticky parser error',out)
+        print(label,'PASS',flush=True)
+    assert offset==len(lines),('unexpected validator output',lines[offset:])
 def unicode():
     tests=[('Caf\u00e9','CAFE\u0301',True),('Stra\u00dfe','STRASSE',True),('\uff21\uff22\uff23','abc',True),('A\u00adB','ab',True),('\ud55c\uae00','\u1112\u1161\u11ab\u1100\u1173\u11af',True),('  a\t b  ','A B',True),('a b','ab',False),('a\u200db','ab',True),('a\ufffdb','ab',False),('a\ue000b','a\ue000b',False),('a\u0378','a\u0378',False),('abc','abd',False)]
     text='use crypto/pkix_unicode\n'+PRE+'main:\n';want=b''
@@ -120,5 +128,5 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('profile',choices=['core','names','constraints','constraint_types','policies','mapping','unicode']);p.add_argument('--arm64',action='store_true');a=p.parse_args();base.ARM=a.arm64
     if a.profile=='unicode':unicode()
     else:
-        for case in cases(a.profile):check(*case)
+        check_all(cases(a.profile))
 if __name__=='__main__':main()
