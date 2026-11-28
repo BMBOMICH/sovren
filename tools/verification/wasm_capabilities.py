@@ -84,10 +84,14 @@ def main():
     result['all_profiles_execute'] = len(entries) == 10 and all(r['passed'] for r in result['rows']) and all(r['passed'] for r in result['features'])
     # This row certifies a complete capability matrix, including failures.
     # Successful inventory accounting never promotes unsuccessful execution.
-    result['passed'] = len(entries) == 10 and len({r['id'] for r in result['rows']}) == 10 and all(
+    result['inventory_complete'] = len(entries) == 10 and len({r['id'] for r in result['rows']}) == 10 and all(
         all(isinstance(r[k], bool) for k in ('emit', 'load', 'execute', 'native_verified'))
         and r['compiler_sha256'] and r['source_sha256'] and r['lane'] and r['run_id'] for r in result['rows'])
     result['acceptance'] = 'Complete measured matrix; all_profiles_execute separately reports execution acceptance.'
+    control = command(["node", ROOT / "tests/gates/wasm_guest_policy.mjs"])
+    result["guest_policy"] = control
+    result["passed"] = result["inventory_complete"] and result["all_profiles_execute"] and control["rc"] == 0
+    result["acceptance"] = "All ten programs and the distinct atomic, SIMD and guest policy controls must pass."
     return save(args.output, result)
 
 

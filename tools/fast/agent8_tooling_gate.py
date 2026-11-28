@@ -214,13 +214,15 @@ def debug(d):
                   "-ex", "set disable-randomization off", "-ex", "break main", "-ex", "run",
                   "-ex", "info line", "-ex", "continue", image])).decode()
     assert "source.sov:3" in gdb and "exited normally" in gdb and "\n42\n" in gdb
+    wrapper = ok(run([ROOT / "sovren-dbg", source, "--debug"])).decode()
+    assert "source.sov:3" in wrapper and "exited normally" in wrapper and "\n42\n" in wrapper, wrapper
     first = image.read_bytes()
     ok(run(CLI + ["build", source, "-g", "-o", image]))
     assert first == image.read_bytes()
     # Debugging must preserve all original program header permissions.
     headers = ok(run(["readelf", "-l", image])).decode()
     assert "RWE" not in headers and "GNU_STACK" in headers
-    return {"checks": ["DWARF v4 + symtab", "GDB source breakpoint", "GDB line range",
+    return {"checks": ["DWARF v4 + symtab", "GDB source breakpoint", "GDB line range", "sovren-dbg source session",
                        "native output", "deterministic repeat", "W^X/NX retained"],
             "gdb": gdb, "bytes": len(first), "sha256": hashlib.sha256(first).hexdigest(),
             "scope": "task entry locations; optimized statement/local locations are not invented"}

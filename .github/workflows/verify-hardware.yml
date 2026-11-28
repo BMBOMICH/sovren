@@ -30,6 +30,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc binutils
+      - name: Verify seccomp on the native ARM64 kernel
+        if: matrix.case == 'bti'
+        run: python3 -B tools/verification/kernel_seccomp.py --mode native --output native-arm64-seccomp.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && matrix.case == 'bti'
+        with:
+          name: native-arm64-seccomp
+          path: native-arm64-seccomp.json
+          if-no-files-found: error
       - name: Measure on native Linux ARM64
         env:
           PROBE: ${{ matrix.case }}

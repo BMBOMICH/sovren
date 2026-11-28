@@ -34,11 +34,60 @@ export class MemoryFS {
   rename(from,to){from=virtualPath(from);to=virtualPath(to);const data=this.files.get(from);if(!data)throw fsError('ENOENT');if(!this.dirs.has(to.slice(0,to.lastIndexOf('/'))||'/'))throw fsError('ENOENT');this.files.delete(from);this.files.set(to,data);this.changed.add(from);this.changed.add(to);}
 }
 
+// Validate and copy the forward-only classic BPF instructions emitted by the
+// guest runtime. A module can mutate its linear memory after installation.
+function readGuestFilter(view, pointer) {
+  const count=view.getUint16(pointer,true);
+  const base=Number(view.getBigUint64(pointer+8,true));
+  if(!count || count>4096 || !Number.isSafeInteger(base) || base+count*8>view.byteLength) return null;
+  const program=[];
+  for(let i=0; i<count; i++) {
+    const at=base+i*8, op=view.getUint16(at,true), yes=view.getUint8(at+2), no=view.getUint8(at+3), k=view.getUint32(at+4,true);
+    switch(op) {
+      case 32: if(k!==0 && k!==4 && (k<16 || k>60 || k%4!==0)) return null; break;
+      case 2: case 96: if(k!==0) return null; break;
+      case 0: case 7: case 84: case 124: break;
+      case 116: if(k>31) return null; break;
+      case 5: if(i+1+k>=count) return null; break;
+      case 21: case 37: case 53: if(i+1+Math.max(yes,no)>=count) return null; break;
+      case 6: if(k!==0x7fff0000 && k!==0x50001) return null; break;
+      default: return null;
+    }
+    program.push({op,yes,no,k});
+  }
+  return program[count-1].op===6 ? program : null;
+}
+function guestFilterAllows(program, number, args) {
+  let a=0, x=0, tmp=0;
+  for(let i=0; i<program.length; i++) {
+    const {op,yes,no,k}=program[i];
+    switch(op) {
+      case 32: a=k===0 ? number>>>0 : k===4 ? 0xc000003e :
+        Number(BigInt.asUintN(32, args[(k-16)>>3] >> BigInt((k&4)*8))); break;
+      case 0: a=k; break;
+      case 2: tmp=a; break;
+      case 96: a=tmp; break;
+      case 7: x=a; break;
+      case 84: a=(a & k)>>>0; break;
+      case 116: a=a>>>k; break;
+      case 124: a=x<32 ? a>>>x : 0; break;
+      case 5: i+=k; break;
+      case 21: i+=a===k ? yes : no; break;
+      case 37: i+=a>k ? yes : no; break;
+      case 53: i+=a>=k ? yes : no; break;
+      case 6: return k===0x7fff0000;
+      default: return false;
+    }
+  }
+  return false;
+}
+
 export class Runtime {
   constructor(options={}) {
     if(!node&&!options.filesystem)options={...options,filesystem:new MemoryFS()};
     this.options=options;this.cwd=options.cwd??(node?process.cwd():'/');
     this.native=node&&!options.filesystem;
+    this.guestFilters=[];this.noNewPrivileges=false;
     this.files=new Map();this.nextfd=3;this.jobs=[];this.nexttid=2;
     this.heap=0x8000000;this.regions=new Map();this.free=[];
     this.stdout=[];this.stderr=[];this.exitCode=0;
@@ -92,7 +141,37 @@ export class Runtime {
   suspend(ctx,result=0n,wait=null,wakeAt=0){const pc=this.view().getUint32(ctx+136,true);this.putq(ctx,result);this.putq(ctx+8,pc);this.putq(ctx+88,this.view().getUint32(ctx+128,true));this.active.pc=pc;this.active.wait=wait;this.active.wakeAt=wakeAt;throw new Yield();}
   syscall(ctx,n,a,b,c,d,e,f){ctx=Number(ctx);n=Number(n);const A=Number(a),B=Number(b),C=Number(c),fs=this.native?nativeFs:null;
     try {
+      if(!this.guestFilters.every(filter => guestFilterAllows(filter,n,[a,b,c,d,e,f]))) return -1n;
       if(n===60||n===231){this.active.done=true;if(this.active.id===1)this.exitCode=A&255;if(n===231)for(const job of this.jobs)job.done=true;throw new Done();}
+      // The in-memory guest has no process dump or ptrace interface and cannot
+      // open a host /proc file. It is permanently non-dumpable in that model.
+      // A Node process with native filesystem access cannot make that promise.
+      // No Linux host prctl, seccomp or host-process protection is implied.
+      if(n===157 && this.options.filesystem instanceof MemoryFS) {
+        if(A===4) return B===0 && c===0n && d===0n && e===0n ? 0n : -22n;
+        if(A===3) return 0n;
+        if(A===38 && b===1n && c===0n && d===0n && e===0n) {this.noNewPrivileges=true;return 0n;}
+        if(A===39) return this.noNewPrivileges ? 1n : 0n;
+        if(A===21) return this.guestFilters.length ? 2n : 0n;
+        if(A===22 && B===2) {
+          if(!this.noNewPrivileges) return -13n;
+          const filter=readGuestFilter(this.view(),C);
+          if(!filter || this.guestFilters.length>=8) return -22n;
+          this.guestFilters.push(filter);
+          return 0n;
+        }
+      }
+      if(n===158) {
+        // Offsets match effective() in wasm_backend.c; clone inherits the
+        // register file but subsequent changes belong to its own context.
+        const slot=(A===0x1001 || A===0x1004) ? 160 : 168;
+        if(A===0x1001 || A===0x1002) {
+          if(b<0n || b>=BigInt(this.memory.buffer.byteLength)) return -22n;
+          this.putq(ctx+slot,b);return 0n;
+        }
+        if(A===0x1003 || A===0x1004) {this.putq(B,this.q(ctx+slot));return 0n;}
+        return -22n;
+      }
       if(n===56){if(!(A&256))return -38n;if(this.nexttid>=64)return -11n;const id=this.nexttid++,child=this.exports.context()+id*4096;
         this.write(child,this.read(ctx,512));this.putq(child,0);this.putq(child+32,b);const pc=this.view().getUint32(ctx+136,true);
         this.jobs.push({id,ctx:child,pc,done:false,wait:null,wakeAt:0});return BigInt(id);}

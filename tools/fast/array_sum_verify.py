@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "compilers/linux/compiler"
-COMPILER_SOURCE = ROOT / "compilers/linux/compiler.sov"
+COMPILER_SOURCE = ROOT / "tools/fast/native_core.sov"
 ARRAY_TEST = ROOT / "tests/exec/array_sum.sov"
 ARRAY_100M_TEST = ROOT / "tests/exec/array_sum_100m.sov"
 EXPECTED = "\n".join(
@@ -34,7 +34,8 @@ def main():
         compiler = Path(temp) / "compiler"
         binary = Path(temp) / "array_sum"
         perf_binary = Path(temp) / "array_sum_100m"
-        run([SEED, COMPILER_SOURCE, "-o", compiler])
+        run([SEED, COMPILER_SOURCE, "-o", compiler, "--unsafe", "--allow-fs"])
+        assert compiler.read_bytes() == SEED.read_bytes()
         compiler.chmod(0o755)
         run([compiler, ARRAY_TEST, "-o", binary])
         binary.chmod(0o755)

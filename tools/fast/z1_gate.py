@@ -15,6 +15,7 @@ import json
 import os
 import platform
 import struct
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -81,7 +82,9 @@ def inspect(blob: bytes) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--artifact", type=Path, default=ARTIFACT)
     args = ap.parse_args()
+    cpu = min(os.sched_getaffinity(0))
     samples = []
     with tempfile.TemporaryDirectory(prefix="sovren-z1-") as td:
         compiler = Path(td) / "compiler"
@@ -95,6 +98,7 @@ def main() -> int:
         )
         if p.returncode:
             raise AssertionError(("compiler rebuild failed", p.stdout, p.stderr))
+        assert compiler.read_bytes() == seed.read_bytes(), "self-build differs from shipped compiler"
         source = Path(td) / "zero-data.sov"
         source.write_text("main:\n    return 0\n", encoding="utf-8")
         candidate = Path(td) / "zero-data"
@@ -108,9 +112,9 @@ def main() -> int:
             raise AssertionError(("zero-return compile failed", p.stdout, p.stderr))
         blob = candidate.read_bytes()
         proof = inspect(blob)
-        ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
-        ARTIFACT.write_bytes(blob)
-        ARTIFACT.chmod(0o755)
+        args.artifact.parent.mkdir(parents=True, exist_ok=True)
+        args.artifact.write_bytes(blob)
+        args.artifact.chmod(0o755)
 
         negative_source = Path(td) / "nonmatching.sov"
         negative_source.write_text("main:\n    return 42\n", encoding="utf-8")
@@ -127,9 +131,31 @@ def main() -> int:
         p = subprocess.run([str(negative)], timeout=5)
         assert p.returncode == 42
 
+        for label, body, flags, expected in (
+            ("side-effect", "main:\n    print 7\n    return 0\n", [], b"7\n"),
+            ("debug", "main:\n    return 0\n", ["--debug-symbols"], b""),
+            ("granted", "main:\n    return 0\n", ["--allow-fs"], b""),
+        ):
+            control = Path(td) / (label + ".sov")
+            control.write_text(body)
+            out = Path(td) / label
+            subprocess.run([seed, control, "-o", out, *flags], cwd=ROOT, check=True, timeout=15)
+            from pack_compiler import flat_receipt
+            flat_receipt(out.read_bytes())  # validate standard IBT+SHSTK/W^X/NX
+            p = subprocess.run([out], capture_output=True, timeout=5)
+            assert (p.returncode, p.stdout, p.stderr) == (0, expected, b""), label
+
+        # A trap produces no value. It still prevents the pure-exit shortcut.
+        control = Path(td) / "trap.sov"
+        control.write_text("main:\n    trap()\n    return 0\n")
+        out = Path(td) / "trapping"
+        subprocess.run([seed, control, "-o", out], cwd=ROOT, check=True, timeout=15)
+        flat_receipt(out.read_bytes())
+        assert subprocess.run([out], cwd=td, timeout=5).returncode == -signal.SIGILL
+
         for _ in range(3):
             started = time.monotonic_ns()
-            p = subprocess.run(["taskset", "-c", "0", str(candidate)], timeout=5)
+            p = subprocess.run(["taskset", "-c", str(cpu), str(candidate)], timeout=5)
             assert p.returncode == 0
             samples.append((time.monotonic_ns() - started) / 1e6)
         compiler_sha256 = sha256(compiler.read_bytes())
@@ -143,13 +169,13 @@ def main() -> int:
         seed_compiler_sha256=sha256(seed.read_bytes()),
         source_sha256=sha256(source.read_bytes()),
         host=dict(os=platform.system(), release=platform.release(), machine=platform.machine()),
-        cpu_pin="taskset -c 0",
+        cpu_pin=cpu,
         sample_count=len(samples),
         samples_ms=samples,
         median_ms=statistics.median(samples),
-        artifact_path=str(ARTIFACT.relative_to(ROOT)).replace("\\", "/"),
+        artifact_path=str(args.artifact),
         security=proof,
-        target_bytes="250-350",
+        target_bytes=TARGET_BYTES,
         status="VERIFIED",
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -109,7 +109,11 @@ def main():
             end = core.index('  '+fields[j+1]+': clen\n',start) if j+1<len(fields) else core.index('\nemit_reduce:',start)
             actual = instruction_bytes(core[start:end])
             assert actual == checked[field], field+' emitter is stale'
-        print('2/2 ChaCha20 and CPU-state instruction emitters verified')
+        start = core.index("\nemit_copy:\n")
+        end = re.search(r"(?m)^  return 0$", core[start:]).end()
+        off, size = syms["k_mcopy"]
+        assert instruction_bytes(core[start:start+end]) == text[off:off+size], "copy emitter is stale"
+        print("3/3 ChaCha20, CPU-state and bulk-copy emitters verified")
     else:
         sys.stdout.write(compact("\n".join(lines)))
 

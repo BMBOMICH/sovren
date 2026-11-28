@@ -79,6 +79,19 @@ def main():
         for index, case in enumerate(cases):
             src = scratch / "input.sov"
             image = scratch / "program"
+            legacy = case.get("legacy_input", {})
+            original_source = legacy.get("source", case["source"])
+            original_flags = legacy.get("flags", case.get("flags", []))
+            original_check = None
+            if legacy:
+                src.write_text(original_source, encoding="utf-8")
+                image.unlink(missing_ok=True)
+                original_check = run([*shlex.split(a.runner), a.compiler, src, "-o", image, *original_flags])
+                msg = original_check["stderr"]
+                diagnostic = ("unknown option" in msg if set(original_flags) & RETIRED else
+                              "removed syntax" in msg if removed(original_source) in ("->", ";;", "use:") else
+                              bool(re.search(r":\d+:\d+: error: ", msg)))
+                original_check["verified_rejection"] = original_check["rc"] == 2 and diagnostic and not image.exists()
             src.write_bytes(case["source"].encode("utf-8"))
             image.unlink(missing_ok=True)
             flags = list(case.get("flags", []))
@@ -135,7 +148,15 @@ def main():
                               (case.get("rc"), case.get("stdout"), ""))
             if case.get("reject"):
                 historical = build["rc"] == 2 and bool(build["stderr"])
+            if original_check is not None:
+                historical = bool(case.get("reject") and original_check["verified_rejection"])
+                if a.policy == "canonical":
+                    ok = ok and original_check["verified_rejection"]
+                else:
+                    ok = historical
             rows.append(dict(name=case["name"], source_sha256=sha(src.read_bytes()),
+                             legacy_control=original_check,
+                             image_sha256=sha(image.read_bytes()) if execute else None,
                              expectation=expectation, policy_change=reason,
                              source_migration=case.get("source_migration"),
                              historical_oracle_agrees=historical, build=build, signature=signature, execute=execute,

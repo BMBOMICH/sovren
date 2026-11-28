@@ -102,36 +102,55 @@ k_mcopy:
     jle 9f
     cmpq $1048576, %rdx
     jb 5f
-    # Align only the destination; every source load remains byte-exact.
-    movl %edi, %ecx
+    # Interleaved stores change the stream order; only disjoint regions qualify.
+    cmpq %rsi,%rdi
+    jae .Lafter_src
+    movq %rsi,%rcx
+    subq %rdi,%rcx
+    cmpq %rdx,%rcx
+    jb 5f
+    jmp .Ldisjoint
+.Lafter_src:
+    movq %rdi,%rcx
+    subq %rsi,%rcx
+    cmpq %rdx,%rcx
+    jb 5f
+.Ldisjoint:
+    movl %edi,%ecx
     negl %ecx
-    andl $31, %ecx
-    subq %rcx, %rdx
+    andl $63,%ecx
+    subq %rcx,%rdx
     rep movsb
-    movq %rdx, %r8
-    andq $-256, %r8
-    subq %r8, %rdx
-4:
-    vmovdqu 0(%rsi), %ymm0
-    vmovdqu 32(%rsi), %ymm1
-    vmovdqu 64(%rsi), %ymm2
-    vmovdqu 96(%rsi), %ymm3
-    vmovdqu 128(%rsi), %ymm4
-    vmovdqu 160(%rsi), %ymm5
-    vmovdqu 192(%rsi), %ymm6
-    vmovdqu 224(%rsi), %ymm7
-    vmovntdq %ymm0, 0(%rdi)
-    vmovntdq %ymm1, 32(%rdi)
-    vmovntdq %ymm2, 64(%rdi)
-    vmovntdq %ymm3, 96(%rdi)
-    vmovntdq %ymm4, 128(%rdi)
-    vmovntdq %ymm5, 160(%rdi)
-    vmovntdq %ymm6, 192(%rdi)
-    vmovntdq %ymm7, 224(%rdi)
-    addq $256, %rsi
-    addq $256, %rdi
-    subq $256, %r8
-    jnz 4b
+    movq %rdx,%r8
+    shrq $13,%r8
+    andq $8191,%rdx
+.Lgroup:
+    movl $32,%ecx
+.Lline:
+    vmovdqu 0(%rsi),%ymm0
+    vmovdqu 32(%rsi),%ymm1
+    vmovdqu 64(%rsi),%ymm2
+    vmovdqu 96(%rsi),%ymm3
+    vmovdqu 4096(%rsi),%ymm4
+    vmovdqu 4128(%rsi),%ymm5
+    vmovdqu 4160(%rsi),%ymm6
+    vmovdqu 4192(%rsi),%ymm7
+    vmovntdq %ymm0,0(%rdi)
+    vmovntdq %ymm1,32(%rdi)
+    vmovntdq %ymm2,64(%rdi)
+    vmovntdq %ymm3,96(%rdi)
+    vmovntdq %ymm4,4096(%rdi)
+    vmovntdq %ymm5,4128(%rdi)
+    vmovntdq %ymm6,4160(%rdi)
+    vmovntdq %ymm7,4192(%rdi)
+    addq $128,%rsi
+    addq $128,%rdi
+    decl %ecx
+    jnz .Lline
+    addq $4096,%rsi
+    addq $4096,%rdi
+    decq %r8
+    jnz .Lgroup
     sfence
     vzeroupper
 5:
@@ -594,6 +613,8 @@ k_pi:
     vpxor (\off+112)(%rsi), %xmm15, %xmm15
     vmovdqu %xmm15, (\off+112)(%rdx)
     .endm
+    # Internal alignment must not depend on the size of preceding kernels.
+    .p2align 5
     .globl k_chacha20
     .type k_chacha20,@function
 k_chacha20:

@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 from rehost_arm64 import rehost
+from compiler_sources import read_source
 ROOT = Path(__file__).resolve().parents[2]
 
 def replace_task(text, name, change):
@@ -54,6 +55,8 @@ shared_dynamic dsz:
 """
 
 def shared_source(core):
+    # The Linux process-exit stub is not a target ABI or a shared object.
+    core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
     def header(body):
         body = re.sub(r"(?m)^([ \t]*)n: (\d+)$",
                       lambda m: m[1] + "n: " + str(int(m[2]) + 1), body)
@@ -87,7 +90,7 @@ def build(arch, output):
     if arch == "arm64":
         core = rehost((ROOT / "tools/fast/native_core_arm64.sov").read_text())
     else:
-        core = (ROOT / "tools/fast/native_core.sov").read_text()
+        core = read_source()
     source = shared_source(core)
     with tempfile.TemporaryDirectory(prefix="sov-shared-") as td:
         src = Path(td) / "shared.sov"
