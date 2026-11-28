@@ -98,8 +98,6 @@ web_port u:
 web_secure_ready:
     # The in-process TLS 1.3 provider is always linked when HTTPS is reachable.
     return 1
-web_find_helper:
-    return 0
 web_quote s:
     unsafe:
         n: str_len(s)
@@ -315,22 +313,18 @@ web_request_ctx tc url body post:
             if fd < 0
                 return 0
             defer sys_close(fd)
-            until: time_ms() + 5000
+            now: web_now_ms()
+            if now < 0
+                return 0
+            until: now + 5000
             sent: 0
-            sn: 44
-            if arch_arm64() is 1
-                sn: 206
             as long as sent < length
-                if time_ms() > until
-                    return 0
-                take: syscall(sn, fd, req + sent, length - sent, 16384, 0, 0)
+                take: web_io_until(fd, req + sent, length - sent, 1, until)
                 if take < 1 or take > length - sent
                     return 0
                 sent: sent + take
             as long as got < 1048577
-                if time_ms() > until
-                    return 0
-                take: sys_recv(fd, response + got, 1048577 - got)
+                take: web_io_until(fd, response + got, 1048577 - got, 0, until)
                 if take < 0
                     return 0
                 if take is 0
