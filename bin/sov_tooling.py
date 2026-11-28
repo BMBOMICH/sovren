@@ -83,30 +83,64 @@ def _range(line, start, end):
     return {"start": {"line": line, "character": start},
             "end": {"line": line, "character": end}}
 
+def _fmt_code(code):
+    # Token boundaries are preserved: quoted bytes, multi-byte operators,
+    # qualified names and decimal/exponent literals are indivisible.
+    tokens = re.findall(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[0-9]+(?:[eE][+-]?[0-9]+)?|[A-Za-z_]\w*|>>>|<<|>>|<=|>=|!=|==|[^\s]", code)
+    if not tokens:
+        return ""
+    if tokens[0] in ("use", "mod", "include"):
+        # Paths may contain '/', '.', '-' and quoted spaces.
+        return "".join(part if part.startswith(("\"", "\'")) else re.sub(r"[ \t]+", " ", part)
+                       for part in re.split(r"(\"(?:\\.|[^\"\\])*\"|\x27(?:\\.|[^\x27\\])*\x27)", code.strip()))
+    out, previous, unary = "", "", False
+    operators = {"+", "-", "*", "/", "%", "=", "!=", "==", "<", ">", "<=", ">=", "<<", ">>", ">>>", "&", "|", "^"}
+    prefix = {"return", "print", "if", "match", "not", "and", "or", "is", "raise", "await"}
+    for token in tokens:
+        is_unary = token in ("-", "+", "~") and (not previous or previous in operators | prefix | {"(", "[", ",", ":"})
+        tight = (not out or token in (":", ",", ")", "]", ".", "?") or
+                 previous in ("(", "[", ".") or unary or
+                 token in ("(", "[") and previous not in prefix and
+                 (previous[-1:].isalnum() or previous in (")", "]", "_")))
+        out += ("" if tight else " ") + token
+        previous, unary = token, is_unary
+    return out
+
 def _fmt_text(text):
+    problems = _diagnostics(text)
+    if problems:
+        first = problems[0]
+        pos = first["range"]["start"]
+        raise ValueError(str(pos["line"] + 1) + ":" + str(pos["character"] + 1) + ": " + first["message"])
     out, stack = [], [0]
-    for line in text.splitlines():
-        code, open_string = _code(line)
-        if open_string:
-            out.append(line)
-            continue
+    seen = False
+    for line_no, line in enumerate(text.splitlines(), 1):
+        code, _ = _code(line)
         line = line.rstrip(" \t\r")
         if not line:
-            out.append("")
+            if out and out[-1]:
+                out.append("")
             continue
         indent = len(line) - len(line.lstrip(" "))
-        if "\t" in line[:len(line) - len(line.lstrip())]:
-            raise ValueError("tabs in indentation must be fixed before formatting")
         if not code.strip():
-            # A comment does not open or close a block.
             depth = sum(n <= indent for n in stack[1:])
+            formatted = line[indent:]
         else:
+            if not seen and indent:
+                raise ValueError(str(line_no) + ": first statement must start at column zero")
+            seen = True
+            if indent < stack[-1] and indent not in stack:
+                raise ValueError(str(line_no) + ": dedent does not match an enclosing block")
             while indent < stack[-1]:
                 stack.pop()
             if indent > stack[-1]:
                 stack.append(indent)
             depth = len(stack) - 1
-        out.append("    " * depth + line[indent:])
+            formatted = _fmt_code(code[indent:])
+            comment = line[len(code):]
+            if comment:
+                formatted += "  " + comment
+        out.append("    " * depth + formatted)
     while out and not out[-1]:
         out.pop()
     return "\n".join(out) + "\n" if out else ""
