@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('diagnostics', 'physical source spans and compiler/LSP warnings',
+     [PY, 'tools/fast/l11_diagnostic_gate.py'], 30),
     ('shadowing', 'task binding and variable shadowing conformance',
      [PY, 'tools/fast/l10_shadow_gate.py'], 30),
     ('narrow_float', 'native f16/f32 hardware arithmetic and baseline CPU fallback',
