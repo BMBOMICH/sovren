@@ -2269,8 +2269,8 @@ def c_required_report(tmp, name, script):
             return FAIL, "measured compiler mismatch"
         if name == "E1":
             ms = statistics.median(result["samples_ns"]["optimized"]) / 1e6
-            ok = result["target_met"] and ms <= 15
-            note = f"{ms:.3f} ms; ceiling 15 ms"
+            ok = result["target_met"] and ms <= 5.15
+            note = f"{ms:.3f} ms; ceiling 5.15 ms"
         elif name == "E4":
             ms = next(r["median_ms"]["sov"] for d in result["measurements"] for r in d["rows"]
                       if r["name"] == "copy" and r["bytes_per_operation"] == 8388608 and r["operations"] == 32)
@@ -2299,14 +2299,16 @@ def c_fleet_language(tmp):
 
 
 def c_t1():
-    t = DETAILS.get("translation", {})
-    samples = t.get("self_compile_ms", [])
-    if len(samples) < 3 or t.get("compiler_sha256") != sha(ROOT / "compilers/linux/compiler"):
-        return FAIL, "missing current self-build timing"
-    ms = statistics.median(samples)
-    rate = (ROOT/"tools/fast/native_core.sov").stat().st_size / (ms * 1000)
-    DETAILS["T1"] = dict(milliseconds=ms, decimal_mb_s=rate, minimum_mb_s=30)
-    return (PASS if rate >= 30 else FAIL), f"{ms:.3f} ms, {rate:.3f} MB/s; floor 30 MB/s"
+    # T1 is a fresh measurement with complete input identity and default passes.
+    # No earlier JSON, timing lock or optimization-off lane can satisfy it.
+    from t1_gate import measure
+    with tempfile.TemporaryDirectory(prefix="mg-T1-") as td:
+        proof = measure(Path(td) / "T1.json")
+    DETAILS["T1"] = proof
+    ms, rate = proof["median_ms"], proof["decimal_mb_s"]
+    if proof["errors"] or ms is None:
+        return FAIL, "live default self-build failed: " + str(proof["errors"])[-400:]
+    return (PASS if proof["passed"] else FAIL), f"{ms:.3f} ms, {rate:.3f} MB/s; floor 30 MB/s"
 
 
 def c_sa_parity(tmp):

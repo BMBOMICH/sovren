@@ -53,6 +53,26 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
         if(c==109&&f+3<=le){U keyword=0x646f6d;if(compiler_inline_kw_at(p,f,(I)&keyword,3)==1)psc|=1;}
         if(f==lo)sov_line_hdr(p,lo,le);
       }
+      /* Match every retained line-head feature. Omitting these facts skips
+       * the exception, borrow, secret or type analyses for otherwise valid input. */
+      if(c==9||c==13)p3_scan_features|=31;
+      if(c==116||c==114||c==97){
+        U a=0x797274,b=0x6573696172,c_async=0x636e797361;
+        if(compiler_inline_kw_at(p,f,(I)&a,3)==1||
+           compiler_inline_kw_at(p,f,(I)&b,5)==1||
+           compiler_inline_kw_at(p,f,(I)&c_async,5)==1)p3_scan_features|=1;
+      }
+      if(c==98){U word=0x6465776f72726f62UL;
+        if(compiler_inline_kw_at(p,f,(I)&word,8)==1)p3_scan_features|=2;}
+      if(c==115||c==100){U a=0x746572636573UL,b=0x7265666564UL;
+        if(compiler_inline_kw_at(p,f,(I)&a,6)==1||
+           compiler_inline_kw_at(p,f,(I)&b,5)==1)p3_scan_features|=4;}
+      if(f==lo&&(c==112||c==115||c==101)){
+        U a=0x65746176697270UL,b=0x746375727473UL,e=0x6d756e65;
+        if(compiler_inline_kw_at(p,f,(I)&a,7)==1||
+           compiler_inline_kw_at(p,f,(I)&b,6)==1||
+           compiler_inline_kw_at(p,f,(I)&e,4)==1)p3_scan_features|=16;
+      }
       if(bad==0&&(c!=35||paren_state!=0))paren_state=sov_source_parens(p,f,le,st,paren_state);
       if(sug_n==0&&c!=35&&sugar)sov_source_sugar(p,f,le,st);
     }

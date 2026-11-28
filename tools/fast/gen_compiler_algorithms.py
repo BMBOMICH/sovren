@@ -10,6 +10,7 @@ import argparse
 from pathlib import Path
 import re
 from keyword_ids import function
+from source_dependencies import relative_includes
 
 ROOT = Path(__file__).resolve().parent
 NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_index", "p3_mod_refs", "p3_mod_flood", "p3_mod_node", "p3_mod_edge", "p3_mod_seed", "p3_argc", "p3_args_pack", "p3_line_room", "p3_source_discard", "p3_source_job", "optimize_prefix", "expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
@@ -266,7 +267,15 @@ class Lower:
     def literal(self, raw):
         name = self.temp()
         seq = ",".join(map(str, raw))
-        return '({I '+name+';__asm__ volatile("lea 1f(%%rip),%0\\n\\tjmp 2f\\n1:\\n\\t.byte '+seq+'\\n2:" : "=r"('+name+'));'+name+';})'
+        # Keep literal bytes in an ordinary read-only section. The native
+        # packer audits executable instructions and resolves the RIP relocation;
+        # an embedded output opcode must never be decoded as compiler code.
+        section = ".rodata.sov_literal_" + name
+        assembly = ('.pushsection ' + section + ',"a",@progbits\n'
+                    '1:\n.byte ' + seq + '\n.popsection\nlea 1b(%%rip),%0')
+        import json
+        return '({I '+name+';__asm__ volatile('+json.dumps(assembly)+' : "=r"('+name+'));'+name+';})'
+
     def atom(self):
         t=self.tokens[self.pos];self.pos+=1
         if t in ("-","not","+"):
@@ -274,8 +283,7 @@ class Lower:
         if t=="(":
             value=self.binary(1);assert self.tokens[self.pos]==")";self.pos+=1;return value
         if t[0] in "\"'":
-            # Inline, RIP-relative literal bytes need no external rodata or
-            # absolute address fixup. Numeric asm labels are local to each use.
+            # RIP-relative literal data uses audited local rodata relocations.
             import ast
             raw=ast.literal_eval(t).encode()+b"\0"
             expression = self.literal(raw)
@@ -369,7 +377,12 @@ class Lower:
         return result
 
 def generate_with_dependencies():
-    source=(ROOT/"native_core.sov").read_text()
+    core = ROOT / "native_core.sov"
+    source = core.read_text()
+    # Includes supply ordinary callback signatures and globals too. Their
+    # retained implementations remain separately linked by native fixups.
+    for _, dependency in relative_includes(core):
+        source += "\n" + dependency.read_text()
     globals=set(re.findall(r"^([A-Za-z_]\w*): [^\n]*$",source,re.M))
     signatures={m.group(1):len((m.group(2) or "").split()) for m in re.finditer(r"^([A-Za-z_]\w*)(?: ([A-Za-z_0-9 ]+))?:$",source,re.M)}
     signatures["native_print"] = 1

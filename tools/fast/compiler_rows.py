@@ -45,6 +45,8 @@ lmsk: 63
 p3_localops: 0
 p3_region old bytes need:
   return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
 core_init:
   return 0
 compile_src n:

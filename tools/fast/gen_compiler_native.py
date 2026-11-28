@@ -85,11 +85,11 @@ def compile_kernels():
                 for off in range(0,len(rel["data"]),24):
                     at,info,addend=struct.unpack_from("<QQq",rel["data"],off)
                     typ=info&0xffffffff;sym=symbols[info>>32]
-                    assert -8 <= addend <= 3,(key,at,addend,sym)
                     if sym["section"] != 0:
                         constant = ss[sym["section"]]
                         assert typ == 2 and constant["name"].startswith(".rodata"), (key, typ, sym)
                         assert constant["alignment"] <= 16, (key, constant["alignment"])
+                        assert 0 <= sym["value"] + addend + 4 <= len(constant["data"]), (key, at, addend, sym)
                         if constant["index"] not in constants:
                             data += bytes((-len(data)) % 16)
                             constants[constant["index"]] = len(data)
@@ -97,6 +97,7 @@ def compile_kernels():
                         target = constants[constant["index"]] + sym["value"]
                         struct.pack_into("<i", data, at, target + addend - at)
                         continue
+                    assert -8 <= addend <= 3,(key,at,addend,sym)
                     name=sym["name"]
                     if name.startswith("sov_"):
                         assert typ==4 and addend == -4,(key,name,typ,addend)

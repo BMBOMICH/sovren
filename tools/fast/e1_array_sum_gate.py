@@ -162,15 +162,15 @@ def main():
         "median_ns": medians,
         "median_ms": {k: round(v / 1000000, 3) for k, v in medians.items()},
         "commands": commands,
-        "target_ms": [9, 15],
-        "target_met": medians["optimized"] <= 15000000,
+        "target_ms": 5.15,
+        "target_met": medians["optimized"] <= 5150000,
         "expected_stdout": EXPECTED.rstrip("\n"),
         "artifact_path": str(evidence),
     }
     evidence.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     if not result["target_met"]:
-        raise SystemExit("E1 target failed: optimized median exceeds 15 ms")
+        raise SystemExit("E1 target failed: optimized median exceeds 5.15 ms")
 
 
 if __name__ == "__main__":

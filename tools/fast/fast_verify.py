@@ -125,6 +125,8 @@ CHECKS = [
      [PY, 'tools/fast/gen_find_kernel.py'], 15),
     ('compiler_scanners', 'source and native scanners versus exact bytes at guard pages',
      [PY, 'tools/fast/compiler_scanners.py'], 15),
+    ('compiler_feature_bits', 'source/native feature facts preserve required analyses at guarded EOF',
+     [PY, 'tools/fast/compiler_feature_bits.py'], 15),
     ('compiler_source_lines', 'fused bounded line/sugar scan, full index/diagnostics and helper mutations',
      [PY, 'tools/fast/compiler_source_lines.py'], 15),
     ('compiler_graph', 'complete source/native graph state and line/quote dependency fallback',

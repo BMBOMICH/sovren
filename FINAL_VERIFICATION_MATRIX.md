@@ -1,5 +1,31 @@
 # Final verification matrix
 
+Updated November 29, 2026, for the candidate based on PR #93
+(`fc85b41ac1f3edc4ffbd61ee9a8572b5ee96fa86`). **Architecture qualification is
+INCOMPLETE.** The [architecture report](docs/audits/2026-11-29-architecture-upgrade.md)
+links complete current receipts and the remaining implementation work.
+
+| Check | Candidate result | Evidence / boundary |
+| --- | --- | --- |
+| Full global allocation / P2.4 | **NOT IMPLEMENTED: 9 x86 / 24 ARM64 GPR homes** | Required 14/27 and full vector allocation; [status](tools/fast/evidence/architecture-upgrade-2026-11-29/architecture-status.json) |
+| Canonical conformance | **233/233 x86; 233/233 ARM64 QEMU** | [x86](tools/fast/evidence/architecture-upgrade-2026-11-29/conformance-x86.json), [ARM64](tools/fast/evidence/architecture-upgrade-2026-11-29/conformance-arm64.json) |
+| Bootstrap | **PASS on both architectures** | [Shipped = gen1 = gen2 = gen3](tools/fast/evidence/architecture-upgrade-2026-11-29/bootstrap.log) |
+| Crypto/TLS closeout | **367/367** | [Inventory-checked receipt](tools/fast/evidence/architecture-upgrade-2026-11-29/crypto367.json); no certification claim |
+| Minimal executable / Z1 | **282 B, PASS** | [Fresh receipt](tools/fast/evidence/architecture-upgrade-2026-11-29/z1.json) |
+| Default optimized self-build / T1 | **FAIL: 13.927036 MB/s; 114.938308 ms** | [11 fresh processes](tools/fast/evidence/T1-2026-11-29.json); floor 30 MB/s |
+| AVX2 array sum / E1 | **FAIL: 5.285 ms >5.15 ms** | [Selected master cells](tools/fast/evidence/architecture-upgrade-2026-11-29/master-cells.json); standalone and master ceilings both 5.15 ms |
+| Linux compiler / Z2 | **FAIL: 1,550,532 B** | Ceiling 100,000 B; complete image; no driver pack |
+| ARM64 compiler / existing Z2 coverage | **FAIL: 996,916 B** | Existing 100,000 B ceiling retained |
+| Windows compiler / Z3 | **FAIL: 1,227,264 B native PE; 1,177,972 B ELF cross driver** | Ceiling 100,000 B; [image hashes](tools/fast/evidence/architecture-upgrade-2026-11-29/architecture-status.json) |
+| Native feature facts | **5,209/5,209 in each lane** | Explicit masks, comments/quotes/token boundaries and protected EOF |
+| Forwarding/allocation state | **256/256, 18 MiB per lane** | [Full-state differential receipt](tools/fast/evidence/architecture-upgrade-2026-11-29/native-state.json) |
+| Selected compiler checks | **16/27; eleven failures open** | [Baseline 4/26 comparison](tools/fast/evidence/architecture-upgrade-2026-11-29/compiler-checks-comparison.json); no baseline pass lost |
+| Target fleet | **39 registry entries retained** | No new all-target execution or driver-pack qualification |
+| Exact-byte manifests | Regenerated for this candidate | Hash verification does not certify correctness or speed |
+| Admin merge | **NOT READY** | P2.4, T1, E1, Z2 and Z3 acceptance requirements unmet |
+
+## Historical PR #91 qualification
+
 Updated November 29, 2026, on `79178b3abf5ebdf89c8892c4dc25f170534827fb` (PR #91).
 Release qualification remains **UNVERIFIED**. The full inventory has now been
 attempted, and its failures remain open. The

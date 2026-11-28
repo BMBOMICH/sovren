@@ -71,14 +71,17 @@ def fixture(core):
                     rng.randrange(8),rng.randrange(8),rng.randrange(8),rng.randrange(8))
             records+=struct.pack("<12Q",*header)+low
     fields=set(re.findall(r"\bG\((\w+)\)",(ROOT/"tools/fast/kernels_compiler_native.c").read_text()))-{"name"}
-    values=dict(IR_VMAX=63,IR_LROW_AT=32768,IPS_TMP=16384,IPS_FACT=24576,
+    values=dict(IR_VMAX=63,IR_LROW_AT=720000,P3_LROW_SLOTS=851072,IPS_TMP=16384,IPS_FACT=24576,
                 IR_KNOWN_AT=65024,IR_VDEF_AT=65536,IR_VLU_AT=66048,
                 IR_VLOC_AT=66560,IR_ROCC_AT=67072,LIR_REGN=9,NONE32=0xffffffff,
-                CONST_PASS=1,CFG_MAX=2048)
+                CONST_PASS=1,CFG_MAX=2048,
+                P3_CFG_24576=131072+24576,P3_CFG_32768=131072+32768,
+                P3_CFG_557056=131072+557056,P3_CFG_819200=131072+819200,
+                P3_CFG_843776=131072+843776)
     values.update({name:int(value) for name,value in re.findall(r"^(IROP_\w+): ([0-9]+)$",core,re.M)})
     text=support(core)
     fields -= set(re.findall(r"^([A-Za-z_]\w*): [^\n]*$",text,re.M))
-    text+="".join(f"{name}: {value}\n" for name,value in values.items() if name.startswith("IROP_") and name not in fields)
+    text+="".join(f"{name}: {value}\n" for name,value in values.items() if (name.startswith("IROP_") or name=="P3_LROW_SLOTS") and name not in fields)
     text+="".join(f"{name}: {values.get(name,0)}\n" for name in sorted(fields))
     text+="mock: 0\n"
     text+="".join(re.sub(r"^[A-Za-z_]\w*: [^\n]*\n","",function(core,name),flags=re.M) for name in
@@ -121,6 +124,10 @@ lir_x_sr1 i word kind:
 """
     text+="""main:
   dummy: oracle_init()
+  # The maintained native sforward uses IR_LROW_AT plus 131072.
+  # Keep that descriptor live when the retained body uses P3_LROW_SLOTS.
+  if IR_LROW_AT + 131072 is not P3_LROW_SLOTS
+    return 6
   arena: syscall(9,0,1048576,3,34,0 - 1,0)
   if arena < 0
     return 3
