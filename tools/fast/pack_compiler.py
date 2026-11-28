@@ -62,21 +62,30 @@ def flat_receipt(original):
  if stride != 56 or ph > len(original) or count > (len(original)-ph)//stride:
   raise ValueError('invalid program headers')
  entry=struct.unpack_from('<Q',original,24)[0]
- loads=[];nx=False;property_note=False
+ loads=[];nx=False;property_note=False;entry_pad=False
  for i in range(count):
   kind,flags,off,va,pa,fs,ms,align=struct.unpack_from('<IIQQQQQQ',original,ph+i*stride)
   if kind in (2,3):raise ValueError('dynamic loader/relocations are not supported')
   if kind==0x6474e551:nx=flags==6
-  if kind==0x6474e553:property_note=True
+  if kind==0x6474e553:
+   if flags!=4 or align!=8 or fs!=32 or off+32>len(original):
+    raise ValueError('invalid PT_GNU_PROPERTY')
+   expected=(4,16,5,b'GNU\0',0xc0000002,4,3,0)
+   if struct.unpack_from('<III4sIIII',original,off)!=expected:
+    raise ValueError('IBT and SHSTK GNU property required')
+   property_note=True
   if kind!=1:continue
   if flags&3==3 or fs>ms or off>len(original) or fs>len(original)-off or align<4096 or (off-va)%4096:
    raise ValueError('invalid or writable executable load segment')
+  if flags&1 and va<=entry<va+fs:
+   at=off+entry-va
+   entry_pad=original[at:at+4]==bytes.fromhex('f30f1efa')
   loads.append((va,ms,flags))
  for va,ms,flags in loads:
   for vb,ns,other in loads:
    if va//4096 < (vb+ns+4095)//4096 and vb//4096 < (va+ms+4095)//4096 and (flags|other)&3==3:
     raise ValueError('load segments alias writable executable pages')
- if not nx or not property_note or not any(va<=entry<va+ms and flags&1 for va,ms,flags in loads):
+ if not nx or not property_note or not entry_pad or not any(va<=entry<va+ms and flags&1 for va,ms,flags in loads):
   raise ValueError('missing NX stack, control-flow note, or executable entry')
  return dict(format='flat-elf',raw_bytes=len(original),raw_sha256=sha(original),
   bytes=len(original),sha256=sha(original),envelope_bytes=0,payload_offset=0,

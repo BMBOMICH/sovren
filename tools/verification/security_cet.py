@@ -63,14 +63,14 @@ def main():
                         result=run([out])
                         assert result.stdout == (b'' if case=='zero' else b'42\n' if case=='hello' else b'1\n')
                     rows.append(dict(target=target,case=case,sample=sample,compiler_sha256=sha(cc),source_sha256=sha(src),**proof))
-        # The distributed packing envelope is independently an executable ELF.
+        # The distributed compiler and maintenance unpack path both preserve CET.
         cc=ROOT/'compilers/linux/compiler'
-        rows.append(dict(target='linux-packed-compiler',**inspect(cc)))
+        rows.append(dict(target='linux-distributed-compiler',**inspect(cc)))
         from importlib.util import spec_from_file_location,module_from_spec
         spec=spec_from_file_location('packer',ROOT/'tools/fast/pack_compiler.py')
         packer=module_from_spec(spec);spec.loader.exec_module(packer)
         raw=d/'payload';raw.write_bytes(packer.unpack(cc))
-        rows.append(dict(target='linux-raw-compiler-payload',**inspect(raw)))
+        rows.append(dict(target='linux-maintenance-unpacked-image',**inspect(raw)))
         # Independent negative controls: each required bit/header/pad is fatal.
         good=cc.read_bytes();_,info=elf(cc)
         prop=next(s for s in info['segments'] if s['type']==0x6474e553)
