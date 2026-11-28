@@ -21326,7 +21326,7 @@ lower_ir_x64:
     stencil_cpu: lxo_slots
     lxo_slots: lxo_slots + 1
   lxo_can: 0 - 1
-  if lxo_slots >= 8 or lxo_guard_slots >= 8
+  if lxo_slots >= 0
     lxo_can: lxo_slots
     lxo_slots: lxo_slots + 1
   lxo_frame: (lxo_slots * 8 + 15) / 16 * 16
@@ -23849,7 +23849,7 @@ p3_job_wait i:
     bad_at: p3jw_at
   return 0
 p3_job_begin:
-  if frame_n >= 8
+  if frame_n >= 0
     dummy: canary_data()
   if cli_jobs <= 1 or p3_childfd >= 0 or p3_batch is 1
     return 0
@@ -24277,9 +24277,9 @@ close_task:
     arena_end_code()
   if ex_enabled is 1 and af_task is 0
     dummy: ex_epilogue()
-  # P1.4b: frames with at least eight real slots get one extra canary slot.
+  # P3: every materialized source-task frame gets one extra canary slot.
   # Choosing it here avoids shifting locals, which broke a gen2 compiler frame.
-  if frame_n >= 8
+  if frame_n >= 0
     can_slot: frame_n
     frame_n: frame_n + 1
     poke_i32(code,can_pos+14,4294967296 - (can_slot + 1) * 8)
@@ -24336,7 +24336,7 @@ close_task:
   # rbp, so it needs no frame pointer at all: drop `push rbp; mov rbp,rsp`,
   # the zero-size frame allocation and the `leave`.  Functions with a stack
   # argument (>5 parameters) are excluded because they read [rbp+16].
-  if spill_hi is 0 - 1
+  if spill_hi is 0 - 1 and frame_n is 0
     if hc is 0
       if peek_i32(params,(task_id) * 4) <= 5
         mnop(pr_pos, 4)
@@ -24389,7 +24389,7 @@ close_task:
   # byte, the same size as the `leave` it replaces) restores rsp; the two
   # instructions that remain are `push rbp; mov rbp,rsp` and `leave` minus the
   # reservation, i.e. two saved per call.
-  if spill_hi is 0 - 1
+  if spill_hi is 0 - 1 and frame_n is 0
     if peek_i32(params,(task_id) * 4) <= 5
       if hc is 0
         fx_insr(6,pr_pos,4,0)
