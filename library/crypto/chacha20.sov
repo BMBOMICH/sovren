@@ -123,7 +123,8 @@ cc_crypt key nonce counter pt n ct:
             cc_state(key, nonce, counter, st)
             bulk: wrap_mul((n / 128), 128)
             hw_chacha20(st, pt, ct, bulk, 0)
-            cc_core(key, nonce, wrap_add(counter, (bulk / 64)), wrap_add(pt, bulk), wrap_sub(n, bulk), wrap_add(ct, bulk))
+            if bulk < n
+                cc_core(key, nonce, wrap_add(counter, (bulk / 64)), wrap_add(pt, bulk), wrap_sub(n, bulk), wrap_add(ct, bulk))
             return ct
         return cc_core(key, nonce, counter, pt, n, ct)
 

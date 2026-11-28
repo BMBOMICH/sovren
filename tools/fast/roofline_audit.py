@@ -19,6 +19,7 @@ import tempfile
 import time
 
 from loop_bench import wait_process
+from fixture_source import unsafe_tasks
 
 ROOT=Path(__file__).resolve().parents[2] if Path(__file__).resolve().parent.name=='fast' else Path('/root/sovren_fast')
 N=1048576
@@ -225,7 +226,7 @@ def sources(name,warm=0):
         sov=sov.replace('use time\n','')
         sov=sov.replace('main:\n',SOV_CLOCK+'main:\n',1)
         sov=sov.replace('time_now_ns()','roofline_now()')
-    return sov,c,expected
+    return unsafe_tasks(sov),c,expected
 
 
 def elapsed_payload(data,wall):
