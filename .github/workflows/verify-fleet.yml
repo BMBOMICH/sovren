@@ -30,6 +30,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3 gcc clang binutils strace util-linux qemu-user libssl-dev python3-mpmath gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - name: ARM64 frontend source, bounds and pinned performance receipt
+        if: matrix.profile == 'linux-arm64'
+        run: |
+          git worktree add --detach /tmp/sovren-arm64-budget HEAD
+          cd /tmp/sovren-arm64-budget
+          taskset -c 0 python3 -B tools/fast/arm64_frontend_budget.py --output "$GITHUB_WORKSPACE/T5-native-arm64.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && matrix.profile == 'linux-arm64'
+        with:
+          name: T5-native-arm64
+          path: T5-native-arm64.json
+          if-no-files-found: error
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
       - name: Native ARM64 hardening, seccomp and dudect

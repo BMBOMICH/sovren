@@ -77,6 +77,35 @@ the evidence. Shipped/gen1/gen2/gen3 and four raw/package fixture comparisons
 pass, as do 41/41 native semantics cases, W^X, PIE, NX stack, and control-flow
 notes. **The decimal 100 KB size goal remains unmet**; eliminating runtime
 decoding explicitly trades package size for startup time.
+
+
+### T5 ARM64 scanner and symbol lookup (2026-11-28)
+The maintained ARM64 compiler now uses exact-source-authorized, frameless
+BTI leaves for identifier hashing, string equality, newline scanning, word
+classification, keyword matching and bounded symbol lookup. NEON reads are
+length guarded; mutable class cells and the symbol-limit diagnostic are
+preserved. A mixed 64-bit identifier hash replaces the low-bit multiply-33
+hash. Scalar definitions remain available when source authorization declines.
+
+Call-fixup tables now occupy disjoint 32K-row regions of the unused final
+arena gap; their former 64,000-byte strides overlapped near the 8K limit.
+There is no persisted compiler cache or public optimization switch.
+
+Pinned CPU-0, SCHED_FIFO priority-1, three fresh QEMU processes per image
+compiled identical source bytes with identical complete outputs. Before the
+rebase the 543,964-byte comparison was **4509.868 -> 4037.787 ms** (1.117x);
+the refreshed 544,076-byte comparison was **4334.269 -> 4585.082 ms** (0.945x).
+Both controls are retained; host contention prevents a consistent speed claim. These are current full
+compile measurements; the historical 640 ms/0.28 MB/s row used a different
+180,141-byte source. Guard-page/vector-tail/hash/table checks passed 115,068
+assertions with 1,489 initial hash collisions; shipped/gen1/gen2/gen3, 41/41
+semantics, 11 control and four CFI checks passed.
+
+Evidence: tools/fast/evidence/T5-2026-11-28.json and its named validation
+receipts. **The 90 MB/s isolated frontend target and native ARM64 speed remain
+unqualified.** QEMU is not native timing evidence. The linux-arm64 CI lane
+now generates its own pinned /tmp T5 receipt on actual ARM64 hardware.
+
 4. Keep `compilers/linux/compiler.old-cport` (`4a2861c3…`) and legacy `compilers/linux/arm64/compiler` (`830c1b6d…`) untouched unless explicitly retired.
 5. **No flag sprawl:** Fastest execution, minimal binary size, privacy, and security must work automatically out of the box without forcing users to memorize optimization/size flags.
 6. Never claim a target is verified beyond what actually executed; every promotion requires fresh-process reproducible gates and byte-verified differential outputs.
