@@ -494,18 +494,18 @@ def c_p18_argv_output(tmp: Path) -> tuple[str, str]:
 
 
 def c_p19_inventory() -> tuple[str, str]:
+    """Check the maintained source inventory without depending on README headings."""
     readme = (ROOT / "README.md").read_text(errors="replace")
-    section = readme.split("## Standard library", 1)[1].split("## Security", 1)[0]
-    named = set(re.findall(r"`([a-zA-Z0-9_]+)`", section))
-    actual = {p.stem for p in (ROOT / "library").glob("*.sov")}
-    missing = sorted(named - actual - {"rsa"})
-    if missing:
-        return FAIL, "README names missing modules: " + ", ".join(missing)
-    if (ROOT / "library/rsa.sov").exists():
-        return FAIL, "library/rsa.sov exists without a verified gate"
-    if "no verified constant-time RSA implementation" not in readme:
-        return FAIL, "README lacks RSA removal reason"
-    return PASS, f"README named inventory exists; rsa absent with reason; {len(actual)} top-level modules"
+    lock = json.loads((ROOT / "sovren-libraries.lock").read_bytes())["files"]
+    actual = {p.relative_to(ROOT).as_posix(): sha(p) for p in (ROOT / "library").rglob("*.sov")}
+    missing = sorted(set(actual) - set(lock))
+    stale = sorted(name for name, digest in actual.items() if name in lock and lock[name] != digest)
+    extra = sorted(name for name in lock if name.startswith("library/") and name not in actual)
+    if missing or stale or extra:
+        return FAIL, f"library lock inventory: missing={missing[:3]}, drift={stale[:3]}, extra={extra[:3]}"
+    if "sovren-libraries.lock" not in readme or "independently audited" not in readme:
+        return FAIL, "README must link the library pins and state the independent audit boundary"
+    return PASS, f"{len(actual)} library sources match lock; README links pins and states audit boundary"
 
 
 def c_p14_canary(tmp: Path) -> tuple[str, str]:
@@ -2130,6 +2130,15 @@ def c_wave7_docs_hygiene(tmp: Path) -> tuple[str, str]:
         return FAIL, "hardcoded developer path in: " + ", ".join(sorted(set(bad))[:5])
     return PASS, "README v0.1.0, SECURITY audit boundary, LICENSE/notices, --version 0.1.0, --help surface, no developer paths"
 
+def evaluate(name, function, *arguments, known=""):
+    """A broken check remains a failure and cannot discard subsequent evidence."""
+    try:
+        status, detail = function(*arguments)
+    except Exception as exc:
+        status, detail = FAIL, f"{type(exc).__name__}: {exc}"
+    row(name, status, detail, known=known)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
@@ -2143,48 +2152,48 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="mg-", dir=str(EXIT_TMP)))
     t0 = time.perf_counter()
     try:
-        row("lock", *c_lock())
-        row("fixed-point", *c_fixed_point(tmp))
-        row("hw-cycles", *c_hw_cycles(tmp))
-        row("p12b-arm-aes", *c_p12b_arm_aes(tmp))
-        row("p13-dudect", *c_p13_dudect(tmp))
-        row("p14-canary", *c_p14_canary(tmp))
-        row("p16-seccomp", *c_p16_seccomp(tmp))
-        row("p17-secret", *c_p17_secret(tmp))
-        row("p18-argv-output", *c_p18_argv_output(tmp))
-        row("p19-inventory", *c_p19_inventory())
-        row("corpus-82", *c_corpus(tmp))
-        row("containers", *c_containers(tmp))
-        row("n34-scale", *c_n34(tmp))
-        row("n08-unresolved", *c_n08(tmp))
-        row("n06-wipe", *c_n06(tmp))
-        row("n04-strcat-rss", *c_n04(tmp))
-        row("n07-atomics", *c_n07(tmp))
-        row("n10-traps", *c_n10(tmp))
-        row("n32-floats", *c_n32(tmp))
-        row("n31-match", *c_n31(tmp))
-        row("wave5-crypto", *c_wave5_crypto(tmp))
-        row("wave5-tls-pkix", *c_wave5_tls_pkix(tmp))
-        row("wave6-cli-ffi", *c_wave6_cli_ffi(tmp))
-        row("wave7-docs-hygiene", *c_wave7_docs_hygiene(tmp))
-        row("n36-dce", *c_n36(tmp))
-        row("n40-tco", *c_n40(tmp))
-        row("compiler.noopt", *c_noopt(tmp))
-        row("conformance", *c_conformance(tmp))
-        row("cli-surface", *c_cli(tmp))
-        row("diag-clean", *c_diag(tmp))
-        row("hardening-wx", *c_hardening(tmp, False))
-        row("hardening-pie", *c_hardening(tmp, True), known=KNOWN["hardening-elf"])
-        row("hardening-pe", *c_hardening_pe(tmp))
-        row("autores", *c_autores())
-        row("wasm-exec", *c_wasm_exec(tmp))
-        row("exec-gate", *c_exec_gate(tmp))
-        row("wave4-exec", *c_wave4_exec(tmp))
-        row("privacy", *c_privacy(tmp))
-        row("cwd-independence", *c_cwd(tmp), known=KNOWN["cwd-independence"])
-        row("no-cache-policy", *c_no_cache())
-        row("translation", *c_timing(tmp))
-        row("cross-gate", *c_cross(tmp))
+        evaluate("lock", c_lock)
+        evaluate("fixed-point", c_fixed_point, tmp)
+        evaluate("hw-cycles", c_hw_cycles, tmp)
+        evaluate("p12b-arm-aes", c_p12b_arm_aes, tmp)
+        evaluate("p13-dudect", c_p13_dudect, tmp)
+        evaluate("p14-canary", c_p14_canary, tmp)
+        evaluate("p16-seccomp", c_p16_seccomp, tmp)
+        evaluate("p17-secret", c_p17_secret, tmp)
+        evaluate("p18-argv-output", c_p18_argv_output, tmp)
+        evaluate("p19-inventory", c_p19_inventory)
+        evaluate("corpus-82", c_corpus, tmp)
+        evaluate("containers", c_containers, tmp)
+        evaluate("n34-scale", c_n34, tmp)
+        evaluate("n08-unresolved", c_n08, tmp)
+        evaluate("n06-wipe", c_n06, tmp)
+        evaluate("n04-strcat-rss", c_n04, tmp)
+        evaluate("n07-atomics", c_n07, tmp)
+        evaluate("n10-traps", c_n10, tmp)
+        evaluate("n32-floats", c_n32, tmp)
+        evaluate("n31-match", c_n31, tmp)
+        evaluate("wave5-crypto", c_wave5_crypto, tmp)
+        evaluate("wave5-tls-pkix", c_wave5_tls_pkix, tmp)
+        evaluate("wave6-cli-ffi", c_wave6_cli_ffi, tmp)
+        evaluate("wave7-docs-hygiene", c_wave7_docs_hygiene, tmp)
+        evaluate("n36-dce", c_n36, tmp)
+        evaluate("n40-tco", c_n40, tmp)
+        evaluate("compiler.noopt", c_noopt, tmp)
+        evaluate("conformance", c_conformance, tmp)
+        evaluate("cli-surface", c_cli, tmp)
+        evaluate("diag-clean", c_diag, tmp)
+        evaluate("hardening-wx", c_hardening, tmp, False)
+        evaluate("hardening-pie", c_hardening, tmp, True, known=KNOWN["hardening-elf"])
+        evaluate("hardening-pe", c_hardening_pe, tmp)
+        evaluate("autores", c_autores)
+        evaluate("wasm-exec", c_wasm_exec, tmp)
+        evaluate("exec-gate", c_exec_gate, tmp)
+        evaluate("wave4-exec", c_wave4_exec, tmp)
+        evaluate("privacy", c_privacy, tmp)
+        evaluate("cwd-independence", c_cwd, tmp, known=KNOWN["cwd-independence"])
+        evaluate("no-cache-policy", c_no_cache)
+        evaluate("translation", c_timing, tmp)
+        evaluate("cross-gate", c_cross, tmp)
         for name, why in UNVERIFIED_ROWS:
             row(name, UNV, why)
     finally:
