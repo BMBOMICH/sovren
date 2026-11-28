@@ -6544,3 +6544,25 @@ Fresh public-operation ratios (Sovren/OpenSSL or GCC): cold print 0.399x, cold b
 Tree, dictionary and I/O parity, warm crypto and general optimizer breadth remain open software work, not environmental blockers. The declared domain audit is complete for its pinned named fixtures with throughput misses retained. Missing November 17 originals and native ARM64 performance remain explicitly unverified; substitutes and QEMU never close those rows.
 
 Compiler SHA-256: x86-64 e4fda1c698281756de89c269d266457a573066fcc9bd118a9955f8f7d512fc45; ARM64 d1792ad6d70a7153778d956474408ff433a0321f3204175ce0566cf933f13cc2. The x86 image is 839827 bytes. All compiled/tested/benchmark children ran as fresh bounded processes under the shared WSL lock and 1 GiB address-space cap. No public mode, disk translation cache, syntax change, protected old-cport edit or assembler edit was introduced.
+
+## 2026-11-28 — Agent 6 S2 packed pointer symbol lookup
+
+The one-million-symbol lookup table now keeps a compact anonymous 24-byte
+pointer/metadata/ID side table beside the collision-safe symbol shards. The
+lookup path uses a row-index hash, one packed length/scope load and an inline
+probe before falling back to the authoritative scoped table. Dynamic growth
+uses the existing anonymous `mmap`/`mremap` region path; no disk cache or
+persisted object is written. The self-host fixed point remains byte-identical
+for three generations.
+
+Fresh pinned gate command: `flock -w 300 /tmp/sovren_wsl.lock python3 -B
+tools/fast/scale_evidence.py --item S2 --case symbols --runs 3 --cpu 2
+--output tools/fast/evidence/s2-2026-11-28.json`. The three per-process medians
+were 19.005453, 18.771895 and 18.108795 ns for sequential lookup and
+7.572398, 7.604868 and 7.768198 ns for the hot key; the retained three-sample
+medians are **18.771895 ns** and **7.604868 ns**, both below the 20 ns gate.
+Compiler SHA-256 is `a706e87f9706a8f88b79f46c54b5d8f30ba2379ca502b73645fbf2ed492a30b6`;
+source SHA-256 is `e677c40aded46a23be47ae74e012ac369890bd4eb7dc95a6e4fbdc0423c08d31`.
+Host is WSL2 Linux 6.18.54.1 on x86-64, pinned to CPU 2, with three fresh
+samples and no `.sovcache`, `XDG_CACHE_HOME` or object files. Artifact:
+`tools/fast/evidence/s2-2026-11-28.json`.
