@@ -1,0 +1,97 @@
+{
+  "item": "E1",
+  "workload": "array_sum",
+  "command": "python3 -B tools/fast/e1_array_sum_gate.py",
+  "work_units": 100000000,
+  "unit": "i64 elements across 100 x 1,000,000-element reductions",
+  "logical_input_bytes_per_full_workload": 800000000,
+  "scope": "full process wall time including allocation, initialization, reduction, and output",
+  "compiler_sha256": {
+    "baseline": "c78d90fad2e2a96befe5af50ec81be49e82b86eb866ed9e25bb016ed5c36dfc8",
+    "optimized": "ae2520b19de53cbcf6e6118058ecbaac0e95ddae6f00ec57c32442222e4a3cac"
+  },
+  "source_sha256": {
+    "library/array.sov": "36ba3c934fe42670962189b528b7813bf99b8ce00d9b36bcd8ab4817919c83b1",
+    "compilers/shared/cx86_p1.sov": "27dec790bbf079e9e06e2180dac800bd9da5672b12cacd84d1d05f9965259551",
+    "compilers/shared/cx86_p3.sov": "6a914a37b18c223458d3dbe725bb0d35009ed8fd56e9b840af8943b083d3f43d",
+    "compilers/shared/cx86_p6.sov": "e52cd4165d6d16d9c599b322e641459f725db83552995a4ed6b8c0b2a72f3f5a",
+    "tests/exec/array_sum_100m_baseline.sov": "ccadd7de7ba3699fbbe14ac6a2091e01073c86ccf93e2f7af7f46f80b71c97ea",
+    "tests/exec/array_sum_100m.sov": "71fdb75cdacc8fceadc1927306cb32f687505347a22cb74bb4e994f75ee19b39",
+    "compilers/linux/compiler.sov": "c4b978365a1e51b3d49fa4f8eb54bab2c3ffeb5b887ee745a7e3ac21bd99d2ec"
+  },
+  "host": {
+    "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "uname": [
+      "Linux",
+      "DESKTOP-6L2NOTT",
+      "6.18.54.1-microsoft-standard-WSL2",
+      "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+      "x86_64",
+      "x86_64"
+    ],
+    "cpu_model": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz"
+  },
+  "cpu_pin": "taskset -c 0",
+  "sample_count_per_lane": 3,
+  "samples_ns": {
+    "baseline": [
+      456845481,
+      462210080,
+      359209006
+    ],
+    "optimized": [
+      6183399,
+      8689397,
+      5742299
+    ]
+  },
+  "median_ns": {
+    "baseline": 456845481,
+    "optimized": 6183399
+  },
+  "median_ms": {
+    "baseline": 456.845,
+    "optimized": 6.183
+  },
+  "commands": {
+    "build_compiler": [
+      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler",
+      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler.sov",
+      "-o",
+      "/tmp/sovren-e1-gdq8t17m/compiler"
+    ],
+    "build_baseline": [
+      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler",
+      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/tests/exec/array_sum_100m_baseline.sov",
+      "-o",
+      "/tmp/sovren-e1-gdq8t17m/array_sum_baseline"
+    ],
+    "build_optimized": [
+      "/tmp/sovren-e1-gdq8t17m/compiler",
+      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/tests/exec/array_sum_100m.sov",
+      "-o",
+      "/tmp/sovren-e1-gdq8t17m/array_sum_optimized"
+    ],
+    "run": {
+      "baseline": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/sovren-e1-gdq8t17m/array_sum_baseline"
+      ],
+      "optimized": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/sovren-e1-gdq8t17m/array_sum_optimized"
+      ]
+    }
+  },
+  "target_ms": [
+    9,
+    15
+  ],
+  "target_met": true,
+  "expected_stdout": "49950000000",
+  "artifact_path": "tools/fast/evidence/e1-2026-11-28.json"
+}
