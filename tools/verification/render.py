@@ -129,25 +129,12 @@ def main():
         target.append(f"| windows-x64 package hello (limited smoke scope) | {status} | {status} | {status} | "
                       + ("Yes, hello smoke only" if status == "yes" else "Unverified") + " |")
     if not fleet:target.append("| No fleet probes in this evidence | Unverified | Unverified | Unverified | Unverified |")
-    output("TARGETS.md","\n".join(target),a.check)
+    output("docs/TARGETS.md","\n".join(target),a.check)
     # Target status has one dated authority; never regenerate a competing rollout table.
-    rollout = ["# Multi-target rollout (retired)", "", 'The canonical 2026-11-28 result is the [target census](TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.']
-    output("MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
-    registry=json.loads((ROOT/"compilers/registry.json").read_bytes())
-    artifacts={e["executable"] for e in registry["entries"] if e.get("executable")}
-    artifacts.update({"compilers/linux/arm64/compiler.arm64","compilers/windows/compiler.exe",
-        "compilers/linux/compiler.old-cport","tools/fast/native_core.sov","tools/fast/native_core_arm64.sov",
-        "tools/fast/rt.sov","tools/fast/rt_arm64.sov","install.sh","install.ps1","bin/sov.py",
-        "sovren-libraries.lock","sovren-libraries/registry.json","release-files.json"})
-    hashes=["# Final SHA-256 manifest","","All hashes below are over exact bytes, with no line-ending normalization.",
-            "Identity alone is not verification; consult FINAL_VERIFICATION_MATRIX.md.","",
-            "| Path | Bytes | SHA-256 |","| --- | ---: | --- |"]
-    for path in sorted(artifacts):
-        f=ROOT/path
-        if f.is_file():
-            raw=f.read_bytes();hashes.append(f"| {path} | {len(raw)} | {sha(raw)} |")
-        else:hashes.append(f"| {path} | Missing | Unverified |")
-    output("FINAL_SHA256_MANIFEST.md","\n".join(hashes),a.check)
+    rollout = ["# Multi-target rollout (retired)", "", 'The canonical 2026-11-28 result is the [target census](docs/TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.']
+    output("docs/MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
+    subprocess.run([__import__("sys").executable, str(ROOT/"tools/final_manifest.py"),
+                    *(["--check"] if a.check else [])], check=True)
     block="\n".join(["## Current generated verification",summary,"",scope,
         f"Release qualification: **{overall}**.",
         "Open or failed gates: "+(", ".join(failed) if failed else "none in the recorded sweep")+".",
@@ -222,7 +209,7 @@ def main():
     if not failed:verification.append("No measured check failures in this exact sweep.")
     verification += ["","Historical measurements remain in Git history and owner-specific evidence files.",
         "They do not certify the current artifacts. This report was generated solely from matching final inputs."]
-    output("VERIFICATION.md","\n".join(verification),a.check)
+    output("docs/VERIFICATION.md","\n".join(verification),a.check)
     output("README.md",block,a.check,append=True)
     security=[r for r in rows if r["id"].startswith("security-") or r["id"] in {"privacy","output-failure-paths"}]
     threat=["## Current measured security boundary",
@@ -243,7 +230,7 @@ def main():
     if not security:threat.append("| None in this evidence | Unverified |")
     threat[0]="# Threat model"
     threat[1:1]=["",summary,"",scope,""]
-    output("THREAT_MODEL.md","\n".join(threat),a.check)
+    output("docs/THREAT_MODEL.md","\n".join(threat),a.check)
     syntax=["## Verification scope",summary,"",
             "The grammar above remains the language authority. The 233-case retained",
             "corpus retains explicit migration records and exact independent oracles;",
@@ -252,6 +239,6 @@ def main():
             "are counted separately from accepted execution and checked runtime traps.",
             "Unsupported native constructs remain failures; no source rewriting is used.",
             "See tools/verification/conformance.py and FINAL_VERIFICATION_MATRIX.md."]
-    output("SYNTAX.md","\n".join(syntax),a.check,append=True)
+    output("docs/SYNTAX.md","\n".join(syntax),a.check,append=True)
     print(f"Generated eight documents from {len(rows)} matching evidence rows; release={overall}")
 if __name__=="__main__":main()

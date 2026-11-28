@@ -14,7 +14,7 @@ PROFILES = {
                     "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov",
                     "tools/fast/rt.sov"],
 }
-COMMON = ["bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "sovren-libraries.lock", "sovren-libraries/registry.json"]
+COMMON = ["bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "library/stdlib.lock", "library/registry.json"]
 
 
 def digest(data):
@@ -31,7 +31,7 @@ def main():
     args = ap.parse_args()
     paths = subprocess.check_output(["git", "ls-files", "-z", "--", "library"], cwd=ROOT)
     modules = sorted(n for n in paths.decode("utf-8").split("\0") if n.endswith(".sov"))
-    registry = json.loads((ROOT / "sovren-libraries/registry.json").read_bytes())
+    registry = json.loads((ROOT / "library/registry.json").read_bytes())
     if set(registry["files"]) != set(modules):
         raise SystemExit("library registry inventory is stale")
     for name in modules:
@@ -40,18 +40,18 @@ def main():
             raise SystemExit(f"library registry content is stale: {name}")
     library = encode({"schema": 1, "algorithm": "sha256", "text_eol": "lf",
                       "source": registry["source"],
-                      "registry_sha256": digest((ROOT / "sovren-libraries/registry.json").read_bytes()),
+                      "registry_sha256": digest((ROOT / "library/registry.json").read_bytes()),
                       "files": {n: digest((ROOT / n).read_bytes().replace(b"\r\n", b"\n"))
                                 for n in modules}})
     files = {}
     for n in sorted(set(COMMON) | {n for profile in PROFILES.values() for n in profile}):
         text = n.endswith((".py", ".sov", ".lock", ".json"))
-        data = library if n == "sovren-libraries.lock" else (ROOT / n).read_bytes()
+        data = library if n == "library/stdlib.lock" else (ROOT / n).read_bytes()
         files[n] = dict(sha256=digest(data.replace(b"\r\n", b"\n") if text else data),
                         text_lf=text)
     release = encode({"schema": 1, "algorithm": "sha256", "common": COMMON,
                       "profiles": PROFILES, "files": files})
-    for name, data in (("sovren-libraries.lock", library), ("release-files.json", release)):
+    for name, data in (("library/stdlib.lock", library), ("release-files.json", release)):
         path = ROOT / name
         if args.check:
             if not path.is_file() or path.read_bytes().replace(b"\r\n", b"\n") != data:

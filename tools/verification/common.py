@@ -40,7 +40,7 @@ def pins(paths=INPUTS):
     # The authored grammar is authoritative input. The renderer-owned block
     # depends on this report, so exclude only that block to avoid a hash cycle.
     import re
-    grammar = (ROOT / "SYNTAX.md").read_bytes()
+    grammar = (ROOT / "docs/SYNTAX.md").read_bytes()
     begin, end = b"<!-- FINAL-EVIDENCE:BEGIN -->", b"<!-- FINAL-EVIDENCE:END -->"
     if grammar.count(begin) != grammar.count(end) or grammar.count(begin) > 1:
         raise ValueError("invalid generated grammar evidence boundaries")
@@ -50,7 +50,7 @@ def pins(paths=INPUTS):
     inventory = "\\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library)
     result["@library-tree"] = sha(inventory.encode())
     for p in ("bin/sov.py", "bin/sov", "sov", "install.sh", "install.ps1",
-              "release-files.json", "sovren-libraries.lock", "sovren-libraries/registry.json",
+              "release-files.json", "library/stdlib.lock", "library/registry.json",
               "compilers/registry.json", "tests/conformance/full_language_cases.json"):
         result[p] = sha((ROOT / p).read_bytes())
     registry = json.loads((ROOT / "compilers/registry.json").read_bytes())

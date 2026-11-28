@@ -8,11 +8,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--output",required=True,type=Path)
     p.add_argument("--profile",choices=("linux-x64","linux-arm64","windows-x64"),required=True);a=p.parse_args()
     release=json.loads((ROOT/"release-files.json").read_bytes())
-    lock=json.loads(checked(ROOT,"sovren-libraries.lock",release["files"]["sovren-libraries.lock"]))
+    lock=json.loads(checked(ROOT,"library/stdlib.lock",release["files"]["library/stdlib.lock"]))
     files={n:release["files"][n] for n in [*release["common"],*release["profiles"][a.profile]]}
     files.update({n:{"sha256":h,"text_lf":True} for n,h in lock["files"].items()})
     data={n:checked(ROOT,n,spec) for n,spec in files.items()}
-    for n in ["tools/install_local.py","release-files.json","install.sh","install.ps1","LICENSE","README.md","TARGETS.md","FINAL_VERIFICATION_MATRIX.md","THREAT_MODEL.md"]:
+    for n in ["tools/install_local.py","release-files.json","install.sh","install.ps1","LICENSE","README.md","docs/TARGETS.md","FINAL_VERIFICATION_MATRIX.md","docs/THREAT_MODEL.md"]:
         data[n]=(ROOT/n).read_bytes()
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(a.output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:

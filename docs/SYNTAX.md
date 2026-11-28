@@ -31,7 +31,7 @@ use.sov:1:4:  error: removed syntax 'use:': write one 'use <module>' line per mo
 ```
 
 The verification scope of the shipped parsers is recorded in
-[CURRENT_SCOPE.md](CURRENT_SCOPE.md). The Linux x86-64 extensions below are exercised by the dedicated
+[CURRENT_SCOPE.md](../CURRENT_SCOPE.md). The Linux x86-64 extensions below are exercised by the dedicated
 `tools/fast/p5_*.py` gates. See `tools/fast/P5_NATIVE_VALUES.md` for the
 implementation bounds and verification scope.
 
@@ -88,7 +88,7 @@ uses growable parameter and argument storage. The first six integer arguments
 use the System V registers; subsequent arguments use stack slots. Source
 argument order is unchanged. Cases through 64 parameters are covered by the Phase 3 scale
 harness. The compact IR still has representational limits, recorded in
-[tools/fast/PHASE3_STATUS.md](tools/fast/PHASE3_STATUS.md); this is not an unlimited
+[tools/fast/PHASE3_STATUS.md](../tools/fast/PHASE3_STATUS.md); this is not an unlimited
 arity guarantee for every target.
 
 ```sov
@@ -286,8 +286,8 @@ visible in the included text and vice versa. That is why `library/os/sys.sov`
 can declare `CAP_PROC` and `library/os/sys_linux.sov` can use it after
 `include sys_linux.sov`. These directives and qualifiers are parsed directly;
 no source-name rewriting is involved. See
-[tools/fast/PHASE3_MODULES.md](tools/fast/PHASE3_MODULES.md) for implementation
-notes and [tools/fast/PHASE3_STATUS.md](tools/fast/PHASE3_STATUS.md) for target and
+[tools/fast/PHASE3_MODULES.md](../tools/fast/PHASE3_MODULES.md) for implementation
+notes and [tools/fast/PHASE3_STATUS.md](../tools/fast/PHASE3_STATUS.md) for target and
 verification limits.
 
 ## Binding and shadowing
@@ -505,8 +505,8 @@ its defers. The containing task must return the same sum type. Invalid schemas,
 unrelated sums, non-sums, and corrupted tags are rejected or trapped. These
 are concrete sum declarations. Parameterized schemas use
 `enum Option[T]:` or `enum Result[T,E]:` and explicitly typed constructors
-`Some[u8](u8(42))`, `None[u8]()`, `Ok[u8,i64](u8(42))`, and
-`Err[u8,i64](7)`. Instantiations remain distinct exact sum types and use the
+`Some[u8](../u8(42))`, `None[u8]()`, `Ok[u8,i64](../u8(42))`, and
+`Err[u8,i64](../7)`. Instantiations remain distinct exact sum types and use the
 same native match and propagation primitives.
 
 ### Function values and captures
@@ -710,7 +710,7 @@ generic first[T] values array[T]:
     return values[0]
 
 main:
-    print combine[u8](u8(20), u8(22))
+    print combine[u8](../u8(20), u8(22))
 ```
 
 Each generic has one explicit type parameter, an optional trait bound, up to
@@ -800,7 +800,7 @@ Uncaught exceptions on both ISAs exit with status 79 and the fixed diagnostic
 this path. ARM64 typed propagation, scoped payload lifetime, worker exception
 isolation, strict UTF-8 scalar validation, and bounded C ABI calls/callbacks are
 qualified under QEMU by `tools/fast/l12_arm64_parity.py`; see
-[docs/ARM64_PARITY.md](docs/ARM64_PARITY.md) for the exact scope. This does not
+[docs/ARM64_PARITY.md](ARM64_PARITY.md) for the exact scope. This does not
 establish native ARM64 hardware or general C++/foreign exception unwinding.
 The retained historical oracles remain recorded alongside these explicit
 canonical contracts in the conformance evidence.

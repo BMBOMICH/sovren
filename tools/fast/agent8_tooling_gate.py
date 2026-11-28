@@ -195,8 +195,12 @@ def project(d):
     assert ok(run(CLI + ["run"], cwd=p / "src")) == b"Hello, Sovren!\n"
     ok(run(CLI + ["check"], cwd=p))
     assert run(CLI + ["new", str(p)]).returncode == 2
-    assert run(CLI + ["build", "-j", "2"], cwd=p).returncode == 2
-    return {"checks": ["new", "manifest discovery from child", "project run/check", "no overwrite", "single build mode"]}
+    images = [p / "serial", p / "parallel"]
+    for workers, image in zip(("1", "2"), images):
+        ok(run(CLI + ["build", "-j", workers, "-o", str(image)], cwd=p))
+        assert ok(run([str(image)], cwd=p)) == b"Hello, Sovren!\n"
+    assert images[0].read_bytes() == images[1].read_bytes()
+    return {"checks": ["new", "manifest discovery from child", "project run/check", "no overwrite", "single build mode", "byte-identical -j 1/2 project builds"]}
 
 def debug(d):
     source = d / "source.sov"
@@ -224,7 +228,7 @@ def debug(d):
 def archive(tamper=False, unsafe=False):
     out = io.BytesIO()
     manifest = json.loads((ROOT / "release-files.json").read_bytes())
-    library = json.loads((ROOT / "sovren-libraries.lock").read_bytes())
+    library = json.loads((ROOT / "library/stdlib.lock").read_bytes())
     names = set(manifest["common"] + manifest["profiles"][sov_install.host()] + list(library["files"]))
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("release-files.json", (ROOT / "release-files.json").read_bytes())
@@ -300,7 +304,7 @@ def registry(d):
     from sov_install import locked_library
     release = json.loads((ROOT / 'release-files.json').read_bytes())
     lock = locked_library(ROOT, release)
-    reg = json.loads((ROOT / 'sovren-libraries/registry.json').read_bytes())
+    reg = json.loads((ROOT / 'library/registry.json').read_bytes())
     names = list(reg['files'])
     raw = ok(run(['git', 'cat-file', '--batch'], data=('\n'.join(reg['source']['commit'] + ':' + n for n in names) + '\n').encode()))
     offset = 0

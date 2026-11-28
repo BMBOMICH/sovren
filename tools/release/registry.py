@@ -7,7 +7,7 @@ def git(*args, **kwargs):return subprocess.check_output(["git",*args],cwd=ROOT, 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--check",action="store_true");a=p.parse_args()
     paths=sorted(s for s in git("ls-files","-z","--","library").decode().split("\0") if s.endswith(".sov"))
-    commit=git("log","-1","--format=%H","--","library").decode().strip()
+    commit=git("log","-1","--format=%H","--",*paths).decode().strip()
     if not re.fullmatch("[0-9a-f]{40}",commit):raise SystemExit("library commit is not a full Git commit")
     entries={}
     for entry in git("ls-tree","-r","-z",commit,"--","library").split(b"\0"):
@@ -33,7 +33,7 @@ def main():
     registry=dict(schema=1,name="sovren-libraries",source=dict(kind="git",commit=commit,
                   repository=repository,publication_status="commit-pinned local/CI bundle; no tag or release publication"),
                   algorithm="sha256",text_eol="lf",files=files)
-    raw=(json.dumps(registry,sort_keys=True,indent=2)+"\n").encode();target=ROOT/"sovren-libraries/registry.json"
+    raw=(json.dumps(registry,sort_keys=True,indent=2)+"\n").encode();target=ROOT/"library/registry.json"
     if a.check:
         if not target.is_file() or target.read_bytes()!=raw:raise SystemExit("library registry is stale")
     else:target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)

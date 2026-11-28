@@ -30,7 +30,7 @@ pass is claimed. Release qualification remains **UNVERIFIED**.
 ## External qualification observations
 
 No remote hardware or guest result is claimed. The workflows and provisioning
-instructions are in [CI_HARDWARE.md](tools/verification/CI_HARDWARE.md).
+instructions are in [CI_HARDWARE.md](../tools/verification/CI_HARDWARE.md).
 
 | Check | Workflow and execution scope | Status |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ top-level return values. Positive controls cover wiped secret locals, wide
 secret frames and ordinary task parameters named `secret`.
 
 The final evidence is
-[`tools/fast/evidence/security-p2-2026-11-28.json`](tools/fast/evidence/security-p2-2026-11-28.json).
+[`tools/fast/evidence/security-p2-2026-11-28.json`](../tools/fast/evidence/security-p2-2026-11-28.json).
 It records three pinned runs per lane, per-run compiler/source hashes, host,
 CPU affinity, elapsed samples, medians, receipts and the artifact path. The
 x86 lane is WSL2 Linux x86-64; ARM64 runs under QEMU user mode and is not native
@@ -77,7 +77,7 @@ unrecovered. All associated timings, comparisons and coverage counts in
 `04_MASTER_PLAN.md` are explicitly historical and unverified. Independently
 pinned later fixtures retain their own dates, hashes and results; matching names
 do not establish equivalence with missing originals. See
-[the evidence policy](docs/R19_EVIDENCE_POLICY.md).
+[the evidence policy](R19_EVIDENCE_POLICY.md).
 
 ## Historical verification record
 
@@ -88,7 +88,7 @@ The following predates the final closeout and retains its original scope.
 This section supersedes the Agent 4 software blockers recorded at commit
 6f837fc. Historical sections and non-final evidence below retain their
 original scope and hashes. The detailed execution model and reproducible
-gates are in [AGENT4_RUNTIME_AUDIT.md](AGENT4_RUNTIME_AUDIT.md).
+gates are in [AGENT4_RUNTIME_AUDIT.md](archive/AGENT4_RUNTIME_AUDIT.md).
 
 | Current artifact | SHA-256 |
 | --- | --- |
@@ -198,7 +198,7 @@ pass. Bounded LZ4 copies add exact four-byte tails. The SSSE3/BMI2 SHA schedule
 interleaves message expansion with scalar rounds, preserving baseline paths,
 capability checks, exact digests, input bounds and scratch wiping.
 
-The [complete fresh sweep](tools/fast/evidence/agent1-demand-graph-full-2026-11-27.json)
+The [complete fresh sweep](../tools/fast/evidence/agent1-demand-graph-full-2026-11-27.json)
 returns nonzero: **110/111 checks pass in 222.26 seconds**. Its only failed
 check is production speed. Both ISA bootstrap chains reproduce shipped ==
 gen1 == gen2 == gen3; conformance is 58/58 and Goose is 16/16.
@@ -209,12 +209,12 @@ gen1 == gen2 == gen3; conformance is 58/58 and Goose is 16/16.
 | Default hello | 1.105 ms | <= 0.6 ms | FAIL |
 | Source throughput | 57.94 MB/s | >= 50 MB/s | PASS |
 
-A [separate fresh speed run](tools/fast/evidence/agent1-demand-graph-sizes-2026-11-27.json)
+A [separate fresh speed run](../tools/fast/evidence/agent1-demand-graph-sizes-2026-11-27.json)
 also fails: 15.421 ms self-build, 0.698 ms hello and 69.09 MB/s. Earlier
 13.381/0.647 ms pooled-metadata samples and all slower/noisy observations are
 retained in evidence. These are misses, not acceptance passes.
 
-The [corrected private attribution](tools/fast/evidence/agent1-demand-graph-cost-2026-11-27.json)
+The [corrected private attribution](../tools/fast/evidence/agent1-demand-graph-cost-2026-11-27.json)
 checks full target-byte equality and actual native-driver selection. Helpers
 whose wrapping would invalidate an inline dependency are timed in separate
 private builds. Inclusive clock rows overlap and must not be summed. Fresh
@@ -266,7 +266,7 @@ SHA-256 kernel adds an SSSE3 packed message schedule gated by SSSE3 and BMI2.
 The scalar, BMI2-only, packed-schedule and SHA-NI paths retain their guards,
 state clearing and full-input hashlib oracles.
 
-The [complete fresh sweep](tools/fast/evidence/agent1-vector-frontend-full-2026-11-27.json)
+The [complete fresh sweep](../tools/fast/evidence/agent1-vector-frontend-full-2026-11-27.json)
 returns nonzero: **107/108 checks pass in 196.28 seconds**. Its sole failure is
 the production speed row. Both ISA bootstrap chains reproduce shipped == gen1
 == gen2 == gen3; conformance is 58/58 and Goose is 16/16. All correctness,
@@ -278,7 +278,7 @@ generator, privacy, security, resource and no-cache gates pass.
 | Default hello | 0.615 ms | <= 0.6 ms | FAIL |
 | Source throughput | 62.74 MB/s | >= 50 MB/s | PASS |
 
-The [private attribution run](tools/fast/evidence/agent1-vector-frontend-cost-2026-11-27.json)
+The [private attribution run](../tools/fast/evidence/agent1-vector-frontend-cost-2026-11-27.json)
 verifies complete target-byte equality and records production/private-noopt
 medians of 14.672/20.700 ms.
 Inclusive rows overlap and include instrumentation overhead; they must not
@@ -323,7 +323,7 @@ alias-safe types. The bounded base64 bulk decoder selects AVX2 only after the
 existing OS/CPU verdict; overlapping spans use the retained scalar algorithm.
 Invalid vector groups return to that scalar tail so even partial destination
 writes remain identical. The
-[complete decoder oracle](tools/fast/evidence/agent1-exact-b64-state-2026-11-27.json)
+[complete decoder oracle](../tools/fast/evidence/agent1-exact-b64-state-2026-11-27.json)
 passes 4,249 malformed, boundary and overlap-distance cases in each source,
 native and feature-off lane, plus a source-mutation lane. A separate 614-case
 comparison checks every raw base64 destination byte, including 67 overlapping
@@ -339,7 +339,7 @@ body/stamp collisions as well as quoted names, real undefined calls and 9,901
 edges. Runtime startup filters also retain their exact allow sets, verified
 by the independent BPF interpreter and actual syscall traces.
 
-The [fresh complete sweep](tools/fast/evidence/agent1-exact-b64-full-2026-11-27.json)
+The [fresh complete sweep](../tools/fast/evidence/agent1-exact-b64-full-2026-11-27.json)
 returns nonzero: **106/107 checks pass in 182.36 seconds**. Its sole failure is
 the hard production speed row. Both bootstrap chains reproduce shipped ==
 gen1 == gen2 == gen3, native conformance is 58/58, Goose is 16/16 and every
@@ -354,7 +354,7 @@ ARM64 canary fault shards complete under their unchanged 15-second watchdogs.
 
 Earlier slower samples, including the 92.101 ms self-build observation,
 remain in their evidence files and are not presented as passes. The
-[private attribution run](tools/fast/evidence/agent1-exact-b64-cost-2026-11-27.json)
+[private attribution run](../tools/fast/evidence/agent1-exact-b64-cost-2026-11-27.json)
 verifies complete production target-byte equality and records production /
 private-noopt medians 34.048 / 42.814 ms. Inclusive pass rows overlap, include
 instrumentation overhead and must not be summed. These wall samples are
@@ -387,32 +387,32 @@ forward definitions use the body positions recorded by the complete DCE graph.
 Referenced global cells and dispatcher prerequisites must be defined and live.
 The packed integer-register lookup preserves all answers for -64 through 128.
 
-The [paired expansion run](tools/fast/evidence/agent1-native-expand-pair-2026-11-27.json)
+The [paired expansion run](../tools/fast/evidence/agent1-native-expand-pair-2026-11-27.json)
 compares four alternating blocks: preceding compiler medians 38.702, 39.870,
 38.983 and 38.584 ms; candidate medians 36.228, 37.097, 36.971 and 36.216 ms.
 All 16 Goose emitted images are byte identical between those compilers. The
-later [paired filter/skip run](tools/fast/evidence/agent1-skip-filter-pair-2026-11-27.json)
+later [paired filter/skip run](../tools/fast/evidence/agent1-skip-filter-pair-2026-11-27.json)
 also preserves all 16 images but has substantial timing noise; it does not
 establish the hello target. The initial helper-only inlining experiment was
 approximately level and is not reported as a demonstrated standalone gain.
 
 Native replacement exposed an entry-selection defect: an explicit root on an
 exact native task returned through its discarded source stub. The
-[pre-fix reproducer](tools/fast/evidence/agent1-native-entry-repro-2026-11-27.json)
+[pre-fix reproducer](../tools/fast/evidence/agent1-native-entry-repro-2026-11-27.json)
 returned 0 instead of 1. Address updates now move first-task, explicit-root
 and main selectors with their task. The
-[guard/entry oracle](tools/fast/evidence/agent1-native-entry-compiler_inline_guards-2026-11-27.json)
+[guard/entry oracle](../tools/fast/evidence/agent1-native-entry-compiler_inline_guards-2026-11-27.json)
 passes 12 source/native helper-mutation lanes, including forward definitions,
 and six explicit-root cases with independent expected exit statuses.
 
 The startup filter coalesces only exact contiguous allowed syscall IDs. The
-[independent interpreter and live trace oracle](tools/fast/evidence/agent1-native-entry-startup_filter-2026-11-27.json)
+[independent interpreter and live trace oracle](../tools/fast/evidence/agent1-native-entry-startup_filter-2026-11-27.json)
 checks all four capability combinations against frozen preceding allow sets,
 65,545 syscall numbers per filter, repeat installation, lazy heap state,
 release of both temporary pages and buffered output. No syscall capability
 was broadened.
 
-The [complete fresh sweep](tools/fast/evidence/agent1-native-entry-full-2026-11-27.json)
+The [complete fresh sweep](../tools/fast/evidence/agent1-native-entry-full-2026-11-27.json)
 passes **104/105** checks in 174.17 seconds. The only
 failure is sizes' speed row. Both ISA bootstrap chains reproduce shipped ==
 gen1 == gen2 == gen3; conformance is 58/58, Goose 16/16, and all four ARM64
@@ -428,7 +428,7 @@ checks pass. Release pins and the SHA-256 manifest were refreshed.
 
 The separate filter-stage speed evidence also retains its slower 99.225 ms
 self-build observation; it is not discarded as a pass. The
-[private timing run](tools/fast/evidence/agent1-native-entry-cost-2026-11-27.json)
+[private timing run](../tools/fast/evidence/agent1-native-entry-cost-2026-11-27.json)
 verifies exact final image bytes and measures production/private-noopt wall
 medians 35.294/21.626 ms. Inclusive instrumented rows overlap and include
 clock overhead; they must not be summed. Remaining translation-speed work
@@ -458,19 +458,19 @@ The allocation closure uses reverse emitted-call edges and a unique-task
 worklist in disjoint scratch slabs. It resolves existing names without
 interning reused temporary strings, clears only live symbol ids, and reaches
 chains beyond the former 64-round limit. The
-[independent BFS oracle](tools/fast/evidence/agent1-resume-arena_worklist-2026-11-27.json)
+[independent BFS oracle](../tools/fast/evidence/agent1-resume-arena_worklist-2026-11-27.json)
 passes 106 graphs including 4,085-deep chains, cycles, skipped runtime roots,
 invalid ids and 8,192 edges. The
-[dense pass oracle](tools/fast/evidence/agent1-resume-compiler_passes-2026-11-27.json)
+[dense pass oracle](../tools/fast/evidence/agent1-resume-compiler_passes-2026-11-27.json)
 passes 480 cases per source/native lane. The
-[complete-state oracle](tools/fast/evidence/agent1-resume-compiler_native-2026-11-27.json)
+[complete-state oracle](../tools/fast/evidence/agent1-resume-compiler_native-2026-11-27.json)
 passes 256 forwarding/allocation cases, comparing 18 MiB in each lane and
 ordered callback arguments.
 
 Seccomp installation uses one temporary 4 KiB mapping, places `sock_fprog` at
 its end, and unmaps it after the synchronous kernel copy. It no longer starts
 the program heap just to install a filter. The
-[startup oracle](tools/fast/evidence/agent1-resume-startup_filter-2026-11-27.json)
+[startup oracle](../tools/fast/evidence/agent1-resume-startup_filter-2026-11-27.json)
 checks all four filesystem/network combinations, repeat installation, both
 page releases and heap laziness using actual syscall traces. It also checks
 buffered output in every combination. That new fixture exposed an existing
@@ -480,19 +480,19 @@ moved the call without retargeting it. `emit_print_bytes` now records the call
 with the existing fixup mechanism; both the minimal and startup reproducers
 produce the expected output.
 
-The [fresh complete sweep](tools/fast/evidence/agent1-resume-full-2026-11-27.json)
+The [fresh complete sweep](../tools/fast/evidence/agent1-resume-full-2026-11-27.json)
 returns nonzero: **102/104** checks pass in 167.32 seconds. Both ISA chains verify
 shipped == gen1 == gen2 == gen3, conformance is 58/58 and Goose is 16/16. Sizes
 fails its hard speed conditions. The unchanged ARM64 cookie shard 4 reached
 its 15-second watchdog and is not counted as passed in that sweep. The
-[separate bounded rerun](tools/fast/evidence/agent1-resume-canary-retry-2026-11-27.json)
+[separate bounded rerun](../tools/fast/evidence/agent1-resume-canary-retry-2026-11-27.json)
 passes in 11.10 seconds with the same watchdog. Across the sweep and rerun,
 only sizes remains failed. All other correctness, generator, resource,
 no-cache and security gates pass. Earlier GEMM timeout evidence remains intact; its
-[bounded rerun](tools/fast/evidence/agent1-gemm-retry-2026-11-27.json) passes all
+[bounded rerun](../tools/fast/evidence/agent1-gemm-retry-2026-11-27.json) passes all
 35 cases.
 
-[Fresh standalone speed evidence](tools/fast/evidence/agent1-resume-sizes-2026-11-27.json):
+[Fresh standalone speed evidence](../tools/fast/evidence/agent1-resume-sizes-2026-11-27.json):
 
 | Measurement | Actual | Required | Result |
 | --- | ---: | ---: | --- |
@@ -502,11 +502,11 @@ no-cache and security gates pass. Earlier GEMM timeout evidence remains intact; 
 
 The full sweep independently measures self-build 38.705 ms, hello 0.948 ms and
 22.09 MB/s, also failing. Sizes and CI retain all thresholds.
-[Private timing](tools/fast/evidence/agent1-resume-cost-2026-11-27.json) verifies
+[Private timing](../tools/fast/evidence/agent1-resume-cost-2026-11-27.json) verifies
 complete target-byte equality and reports production/private-noopt wall
 medians 42.275/24.050 ms. Instrumented inclusive rows overlap and include timer
 overhead; they must not be summed. The
-[sampling profiler](tools/fast/evidence/agent1-resume-perf-2026-11-27.json)
+[sampling profiler](../tools/fast/evidence/agent1-resume-perf-2026-11-27.json)
 uses exact final task addresses, verifies target-byte equality, and disables
 perf build-id caching. All compiler/test/benchmark runs use the shared flock,
 1 GiB address-space cap and individual 15-second child watchdogs; lock timeouts
@@ -520,17 +520,17 @@ The ARM64 canary image and both protected legacy images retain their recorded
 hashes. No compiler mode, persisted translation cache or syntax was added.
 
 Statement and intrinsic dispatch now use bounded packed native IDs. The
-[source/native guard-page oracle](tools/fast/evidence/agent1-keyword-native-2026-11-27.json)
+[source/native guard-page oracle](../tools/fast/evidence/agent1-keyword-native-2026-11-27.json)
 checks 12,832 keyword and exact-boundary answers in each lane, and asserts
 actual native replacement. The graph scanner skips quoted literals and
 comments. Its edge storage doubles anonymously and deduplicates owner/target
 pairs rather than silently losing edges beyond 8,192. The
-[reachability oracle](tools/fast/evidence/agent1-reachability-2026-11-27.json)
+[reachability oracle](../tools/fast/evidence/agent1-reachability-2026-11-27.json)
 checks 11 cases, including 9,901 distinct graph edges and the existing reachable
 unknown-runtime rejection contract. The 480-case dense optimizer oracle also
 passes in each source/native lane.
 
-The [complete fresh sweep](tools/fast/evidence/agent1-fast-keyword-2026-11-27.json)
+The [complete fresh sweep](../tools/fast/evidence/agent1-fast-keyword-2026-11-27.json)
 returns nonzero: **97/98 checks pass** in 189.15 seconds. Both ISA chains verify
 shipped == gen1 == gen2 == gen3; native conformance is 58/58; Goose is 16/16.
 Every correctness, security, generator and resource check passes, including
@@ -543,7 +543,7 @@ which retains all three hard speed thresholds:
 | Default hello | 1.259 ms | <= 0.6 ms | FAIL |
 | Source throughput | 9.46 MB/s | >= 50 MB/s | FAIL |
 
-[Private timing](tools/fast/evidence/agent1-keyword-pass-cost-2026-11-27.json)
+[Private timing](../tools/fast/evidence/agent1-keyword-pass-cost-2026-11-27.json)
 verifies complete target-byte equality. Correct reachability now triggers two
 live-source rescans (22.829 ms inclusive); graph collection is 28.657 ms
 inclusive. This identifies repeated source work to remove next. Nested rows
@@ -564,7 +564,7 @@ Six relocation-free kernels implement the existing exact feature, dead-store,
 immutable-copy, dead-row, reaching-constant and basic-block CSE transformations.
 They load the current region descriptors, preserve source generation/overflow
 semantics and retain the source implementations. No transformation was removed.
-The [independent state oracle](tools/fast/evidence/agent1-dense-oracle-2026-11-27.json)
+The [independent state oracle](../tools/fast/evidence/agent1-dense-oracle-2026-11-27.json)
 compares 480 cases in each source/native lane, with every row, argument node,
 scratch byte, untouched sentinel and reported state checked. It includes all
 byte opcodes, metadata fields, empty bodies and 32-bit generation boundaries.
@@ -572,27 +572,27 @@ The native instructions' actual presence is asserted in the native lane.
 All 16 Goose output images matched the preceding compiler before promotion;
 gen1 == gen2 == gen3 held after the dispatch transition generation.
 
-The [full sweep](tools/fast/evidence/agent1-fast-dense-2026-11-27.json)
+The [full sweep](../tools/fast/evidence/agent1-fast-dense-2026-11-27.json)
 returned nonzero: 94/96 passed in 203.64 seconds. Bootstrap on both ISAs,
 58/58 conformance, 16/16 Goose and all four stencil shards passed. Sizes failed
 its actual speed requirements. The source-only copy trace had been bypassed
 by native replacement, so it reported no rows and correctly failed its minimum
 propagation assertion. Its trace now uses a separate source entry, retaining
 complete normal/native == source-trace == SSA image equality and all positive
-minimums. The [targeted repair run](tools/fast/evidence/agent1-dense-copies-2026-11-27.json)
+minimums. The [targeted repair run](../tools/fast/evidence/agent1-dense-copies-2026-11-27.json)
 passed (18 fixtures). Across the sweep and repair, only sizes remains failed;
 this is not a claim that the original full sweep passed.
 
 The private pass timer now bootstraps its instrumented dispatcher, redirects
 the timed body rather than bypassing the wrapper, and asserts nonzero native
-pass counts. [Fresh pass attribution](tools/fast/evidence/agent1-pass-cost-dense-2026-11-27.json)
+pass counts. [Fresh pass attribution](../tools/fast/evidence/agent1-pass-cost-dense-2026-11-27.json)
 verified complete production output equality. Inclusive optimize_task is
 23.245 ms; cnst 1.492, CSE 0.666, copies 0.664 and DCE 0.731 ms. Earlier
 zero native-pass counts were missing attribution, not free passes. Nested
 rows overlap, and fine-grained parser timings include clock-call overhead.
 Paired production/private noopt wall medians were 60.939/28.183 ms.
 
-The [paired first-four-kernel run](tools/fast/evidence/agent1-dense-paired-2026-11-27.json)
+The [paired first-four-kernel run](../tools/fast/evidence/agent1-dense-paired-2026-11-27.json)
 measured self-build 62.172 ms versus 67.117 ms for the preceding compiler on
 the same source. Its process-only floor was 0.128 ms; that result establishes
 no environmental reason that the requested translation targets cannot be met.
@@ -620,39 +620,39 @@ ARM64 and both protected legacy compiler images retain their previous hashes.
 Build-ID hashing compresses full blocks directly from the mapped source and
 copies only the final padding block. Its state, constants and tail occupy a
 private low slab disjoint from value metadata; it creates no source/result
-cache. The [hashlib oracle](tools/fast/evidence/agent1-buildid-leaves-2026-11-27.json)
+cache. The [hashlib oracle](../tools/fast/evidence/agent1-buildid-leaves-2026-11-27.json)
 compares 280 guarded lengths in each hardware-selection/portable lane, including
 1 MiB, and 13 actual ELF build IDs. The ELF oracle includes source_lines' exact
 extra LF normalization and the separately tagged hash.
 
 Native exact local probing has a 512-probe bound and never reads beyond a
 name. The source short-name path uses bounded equality too. Its
-[oracle](tools/fast/evidence/agent1-locals-leaves-2026-11-27.json)
+[oracle](../tools/fast/evidence/agent1-locals-leaves-2026-11-27.json)
 checks 31,362 answers per source/native lane, capacities 64..65,536,
 generation tags, stale slots, full tables and guarded names. The native IR-row
 common path preserves all seven ABI arguments and falls back to the retained
 source function before any mutation when metadata must grow. Its
-[oracle](tools/fast/evidence/agent1-rows-leaves-2026-11-27.json)
+[oracle](../tools/fast/evidence/agent1-rows-leaves-2026-11-27.json)
 checks 214,272 row/state answers per lane including growth success/failure and
 overflow. The native relaxation-map search retains the nonmonotone deletion
-sum; its [oracle](tools/fast/evidence/agent1-fixups-leaves-2026-11-27.json)
+sum; its [oracle](../tools/fast/evidence/agent1-fixups-leaves-2026-11-27.json)
 checks 53,635 answers per lane, every boundary and guarded ends. Each fixture
 asserts that native replacement actually occurred only in the native lane.
 Instruction-template compaction now packs valid runs on either side of an
 intentional overlapping store, while preserving the overlapping store itself.
 
-The [full sweep](tools/fast/evidence/agent1-fast-leaves-2026-11-27.json)
+The [full sweep](../tools/fast/evidence/agent1-fast-leaves-2026-11-27.json)
 returned nonzero: 91/93 checks passed in 210.19 seconds. Sizes missed its
 hard targets. The three-width stencil process reached its 15-second deadline
 after two widths; it was not counted as passed. The gate now runs all widths
 as separate processes with the same 15-second deadline. No case or structural
 negative was removed; each shard repeats the negatives. The
-[targeted rerun](tools/fast/evidence/agent1-stencil-leaves-2026-11-27.json)
+[targeted rerun](../tools/fast/evidence/agent1-stencil-leaves-2026-11-27.json)
 passed 3/3 shards (3.51/4.78/4.19 seconds). Both ISA bootstrap chains,
 58/58 conformance and 16/16 Goose passed in the full sweep. Goose images
 also matched the preceding compiler before promotion.
 
-[Pass attribution](tools/fast/evidence/agent1-pass-cost-leaves-2026-11-27.json)
+[Pass attribution](../tools/fast/evidence/agent1-pass-cost-leaves-2026-11-27.json)
 verifies exact complete target-byte equality. Inclusive optimize_task is
 30.103 ms, lower_ir_x64 8.907 ms and build-ID hashing 2.164 ms; nested costs
 overlap. Paired production/private noopt wall medians were 63.288/30.242 ms.
@@ -691,7 +691,7 @@ collects packed operands with direct reads, and identifies tasks without a
 back edge so they skip the reverse nesting walk. Every current region descriptor
 is loaded dynamically. The source implementation remains available and tested.
 
-[Full sweep](tools/fast/evidence/agent1-fast-intervals-2026-11-27.json):
+[Full sweep](../tools/fast/evidence/agent1-fast-intervals-2026-11-27.json):
 88/89 checks passed in 182.12 seconds, nonzero exit. The only failing check is
 sizes. Both ISA bootstrap chains are shipped == gen1 == gen2 == gen3;
 conformance is 58/58 and Goose is 16/16. Goose target images also matched the
@@ -707,14 +707,14 @@ feature cell to suppress native replacement. Its updated oracle asserts that
 the native instruction prefix is actually present only in the redirected lane.
 The repaired diagnostic and all affected checks pass in the full sweep above.
 
-[Symbol oracle](tools/fast/evidence/agent1-symbols-2026-11-27.json): 42,852
+[Symbol oracle](../tools/fast/evidence/agent1-symbols-2026-11-27.json): 42,852
 independent answers in each of the source/native lanes, including capacity,
-full-table exhaustion and guard pages. [Dense interval oracle](tools/fast/evidence/agent1-intervals-2026-11-27.json):
+full-table exhaustion and guard pages. [Dense interval oracle](../tools/fast/evidence/agent1-intervals-2026-11-27.json):
 113,592 answers per lane across 512 synthetic tasks, all byte opcodes, moved
 descriptors, guarded arrays, packed chains and untouched suffix sentinels.
 The separate 19-fixture interval reference covers nested back edges.
 
-[Pass attribution](tools/fast/evidence/agent1-pass-cost-intervals-2026-11-27.json)
+[Pass attribution](../tools/fast/evidence/agent1-pass-cost-intervals-2026-11-27.json)
 verifies complete target-byte equality for its private instrumented compiler.
 Inclusive interval time is 3.520 ms versus the earlier packed 6.839 ms;
 optimize_task is 28.610 ms and lower_ir_x64 is 8.840 ms. Inclusive rows overlap.
@@ -770,18 +770,18 @@ expiration is scheduled by its next deadline. This is partial storage and
 pass-work reduction; it is not a claim that all remaining scans or symbol
 lookups have been eliminated or that the optimizer rewrite is complete.
 
-The [final native sweep](tools/fast/evidence/agent1-fast-final-2026-11-27.json)
+The [final native sweep](../tools/fast/evidence/agent1-fast-final-2026-11-27.json)
 passed 85/86 checks in 209.34 seconds and returned nonzero. Its only failing
 check is sizes, because all three production translation targets remain unmet.
 Both three-generation bootstraps, conformance 58/58, Goose 16/16 and every
 correctness/security check passed on the exact hashes above.
 
-The [10-check targeted run](tools/fast/evidence/agent1-scanners-2026-11-27.json)
+The [10-check targeted run](../tools/fast/evidence/agent1-scanners-2026-11-27.json)
 passed, including x86 and QEMU ARM64 shipped == gen1 == gen2 == gen3,
 conformance 58/58, Goose 16/16, zero-sugar rejection, limits and intrinsic effects
 with all four behavioral mutants rejected. A local-limit timing check now uses
 a monotonic clock instead of wall-clock time; the same 200 ms threshold passed
-at 30 ms. The [scanner oracle](tools/fast/evidence/agent1-compiler-scanners-2026-11-27.json)
+at 30 ms. The [scanner oracle](../tools/fast/evidence/agent1-compiler-scanners-2026-11-27.json)
 checks 120,812 exact answers in each of the source and actual redirected native
 lanes, with inputs ending directly before PROT_NONE, all byte values at every
 position in a 160-byte word, all line lengths through 192, and feature-off/on
@@ -789,7 +789,7 @@ paths. Packed IDs and guarded keyword boundaries have another 12,832-answer
 oracle. Scheduling equivalence compares executable bytes with the forced-full
 pipeline on the core, all 16 Goose programs, and five dedicated cases.
 
-The [paired fresh-process measurement](tools/fast/evidence/agent1-frontend-final-2026-11-27.json)
+The [paired fresh-process measurement](../tools/fast/evidence/agent1-frontend-final-2026-11-27.json)
 compares this compiler with cd03603 while compiling the same current sources.
 Self-build medians were 80.176 ms current / 81.598 ms baseline; hello was
 0.964 / 1.091 ms. Minor faults fell 1,718 to 1,360 for self (20.8%) and 262 to
@@ -799,7 +799,7 @@ implementations; the current output reproduces the shipped fixed point. The
 unchanged sa reference measured 4.196 ms in this paired session. These are
 modest wall-time improvements, not sa-class translation speed.
 
-The [dedicated hard acceptance run](tools/fast/evidence/agent1-targets-final-2026-11-27.json)
+The [dedicated hard acceptance run](../tools/fast/evidence/agent1-targets-final-2026-11-27.json)
 and the final native sweep both returned nonzero. The latest native speed row
 measured:
 
@@ -815,14 +815,14 @@ under the shared lock and fails when any check, including sizes, fails. Image
 size/layout checks still pass. There is no relaxed timing ceiling or acceptance
 through the private control compiler.
 
-The [pass-cost report](tools/fast/evidence/agent1-pass-cost-final-2026-11-27.json)
+The [pass-cost report](../tools/fast/evidence/agent1-pass-cost-final-2026-11-27.json)
 uses an ephemeral compiler instrumented with CLOCK_MONOTONIC_RAW and verifies
 its complete emitted image against production. Inclusive medians include
 compile_src 69.981 ms, optimize_task 32.801 ms, lower_ir_x64 11.351 ms, allocator
 7.889 ms, intervals 6.614 ms, and source DCE 5.554 ms. Nested rows overlap and
 must not be added. Production self wall time was 77.646 ms versus 32.171 ms for
 the true internal noopt control. The separate
-[control report](tools/fast/evidence/agent1-noopt-final-2026-11-27.json) verifies
+[control report](../tools/fast/evidence/agent1-noopt-final-2026-11-27.json) verifies
 observable behavior agreement. Control/instrumented binaries and intermediates
 are temporary and are never shipped or used to pass a production speed gate.
 
@@ -844,7 +844,7 @@ remain reproducible. x86 tasks without protected frames allocate no key cell
 and retain their one-RX-load layout. Coverage retains the existing eight-slot
 frame-selection policy; this does not claim protection for every frame.
 
-The fresh [82-check sweep](tools/fast/evidence/agent1-canary-fast-2026-11-27.json)
+The fresh [82-check sweep](../tools/fast/evidence/agent1-canary-fast-2026-11-27.json)
 passed every check, including x86 and QEMU ARM64 shipped == gen1 == gen2 ==
 gen3, x86 conformance 58/58 and Goose 16/16. The first attempt found the tracked
 sov/bin/sov shims non-executable in a fresh Git worktree. Their executable bits
@@ -858,7 +858,7 @@ and 66 actual ARM64 checker probes in four bounded shards. Every compiler and
 test process ran serially under /tmp/sovren_wsl.lock with the 1 GiB cap; each
 individual gate had a 15-second deadline. Scratch directories were removed.
 
-The [paired cost measurement](tools/fast/evidence/agent1-canary-cost-2026-11-27.json)
+The [paired cost measurement](../tools/fast/evidence/agent1-canary-cost-2026-11-27.json)
 compares this change with the preceding fixed-cookie compiler and a temporary
 no-guard diagnostic compiler. fib34 was 51.222 ms versus 50.951 ms previously
 (1.0053x), and 1.0026x the no-guard control. The deliberately protected fib30
@@ -876,7 +876,7 @@ Shipped ARM64 SHA-256:
 
 The ARM64 compiler is now **619,664 bytes**, SHA-256
 `00a7e9b76d85339ad86afc6f20dc9d3ac30ba16e29fbc8106afdc2fc61031a7a`. The
-[ARM64 acceptance index](tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
+[ARM64 acceptance index](../tools/fast/evidence/arm64-agent3-2026-11-27-summary.json)
 pins every new report to this compiler, core, runtime and gate. This section
 supersedes older ARM64 optimizer/instruction status below; older measurements
 still describe their named artifacts.
@@ -965,8 +965,8 @@ speed or roofline target is certified.
 This section supersedes older measurements below **only for Agent 8's assigned
 scope**. Work is isolated on branch `wt-8` from `43018ab`, in `/root/wt_8`.
 No other agent worktree was read or edited. The detailed current matrix is
-[AGENT8_STATUS.md](AGENT8_STATUS.md), with exact driver/image hashes in
-[the fleet receipt](tools/fast/evidence/agent8-fleet-2026-11-27.json).
+[AGENT8_STATUS.md](archive/AGENT8_STATUS.md), with exact driver/image hashes in
+[the fleet receipt](../tools/fast/evidence/agent8-fleet-2026-11-27.json).
 
 ### Implemented and measured
 
@@ -1071,7 +1071,7 @@ x86-64/Windows x64 hosts:
   MenuetOS target-kernel acceptance remain outside the tested Windows desktop
   and Linux hosts. Their Can Emit result is not native qualification.
 
-The [environment receipt](tools/fast/evidence/agent8-environment-2026-11-27.json)
+The [environment receipt](../tools/fast/evidence/agent8-environment-2026-11-27.json)
 records tool availability, actual host architecture, KVM availability and the
 empty remote list. The capability matrix distinguishes **Can Emit / Can Load /
 Can Execute / Native Verified**. Native OS verification is true only for the
@@ -1121,7 +1121,7 @@ at their landing instruction. Previously the recorded offset was four bytes
 after endbr64/bti c, including x86 hot replacements. The ELF entry now starts
 with the appropriate landing instruction as well.
 
-The [independent entry audit](tools/fast/evidence/cfi-entries-2026-11-27.json)
+The [independent entry audit](../tools/fast/evidence/cfi-entries-2026-11-27.json)
 observes every defined task address while rebuilding each compiler. It checks
 the corresponding bytes in the actual output ELF: **705 x86-64** and
 **474 ARM64** task entries. Inspection reproduces the shipped compiler
@@ -1129,14 +1129,14 @@ byte for byte. Named main, first-task fallback and marked entry execute on
 both ISAs. This is an emission/target-address proof, not a claim that this
 host enforces CET or a native ARM CPU was tested.
 
-The [targeted sweep](tools/fast/evidence/fast-cfi-entries-2026-11-27.json)
+The [targeted sweep](../tools/fast/evidence/fast-cfi-entries-2026-11-27.json)
 passed **13/13**, including both three-generation fixed points, x86
 conformance 58/58, Goose 16/16, IR/SSA, CFG, canaries and containers.
 The full sweep now contains 76 checks. CSPRNG canaries remain open.
 
 ## 2026-11-27 HMAC and PBKDF2 correctness
 
-The [new independent byte oracle](tools/fast/evidence/hmac-kdf-2026-11-27.json)
+The [new independent byte oracle](../tools/fast/evidence/hmac-kdf-2026-11-27.json)
 passes on both x86-64 and ARM64 QEMU: 30 HMAC cases spanning zero-length,
 64-byte and hashed long keys, 18 multi-block/partial-tail PBKDF2 cases,
 overlapping HMAC inputs/output, text digests, verification failure, invalid
@@ -1153,7 +1153,7 @@ scratch. auth_num bounds persisted decimal input before arithmetic.
 Unsupported standalone private markers were removed from the affected
 callable KDF/auth bodies; this adds no alternate grammar or privacy promise.
 
-The [targeted sweep](tools/fast/evidence/fast-hmac-kdf-2026-11-27.json)
+The [targeted sweep](../tools/fast/evidence/fast-hmac-kdf-2026-11-27.json)
 passed **10/10**, including dual bootstrap, x86 conformance 58/58, Goose
 16/16, SHA-256, memory, secrecy, install pins and no-cache policy.
 The expanded full sweep contains 75 checks; its final run remains pending
@@ -1161,10 +1161,10 @@ at this checkpoint. The earlier 74/74 result below names its earlier sources.
 
 ## 2026-11-27 secret memory ownership
 
-The [bounded sequential sweep](tools/fast/evidence/fast-secret-memory-2026-11-27.json)
+The [bounded sequential sweep](../tools/fast/evidence/fast-secret-memory-2026-11-27.json)
 passed **74/74** checks, including three-generation fixed points on both ISAs,
 x86 conformance 58/58 and Goose 16/16. The separate
-[ARM64 QEMU corpus](tools/fast/evidence/arm-conformance-secret-memory-2026-11-27.json)
+[ARM64 QEMU corpus](../tools/fast/evidence/arm-conformance-secret-memory-2026-11-27.json)
 passed **58/58**.
 
 Both runtimes now derive the live bump length from the allocator cursor,
@@ -1174,7 +1174,7 @@ are registered before release to a caller, validated and removed before
 unmapping; general allocations above the last size class use that path.
 Registration failure aborts instead of returning untracked memory.
 
-The [new regression](tools/fast/evidence/secret-memory-2026-11-27.json)
+The [new regression](../tools/fast/evidence/secret-memory-2026-11-27.json)
 checks 520 slabs across two registry growth boundaries, large allocation and
 removal through both entry points, live bump growth after an earlier query,
 hardening, copied-key wipes on authenticated and rejected secret_open paths,
@@ -1193,38 +1193,38 @@ open.
 Both ISAs now start each task with 64 local-name buckets and rehash at 50%
 occupancy, retaining stable slot IDs and fresh type bytes. Probes and the
 existing maximum remain bounded. This removes source-size-driven table
-touches: [measured minor faults](tools/fast/evidence/local-name-faults-2026-11-27.json)
+touches: [measured minor faults](../tools/fast/evidence/local-name-faults-2026-11-27.json)
 fell from 2,738 to 1,804.5 per self-build (34.1%). The paired wall-time
-[benchmark](tools/fast/evidence/frontend-dense-locals-2026-11-27.json)
+[benchmark](../tools/fast/evidence/frontend-dense-locals-2026-11-27.json)
 was 91.879 ms baseline / 90.376 ms current, so this is a locality improvement;
 it does not close the translation-speed target.
 
-The [targeted sweep](tools/fast/evidence/fast-dense-locals-2026-11-27.json)
+The [targeted sweep](../tools/fast/evidence/fast-dense-locals-2026-11-27.json)
 passed 7/7 (dual bootstrap, conformance 58/58, Goose 16/16, limits,
 IR/SSA equivalence, local growth, and scheduling). The new
-[local-name regression](tools/fast/local_names.py) exercises eleven function
+[local-name regression](../tools/fast/local_names.py) exercises eleven function
 sizes across every small-table growth boundary on both ISAs with three
 argument counts. Its x86 output is byte-identical to the previous compiler.
 The expanded full sweep now contains 73 checks.
 
 ## 2026-11-27 translation scheduling update
 
-The bounded [current sweep](tools/fast/evidence/fast-structural-2026-11-27.json)
+The bounded [current sweep](../tools/fast/evidence/fast-structural-2026-11-27.json)
 passed **72/72** checks. This includes both shipped three-generation fixed
 points, the x86-64 58-case conformance corpus and Goose 16/16. The separate
-[ARM64 corpus](tools/fast/evidence/arm-conformance-structural-2026-11-27.json)
+[ARM64 corpus](../tools/fast/evidence/arm-conformance-structural-2026-11-27.json)
 passed all 58 cases under QEMU.
 
 Opcode traits now use exact bit tables; opaque byte-emitter tasks avoid IR
 passes whose results they cannot consume. Runtime-free roots avoid loading
 and parsing an unused runtime tail on both ISAs. The permanent
-[scheduling regression](tools/fast/frontend_schedule.py) compares 1,806
+[scheduling regression](../tools/fast/frontend_schedule.py) compares 1,806
 opcode answers and five emitted-image/behavior cases with forced full
 scheduling and eager runtime loading. Only the source build-ID descriptor is
 excluded when the expanded source deliberately differs; all other ELF bytes
 are compared.
 
-The serial [paired benchmark](tools/fast/evidence/frontend-structural-2026-11-27.json)
+The serial [paired benchmark](../tools/fast/evidence/frontend-structural-2026-11-27.json)
 measured self-build medians of **96.399 ms current / 112.224 ms baseline**
 (14.1% reduction), and sa at 3.616 ms. Hello measured 2.967 ms current /
 2.394 ms baseline in this noisy sample. The 3.40 ms self-build and 0.6 ms hello
