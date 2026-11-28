@@ -290,6 +290,29 @@ no source-name rewriting is involved. See
 notes and [tools/fast/PHASE3_STATUS.md](tools/fast/PHASE3_STATUS.md) for target and
 verification limits.
 
+## Binding and shadowing
+
+Native Linux x86-64 uses one local binding namespace per task. Parameters are
+local bindings and may shadow a global cell or task name. Duplicate parameter
+names are errors. A bare value reference resolves the existing local or
+parameter first, then the visible module declaration. Explicit task-call syntax
+still selects the task declaration when a local has the same spelling.
+
+For `name: expression` inside a task, an existing local or parameter is updated.
+Otherwise, a visible global **cell** is updated; otherwise a new local binding is
+created. A task declaration with that spelling does not prevent a local binding.
+The right-hand expression of an update sees the previous value. Nested `if` and
+loop bodies share the enclosing task's local bindings: assignment does not
+introduce a second block binding. Initialize a value on every executed path
+before reading it. Different task invocations, including recursion, have separate
+local storage. A parameter that shadows a global does not update that global.
+Module alias collisions and ambiguous imported globals remain errors.
+
+`immutable name: expression` requires a fresh, unambiguous binding; it cannot
+replace an existing local, parameter, or visible module declaration. Reassignment
+of an immutable binding is an error. These rules preserve existing global-cell
+updates without adding a second declaration syntax or implicit block shadowing.
+
 ## Capability flags
 
 A compiled program starts with no network and no filesystem access; the runtime
