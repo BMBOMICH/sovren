@@ -162,5 +162,29 @@
   (i64.store (i32.wrap_i64 (local.get $b)) (i64.div_u (i64.load (local.get $tmp)) (i64.const 1000000000)))
   (i64.store offset=8 (i32.wrap_i64 (local.get $b)) (i64.rem_u (i64.load (local.get $tmp)) (i64.const 1000000000)))
   (return (i64.const 0))))
- (if (i64.eq (local.get $n) (i64.const 318)) (then (return (call $errno (call $random (i32.wrap_i64 (local.get $a)) (i32.wrap_i64 (local.get $b)))))))
+ ;; arch_prctl sets virtual per-context GS/FS bases; it never changes the host.
+ (if (i64.eq (local.get $n) (i64.const 158)) (then
+  (if (i64.eq (local.get $a) (i64.const 4097)) (then
+   (i64.store offset=160 (local.get $ctx) (local.get $b)) (return (i64.const 0))))
+  (if (i64.eq (local.get $a) (i64.const 4098)) (then
+   (i64.store offset=168 (local.get $ctx) (local.get $b)) (return (i64.const 0))))
+  (if (i64.eq (local.get $a) (i64.const 4099)) (then
+   (i64.store (i32.wrap_i64 (local.get $b)) (i64.load offset=168 (local.get $ctx))) (return (i64.const 0))))
+  (if (i64.eq (local.get $a) (i64.const 4100)) (then
+   (i64.store (i32.wrap_i64 (local.get $b)) (i64.load offset=160 (local.get $ctx))) (return (i64.const 0))))
+  (return (i64.const -22))))
+ ;; These native startup controls have no host-process authority in WASI.
+ ;; Capability enforcement remains the engine's imports/preopens; this does
+ ;; not install a Linux seccomp filter or certify native kernel policy.
+ (if (i64.eq (local.get $n) (i64.const 157)) (then
+  (if (i32.or
+       (i32.and (i64.eq (local.get $a) (i64.const 4)) (i64.eq (local.get $b) (i64.const 0)))
+       (i32.or
+        (i32.and (i64.eq (local.get $a) (i64.const 38)) (i64.eq (local.get $b) (i64.const 1)))
+        (i32.and (i64.eq (local.get $a) (i64.const 22)) (i64.eq (local.get $b) (i64.const 2)))))
+      (then (return (i64.const 0))))))
+ (if (i64.eq (local.get $n) (i64.const 318)) (then
+  (local.set $err (call $random (i32.wrap_i64 (local.get $a)) (i32.wrap_i64 (local.get $b))))
+  (if (local.get $err) (then (return (call $errno (local.get $err)))))
+  (return (local.get $b))))
  (i64.const -38))
