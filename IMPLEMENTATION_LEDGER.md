@@ -1,5 +1,34 @@
 # Retained compiler implementation ledger
 
+## Live release evidence — 2026-11-28
+
+This ledger is anchored to live `main` commit
+`4a53edbeb533dde1afc05d52d193d21f64a92475` (R20 merged). The current CI
+runs are **46089913636** (main snapshot) and **46090634641** (D1 dispatch).
+They provide successful Windows package and ARM64 timing evidence, while the
+ARM64 BTI, native-fleet ARM/Windows and macOS execution lanes fail or are
+unavailable. A local `fast_verify.py` run reports a self-host fixed-point
+mismatch, so artifact identity is not treated as a release qualification.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `compilers/linux/compiler` | 480622 | `44420a3f7d129624883d05d3d1d0959df57fa3af0d758536c4c2b610689cb097` |
+| `compilers/linux/compiler.sov` | 480622 | `6715a91f83e567e898c156fd4a573542a10f028fd5ec4216d0c55c9e5ab43bfa` |
+| `compilers/linux/arm64/compiler.arm64` | 944600 | `b29a3b8964536e8d86f62eaa9ef8d34ed1f36b5922a2551af3f64df23cbd7a68` |
+| `compilers/windows/compiler.exe` | 1085440 | `b3a2ac8ef47c3bdf40c3f8ec70633fbacfbb9891f8fff83e0797c18e0a4d90d0` |
+| `tools/fast/native_core.sov` | 1544188 | `fd285894d395e0ef998bbc8484a887bf949d0891634ee2d201077959399c3c5e` |
+| `tools/fast/native_core_arm64.sov` | 543574 | `68687038b5dd9e583a329680ed5abffd182e22e08ddf2e09209e75beee479b67` |
+| `tools/fast/rt.sov` | 84888 | `e696c67dfbb4b39089e2a17cae1f7917f14bda5182134833972400103088d24a` |
+| `tools/fast/rt_arm64.sov` | 87573 | `67c0b42682aee9cd8861f41c636042dd140e1e03123b50ce7f0631f2a5a82b7d` |
+| `bin/sov.py` | 14893 | `2887b20140f11049eb759a1798319195baac7a34d29df68f1ce4f3f760bbba46` |
+| `release-files.json` | 2737 | `9f0e1034dec08a1b8b706951a0a1cbad8194900fb7b1cb51176e013cfb71845c` |
+| `sovren-libraries.lock` | 48146 | `e7cc8807537101aaac174db905234898e80c2cbd71d8a8d118427b0121fd8542` |
+| `sovren-libraries/registry.json` | 100420 | `0f31cd964aee9eca0f344abeffe0fc88995951d01b0e4729f237b6badb453a8a` |
+
+The historical sections below retain their original dates and measurements;
+this block is the authority for current commit, run, and artifact identity.
+
+
 30 native compiler entries and all 10 WebAssembly variants are retained. Firmware, GPU/shader, RTOS, ancient evaluator, standalone IR and other transpiler targets are removed. WebAssembly browser/text variants are the explicit exception.
 
 Only the Linux x86-64 native compiler has a built binary in the supplied project; the other 29 native binaries are absent. Ten WebAssembly driver binaries exist. The supplied binaries require Linux x86-64 as their compiler host. A target name does not establish a compiler that runs on that OS.
