@@ -1,39 +1,37 @@
 # Final verification matrix
 
-Independent audit: November 28, 2026, baseline `ffc4c8341910ebeeb134d4893b1e1761e04f4c9a` (PR #88).
-Release qualification remains **UNVERIFIED** because the full cold sweep,
-hardware qualification and several speed/size targets remain unfinished.
-See [all workstreams, phase rows and N01–N50](docs/audits/2026-11-28-independent-master-plan.md) for exact scope and PRs.
+Updated November 29, 2026, on `79178b3abf5ebdf89c8892c4dc25f170534827fb` (PR #91).
+Release qualification remains **UNVERIFIED**. The full inventory has now been
+attempted, and its failures remain open. The
+[qualification report](docs/audits/2026-11-29-post-pr91-qualification.md) links every
+fresh receipt; the [November 28 audit](docs/audits/2026-11-28-independent-master-plan.md)
+remains historical evidence for its own baseline.
 
 | Check | Current finding | Evidence / boundary |
 | --- | --- | --- |
-| Full `master_gate.py --strict` | 42 PASS / 0 FAIL / 2 UNVERIFIED | [tools/fast/evidence/independent-audit-2026-11-28/master-gate-after.json](tools/fast/evidence/independent-audit-2026-11-28/master-gate-after.json); not a universal roadmap gate |
-| Canonical conformance | 233/233 x64; 233/233 QEMU ARM | Fresh full corpus; PR #83; complete native-platform matrix open |
-| Crypto/TLS | 367/367 | Fresh current-compiler suite; PR #64; selected limbo/PKIX and bounded timing scope |
-| Libraries | 230 direct facades pass; 494 recursive pins | PR #85; historical 233/240 populations kept distinct |
-| Goose | 16/16 x64 + 16/16 QEMU ARM | Strict gate; PR #86; host-C reference |
-| ELF/PE hardening | Split W^X, PIE, NX stack; PE 0x4160 | Hardware CET/BTI and native ARM kernel enforcement unqualified |
-| Atomics | 400,000 exact increments per ISA | Four threads x100,000; x64 and QEMU ARM |
-| Array sum | **MISSED: 161.967103 ms** | Retained 100-million-operation fixture, seven samples; earlier 6.183 ms not reproduced |
-| Memory copy | **MISSED: 62.966401 ms >30 ms** | 8 MiB x32 exact-byte fixture; 540,804 correctness controls pass |
-| Memory set | 24.772501 ms <30 ms | Distinct 8 MiB x32 exact-byte fixture |
-| Self-build | **MISSED: 152.312702 ms; 10.467 MB/s** | Linux filesystem, 1,594,247-byte input; assembler uses a different input |
-| Hello/startup | 0.4907 /0.1163 ms | Three batches, 21 fresh samples each; compile/version scopes |
-| Cold parallel | -j8 4.955131x; -j4 3.352551x | Eight-worker 3.5x passes; four-worker target misses; four physical cores/eight logical CPUs |
-| Parallel writes | Only output atomic temporary file | Fresh strace; no disk cache/intermediate reads; OS page cache not flushed |
-| Source/import/symbol scale | 11/11 selected scale checks pass | 200,000,000 structural source bytes; 5,000 files; one million symbols |
-| Symbol lookup | 16.423 ns sequential; 7.595 ns hot | Different documented probe-loop working sets |
-| Zero-return ELF | **MISSED: 4,499 B >282 B** | Current default and failed original Z1 size assertion; old artifact retained |
-| Compiler sizes | **MISSED: 1,479,924 B Linux; 1,227,264 B Windows** | 100,000-byte goal; hardening retained |
-| Single source | **MISSED: 13 target forks remain** | Legacy arrow matcher still present |
-| Wasm | 10/10 profile programs execute; atomic-add fails | SIMD passes; `all_profiles_execute=false` |
-| Foreign kernels | Retained 8/8 real-kernel QEMU self-hosting | PR #82; checked image/driver/source identities; VMs not all rerun |
-| Apple | 12/12 emit/signature hash; 0/12 Apple execution | PR #32; no native Apple/loader certification |
-| Native Windows x64 | Fresh compiler hello returns 42 | Limited compile/execute smoke |
-| Path/name reproducibility | Three runs pass four format/target pairs | PE-ARM64 driver execute bit repaired; bytes unchanged |
-| Language/tooling | Eight tooling sections, borrow, float, shadow, diagnostic checks pass | Linux task-entry debug only; full ABI/general language scope remains bounded |
-| Full cold sweep | **UNFINISHED** | PR #87 is a bounded checkpoint, `complete_sweep=false` |
-| Final byte inventory | Check `python3 tools/final_manifest.py --check` | Initial baseline had 45 mismatches; final delivery records the regenerated result |
+| Full cold sweep / R1 | 1,703/1,703 attempted; 1,548 PASS / 155 FAIL | `complete_sweep=true`, `pass_all=false`, `input_drift=false`; [full JSON](tools/fast/evidence/agent2-2026-11-29/cold-suite.json) |
+| Canonical conformance | 233/233 x86; 233/233 ARM64 QEMU | 32 cold-sweep shards; no native ARM hardware claim |
+| Bootstrap | Both architecture chains pass twice | `bootstrap-1` and `bootstrap-2`; shipped = gen1 = gen2 = gen3 |
+| Crypto/TLS closeout | 367/367 | Exact `crypto-closeout-*` subset of the current sweep; independent cryptographic certification open |
+| Library inventory | 248/248 entries | Separate public-surface and provider checks retain their own rows |
+| Zero-return ELF / Z1 | **282 B, VERIFIED** | [Fresh receipt](tools/fast/evidence/agent2-2026-11-29/z1-pr91.json); PIE, NX, W^X and IBT property checks |
+| Array sum / E1 | **9.238094 ms ≤15 ms** | [Fresh 7-sample receipt](tools/fast/evidence/agent2-2026-11-29/e1-pr91.json); loop-invariant motion permitted |
+| Memory copy / E4 | **MISSED: 36.368265 ms >30 ms** | 8 MiB ×32; separate 64 MiB ×1 is 9.863517 ms; 540818 page-boundary and forward-overlap cases passed |
+| Self-build / T1 | **MISSED: 165.140479 ms; 9.655222 MB/s** | [Fresh CPU-0 receipt](tools/fast/evidence/agent2-2026-11-29/roadmap-targets.json); floor 30 MB/s |
+| Same-input assembler parity | **FAIL: assembler rejects Sovren input** | Immutable assembler; different own-source programs do not prove same-input parity |
+| Linux compiler / Z2 | **MISSED: 1,479,860 B** | Ceiling 100,000 B; complete shipped image |
+| Windows compiler / Z3 | **MISSED: 1,177,972 B driver; 1,227,264 B native PE** | Ceiling 100,000 B each |
+| Compiler profiling | Fixed address map; 9,519 samples / 1,082 symbols | [Byte-identical private-dump control](tools/fast/evidence/agent2-2026-11-29/self-profile.json) |
+| Library Git-object / history policy | Fresh supplemental reruns pass | Specific library-blob check and 8 release-policy checks; initial failures preserved |
+| Canonical library registry | **FAIL: source-commit metadata stale** | Separate `registry-pins` result; no rewrite to suppress it |
+| Scale / S1–S5/R8 | **31/33 scale entries pass; jobs/jobs8 time out** | 1/2/4-worker openat trace permits only output/atomic temp writes; speedup remains unqualified |
+| Wasm | **10/10 profile programs; Component Model, atomic-add, SIMD and guest policy PASS** | [Fresh capability receipt](tools/fast/evidence/agent2-2026-11-29/wasm-capabilities-pr91.json); engine execution |
+| WASI execution | **6/6 stdout matches native** | [Fresh owner-check trace](tools/fast/evidence/agent2-2026-11-29/wasi-execution-pr91.json) |
+| ARM64 seccomp | Full-system VM prerequisites absent in this run | No promotion of user-mode QEMU refusal to kernel enforcement |
+| Foreign kernels / R18 | Earlier real-kernel QEMU receipts retained | No blanket claim of a new 8/8 VM rerun or physical hardware qualification |
+| Apple | Earlier 12 profile emission/signature results retained | No new Apple loader/OS execution qualification |
+| Native hardware / CI | Unqualified where no current executed proof exists | No queued/skipped/cancelled CI is called passing |
+| Final byte inventory | Regenerated for delivered tracked files | Run `python3 -B tools/final_manifest.py --check`; hashes do not certify correctness |
 
-Older contradictory close-out tables are retained as historical evidence in
-[the archive](docs/archive/FINAL_VERIFICATION_MATRIX_PRE_INDEPENDENT_AUDIT.md).
+The previous strict-master summary of 42 PASS / 0 FAIL / 2 UNVERIFIED belongs to
+the PR #88 audit. It is not reused as a current PR #91 roadmap pass.

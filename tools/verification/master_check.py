@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 from pathlib import Path
 import tempfile
+import sys
 from types import SimpleNamespace
 from common import ROOT, constrain, pins, report, run
 
@@ -32,6 +33,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--check",choices=sorted(CHECKS),required=True)
     ap.add_argument("--output",required=True,type=Path);a=ap.parse_args()
     constrain();before=pins()
+    sys.path.insert(0, str(ROOT / "tools/fast"))
     spec=importlib.util.spec_from_file_location("legacy_master",ROOT/"tools/fast/master_gate.py")
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     mod.ARGS=SimpleNamespace(quick=False,freeze=False,strict=True)
