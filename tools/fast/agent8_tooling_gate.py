@@ -83,9 +83,40 @@ def lsp(d):
     assert semantic and semantic[0]["severity"] == 1, semantic
     assert semantic[0]["range"]["start"]["line"] == 1, semantic
     assert not list(d.glob(".sov-lsp-*")), "LSP overlay leaked"
+    # Index unopened files, preserve open overlays, and bind task-local names.
+    a, b = d / "a.sov", d / "b.sov"
+    a.write_text("answer:\n    return 42\n")
+    b.write_text("main:\n    print answer() # answer\n    print 'answer'\n    return 0\n")
+    docs = {b.as_uri(): b.read_text()}
+    texts = tooling._workspace_texts([d], docs)
+    scope, error = tooling._resolve_workspace_symbol(texts, b.as_uri(), "answer", {"line": 1})
+    assert not error
+    refs = tooling._symbol_references(texts, "answer", scope, False)
+    assert len(refs) == 1 and refs[0]["uri"] == b.as_uri(), refs
+    local = "first x:\n    q: x\n    print q\nsecond q:\n    print q\n"
+    scope, error = tooling._resolve_workspace_symbol({a.as_uri(): local}, a.as_uri(), "q", {"line": 2})
+    assert not error and scope["kind"] == "local", scope
+    refs = tooling._symbol_references({a.as_uri(): local, b.as_uri(): "other q:\n    print q\n"}, "q", scope, True)
+    assert len(refs) == 2 and all(x["uri"] == a.as_uri() for x in refs), refs
+    request = {"textDocument": {"uri": b.as_uri()}, "position": {"line": 1, "character": 11}}
+    got = responses(ok(run(CLI + ["lsp"], data=frames([
+        {"id": 10, "method": "initialize", "params": {"rootUri": d.as_uri()}},
+        {"method": "textDocument/didOpen", "params": {"textDocument": dict(uri=b.as_uri(), version=1, text=b.read_text())}},
+        {"id": 11, "method": "textDocument/references", "params": dict(request, context={"includeDeclaration": True})},
+        {"id": 12, "method": "textDocument/rename", "params": dict(request, newName="result")},
+        {"id": 13, "method": "workspace/symbol", "params": {"query": "ANS"}},
+        {"id": 14, "method": "textDocument/rename", "params": dict(request, newName="main")},
+        {"id": 15, "method": "shutdown"}, {"method": "exit"},
+    ]))))
+    replies = {m["id"]: m for m in got if "id" in m}
+    assert len(replies[11]["result"]) == 2, replies
+    assert set(replies[12]["result"]["changes"]) == {a.as_uri(), b.as_uri()}, replies
+    assert replies[13]["result"][0]["name"] == "answer"
+    assert replies[14]["error"]["code"] == -32602
     return {"checks": ["incremental UTF-16 edits", "sequential ranges", "stale version ignored",
                        "formatting", "symbols", "definition scope and parameters", "lifecycle", "unknown method errors",
-                       "fresh compiler semantic diagnostics", "overlay cleanup"]}
+                       "fresh compiler semantic diagnostics", "overlay cleanup", "unopened project index",
+                       "scope-aware references", "multi-file rename", "rename collision refusal"]}
 
 def fmt(d):
     src = "main:\n  if 1\n      print ' # -> ;; '   \n  return 0\n\n"
@@ -104,8 +135,18 @@ def fmt(d):
     bad = d / "invalid.sov"
     bad.write_bytes(b"\xff")
     assert run(CLI + ["fmt", str(bad)]).returncode == 2
+    golden = "use core/slice\r\n\r\nmain :\r\n  x : 1+2*-3\r\n  print foo( x ,2.5e-3 ) # untouched -> ;;\r\n"
+    want = "use core/slice\n\nmain:\n    x: 1 + 2 * -3\n    print foo(x, 2.5e-3)  # untouched -> ;;\n"
+    assert tooling._fmt_text(golden) == want, tooling._fmt_text(golden)
+    assert tooling._fmt_text(want) == want
+    for source in ("main:\n    if 1 -> print 3\n", "main:\n    print 1 ;; print 2\n",
+                   "main:\n    if 1\n        print 2\n      return 0\n", "main:\n    print 'unterminated\n"):
+        p.write_text(source)
+        assert run(CLI + ["fmt", str(p)]).returncode == 2
+        assert p.read_text() == source, "formatter overwrote rejected input"
     return {"checks": ["canonical indentation", "string/comment preservation", "idempotence",
-                       "stdin", "formatted program executed", "invalid indentation/encoding refused"]}
+                       "stdin", "formatted program executed", "invalid indentation/encoding refused",
+                       "canonical token spacing", "CRLF normalization", "zero-sugar refusal", "rejected input preserved"]}
 
 def project(d):
     p = d / "project"

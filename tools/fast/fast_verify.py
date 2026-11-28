@@ -28,6 +28,10 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('tooling_fmt', 'canonical zero-sugar formatter',
+     [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'fmt'], 30),
+    ('tooling_lsp', 'project LSP index, rename and references',
+     [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'lsp'], 30),
     ('e1_array_sum', 'array_sum AVX2/SSE2 reduction and correctness', [PY, 'tools/fast/array_sum_verify.py'], 120),
     ('selfhost', 'two-generation self-host fixed point (both ISAs) + launcher',
      [SH, 'bootstrap.sh'], 300),
@@ -409,6 +413,8 @@ CHECKS.append(('print_emitters','stdout assembly matches embedded bytes',
     [PY,'tools/fast/print_emitters.py'],15))
 CHECKS.append(("path_independent", "ELF, PE, Mach-O and Wasm output bytes are path-independent",
     [PY, "tests/gates/path_independent.py"],180))
+CHECKS.append(("x509_revocation", "bounded CRL/OCSP checks and platform trust-store discovery",
+    [PY, "tests/gates/x509_revocation_gate.py"],15))
 
 
 def main():

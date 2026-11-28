@@ -23,3 +23,34 @@ The Component Model image did not load under the selected Wasmtime command.
 This records measured capability gaps rather than claiming complete Wasm
 execution parity. Full hashes, outputs, tool identities, per-profile medians,
 local run IDs, and artifacts are in [the R16 matrix](tools/fast/evidence/R16-2026-11-28.json).
+
+## C2 scope — 2026-11-28
+
+`tools/verification/x509_revocation.py` verifies caller-supplied CRLs and
+single-response OCSP evidence, rejects issuer/responder mismatches, applies
+bounded HTTP retrieval, and discovers system roots through Linux certificates,
+macOS Keychain, or Windows CryptoAPI. Missing or unverifiable evidence remains
+unknown/invalid and is not accepted in hard-fail mode. This helper does not
+perform full certificate path validation; the caller supplies a certificate and
+its already selected issuer. The gate exercises platform adapters with mocked
+OS APIs and records three pinned Linux runs in
+`tools/fast/evidence/C2-2026-11-28.json`.
+
+## Debug information scope — 2026-11-28
+
+The `sov build -g` gate currently verifies Linux x86-64 ELF output, DWARF v4
+task-entry locations, a GDB source breakpoint, deterministic output, and
+unchanged executable protections. It does not yet provide statement-by-
+statement stepping or local-variable locations. PE, Mach-O, and Wasm debug
+sections are not emitted. These gaps remain open; passing the task-entry gate
+is not full debugger qualification. The current gate is
+`tools/fast/agent8_tooling_gate.py --section debug`, with the L3 repair evidence
+in `tools/fast/evidence/L3-2026-11-28.json`.
+
+## R17 scope - 2026-11-28
+
+All twelve registry Apple IDs were refreshed on the pinned Linux x86-64 WSL2 host, three runs per profile and four fixtures per run. The exact profile counts are: emit **12/12**, custom signature hashes verified **12/12**, Apple codesign executed **0/12**, Apple loader load **0/12**, Apple OS execute **0/12**, native verified **0/12**. The trap-rewritten Linux differential harness passes for macOS x64 only (**1/12**); the eleven ARM64 profiles retain their observed QEMU failures. These harness results do not qualify Apple loading or execution.
+
+The argv fixture now places its raw pointer access inside lexical `unsafe`. No shipping compiler was replaced. Generated image bytes, input/driver hashes, all 36 measured runs, medians and diagnostics are retained in [R17 evidence](tools/fast/evidence/R17-2026-11-28.json). Source snapshot: `56171d62c05eb60e1d80c6aa8bc716fb28de47c4`.
+
+R17 branch CI run `46158201378` for `82133425e11423cb8b2a9ed0aa2c3ee0e3cf31a9` was observed as `queued` / `not completed` after 77 seconds. It supplies no Apple execution certification.
