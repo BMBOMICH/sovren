@@ -21,6 +21,9 @@ def main():
     from native_windows import memory_job
     job=memory_job()
     rows=[]
+    original=(ROOT/"compilers/windows/compiler.exe").read_bytes()
+    original_pe=struct.unpack_from("<I",original,60)[0]
+    original_flags=struct.unpack_from("<H",original,original_pe+94)[0]
     with tempfile.TemporaryDirectory(prefix="sov-store-") as td:
         d=Path(td);out=a.package_dir.resolve() if a.package_dir else d/"package"
         out.mkdir(parents=True,exist_ok=True);receipt=d/"sdk.json"
@@ -31,7 +34,7 @@ def main():
         result=invoke([*base,"-SourceExe",ROOT/"compilers/windows/compiler.exe",
             "-OutputDirectory",out,"-EvidencePath",receipt])
         sdk=json.loads(receipt.read_text(encoding="utf-8-sig")) if receipt.exists() else None
-        rows.append(dict(name="makeappx-pack",passed=result["rc"]==0 and bool(sdk and sdk["packaging_verified"]),result=result))
+        rows.append(dict(name="makeappx-pack",passed=result["rc"]==0 and bool(sdk and sdk["packaging_verified"] and int(sdk["dll_characteristics"],16)==original_flags),result=result))
         package=out/"Sovren-1.0.0.0-x64.msix"
         if package.is_file():
             with zipfile.ZipFile(package) as z:
@@ -46,9 +49,9 @@ def main():
             executed=invoke([image],cwd=layout) if built["rc"]==0 and image.is_file() else None
             rows.append(dict(name="packaged-layout-native-hello",passed=bool(executed and executed["rc"]==0 and executed["stdout"].replace("\r\n","\n")=="42\n"),build=built,execute=executed))
         bad=d/"without-dep.exe";data=bytearray((ROOT/"compilers/windows/compiler.exe").read_bytes())
-        pe=struct.unpack_from("<I",data,60)[0];struct.pack_into("<H",data,pe+94,0x60);bad.write_bytes(data)
+        pe=struct.unpack_from("<I",data,60)[0];struct.pack_into("<H",data,pe+94,original_flags & ~0x100);bad.write_bytes(data)
         refused=invoke([*base,"-SourceExe",bad,"-OutputDirectory",d/"must-not-exist"])
-        rows.append(dict(name="refuse-weakened-pe",passed=refused["rc"]!=0 and not (d/"must-not-exist").exists(),result=refused))
+        rows.append(dict(name="refuse-weakened-pe",passed=refused["rc"]!=0 and not (d/"must-not-exist").exists(),result=refused,source_characteristics=hex(original_flags),mutant_characteristics=hex(original_flags & ~0x100)))
         inputs=["tools/build-store-package.ps1","tools/verification/store_package.py","compilers/windows/compiler.exe",
             "store/Package.appxmanifest.in","store/Assets/StoreLogo.png","store/Assets/Square150x150Logo.png","store/Assets/Square44x44Logo.png"]
         report=dict(schema=1,item="Z5-store",date="2026-11-28",host=platform.platform(),

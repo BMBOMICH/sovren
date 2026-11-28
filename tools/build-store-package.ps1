@@ -67,9 +67,11 @@ if ($peOffset -lt 64 -or $peOffset + 96 -gt $sourceBytes.Length -or
     [BitConverter]::ToUInt32($sourceBytes, $peOffset) -ne 0x4550 -or
     [BitConverter]::ToUInt16($sourceBytes, $peOffset + 4) -ne 0x8664 -or
     [BitConverter]::ToUInt16($sourceBytes, $peOffset + 24) -ne 0x20b -or
-    [BitConverter]::ToUInt16($sourceBytes, $peOffset + 94) -ne 0x160) {
-    throw 'SourceExe must be x64 PE32+ with DllCharacteristics 0x160 (DEP, ASLR, HighEntropyVA).'
+    ([BitConverter]::ToUInt16($sourceBytes, $peOffset + 94) -band 0x160) -ne 0x160) {
+    throw 'SourceExe must be x64 PE32+ with the DllCharacteristics 0x160 baseline (DEP, ASLR, HighEntropyVA).'
 }
+
+$dllCharacteristics = [BitConverter]::ToUInt16($sourceBytes, $peOffset + 94)
 
 $layout = Join-Path $OutputDirectory 'layout'
 $packagePath = Join-Path $OutputDirectory ("Sovren-{0}-x64.msix" -f $Version)
@@ -163,7 +165,7 @@ if (-not [string]::IsNullOrWhiteSpace($EvidencePath)) {
         package_bytes = (Get-Item -LiteralPath $packagePath).Length
         package_sha256 = $hash
         source_exe_sha256 = (Get-FileHash -LiteralPath $SourceExe -Algorithm SHA256).Hash.ToLowerInvariant()
-        dll_characteristics = '0x160'
+        dll_characteristics = ('0x{0:x}' -f $dllCharacteristics)
         makeappx_path = $makeAppx
         makeappx_version = (Get-Item -LiteralPath $makeAppx).VersionInfo.FileVersion
         required_entries_verified = $true
