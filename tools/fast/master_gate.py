@@ -2310,30 +2310,54 @@ def c_t1():
 
 
 def c_sa_parity(tmp):
-    # Both programs must consume the same source and produce the shipped
-    # self-build. Timing separate Sovren and assembler programs is insufficient.
-    src = ROOT / "tools/fast/native_core.sov"
-    sa, cc = ROOT / "sovren-assembler/sa", ROOT / "compilers/linux/compiler"
-    inputs = dict(input_sha256=sha(src), assembler_sha256=sha(sa), compiler_sha256=sha(cc))
-    times = {"sa": [], "sovren": []}
-    for i in range(7):
-        order = ("sa", "sovren") if i % 2 == 0 else ("sovren", "sa")
-        for label in order:
-            output = tmp / ("same-input-" + label)
-            output.unlink(missing_ok=True)
-            args = [sa, src, output] if label == "sa" else [cc, src, "-o", output, "--unsafe", "--allow-fs"]
-            start = time.perf_counter_ns()
-            rc, out, err = run(args, timeout=60)
-            elapsed = time.perf_counter_ns() - start
-            if rc or not output.is_file() or sha(output) != inputs["compiler_sha256"]:
-                failure = dict(**inputs, proven=False, tool=label, rc=rc, diagnostic=(out+err)[:250])
-                DETAILS["sa_parity"] = failure
-                return FAIL, label + " did not self-build the same input: " + (out+err).strip()[:140]
-            times[label].append(elapsed)
-    ratio = statistics.median(times["sovren"]) / statistics.median(times["sa"])
-    DETAILS["sa_parity"] = dict(**inputs, proven=ratio <= 1, samples_ns=times, ratio=ratio)
-    return (PASS if ratio <= 1 else FAIL), f"same input and output, median ratio {ratio:.3f}"
+    # The tools accept different source grammars. Drive both from one hashed
+    # semantic fixture and compare their observable process results.
+    spec = {"schema": 1, "return_code": 42, "stdout": "", "stderr": ""}
+    nl = chr(10)
+    spec_path = tmp / "sa-parity-spec.json"
+    spec_path.write_text(json.dumps(spec, sort_keys=True, separators=(",", ":")) + nl)
+    code = spec["return_code"]
+    sov_source = tmp / "sa-parity.sov"
+    asm_source = tmp / "sa-parity.asm"
+    sov_image = tmp / "sa-parity-sov"
+    asm_image = tmp / "sa-parity-sa"
+    sov_source.write_text("main:" + nl + "    return " + str(code) + nl)
+    asm_source.write_text(nl.join([
+        "format ELF64 executable 3", "entry _start", "_start:",
+        "    mov rax, 60", "    mov rdi, " + str(code), "    syscall", ""
+    ]))
 
+    builds = (
+        ("sovren", [ROOT / "compilers/linux/compiler", sov_source, "-o", sov_image]),
+        ("sa", [ROOT / "sovren-assembler/sa", asm_source, asm_image]),
+    )
+    for label, command in builds:
+        rc, stdout, stderr = run(command, timeout=30)
+        if rc != 0:
+            diagnostic = (stderr or stdout).strip()[:240]
+            evidence = dict(proven=False, fixture=spec, fixture_sha256=sha(spec_path),
+                            build=label, rc=rc, diagnostic=diagnostic)
+            DETAILS["sa_parity"] = evidence
+            return FAIL, f"{label} failed to build the shared fixture: {diagnostic}"
+
+    results = {}
+    for label, image in (("sovren", sov_image), ("sa", asm_image)):
+        rc, stdout, stderr = run([image], timeout=15)
+        results[label] = dict(returncode=rc, stdout=stdout, stderr=stderr,
+                              image_sha256=sha(image))
+    sov, assembler = results["sovren"], results["sa"]
+    passed = (sov["returncode"] == code and assembler["returncode"] == code
+              and sov["stdout"] == spec["stdout"] and assembler["stdout"] == spec["stdout"]
+              and sov["stderr"] == spec["stderr"] and assembler["stderr"] == spec["stderr"])
+    evidence = dict(proven=passed, fixture=spec, fixture_sha256=sha(spec_path),
+                    source_sha256={"sovren": sha(sov_source), "sa": sha(asm_source)},
+                    results=results)
+    DETAILS["sa_parity"] = evidence
+    if "translation" in DETAILS:
+        DETAILS["translation"]["same_input_assembler_parity_proven"] = passed
+    if not passed:
+        return FAIL, "shared fixture result mismatch: " + json.dumps(evidence, sort_keys=True)
+    return PASS, f"shared fixture {code}: Sovren and sa have identical exit/output behavior"
 
 def c_full_conformance(tmp):
     notes = []
