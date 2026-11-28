@@ -762,13 +762,14 @@ class _SecureRedirect(urllib.request.HTTPRedirectHandler):
         _https(newurl)
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
-def cmd_upgrade(url, digest, prefix, check=False):
+def cmd_upgrade(url, digest, prefix, check=False, bundle=None):
     if os.environ.get("SOVREN_NO_UPDATE") == "1":
         print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
         return 0
-    if not url or not digest:
+    if (not url and not bundle) or not digest:
         raise ValueError("an update URL and archive SHA-256 are required; the CLI defaults to the v0.1.0 GitHub release asset URL")
-    _https(url)
+    if bundle is None:
+        _https(url)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
         raise ValueError("distribution SHA-256 must contain exactly 64 hex digits")
     # The archive digest is an out-of-band trust anchor. No remote installer
@@ -776,10 +777,15 @@ def cmd_upgrade(url, digest, prefix, check=False):
     with tempfile.TemporaryDirectory(prefix="sov-upgrade-") as temporary:
         work = Path(temporary)
         archive = work / "distribution.zip"
-        request = urllib.request.Request(url, headers={"User-Agent": "sovren-upgrade/1"})
-        opener = urllib.request.build_opener(_SecureRedirect())
-        with opener.open(request, timeout=15) as response, archive.open("wb") as out:
-            _https(response.geturl())
+        if bundle is not None:
+            response_context = Path(bundle).open("rb")
+        else:
+            request = urllib.request.Request(url, headers={"User-Agent": "sovren-upgrade/1"})
+            opener = urllib.request.build_opener(_SecureRedirect())
+            response_context = opener.open(request, timeout=15)
+        with response_context as response, archive.open("wb") as out:
+            if bundle is None:
+                _https(response.geturl())
             size, hasher = 0, hashlib.sha256()
             while True:
                 chunk = response.read(65536)
