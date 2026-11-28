@@ -17,6 +17,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  security-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install audit tools
+        run: sudo apt-get update && sudo apt-get install -y gcc binutils qemu-user gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu strace util-linux
+      - name: Reproduce the pinned audit bundle
+        run: python3 -B security/audit/verify.py --profile portable --output /tmp/P7.json --bundle /tmp/security-audit.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: security-audit-bundle
+          path: |
+            /tmp/P7.json
+            /tmp/P7/
+            /tmp/security-audit.tar.gz
+          if-no-files-found: error
+
   security-desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
