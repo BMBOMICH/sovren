@@ -1,0 +1,23 @@
+name: Security floor CI
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the cache-free security gates
+        run: |
+          chmod +x compilers/linux/compiler
+          taskset -c 0 python3 tools/fast/fast_verify.py
+      - name: Repeat the P1 signal gate on a pinned CPU
+        run: |
+          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py
+          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py
+          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py

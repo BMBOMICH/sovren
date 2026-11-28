@@ -3958,6 +3958,96 @@ emit_canary_seed:
     emit(49)
     emit(210)
     sysc()
+emit_register_scrub:
+    # Fatal paths never return. Clear optional YMM state only when both the
+    # CPU and OS have enabled AVX; CPUID is baseline on x86-64.
+    emit(184)
+    emit4(1)
+    emit(15)
+    emit(162)
+    emit(129)
+    emit(225)
+    emit4(402653184)
+    emit(129)
+    emit(249)
+    emit4(402653184)
+    emit(15)
+    emit(133)
+    avx_skip_cpu: here()
+    emit4(0)
+    emit(49)
+    emit(201)
+    emit(15)
+    emit(1)
+    emit(208)
+    emit(131)
+    emit(224)
+    emit(6)
+    emit(131)
+    emit(248)
+    emit(6)
+    emit(15)
+    emit(133)
+    avx_skip_os: here()
+    emit4(0)
+    emit(197)
+    emit(252)
+    emit(119)
+    avx_done: here()
+    put(avx_skip_cpu, avx_done - (avx_skip_cpu + 4))
+    put(avx_skip_os, avx_done - (avx_skip_os + 4))
+    # Clear every SSE register too. Directly emitted machine instructions
+    # are not subject to a later dead-store pass.
+    xmm: 0
+    as long as xmm < 16
+        emit(102)
+        if xmm > 7
+            emit(69)
+        emit(15)
+        emit(239)
+        emit(192 + (xmm % 8) * 9)
+        xmm: xmm + 1
+    # Clear all GPRs except RSP, which only points into the already wiped
+    # signal frame and is not consulted by the exit syscall.
+    emit(49)
+    emit(192)
+    emit(49)
+    emit(201)
+    emit(49)
+    emit(210)
+    emit(49)
+    emit(219)
+    emit(49)
+    emit(237)
+    emit(49)
+    emit(246)
+    emit(49)
+    emit(255)
+    emit(69)
+    emit(49)
+    emit(192)
+    emit(69)
+    emit(49)
+    emit(201)
+    emit(69)
+    emit(49)
+    emit(210)
+    emit(69)
+    emit(49)
+    emit(219)
+    emit(69)
+    emit(49)
+    emit(228)
+    emit(69)
+    emit(49)
+    emit(237)
+    emit(69)
+    emit(49)
+    emit(246)
+    emit(69)
+    emit(49)
+    emit(255)
+    return
 emit_crash_handler:
     fn_names: _sov_list_add(fn_names, "_sov_sigret")
     fn_offs: _sov_list_add(fn_offs, here())
@@ -3966,24 +4056,29 @@ emit_crash_handler:
     sysc()
     cwns: _sov_list_new()
     cwns: _sov_list_add(cwns, "_sov_cw_4")
+    cwns: _sov_list_add(cwns, "_sov_cw_2")
     cwns: _sov_list_add(cwns, "_sov_cw_6")
     cwns: _sov_list_add(cwns, "_sov_cw_7")
     cwns: _sov_list_add(cwns, "_sov_cw_8")
     cwns: _sov_list_add(cwns, "_sov_cw_11")
+    cwns: _sov_list_add(cwns, "_sov_cw_15")
     cwvs: _sov_list_new()
     cwvs: _sov_list_add(cwvs, 4)
+    cwvs: _sov_list_add(cwvs, 2)
     cwvs: _sov_list_add(cwvs, 6)
     cwvs: _sov_list_add(cwvs, 7)
     cwvs: _sov_list_add(cwvs, 8)
     cwvs: _sov_list_add(cwvs, 11)
+    cwvs: _sov_list_add(cwvs, 15)
     chi: 0
-    as long as chi < 5
+    as long as chi < 7
         sg2: peek_i64(cwns, 16 + chi * 8)
         sgv: peek_i64(cwvs, 16 + chi * 8)
         fn_names: _sov_list_add(fn_names, sg2)
         fn_offs: _sov_list_add(fn_offs, here())
         emit_write_lit("crash\n")
         emit_stack_wipe()
+        emit_register_scrub()
         emit(191)
         emit4(100 + sgv)
         emit(176)
@@ -4012,11 +4107,13 @@ emit_crash_install:
     csi: 0
     csigs: _sov_list_new()
     csigs: _sov_list_add(csigs, 4)
+    csigs: _sov_list_add(csigs, 2)
     csigs: _sov_list_add(csigs, 6)
     csigs: _sov_list_add(csigs, 7)
     csigs: _sov_list_add(csigs, 8)
     csigs: _sov_list_add(csigs, 11)
-    as long as csi < 5
+    csigs: _sov_list_add(csigs, 15)
+    as long as csi < 7
         sg: peek_i64(csigs, 16 + csi * 8)
         emit(72)
         emit(184)
@@ -4025,6 +4122,8 @@ emit_crash_install:
         cwn: ""
         if sg is 4
             cwn: "_sov_cw_4"
+        if sg is 2
+            cwn: "_sov_cw_2"
         if sg is 6
             cwn: "_sov_cw_6"
         if sg is 7
@@ -4033,6 +4132,8 @@ emit_crash_install:
             cwn: "_sov_cw_8"
         if sg is 11
             cwn: "_sov_cw_11"
+        if sg is 15
+            cwn: "_sov_cw_15"
         addp(cph, "fnaddr", cwn)
         emit(72)
         emit(137)
