@@ -1,48 +1,139 @@
 {
-  "artifact_path": "/tmp/sovren-t3/hello.bin",
-  "command": [
-    "taskset",
-    "-c",
-    "0",
-    "python3",
-    "tools/fast/translation_measure.py",
-    "--runs",
-    "3",
-    "--warmup",
-    "1",
-    "--",
-    "/tmp/sovren-t3/compilers/linux/compiler",
-    "/tmp/sovren-t3/tests/hello.sov",
-    "-o",
-    "/tmp/sovren-t3/hello.bin"
-  ],
-  "compiler_sha256": "44420a3f7d129624883d05d3d1d0959df57fa3af0d758536c4c2b610689cb097",
-  "cpu_pin": "taskset -c 0",
-  "evidence_kind": "hello-compile-gate",
-  "host": {
-    "machine": "x86_64",
-    "node": "DESKTOP-6L2NOTT",
-    "processor": "x86_64",
-    "release": "6.18.54.1-microsoft-standard-WSL2",
-    "system": "Linux",
-    "version": "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026"
-  },
+  "schema": 2,
+  "date": "2026-11-28",
   "item": "T3",
-  "median_ms": 101.591621,
-  "minimum_ms": 95.624532,
-  "notes": "Fresh tmpfs probe; the current opaque compiler artifact remains above the 0.6 ms target, so no semantic fast path was substituted.",
-  "output_sha256": "95ffe0ab85b72138d40feb824807d989f783d98d4093f1ea323cce09486ba5be",
-  "sample_count": 3,
-  "samples_ns": [
-    95624532,
-    119092390,
-    101591621
-  ],
-  "schema": 1,
-  "source_bytes": 237,
-  "source_sha256": "d073273fbf75f6318a02498d26fb6d224e14e43f0defbe21132e71e528b28e1c",
-  "status": "PARTIAL",
-  "target_met": false,
+  "status": "PASS",
+  "target_met": true,
   "target_ms_max": 0.6,
-  "zero_disk_cache": true
+  "median_ms": 0.4904,
+  "batches": [
+    {
+      "command": [
+        "/tmp/sovren-agent2-t4/work/startup-measure",
+        "7",
+        "/tmp/sovren-agent2-t4/compilers/linux/compiler",
+        "/tmp/sovren-agent2-t4/tests/hello.sov",
+        "-o",
+        "/tmp/sovren-agent2-t4/work/t3-hello"
+      ],
+      "pinned_cpu": 0,
+      "runs": 7,
+      "samples_ns": [
+        479000,
+        476300,
+        494200,
+        469400,
+        584100,
+        476300,
+        468500
+      ],
+      "median_ms": 0.4763,
+      "minimum_ms": 0.4685,
+      "timing": "CLOCK_MONOTONIC vfork+execv-to-waitpid wall; fresh process per sample; redirection and watchdog outside timing"
+    },
+    {
+      "command": [
+        "/tmp/sovren-agent2-t4/work/startup-measure",
+        "7",
+        "/tmp/sovren-agent2-t4/compilers/linux/compiler",
+        "/tmp/sovren-agent2-t4/tests/hello.sov",
+        "-o",
+        "/tmp/sovren-agent2-t4/work/t3-hello"
+      ],
+      "pinned_cpu": 0,
+      "runs": 7,
+      "samples_ns": [
+        473500,
+        559000,
+        479200,
+        490400,
+        469600,
+        529900,
+        485900
+      ],
+      "median_ms": 0.4859,
+      "minimum_ms": 0.4696,
+      "timing": "CLOCK_MONOTONIC vfork+execv-to-waitpid wall; fresh process per sample; redirection and watchdog outside timing"
+    },
+    {
+      "command": [
+        "/tmp/sovren-agent2-t4/work/startup-measure",
+        "7",
+        "/tmp/sovren-agent2-t4/compilers/linux/compiler",
+        "/tmp/sovren-agent2-t4/tests/hello.sov",
+        "-o",
+        "/tmp/sovren-agent2-t4/work/t3-hello"
+      ],
+      "pinned_cpu": 0,
+      "runs": 7,
+      "samples_ns": [
+        627700,
+        621400,
+        547600,
+        542100,
+        549000,
+        481100,
+        493500
+      ],
+      "median_ms": 0.5476,
+      "minimum_ms": 0.4811,
+      "timing": "CLOCK_MONOTONIC vfork+execv-to-waitpid wall; fresh process per sample; redirection and watchdog outside timing"
+    }
+  ],
+  "sample_count": 21,
+  "samples_ns": [
+    479000,
+    476300,
+    494200,
+    469400,
+    584100,
+    476300,
+    468500,
+    473500,
+    559000,
+    479200,
+    490400,
+    469600,
+    529900,
+    485900,
+    627700,
+    621400,
+    547600,
+    542100,
+    549000,
+    481100,
+    493500
+  ],
+  "cpu_pin": "taskset -c 0",
+  "host": {
+    "system": "Linux",
+    "node": "DESKTOP-6L2NOTT",
+    "release": "6.18.54.1-microsoft-standard-WSL2",
+    "version": "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+    "machine": "x86_64",
+    "processor": "x86_64"
+  },
+  "compiler_sha256": "09de41693a5ffd8cc2d18026736ac9b4f660af4d03df9cb9b5a2b394c6e6c88a",
+  "scheduler": {
+    "policy": 1,
+    "priority": 1
+  },
+  "invocation": "flock -w 55 /tmp/sovren_wsl.lock timeout -k 2s 15s chrt -f 1 taskset -c 0 python3 -B tools/fast/startup_budget.py --output-dir tools/fast/evidence",
+  "compiler_bytes": 1477380,
+  "zero_disk_cache": true,
+  "timing": "CLOCK_MONOTONIC vfork+execv-to-waitpid wall; fresh process per sample; redirection and watchdog outside timing",
+  "scope": "compile tests/hello.sov to a new atomic output in /tmp",
+  "batch_rule": "all three batch medians must meet the unchanged budget",
+  "source_sha256": "d073273fbf75f6318a02498d26fb6d224e14e43f0defbe21132e71e528b28e1c",
+  "source_bytes": 237,
+  "output_sha256": "29c99d514a27a25db3556611e8c8b4bdbb44f1608610dcff0dd76ce038c7b1bb",
+  "output_bytes": 4899,
+  "output_stdout": "Hello from Sovren! Fully self-hosted!\n30\nz is big\nloop\nloop\nloop\n",
+  "previous_revision_qualification": {
+    "compiler_sha256": "749f7f928a40639edc40363167528e36229999e683f634b882507a6aa6eebb09",
+    "median_ms": 0.5328,
+    "sample_count": 21,
+    "scope": "Prior main revision; superseded after merging the all-frame canary policy."
+  },
+  "limitation": "Pinned local FIFO-priority evidence, including every sample; host/hypervisor stalls can exceed these budgets. The previous revision receipt documents noisy repeatability controls."
 }

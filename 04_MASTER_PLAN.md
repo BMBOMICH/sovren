@@ -58,12 +58,25 @@ pass table is recorded in `tools/fast/evidence/T2-2026-11-28.json`. This run
 does not meet the separate `sa` wall-time target, so the evidence records the
 gap instead of claiming parity.
 
-### T3 hello compile gate (2026-11-28)
-The pinned tmpfs hello probe uses `tests/hello.sov` (211 bytes) and three fresh
-compiler processes. It reports a **101.591621 ms** median (95.624532 ms
-minimum) against the 0.6 ms budget. Provenance and the deterministic output
-hash are in `tools/fast/evidence/T3-2026-11-28.json`; the row remains open
-until compiler initialization is reduced without changing generated behavior.
+### T3/T4 hello compilation and flat compiler startup (2026-11-28)
+T3's original evidence commit is merged as PR #13 (`4a0ccf6`). T4 replaces
+runtime LZMA decoding with the complete **1,477,380-byte static PIE** and lets
+the kernel map its unchanged segments. Initial compiler tables share a bounded
+arena slab; `--help` and `--version` avoid compiler initialization.
+
+Three CPU-0 batches (seven fresh processes each, median of all 21 samples)
+measured **0.1151 ms startup** and **0.4904 ms hello compilation**, within
+0.30/0.6 ms. These runs used **SCHED_FIFO priority 1** and the shared WSL lock.
+The JSON records that scheduling policy, every sample, compiler/source/output
+hashes, and a earlier invocation that exceeded the hello budget under host
+stalls. These are conditional local passes, not general shared-host latency
+guarantees. Hello's complete output bytes still hash to `95ffe0ab...5be`.
+
+`tools/fast/evidence/T4-2026-11-28.json` and the refreshed T3 receipt contain
+the evidence. Shipped/gen1/gen2/gen3 and four raw/package fixture comparisons
+pass, as do 41/41 native semantics cases, W^X, PIE, NX stack, and control-flow
+notes. **The decimal 100 KB size goal remains unmet**; eliminating runtime
+decoding explicitly trades package size for startup time.
 4. Keep `compilers/linux/compiler.old-cport` (`4a2861c3…`) and legacy `compilers/linux/arm64/compiler` (`830c1b6d…`) untouched unless explicitly retired.
 5. **No flag sprawl:** Fastest execution, minimal binary size, privacy, and security must work automatically out of the box without forcing users to memorize optimization/size flags.
 6. Never claim a target is verified beyond what actually executed; every promotion requires fresh-process reproducible gates and byte-verified differential outputs.

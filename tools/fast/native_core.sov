@@ -2099,12 +2099,23 @@ p3_block_room:
   P3_CFG_7242752: p3_region(arena + P3_CFG_7242752,P3_BLOCKCAP * 4,p3bl_cap * 4) - arena
   P3_BLOCKCAP: p3bl_cap
   return 0
+# Initial independent tables share untouched pages of the existing arena.
+# Each slice is 16-byte aligned, zero filled by mmap, and may grow through the
+# usual arena-copy path in p3_region. This removes one mmap+madvise per table.
+p3_initial need:
+  p3i_size: (need + 15) / 16 * 16
+  p3i_at: peek_i64(arena,432013312)
+  if need <= 0 or p3i_size < need or p3i_at < 432013328 or p3i_at > ARENA_LEN - p3i_size
+    return p3_region(0,0,need)
+  poke_i64(arena,432013312,p3i_at + p3i_size)
+  return arena + p3i_at
 core_init:
   arena: syscall(9, 0, ARENA_LEN, 3, 34, 0 - 1, 0)
   if arena < 0 
        return 1
   # THP=always: first-touch of a 2 MB region = 2 MB zero fault;
   syscall(28, arena, ARENA_LEN, 15, 0, 0, 0)
+  poke_i64(arena,432013312,432013328)
   source_avx: compiler_avx_have()
   code: arena + CODE_AT
   ir_base: arena + IR_AT
@@ -2138,8 +2149,8 @@ core_init:
   n_vals: arena + VALS
   n_dpos: arena + DPOS_AT
   n_priv: arena + PRIV_AT
-  n_mod: p3_region(0,0,P3_SYMCAP * 4)
-  frame_mod: p3_region(0,0,P3_FILECAP * 4)
+  n_mod: p3_initial(P3_SYMCAP * 4)
+  frame_mod: p3_initial(P3_FILECAP * 4)
   n_state: arena + MSTATE_AT
   mod_order: arena + ORDER_AT
   mod_name: arena + MNAME_AT
@@ -2156,13 +2167,13 @@ core_init:
   stub_at: 0
   id_t: arena + ID_T
   loc_t: arena + LOC_T
-  params: p3_region(0,0,P3_SYMCAP * 4)
-  p3_sym_enum: p3_region(0,0,P3_SYMCAP * 4)
-  p3_loc_enum: p3_region(0,0,P3_LOCCAP * 4)
-  p3_enum_counts: p3_region(0,0,P3_ENUMCAP * 8)
-  TX_ENUM: p3_region(0,0,(P3_ENUMCAP + 1) * 16) - arena
-  TX_ENUM_NAMES: p3_region(0,0,(P3_ENUMCAP + 1) * 16) - arena
-  GE_INST: p3_region(0,0,(P3_ENUMCAP + 1) * 32) - arena
+  params: p3_initial(P3_SYMCAP * 4)
+  p3_sym_enum: p3_initial(P3_SYMCAP * 4)
+  p3_loc_enum: p3_initial(P3_LOCCAP * 4)
+  p3_enum_counts: p3_initial(P3_ENUMCAP * 8)
+  TX_ENUM: p3_initial((P3_ENUMCAP + 1) * 16) - arena
+  TX_ENUM_NAMES: p3_initial((P3_ENUMCAP + 1) * 16) - arena
+  GE_INST: p3_initial((P3_ENUMCAP + 1) * 32) - arena
   cf_argc: arena + CF_ARGC
   cf_from: arena + CF_FROM
   cf_src: arena + CF_SRC
@@ -2171,40 +2182,40 @@ core_init:
   if FIXED_LAYOUT is 0
     # Match the fixed-layout ceiling: legacy emitters may not call p3_code_room.
     CODE_CAP: 67108864
-    code: p3_region(0,0,CODE_CAP)
+    code: p3_initial(CODE_CAP)
     DATA_CAP: 65536
-    dbuf: p3_region(0,0,DATA_CAP)
+    dbuf: p3_initial(DATA_CAP)
     IR_MAX: 16384
-    ir_base: p3_region(0,0,IR_MAX * 16)
+    ir_base: p3_initial(IR_MAX * 16)
     IR_SIDE_MAX: 4096
-    ir_side_base: p3_region(0,0,IR_SIDE_MAX * 8)
+    ir_side_base: p3_initial(IR_SIDE_MAX * 8)
     LINE_MAX: 4096
-    LINE_AT: p3_region(0,0,LINE_MAX * 4) - arena
-    LINE_ID: p3_region(0,0,LINE_MAX) - arena
+    LINE_AT: p3_initial(LINE_MAX * 4) - arena
+    LINE_ID: p3_initial(LINE_MAX) - arena
     # Release the vacated source/code/IR reservations, so a 200 MB input
     # and the build-id digest workspace fit within the bounded 1 GiB process.
     syscall(11,arena + 67108864,134217728,0,0,0,0)
     syscall(11,arena + 256004096,63991808,0,0,0,0)
-  cfg_base: p3_region(0,0,CFG_MAX * 16)
-  p3_pathhash: p3_region(0,0,(P3_PATHMASK + 1) * 4)
-  p3_dce_hash: p3_region(0,0,(P3_DCEMASK + 1) * 4)
+  cfg_base: p3_initial(CFG_MAX * 16)
+  p3_pathhash: p3_initial((P3_PATHMASK + 1) * 4)
+  p3_dce_hash: p3_initial((P3_DCEMASK + 1) * 4)
   p3_cycle: arena + CYC_AT
-  p3_argcounts: p3_region(0,0,P3_ARGCAP * 4)
-  p3_symnames: p3_region(0,0,P3_SYMCAP * 16)
+  p3_argcounts: p3_initial(P3_ARGCAP * 4)
+  p3_symnames: p3_initial(P3_SYMCAP * 16)
   p3_ptrtab: 0
   p3_ptrmask: 0
   p3_ptrn: 0
-  p3_sym_scope: p3_region(0,0,P3_SYMCAP * 4)
-  p3_decl_pos: p3_region(0,0,P3_SYMCAP * 4)
-  p3_decl_kind: p3_region(0,0,P3_SYMCAP)
-  p3_mod_queue: p3_region(0,0,P3_SYMCAP * 4)
-  p3_exports: p3_region(0,0,P3_SYMCAP * 8)
-  p3_aliases: p3_region(0,0,P3_ALIAS_CAP * 24)
-  p3_alias_text: p3_region(0,0,P3_ALIAS_TEXTCAP)
-  p3_files: p3_region(0,0,P3_FILECAP * 32)
-  p3_heap: p3_region(0,0,P3_FILECAP * 4)
-  p3_edges: p3_region(0,0,P3_EDGECAP * 16)
-  p3_chunks: p3_region(0,0,P3_CHUNKCAP * 32)
+  p3_sym_scope: p3_initial(P3_SYMCAP * 4)
+  p3_decl_pos: p3_initial(P3_SYMCAP * 4)
+  p3_decl_kind: p3_initial(P3_SYMCAP)
+  p3_mod_queue: p3_initial(P3_SYMCAP * 4)
+  p3_exports: p3_initial(P3_SYMCAP * 8)
+  p3_aliases: p3_initial(P3_ALIAS_CAP * 24)
+  p3_alias_text: p3_initial(P3_ALIAS_TEXTCAP)
+  p3_files: p3_initial(P3_FILECAP * 32)
+  p3_heap: p3_initial(P3_FILECAP * 4)
+  p3_edges: p3_initial(P3_EDGECAP * 16)
+  p3_chunks: p3_initial(P3_CHUNKCAP * 32)
   clen: 0
   dlen: 0
   nsym: 0
@@ -2255,7 +2266,7 @@ build_classes:
     i: i + 1
   # DCE's local-only integer lexer has one exact byte-class lookup per
   # operator/decimal byte. Unsupported syntax still uses the full lexer.
-  p3_localops: p3_region(0,0,256)
+  p3_localops: p3_initial(256)
   i: 0
   as long as i < 256
     if i >= 48 and i <= 57 or i is 32 or i is 9 or i is 13 or i is 40 or i is 41 or i is 43 or i is 45 or i is 42 or i is 47 or i is 37 or i is 60 or i is 62 or i is 61 or i is 33 or i is 38 or i is 124 or i is 94
@@ -30958,6 +30969,15 @@ debug_symbols:
   return 0
 #-- main --
 main argc argv:
+  # Help and version need no compiler tables or library discovery.
+  if argc is 2
+    first: peek_ptr(argv,1)
+    if s_eq(first,"--version") is 1
+      dummy: cli_version()
+      return 0
+    if s_eq(first,"--help") is 1
+      dummy: cli_help()
+      return 0
   if core_init() != 0
     print "arena failed"
     return 1

@@ -1,19 +1,15 @@
-# In-memory compiler envelope
+# Compiler packaging
 
-The retained decoder and BCJ sources are the public-domain 7-Zip 24.09 C
-sources by Igor Pavlov, retained from
-https://github.com/ip7z/7zip/tree/24.09/C. See each file header. Only LF and trailing whitespace are normalized;
-UPSTREAM.json records original and retained SHA-256 hashes.
+The shipped Linux x86-64 compiler is now the complete uncompressed static ELF
+PIE. `pack_compiler.py` validates load permissions, page aliases, the NX stack,
+and the control-flow property note, then copies the raw self-hosted bytes
+unchanged. The kernel maps those segments directly; startup performs no LZMA
+decoding, address filtering, anonymous executable mapping, or segment copying.
+This deliberately trades the former decimal 100 KB size goal for startup time.
+Receipts retain both the actual size and `compiler_100kb_goal_met`; a larger
+flat compiler never counts as meeting that size goal.
 
-The envelope decompresses the complete unchanged self-hosted ELF into anonymous
-RW/NX memory, reverses the address filter, maps its original ELF
-segments, and only then sets their original final permissions. It jumps to the
-original entry using the original argument/environment stack. It never creates
-an executable file, subprocess, disk cache, or W+X mapping. The compiler's
-source and generated program images are unchanged.
-
-The maintenance build performs ordinary Sovren self-hosting, followed by the
-deterministic envelope stage. Fixed-point verification checks both unchanged
-raw self-hosted bytes and reproducibility of the entire shipped envelope.
-The reported on-disk compiler size includes the decoder, tables, ELF headers
-and compressed payload; unpacked bytes and startup cost are separately recorded.
+Fixed-point verification checks shipped == gen1 == gen2 == gen3. The old
+LZMA/BCJ loader and public-domain 7-Zip 24.09 sources remain here for provenance
+and maintenance decoding of historical artifacts, and are not linked into the
+shipped flat ELF. `UPSTREAM.json` retains original and normalized source hashes.
