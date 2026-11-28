@@ -55,13 +55,21 @@ def expected(cipher):
     return b""
 
 
-def source(cipher, count):
+def source(cipher, count, native=False):
     module, operation, size = OPERATIONS[cipher]
     aux = "ed_init()" if cipher == "ed25519" else "_sov_heap_alloc(256)"
     point = "    poke_byte(msg, 0, 9)\n" if cipher == "x25519" else ""
+    counter = "return hw_cycles()" if native else """sn: 228
+    if arch_arm64() is 1
+        sn: 113
+    if syscall(sn, 1, stamp, 0, 0, 0, 0) is not 0
+        return 0
+    return peek_i64(stamp, 0) * 1000000000 + peek_i64(stamp, 8)"""
     return unsafe_tasks(f"""use {module}
 use sys
 use mem
+counter stamp:
+    {counter}
 probe key msg out aux:
     {operation}
     return 0
@@ -75,6 +83,7 @@ main:
     msg: _sov_heap_alloc(64)
     out: _sov_heap_alloc(64)
     aux: {aux}
+    stamp: _sov_heap_alloc(16)
     i: 0
     as long as i < 64
         poke_byte(key, i, i)
@@ -101,10 +110,10 @@ main:
         if cls is 0
             mem_zero(key, 64)
         atomic_fence()
-        start: hw_cycles()
+        start: counter(stamp)
         probe(key, msg, out, aux)
         atomic_fence()
-        endtime: hw_cycles()
+        endtime: counter(stamp)
         poke_i64(times, i * 9, endtime - start)
         poke_byte(times, i * 9 + 8, cls)
         i: i + 1
@@ -164,7 +173,7 @@ def main():
     os.sched_setaffinity(0, {cpu})
     runner = [] if native else ["qemu-aarch64"]
     before = library_hash()
-    text = source(a.cipher, a.samples)
+    text = source(a.cipher, a.samples, native)
     groups = [[], []]
     rows = []
     with tempfile.TemporaryDirectory(prefix="sovren-arm64-leakage-", dir="/tmp") as scratch:
@@ -199,7 +208,7 @@ def main():
     passed = enough and not drift and (detected if a.cipher == "control" else result["passed"])
     doc = dict(schema=1, cipher=a.cipher, measured_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                native_arm64=native, runner=runner, host=platform.platform(), cpu_pin=cpu,
-               timer="CNTVCT_EL0 ticks; atomic memory fence before each counter read",
+               timer=("CNTVCT_EL0 timer ticks" if native else "CLOCK_MONOTONIC nanoseconds under QEMU") + "; atomic memory fences around each operation",
                threshold_abs_t=4.5, minimum_per_class=a.samples * a.batches // 3,
                source_sha256=hashlib.sha256(text.encode()).hexdigest(),
                compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/arm64/compiler.arm64").read_bytes()).hexdigest(),
@@ -216,4 +225,13 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        # Preserve failed probes for CI review as well as successful samples.
+        if "--output" in sys.argv:
+            target = Path(sys.argv[sys.argv.index("--output") + 1])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(dict(passed=False, error=repr(exc),
+                argv=sys.argv[1:], host=platform.platform()), indent=2) + "\n")
+        raise
