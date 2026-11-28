@@ -99,3 +99,21 @@ upstream corpus, which also includes conflicting RFC 5280/WebPKI expectations
 and ML-DSA cases. ARM64 execution here uses QEMU. These samples apply to their
 recorded compiler/library hashes; subsequent integrated inputs are measured
 separately by R6.
+
+## C5 scope — 2026-11-28
+
+Three CPU-pinned QEMU samples passed all six emitted ARM64 operation screens
+and their deliberate leakage controls (21/21 checks). Operations cover AES-128
+key expansion/encryption, ChaCha20, Poly1305, SHA-256, X25519 with a public base
+point, and Ed25519 public-key derivation. Raw Welch and centered second-moment
+tests use |t| < 4.5, 2,048 measurements per algorithm/sample, and lossless
+duration/class traces. The native `linux-arm64` CI lane requests 32,768
+measurements per algorithm and uploads all results, including failures.
+
+`tools/fast/evidence/C5-2026-11-28.json` records the three local samples and
+native CI dispatch `46161075376`. That dispatch was queued without an assigned
+runner when recorded, so this evidence supplies no native ARM64 qualification.
+The emulator uses CLOCK_MONOTONIC nanoseconds because this host's emulated
+CNTVCT readings were occasionally nonmonotonic. Native probes use a serialized
+DSB/ISB/CNTVCT reader in a private W^X page; its units are timer ticks, not core
+cycles. Bounded timing screens do not prove constant-time behavior.
