@@ -964,7 +964,7 @@ def case_jobs(cc, directory):
     executions.append(checked_image(trace_output, "trace-j4"))
     raw_trace = trace_path.read_text()
     trace = complete_strace_calls(raw_trace)
-    fork_pids, waited_pids, memfd_count = set(), set(), 0
+    fork_pids, waited_pids, memfd_pids, memfd_count = set(), set(), set(), 0
     active, maximum_active = set(), 0
     write_paths, read_paths, forbidden = set(), set(), []
     open_calls, openat_calls = 0, 0
@@ -989,6 +989,9 @@ def case_jobs(cc, directory):
         if "memfd_create(" in line and '"sovren-compile"' in line:
             if returned:
                 memfd_count += 1
+                entry = re.match(r"^(\d+)\s+", line)
+                if entry:
+                    memfd_pids.add(int(entry.group(1)))
         match = opened.search(line)
         if not match:
             continue
@@ -1034,28 +1037,35 @@ def case_jobs(cc, directory):
         raise CheckFailed("trace did not show the specified output as the only disk write")
     if len(fork_pids) < 4 or memfd_count < 4:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
-    affinity_masks, unfinished_affinity = {}, {}
+    affinity_masks = {}
     for line in trace.splitlines():
         entry = re.match(r'^(\d+)\s+(.*)', line)
-        if not entry or int(entry.group(1)) not in fork_pids:
+        if not entry:
             continue
         pid, call = int(entry.group(1)), entry.group(2)
-        if call.startswith('sched_setaffinity(') and '<unfinished ...>' in call:
-            unfinished_affinity[pid] = call.split('<unfinished ...>')[0]
-            continue
-        if call.startswith('<... sched_setaffinity resumed>'):
-            call = unfinished_affinity.pop(pid, '') + call.split('resumed>', 1)[1]
         match = re.match(r'sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\s*\)\s*=\s*0', call)
         if match:
             affinity_masks.setdefault(pid, []).append(
                 [int(cpu) for cpu in match.group(1).split()])
-    if len(affinity_masks) != 4:
-        raise CheckFailed(f'expected placement/restoration for four compile workers, got {affinity_masks}')
-    for pid, masks in affinity_masks.items():
-        if len(masks) != 2 or len(masks[0]) != 1 or masks[1] != affinity_cpus:
-            raise CheckFailed(f'worker {pid} did not restore the caller CPU mask: {masks}')
-        if not set(masks[0]) <= set(affinity_cpus):
-            raise CheckFailed(f'worker {pid} placed outside caller CPU mask: {masks}')
+    compile_worker_masks = {
+        pid: affinity_masks[pid] for pid in sorted(fork_pids & affinity_masks.keys())
+    }
+    if len(compile_worker_masks) != 4:
+        raise CheckFailed(f'expected four compile workers to restore caller affinity, got {compile_worker_masks}')
+    for pid, masks in compile_worker_masks.items():
+        if masks != [affinity_cpus]:
+            raise CheckFailed(f'worker {pid} did not restore the caller CPU mask after fork: {masks}')
+    if len(memfd_pids) != 1:
+        raise CheckFailed(f'expected one parent creating compile memfds, got {memfd_pids}')
+    parent_pid = next(iter(memfd_pids))
+    parent_masks = affinity_masks.get(parent_pid, [])
+    if len(parent_masks) != 8:
+        raise CheckFailed(f'expected four parent pre-fork placements and restorations, got {parent_masks}')
+    for i in range(0, 8, 2):
+        if len(parent_masks[i]) != 1 or parent_masks[i + 1] != affinity_cpus:
+            raise CheckFailed(f'parent did not restore caller affinity after worker fork {i // 2}: {parent_masks}')
+        if not set(parent_masks[i]) <= set(affinity_cpus):
+            raise CheckFailed(f'parent selected an initial worker CPU outside caller mask: {parent_masks[i]}')
     link_workers = len(fork_pids) - memfd_count
     if link_workers < 3:
         raise CheckFailed(
@@ -1113,8 +1123,10 @@ def case_jobs(cc, directory):
             "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
             "worker_memfds": memfd_count,
             "parallel_link_workers": link_workers,
-            "compile_worker_affinity_masks": {str(pid): masks for pid, masks in affinity_masks.items()},
+            "compile_worker_affinity_masks": {str(pid): masks for pid, masks in compile_worker_masks.items()},
+            "parent_prefork_affinity_masks": {str(parent_pid): parent_masks},
             "workers_restore_caller_affinity_after_initial_placement": True,
+            "parent_restores_caller_affinity_after_each_fork": True,
             "maximum_live_unreaped_workers": maximum_active,
             "write_paths": sorted(write_paths), "read_paths": sorted(read_paths),
             "only_output_and_its_atomic_temp_file_written": True,
