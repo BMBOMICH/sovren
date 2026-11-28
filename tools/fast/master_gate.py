@@ -768,8 +768,8 @@ def c_hardening_pe(tmp: Path) -> tuple[str, str]:
     sect, file_align = struct.unpack_from("<II", b, lfanew + 24 + 32)
     machine = struct.unpack_from("<H", b, lfanew + 4)[0]
     bad = []
-    if dllchar != 0x160:
-        bad.append(f"DllCharacteristics={dllchar:#x} (N39)")
+    if dllchar != 0x4160:
+        bad.append(f"DllCharacteristics={dllchar:#x} (N39; require ASLR, NX, high-entropy VA, and CFG)")
     if (sect, file_align) != (0x1000, 0x200):
         bad.append(f"alignment {sect:#x}/{file_align:#x} (N39)")
     d = f"machine={machine:#x} dllchar={dllchar:#x} align={sect:#x}/{file_align:#x}"
