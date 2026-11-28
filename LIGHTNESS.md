@@ -71,3 +71,30 @@ distinct from the older INT 0x60 ABI model and does not certify compilation
 or runtime security on MenuetOS. Exact commands, SDK results, image hashes
 and the reviewed desktop screenshot are pinned in
 tools/fast/evidence/Z5-2026-11-28.json.
+
+
+## Z7 - compact semantic Wasm roots
+
+Constant integer prints and returns are lowered from verified semantic IR,
+without embedding a guest x86 image or matching source text. Calls, loops,
+mutable values and unknown effects retain the full translator. The ten
+profiles retain their memory, threads, WASI, text and component contracts.
+Hello is 173 B on the ordinary binary profiles, 177 B on WASI/shared-memory,
+176 B on memory64 and 365 B as WAT. The component retains its established
+45,490-byte Preview1 ABI adapter; this signature-independent wrapper overhead
+is reported in the complete file size.
+
+The Z7 receipt records all 31 fresh native-process hello samples per profile
+on one pinned WSL2 logical CPU. Medians are 0.750-1.789 ms, below the 3-5 ms
+upper performance band. Functional timeout-supervisor timings are retained
+separately. All ten profiles pass deterministic validation, fallback byte
+comparisons against the independent C oracle and 63 engine fixtures; a
+four-worker shared-memory run reaches 4,000 atomic increments.
+
+Protected guest frames retain a cryptographically seeded, nonzero cookie,
+published atomically to prevent shared-worker races. Refused entropy traps.
+Linux auxiliary-vector, prctl and seccomp setup cannot run inside a Wasm
+instance; the backend uses engine randomness and memory isolation instead.
+The atomic opcode fixture uses a reserved guest page and does not certify
+Linux allocator/TLS startup on Wasm. Run tools/fast/z7_gate.py to reproduce
+the receipt at tools/fast/evidence/Z7-2026-11-28.json.

@@ -67,19 +67,43 @@ def frontend_policy(core):
  # The combined pure-Sovren writer exceeds the historical dynamic bootstrap
  # buffer before legacy emitters can grow it. Keep this target within the
  # existing fixed-layout ceiling without changing other compiler targets.
- old="    CODE_CAP: 67108864\n    code: p3_region(0,0,CODE_CAP)"
- new="    CODE_CAP: 268435456\n    code: p3_region(0,0,CODE_CAP)"
+ old="    CODE_CAP: 67108864\n    code: p3_initial(CODE_CAP)"
+ new="    CODE_CAP: 268435456\n    code: p3_initial(CODE_CAP)"
  if core.count(old)!=1:raise ValueError("dynamic code-capacity initializer changed")
  core=core.replace(old,new,1)
  core=replace_task(core,"main",lambda body:body.replace("  simd_off: 0\n","  simd_off: 1\n",1).replace("  dummy: dce_scan(nlen)\n","  dummy: dce_scan(nlen)\n  buf_on: 0\n",1))
  core=replace_task(core,"emit_simd",lambda body:body.replace("      dummy: emit_bcopy()\n","      dummy: emit_bcopy()\n      dummy: wb_emit_sse_eq()\n",1))
+ # Linux prctl/seccomp cannot install a policy inside a Wasm instance.
+ # The engine owns memory isolation and the checked host import surface.
+ core=replace_task(core,"emit_coresec",lambda _:"""emit_coresec:
+  sec_at: clen
+  dummy: emit_hex("f30f1efac3",5)
+  return 0
+""")
+ # Wasm has no Linux auxiliary vector. Retain protected guest frames and
+ # seed them from the engine's cryptographic random bridge, failing closed.
+ core=replace_task(core,"emit_canary_seed",lambda _:"""emit_canary_seed:
+  seed_at: clen
+  # Publish one nonzero cookie atomically for shared-memory engine workers.
+  dummy: emit_hex("f30f1efa575652514883ec104889e7be0800000031d2b83e0100000f054883f80874074885c074020f0b488b14244885d275020f0b31c0f0480fb115",60)
+  dummy: rf_add(canary_data())
+  dummy: emit_hex("4883c410595a5e5fc3",9)
+  return 0
+""")
  return core+"\n"+(ROOT/"tools/fast/wasm_simd.sov").read_text()
-def source_for(variant):
+def read_core():
  core=(ROOT/"tools/fast/native_core.sov").read_text()
+ return re.sub(r"(?m)^include ([^\n]+)$",lambda m:(ROOT/"tools/fast"/m[1]).read_text(),core)
+def source_for(variant):
+ core=read_core()
  # Static translator handles SSE2, not VEX. This is the existing scalar
  # lowering decision, made by this backend rather than a new user mode.
  core=frontend_policy(core)
- core=replace_task(core,"close_task",lambda body:body.replace("  if lower_ir_x64() is 1\n","  dummy: wb_fast_capture()\n  if lower_ir_x64() is 1\n",1))
+ def capture(body):
+  needle="  if p3ct_async is 0 and lower_ir_x64() is 1\n"
+  if body.count(needle)!=1:raise ValueError("verified IR close seam changed")
+  return body.replace(needle,"  dummy: wb_fast_capture()\n"+needle,1)
+ core=replace_task(core,"close_task",capture)
  writer="""write_image_fd fd csz dsz:
   fast: wb_fast_write(fd,VARIANT)
   if fast is 1
@@ -144,7 +168,16 @@ def source_for(variant):
     i: i + 1
   return 0
 """)
- return core+"\n"+HELPERS+"\n"+backend+"\n"+(ROOT/"tools/fast/wasm_ir.sov").read_text()
+ # Reuse the adapter's exact bytes through a bounded lazy initializer.
+ init=backend[backend.index("wb_init:"):].splitlines()
+ chunks=[];active=False
+ for line in init:
+  if line.startswith("  wb_g_wasm_component_prefix:") or line.startswith("  wb_g_wasm_component_suffix:"):active=True
+  elif active and not line.startswith("  dummy: wb_hex("):active=False
+  if active:chunks.append(line)
+ if len(chunks)<300:raise ValueError("component adapter initialization seam changed")
+ lazy="wf_component_init:\n"+"\n".join(chunks)+"\n  return 0\n"
+ return core+"\n"+HELPERS+"\n"+backend+"\n"+(ROOT/"tools/fast/wasm_ir.sov").read_text()+"\n"+lazy
 
 def build(profile,output):
  source=source_for(PROFILES[profile])
