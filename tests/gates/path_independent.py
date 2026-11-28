@@ -22,7 +22,7 @@ SOURCE = b'main:\n    print "path-independent"\n'
 TARGETS = (
     ('ELF-x86_64', 'compilers/linux/compiler', b'\x7fELF'),
     ('PE-ARM64', 'compilers/windows/arm64/compiler', b'MZ'),
-    ('Mach-O-macos-dylib', 'compilers/apple/macos-dynamic-library/compiler', b'\xcf\xfa\xed\xfe'),
+    ('Mach-O-macos', 'compilers/apple/macos/compiler', b'\xcf\xfa\xed\xfe'),
     ('Wasm32', 'compilers/webassembly/wasm32-unknown-unknown/compiler', b'\x00asm'),
 )
 

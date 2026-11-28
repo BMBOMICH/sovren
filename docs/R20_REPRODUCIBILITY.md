@@ -2,7 +2,7 @@
 
 `tests/gates/path_independent.py` checks that output bytes do not depend on the
 current working directory or output filename for four representative compiler
-profiles: x86-64 ELF, ARM64 PE, macOS Mach-O dynamic library, and Wasm32. It
+profiles: x86-64 ELF, ARM64 PE, macOS Mach-O executable, and Wasm32. It
 runs each checked-in target compiler directly three times. Each run compiles
 the same source bytes three times from separate directories to different
 relative output names. The gate checks each format's magic and compares the
