@@ -33,3 +33,34 @@ poke_u32 p off v:
 htons v:
     unsafe:
         return (v % 256) * 256 + (v / 256)
+
+# Format into caller-owned storage (including the terminator), returning the
+# byte length or -1 for insufficient capacity. No heap allocation or cache.
+# The negative-domain division also represents INT64_MIN without negating it.
+num_text_into destination capacity n:
+    unsafe:
+        if capacity <= 0
+            return 0 - 1
+        x: n
+        if x > 0
+            x: 0 - x
+        end: capacity - 1
+        position: end
+        poke_byte(destination, end, 0)
+        as long as 1
+            if position <= 0
+                return 0 - 1
+            digit: 0 - (x % 10)
+            position: position - 1
+            poke_byte(destination, position, 48 + digit)
+            x: x / 10
+            if x is 0
+                leave
+        if n < 0
+            if position <= 0
+                return 0 - 1
+            position: position - 1
+            poke_byte(destination, position, 45)
+        length: end - position
+        _sov_mem_copy(destination, destination + position, length + 1)
+        return length

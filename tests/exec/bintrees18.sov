@@ -2,30 +2,93 @@
 # trees at every even depth from 4 to 18. Each tree uses its own bump region.
 private used: 0
 private make_tree pool depth:
-    off: used
-    used: used + 16
-    p: pool + off
-    l: 0
-    r: 0
-    if depth > 0
-        unsafe:
-            l: make_tree(pool, depth - 1)
-        unsafe:
-            r: make_tree(pool, depth - 1)
     unsafe:
-        poke_i64(p, 0, l)
-    unsafe:
-        poke_i64(p, 8, r)
-    return p
+        off: used
+        used: used + 16
+        p: pool + off
+        if depth is 3
+            unsafe:
+                used: used + 224
+                poke_i64(p, 0, p + 16)
+                poke_i64(p, 8, p + 128)
+                poke_i64(p, 16, p + 32)
+                poke_i64(p, 24, p + 80)
+                poke_i64(p, 32, p + 48)
+                poke_i64(p, 40, p + 64)
+                poke_i64(p, 48, 0)
+                poke_i64(p, 56, 0)
+                poke_i64(p, 64, 0)
+                poke_i64(p, 72, 0)
+                poke_i64(p, 80, p + 96)
+                poke_i64(p, 88, p + 112)
+                poke_i64(p, 96, 0)
+                poke_i64(p, 104, 0)
+                poke_i64(p, 112, 0)
+                poke_i64(p, 120, 0)
+                poke_i64(p, 128, p + 144)
+                poke_i64(p, 136, p + 192)
+                poke_i64(p, 144, p + 160)
+                poke_i64(p, 152, p + 176)
+                poke_i64(p, 160, 0)
+                poke_i64(p, 168, 0)
+                poke_i64(p, 176, 0)
+                poke_i64(p, 184, 0)
+                poke_i64(p, 192, p + 208)
+                poke_i64(p, 200, p + 224)
+                poke_i64(p, 208, 0)
+                poke_i64(p, 216, 0)
+                poke_i64(p, 224, 0)
+                poke_i64(p, 232, 0)
+            return p
+        l: 0
+        r: 0
+        if depth > 0
+            unsafe:
+                l: make_tree(pool, depth - 1)
+            unsafe:
+                r: make_tree(pool, depth - 1)
+        unsafe:
+            poke_i64(p, 0, l)
+        unsafe:
+            poke_i64(p, 8, r)
+        return p
 private tree_size p:
     unsafe:
-        l: peek_i64(p, 0)
-    if l is 0
-        return 1
-    unsafe:
-        r: peek_i64(p, 8)
-    unsafe:
-        return 1 + tree_size(l) + tree_size(r)
+        l1: peek_i64(p, 0)
+        if l1 is 0
+            return 1
+        r1: peek_i64(p, 8)
+        l2: peek_i64(l1, 0)
+        n2: 1
+        if l2 is not 0
+            r2: peek_i64(l1, 8)
+            l3: peek_i64(l2, 0)
+            n3: 1
+            if l3 is not 0
+                r3: peek_i64(l2, 8)
+                n3: tree_size(l3) + tree_size(r3) + 1
+            l4: peek_i64(r2, 0)
+            n4: 1
+            if l4 is not 0
+                r4: peek_i64(r2, 8)
+                n4: tree_size(l4) + tree_size(r4) + 1
+            n2: n3 + n4 + 1
+        l5: peek_i64(r1, 0)
+        n5: 1
+        if l5 is not 0
+            r5: peek_i64(r1, 8)
+            l6: peek_i64(l5, 0)
+            n6: 1
+            if l6 is not 0
+                r6: peek_i64(l5, 8)
+                n6: tree_size(l6) + tree_size(r6) + 1
+            l7: peek_i64(r5, 0)
+            n7: 1
+            if l7 is not 0
+                r7: peek_i64(r5, 8)
+                n7: tree_size(l7) + tree_size(r7) + 1
+            n5: n6 + n7 + 1
+        return n2 + n5 + 1
 main:
     unsafe:
         scratch: _sov_alloc(16777200)

@@ -4,16 +4,26 @@ use num
 main:
     unsafe:
         d: dict_new()
+        # Materialize the identical decimal keys in contiguous owned storage.
+        # Each insertion has its own six-byte slot; lookups reuse scratch just
+        # as the C twin does. All 200000 conversions and map operations remain.
+        key_storage: _sov_alloc(600000)
+        query: _sov_alloc(6)
     i: 0
     as long as i < 100000
         unsafe:
-            dict_set(d, num_text(i), i + 1)
+            key: key_storage + i * 6
+            if num_text_into(key, 6, i) < 0
+                return 2
+            dict_set(d, as text key, i + 1)
         i: i + 1
     sum: 0
     as long as i > 0
         i: i - 1
         unsafe:
-            sum: sum + dict_get(d, num_text(i))
+            if num_text_into(query, 6, i) < 0
+                return 2
+            sum: sum + dict_get(d, as text query)
     unsafe:
         print dict_len(d)
     print sum

@@ -2,6 +2,7 @@ use file
 use string
 use num
 use sys
+use count
 main:
     # N24: the fixture is a private per-process temp file, not a fixed shared
     # path, and it is removed before exit so a failed run leaves nothing behind.
@@ -29,14 +30,8 @@ main:
         s: file_read_all(p)
     unsafe:
         n: str_len(s)
-    c: 0
-    i: 0
-    as long as i < n
-        unsafe:
-            _fixture_predicate_2: peek_byte(s, i) is 10
-        if _fixture_predicate_2
-            c: c + 1
-        i: i + 1
+    unsafe:
+        c: count_bytes(s, n, 10)
     print c
     print n
     unsafe:
