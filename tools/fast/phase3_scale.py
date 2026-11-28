@@ -853,6 +853,26 @@ def case_visibility(cc, directory):
     }
 
 
+
+def complete_strace_calls(trace):
+    """Rejoin syscalls split by strace while concurrently tracing children."""
+    pending, lines = {}, []
+    for line in trace.splitlines():
+        entry = re.match(r"^(\d+)\s+(.*)", line)
+        if entry:
+            pid, call = entry.groups()
+            if "<unfinished ...>" in call:
+                pending[pid] = line.split("<unfinished ...>", 1)[0]
+                continue
+            resumed = re.match(r"<\.\.\. (\w+) resumed>(.*)", call)
+            if resumed and pid in pending:
+                line = pending.pop(pid) + resumed.group(2)
+        lines.append(line)
+    if pending:
+        raise CheckFailed(f"unfinished traced syscalls at compiler exit: {pending}")
+    return "\n".join(lines)
+
+
 def case_jobs(cc, directory):
     # Eight retained parameter-dependent tasks exercise parsing, dominance,
     # definite assignment, optimization and native emission. The larger CFG
@@ -940,7 +960,8 @@ def case_jobs(cc, directory):
         "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
     ], timeout_seconds=60)
     executions.append(checked_image(trace_output, "trace-j4"))
-    trace = trace_path.read_text()
+    raw_trace = trace_path.read_text()
+    trace = complete_strace_calls(raw_trace)
     fork_pids, waited_pids, memfd_count = set(), set(), 0
     active, maximum_active = set(), 0
     write_paths, read_paths, forbidden = set(), set(), []
@@ -1082,6 +1103,10 @@ def case_jobs(cc, directory):
         ),
         "execution_runs": executions, "traced_compile": traced,
         "trace_evidence": {
+            "trace_sha256": hashlib.sha256(raw_trace.encode()).hexdigest(),
+            "raw_trace_lines": len(raw_trace.splitlines()),
+            "completed_trace_lines": len(trace.splitlines()),
+            "split_syscalls_reassembled": True,
             "open_calls": open_calls, "openat_calls": openat_calls,
             "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
             "worker_memfds": memfd_count,
