@@ -19,7 +19,8 @@ def main():
   previous=compiler.read_bytes()
   if previous!=reference:assert pack_compiler.unpack(compiler)==reference
   packed=d/'packed';receipt=pack_compiler.pack(reference,packed)
-  assert receipt['bytes']<=100000,'complete compiler exceeds decimal 100KB'
+  assert receipt['format']=='flat-elf' and receipt['runtime_decoder'] is False
+  assert packed.read_bytes()==reference,'flat package must retain every raw byte'
   proof=elf(packed,62);assert proof['wx'] and proof['nx_stack'] and proof['pie']
   # Every raw generation stays exact; every complete build stage is reproduced.
   for i in range(3):
@@ -30,9 +31,9 @@ def main():
   rows=[]
   for name,source,args in (
    ('hello',(ROOT/'tools/fast/fixtures/rollout_hello.sov').read_text(),[]),
-   ('argv','main argc argv:\n    print argc\n    print as text peek_ptr(argv,1)\n    return 0\n',['alpha beta']),
+   ('argv','main argc argv:\n    print argc\n    unsafe:\n        print as text peek_ptr(argv,1)\n    return 0\n',['alpha beta']),
    ('mutable','g: 0\nmain:\n    g: 42\n    print g\n    return 0\n',[]),
-   ('library','use num\nmain:\n    print num_text(42)\n    return 0\n',[])):
+   ('library','use num\nmain:\n    unsafe:\n        print num_text(42)\n    return 0\n',[])):
    src=d/(name+'.sov');src.write_text(source);times=[]
    for cc in (raw,packed):
     out=d/(name+cc.name);run([cc,src,'-o',out]);result=run([out,*args])

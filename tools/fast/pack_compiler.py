@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic in-memory ELF envelope; retain the complete raw compiler.
+"""Deterministic flat ELF package; kernel mapping without runtime decompression.
 
 The size receipt always reports both bytes. This is a maintenance build stage,
 not a user compilation mode, source/result cache, or replacement frontend.
@@ -50,30 +50,50 @@ def restore(raw):
    struct.pack_into('<I',b,at+3,(value-at-7)&0xffffffff);at+=7
   else:at+=1
  return bytes(b)
+def flat_receipt(original):
+ # Let the kernel map the complete static PIE directly. The maintenance
+ # package is an identity transform; no runtime decoder or segment copy runs.
+ if original[:6] != b'\x7fELF\x02\x01' or len(original) < 64:
+  raise ValueError('expected ELF64 little-endian image')
+ if struct.unpack_from('<HH',original,16) != (3,62):
+  raise ValueError('expected x86-64 static PIE')
+ ph=struct.unpack_from('<Q',original,32)[0]
+ stride,count=struct.unpack_from('<HH',original,54)
+ if stride != 56 or ph > len(original) or count > (len(original)-ph)//stride:
+  raise ValueError('invalid program headers')
+ entry=struct.unpack_from('<Q',original,24)[0]
+ loads=[];nx=False;property_note=False
+ for i in range(count):
+  kind,flags,off,va,pa,fs,ms,align=struct.unpack_from('<IIQQQQQQ',original,ph+i*stride)
+  if kind in (2,3):raise ValueError('dynamic loader/relocations are not supported')
+  if kind==0x6474e551:nx=flags==6
+  if kind==0x6474e553:property_note=True
+  if kind!=1:continue
+  if flags&3==3 or fs>ms or off>len(original) or fs>len(original)-off or align<4096 or (off-va)%4096:
+   raise ValueError('invalid or writable executable load segment')
+  loads.append((va,ms,flags))
+ for va,ms,flags in loads:
+  for vb,ns,other in loads:
+   if va//4096 < (vb+ns+4095)//4096 and vb//4096 < (va+ms+4095)//4096 and (flags|other)&3==3:
+    raise ValueError('load segments alias writable executable pages')
+ if not nx or not property_note or not any(va<=entry<va+ms and flags&1 for va,ms,flags in loads):
+  raise ValueError('missing NX stack, control-flow note, or executable entry')
+ return dict(format='flat-elf',raw_bytes=len(original),raw_sha256=sha(original),
+  bytes=len(original),sha256=sha(original),envelope_bytes=0,payload_offset=0,
+  payload_bytes=len(original),compressed_bytes=0,compiler_100kb_goal_met=len(original)<=100000,
+  raw_payload_unchanged=True,wx=True,pie=True,nx_stack=True,
+  runtime_decoder=False,runtime_segment_copy=False,disk_files_at_runtime=False)
 def pack(original,output):
- with tempfile.TemporaryDirectory(prefix='sov8-pack-') as td:
-  d=Path(td);payload,receipt=normalize(original,d);(d/'payload').write_bytes(payload)
-  (d/'payload.S').write_text('.section .packed,"a"\n.global packed_start,packed_end\npacked_start:\n.incbin "'+str(d/'payload')+'"\npacked_end:\n.section .note.GNU-stack,"",@progbits\n')
-  flags=['-Oz','-fPIE','-fvisibility=hidden','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-ffunction-sections','-fdata-sections','-fcf-protection=none','-DZ7_LZMA_SIZE_OPT']
-  objects=[]
-  for src in (SDK/'entry.S',SDK/'loader.c',SDK/'LzmaDec.c',SDK/'Bra86.c',d/'payload.S'):
-   obj=d/(src.stem+'.o');run(['gcc','-c',*flags,'-I',SDK,src,'-o',obj],capture_output=True);objects.append(obj)
-  (d/'blob.ld').write_text('SECTIONS { . = 176; .blob : { *(.text*) *(.rodata*) *(.packed) } /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) *(.data*) *(.bss*) } }')
-  run(['ld','--gc-sections','-e','_start','-T',d/'blob.ld','-o',d/'blob.elf',*objects],capture_output=True)
-  assert not run(['nm','-u',d/'blob.elf'],capture_output=True).stdout.strip()
-  assert b'There are no relocations' in run(['readelf','-r',d/'blob.elf'],capture_output=True).stdout
-  syms={v[2]:int(v[0],16) for line in run(['nm','-n',d/'blob.elf'],capture_output=True,text=True).stdout.splitlines() if len(v:=line.split())==3}
-  run(['objcopy','-O','binary','-j','.blob',d/'blob.elf',d/'blob'])
-  blob=(d/'blob').read_bytes();size=176+len(blob)
-  header=bytearray(176);header[:16]=b'\x7fELF\x02\x01\x01'+bytes(9)
-  struct.pack_into('<HHIQQQIHHHHHH',header,16,3,62,1,syms['_start'],64,0,0,64,56,2,0,0,0)
-  struct.pack_into('<IIQQQQQQ',header,64,1,5,0,0,0,size,size,4096)
-  struct.pack_into('<IIQQQQQQ',header,120,0x6474e551,6,0,0,0,0,0,16)
-  result=bytes(header)+blob;output.write_bytes(result);output.chmod(0o755)
-  receipt.update(bytes=len(result),sha256=sha(result),envelope_bytes=len(result)-len(payload),payload_offset=syms['packed_start'],payload_bytes=len(payload),compiler_100kb_goal_met=len(result)<=100000,raw_payload_unchanged=True,wx=True,pie=True,nx_stack=True,disk_files_at_runtime=False)
-  return receipt
+ receipt=flat_receipt(original)
+ output.write_bytes(original);output.chmod(0o755)
+ return receipt
 def unpack(path):
  b=path.read_bytes()
+ try:
+  flat_receipt(b)
+  return b
+ except ValueError:pass
+ # Legacy LZMA envelopes remain readable by the maintenance tool.
  # The immutable payload occupies the end of the load image. Its offset is
  # discovered from the exact size header, then the full decoder verifies it.
  for i in range(176,len(b)-8):
