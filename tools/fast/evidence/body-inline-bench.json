@@ -1,0 +1,48 @@
+{
+  "source": "choose x mode:\n    if mode is 1\n        return x + 7\n    return x * 3\nkernel n:\n    total: 0\n    i: 0\n    as long as i < n\n        total: total + choose(i,band(i,1))\n        i: i + 1\n    return total\nmain:\n    clock: _sov_alloc(16)\n    out: _sov_alloc(16)\n    dummy: syscall(228,1,clock,0,0,0,0)\n    start: peek_i64(clock,0) * 1000000000 + peek_i64(clock,8)\n    result: kernel(2000000)\n    dummy: syscall(228,1,clock,0,0,0,0)\n    elapsed: peek_i64(clock,0) * 1000000000 + peek_i64(clock,8) - start\n    poke_i64(out,0,elapsed)\n    poke_i64(out,8,result)\n    dummy: syscall(1,1,out,16,0,0,0)\n",
+  "source_sha256": "22a0953d9973cae4c0e54c0bbaced497d0088b3959bebb65237181c0846f18b3",
+  "twin": "#include <stdint.h>\n#include <unistd.h>\n#include <time.h>\nstatic int64_t choose(int64_t x,int64_t mode){if(mode==1)return x+7;return x*3;}\n__attribute__((noinline,noipa)) static int64_t kernel(int64_t n){int64_t s=0;for(int64_t i=0;i<n;i++)s+=choose(i,i&1);return s;}\nstatic int64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ll+t.tv_nsec;}\nint main(){int64_t start=now(),v=kernel(2000000),out[2]={now()-start,v};write(1,out,sizeof out);}\n",
+  "twin_sha256": "1fd065e2217a252e3ed20f86dccd358d0aff6aa0bf8789c17fa1c47ac2552b12",
+  "compiler_sha256": "171cf581c771db37181e3d7c27f3814ee33808d3f21b8afbd03d555dec93c31d",
+  "scope": "kernel only; fresh serial alternating pinned processes; full i64 checksum verified",
+  "expected": 4000004000000,
+  "samples_ns": {
+    "baseline": [
+      8755496,
+      8645696,
+      8707296,
+      10123696,
+      8779097,
+      10518896,
+      8507396
+    ],
+    "candidate": [
+      6856797,
+      6051898,
+      5839398,
+      5383898,
+      6001997,
+      6311197,
+      6749497
+    ],
+    "gcc": [
+      367500,
+      378500,
+      441600,
+      367300,
+      358600,
+      358700,
+      358599
+    ]
+  },
+  "median_us": {
+    "baseline": 8755.496,
+    "candidate": 6051.898,
+    "gcc": 367.3
+  },
+  "image_bytes": {
+    "baseline": 17771,
+    "candidate": 17824,
+    "gcc": 16088
+  }
+}

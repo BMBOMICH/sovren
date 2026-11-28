@@ -1,23 +1,130 @@
-name: Security floor CI
+name: sovren CI
 on:
   push:
+    branches: [main, master, 'item/**']
+    tags: ['v*']
   pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      dedicated_hardware:
+        description: Run registered 8-core and CET self-hosted lanes on the default branch
+        type: boolean
+        default: false
 permissions:
   contents: read
+concurrency:
+  group: sovren-ci-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  linux-security:
+  native-fleet:
+    uses: ./.github/workflows/verify-fleet.yml
+
+  guest-os:
+    uses: ./.github/workflows/verify-guest-os.yml
+    with:
+      serenity: ${{ vars.SERENITY_CI_IMAGE_URL != '' && vars.SERENITY_CI_IMAGE_SHA256 != '' }}
+      sovrenos: ${{ vars.SOVRENOS_CI_INPUTS_URL != '' && vars.SOVRENOS_CI_INPUTS_SHA256 != '' }}
+
+  hardware:
+    uses: ./.github/workflows/verify-hardware.yml
+    with:
+      dedicated_hardware: ${{ github.event_name == 'workflow_dispatch' && inputs.dedicated_hardware }}
+
+  android-qemu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - name: Verify the cache-free security gates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install the ARM64 user-mode runtime and host sysroot
         run: |
-          chmod +x compilers/linux/compiler
-          taskset -c 0 python3 tools/fast/fast_verify.py
-      - name: Repeat the P1 signal gate on a pinned CPU
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user gcc-aarch64-linux-gnu util-linux
+      - name: Build and run the Android ARM64 target under QEMU
+        run: python3 -B tools/verification/android_qemu.py --output android-qemu.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-arm64-qemu-user
+          path: android-qemu.json
+          if-no-files-found: error
+
+  wasm-node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Node and the WASI binary validator
         run: |
-          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py
-          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py
-          taskset -c 0 python3 tests/gates/security_p1_signal_gate.py
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nodejs wabt util-linux
+      - name: Build and instantiate the WASI module in Node
+        run: python3 -B tools/verification/wasm_node.py --output wasm-node.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wasm-node-runtime
+          path: wasm-node.json
+          if-no-files-found: error
+
+  full-sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Preserve exact repository bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install complete verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user gcc clang binutils python3 python3-mpmath strace util-linux nodejs libssl-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libmpfr6 wabt
+          chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
+      - name: Run the complete cold verification suite
+        run: sh tools/verification/verify.sh
+      - name: Require reproducible generated release documents
+        run: |
+          python3 -B tools/verification/render.py --evidence tools/fast/evidence/final-suite.json --check
+          git diff --exit-code -- SYNTAX.md TARGETS.md FINAL_VERIFICATION_MATRIX.md MULTI_TARGET_ROLLOUT.md FINAL_SHA256_MANIFEST.md THREAT_MODEL.md README.md VERIFICATION.md release-files.json sovren-libraries.lock sovren-libraries/registry.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: full-verification-evidence
+          path: tools/fast/evidence/final-suite.json
+          if-no-files-found: error
+
+  windows-package:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Preserve exact repository bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Native PowerShell installation and PE execution
+        run: python -B tools/verification/native_windows.py --output native-windows.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-windows-package-evidence
+          path: native-windows.json
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

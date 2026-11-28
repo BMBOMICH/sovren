@@ -1,21 +1,33 @@
 use f64
 use num
+# C3b-2: the hot loop is its own task, so the linear IR lowering owns it.
+# `main` still allocates and fills its inputs, which keeps it on the legacy
+# parser emitter; the 3,000,000 multiply-adds all run inside `dot`.
+dot a b n:
+    s: 0
+    i: 0
+    as long as i < n
+        unsafe:
+            s: f64_add(s, f64_mul(peek_i64(a, i * 8), peek_i64(b, i * 8)))
+        i: i + 1
+    return s
 main:
-    a: _sov_heap_alloc(80016)
-    b: _sov_heap_alloc(80016)
+    unsafe:
+        a: _sov_heap_alloc(80016)
+    unsafe:
+        b: _sov_heap_alloc(80016)
     i: 0
     as long as i < 10000
-        dummy: poke_i64(a, 16 + i * 8, f64_from_frac(i + 1, 7))
-        dummy: poke_i64(b, 16 + i * 8, f64_from_frac(i + 3, 11))
+        unsafe:
+            dummy: poke_i64(a, 16 + i * 8, f64_from_frac(i + 1, 7))
+        unsafe:
+            dummy: poke_i64(b, 16 + i * 8, f64_from_frac(i + 3, 11))
         i: i + 1
     acc: F64C_ONE
     r: 0
     as long as r < 300
-        s: 0
-        i: 0
-        as long as i < 10000
-            s: f64_add(s, f64_mul(peek_i64(a, 16 + i * 8), peek_i64(b, 16 + i * 8)))
-            i: i + 1
-        acc: f64_add(acc, s)
+        unsafe:
+            acc: f64_add(acc, dot(a + 16, b + 16, 10000))
         r: r + 1
-    print num_text(f64_to_i64(acc))
+    unsafe:
+        print num_text(f64_to_i64(acc))

@@ -1,0 +1,123 @@
+{
+  "milestone": "Leap 6: eliminate the pointer-difference divide-by-element-size and fold constant multipliers",
+  "date": "2026-11-16",
+  "scope": "Two exact folds: (1) the transpiler no longer emits wrap_div(X,1) for byte-pointer differences, (2) wrap_mul with any literal now lowers to one imul.",
+
+  "measurement_first": {
+    "requested_cut_1_direct_local_rhs": {
+      "prior_state": "already implemented and exercised: comparison_expr, cond_chain and pf_builtin_call all have leaf_local_rhs / emit_reg_slot / emit_cmp_rax(pin) fast paths, which is what took push %rax from 10,631 to 5,321 over Leaps 3-5",
+      "what_actually_remains": "the 4,934 non-call push/pop sites all have a NON-leaf right-hand side (nested binary op, field access, index expression). A nested RHS needs a save stack because the nested binary op itself allocates rcx and, on recursion, the same save slot.",
+      "scratch_register_survey": "r11 is genuinely free (0 static uses in the whole image, 0 in port_runtime) but r10 is not (49 uses). Any r11 save would have to be depth-tracked AND invalidated whenever the RHS emits a call or a syscall, since both are caller-clobbered. That is a stack-balance-critical rewrite, so it was left out of this turn rather than bundled with the safe folds.",
+      "verdict": "not actionable as a leaf fold; the leaf cases are already folded"
+    },
+    "requested_cut_2_hot_idiv": {
+      "finding": "every hot idiv in pf_index_scan was divide-by-one",
+      "root_cause": "port_source.py:297 lowers a pointer difference to wrap_div(wrap_sub(l, r), sizeof(*l)). For uint8_t pointers sizeof is 1, so the generated compiler contained 13 `cqto; idiv rcx` sequences where rcx held the constant 1, i.e. a 25-40 cycle instruction whose result equals its input.",
+      "affected_sites": "8 of the 13 were inside pf_index_scan's token loop",
+      "verdict": "exact, hot, and fixable in the generator"
+    },
+    "requested_cut_3_constant_wrap_mul": {
+      "gap_before": "80 sites: wrap_mul by 728 (31), 24 (23), 40 (22), 3 (2), 10 (2). The 4/8/16/32/256/1 sites were already shifts (finalize_mul power-of-two path).",
+      "verdict": "80 sites, foldable exactly"
+    },
+    "requested_cut_4_packed_frame_32b": {
+      "not_taken": "measured separately; a 32-byte vmovdqu zero needs a vzeroupper discipline around every call for the remaining 4.63% of zeroing, which is why Leap 5 chose 16-byte SSE. Deferred."
+    }
+  },
+
+  "changes": {
+    "port_source.py": {
+      "lines": "+9 -2",
+      "change": "in the pointer +/- lowering, when the element size z is 1 emit the bare wrap_sub/wrap_add instead of wrap_div(wrap_sub(...), 1) and instead of wrap_add(x, wrap_mul(i, 1))."
+    },
+    "tools/fast_singlepass.c": {
+      "lines": "+17 -0",
+      "change": "pf_builtin_call / BI_wrap_mul gains a literal-RHS path after the power-of-two shift path: xor rax,rax for 0, nothing for 1, `imul rax,rax,imm8` for -128..127, `imul rax,rax,imm32` otherwise. Sign-extended imm32 reproduces wrap_mul exactly across the whole signed 32-bit range, and the power-of-two case stays a shift because that is still shorter."
+    }
+  },
+
+  "hashes": {
+    "baseline_compiler": "d1f1a99ae3baba74586d612d820e01dfb7dc1b882c818ad08a7c723ae19f605b",
+    "compiler": "eeb225a8d7842aabd2df0900b445735447d787d714c70a4b72ed4b9078828a40",
+    "gen1": "eeb225a8d7842aabd2df0900b445735447d787d714c70a4b72ed4b9078828a40",
+    "gen2": "eeb225a8d7842aabd2df0900b445735447d787d714c70a4b72ed4b9078828a40",
+    "gen3": "eeb225a8d7842aabd2df0900b445735447d787d714c70a4b72ed4b9078828a40",
+    "post_promotion": ["eeb225a8", "eeb225a8", "eeb225a8"],
+    "fast_singlepass_c": "6b9967a173d5446f85091043e60e04da962848fd10f6b66f9b537f9ff11bf622",
+    "port_source_py": "9ee4b5f765d6be2070b2bc6940aaf0f67acbcc926e269da65007c7a2a2c36d6e",
+    "pure_engine_sov": "5832d62be7321dee1e8614a2df92c7366ba51c6b93acb7aec9f263f52284400f",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+
+  "static_code": {
+    "binary_bytes": {"baseline": 314168, "candidate": 312824, "delta": -1344},
+    "wrap_div_sites_in_port": {"baseline": 35, "candidate": 22},
+    "wrap_div_by_1_sites": {"baseline": 13, "candidate": 0},
+    "idiv_instructions_in_image": {"baseline": 40, "candidate": 27},
+    "push_rax": {"baseline": 5321, "candidate": 5047, "delta": -274},
+    "pop_rax": {"baseline": 3374, "candidate": 3122, "delta": -252}
+  },
+
+  "fixed_point": "gen1 == gen2 == gen3 == installed (eeb225a8); the installed compiler reproduces itself post1 == post2 == post3",
+
+  "gates": {
+    "generations": "gen1 == gen2 == gen3 == eeb225a8",
+    "workload51": "51/51",
+    "behaviour_over_51": "51/51 images byte-identical (this cut changes the compiler's own code, not emitted code, so every test image is bit-for-bit unchanged); 49 exact + 2 differing only in the ASLR address lines verified by the address gate; 27 identical refusals",
+    "semantics": "15/15 pure-vs-pure",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073 verified",
+    "sweep": "20 match + 2 address-verified + 18 skip",
+    "address_verified": ["abi_probe", "termkit-demo"]
+  },
+
+  "paired_ab": {
+    "conditions": "WSL2; Linux filesystem source snapshot; alternating fresh processes; zero translation cache",
+    "workload": "compiler compiles compilers/linux/compiler.sov (its own source)",
+    "run_101": {"baseline_median_ms": 27.206, "candidate_median_ms": 25.971, "median_change_percent": -4.538, "candidate_faster": "96/101"},
+    "run_201": {"baseline_median_ms": 27.198, "candidate_median_ms": 25.889, "median_change_percent": -4.810, "candidate_faster": "196/201"},
+    "adopted": "201-pair result: -4.81%, candidate faster in 196/201"
+  },
+
+  "perf_stat": {
+    "method": "5 interleaved single-process runs per lane on the Linux snapshot; medians reported",
+    "baseline": {"instructions": 278437234, "cycles": 110562636, "branches": 26558222, "branch_misses": 325723},
+    "candidate": {"instructions": 272228974, "cycles": 106209081, "branches": 26555733, "branch_misses": 329399},
+    "change_percent": {"instructions": -2.23, "cycles": -3.94, "branches": -0.01, "branch_misses": 1.13},
+    "instruction_ranges": {"baseline": [277273331, 278477135], "candidate": [271089352, 272271228]},
+    "ipc": {"baseline": 2.518, "candidate": 2.563},
+    "interpretation": "Per removed division the cycle saving is far above the retire saving: a 13-instruction static cut (cqto+idiv are 2 bytes and 3 bytes) removes 6.2M dynamic instructions but 4.35M cycles, and IPC rises 1.8%. The divided-out instructions were among the most expensive in the program."
+  },
+
+  "warm_solo_101": {"min_ms": 32.419, "median_ms": 37.078, "mean_ms": 37.811},
+
+  "updated_profile": {
+    "method": "perf record -F 4000 -e cycles:u over 60 self-builds (6904 samples); IPs attributed to emitted task starts from a FAST_MAP symbol map",
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 16.40,
+      "pf_index_scan": 7.27,
+      "pf_identifier_id": 6.14,
+      "pf_primary": 5.72,
+      "pc_find": 4.40,
+      "pf_builtin_call": 3.59,
+      "pf_e1": 3.36,
+      "pf_pin_select": 2.91,
+      "pf_cmp_op": 2.90,
+      "pf_is_id0": 2.74
+    },
+    "movement": "pf_index_scan fell from 10.43% to 7.27%, matching the 8 divide-by-one sites removed from its loop; its remaining cost is the string comparisons and token dispatch it actually performs."
+  },
+
+  "rule_audit": {
+    "ternaries_added": 0,
+    "define_added": 0,
+    "array_initializers_added": 0,
+    "rep_movsb_scasb_cmpsb": 0,
+    "madv_hugepage": "unchanged and pre-existing (1 occurrence in the prototype source and 1 pc_madvise caller in the port; guarded behind a 512 KB input threshold and a token_huge_disabled flag). Not added or touched by this change; it is present identically in both A/B lanes so it cannot bias the comparison. Flagged because the standing rule forbids enabling it.",
+    "caches": "none; ast dump, port, guard, refuse and every binary were rebuilt from scratch"
+  },
+
+  "promotion": "accepted and installed at compilers/linux/compiler; rollback preserved as compiler.rollback-d1f1a99a"
+}

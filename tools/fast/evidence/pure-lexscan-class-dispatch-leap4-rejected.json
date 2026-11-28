@@ -1,0 +1,108 @@
+{
+  "milestone": "Leap 4 (rejected): branchless character-class dispatch for pf_lex_scan",
+  "date": "2026-11-16",
+  "outcome": "REJECTED - not promoted. Instruction and branch counts fall deterministically, but the 101-pair and 201-pair interleaved wall-clock A/B shows no gain, so the 'promote once faster' criterion is not met.",
+  "baseline_unchanged": "compilers/linux/compiler remains fc0ccedf... (355160 B); tools/fast_singlepass.c remains efb8d444... and regenerates pure_engine.sov 703cb9b1... byte-identically; sa untouched at e9092efb...",
+
+  "premise_check": {
+    "claim_under_test": "pf_lex_scan (18.01%) still tokenizes character-by-character with scalar branches, so an AVX2/branchless rewrite of its inner loop should help.",
+    "finding": "The premise is stale. All of pf_lex_scan's character scanning was already moved into the planted native AVX2 helpers in earlier milestones.",
+    "evidence": {
+      "backward_jumps_in_pf_lex_scan": 3,
+      "loops": [
+        {"range": "0x413db4..0x4163cf", "bytes": 9755, "note": "the outer while (i < n) token loop", "sample_share_of_function": "99.44%"},
+        {"range": "0x416083..0x41627a", "bytes": 503, "note": "scalar string-literal scan", "samples": 0},
+        {"range": "0x4154fb..0x4156ca", "bytes": 463, "note": "scalar tail loop", "samples": 0}
+      ],
+      "already_native": ["idc_span (1.32% self, called from the loop)", "hspace_span", "line_span", "digit_span", "decimal_value", "idc_rspan"],
+      "conclusion": "The two remaining scalar loops in the function receive 0 samples, so planting an AVX2 body there would change nothing. 99.44% of the function is the outer token loop, whose cost is the transpiled per-token dispatch, token store and call chain."
+    }
+  },
+
+  "cut_attempted": {
+    "name": "inline branchless character class replacing the is_id0() call and the 256-byte table load on the per-token path",
+    "sites": [
+      "lex_scan: if (is_id0(c)) -> if (char_flags[c] & 2)",
+      "index_scan: if (is_id0(c)) -> if (char_flags[c] & 2) in the per-byte token loop"
+    ],
+    "why_this_site": "pf_is_id0 self time is 2.32% and is called once per token in lex_scan plus once per token in index_scan. In the port char_flags is a sov_alloc'd heap pointer, so every is_id0 call costs call/ret plus two dependent global-pointer loads.",
+    "equivalence": "Identical for all c in 0..255: is_id0(c) is (unsigned)c < 256 && (char_flags[c] & 2), and both sites read c from a uint8_t/int load of the source byte, so c is always 0..255. char_flags[c] & 2 is also already a proven expression shape in this file (the existing & 4 test at the end of lex_scan)."
+  },
+
+  "variants_tested": [
+    {
+      "variant": "planted native leaf pf_char_bits (42 bytes, pure range arithmetic, no table load)",
+      "image_sha256": "9fd7d7960328860a9728d67c72245788d9d3af839e2b873d3577035182a58032",
+      "bytes": 356040,
+      "fixed_point": "gen1 == gen2 == gen3",
+      "native_body_check": "verified against the C seed contract over 196608 inputs and all 256 byte values, 0 mismatches",
+      "paired_101_median_change_percent": -0.512,
+      "candidate_faster": "49/101",
+      "verdict": "neutral - replaces a call with a call, so only the body got cheaper"
+    },
+    {
+      "variant": "fully inlined class expression at both hot sites (no call at all)",
+      "image_sha256": "aa292818ade9a2e31008b403e376c02042a7ef1d8a01b1554eb08baab3f7137a",
+      "bytes": 356312,
+      "fixed_point": "BROKEN - the image builds but compiling compilers/linux/compiler.sov with it returns rc=2",
+      "verdict": "invalid, and reveals a port defect (see port_defect_found)"
+    },
+    {
+      "variant": "call deletion only: char_flags[c] & 2 at both hot sites, no new function",
+      "image_sha256": "7923096b8eb1ecdc9fdc801b8ac76310ae091436ebea70ba19c30f1298d9efc8",
+      "bytes": 355192,
+      "fixed_point": "gen1 == gen2 == gen3",
+      "verdict": "cheaper but not faster - see measurements"
+    }
+  ],
+
+  "measurements_of_best_variant": {
+    "image": "7923096b8eb1ecdc9fdc801b8ac76310ae091436ebea70ba19c30f1298d9efc8",
+    "conditions": "WSL2; Linux source snapshot; alternating fresh processes; zero translation cache; both lanes compile the same 567506-byte source and emit byte-identical images, so the work is identical",
+    "perf_stat_5_interleaved_runs_medians": {
+      "baseline": {"instructions": 348503309, "cycles": 155925529, "branches": 26718303, "branch_misses": 322171},
+      "candidate": {"instructions": 342826708, "cycles": 152677046, "branches": 26172016, "branch_misses": 317799},
+      "change_percent": {"instructions": -1.63, "cycles": -2.08, "branches": -2.04, "branch_misses": -1.36},
+      "instruction_ranges": {"baseline": [347506976, 348528553], "candidate": [341848419, 342856455]},
+      "note": "The instruction ranges do not overlap across five runs, so the 5.68M instruction and 546K branch reductions are deterministic. The cycle ranges do overlap, so the cycle delta is not separable from frequency noise."
+    },
+    "paired_wall_clock": [
+      {"runs": 101, "baseline_median_ms": 40.380, "candidate_median_ms": 39.103, "median_change_percent": -3.162, "candidate_faster": "55/101"},
+      {"runs": 201, "baseline_median_ms": 39.225, "candidate_median_ms": 39.101, "median_change_percent": -0.316, "candidate_faster": "110/201"}
+    ],
+    "interpretation": "The 101-pair -3.16% did not reproduce at 201 pairs. Pooled wall-clock is neutral, so the change buys instructions and branches but not time on this host."
+  },
+
+  "decision": "Not promoted. A 32-byte-larger binary with a neutral wall-clock result does not meet 'promote once faster', and unlike the neutral Milestone 2 register pinning it is not a foundation for a later cut.",
+
+  "port_defect_found": {
+    "case": "boolean-or used as a value inside a shift expression: (((x < 26u) || (c == '_')) << 1) + (y < 10u)",
+    "symptom": "port_source/guard/refuse succeed, the emitted compiler image builds, but that image then fails to compile compilers/linux/compiler.sov with rc=2. No gate catches a compiler that only miscompiles on its own source before the image is run, so this class of defect surfaces as a self-host failure.",
+    "status": "Not fixed in this session. Recorded because it blocks any cut that needs a compound boolean in value position.",
+    "workaround_used": "kept the proven pure-comparison shapes only"
+  },
+
+  "updated_profile_of_promoted_fc0ccedf": {
+    "method": "perf record -F 4000 -e cycles:u over 60 self-builds (8994 samples); IPs attributed to emitted task starts from a FAST_MAP symbol map",
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 17.76,
+      "pf_index_scan": 9.18,
+      "pf_primary": 7.56,
+      "pf_identifier_id": 5.24,
+      "pf_builtin_call": 4.47,
+      "pf_cmp_op": 3.30,
+      "pc_find": 3.01,
+      "pf_pin_select": 2.98,
+      "pf_e1": 2.66,
+      "port_refuse_self_assignment": 2.58
+    },
+    "shape": "No single dominant hotspot. pf_lex_scan decomposes into 29 clusters, none above 3.02% of total, all of them transpiler-generated expression sequences."
+  },
+
+  "next_cut_recommended": {
+    "target": "emitter, not scanner",
+    "idiom": "comparison against a literal materialises both operands: 'push %rax; mov $imm,%eax; mov %rax,%rcx; pop %rax; cmp %rcx,%rax'. Observed in every hot cluster of pf_lex_scan, pf_index_scan and pf_primary.",
+    "expected": "This is the same family as Leap 3 (which removed the call-argument push/pop round-trip for -14.26%) but applies to every literal comparison rather than to call arguments only, so it should be the first cut that moves wall clock.",
+    "why_not_this_turn": "It changes the emitter for every function, which is too large to introduce alongside a hotspot experiment in one turn; it needs its own gated pass."
+  }
+}

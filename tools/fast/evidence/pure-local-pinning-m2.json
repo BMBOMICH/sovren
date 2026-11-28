@@ -1,0 +1,89 @@
+{
+  "milestone": "Milestone 2: top-five callee-saved local pinning and direct register ALU",
+  "date": "2026-11-15",
+  "fix": "Corrected REX.B for pinned r12-r15 operands in emit_cmp_rax, leaf_local_rhs_imul, and leaf_local_rhs (0x49, previously erroneous REX.R 0x4c).",
+  "pipeline": [
+    "clang -Xclang -ast-dump=json -fsyntax-only tools/fast_singlepass.c > /tmp/m7/port-ast.json",
+    "python3 tools/fast/port_source.py",
+    "python3 tools/fast/guard.py tools/fast/pure_engine.sov",
+    "python3 tools/fast/refuse.py tools/fast/pure_engine.sov"
+  ],
+  "hashes": {
+    "tools/fast_singlepass.c": "5cddad5568e329b7ad58b99c7e89a213149235ec464a0155340daf69ce345e67",
+    "tools/fast/pure_engine.sov": "8a5412e164b0ea65a83aafd5a50c6932f2417520e95ba1af45d6b9dcaf6fe926",
+    "compilers/linux/compiler.sov": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "compilers/linux/compiler": "9cbbf0dadbeb42e276dfe78fdfff78a116aafff24a2024dd7945ba1b3723d108",
+    "previous_compiler": "3d7556bc8880d8ae9f34bfcef43a40c6fb8540f709145ae4259fe7de8c70e66c",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86"
+  },
+  "binary_bytes": 336112,
+  "fixed_point": "installed compiler == post1 == post2 == post3, byte-identical",
+  "gates": {
+    "workload51": "51/51; 29 retained multipass delegations",
+    "semantics": "15/15",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073",
+    "sweep": "20 exact + 2 address-verified + 18 skipped by published sweep",
+    "fallback_during_self_host": false
+  },
+  "paired_101": {
+    "runs": 101,
+    "cpu": 0,
+    "fresh_processes": true,
+    "translation_cache": false,
+    "source_bytes": 513489,
+    "summary": {
+      "m1": {
+        "median_ms": 63.862904,
+        "min_ms": 63.626905,
+        "mean_ms": 65.40363737623763,
+        "p25_ms": 63.712154,
+        "p75_ms": 64.240305
+      },
+      "m2": {
+        "median_ms": 63.902405,
+        "min_ms": 63.639804,
+        "mean_ms": 65.560087009901,
+        "p25_ms": 63.713405,
+        "p75_ms": 64.270104
+      }
+    },
+    "outputs": {
+      "m1": {
+        "sha256": "3285177d6516d88343b64ff8cd106caafb112553536d2f8bf380bce9e1621712",
+        "bytes": 347712
+      },
+      "m2": {
+        "sha256": "9cbbf0dadbeb42e276dfe78fdfff78a116aafff24a2024dd7945ba1b3723d108",
+        "bytes": 336112
+      }
+    },
+    "median_change_percent": 0.06185280894837053
+  },
+  "standard_benchmark": {
+    "summary": {
+      "sa": {
+        "min_ms": 2.5954,
+        "median_ms": 2.895859
+      },
+      "pure": {
+        "min_ms": 39.5023,
+        "median_ms": 43.550003
+      },
+      "c_prototype": {
+        "min_ms": 6.307501,
+        "median_ms": 7.5738
+      }
+    },
+    "source_bytes": 513489,
+    "sa_source_bytes": 298714,
+    "image_sha256": {
+      "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+      "pure": "9cbbf0dadbeb42e276dfe78fdfff78a116aafff24a2024dd7945ba1b3723d108",
+      "c_prototype": "9cbbf0dadbeb42e276dfe78fdfff78a116aafff24a2024dd7945ba1b3723d108"
+    },
+    "result_caching": false
+  },
+  "translation_result_caching": false,
+  "note": "The 101-pair median was neutral (+0.062%); this milestone is retained as the register-pinning foundation and passed every required gate."
+}

@@ -1,0 +1,35 @@
+# IEEE binary16 bit-pattern API. Every result rounds once to nearest-even.
+# NaN arithmetic quiets the payload; conversion preserves its high payload bits.
+use core/fnarrow
+f16_from_f64 bits:
+    return fn_narrow(bits, 5, 10)
+f16_to_f64 bits:
+    return fn_widen(bits, 5, 10)
+f16_neg bits:
+    return bxor(band(bits, 65535), 32768)
+f16_abs bits:
+    return band(bits, 32767)
+f16_is_nan bits:
+    return band(bits, 32767) > 31744
+f16_is_inf bits:
+    return band(bits, 32767) is 31744
+f16_add a b:
+    x: fn_widen(a, 5, 10)
+    y: fn_widen(b, 5, 10)
+    return fn_narrow(f64_add(x, y), 5, 10)
+f16_sub a b:
+    x: fn_widen(a, 5, 10)
+    y: fn_widen(b, 5, 10)
+    return fn_narrow(f64_sub(x, y), 5, 10)
+f16_mul a b:
+    x: fn_widen(a, 5, 10)
+    y: fn_widen(b, 5, 10)
+    return fn_narrow(f64_mul(x, y), 5, 10)
+f16_div a b:
+    x: fn_widen(a, 5, 10)
+    y: fn_widen(b, 5, 10)
+    return fn_narrow(f64_div(x, y), 5, 10)
+f16_sqrt a:
+    return fn_narrow(f64_sqrt(fn_widen(a, 5, 10)), 5, 10)
+f16_cmp a b:
+    return f64_cmp(fn_widen(a, 5, 10), fn_widen(b, 5, 10))

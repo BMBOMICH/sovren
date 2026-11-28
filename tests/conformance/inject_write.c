@@ -26,10 +26,26 @@ int main(int argc,char **argv){
   if(sig==(SIGTRAP|0x80)){
    struct user_regs_struct r;
    if(ptrace(PTRACE_GETREGS,pid,0,&r)<0)return 125;
-   if(entering&&!injected&&r.orig_rax==1&&r.rdi>2){
+   if(entering&&!injected&&(r.orig_rax==1||r.orig_rax==20)&&r.rdi>2){
     injected=1;
     if(!strcmp(argv[1],"kill")){kill(pid,SIGKILL);waitpid(pid,&status,0);return 137;}
-    if(!strcmp(argv[1],"short")){if(r.rdx>7)r.rdx=7;}
+    if(!strcmp(argv[1],"short")){
+     if(r.orig_rax==20){
+      /* Substitute write(first nonempty iovec, <=7), preserving the original
+       * iovec memory so the compiler must advance its real partial tail. */
+      unsigned long base=0,len=0;
+      for(unsigned long i=0;i<r.rdx;i++){
+       errno=0;base=ptrace(PTRACE_PEEKDATA,pid,(void *)(r.rsi+i*16),0);
+       if(errno)return 125;
+       errno=0;len=ptrace(PTRACE_PEEKDATA,pid,(void *)(r.rsi+i*16+8),0);
+       if(errno)return 125;
+       if(len)break;
+      }
+      if(!len)return 125;
+      r.orig_rax=1;r.rsi=base;r.rdx=len;
+     }
+     if(r.rdx>7)r.rdx=7;
+    }
     else {override=!strcmp(argv[1],"eintr")?EINTR:EIO;r.orig_rax=(unsigned long)-1;}
     if(ptrace(PTRACE_SETREGS,pid,0,&r)<0)return 125;
    }else if(!entering&&override){r.rax=(unsigned long)-override;override=0;if(ptrace(PTRACE_SETREGS,pid,0,&r)<0)return 125;}

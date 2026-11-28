@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Binary size, image layout and front-end throughput (batch B: N36, P4.1, P4.2, §4A).
+
+Every row is measured afresh. Size, layout and translation targets are hard
+acceptance conditions: an unmet target returns nonzero, including on CI. There
+is one production optimization mode; no noopt control is used for acceptance.
+
+Targets from the master plan:
+  hello               <= 4.3 KB        (W^X, PIE, NX preserved)
+  hello (zero data)     1 page         (RX-only image)
+  use string          <= 2 KB          (needs a runtime-free library)
+  use f64            <= 1.5 KB         (needs a runtime-free library)
+  self-compile        <= 3.4 ms        (sa class)
+  hello compile       <= 0.6 ms
+  front end           >= 50 MB/s       (decimal source MB)
+
+What the layout row proves (P4.2, Option B): an image whose stream names no
+runtime helper has exactly one PT_LOAD - read+exec, at file offset 0 - so the
+ELF header, the program headers, the notes, the syscall table and the data all
+ride in the code page: no writable mapping exists, one page is touched, and no
+page is W+X.  An image that does reach the runtime keeps the two-load shape:
+one RW page holding header+data at 0, one RX page of code at 0x1000.  The two
+programs the row builds pin both shapes down.
+
+The module rows intentionally do not call anything from their imports.  They
+pin true `use` DCE: dead module tasks and their runtime edges must disappear.
+A separate live string program pins the two-load runtime layout below.
+"""
+import argparse
+import hashlib
+import json
+import os
+import resource
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CC = ROOT / 'compilers' / 'linux' / 'compiler'
+CORE = ROOT / 'tools' / 'fast' / 'native_core.sov'
+
+# tools/fast/native_core.sov: DAT_AT.  The bytes before it in the first load are
+# the ELF header, the program headers and the two notes.
+HDR = 640
+
+STRING_PROG = """use string
+main:
+    return 0
+"""
+F64_PROG = """use f64
+main:
+    return 0
+"""
+RUNTIME_PROG = """use string
+main:
+    s: str_cut('hello world', 0, 5)
+    print s
+"""
+FLOOR_PROG = """main:
+    return 0
+"""
+
+
+def build(tmp, name, src):
+    p = tmp / f'{name}.sov'
+    p.write_text(src)
+    out = tmp / name
+    r = subprocess.run(['timeout', '-k', '2s', '15s', str(CC), str(p), '-o', str(out), '--unsafe'], capture_output=True, timeout=18)
+    if r.returncode != 0:
+        raise SystemExit(f'{name}: compile failed: {(r.stderr or r.stdout).decode()[:160]}')
+    return out
+
+
+
+def kb(n):
+    return n / 1024.0
+
+
+def elf_loads(b):
+    """(offset, vaddr, filesz, flags) for every PT_LOAD, in header order."""
+    phoff = struct.unpack_from('<Q', b, 32)[0]
+    phentsize, phnum = struct.unpack_from('<HH', b, 54)
+    loads = []
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        typ, flags = struct.unpack_from('<II', b, off)
+        f_off, va, _pa, fsz = struct.unpack_from('<QQQQ', b, off + 8)
+        if typ == 1:
+            loads.append((f_off, va, fsz, flags))
+    return loads
+
+
+def case_sizes(tmp):
+    """Binary sizes for the three reference programs plus the runtime floor."""
+    hello = build(tmp, 'hello', (ROOT / 'tests' / 'hello.sov').read_text())
+    string = build(tmp, 's_string', STRING_PROG)
+    f64 = build(tmp, 's_f64', F64_PROG)
+    floor = build(tmp, 's_floor', FLOOR_PROG)
+    rows = [('hello', hello, 4.3, 4.3), ('unused use string', string, 2.0, 2.0),
+            ('unused use f64', f64, 1.5, 1.5),
+            ('floor (main: return 0)', floor, 4.0, 4.0)]
+    bad = []
+    parts = []
+    met = 0
+    for name, path, target, ceiling in rows:
+        n = path.stat().st_size
+        ok = n <= ceiling * 1024
+        if n <= target * 1024:
+            met += 1
+            parts.append(f'{name} {kb(n):.1f} KB / {target} KB target met')
+        else:
+            parts.append(f'{name} {kb(n):.1f} KB / {target} KB')
+        if not ok:
+            bad.append(f'{name} {kb(n):.1f} KB past the {ceiling} KB ceiling')
+    if bad:
+        return '; '.join(bad)
+    return 'pass (' + ', '.join(parts) + ')'
+
+
+def case_layout(tmp):
+    """P4.2: runtime-free -> one RX load; runtime -> RW page + RX code page."""
+    hello = build(tmp, 'hello', (ROOT / 'tests' / 'hello.sov').read_text())
+    b = hello.read_bytes()
+    loads = elf_loads(b)
+    bad = []
+    if len(loads) != 1:
+        return f'{len(loads)} PT_LOADs in the runtime-free image, want 1'
+    off, va, fsz, flags = loads[0]
+    if (flags & 3) != 1:
+        bad.append(f'runtime-free load flags {flags:#x}, want R+X')
+    if off != 0 or va != 0:
+        bad.append(f'runtime-free load at file {off:#x} va {va:#x}, want 0')
+    if fsz != len(b):
+        bad.append(f'load filesz {fsz} != file size {len(b)}')
+    if fsz <= HDR:
+        bad.append(f'image {fsz} B has no data past the {HDR} B header')
+    # the runtime image keeps header+data in one RW page and code in an RX one
+    rt = build(tmp, 's_runtime', RUNTIME_PROG)
+    rloads = elf_loads(rt.read_bytes())
+    rw = [l for l in rloads if (l[3] & 3) == 2]
+    rx = [l for l in rloads if (l[3] & 3) == 1]
+    if len(rw) != 1 or len(rx) != 1:
+        bad.append('runtime image is not one RW and one RX load')
+    else:
+        if rw[0][0] != 0 or rw[0][2] > 4096:
+            bad.append('runtime header+data is not one page at file 0')
+        if rx[0][0] != 4096 or rx[0][1] != 4096:
+            bad.append('runtime code is not at file 0x1000 va 0x1000')
+    if any((l[3] & 3) == 3 for l in loads + rloads):
+        bad.append('a load is both writable and executable')
+    if bad:
+        return '; '.join(bad)
+    return (f'pass rt-free: one RX load, {HDR} B header + {fsz - HDR} B data in '
+            f'one page, 0 RW mappings; runtime: RW page 0 + RX page 0x1000')
+
+
+SPEED_REPORT = {}
+SELF_TARGET_MS = 3.4
+HELLO_TARGET_MS = 0.6
+THROUGHPUT_TARGET_MBPS = 50.0
+
+
+def case_speed(tmp):
+    """Hard production targets, measured without timing the watchdog wrapper."""
+    rows = {}
+    for name, source, flags in (
+            ('hello', ROOT / 'tests/hello.sov', []),
+            ('self', CORE, ['--unsafe', '--allow-fs'])):
+        out = tmp / ('perf-' + name)
+        command = [str(CC), str(source), '-o', str(out), *flags]
+        probe = subprocess.run(
+            ['timeout', '-k', '2s', '15s', sys.executable,
+             str(ROOT / 'tools/fast/translation_measure.py'), '--', *command],
+            cwd=ROOT, capture_output=True, timeout=18)
+        if probe.returncode:
+            return f'{name} probe failed ({probe.returncode}): {probe.stderr.decode(errors="replace")[-200:]}'
+        rows[name] = json.loads(probe.stdout)
+        if not out.is_file():
+            return f'{name} probe produced no image'
+        rows[name]['output_sha256'] = hashlib.sha256(out.read_bytes()).hexdigest()
+        rows[name]['output_bytes'] = out.stat().st_size
+        rows[name]['source_bytes'] = source.stat().st_size
+        rows[name]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if name == 'self':
+            # Compare the complete deterministic envelope and its raw payload.
+            # Packing remains a measured build stage; do not compare a raw ELF
+            # directly to the shipped compressed in-memory ELF envelope.
+            from pack_compiler import unpack, pack
+            if out.read_bytes() != unpack(CC):
+                return 'production self output differs from the shipped raw payload'
+            packed = tmp / 'perf-self-packed'
+            start = __import__('time').perf_counter_ns()
+            receipt = pack(out.read_bytes(), packed)
+            packaging_ms = (__import__('time').perf_counter_ns() - start) / 1e6
+            if packed.read_bytes() != CC.read_bytes():
+                return 'production deterministic envelope differs from the shipped compiler'
+            rows[name]['packaging_ms'] = packaging_ms
+            rows[name]['packaged_bytes'] = receipt['bytes']
+            rows[name]['packaged_sha256'] = receipt['sha256']
+            rows[name]['complete_build_ms'] = rows[name]['median_ms'] + packaging_ms
+    self_ms, hello_ms = rows['self']['median_ms'], rows['hello']['median_ms']
+    mbps = CORE.stat().st_size / 1000000.0 / (self_ms / 1000.0)
+    conditions = dict(self_ms=self_ms <= SELF_TARGET_MS,
+                      hello_ms=hello_ms <= HELLO_TARGET_MS,
+                      source_MBps=mbps >= THROUGHPUT_TARGET_MBPS)
+    SPEED_REPORT.update(rows=rows, targets=dict(self_ms=SELF_TARGET_MS,
+                        hello_ms=HELLO_TARGET_MS, source_MBps=THROUGHPUT_TARGET_MBPS),
+                        source_MBps=mbps, conditions=conditions,
+                        passed=all(conditions.values()))
+    tag = 'pass' if SPEED_REPORT['passed'] else 'FAIL'
+    failed = ', '.join(k for k, ok in conditions.items() if not ok)
+    return (f'{tag} self {self_ms:.3f} ms <= {SELF_TARGET_MS:.1f} ms; '
+            f'hello {hello_ms:.3f} ms <= {HELLO_TARGET_MS:.1f} ms; '
+            f'{mbps:.2f} MB/s >= {THROUGHPUT_TARGET_MBPS:.0f} MB/s'
+            + (f'; unmet: {failed}' if failed else ''))
+
+
+CASES = [
+    ('N36/P4.1 image sizes', case_sizes),
+    ('P4.2 image layout', case_layout),
+    ('P4.2/§4A front end', case_speed),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--output', type=Path, help='optional fresh JSON evidence')
+    a = ap.parse_args()
+    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+    if not CC.is_file():
+        print(f'no compiler at {CC}', file=sys.stderr)
+        return 2
+    tmp = Path(tempfile.mkdtemp(prefix='sov-sizes-'))
+    bad = 0
+    results = []
+    try:
+        for name, fn in CASES:
+            try:
+                res = fn(tmp)
+            except (SystemExit, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
+                res = str(e)
+            ok = res.startswith('pass')
+            results.append(dict(name=name, passed=ok, result=res))
+            print(f'{"ok  " if ok else "FAIL"} {name:<24} {res}')
+            bad += 0 if ok else 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if a.output:
+        a.output.write_text(json.dumps(dict(compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(), cases=results, speed=SPEED_REPORT, passed=bad == 0), indent=2) + '\n')
+    print(f'\n{len(CASES) - bad}/{len(CASES)} size/layout/speed cases passed')
+    return 0 if bad == 0 else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

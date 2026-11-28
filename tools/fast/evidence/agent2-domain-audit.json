@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "compiler_sha256": "e4fda1c698281756de89c269d266457a573066fcc9bd118a9955f8f7d512fc45",
+  "canonical_rule": "Supplementary fixtures pinned 2026-11-27; never close missing Nov 17 originals or different algorithms/scopes.",
+  "host": [
+    "Linux",
+    "DESKTOP-6L2NOTT",
+    "6.18.54.1-microsoft-standard-WSL2",
+    "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+    "x86_64"
+  ],
+  "supplementary": [
+    {
+      "name": "lz-repetitive",
+      "scope": "Custom 1024-byte-window Sovren LZ pack+unpack; initial size prepass outside timer; pack internal size pass included; not LZ4",
+      "work_units": 16384,
+      "unit": "input bytes",
+      "source": "use lz\nnow ts:\n    dummy: syscall(228,1,ts,0,0,0,0)\n    return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)\nsend p n:\n    sent: 0\n    as long as sent < n\n        got: syscall(1,1,p + sent,n - sent,0,0,0)\n        if got <= 0\n            return 1\n        sent: sent + got\n    return 0\nmain:\n    p: _sov_alloc(16384)\n    state: 1\n    i: 0\n    as long as i < 16384\n        state: band(wrap_add(wrap_mul(state,1664525),1013904223),4294967295)\n        poke_byte(p,i,65 + i % 4)\n        i: i + 1\n    packed_size: lz_size(p,16384)\n    ts: _sov_alloc(16)\n    header: _sov_alloc(16)\n    start: now(ts)\n    packed: lz_pack(p,16384)\n    plain: lz_unpack(packed)\n    elapsed: now(ts) - start\n    poke_i64(header,0,elapsed)\n    poke_i64(header,8,packed_size)\n    send(header,16)\n    send(packed,packed_size)\n    send(plain,16384)\n",
+      "twin": "#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\nstatic uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}\nstatic void sendall(const void *v,size_t n){const char *p=v;while(n){ssize_t s=write(1,p,n);if(s<=0)exit(3);p+=s;n-=s;}}\nstatic unsigned best(const unsigned char *p,int n,int pos){int bd=1,bl=0,lim=pos<1024?pos:1024;for(int d=1;d<=lim;d++){if(p[pos-d]==p[pos]){int l=1;while(l<66&&pos+l<n&&p[pos+l]==p[pos-d+l])l++;if(l>bl){bl=l;bd=d;if(bl>=66)break;}}}return bd*256+bl;}\nstatic int size(const unsigned char *p,int n){int items=0,groups=0,lit=0,tok=0,pos=0;while(pos<n){int ml=best(p,n,pos)%256;if(ml>=3){tok+=2;pos+=ml;}else{lit++;pos++;}items++;if(items%8==0)groups++;}return 4+groups+(items%8!=0)+lit+tok;}\nstatic unsigned char *pack(const unsigned char *p,int n){unsigned char *o=malloc(size(p,n)+8);if(!o)exit(2);for(int k=0;k<4;k++)o[k]=(unsigned)n>>(k*8);int at=4,ctrl=0,cnum=0,cat=0,pos=0;while(pos<n){if(cnum==0){cat=at;o[at++]=0;}unsigned r=best(p,n,pos);int bd=r/256,ml=r%256;if(ml>=3){unsigned t=(bd-1)*64+ml-3;o[at++]=t;o[at++]=t>>8;pos+=ml;}else{ctrl|=1<<cnum;o[at++]=p[pos++];}if(++cnum==8){o[cat]=ctrl;ctrl=cnum=0;}}if(cnum)o[cat]=ctrl;return o;}\nstatic unsigned char *unpack(const unsigned char *p,int n){unsigned char *o=malloc(n+1);if(!o)exit(2);int at=0,i=4,ctrl=0,cnum=8;while(at<n){if(cnum==8){ctrl=p[i++];cnum=0;}if(ctrl&(1<<cnum))o[at++]=p[i++];else{unsigned t=p[i]|p[i+1]<<8;i+=2;int d=t/64+1,l=t%64+3;if(d>at||at+l>n)exit(4);for(int j=0;j<l;j++){o[at]=o[at-d];at++;}}cnum++;}o[n]=0;return o;}\nint main(void){int n=16384;unsigned char *p=malloc(n);if(!p)return 2;uint32_t state=1;for(int i=0;i<n;i++){state=state*1664525u+1013904223u;p[i]=65+i%4;}int packed_size=size(p,n);uint64_t start=now();unsigned char *packed=pack(p,n),*plain=unpack(packed,n);uint64_t header[2]={now()-start,packed_size};sendall(header,16);sendall(packed,packed_size);sendall(plain,n);free(p);free(packed);free(plain);}\n",
+      "source_sha256": "cc18a229c9ff6c062779c135ada52a137be20460d0e1ca036fac93b3a3dee8e2",
+      "twin_sha256": "cf05182806049c775b931eeeda336e4029f56c159251f688fb47888364f78448",
+      "samples_ns": {
+        "sov": [
+          126600,
+          128800,
+          125400
+        ],
+        "gcc": [
+          35600,
+          34500,
+          34300
+        ]
+      },
+      "median_ns": {
+        "sov": 126600,
+        "gcc": 34500
+      },
+      "ratio": 3.6695652173913045,
+      "work_per_second": {
+        "sov": 129415481.83254345,
+        "gcc": 474898550.7246377
+      },
+      "result_sha256": "d277a4387fac5b3f334def397ff32df1b3a348eca5d3a0da1c6f122d421d6c2c",
+      "byte_equal": true,
+      "historical_row_closed": false
+    },
+    {
+      "name": "lz-random",
+      "scope": "Custom 1024-byte-window Sovren LZ pack+unpack; initial size prepass outside timer; pack internal size pass included; not LZ4",
+      "work_units": 16384,
+      "unit": "input bytes",
+      "source": "use lz\nnow ts:\n    dummy: syscall(228,1,ts,0,0,0,0)\n    return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)\nsend p n:\n    sent: 0\n    as long as sent < n\n        got: syscall(1,1,p + sent,n - sent,0,0,0)\n        if got <= 0\n            return 1\n        sent: sent + got\n    return 0\nmain:\n    p: _sov_alloc(16384)\n    state: 1\n    i: 0\n    as long as i < 16384\n        state: band(wrap_add(wrap_mul(state,1664525),1013904223),4294967295)\n        poke_byte(p,i,band(bshr(state,24),255))\n        i: i + 1\n    packed_size: lz_size(p,16384)\n    ts: _sov_alloc(16)\n    header: _sov_alloc(16)\n    start: now(ts)\n    packed: lz_pack(p,16384)\n    plain: lz_unpack(packed)\n    elapsed: now(ts) - start\n    poke_i64(header,0,elapsed)\n    poke_i64(header,8,packed_size)\n    send(header,16)\n    send(packed,packed_size)\n    send(plain,16384)\n",
+      "twin": "#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\nstatic uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}\nstatic void sendall(const void *v,size_t n){const char *p=v;while(n){ssize_t s=write(1,p,n);if(s<=0)exit(3);p+=s;n-=s;}}\nstatic unsigned best(const unsigned char *p,int n,int pos){int bd=1,bl=0,lim=pos<1024?pos:1024;for(int d=1;d<=lim;d++){if(p[pos-d]==p[pos]){int l=1;while(l<66&&pos+l<n&&p[pos+l]==p[pos-d+l])l++;if(l>bl){bl=l;bd=d;if(bl>=66)break;}}}return bd*256+bl;}\nstatic int size(const unsigned char *p,int n){int items=0,groups=0,lit=0,tok=0,pos=0;while(pos<n){int ml=best(p,n,pos)%256;if(ml>=3){tok+=2;pos+=ml;}else{lit++;pos++;}items++;if(items%8==0)groups++;}return 4+groups+(items%8!=0)+lit+tok;}\nstatic unsigned char *pack(const unsigned char *p,int n){unsigned char *o=malloc(size(p,n)+8);if(!o)exit(2);for(int k=0;k<4;k++)o[k]=(unsigned)n>>(k*8);int at=4,ctrl=0,cnum=0,cat=0,pos=0;while(pos<n){if(cnum==0){cat=at;o[at++]=0;}unsigned r=best(p,n,pos);int bd=r/256,ml=r%256;if(ml>=3){unsigned t=(bd-1)*64+ml-3;o[at++]=t;o[at++]=t>>8;pos+=ml;}else{ctrl|=1<<cnum;o[at++]=p[pos++];}if(++cnum==8){o[cat]=ctrl;ctrl=cnum=0;}}if(cnum)o[cat]=ctrl;return o;}\nstatic unsigned char *unpack(const unsigned char *p,int n){unsigned char *o=malloc(n+1);if(!o)exit(2);int at=0,i=4,ctrl=0,cnum=8;while(at<n){if(cnum==8){ctrl=p[i++];cnum=0;}if(ctrl&(1<<cnum))o[at++]=p[i++];else{unsigned t=p[i]|p[i+1]<<8;i+=2;int d=t/64+1,l=t%64+3;if(d>at||at+l>n)exit(4);for(int j=0;j<l;j++){o[at]=o[at-d];at++;}}cnum++;}o[n]=0;return o;}\nint main(void){int n=16384;unsigned char *p=malloc(n);if(!p)return 2;uint32_t state=1;for(int i=0;i<n;i++){state=state*1664525u+1013904223u;p[i]=(state>>24)&255;}int packed_size=size(p,n);uint64_t start=now();unsigned char *packed=pack(p,n),*plain=unpack(packed,n);uint64_t header[2]={now()-start,packed_size};sendall(header,16);sendall(packed,packed_size);sendall(plain,n);free(p);free(packed);free(plain);}\n",
+      "source_sha256": "e3bf731142f8f843f717ce2e9fb34d9c1103039f77c33bb2eff1ecc13cae28c2",
+      "twin_sha256": "7fb7daa9b8be4ffbca741cc3657a408f4ec2f407a48e79ceb7c17d5dee24e874",
+      "samples_ns": {
+        "sov": [
+          41938518,
+          41838618,
+          42248718
+        ],
+        "gcc": [
+          9399704,
+          9436504,
+          9333704
+        ]
+      },
+      "median_ns": {
+        "sov": 41938518,
+        "gcc": 9399704
+      },
+      "ratio": 4.4616849636967295,
+      "work_per_second": {
+        "sov": 390667.11894778925,
+        "gcc": 1743033.610420073
+      },
+      "result_sha256": "cb74504952e150da0237b45795f9f8709ae73e88db896ed4566ed496ffa6b7bb",
+      "byte_equal": true,
+      "historical_row_closed": false
+    },
+    {
+      "name": "http-serialize",
+      "scope": "HTTP/1.0 POST request serialization and result copy; allocations included; no sockets, TLS handshake or transport",
+      "work_units": 1000,
+      "unit": "requests",
+      "source": "use http\nnow ts:\n    dummy: syscall(228,1,ts,0,0,0,0)\n    return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)\nsend p n:\n    sent: 0\n    as long as sent < n\n        got: syscall(1,1,p + sent,n - sent,0,0,0)\n        if got <= 0\n            return 1\n        sent: sent + got\n    return 0\nmain:\n    ts: _sov_alloc(16)\n    stamp: _sov_alloc(8)\n    out: _sov_alloc(125000)\n    start: now(ts)\n    i: 0\n    as long as i < 1000\n        p: http_post_req(\"localhost\",\"/audit\",\"abcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefgh\")\n        _sov_mem_copy(out + i * 125,p,125)\n        i: i + 1\n    poke_i64(stamp,0,now(ts) - start)\n    send(stamp,8)\n    send(out,125000)\n",
+      "twin": "#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\nstatic uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}\nstatic void sendall(const void *v,size_t n){const char *p=v;while(n){ssize_t s=write(1,p,n);if(s<=0)exit(3);p+=s;n-=s;}}\nint main(void){unsigned char *out=malloc(125000);if(!out)return 2;uint64_t start=now();for(int i=0;i<1000;i++){char *p=malloc(126);if(!p)return 2;int n=snprintf(p,126,\"POST /audit HTTP/1.0\\r\\nHost: %s\\r\\nContent-Length: %d\\r\\n\\r\\n%s\",\"localhost\",64,\"abcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefgh\");if(n!=125)return 4;memcpy(out+i*125,p,125);free(p);}uint64_t elapsed=now()-start;sendall(&elapsed,8);sendall(out,125000);free(out);}\n",
+      "source_sha256": "4e066a0a56dc6238b4dfdbcddd7f151409e56add323aa4915ef0b37e6d03c06c",
+      "twin_sha256": "8dd2f49c210803eb3445a94d5091083222d4724c098592df53ea4e0a1e25ef80",
+      "samples_ns": {
+        "sov": [
+          643400,
+          644601,
+          638800
+        ],
+        "gcc": [
+          116900,
+          114000,
+          116100
+        ]
+      },
+      "median_ns": {
+        "sov": 643400,
+        "gcc": 116100
+      },
+      "ratio": 5.541774332472007,
+      "work_per_second": {
+        "sov": 1554243.083618278,
+        "gcc": 8613264.427217916
+      },
+      "result_sha256": "a6caf4c5286b701fd09378f4e3399cdb46d8ec77bfc531f073fa6cec415d6c6e",
+      "byte_equal": true,
+      "historical_row_closed": false
+    }
+  ],
+  "domain_rows": [
+    {
+      "name": "broader-regex",
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-regex.json",
+      "scope": "Byte regex search over complete pinned buffers; compilation/allocation excluded; eight searches per fresh process",
+      "rows": 6,
+      "historical_row_closed": false
+    },
+    {
+      "name": "lz4-block-throughput",
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-lz4.json",
+      "scope": "LZ4 block pack plus unpack; input and output allocations excluded, encoder scratch allocation/zeroing included; no frame header",
+      "rows": 2,
+      "historical_row_closed": false
+    },
+    {
+      "name": "http-and-tls-transport",
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-transport.json",
+      "scope": "Fresh IPv4 loopback TCP connection, optional verified TLS handshake, HTTP request, full response and close; client timer includes TLS context setup, server work overlaps; allocations/input preparation excluded in Sovren",
+      "rows": 6,
+      "historical_row_closed": false
+    },
+    {
+      "name": "multithread-contention",
+      "status": "verified",
+      "evidence": "tools/fast/evidence/agent2-contention.json",
+      "scope": "Actual pthreads execute unchanged emitted Sovren worker, 100k seq-cst fetch-add each; barrier release, loops and joins timed; creation and mapping excluded",
+      "rows": 8,
+      "historical_row_closed": false
+    }
+  ],
+  "open_rows": [],
+  "complete": true
+}

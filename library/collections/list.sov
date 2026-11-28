@@ -1,0 +1,49 @@
+# Leaf runtime wrappers: importing core/base here creates
+# base -> string -> list -> base.
+list_new:
+    unsafe:
+        return _sov_list_new()
+list_add lst item:
+    unsafe:
+        return _sov_list_add(lst, item)
+list_get lst i:
+    unsafe:
+        return _sov_list_get(lst, i)
+    # list_set returns the value it stored, not the list.  Rebinding a list to the
+    # result (`d: list_set(d, 0, x)`) replaces it with x; discard the result when the
+    # list itself has to stay live.
+list_set lst i v:
+    unsafe:
+        return _sov_list_set(lst, i, v)
+list_len lst:
+    unsafe:
+        return _sov_list_len(lst)
+list_last lst:
+    unsafe:
+        n: list_len(lst)
+        if n is 0
+            return 0
+        return list_get(lst, n - 1)
+list_ins lst i v:
+    unsafe:
+        n: list_len(lst)
+        if i >= n
+            return _sov_list_add(lst, v)
+        out: _sov_list_new()
+        k: 0
+        as long as k < n
+            if k is i
+                out: _sov_list_add(out, v)
+            out: _sov_list_add(out, list_get(lst, k))
+            k: k + 1
+        return out
+list_del lst i:
+    unsafe:
+        n: list_len(lst)
+        out: _sov_list_new()
+        k: 0
+        as long as k < n
+            if k is not i
+                out: _sov_list_add(out, list_get(lst, k))
+            k: k + 1
+        return out

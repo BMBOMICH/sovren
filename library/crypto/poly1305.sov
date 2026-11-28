@@ -1,0 +1,188 @@
+# Internal field/word arithmetic uses explicit wrapping intrinsics.
+# This prevents secret-dependent checked-overflow branches in emitted code.
+use bit32
+use mem
+use secret
+p13_2pow n:
+    unsafe:
+        r: 1
+        i: 0
+        as long as i < n
+            r: wrap_mul(r, 2)
+            i: (i + 1)
+        return r
+p13_le32 p off:
+    unsafe:
+        return wrap_add(wrap_add(wrap_add(peek_byte(p, off), wrap_mul(peek_byte(p, wrap_add(off, 1)), 256)), wrap_mul(peek_byte(p, wrap_add(off, 2)), 65536)), wrap_mul(peek_byte(p, wrap_add(off, 3)), 16777216))
+p1305 key msg mlen tag:
+    unsafe:
+        rb: _sov_heap_alloc(16)
+        i: 16
+        mem_copy(rb, key, 16)
+        poke_byte(rb, 3, wand(peek_byte(rb, 3), 15))
+        poke_byte(rb, 7, wand(peek_byte(rb, 7), 15))
+        poke_byte(rb, 11, wand(peek_byte(rb, 11), 15))
+        poke_byte(rb, 15, wand(peek_byte(rb, 15), 15))
+        poke_byte(rb, 4, wand(peek_byte(rb, 4), 252))
+        poke_byte(rb, 8, wand(peek_byte(rb, 8), 252))
+        poke_byte(rb, 12, wand(peek_byte(rb, 12), 252))
+        r0: 0
+        r1: 0
+        r2: 0
+        r3: 0
+        r4: 0
+        i: 0
+        as long as i < 128
+            limb: i / 26
+            bit: wand(shr(peek_byte(rb, i / 8), i % 8), 1)
+            if limb is 0
+                 r0: wrap_add(r0, wrap_mul(bit, p13_2pow((i % 26))))
+            if limb is 1
+                 r1: wrap_add(r1, wrap_mul(bit, p13_2pow((i % 26))))
+            if limb is 2
+                 r2: wrap_add(r2, wrap_mul(bit, p13_2pow((i % 26))))
+            if limb is 3
+                 r3: wrap_add(r3, wrap_mul(bit, p13_2pow((i % 26))))
+            if limb is 4
+                 r4: wrap_add(r4, wrap_mul(bit, p13_2pow((i % 26))))
+            i: (i + 1)
+        s1: wrap_mul(r1, 5)
+        s2: wrap_mul(r2, 5)
+        s3: wrap_mul(r3, 5)
+        s4: wrap_mul(r4, 5)
+        h0: 0
+        h1: 0
+        h2: 0
+        h3: 0
+        h4: 0
+        blk: _sov_heap_alloc(17)
+        i: 0
+        as long as i < mlen
+            take: 16
+            if (wrap_sub(mlen, i) < 16)
+                 take: wrap_sub(mlen, i)
+            j: 0
+            as long as j < 16
+                poke_byte(blk, j, 0)
+                j: (j + 1)
+            j: 0
+            as long as j < take
+                poke_byte(blk, j, peek_byte(msg, (i + j)))
+                j: (j + 1)
+            poke_byte(blk, take, 1)
+            t0: p13_le32(blk, 0)
+            t1: p13_le32(blk, 4)
+            t2: p13_le32(blk, 8)
+            t3: p13_le32(blk, 12)
+            hi: 16777216
+            if take < 16
+                 hi: 0
+            h0: wrap_add(h0, wand(t0, 67108863))
+            h1: wrap_add(h1, wand(wor(shr(t0, 26), shl(t1, 6)), 67108863))
+            h2: wrap_add(h2, wand(wor(shr(t1, 20), shl(t2, 12)), 67108863))
+            h3: wrap_add(h3, wand(wor(shr(t2, 14), shl(t3, 18)), 67108863))
+            h4: wrap_add(h4, wor(shr(t3, 8), hi))
+            d0: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(h0, r0), wrap_mul(h1, s4)), wrap_mul(h2, s3)), wrap_mul(h3, s2)), wrap_mul(h4, s1))
+            d1: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(h0, r1), wrap_mul(h1, r0)), wrap_mul(h2, s4)), wrap_mul(h3, s3)), wrap_mul(h4, s2))
+            d2: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(h0, r2), wrap_mul(h1, r1)), wrap_mul(h2, r0)), wrap_mul(h3, s4)), wrap_mul(h4, s3))
+            d3: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(h0, r3), wrap_mul(h1, r2)), wrap_mul(h2, r1)), wrap_mul(h3, r0)), wrap_mul(h4, s4))
+            d4: wrap_add(wrap_add(wrap_add(wrap_add(wrap_mul(h0, r4), wrap_mul(h1, r3)), wrap_mul(h2, r2)), wrap_mul(h3, r1)), wrap_mul(h4, r0))
+            c: bshr(d0, 26)
+            h0: wand(d0, 67108863)
+            d1: wrap_add(d1, c)
+            c: bshr(d1, 26)
+            h1: wand(d1, 67108863)
+            d2: wrap_add(d2, c)
+            c: bshr(d2, 26)
+            h2: wand(d2, 67108863)
+            d3: wrap_add(d3, c)
+            c: bshr(d3, 26)
+            h3: wand(d3, 67108863)
+            d4: wrap_add(d4, c)
+            c: bshr(d4, 26)
+            h4: wand(d4, 67108863)
+            h0: wrap_add(h0, wrap_mul(c, 5))
+            c: shr(h0, 26)
+            h0: wand(h0, 67108863)
+            h1: wrap_add(h1, c)
+            i: (i + 16)
+        c: shr(h1, 26)
+        h1: wand(h1, 67108863)
+        h2: wrap_add(h2, c)
+        c: shr(h2, 26)
+        h2: wand(h2, 67108863)
+        h3: wrap_add(h3, c)
+        c: shr(h3, 26)
+        h3: wand(h3, 67108863)
+        h4: wrap_add(h4, c)
+        c: shr(h4, 26)
+        h4: wand(h4, 67108863)
+        h0: wrap_add(h0, wrap_mul(c, 5))
+        c: shr(h0, 26)
+        h0: wand(h0, 67108863)
+        h1: wrap_add(h1, c)
+        g0: wrap_add(h0, 5)
+        c: shr(g0, 26)
+        g0: wand(g0, 67108863)
+        g1: wrap_add(h1, c)
+        c: shr(g1, 26)
+        g1: wand(g1, 67108863)
+        g2: wrap_add(h2, c)
+        c: shr(g2, 26)
+        g2: wand(g2, 67108863)
+        g3: wrap_add(h3, c)
+        c: shr(g3, 26)
+        g3: wand(g3, 67108863)
+        g4: wrap_sub(wrap_add(h4, c), 67108864)
+        borrow: wrap_sub(1, bshr(wrap_add(g4, 67108864), 26))
+        nb: wrap_sub(1, borrow)
+        h0: wrap_add(wrap_mul(g0, nb), wrap_mul(h0, borrow))
+        h1: wrap_add(wrap_mul(g1, nb), wrap_mul(h1, borrow))
+        h2: wrap_add(wrap_mul(g2, nb), wrap_mul(h2, borrow))
+        h3: wrap_add(wrap_mul(g3, nb), wrap_mul(h3, borrow))
+        s0: p13_le32(key, 16)
+        sv1: p13_le32(key, 20)
+        sv2: p13_le32(key, 24)
+        sv3: p13_le32(key, 28)
+        h0: wrap_add(h0, wand(s0, 67108863))
+        h1: wrap_add(wrap_add(h1, wand(wrap_mul(sv1, 64), 67108863)), bshr(s0, 26))
+        h2: wrap_add(wrap_add(h2, wand(wrap_mul(sv2, 4096), 67108863)), bshr(wrap_mul(sv1, 64), 26))
+        h3: wrap_add(wrap_add(h3, wand(wrap_mul(sv3, 262144), 67108863)), bshr(wrap_mul(sv2, 4096), 26))
+        h4: wrap_add(h4, bshr(wrap_mul(sv3, 262144), 26))
+        c: shr(h0, 26)
+        h0: wand(h0, 67108863)
+        h1: wrap_add(h1, c)
+        c: shr(h1, 26)
+        h1: wand(h1, 67108863)
+        h2: wrap_add(h2, c)
+        c: shr(h2, 26)
+        h2: wand(h2, 67108863)
+        h3: wrap_add(h3, c)
+        c: shr(h3, 26)
+        h3: wand(h3, 67108863)
+        h4: wrap_add(h4, c)
+        i: 0
+        as long as i < 16
+            poke_byte(tag, i, 0)
+            i: (i + 1)
+        i: 0
+        as long as i < 128
+            limb: i / 26
+            v: h0
+            if limb is 1
+                 v: h1
+            if limb is 2
+                 v: h2
+            if limb is 3
+                 v: h3
+            if limb is 4
+                 v: h4
+            bit: wand(shr(v, i % 26), 1)
+            byte: i / 8
+            poke_byte(tag, byte, wrap_add(peek_byte(tag, byte), wrap_mul(bit, p13_2pow((i % 8)))))
+            i: (i + 1)
+        secret_wipe_bytes(rb, 16)
+        _sov_free(rb)
+        secret_wipe_bytes(blk, 17)
+        _sov_free(blk)
+        return tag

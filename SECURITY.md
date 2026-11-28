@@ -1,26 +1,83 @@
-# Security floor
+# Security policy
 
-The Linux x86-64 native backend installs fatal-signal cleanup for generated
-programs that use `private` or `wipe`. The handler covers `SIGSEGV`, `SIGABRT`,
-`SIGTERM`, and `SIGINT` (and the backend's existing `SIGILL`, `SIGBUS`, and
-`SIGFPE` cases). It wipes the active stack and registered heap/scratch regions,
-clears the general-purpose and SSE registers, clears YMM state when the CPU and
-OS enable AVX, and terminates without returning to the interrupted code.
+Sovren is an early public alpha (`v0.1.0`). This document describes the
+security boundary of the current tree and how to report a problem. It is not
+an audit report or a production-security certification.
 
-Memory clearing is emitted as machine instructions by the backend, including
-the `rep stosq` stack wipe. The compiler has no later machine-code optimizer
-that can remove these stores. The fatal-path register scrub is emitted after
-memory cleanup and before the exit syscall.
+## Supported versions
 
-Run the cache-free regression gate from the repository root with:
+Security fixes are applied to the current `main` development tree and to the
+latest `v0.1.x` alpha release. Older snapshots and historical cross-target
+material are not supported.
 
-```sh
-taskset -c 0 python3 tools/fast/fast_verify.py
-```
+## Reporting a vulnerability
 
-The focused signal gate rebuilds the Linux compiler from source, checks the
-emitted register-scrub instructions, then sends each covered signal to a
-generated private program and checks its cleanup exit status. These statements
-cover only the Linux x86-64 backend; platform-specific guarantees require their
-native verification lanes. `SIGKILL` and `SIGSTOP` cannot be handled by a
-process.
+Please report suspected vulnerabilities privately. Use the repository's
+private security-advisory / private-contact channel rather than a public
+issue. Include:
+
+- the Sovren commit or release;
+- the host architecture and operating system;
+- a minimal reproducer source file and the exact command used;
+- whether the report concerns the compiler, generated code, a library, or
+  packaging;
+- any crash output, but never passwords, private keys, signing keys, or
+  unrelated personal information.
+
+Do not include exploit details in a public issue until a fix and disclosure
+plan are agreed. The maintainer will acknowledge a report, investigate it,
+and coordinate a fix and disclosure timeline.
+
+## Security boundary
+
+Sovren aims to reduce common native-code failure modes:
+
+- **W^X and PIE:** generated Linux binaries are `ET_DYN` static PIE images
+  with non-writable executable segments and a non-executable GNU stack.
+- **Checked operations:** integer arithmetic, bounds, null checks, and
+  invalid control flow trap instead of silently continuing. `unsafe` blocks
+  deliberately opt out and must be reviewed by the program author.
+- **Memory hygiene:** reclaimed bump/class allocations are wiped before
+  reuse. Runtime secrets can be locked with `mlock` and the process can set
+  `PR_SET_DUMPABLE=0` to reduce core-dump exposure.
+- **Capability policy:** `CAP_FS`, `CAP_NET`, `CAP_ENV`, and `CAP_PROC`
+  checks guard the wrapped system interfaces. `cap_deny` makes the affected
+  calls fail closed.
+- **Fail-closed linking:** unresolved runtime helpers and unresolved C FFI
+  libraries/symbols do not silently become zero stubs.
+- **Local package integrity:** the installers check the packaged binaries and
+  library sources against SHA-256 pins from the checkout. Normal compilation
+  reads `.sov` inputs directly and does not contact a dependency service.
+
+The current Linux x86-64 and emulated ARM64 validation scopes are recorded in
+[THREAT_MODEL.md](THREAT_MODEL.md). The separate Windows x64 package smoke test
+does not extend those security claims to Windows or to other retained targets.
+
+## Cryptography and TLS
+
+The built-in cryptographic primitives, X.509/PKIX validation, and TLS 1.3
+record/handshake support have **not undergone an independent third-party
+audit**. They are included so applications can evaluate an integrated native
+stack, not because they are approved for production secrets.
+
+Do not use this alpha to protect long-lived private keys, production TLS
+traffic, regulated data, or safety-critical systems. If your application
+needs production cryptography, use a separately audited implementation and
+treat Sovren's crypto surface as experimental until an audit is published.
+
+Test vectors from RFC/NIST publications are used only for validation and are
+attributed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+## Non-goals
+
+This policy does not promise:
+
+- resistance to a compromised host, kernel, debugger, or physical attacker;
+- safety of arbitrary `unsafe` code;
+- correctness of historical or modeled platform backends;
+- production readiness, formal verification, or a bug bounty.
+
+## License
+
+Sovren is source-visible proprietary software under [`LICENSE`](LICENSE).
+This security policy does not change the license.

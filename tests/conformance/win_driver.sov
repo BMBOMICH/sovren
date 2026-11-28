@@ -1,15 +1,16 @@
 # Runs a Sovren-built Windows PE under the sovren x86 emulator (library/x86.sov).
 # Guest stdout passes through; exit code = guest exit code.
-use:
-    x86
-    arg
-    string
-    sys
+use x86
+use arg
+use string
+use sys
 main:
     m: x86_new()
     r: x86_load(m, arg_at(1))
-    if r != 1 -> sys_exit(9)
-    if peek_i64(m, 240) != 3 -> sys_exit(8)
+    if r != 1 
+         sys_exit(9)
+    if peek_i64(m, 240) != 3 
+         sys_exit(8)
     cl: str_cat("prog.exe", cl_args())
     x_set_cmdline(m, cl)
     x86_run_for(m, 50000000)

@@ -1,0 +1,96 @@
+{
+  "milestone": "Leap 8: three proposed cuts, all measured, all rejected - no change promoted",
+  "date": "2026-11-16",
+  "outcome": "rejected",
+  "tree_state": "byte-identical to the promoted Leap 7 state; a fresh pipeline run reproduces 4a2861c3 exactly, so nothing was left behind.",
+
+  "why_nothing_was_promoted": "The standing rule is to promote only once the change is wall-clock faster; a size or instruction-count win with neutral or negative wall clock does not qualify. All three proposals measured neutral-to-worse, so the tree was reverted and re-verified rather than shipped.",
+
+  "cut_1_native_avx2_pc_find": {
+    "premise_correction": "pc_find was already a fully native AVX2 blob (91 bytes: vpbroadcastb + 32-byte vmovdqu/vpcmpeqb/vpmovmskb loop + vzeroupper), planted through try_native_body long before this leap. There was no scalar byte loop to replace.",
+    "what_the_profile_actually_showed": "56.6% of pc_find's samples were in its *tail*, not because the tail is a long scalar scan, but because the caller's strings are short: below 32 bytes the AVX2 loop is skipped entirely and the scalar loop runs. Profile: cmp %sil,(%rdi) 26.4%, inc %rdi 30.2%, dec %rcx 2.4%; the vector loop itself only ~12%.",
+    "variant_a": {
+      "design": "16- and 8-byte overlapping tails: load at rdi, then at end-16 / end-8, so the second load re-reads already-covered bytes instead of reaching past the end, and the earlier load is tested first so the first match is still the earliest. 229 bytes.",
+      "verification": "27,869,184 cases (lengths 0..80 x alignments 0..31 x all 256 needles x every match position including past-the-end and none) compared byte-exactly against the old blob, plus a page-boundary test that places the string flush against a PROT_NONE page so any over-read faults. 0 mismatches, no fault.",
+      "bug_found_by_that_harness": "the first version omitted an `and edx,0xff` after the 8-byte vmovq load. vmovq zeroes bytes 8..15 of xmm0, so for a zero needle the phantom zero bytes produced a false match at index 8. The exhaustive run caught it before it could ship; the mask was restored.",
+      "measurement": {"101_pairs": "+0.528% (41/101 faster)", "201_pairs": "+0.586% (71/201 faster)"},
+      "verdict": "rejected - slower"
+    },
+    "variant_b": {
+      "design": "same idea, but skip the AVX setup entirely for inputs below 16 bytes and drop the 8-byte tier. 156 bytes, verified by the same harness (0 mismatches, no fault).",
+      "measurement": {"101_pairs": "+1.716% (24/101 faster)"},
+      "verdict": "rejected - slower still"
+    },
+    "conclusion": "Vectorising a memchr tail is a regression here because the runs are tiny and matches are near the start: the scalar loop is a perfectly predicted 1-2 cycle/byte walk and exits immediately, while a vector tail pays load+compare+movmsk+test+bsf latency before producing anything. pc_find's 4.28% is call volume over short strings, not wasted iterations."
+  },
+
+  "cut_2_pin_select": {
+    "finding": "No fixable hotspot. Its 191 samples spread evenly over 3,266 bytes; the hottest address is 6.28% of the function and there is no inner loop to tighten.",
+    "what_it_costs": "one full token walk per function that has a loop, counting candidate references and striking out address-taken locals. The Tok array is tens of bytes per token, so the walk is memory-bandwidth bound: the samples are the linear scan itself, not any single instruction.",
+    "why_no_change_was_made": "cutting it means either merging this pass into the body-lowering walk (a frame-layout change that would alter register assignment) or capping the scan (which would change selection on large functions). Both violate 'without changing register selection behavior', so the honest answer is that this 2.84% is not addressable in place."
+  },
+
+  "cut_3_xchg_r11_restore": {
+    "design": "restore the saved left operand with 2-byte `xchg r11,rax` (49 93, encoding confirmed against the assembler) instead of 3-byte `mov rax,r11` (4c 89 d8). Applied alone, on top of the reverted pc_find.",
+    "binary_bytes": {"baseline": 320304, "candidate": 318992, "delta": -1312},
+    "fixed_point": "gen1 == gen2 == gen3 (e204e9f4) - held",
+    "measurement": {"101_pairs": "+4.776% (32/101 faster)", "201_pairs": "+2.900% (70/201 faster)"},
+    "verdict": "rejected - slower, despite being 1,312 bytes smaller",
+    "explanation": "`mov reg,reg` is eliminated at rename and costs no execution slot or latency; `xchg reg,reg` is not eliminable and must execute. The restore sits on the critical path of every converted binary operator, so trading a free move for a real instruction costs more than the byte it saves."
+  },
+
+  "revert_and_verification": {
+    "action": "pc_find blob and the restore encoding were both restored to the promoted text, including the original literal line wrapping, so the source files hash identically to Leap 7.",
+    "fresh_pipeline": "clang AST dump -> port_source.py -> guard.py -> refuse.py, then the C prototype rebuilt from scratch",
+    "reproduction": "/tmp/m7/z2 == 4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7 (byte-identical to the installed compiler)",
+    "gates_on_the_reverted_build": {
+      "generations": "prototype output == installed == 4a2861c3",
+      "semantics": "15/15 pure-vs-pure",
+      "ingestion": "17/17",
+      "large_locals": "4095 / 4096 / 131073 verified",
+      "sweep": "20 match + 2 address-verified + 18 skip",
+      "addresses": "abi_probe, termkit-demo",
+      "workload51": "51/51"
+    }
+  },
+
+  "hashes_unchanged": {
+    "compiler": "4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7",
+    "binary_bytes": 320304,
+    "fast_singlepass_c": "ad08788ce6ddfc6978e712318b4080319f1645a7f01b149b8a9765851ba612aa",
+    "pure_engine_sov": "3a704eebdce2b3efb454fb230176cf3d58437943a2056b872d5c1782d59966b1",
+    "port_source_py": "eedabc1d30c9943663d1020f4ab9033080da1776f125bff336d1f7f3333faad3",
+    "port_runtime_sov": "318fd4e1e7fb569064b1714d3476d2626d9211c78ae37f5284c33c3c2460f613",
+    "refuse_py": "17faf5524b186af99cf4efe490ed0c6a80c0dbca9260443d518ad10d4dc9d615",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+
+  "rule_audit": {
+    "ternaries_added": 0,
+    "define_added": 0,
+    "array_initializers_added": 0,
+    "rep_movsb_scasb_cmpsb": 0,
+    "madv_hugepage": 0,
+    "caches": "none; every artifact was rebuilt from scratch and the experiment files were removed from the tree"
+  },
+
+  "measurement_caveat": "The host was noticeably loaded during the xchg comparison (baseline median 29.6-30.3 ms against 25.3 ms in the Leap 7 session). Absolute times are inflated, but both pair runs and the per-run win counts agree on direction, and the pc_find variants were measured on the same build as their baselines.",
+
+  "current_profile_for_next_leap": {
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 15.65,
+      "pf_index_scan": 7.41,
+      "pf_identifier_id": 6.17,
+      "pf_primary": 5.86,
+      "pc_find": 4.28,
+      "pf_e1": 3.85,
+      "pf_builtin_call": 3.38,
+      "pf_cmp_op": 3.12,
+      "pf_pin_select": 2.84,
+      "pf_stmt": 2.77
+    },
+    "note": "pc_find and pf_pin_select are now both measured as latency/bandwidth bound rather than cycle-wasteful, so the remaining headroom is concentrated in pf_lex_scan (15.65%), which was already shown to be 99% its outer token loop rather than its scanners."
+  }
+}

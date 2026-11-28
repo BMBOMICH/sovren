@@ -30,7 +30,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMP = os.path.join(ROOT, "compilers/linux/compiler")
-LOG = "/home/user/conformance_one.log"
+LOG = "~/conformance_one.log"
 
 
 def build(src, dst, timeout):

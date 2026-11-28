@@ -1,27 +1,35 @@
-use:
     include inc/px00.sov 6 4 (arena audio calc csv)
     include inc/px00.sov 6 4 (escape fill map shell)
     include inc/px00.sov 6 4 (sort url seq site)
     include inc/px00.sov 6 4 (fixed frac roman convert)
-    encrypt ;; trig
-    file
+use encrypt 
+use trig
+use file
     include inc/inc03.sov 106 3
 fail: 0
 chk name got want:
-    if got = want -> write_out('ok ')
-        print as text name ;; write_out("\n")
+    if got = want 
+         write_out('ok ')
+        print as text name 
+         write_out("\n")
     include inc/inc04.sov 997 3
-        print num_text(got) ;; write_out(' want ')
-        print num_text(want) ;; write_out("\n")
+        print num_text(got) 
+         write_out(' want ')
+        print num_text(want) 
+         write_out("\n")
         fail: fail + 1
 samp p s:
     return peek_byte(p, s * 2) + peek_byte(p, s * 2 + 1) * 256
 chk_s name got want:
-    if str_eq(got, want) = 1 -> write_out('ok ')
-        print as text name ;; write_out("\n")
+    if str_eq(got, want) = 1 
+         write_out('ok ')
+        print as text name 
+         write_out("\n")
     include inc/inc04.sov 997 3
-        print as text got ;; write_out(' want ')
-        print as text want ;; write_out("\n")
+        print as text got 
+         write_out(' want ')
+        print as text want 
+         write_out("\n")
         fail: fail + 1
 main:
     v: calc_eval('2 + 3 * 4')
@@ -61,7 +69,8 @@ main:
     chk('atan(0.5)', tri_atan(500000), 463648)
     chk('atan(-1)', tri_atan(0 - 1000000), 0 - 785398)
     chk('atan(2)', tri_atan(2000000), 1107148)
-    a: frac_make(1, 2) ;; b: frac_make(1, 3)
+    a: frac_make(1, 2) 
+     b: frac_make(1, 3)
     chk_s('frac 1/2+1/3', frac_text(frac_add(a, b)), '5/6')
     chk_s('frac 8/12', frac_text(frac_make(8, 12)), '2/3')
     chk_s('frac 1/2-1/3', frac_text(frac_sub(a, b)), '1/6')
@@ -88,7 +97,8 @@ main:
     chk('1km in m', v, 1000000000)
     v: cv_len(fx_from(250), 'cm', 'm')
     chk('250cm in m', v, 2500000)
-    p: aud_new(1000000) ;; aud_square(p, 0, 1000000, 1000000, 1000000)
+    p: aud_new(1000000) 
+     aud_square(p, 0, 1000000, 1000000, 1000000)
     chk('square s0', samp(p, 0), 32767)
     chk('square s22', samp(p, 22), 32769)
     chk('square s44', samp(p, 44), 32767)
@@ -110,7 +120,8 @@ main:
     chk('noise s5', samp(p, 5), 40150)
     chk('noise s10', samp(p, 10), 29159)
     chk('noise s100', samp(p, 100), 63228)
-    p: aud_new(1000000) ;; aud_square(p, 0, 1000000, 1000000, 1000000)
+    p: aud_new(1000000) 
+     aud_square(p, 0, 1000000, 1000000, 1000000)
     aud_gain(p, 0, 1000000, 500000)
     chk('gain s0', samp(p, 0), 16383)
     chk('gain s22', samp(p, 22), 49153)
@@ -124,7 +135,8 @@ main:
     chk('fadeout s3307', samp(p, 3307), 30309)
     chk('fadeout s4410', samp(p, 4410), 29489)
     chk('fadeout s44099', samp(p, 44099), 0)
-    p: aud_new(1000000) ;; aud_square(p, 0, 100000, 1000000, 1000000)
+    p: aud_new(1000000) 
+     aud_square(p, 0, 100000, 1000000, 1000000)
     aud_echo(p, 0, 1000000, 200000, 500000)
     chk('echo s0', samp(p, 0), 32767)
     chk('echo s8820', samp(p, 8820), 16383)
@@ -133,14 +145,17 @@ main:
     chk('echo s17640', samp(p, 17640), 8191)
     chk('echo s17662', samp(p, 17662), 57345)
     chk('echo s26460', samp(p, 26460), 4095)
-    src: aud_new(1000000) ;; aud_square(src, 0, 1000000, 1000000, 1000000)
-    p: aud_new(1000000) ;; aud_mix(p, src, 0, 500000, 500000)
+    src: aud_new(1000000) 
+     aud_square(src, 0, 1000000, 1000000, 1000000)
+    p: aud_new(1000000) 
+     aud_mix(p, src, 0, 500000, 500000)
     chk('mix s0', samp(p, 0), 16383)
     chk('mix s22', samp(p, 22), 49153)
     chk('mix s44', samp(p, 44), 16383)
     chk('mix s220', samp(p, 220), 16383)
     chk('mix s4410', samp(p, 4410), 16383)
-    p: aud_new(1000000) ;; aud_square(p, 0, 1000000, 1000000, 1000000)
+    p: aud_new(1000000) 
+     aud_square(p, 0, 1000000, 1000000, 1000000)
     aud_adsr(p, 0, 1000000, 250000, 250000, 500000, 250000)
     chk('adsr s0', samp(p, 0), 1)
     chk('adsr s1102', samp(p, 1102), 1639)
@@ -185,7 +200,8 @@ main:
     chk_s('sort s2', list_get(sl, 2), 'pear')
     nl: list_new()
     nl: list_add:
-        3 ;; 1
+        3 
+         1
         2
     sort_ints(nl)
     chk('sort i0', list_get(nl, 0), 1)
@@ -194,7 +210,8 @@ main:
     chk('sort desc', list_get(nl, 0), 3)
     chk_s('esc sh', escape_shell("it's"), "'it'\\''s'")
     chk_s('fill str', fill_str('ab', 3), 'ababab')
-    fb: _sov_alloc(8) ;; fill_u64(fb, 0, 305419896)
+    fb: _sov_alloc(8) 
+     fill_u64(fb, 0, 305419896)
     chk('fill u64', peek_i64(fb, 0), 305419896)
     mm: map_new()
     mm: map_set(mm, 'k1', 10)
@@ -212,22 +229,29 @@ main:
     chk_s('url noquery', url_query('http://h/x'), '')
     so: shell_out('echo hi there')
     chk('shell out', str_has(so, 'hi there'), 1)
-    arn_begin() ;; m0: arn_used()
+    arn_begin() 
+     m0: arn_used()
     i: 0
-    as long as i < 100 -> q: str_cat('xy', 'zw')
+    as long as i < 100 
+         q: str_cat('xy', 'zw')
         i: i + 1
     m1: arn_used()
     chk('arena grew', m1 > m0, 1)
-    arn_end() ;; m2: arn_used()
+    arn_end() 
+     m2: arn_used()
     chk('arena reclaimed', m2, m0)
-    arn_begin() ;; arn_begin()
+    arn_begin() 
+     arn_begin()
     arn_end()
     chk('arena depth', arn_depth(), 1)
     arn_end()
     chk('arena depth 0', arn_depth(), 0)
-    t: seq_new(3) ;; poke_i64(t, 0, seq_note(1000000, 400000))
-    poke_i64(t, 8, seq_note(500000, 200000)) ;; poke_i64(t, 16, seq_note(2000000, 400000))
-    p: aud_new(1000000) ;; seq_play(p, t, 3, 1, 1000000)
+    t: seq_new(3) 
+     poke_i64(t, 0, seq_note(1000000, 400000))
+    poke_i64(t, 8, seq_note(500000, 200000)) 
+     poke_i64(t, 16, seq_note(2000000, 400000))
+    p: aud_new(1000000) 
+     seq_play(p, t, 3, 1, 1000000)
     chk('seq n1 s0', samp(p, 0), 32767)
     chk('seq n1 s8820', samp(p, 8820), 32767)
     chk('seq n1 s11047', samp(p, 11047), 32769)
@@ -236,10 +260,14 @@ main:
     chk('seq n3 s26460', samp(p, 26460), 32767)
     chk('seq n3 s28676', samp(p, 28676), 32769)
     chk('seq end s35280', samp(p, 35280), 32767)
-    p: aud_new(1000000) ;; aud_sine(p, 0, 1000000, 440, 1000000)
+    p: aud_new(1000000) 
+     aud_sine(p, 0, 1000000, 440, 1000000)
     aud_wav('/tmp/sov-wav.wav', p, 1000000)
     chk('wav size', file_size('/tmp/sov-wav.wav'), 88244)
     write_out("----\n")
-    if fail = 0 -> write_out("all rebuilt libraries pass\n")
-    if not -> write_out('failures: ')
-        print fail ;; write_out("\n")
+    if fail = 0 
+         write_out("all rebuilt libraries pass\n")
+    if not 
+         write_out('failures: ')
+        print fail 
+         write_out("\n")

@@ -1,6 +1,6 @@
 # Sovren implementation ledger
 
-Generated from `SOVREN_TARGETS.md`, `SOVREN_UNIVERSAL.md` and `TARGETS.md`, cross-checked against an executable audit that compiles a probe through every documented flag and validates the artifact (`tools/targets_audit.py`).
+Generated from `SOVREN_TARGETS.md` and `TARGETS.md`, cross-checked against an executable audit that compiles a probe through every documented flag and validates the artifact (`tools/targets_audit.py`).
 
 - named target rows parsed: **0**
 - documented flags that compile to a valid artifact: **0**

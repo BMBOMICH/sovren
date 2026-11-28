@@ -1,0 +1,123 @@
+{
+  "milestone": "Leap 5: packed 16-byte prologue frame zeroing",
+  "date": "2026-11-16",
+  "scope": "compile_fn now clears the parameter and hoisted-local slots as one contiguous range with 16-byte SSE stores instead of one 8-byte store per slot.",
+
+  "why_not_the_three_requested_cuts": {
+    "note": "All three were measured in the generated source before any edit; each turned out to be already done, negligible or infeasible.",
+    "immediate_builtin_arithmetic": {
+      "already_implemented": true,
+      "evidence": "wrap_add 3678/3678 literal-second-arg sites already fold to add imm8/imm32, band 1723/1723, bshl 473/473, bshr 4/4, bsar 9/9, wrap_sub 425/431.",
+      "remaining_gap": "95 sites total: wrap_mul with a non-power-of-two literal 80 (values 728, 24, 40, 10, 3), bor literal 9, wrap_sub literal 6.",
+      "verdict": "99% already emitted as one instruction; no cut worth taking"
+    },
+    "global_rhs_direct_comparisons": {
+      "evidence": "51 static sites in pure_engine.sov where a comparison operator is followed directly by a global (pg_*).",
+      "verdict": "too few sites to move wall clock; the one hot instance (pf_identifier_id+0x252, 1.24%) is a while-condition on pg_29_identifier_epoch and would not pay for the extra emitter path"
+    },
+    "native_pf_identifier_id": {
+      "verdict": "not possible with the proven planting mechanism",
+      "reason": "identifier_id dereferences five global arrays (identifiers, identifier_hash, symbol_by_id, identifier_capacity, identifier_epoch) and calls name_hash/memcmp. try_native_body runs before data layout, so a planted blob cannot reference those addresses; the existing blobs (pc_find, the AVX2 scanners, pf_decimal_value) are pure leaves with no data references.",
+      "cost_check": "measured 6.30% of cycles for roughly 60 cycles per call, which is already the cost of a hash plus an open-addressed probe"
+    }
+  },
+
+  "what_was_found_instead": {
+    "finding": "The single largest remaining cost was not an expression idiom but the function prologue: every function cleared each hoisted local with its own `movq $0x0,-0xNN(%rbp)` store, and functions called once per token (pf_record_token alone had 36 slots) paid for that on every call.",
+    "measurement": {
+      "static_zero_store_sites": 2030,
+      "dynamic_share_of_all_cycles": "8.29% (634 of 7644 samples)",
+      "by_function": {"pf_primary": "2.93%", "pf_record_token": "1.91%", "pf_builtin_call": "1.30%", "pf_stmt": "0.67%", "pf_identifier_id": "0.34%"}
+    }
+  },
+
+  "change": {
+    "diff_size": "26 added lines, 6 removed, in compile_fn",
+    "before": "one `movq $0,disp(%rbp)` per hoisted-local slot (11 bytes each), emitted inside the hoist-registration loop",
+    "after": "one `pxor %xmm0,%xmm0` then one `movups %xmm0,disp(%rbp)` (4-5 bytes) per pair of slots, emitted once after `sub rsp,fn_frame`; a single 8-byte store covers the odd top slot when the count is odd",
+    "buffer_safety": "Slots 1..nparams+nhoist are exactly the slots that were cleared before. Pair stores start at -(16*pair) and each one ends inside the two slots it owns, and the odd slot is stored separately at -8*zero_slots, so no store reaches a parameter slot, the argc/argv slots (allocated above nparams+nhoist) or the frame bottom.",
+    "ordering": "The range is zeroed before the parameter registers are stored, so parameter slots end up holding the incoming arguments exactly as before.",
+    "sse_not_avx_on_purpose": "16-byte SSE needs no vzeroupper and leaves no dirty upper state, unlike a 32-byte AVX zero which would force an AVX/SSE transition discipline around every call."
+  },
+
+  "hashes": {
+    "baseline_compiler": "426307b710c39201c2dbe0f03a0f381a837e37fef71e94a7589ae231fbe71eb1",
+    "compiler": "d1f1a99ae3baba74586d612d820e01dfb7dc1b882c818ad08a7c723ae19f605b",
+    "gen1": "d1f1a99ae3baba74586d612d820e01dfb7dc1b882c818ad08a7c723ae19f605b",
+    "gen2": "d1f1a99ae3baba74586d612d820e01dfb7dc1b882c818ad08a7c723ae19f605b",
+    "gen3": "d1f1a99ae3baba74586d612d820e01dfb7dc1b882c818ad08a7c723ae19f605b",
+    "fast_singlepass_c": "cabf8dd71e34c762df024b7f5b9645a944476c3e28663cdfde23cafee307a0e4",
+    "pure_engine_sov": "7dfa6a73e4ea06a05fcd30881c35cbcd850ae7e9466867c9228dcfd3706297e2",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "sa_touched": false
+  },
+
+  "binary_bytes": {"baseline": 326104, "candidate": 314168, "delta": -11936, "delta_percent": -3.6601},
+
+  "prologue_zeroing": {
+    "movq_zero_store_sites": {"baseline": 2030, "candidate": 0},
+    "movups_zero_stores": {"candidate": 1205},
+    "pxor": {"candidate": 141},
+    "odd_slot_movq_stores": {"candidate": 79},
+    "total_instructions_in_image": {"baseline": 85150, "candidate": 82665, "delta": -2485},
+    "dynamic_share_of_cycles": {"baseline": "8.29%", "candidate": "4.63%"}
+  },
+
+  "fixed_point": "gen1 == gen2 == gen3 == installed compiler (d1f1a99a), byte-identical; the installed compiler reproduces itself as post1 == post2 == post3",
+
+  "gates": {
+    "generations": "gen1 == gen2 == gen3 == d1f1a99a",
+    "workload51": "51/51",
+    "behaviour_over_51": "49 exact + 2 differing only in the ASLR address lines already verified by the address gate; 27 identical refusals",
+    "semantics": "15/15 pure-vs-pure",
+    "ingestion": "17/17",
+    "large_locals": "4095 / 4096 / 131073 verified",
+    "sweep": "20 match + 2 address-verified + 18 skip",
+    "address_verified": ["abi_probe", "termkit-demo"]
+  },
+
+  "paired_ab": {
+    "conditions": "WSL2; Linux filesystem source snapshot; alternating fresh processes; zero translation cache",
+    "workload": "compiler compiles compilers/linux/compiler.sov (its own source)",
+    "run_101": {"baseline_median_ms": 28.657, "candidate_median_ms": 27.368, "median_change_percent": -4.498, "candidate_faster": "98/101"},
+    "run_201": {"baseline_median_ms": 28.664, "candidate_median_ms": 27.270, "median_change_percent": -4.865, "candidate_faster": "192/201"},
+    "adopted": "201-pair result: -4.87%, candidate faster in 192/201 runs"
+  },
+
+  "perf_stat": {
+    "method": "5 interleaved single-process runs per lane on the Linux snapshot; medians reported",
+    "baseline": {"instructions": 284136012, "cycles": 115758423, "branches": 26634897, "branch_misses": 323507},
+    "candidate": {"instructions": 278829192, "cycles": 110046770, "branches": 26574208, "branch_misses": 325475},
+    "change_percent": {"instructions": -1.87, "cycles": -4.93, "branches": -0.23, "branch_misses": 0.61},
+    "instruction_ranges": {"baseline": [282995660, 284188991], "candidate": [277668425, 278836520]},
+    "ipc": {"baseline": 2.455, "candidate": 2.534},
+    "interpretation": "Cycles fall about 2.6x more than instructions because the removed work was store-port and code-size work, not retire work: IPC rises 3.2% as store pressure and I-cache footprint drop. This is the opposite of Leap 4, where IPC fell because the removed instructions were pure ALU/stack work."
+  },
+
+  "push_pop": {
+    "push_rax_sites": {"baseline": 5320, "candidate": 5321},
+    "pop_rax_sites": {"baseline": 3373, "candidate": 3374},
+    "note": "Unchanged by design: this cut removes stores, not the remaining push/pop round trips."
+  },
+
+  "warm_solo_101": {"min_ms": 35.685, "median_ms": 39.054, "mean_ms": 38.988, "note": "solo runs on a loaded host read ~12ms slower than the paired medians; the paired interleaved numbers are the usable statistic"},
+
+  "updated_profile": {
+    "method": "perf record -F 4000 -e cycles:u over 60 self-builds (7257 samples); IPs attributed to emitted task starts from a FAST_MAP symbol map",
+    "top_hotspots_percent_of_cycles": {
+      "pf_lex_scan": 15.31,
+      "pf_index_scan": 10.43,
+      "pf_identifier_id": 6.30,
+      "pf_primary": 5.53,
+      "pc_find": 3.83,
+      "pf_builtin_call": 3.54,
+      "pf_e1": 3.35,
+      "pf_cmp_op": 3.13,
+      "pf_is_id0": 2.67,
+      "pf_short_name_hash": 2.66
+    }
+  },
+
+  "promotion": "accepted and installed at compilers/linux/compiler"
+}

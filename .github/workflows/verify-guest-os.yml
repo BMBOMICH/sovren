@@ -1,0 +1,192 @@
+name: guest OS qualification
+on:
+  workflow_call:
+    inputs:
+      serenity:
+        type: boolean
+        required: false
+        default: false
+      sovrenos:
+        type: boolean
+        required: false
+        default: false
+  workflow_dispatch:
+    inputs:
+      serenity:
+        description: Run using the configured SerenityOS serial-console QCOW2
+        type: boolean
+        default: false
+      sovrenos:
+        description: Boot using the configured pinned SovrenOS input archive
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  dragonfly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Emit the exact guest fixture on Linux
+        run: sh tools/verification/guest_fixture.sh emit dragonfly
+      - name: Execute the emitted program under the guest kernel
+        uses: vmactions/dragonflybsd-vm@61a8d9f8c39865b9798926068587127cd5bc54d3
+        with:
+          arch: x86_64
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run DragonFly
+      - name: Require guest evidence
+        run: sh tools/verification/guest_fixture.sh check DragonFly
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-dragonfly
+          path: guest-ci/*.txt
+          if-no-files-found: error
+  haiku:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Emit the exact guest fixture on Linux
+        run: sh tools/verification/guest_fixture.sh emit haiku
+      - name: Execute the emitted program under the guest kernel
+        uses: vmactions/haiku-vm@443776b915ddf938d895f82b3012ec55d0b74cc1
+        with:
+          arch: x86_64
+          release: 'r1beta6'
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run Haiku
+      - name: Require guest evidence
+        run: sh tools/verification/guest_fixture.sh check Haiku
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-haiku
+          path: guest-ci/*.txt
+          if-no-files-found: error
+  redox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Emit the exact guest fixture on Linux
+        run: sh tools/verification/guest_fixture.sh emit redox
+      - name: Execute the emitted program under the guest kernel
+        uses: vmactions/redox-vm@8737fd9694a9d160d16639f3715cc5999c7d7079
+        with:
+          arch: x86_64
+          release: '0.9.0'
+          sync: tar
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run Redox
+      - name: Require guest evidence
+        run: sh tools/verification/guest_fixture.sh check Redox
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-redox
+          path: guest-ci/*.txt
+          if-no-files-found: error
+  illumos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Emit the exact guest fixture on Linux
+        run: sh tools/verification/guest_fixture.sh emit illumos
+      - name: Execute the emitted program under the guest kernel
+        uses: vmactions/omnios-vm@1457436e522ec8ff5988bc23bfad094a84fe1804
+        with:
+          arch: x86_64
+          sync: rsync
+          disable-cache: "true"
+          copyback: "true"
+          run: sh tools/verification/guest_fixture.sh run SunOS
+      - name: Require guest evidence
+        run: sh tools/verification/guest_fixture.sh check SunOS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-illumos
+          path: guest-ci/*.txt
+          if-no-files-found: error
+
+  serenity:
+    if: inputs.serenity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMAGE_URL: ${{ vars.SERENITY_CI_IMAGE_URL }}
+      IMAGE_SHA256: ${{ vars.SERENITY_CI_IMAGE_SHA256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 e2fsprogs
+      - name: Boot SerenityOS and execute the emitted fixture
+        run: |
+          set -euo pipefail
+          sh tools/verification/guest_fixture.sh emit serenityos
+          python3 -B tools/verification/ci_inputs.py serenity "$RUNNER_TEMP/serenity.qcow2"
+          python3 -B tools/verification/serenity_guest.py --image "$RUNNER_TEMP/serenity.qcow2" --output guest-ci/serenity.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-serenity
+          path: |
+            guest-ci/*.txt
+            guest-ci/serenity.json
+          if-no-files-found: error
+
+  sovrenos:
+    if: inputs.sovrenos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IMAGE_URL: ${{ vars.SOVRENOS_CI_INPUTS_URL }}
+      IMAGE_SHA256: ${{ vars.SOVRENOS_CI_INPUTS_SHA256 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [smoke, protected, extended-abi]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install the system emulator and input patcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 patch
+      - name: Build and boot the pinned kernel; run the SXE fixture
+        env:
+          PROBE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/verification/ci_inputs.py sovrenos "$RUNNER_TEMP/sovrenos-inputs"
+          ulimit -v 1048576
+          ulimit -c 0
+          timeout -k 2s 15s python3 -B tools/verification/sovrenos.py --os-root "$RUNNER_TEMP/sovrenos-inputs" --case "$PROBE" --output "sovrenos-$PROBE.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guest-sovrenos-${{ matrix.case }}
+          path: sovrenos-${{ matrix.case }}.json
+          if-no-files-found: error

@@ -1,0 +1,391 @@
+{
+  "milestone": "Leap 2: native AVX2 streaming scanners plus direct call-argument/backend ALU emission",
+  "date": "2026-11-16",
+  "rules": {
+    "translation_result_caching": false,
+    "persistent_translation_state": false,
+    "rep_string_instructions": false,
+    "new_ternaries": false,
+    "new_define_constants": false,
+    "new_array_initializers": false,
+    "full_pipeline": [
+      "clang -Xclang -ast-dump=json -fsyntax-only tools/fast_singlepass.c > /tmp/m7/port-ast.json",
+      "python3 tools/fast/port_source.py",
+      "python3 tools/fast/guard.py tools/fast/pure_engine.sov",
+      "python3 tools/fast/refuse.py tools/fast/pure_engine.sov"
+    ]
+  },
+  "changes": [
+    "Planted byte-verified AVX2 bodies for pf_idc_span, pf_hspace_span, pf_line_span, pf_idc_rspan, and pf_digit_span, with a native decimal-value helper and scalar tails under 32 bytes.",
+    "Reused the compact streaming lexer/indexer; no full-file token table was introduced.",
+    "Loaded call-free local, immediate, pinned-register, and one-step add/sub call arguments directly into SysV argument registers.",
+    "Emitted direct add/sub and cmp-immediate forms without temporary stack or local-slot round trips.",
+    "Carried the parsed end pointer through the nested wrap_add/wrap_sub call-argument fast path."
+  ],
+  "native_scanner_byte_checks": {
+    "pf_idc_span": 252,
+    "pf_hspace_span": 198,
+    "pf_line_span": 83,
+    "pf_idc_rspan_with_abi_prologue": 276,
+    "pf_digit_span": 115,
+    "pf_decimal_value": 29,
+    "verdict": "all emitted bytes match native_scanners.bin"
+  },
+  "hashes": {
+    "baseline_compiler": "53c33a227862955a035d4ca63ae6f635501a173aa30fea35ce58b5243ff1a278",
+    "compiler": "e642462bdfb6f977d7572f50a0b3fe6d285672b01cc609f9faa2441ed246899d",
+    "fast_singlepass_c": "ac46663361f503db5aec2cf213103d32634229ff5d8c8309523243708fee326d",
+    "pure_engine_sov": "1006413f4af5d2e3bedad5e3d3a4e8684a30102a48100f2a2f870fec29de8fac",
+    "compiler_source": "208ca3315764298835e836877f07ae87168a4dabb68dbe44a97cab2b9e12fa9e",
+    "sa": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86",
+    "gen1": "e642462bdfb6f977d7572f50a0b3fe6d285672b01cc609f9faa2441ed246899d",
+    "gen2": "e642462bdfb6f977d7572f50a0b3fe6d285672b01cc609f9faa2441ed246899d",
+    "gen3": "e642462bdfb6f977d7572f50a0b3fe6d285672b01cc609f9faa2441ed246899d"
+  },
+  "binary_bytes": {
+    "baseline": 359280,
+    "candidate": 376192
+  },
+  "fixed_point": "gen1 == gen2 == gen3 == installed compiler, byte-identical",
+  "paired_101": {
+    "conditions": "same WSL2 Linux source snapshot; alternating fresh processes; zero translation cache",
+    "summary": {
+      "baseline": {
+        "min_ms": 34.810701,
+        "median_ms": 36.428801,
+        "mean_ms": 37.3919284059406,
+        "p25_ms": 35.563250499999995,
+        "p75_ms": 37.837501
+      },
+      "candidate": {
+        "min_ms": 29.8127,
+        "median_ms": 31.235301,
+        "mean_ms": 31.468827326732672,
+        "p25_ms": 30.3434505,
+        "p75_ms": 32.2526505
+      }
+    },
+    "median_change_percent": -14.25657682227861,
+    "image_sha256": "dbb3bfb245a6b3771c523f8f69cb151d86843795affbba666cc35989c30890ae"
+  },
+  "warm_solo_101": {
+    "compiler": {
+      "runs": 101,
+      "min_ms": 29.7524,
+      "median_ms": 31.188501,
+      "mean_ms": 31.627223356435643,
+      "samples": [
+        34.9405,
+        40.789401,
+        36.849401,
+        32.8637,
+        31.004701,
+        31.491301,
+        31.9796,
+        35.500901,
+        33.444701,
+        32.0324,
+        31.944601,
+        30.6482,
+        31.465301,
+        31.137301,
+        31.5234,
+        33.007701,
+        30.3325,
+        31.468401,
+        31.291101,
+        32.6392,
+        30.819901,
+        31.6408,
+        31.192701,
+        32.452501,
+        31.0063,
+        33.621501,
+        31.0387,
+        31.465601,
+        31.098101,
+        32.3865,
+        30.509601,
+        31.8944,
+        30.633901,
+        34.906501,
+        32.4038,
+        31.449001,
+        32.8139,
+        30.845901,
+        31.916701,
+        32.2031,
+        29.974101,
+        30.3054,
+        30.183701,
+        30.096601,
+        30.3246,
+        31.262901,
+        34.7524,
+        34.965401,
+        31.392101,
+        31.7662,
+        31.064201,
+        30.6962,
+        30.689801,
+        30.590701,
+        30.548,
+        32.454301,
+        31.357,
+        33.679801,
+        30.254701,
+        32.4541,
+        30.611801,
+        30.6323,
+        30.138501,
+        31.188501,
+        31.1323,
+        31.3319,
+        29.97,
+        32.845501,
+        35.416101,
+        33.8525,
+        32.734301,
+        30.9701,
+        31.227001,
+        30.415301,
+        30.715,
+        30.381401,
+        30.3697,
+        31.510501,
+        30.167601,
+        32.9299,
+        30.010401,
+        30.3076,
+        31.136701,
+        30.613601,
+        29.7964,
+        32.087201,
+        30.7886,
+        32.105701,
+        31.331801,
+        29.7524,
+        30.055901,
+        30.8842,
+        30.293701,
+        31.0258,
+        30.118801,
+        32.310101,
+        30.4742,
+        30.258301,
+        30.7723,
+        29.997401,
+        30.2223
+      ]
+    },
+    "sa": {
+      "runs": 101,
+      "min_ms": 2.3508,
+      "median_ms": 2.572801,
+      "mean_ms": 2.7492812475247526,
+      "samples": [
+        6.368001,
+        2.5895,
+        2.3971,
+        2.4125,
+        2.4268,
+        3.4114,
+        2.4632,
+        2.4666,
+        2.4089,
+        2.4541,
+        2.4719,
+        2.4131,
+        2.4571,
+        2.5222,
+        2.3508,
+        2.4681,
+        2.4284,
+        2.5536,
+        2.6706,
+        3.377601,
+        3.9661,
+        2.8982,
+        2.5592,
+        2.678,
+        2.86,
+        2.5195,
+        4.706,
+        3.4106,
+        2.6526,
+        2.6769,
+        2.4248,
+        3.2293,
+        3.5546,
+        2.6263,
+        2.5504,
+        2.5999,
+        2.572801,
+        2.8519,
+        2.9793,
+        2.5604,
+        2.4663,
+        2.5144,
+        2.6362,
+        3.0027,
+        3.0575,
+        2.6845,
+        2.6009,
+        2.4831,
+        2.542,
+        2.8935,
+        3.1535,
+        2.5862,
+        2.4914,
+        2.4312,
+        2.5877,
+        2.903801,
+        3.213,
+        2.5465,
+        2.5365,
+        2.5,
+        2.5145,
+        2.8009,
+        3.0521,
+        2.6107,
+        2.5569,
+        2.529,
+        2.6097,
+        2.9225,
+        3.3376,
+        2.7784,
+        2.5068,
+        2.6869,
+        2.6108,
+        2.8014,
+        3.876801,
+        2.5298,
+        2.4697,
+        2.5304,
+        2.5909,
+        2.9209,
+        3.3692,
+        2.5647,
+        2.5645,
+        2.5541,
+        2.5677,
+        2.6877,
+        2.5893,
+        2.493,
+        2.5204,
+        2.5315,
+        2.4563,
+        2.6236,
+        2.4739,
+        2.515901,
+        2.7922,
+        2.7026,
+        2.5407,
+        2.5883,
+        2.485,
+        2.5166,
+        2.4843
+      ]
+    }
+  },
+  "perf_101": {
+    "baseline": {
+      "cycles": 145802015,
+      "instructions": 380738094,
+      "ipc": 2.61,
+      "branches": 28541838,
+      "branch_misses": 311042,
+      "l1_icache_load_misses": 1683168,
+      "dtlb_load_misses": 10821,
+      "minor_faults": 674
+    },
+    "candidate": {
+      "cycles": 130329746,
+      "instructions": 314562066,
+      "ipc": 2.41,
+      "branches": 24385842,
+      "branch_misses": 299903,
+      "l1_icache_load_misses": 1769083,
+      "dtlb_load_misses": 10818,
+      "minor_faults": 672
+    },
+    "change_percent": {
+      "instructions": -17.380984210106387,
+      "cycles": -10.611834822721756,
+      "branches": -14.561066459700323
+    }
+  },
+  "top_hotspots": [
+    {
+      "function": "pf_lex_scan",
+      "percent": 18.01
+    },
+    {
+      "function": "pf_index_scan",
+      "percent": 8.76
+    },
+    {
+      "function": "pf_primary",
+      "percent": 8.06
+    },
+    {
+      "function": "pf_identifier_id",
+      "percent": 5.2
+    },
+    {
+      "function": "pf_builtin_call",
+      "percent": 4.6
+    },
+    {
+      "function": "pf_cmp_op",
+      "percent": 3.34
+    },
+    {
+      "function": "pf_stmt",
+      "percent": 3.22
+    },
+    {
+      "function": "pf_pin_select",
+      "percent": 3.04
+    },
+    {
+      "function": "pc_find",
+      "percent": 2.89
+    },
+    {
+      "function": "pf_e1",
+      "percent": 2.86
+    }
+  ],
+  "gates": {
+    "workload51": {
+      "passed": 51,
+      "total": 51,
+      "fallbacks": 29
+    },
+    "semantics": {
+      "passed": 15,
+      "total": 15
+    },
+    "ingestion": {
+      "passed": 17,
+      "total": 17
+    },
+    "large_locals": [
+      4095,
+      4096,
+      131073
+    ],
+    "sweep": {
+      "match": 20,
+      "wrong": 2,
+      "fallback": 0,
+      "skip": 18
+    },
+    "address_verified": [
+      "abi_probe",
+      "termkit-demo"
+    ]
+  },
+  "promotion": "accepted and installed at compilers/linux/compiler"
+}

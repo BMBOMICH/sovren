@@ -1,0 +1,56 @@
+use mem
+use bounds
+arr_new n:
+    unsafe:
+        p: mem_new(n * 8 + 8)
+        poke_i64(p, 0, n)
+        return p
+arr_len a:
+    unsafe:
+        return peek_i64(a, 0)
+arr_get a i:
+    unsafe:
+        return bounds_i64(a + 8, i, arr_len(a))
+arr_set a i v:
+    unsafe:
+        dummy: bounds_poke(a + 8, i, arr_len(a), v)
+        return a
+arr_fill a v:
+    unsafe:
+        i: 0
+        as long as i < arr_len(a)
+            arr_set(a, i, v)
+            i: i + 1
+        return a
+arr_sum a:
+    unsafe:
+        t: 0
+        i: 0
+        as long as i < arr_len(a)
+            t: t + arr_get(a, i)
+            i: i + 1
+        return t
+arr_max a:
+    unsafe:
+        if arr_len(a) is 0
+             return 0
+        m: arr_get(a, 0)
+        i: 1
+        as long as i < arr_len(a)
+            v: arr_get(a, i)
+            if v > m
+                 m: v
+            i: i + 1
+        return m
+arr_min a:
+    unsafe:
+        if arr_len(a) is 0
+             return 0
+        m: arr_get(a, 0)
+        i: 1
+        as long as i < arr_len(a)
+            v: arr_get(a, i)
+            if v < m
+                 m: v
+            i: i + 1
+        return m

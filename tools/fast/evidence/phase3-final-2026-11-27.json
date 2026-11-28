@@ -1,0 +1,185 @@
+{
+  "scope": "native Linux x86-64 Phase 3",
+  "compiler_sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+  "core_sha256": "c80858641a9272cbd77d27597298a95e1025dc98281555ba8beb7cf1364b9386",
+  "address_space_limit_bytes": 1073741824,
+  "child_timeout": "timeout -k 2s 15s",
+  "disk_cache_policy": "no persisted disk caches; temporary test fixtures removed",
+  "checks": [
+    {
+      "name": "three_generation_identity",
+      "status": "pass",
+      "shipped_equals_gen1_equals_gen2_equals_gen3": true,
+      "generations": [
+        {
+          "generation": 1,
+          "sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+          "compile": {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "elapsed_ns": 88209414,
+            "peak_rss_kib": 7100
+          }
+        },
+        {
+          "generation": 2,
+          "sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+          "compile": {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "elapsed_ns": 89108941,
+            "peak_rss_kib": 7036
+          }
+        },
+        {
+          "generation": 3,
+          "sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+          "compile": {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "elapsed_ns": 88855705,
+            "peak_rss_kib": 7036
+          }
+        }
+      ]
+    },
+    {
+      "name": "fixed_layout_identity",
+      "status": "pass",
+      "fixed_layout_compiler_sha256": "afc351f1aa2279ffe0342e525ca23a455a7d706db1704e520e3a40ad3005abe6",
+      "canonical_output_sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+      "fixed_layout_build": {
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "elapsed_ns": 88838903,
+        "peak_rss_kib": 7036
+      },
+      "canonical_compile": {
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "elapsed_ns": 88632973,
+        "peak_rss_kib": 7036
+      }
+    },
+    {
+      "name": "parallel_selfhost_identity",
+      "status": "pass",
+      "byte_identical_to_serial": true,
+      "builds": [
+        {
+          "workers": 2,
+          "sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+          "compile": {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "elapsed_ns": 99816560,
+            "peak_rss_kib": 7164
+          }
+        },
+        {
+          "workers": 4,
+          "sha256": "a9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e",
+          "compile": {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "elapsed_ns": 98937036,
+            "peak_rss_kib": 7228
+          }
+        }
+      ]
+    },
+    {
+      "name": "canonical_bootstrap_script",
+      "status": "pass",
+      "run": {
+        "returncode": 0,
+        "stdout": "ok x86-64 shipped == gen1 == gen2 == gen3\na9323d3b56785a199abca8deca8f004eb2bbce64873c35d779d7c057f54d774e  compilers/linux/compiler\nok x86-64 determinism (two seed builds identical)\nok arm64 shipped == gen1 == gen2 == gen3\n34d9ceff8d9ca577175b6b2dfcecddca59aa8ad5be422cc4c7521e7f21f0c992  compilers/linux/arm64/compiler.arm64\nok launcher.sov builds\nbootstrap clean\n",
+        "stderr": "",
+        "elapsed_ns": 3907203991,
+        "peak_rss_kib": 14520
+      }
+    },
+    {
+      "name": "cli_frontdoor",
+      "status": "fail",
+      "reason": "{\"command\": [\"python3\", \"-B\", \"/root/wt_6/tools/fast/cli_frontdoor.py\"], \"returncode\": 1, \"stdout\": \"\", \"stderr\": \"Traceback (most recent call last):\\n  File \\\"/root/wt_6/tools/fast/cli_frontdoor.py\\\", line 47, in <module>\\n    main()\\n  File \\\"/root/wt_6/tools/fast/cli_frontdoor.py\\\", line 28, in main\\n    assert (ran.returncode, ran.stdout, ran.stderr) == (0, b\\\"3\\\\nhas a space\\\\n\\\\n\\\", b\\\"\\\"), ran\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError: CompletedProcess(args=['timeout', '-k', '2s', '15s', '/root/wt_6/sov', 'run', 'probe.sov', '--', 'has a space', ''], returncode=126, stdout=b'', stderr=b'timeout: failed to run command \\\\xe2\\\\x80\\\\x98/root/wt_6/sov\\\\xe2\\\\x80\\\\x99: Permission denied\\\\n')\\nCommand exited with non-zero status 1\\n\", \"elapsed_ns\": 103083024, \"peak_rss_kib\": 31288}"
+    },
+    {
+      "name": "historical_limits_now_grow",
+      "status": "pass",
+      "run": {
+        "returncode": 0,
+        "stdout": "ok   P0.1  16384 locals         pass (29 ms)\nok   N34   8 MB function        pass (8.3 MB single function)\nok   P3.3  40 MiB input         pass (compiles, correct length)\nok   P3.3  6.3 MB data          pass (compiles, correct length)\nok   P0.5  6.0 MB data          pass (compiles, correct length)\nok   P0.9  41 includes / 155 KB pass (155237 bytes over 41 files, one 150 KB module)\nok   N26   path independence    pass (cwd fallback + clear failure)\n\n7/7 limit cases passed\n",
+        "stderr": "",
+        "elapsed_ns": 4884206593,
+        "peak_rss_kib": 165208
+      }
+    },
+    {
+      "name": "value_regions",
+      "status": "pass",
+      "run": {
+        "returncode": 0,
+        "stdout": "8/8 runtime-input cases; grown metadata; bounded colored spill frames [{'lane': 'normal', 'cases': 4, 'max_frame_bytes': 80, 'image_bytes': 575317}, {'lane': 'small-tables-no-GPR', 'cases': 4, 'max_frame_bytes': 80, 'image_bytes': 575317}]\n",
+        "stderr": "",
+        "elapsed_ns": 374341306,
+        "peak_rss_kib": 23216
+      }
+    },
+    {
+      "name": "frontend_schedule",
+      "status": "fail",
+      "reason": "{\"command\": [\"python3\", \"-B\", \"/root/wt_6/tools/fast/frontend_schedule.py\", \"--output\", \"tools/fast/evidence/phase3-frontend-schedule-2026-11-27.json\"], \"returncode\": 1, \"stdout\": \"\", \"stderr\": \"Traceback (most recent call last):\\n  File \\\"/root/wt_6/tools/fast/frontend_schedule.py\\\", line 112, in <module>\\n    main()\\n  File \\\"/root/wt_6/tools/fast/frontend_schedule.py\\\", line 67, in main\\n    assert core.count(guard) == core.count(tail) == 1\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError\\nCommand exited with non-zero status 1\\n\", \"elapsed_ns\": 130991783, \"peak_rss_kib\": 32452}"
+    },
+    {
+      "name": "float_literal_operands",
+      "status": "fail",
+      "reason": "{\"command\": [\"python3\", \"-B\", \"/root/wt_6/tools/fast/float_literals.py\", \"--output\", \"tools/fast/evidence/phase3-float-literals-2026-11-27.json\"], \"returncode\": 1, \"stdout\": \"ok disabled 3 literal fixtures; raw results match\\nok current 3 literal fixtures; raw results match\\nok trace 3 literal fixtures; raw results match\\nok SSA 3 literal fixtures; raw results match\\n\", \"stderr\": \"Traceback (most recent call last):\\n  File \\\"/root/wt_6/tools/fast/float_literals.py\\\", line 369, in <module>\\n    main()\\n  File \\\"/root/wt_6/tools/fast/float_literals.py\\\", line 316, in main\\n    assert any(row['xmm'] >= 8 for row in all_trace), 'pressure fixture failed to exercise REX.R'\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError: pressure fixture failed to exercise REX.R\\nCommand exited with non-zero status 1\\n\", \"elapsed_ns\": 690103901, \"peak_rss_kib\": 34596}"
+    },
+    {
+      "name": "zero_sugar",
+      "status": "pass",
+      "run": {
+        "returncode": 0,
+        "stdout": "ok arrow\nok semi\nok usecolon\nok string\nsugar-reject: all checks passed\n",
+        "stderr": "",
+        "elapsed_ns": 18553132,
+        "peak_rss_kib": 2152
+      }
+    },
+    {
+      "name": "no_cache_source_review",
+      "status": "pass",
+      "run": {
+        "returncode": 0,
+        "stdout": "no-cache source tripwire OK (50 reviewed constructs unchanged; no persisted sidecar literals in any .sov)\n",
+        "stderr": "",
+        "elapsed_ns": 1906537770,
+        "peak_rss_kib": 28792
+      }
+    }
+  ],
+  "promoted_to": "compilers/linux/compiler",
+  "release_pins": {
+    "returncode": 0,
+    "stdout": "477 library source pins; 10 release files; 3 profiles\n",
+    "stderr": "",
+    "elapsed_ns": 244224747,
+    "peak_rss_kib": 20076
+  },
+  "release_pin_check": {
+    "returncode": 0,
+    "stdout": "477 library source pins; 10 release files; 3 profiles\n",
+    "stderr": "",
+    "elapsed_ns": 61257390,
+    "peak_rss_kib": 20060
+  },
+  "all_selected_passed": false
+}

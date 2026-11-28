@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Execute repaired public APIs; body materialization alone cannot qualify these."""
+import argparse
+import ctypes
+import ctypes.util
+import os
+from pathlib import Path
+import random
+import struct
+import tempfile
+from common import ROOT, constrain, pins, report, run, sha
+
+CASES = [
+    ("parameter-substitution", '''use psub
+main:
+    unsafe:
+        args: _sov_list_new()
+        args: _sov_list_add(args, "one")
+        args: _sov_list_add(args, "two")
+        print as text sg_psub("x %1 %2 %9", args)
+''', "x one two %9\n"),
+    ("line-descriptors-grow", '''use sp
+main:
+    unsafe:
+        print sp_lines("one\\n  two\\n #x\\n\\nlast")
+        print peek_i64(sp_ar, 32 + 16)
+        print peek_i64(sp_ar, 64 + 16)
+        print peek_i64(sp_ar, 96 + 24)
+        input: _sov_heap_alloc(12001)
+        i: 0
+        as long as i < 6000
+            poke_byte(input, i * 2, 120)
+            poke_byte(input, i * 2 + 1, 10)
+            i: i + 1
+        poke_byte(input, 12000, 0)
+        print sp_lines(input)
+        print sp_cap >= 6000
+        print peek_i64(sp_ar, 5999 * 32)
+        print peek_i64(sp_ar, 5999 * 32 + 8)
+''', "5\n2\n4294967297\n-1\n6000\n1\n11998\n1\n"),
+    ("interner-rehash-preserves-ids", '''use sp
+use num
+main:
+    unsafe:
+        i: 0
+        errors: 0
+        as long as i < 3000
+            name: str_cat("symbol_", num_text(i))
+            if sp_intern(name, 0, str_len(name)) is not i
+                errors: errors + 1
+            i: i + 1
+        i: 0
+        as long as i < 3000
+            name: str_cat("symbol_", num_text(i))
+            if sp_intern(name, 0, str_len(name)) is not i
+                errors: errors + 1
+            i: i + 1
+        print errors
+        print sp_ent_n
+        print sp_ht_cap >= 6000
+''', "0\n3000\n1\n"),
+    ("statistics-sorted-median", '''use stats
+main:
+    unsafe:
+        v: vec_new(4)
+        v: vec_push(v, 5)
+        v: vec_push(v, 1)
+        v: vec_push(v, 3)
+        v: vec_push(v, 2)
+        print st_sum(v)
+        print st_min(v)
+        print st_max(v)
+        print st_median(v)
+        print vec_get(v, 0)
+''', "11\n1\n5\n2500000\n5\n"),
+    ("explicit-environment-access", '''use env
+main:
+    unsafe:
+        print env_get("SOVREN_QUALIFICATION_VALUE")
+        print env_has("SOVREN_QUALIFICATION_VALUE")
+        print env_has("SOVREN_QUALIFICATION_MISSING")
+        print str_len(_sov_env_at(-1))
+''', "explicit-value\n1\n0\n0\n"),
+    ("regex-public-context", '''use regex
+main:
+    unsafe:
+        rx: rx_compile("a(b|c)+d")
+        print rx is not 0
+        print rx_contains(rx, "xabcd", 5)
+        print rx_contains(rx, "axd", 3)
+        print rx_compile("a{2}") is 0
+''', "1\n1\n0\n1\n"),
+]
+
+def bits(value):
+    return int.from_bytes(struct.pack("<d", value), "little", signed=True)
+
+def fma_case():
+    libm = ctypes.CDLL(ctypes.util.find_library("m"))
+    fma = libm.fma
+    fma.argtypes = (ctypes.c_double, ctypes.c_double, ctypes.c_double)
+    fma.restype = ctypes.c_double
+    values = [(1.5, 2.0, .25), (1+2**-52, 1-2**-52, -1),
+              (2**-1022, .5, 2**-1074), (-0.0, 2.0, -0.0),
+              (2**1023, 2.0, -2**1023), (2**-1000, 2**-74, 0.0)]
+    rng = random.Random(941)
+    for _ in range(192):
+        triple = tuple(rng.uniform(-2, 2) * 2.0**rng.randrange(-500, 500) for _ in range(3))
+        values.append(triple)
+    source = "use f64\nmain:\n    unsafe:\n"
+    expected = []
+    for a, b, c in values:
+        args = ",".join(str(bits(v)) for v in (a, b, c))
+        source += f"        print f64_fma({args})\n"
+        expected.append(str(bits(fma(a, b, c))))
+    return ("fused-binary64-vs-libm", source, "\n".join(expected)+"\n")
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--lane", choices=("x86", "arm64"), required=True)
+    p.add_argument("--output", type=Path, required=True)
+    args = p.parse_args(); constrain(); before = pins()
+    runner = [] if args.lane == "x86" else ["qemu-aarch64"]
+    cc = ROOT/("compilers/linux/compiler" if args.lane == "x86" else "compilers/linux/arm64/compiler.arm64")
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="sov-library-regressions-") as td:
+        source = Path(td)/"probe.sov"; binary = Path(td)/"probe"
+        for name, text, expected in [*CASES, fma_case()]:
+            source.write_text(text); binary.unlink(missing_ok=True)
+            build = run([*runner, cc, source, "-o", binary])
+            execute = run([*runner, binary], env=dict(os.environ, SOVREN_QUALIFICATION_VALUE="explicit-value")) if build["rc"] == 0 and binary.is_file() else None
+            good = bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) == (0, expected, ""))
+            rows.append(dict(name=name, passed=good, source_sha256=sha(text.encode()),
+                             build=build, execute=execute, expected_stdout=expected))
+    return report("public-library-regressions", rows, args.output, before, lane=args.lane,
+                  scope="explicit API fixtures, 198 independent libm fma comparisons; ARM64 is QEMU only")
+
+if __name__ == "__main__":
+    raise SystemExit(main())

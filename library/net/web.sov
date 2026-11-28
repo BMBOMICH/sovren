@@ -1,0 +1,366 @@
+use net/web_base
+use tls
+# Bounded text HTTP/1.1 client. Returns body text, or 0 on any failure.
+# No redirects, proxies, cookies, disk cache, plaintext TLS fallback or IPv6.
+web_equal a b n:
+    unsafe:
+        i: 0
+        as long as i < n
+            if peek_byte(a, i) is not peek_byte(b, i)
+                return 0
+            i: i + 1
+        return 1
+web_parse u state:
+    unsafe:
+        n: str_len(u)
+        if n < 8 or n > 2048
+            return 0
+        start: 0
+        port: 80
+        secure: 0
+        if str_starts(u, "http://") is 1
+            start: 7
+        if str_starts(u, "https://") is 1
+            start: 8
+            port: 443
+            secure: 1
+        if start is 0
+            return 0
+        at: start
+        as long as at < n
+            c: peek_byte(u, at)
+            if c is 58 or c is 47 or c is 63 or c is 35
+                leave
+            if (c < 48 or c > 57) and (c < 65 or c > 90) and (c < 97 or c > 122) and c is not 45 and c is not 46
+                return 0
+            at: at + 1
+        host_end: at
+        if host_end is start or host_end - start > 253
+            return 0
+        if at < n and peek_byte(u, at) is 58
+            at: at + 1
+            digits: 0
+            port: 0
+            as long as at < n and peek_byte(u, at) >= 48 and peek_byte(u, at) <= 57
+                port: port * 10 + peek_byte(u, at) - 48
+                digits: digits + 1
+                at: at + 1
+                if digits > 5 or port > 65535
+                    return 0
+            if digits is 0 or port is 0
+                return 0
+        if at < n and peek_byte(u, at) is not 47 and peek_byte(u, at) is not 63 and peek_byte(u, at) is not 35
+            return 0
+        end: at
+        as long as end < n and peek_byte(u, end) is not 35
+            c: peek_byte(u, end)
+            if c <= 32 or c >= 127
+                return 0
+            end: end + 1
+        poke_i64(state, 0, start)
+        poke_i64(state, 8, host_end)
+        poke_i64(state, 16, at)
+        poke_i64(state, 24, end)
+        poke_i64(state, 32, port)
+        poke_i64(state, 40, secure)
+        return 1
+web_part u idx:
+    unsafe:
+        state: _sov_heap_alloc(48)
+        defer _sov_free(state)
+        if web_parse(u, state) is 0
+            return 0
+        if idx is 0
+            return str_cut(u, peek_i64(state, 0), peek_i64(state, 8))
+        if idx is 1
+            at: peek_i64(state, 16)
+            end: peek_i64(state, 24)
+            if at is end
+                return "/"
+            part: str_cut(u, at, end)
+            if peek_byte(u, at) is 63
+                return str_cat("/", part)
+            return part
+        return 0
+web_host u:
+    unsafe:
+        return web_part(u, 0)
+web_path u:
+    unsafe:
+        return web_part(u, 1)
+web_port u:
+    unsafe:
+        state: _sov_heap_alloc(48)
+        defer _sov_free(state)
+        if web_parse(u, state) is 0
+            return 0
+        return peek_i64(state, 32)
+web_secure_ready:
+    # The in-process TLS 1.3 provider is always linked when HTTPS is reachable.
+    return 1
+web_find_helper:
+    return 0
+web_quote s:
+    unsafe:
+        n: str_len(s)
+        if n > 65536
+            return 0
+        out: _sov_alloc(n * 3 + 1)
+        at: 0
+        i: 0
+        as long as i < n
+            c: peek_byte(s, i)
+            if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c is 45 or c is 46 or c is 95 or c is 126
+                poke_byte(out, at, c)
+                at: at + 1
+            if not
+                poke_byte(out, at, 37)
+                poke_byte(out, at + 1, peek_byte("0123456789ABCDEF", c / 16))
+                poke_byte(out, at + 2, peek_byte("0123456789ABCDEF", c % 16))
+                at: at + 3
+            i: i + 1
+        poke_byte(out, at, 0)
+        return as text out
+web_connect host port:
+    unsafe:
+        return web_tcp_connect(host, port)
+web_crlf p size at:
+    unsafe:
+        start: at
+        as long as at + 1 < size and at - start <= 8192
+            c: peek_byte(p, at)
+            if c is 13 and peek_byte(p, at + 1) is 10
+                return at
+            if c is 10 or c is 0 or (c < 32 and c is not 9)
+                return 0 - 1
+            at: at + 1
+        return 0 - 1
+web_header_eq p at n literal:
+    unsafe:
+        if n is not str_len(literal)
+            return 0
+        i: 0
+        as long as i < n
+            if web_lower(peek_byte(p, at + i)) is not peek_byte(literal, i)
+                return 0
+            i: i + 1
+        return 1
+# Copies an exact framed body; a negative result always rejects the response.
+web_decode p size out:
+    unsafe:
+        if size < 12 or size > 1048576
+            return 0 - 1
+        end: web_crlf(p, size, 0)
+        if end < 12 or web_equal(p, "HTTP/1.", 7) is 0
+            return 0 - 1
+        if (peek_byte(p, 7) is not 48 and peek_byte(p, 7) is not 49) or peek_byte(p, 8) is not 32
+            return 0 - 1
+        code: 0
+        i: 9
+        as long as i < 12
+            c: peek_byte(p, i)
+            if c < 48 or c > 57
+                return 0 - 1
+            code: code * 10 + c - 48
+            i: i + 1
+        if code < 200 or code >= 600 or (end > 12 and peek_byte(p, 12) is not 32)
+            return 0 - 1
+        at: end + 2
+        length: 0 - 1
+        chunked: 0
+        headers: 0
+        as long as at + 1 < size
+            end: web_crlf(p, size, at)
+            if end < at or end > 32768 or headers >= 128
+                return 0 - 1
+            if end is at
+                at: at + 2
+                leave
+            sep: at
+            as long as sep < end and peek_byte(p, sep) is not 58
+                c: web_lower(peek_byte(p, sep))
+                if (c < 97 or c > 122) and (c < 48 or c > 57) and c is not 45
+                    return 0 - 1
+                sep: sep + 1
+            if sep is at or sep is end
+                return 0 - 1
+            value: sep + 1
+            as long as value < end and (peek_byte(p, value) is 32 or peek_byte(p, value) is 9)
+                value: value + 1
+            last: end
+            as long as last > value and (peek_byte(p, last - 1) is 32 or peek_byte(p, last - 1) is 9)
+                last: last - 1
+            if web_header_eq(p, at, sep - at, "content-length") is 1
+                # Reject duplicates, even identical ones, and CL+TE ambiguity.
+                if length >= 0 or chunked is 1 or value is last
+                    return 0 - 1
+                length: 0
+                as long as value < last
+                    c: peek_byte(p, value)
+                    if c < 48 or c > 57
+                        return 0 - 1
+                    length: length * 10 + c - 48
+                    if length > 1048576
+                        return 0 - 1
+                    value: value + 1
+            if web_header_eq(p, at, sep - at, "transfer-encoding") is 1
+                if length >= 0 or chunked is 1 or web_header_eq(p, value, last - value, "chunked") is 0
+                    return 0 - 1
+                chunked: 1
+            at: end + 2
+            headers: headers + 1
+        if at > size or at < 4 or peek_byte(p, at - 4) is not 13 or peek_byte(p, at - 3) is not 10 or peek_byte(p, at - 2) is not 13 or peek_byte(p, at - 1) is not 10
+            return 0 - 1
+        if code is 204 or code is 304
+            if at is not size or chunked is 1 or length > 0
+                return 0 - 1
+            poke_byte(out, 0, 0)
+            return 0
+        count: 0
+        if chunked is 1
+            rounds: 0
+            as long as rounds < 65536
+                end: web_crlf(p, size, at)
+                if end <= at or end - at > 8
+                    return 0 - 1
+                take: 0
+                as long as at < end
+                    c: web_lower(peek_byte(p, at))
+                    if (c < 48 or c > 57) and (c < 97 or c > 102)
+                        return 0 - 1
+                    digit: c - 48
+                    if c >= 97 and c <= 102
+                        digit: c - 87
+                    if digit < 0 or digit > 15
+                        return 0 - 1
+                    take: take * 16 + digit
+                    if take > 1048576
+                        return 0 - 1
+                    at: at + 1
+                at: end + 2
+                if take is 0
+                    # No trailers are accepted; this is deliberately bounded.
+                    if at + 2 is not size or peek_byte(p, at) is not 13 or peek_byte(p, at + 1) is not 10
+                        return 0 - 1
+                    poke_byte(out, count, 0)
+                    return count
+                if at + take + 2 > size or count + take > 1048576
+                    return 0 - 1
+                mem_copy(out + count, p + at, take)
+                count: count + take
+                at: at + take
+                if peek_byte(p, at) is not 13 or peek_byte(p, at + 1) is not 10
+                    return 0 - 1
+                at: at + 2
+                rounds: rounds + 1
+            return 0 - 1
+        if length < 0
+            length: size - at
+        if at + length is not size
+            return 0 - 1
+        mem_copy(out, p + at, length)
+        poke_byte(out, length, 0)
+        return length
+web_body response:
+    unsafe:
+        n: str_len(response)
+        if n > 1048576
+            return 0
+        out: _sov_alloc(n + 1)
+        if web_decode(response, n, out) < 0
+            return 0
+        return as text out
+web_request_ctx tc url body post:
+    unsafe:
+        state: _sov_heap_alloc(48)
+        defer _sov_free(state)
+        if web_parse(url, state) is 0
+            return 0
+        host: web_host(url)
+        path: web_path(url)
+        if host is 0 or path is 0
+            return 0
+        port: peek_i64(state, 32)
+        req: str_cat("GET ", path)
+        if post is 1
+            req: str_cat("POST ", path)
+        req: str_cat(req, " HTTP/1.1\r\nHost: ")
+        req: str_cat(req, host)
+        if (peek_i64(state, 40) is 0 and port is not 80) or (peek_i64(state, 40) is 1 and port is not 443)
+            req: str_cat(req, ":")
+            req: str_cat(req, num_text(port))
+        req: str_cat(req, "\r\nConnection: close\r\n")
+        if post is 1
+            if str_len(body) > 16384
+                return 0
+            req: str_cat(req, "Content-Length: ")
+            req: str_cat(req, num_text(str_len(body)))
+            req: str_cat(req, "\r\nContent-Type: application/octet-stream\r\n")
+        req: str_cat(req, "\r\n")
+        if post is 1
+            req: str_cat(req, body)
+        length: str_len(req)
+        if length > 20000
+            return 0
+        response: _sov_heap_alloc(1048577)
+        defer _sov_free(response)
+        got: 0
+        if peek_i64(state, 40) is 1
+            # TLS1.3 verifies the peer; it never falls back to plain HTTP.
+            got: tl13_send_req_ctx(tc, host, port, req, response, 1048576)
+            if got <= 0
+                return 0
+        if not
+            fd: web_connect(host, port)
+            if fd < 0
+                return 0
+            defer sys_close(fd)
+            until: time_ms() + 5000
+            sent: 0
+            sn: 44
+            if arch_arm64() is 1
+                sn: 206
+            as long as sent < length
+                if time_ms() > until
+                    return 0
+                take: syscall(sn, fd, req + sent, length - sent, 16384, 0, 0)
+                if take < 1 or take > length - sent
+                    return 0
+                sent: sent + take
+            as long as got < 1048577
+                if time_ms() > until
+                    return 0
+                take: sys_recv(fd, response + got, 1048577 - got)
+                if take < 0
+                    return 0
+                if take is 0
+                    leave
+                got: got + take
+            if got > 1048576
+                return 0
+        out: _sov_alloc(got + 1)
+        count: web_decode(response, got, out)
+        if count < 0
+            return 0
+        i: 0
+        as long as i < count
+            if peek_byte(out, i) is 0
+                return 0
+            i: i + 1
+        return as text out
+# A new context has no trust anchors. Call tl_trust_add on a caller-owned
+# context before HTTPS. The convenience entry points fail closed for HTTPS.
+web_get_ctx tc url:
+    return web_request_ctx(tc, url, "", 0)
+web_post_ctx tc url body:
+    return web_request_ctx(tc, url, body, 1)
+web_request url body post:
+    unsafe:
+        tc: tl_context_new()
+        result: web_request_ctx(tc, url, body, post)
+        tl_context_free(tc)
+        return result
+web_get url:
+    return web_request(url, "", 0)
+web_post url body:
+    return web_request(url, body, 1)

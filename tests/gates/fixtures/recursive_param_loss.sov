@@ -1,0 +1,36 @@
+# Regression fixture: a parameter used after a recursive call is lost from the
+# third frame down.  Build a 4-node left chain with recursive insertion and
+# traverse it: the correct answer is 4, the current compiler prints 3.
+#
+# Kept as an executable reproducer, not as a passing test.  tests/goose/bintrees.sov
+# uses the iterative index-linked form so the corpus does not depend on it.
+insert root v:
+    if root is 0
+        p: _sov_alloc(24)
+        poke_i64(p, 0, v)
+        poke_i64(p, 8, 0)
+        poke_i64(p, 16, 0)
+        return p
+    k: peek_i64(root, 0)
+    if v < k
+        c: peek_i64(root, 8)
+        c: insert(c, v)
+        poke_i64(root, 8, c)
+    if v >= k
+        d: peek_i64(root, 16)
+        d: insert(d, v)
+        poke_i64(root, 16, d)
+    return root
+walk p:
+    if p is 0
+        return 0
+    l: peek_i64(p, 8)
+    r: peek_i64(p, 16)
+    return walk(l) + 1 + walk(r)
+main:
+    root: 0
+    i: 0
+    as long as i < 4
+        root: insert(root, 4 - i)
+        i: i + 1
+    print walk(root)

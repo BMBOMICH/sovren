@@ -1,0 +1,24 @@
+use core/base
+# N03: capability policy.  The default mask allows net/fs/env/proc; programs
+# that want a sandbox call cap_deny(CAP_...) once, and every wrapped syscall
+# then fails closed without reaching the kernel.
+CAP_NET: 1
+CAP_FS: 2
+CAP_ENV: 4
+CAP_PROC: 8
+cap_mask: 15
+cap_reset:
+    cap_mask: 15
+    return 0
+cap_allow c:
+    cap_mask: bor(cap_mask, c)
+    return 0
+cap_deny c:
+    cap_mask: band(cap_mask, bxor(c, 0 - 1))
+    return 0
+cap_enforce c:
+    if band(cap_mask, c) is 0 
+         return 0
+    return 1
+cap_allowed c:
+    return cap_enforce(c)

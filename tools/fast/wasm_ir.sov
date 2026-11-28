@@ -1,0 +1,110 @@
+# Constant root lowering is based on verified semantic IR, not source patterns.
+# A side-effecting row, branch, argument or unknown value declines to the full
+# static lowering. No guest x86 or runtime payload enters an accepted module.
+wb_fast_capture:
+  if cfg_n > 2 or ir_body_n - ir_fn_start > 512
+    return 0
+  vals: arena + 500256
+  i: 0
+  as long as i < 512
+    poke_i64(vals,i * 16,0)
+    i: i + 1
+  result: 0
+  returned: 0
+  i: ir_fn_start
+  as long as i < ir_body_n
+    p: ir_base + i * 16
+    a: peek_i64(p,0)
+    b: peek_i64(p,8)
+    op: band(a,255)
+    dest: band(bshr(a,48),65535) + band(b,255) * 65536
+    u0: band(bshr(b,8),16777215)
+    u1: band(bshr(b,32),16777215)
+    if dest >= 512
+      return 0
+    if op is IROP_CONST_I
+      value: u0 - 1
+      if band(bshr(a,16),F_SIDE) is F_SIDE
+        if u1 is 0
+          return 0
+        value: peek_i64(ir_side_base,(u1 - 1) * 8)
+      poke_i64(vals,dest * 16,1)
+      poke_i64(vals,dest * 16 + 8,value)
+    if not
+      if op is IROP_RET
+        if returned is 1
+          return 0
+        if u0 is 0 or u0 >= 512
+          return 0
+        if peek_i64(vals,u0 * 16) is 0
+          return 0
+        result: peek_i64(vals,u0 * 16 + 8)
+        returned: 1
+      if not
+        if op is not IROP_LABEL and op is not IROP_ENTER
+          return 0
+    i: i + 1
+  if returned is 0
+    return 0
+  table: peek_i64(arena,500192)
+  if table is 0
+    table: syscall(9,0,1048576,3,34,0 - 1,0)
+    if table < 0
+      return 0
+    poke_i64(arena,500192,table)
+  count: peek_i64(arena,500200)
+  if count >= 32768
+    return 0
+  poke_i64(table,count * 32,val_of(task_id))
+  poke_i64(table,count * 32 + 8,result)
+  poke_i64(arena,500200,count + 1)
+  return 1
+wb_fast_write fd variant:
+  if variant is 5 or variant is 9
+    return 0
+  table: peek_i64(arena,500192)
+  if table is 0
+    return 0
+  count: peek_i64(arena,500200)
+  i: 0
+  found: 0
+  value: 0
+  as long as i < count
+    if peek_i64(table,i * 32) is main_addr
+      found: 1
+      value: peek_i64(table,i * 32 + 8)
+    i: i + 1
+  if found is 0
+    return 0
+  if variant is 1 and value is not 0
+    return 0
+  out: arena + 510000
+  dummy: wb_hex(out,"0061736d010000000108026000017e6000000303020001071102046d61696e0000065f73746172740001",84)
+  # code section has two bodies: ()->i64 constant and ()->void call/drop.
+  poke_byte(out,42,10)
+  poke_byte(out,44,2)
+  poke_byte(out,46,0)
+  poke_byte(out,47,66)
+  n: 48
+  as long as 1 is 1
+    c: band(value,127)
+    next: bsar(value,7)
+    more: 1
+    if next is 0 and band(c,64) is 0
+      more: 0
+    if next is 0 - 1 and band(c,64) is not 0
+      more: 0
+    poke_byte(out,n,bor(c,more * 128))
+    n: n + 1
+    value: next
+    if more is 0
+      leave
+  poke_byte(out,n,11)
+  n: n + 1
+  poke_byte(out,45,n - 46)
+  dummy: wb_hex(out + n,"050010001a0b",12)
+  n: n + 6
+  poke_byte(out,43,n - 44)
+  if syscall(1,fd,out,n,0,0,0) is n
+    return 1
+  return 0 - 1

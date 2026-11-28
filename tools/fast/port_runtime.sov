@@ -1,0 +1,481 @@
+# Linux runtime for the source port. All implementation bodies are Sovren.
+port_stack: 0
+port_sp: 0
+port_argc: 0
+port_argv: 0
+port_io_error: 0
+port_errno: 0
+port_char: 0
+port_bound: 0
+
+port_include_found directory name:
+    # Include spelling is resolved literally, before the library use search.
+    fd: syscall(2, name, 0, 0)
+    if fd >= 0
+        syscall(3, fd)
+        return 1
+    dl: pc_length(directory)
+    nl: pc_length(name)
+    path: _sov_alloc(dl + nl + 2)
+    pc_copy(path, directory, dl)
+    poke_byte(path, dl, 47)
+    pc_copy(path + dl + 1, name, nl + 1)
+    fd: syscall(2, path, 0, 0)
+    if fd >= 0
+        syscall(3, fd)
+        return 1
+    return 0
+
+port_refuse_self_assignment f:
+    # The oracle refuses x: x + 1 when x has no preceding declaration.
+    # Check this before lowering so unsupported declaration semantics delegate
+    # instead of producing an accepted program with different behavior.
+    if port_bound is 0 
+         port_bound: _sov_alloc(1048576)
+    epoch: @gnames:fn_epoch@
+    params: peek_i32(f, 144)
+    i: 0
+    as long as i < params
+        param: peek_i64(f, 8 + i * 8)
+        id: peek_i32(param, 24)
+        poke_i32(port_bound, id * 4, epoch)
+        i: i + 1
+    t: peek_i64(f, 136)
+    go: 1
+    as long as go is 1
+        if peek_i32(t, 0) is 0 
+             go: 0
+        if not
+            colon: t + 32
+            if peek_i32(t, 0) is 1 and peek_i32(colon, 0) is 4 and peek_i64(colon, 16) is 1
+                if peek_byte(peek_i64(colon, 8), 0) is 58 and pf_loc_slot(t) > 0
+                    id: peek_i32(t, 24)
+                    if peek_i32(port_bound, id * 4) != epoch
+                        value: t + 64
+                        scan: 1
+                        as long as scan is 1
+                            kind: peek_i32(value, 0)
+                            if kind is 0 or kind is 5 
+                                 scan: 0
+                            if not
+                                if kind is 4 and peek_i64(value, 16) is 2
+                                    if peek_byte(peek_i64(value, 8), 0) is 59 
+                                         scan: 0
+                                if kind is 1 and peek_i32(value, 24) is id
+                                    next: value + 32
+                                    call: 0
+                                    if peek_i32(next, 0) is 4 and peek_i64(next, 16) is 1
+                                        if peek_byte(peek_i64(next, 8), 0) is 40 
+                                             call: 1
+                                    if call is 0 
+                                         return 1
+                                value: value + 32
+                    poke_i32(port_bound, id * 4, epoch)
+            t: t + 32
+    return 0
+
+pc_copy dst src n:
+    i: 0
+    as long as i + 8 <= n
+        poke_i64(dst, i, peek_i64(src, i))
+        i: i + 8
+    as long as i < n
+        poke_byte(dst, i, peek_byte(src, i))
+        i: i + 1
+    return dst
+
+pc_set dst byte n:
+    q: wrap_mul(band(byte, 255), 72340172838076673)
+    i: 0
+    as long as i + 8 <= n
+        poke_i64(dst, i, q)
+        i: i + 8
+    as long as i < n
+        poke_byte(dst, i, byte)
+        i: i + 1
+    return dst
+
+pc_scan_idc p n:
+    # Leading run of [A-Za-z0-9_], the same predicate as is_idc().
+    # emit8(addr) is the engine's 32-byte AVX2 class test and returns a mask of
+    # the bytes that END the run, so emit4() yields the remaining run length.
+    # The bound i + 32 <= n keeps the ymm load inside the source buffer; the
+    # tail below covers the final partial block byte by byte.
+    i: 0
+    as long as i + 32 <= n
+        m: emit8(wrap_add(p, i))
+        if m != 0
+            return i + emit4(m)
+        i: i + 32
+    as long as i < n
+        if pf_is_idc(peek_byte(p, i)) is 0 
+             return i
+        i: i + 1
+    return n
+
+pc_idc_span a:
+    return pc_scan_idc(peek_i64(a, 0), peek_i64(a, 8))
+
+pc_find p byte n:
+    b: band(byte, 255)
+    i: 0
+    as long as i + 32 <= n
+        m: emit(wrap_add(p, i), b)
+        if m != 0
+            j0: emit4(m)
+            return p + i + j0
+        i: i + 32
+    q: wrap_mul(b, 72340172838076673)
+    as long as i + 8 <= n
+        x: bxor(peek_i64(p, i), q)
+        z: band(band(wrap_sub(x, 72340172838076673), bnot(x)), 0 - 9187201950435737472)
+        if z != 0
+            j: 0
+            as long as j < 8
+                if peek_byte(p, i + j) is b 
+                     return p + i + j
+                j: j + 1
+        i: i + 8
+    as long as i < n
+        if peek_byte(p, i) is b 
+             return p + i
+        i: i + 1
+    return 0
+
+pc_length p:
+    if p is 0 
+         return 0
+    i: 0
+    as long as 1 > 0
+        if band(p + i, 4095) <= 4088
+            x: peek_i64(p, i)
+            z: band(band(wrap_sub(x, 72340172838076673), bnot(x)), 0 - 9187201950435737472)
+            if z is 0
+                i: i + 8
+            if not
+                as long as peek_byte(p, i) != 0
+                    i: i + 1
+                return i
+        if not
+            if peek_byte(p, i) is 0 
+                 return i
+            i: i + 1
+    return i
+
+pc_compare a b n:
+    i: 0
+    as long as i + 8 <= n
+        if peek_i64(a, i) != peek_i64(b, i)
+            j: 0
+            as long as j < 8
+                x: peek_byte(a, i + j)
+                y: peek_byte(b, i + j)
+                if x != y 
+                     return x - y
+                j: j + 1
+        i: i + 8
+    as long as i < n
+        x: peek_byte(a, i)
+        y: peek_byte(b, i)
+        if x != y 
+             return x - y
+        i: i + 1
+    return 0
+
+pc_strings a b:
+    i: 0
+    as long as 1 > 0
+        x: peek_byte(a, i)
+        y: peek_byte(b, i)
+        if x != y 
+             return x - y
+        if x is 0 
+             return 0
+        i: i + 1
+    return 0
+
+pc_memcpy a:
+    return pc_copy(peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16))
+pc_memset a:
+    return pc_set(peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16))
+pc_memcmp a:
+    return pc_compare(peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16))
+pc_memchr a:
+    return pc_find(peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16))
+pc_strlen a:
+    return pc_length(peek_i64(a, 0))
+pc_strcmp a:
+    return pc_strings(peek_i64(a, 0), peek_i64(a, 8))
+pc_strcpy a:
+    dst: peek_i64(a, 0)
+    src: peek_i64(a, 8)
+    return pc_copy(dst, src, pc_length(src) + 1)
+pc_strrchr a:
+    p: peek_i64(a, 0)
+    c: peek_i64(a, 8)
+    i: pc_length(p)
+    as long as i >= 0
+        if peek_byte(p, i) is c 
+             return p + i
+        i: i - 1
+    return 0
+pc_memmem a:
+    p: peek_i64(a, 0)
+    n: peek_i64(a, 8)
+    needle: peek_i64(a, 16)
+    width: peek_i64(a, 24)
+    if width is 0 
+         return p
+    if width > n 
+         return 0
+    i: 0
+    as long as i <= n - width
+        candidate: pc_find(p + i, peek_byte(needle, 0), n - width - i + 1)
+        if candidate is 0 
+             return 0
+        if pc_compare(candidate, needle, width) is 0 
+             return candidate
+        i: candidate - p + 1
+    return 0
+
+pc_parse p end_out base:
+    i: 0
+    as long as peek_byte(p, i) is 32 or peek_byte(p, i) is 9
+        i: i + 1
+    negative: 0
+    if peek_byte(p, i) is 45
+        negative: 1
+        i: i + 1
+    if peek_byte(p, i) is 43 
+         i: i + 1
+    if base is 0 
+         base: 10
+    if base is 16 and peek_byte(p, i) is 48 and peek_byte(p, i + 1) is 120 
+         i: i + 2
+    value: 0
+    go: 1
+    as long as go is 1
+        c: peek_byte(p, i)
+        digit: 99
+        if c >= 48 and c <= 57 
+             digit: c - 48
+        if c >= 97 and c <= 102 
+             digit: c - 87
+        if c >= 65 and c <= 70 
+             digit: c - 55
+        if digit >= base
+            go: 0
+        if not
+            value: wrap_add(wrap_mul(value, base), digit)
+            i: i + 1
+    if end_out != 0 
+         poke_i64(end_out, 0, p + i)
+    if negative is 1 
+         return wrap_sub(0, value)
+    return value
+pc_atoi a:
+    return pc_parse(peek_i64(a, 0), 0, 10)
+pc_atol a:
+    return pc_parse(peek_i64(a, 0), 0, 10)
+pc_strtoul a:
+    return pc_parse(peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16))
+
+pc_getenv a:
+    name: peek_i64(a, 0)
+    # The source port uses the reusable function-token slab.
+    if pc_strings(name, "FAST_STREAM") is 0 
+         return "1"
+    n: pc_length(name)
+    env: port_argv + (port_argc + 1) * 8
+    i: 0
+    as long as peek_i64(env, i * 8) != 0
+        p: peek_i64(env, i * 8)
+        if pc_compare(p, name, n) is 0 and peek_byte(p, n) is 61 
+             return p + n + 1
+        i: i + 1
+    return 0
+
+pc_error r:
+    if r < 0
+        port_errno: wrap_sub(0, r)
+        return 0 - 1
+    return r
+pc___errno_location a:
+    return addr_of port_errno
+pc_mmap a:
+    return pc_error(syscall(9, peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16), peek_i64(a, 24), peek_i64(a, 32), peek_i64(a, 40)))
+pc_clock_gettime a:
+    return pc_error(syscall(228, peek_i64(a, 0), peek_i64(a, 8)))
+pc_open a:
+    return pc_error(syscall(2, peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16)))
+pc_close a:
+    return pc_error(syscall(3, peek_i64(a, 0)))
+pc_fstat a:
+    return pc_error(syscall(5, peek_i64(a, 0), peek_i64(a, 8)))
+pc_fchmod a:
+    return pc_error(syscall(91, peek_i64(a, 0), peek_i64(a, 8)))
+pc_writev a:
+    return pc_error(syscall(20, peek_i64(a, 0), peek_i64(a, 8), peek_i64(a, 16)))
+pc_fopen a:
+    name: peek_i64(a, 0)
+    mode: peek_i64(a, 8)
+    flags: 0
+    if peek_byte(mode, 0) is 119 
+         flags: 577
+    fd: syscall(2, name, flags, 493)
+    port_io_error: 0
+    if fd < 0
+        port_errno: 0 - fd
+        return 0
+    return fd + 4096
+pc_fileno a:
+    return peek_i64(a, 0) - 4096
+pc_fclose a:
+    return pc_error(syscall(3, peek_i64(a, 0) - 4096))
+pc_ferror a:
+    return port_io_error
+pc_fread a:
+    p: peek_i64(a, 0)
+    size: peek_i64(a, 8)
+    count: peek_i64(a, 16)
+    fd: peek_i64(a, 24) - 4096
+    want: wrap_mul(size, count)
+    done: 0
+    port_io_error: 0
+    go: 1
+    as long as done < want and go is 1
+        got: syscall(0, fd, p + done, want - done)
+        if got > 0
+            done: done + got
+        if not
+            if got != 0 - 4
+                if got < 0
+                    port_io_error: 1
+                    port_errno: 0 - got
+                go: 0
+    if size is 0 
+         return 0
+    return wrap_div(done, size)
+pc_fwrite a:
+    p: peek_i64(a, 0)
+    size: peek_i64(a, 8)
+    count: peek_i64(a, 16)
+    fd: peek_i64(a, 24) - 4096
+    want: wrap_mul(size, count)
+    done: 0
+    port_io_error: 0
+    go: 1
+    as long as done < want and go is 1
+        got: syscall(1, fd, p + done, want - done)
+        if got > 0
+            done: done + got
+        if not
+            if got != 0 - 4
+                port_io_error: 1
+                if got < 0 
+                     port_errno: 0 - got
+                go: 0
+    if size is 0 
+         return 0
+    return wrap_div(done, size)
+pc_fputc a:
+    if port_char is 0 
+         port_char: _sov_alloc(8)
+    poke_byte(port_char, 0, peek_i64(a, 0))
+    fd: peek_i64(a, 8)
+    if fd >= 4096 
+         fd: fd - 4096
+    return pc_error(syscall(1, fd, port_char, 1))
+
+pc_fmt_copy dst cap used p n:
+    i: 0
+    as long as i < n
+        if used + i + 1 < cap 
+             poke_byte(dst, used + i, peek_byte(p, i))
+        i: i + 1
+    return used + n
+pc_format dst cap args fmt_i arg_i:
+    fmt: peek_i64(args, fmt_i * 8)
+    used: 0
+    i: 0
+    digits: _sov_alloc(64)
+    as long as peek_byte(fmt, i) != 0
+        c: peek_byte(fmt, i)
+        if c != 37
+            if used + 1 < cap 
+                 poke_byte(dst, used, c)
+            used: used + 1
+            i: i + 1
+        if not
+            i: i + 1
+            precision: 0 - 1
+            if peek_byte(fmt, i) is 46
+                i: i + 1
+                if peek_byte(fmt, i) is 42
+                    precision: peek_i64(args, arg_i * 8)
+                    arg_i: arg_i + 1
+                    i: i + 1
+            as long as peek_byte(fmt, i) is 108 or peek_byte(fmt, i) is 122 or peek_byte(fmt, i) is 104
+                i: i + 1
+            code: peek_byte(fmt, i)
+            value: peek_i64(args, arg_i * 8)
+            if code is 115
+                n: pc_length(value)
+                if precision >= 0 and precision < n 
+                     n: precision
+                used: pc_fmt_copy(dst, cap, used, value, n)
+                arg_i: arg_i + 1
+            if not
+                if code is 37
+                    if used + 1 < cap 
+                         poke_byte(dst, used, 37)
+                    used: used + 1
+                if not
+                    base: 10
+                    if code is 120 or code is 112 
+                         base: 16
+                    negative: 0
+                    if code is 100 and value < 0
+                        negative: 1
+                        value: wrap_sub(0, value)
+                    k: 63
+                    go: 1
+                    as long as go is 1
+                        d: wrap_mod(value, base)
+                        c2: d + 48
+                        if d >= 10 
+                             c2: d + 87
+                        k: k - 1
+                        poke_byte(digits, k, c2)
+                        value: wrap_div(value, base)
+                        if value is 0 
+                             go: 0
+                    if negative is 1
+                        k: k - 1
+                        poke_byte(digits, k, 45)
+                    used: pc_fmt_copy(dst, cap, used, digits + k, 63 - k)
+                    arg_i: arg_i + 1
+            i: i + 1
+    if cap > 0
+        last: used
+        if last >= cap 
+             last: cap - 1
+        poke_byte(dst, last, 0)
+    return used
+pc_snprintf a:
+    return pc_format(peek_i64(a, 0), peek_i64(a, 8), a, 2, 3)
+pc_fprintf a:
+    p: _sov_alloc(4096)
+    n: pc_format(p, 4096, a, 1, 2)
+    if n > 4095 
+         n: 4095
+    fd: peek_i64(a, 0)
+    if fd >= 4096 
+         fd: fd - 4096
+    return pc_error(syscall(1, fd, p, n))
+
+port_delegate:
+    # The preserved compiler handles other target kits and unsupported modes.
+    path: "compilers/linux/compiler_multipass"
+    result: syscall(59, path, port_argv, 0)
+    return 2

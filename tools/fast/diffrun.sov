@@ -1,0 +1,219 @@
+use sys
+use string
+use arg
+
+# Differential runner, in Sovren so the check runs at native speed instead of
+# paying interpreter start-up per test.
+#
+#   diffrun A_RUNNER A_COMPILER B_RUNNER B_COMPILER file...
+#
+# A_RUNNER is the program that runs A_COMPILER -- "-" means the compiler is the
+# executable itself, otherwise it is an emulator such as qemu-aarch64.  Every
+# listed source is compiled by both sides, both binaries are executed, and the
+# captured stdout+stderr plus the exit status are compared byte for byte.
+#
+# The harness needs execve, which the runtime's seccomp policy only permits for
+# filesystem-flagged programs, so invoke it as
+#
+#   diffrun --allow-fs - OLD - NEW tests/hello.sov ...
+#
+dr_cap: 1048576
+dr_bufa: 0
+dr_bufb: 0
+dr_dst: 0
+dr_avp: 0
+dr_going: 0
+dr_la: 0
+dr_lb: 0
+dr_sa: 0
+dr_sb: 0
+
+dr_setup:
+    if dr_bufa is 0
+        dr_bufa: _sov_alloc(dr_cap)
+    if dr_bufb is 0
+        dr_bufb: _sov_alloc(dr_cap)
+    if dr_avp is 0
+        dr_avp: _sov_alloc(128)
+    return 0
+
+# argv from up to six strings, zero-terminated once the last one is given
+dr_av a0 a1 a2 a3 a4 a5:
+    poke_i64(dr_avp, 0, a0)
+    k: 1
+    if a1 is not 0
+        poke_i64(dr_avp, 8, a1)
+        k: 2
+    if a2 is not 0
+        poke_i64(dr_avp, 16, a2)
+        k: 3
+    if a3 is not 0
+        poke_i64(dr_avp, 24, a3)
+        k: 4
+    if a4 is not 0
+        poke_i64(dr_avp, 32, a4)
+        k: 5
+    if a5 is not 0
+        poke_i64(dr_avp, 40, a5)
+        k: 6
+    poke_i64(dr_avp, k * 8, 0)
+    return k
+
+# run a0 with the remaining arguments, capturing stdout+stderr into dr_dst and
+# returning the exit status; dr_going holds the number of captured bytes
+dr_run a0 a1 a2 a3 a4 a5:
+    dummy: dr_av(a0, a1, a2, a3, a4, a5)
+    fds: _sov_alloc(16)
+    poke_i64(fds, 0, 0)
+    sys_pipe(fds)
+    both: peek_i64(fds, 0)
+    rfd: both % 4294967296
+    wfd: both / 4294967296
+    pid: sys_fork()
+    if pid is 0
+        sys_dup2(wfd, 1)
+        sys_dup2(wfd, 2)
+        sys_close(rfd)
+        sys_close(wfd)
+        syscall(59, a0, dr_avp, 0, 0, 0, 0)
+        sys_exit(127)
+    sys_close(wfd)
+    n: 0
+    going: 1
+    as long as going is 1
+        room: dr_cap - n
+        if room < 1
+            going: 0
+        if going is 1
+            g: sys_read(rfd, dr_dst + n, room)
+            if g < 1
+                going: 0
+            if g > 0
+                n: n + g
+    sys_close(rfd)
+    st: _sov_alloc(16)
+    poke_i64(st, 0, 0)
+    syscall(61, pid, st, 0, 0, 0, 0)
+    dr_going: n
+    return peek_i64(st, 0) / 256
+
+# compile one source with one compiler; the compiler's own output is captured
+dr_compile run cc f out:
+    if str_eq(run, "-") is 1
+        return dr_run(cc, f, "-o", out, "--unsafe", 0)
+    return dr_run(run, cc, f, "-o", out, "--unsafe")
+
+dr_exec run p:
+    if str_eq(run, "-") is 1
+        return dr_run(p, 0, 0, 0, 0, 0)
+    return dr_run(run, p, 0, 0, 0, 0)
+
+dr_bytes_eq na nb:
+    if na != nb
+        return 0
+    i: 0
+    as long as i < na
+        if peek_byte(dr_bufa, i) != peek_byte(dr_bufb, i)
+            return 0
+        i: i + 1
+    return 1
+
+dr_show f v:
+    line: str_cat(f, " -> ")
+    line: str_cat(line, as text v)
+    line: str_cat(line, "  a=")
+    line: str_cat(line, as text dr_la)
+    line: str_cat(line, " b=")
+    line: str_cat(line, as text dr_lb)
+    line: str_cat(line, " sa=")
+    line: str_cat(line, as text dr_sa)
+    line: str_cat(line, " sb=")
+    line: str_cat(line, as text dr_sb)
+    print line
+    return 0
+
+# one source through both sides: 0 identical, 1 differs, 2 unusable by both
+dr_one a_run a_cc b_run b_cc f:
+    dr_dst: dr_bufa
+    ca: dr_compile(a_run, a_cc, f, "/tmp/dr_a")
+    dr_la: dr_going
+    sa: 0 - 1
+    if ca is 0
+        syscall(90, "/tmp/dr_a", 493, 0, 0, 0, 0)
+        sa: dr_exec(a_run, "/tmp/dr_a")
+        dr_la: dr_going
+    dr_dst: dr_bufb
+    cb: dr_compile(b_run, b_cc, f, "/tmp/dr_b")
+    dr_lb: dr_going
+    sb: 0 - 1
+    if cb is 0
+        syscall(90, "/tmp/dr_b", 493, 0, 0, 0, 0)
+        sb: dr_exec(b_run, "/tmp/dr_b")
+        dr_lb: dr_going
+    dr_sa: sa
+    dr_sb: sb
+    if ca is not 0
+        if cb is not 0
+            return 2
+        return 1
+    if cb is not 0
+        return 1
+    if sa != sb
+        return 1
+    if dr_bytes_eq(dr_la, dr_lb) is 0
+        return 1
+    return 0
+
+# a leading "--" is one of the harness's own flags (the runtime's capability
+# switches), never a compiler or a test source
+dr_is_flag s:
+    if peek_byte(s, 0) is 45
+        if peek_byte(s, 1) is 45
+            return 1
+    return 0
+
+diffrun_main:
+    # The first _sov_alloc in the process has to happen before the first fork:
+    # allocating inside the child's first run loses the capture.  Warm up.
+    dummy: dr_setup()
+    a_run: "-"
+    a_cc: "-"
+    b_run: "-"
+    b_cc: "-"
+    cfg: 0
+    same: 0
+    diff: 0
+    both: 0
+    shown: 0
+    i: 1
+    as long as i < arg_count()
+        a: arg_at(i)
+        if dr_is_flag(a) is 0
+            if cfg is 0
+                a_run: a
+            if cfg is 1
+                a_cc: a
+            if cfg is 2
+                b_run: a
+            if cfg is 3
+                b_cc: a
+            if cfg >= 4
+                v: dr_one(a_run, a_cc, b_run, b_cc, a)
+                if v is 0
+                    same: same + 1
+                if v is 1
+                    diff: diff + 1
+                    if shown < 8
+                        shown: shown + 1
+                        dummy: dr_show(a, v)
+                if v is 2
+                    both: both + 1
+            cfg: cfg + 1
+        i: i + 1
+    print same
+    print diff
+    print both
+    return diff
+
+main:
+    return diffrun_main()

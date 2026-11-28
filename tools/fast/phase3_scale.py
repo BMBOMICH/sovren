@@ -1,0 +1,1502 @@
+#!/usr/bin/env python3
+"""Fresh-process native scale checks for the Phase 3 compiler.
+
+Run heavy checks only under the shared WSL compile lock:
+  flock -w 300 /tmp/sovren_wsl.lock bash -lc \
+    'ulimit -v 1048576; python3 -B tools/fast/phase3_scale.py --case imports'
+
+Every child, including generated programs and strace, gets a 1 GiB address
+space limit and timeout -k 2s 15s. Fixtures and executable outputs are temporary
+and deleted in finally blocks. There are no saved source, object or result
+caches. --output writes only the explicitly requested measurement report.
+
+"symbols" compiles the actual native core with a replacement benchmark main.
+It checks one million stable 32-bit IDs and associated metadata, reports both
+a full-table sequential lookup walk and one-key hot lookups. Both must meet
+the 20 ns target for this performance case to pass. These are different
+working sets and must never be reported as one measurement.
+
+The visibility fixtures describe the proposed native module surface:
+  mod peer             # load peer.sov relative to this file
+  pub answer:          # export a declaration
+  peer.answer()        # qualified access
+A compiler without this surface fails the visibility case. The jobs case
+compares fresh -j 1/2/4 builds and executions, retains median speedup evidence,
+and traces real in-memory workers plus disk access. Its median -j 4 build
+must reach 3.5x over -j 1 on four physical cores. A miss remains a failed gate.
+"""
+from __future__ import annotations
+
+import sys
+sys.dont_write_bytecode = True
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import runpy
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CC = ROOT / "compilers/linux/compiler"
+ADDRESS_LIMIT = 1024 * 1024 * 1024
+CASE_NAMES = (
+    "imports", "source200", "globals", "defers", "fixups", "calls",
+    "blocks", "matches", "enums", "params", "argchains", "argoverflow", "values", "locals", "writeonly", "oom",
+    "symbols", "symbolkeys", "visibility", "library", "workers", "jobs", "openat", "digest", "frontend", "conformance",
+)
+RSS_TAG = "__PHASE3_RSS_KIB__="
+
+
+class CheckFailed(RuntimeError):
+    pass
+
+
+class Pending(RuntimeError):
+    pass
+
+
+def child_limits():
+    resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_LIMIT, ADDRESS_LIMIT))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def run(command, *, cwd=ROOT, allow_error=False):
+    """Run exactly one fresh bounded process, retaining its per-run peak RSS."""
+    # Bound the harness itself too. Children inherit these kernel limits;
+    # avoiding Python work after fork also avoids charging that interpreter
+    # setup to the native compiler's fresh-process timing.
+    child_limits()
+    command = list(map(str, command))
+    timed = ["/usr/bin/time", "-f", RSS_TAG + "%M"] if Path("/usr/bin/time").is_file() else []
+    argv = timed + ["timeout", "-k", "2s", "15s", *command]
+    start = time.perf_counter_ns()
+    try:
+        proc = subprocess.run(
+            argv, cwd=cwd, capture_output=True, timeout=18,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C"},
+        )
+    except subprocess.TimeoutExpired as error:
+        raise CheckFailed(f"timeout wrapper did not finish: {command!r}") from error
+    elapsed = time.perf_counter_ns() - start
+    stderr = proc.stderr.decode(errors="replace")
+    rss = re.search(r"(?m)^" + re.escape(RSS_TAG) + r"(\d+)\s*$", stderr)
+    clean_stderr = re.sub(
+        r"(?m)^" + re.escape(RSS_TAG) + r"\d+\s*\n?", "", stderr
+    )
+    result = {
+        "returncode": proc.returncode,
+        "stdout": proc.stdout.decode(errors="replace"),
+        "stderr": clean_stderr,
+        "elapsed_ns": elapsed,
+        "peak_rss_kib": int(rss.group(1)) if rss else None,
+    }
+    if proc.returncode and not allow_error:
+        raise CheckFailed(json.dumps({
+            "command": command, **result,
+            "stdout": result["stdout"][-1500:],
+            "stderr": result["stderr"][-2500:],
+        }))
+    return result
+
+
+def compile_source(cc, source, output):
+    return run([cc, source, "-o", output, "--unsafe", "--allow-fs"])
+
+
+def expect_program(cc, directory, text, want, name="main"):
+    source = directory / (name + ".sov")
+    output = directory / (name + ".image")
+    source.write_text(text)
+    compiled = compile_source(cc, source, output)
+    executed = run([output])
+    if executed["stdout"] != want:
+        raise CheckFailed(f"{name}: stdout {executed['stdout']!r}, expected {want!r}")
+    return {
+        "source_bytes": source.stat().st_size,
+        "image_bytes": output.stat().st_size,
+        "compile": compiled, "execution": executed,
+    }
+
+
+def inspect_mapping_lifetime(trace, fixture_root, expected_files, max_depth):
+    """Track actual MAP_FIXED file views, excluding forwarding probes."""
+    descriptors = {}
+    live = {}
+    mapped = set()
+    unmapped = set()
+    maximum = 0
+    root_text = str(fixture_root) + "/"
+    # Both syscall spellings are decoded; current native opens use openat.
+    open_re = re.compile(r'\bopen(?:at)?\([^"]*"([^"]+)".*\)\s+=\s+(\d+)$')
+    close_re = re.compile(r"\bclose\((\d+)\)\s+=\s+0$")
+    mmap_re = re.compile(
+        r"\bmmap\((0x[0-9a-f]+|NULL),\s*(\d+),.*MAP_FIXED.*,\s*(\d+),\s*0\)"
+        r"\s+=\s+(0x[0-9a-f]+)$"
+    )
+    unmap_re = re.compile(r"\bmunmap\((0x[0-9a-f]+),\s*(\d+)\)\s+=\s+0$")
+    for line in trace.splitlines():
+        found = open_re.search(line)
+        if found:
+            descriptors[int(found.group(2))] = found.group(1)
+            continue
+        found = close_re.search(line)
+        if found:
+            descriptors.pop(int(found.group(1)), None)
+            continue
+        found = mmap_re.search(line)
+        if found:
+            path = descriptors.get(int(found.group(3)), "")
+            if path.startswith(root_text) and path.endswith(".sov"):
+                address = int(found.group(4), 16)
+                if address in live:
+                    raise CheckFailed("a live source view was overwritten without munmap")
+                live[address] = (path, int(found.group(2)))
+                mapped.add(path)
+                maximum = max(maximum, len(live))
+            continue
+        found = unmap_re.search(line)
+        if found:
+            lo = int(found.group(1), 16)
+            hi = lo + int(found.group(2))
+            for address, (path, size) in list(live.items()):
+                if lo <= address and address + size <= hi:
+                    unmapped.add(path)
+                    del live[address]
+    root = str(fixture_root / "main.sov")
+    expected = {str(path) for path in expected_files}
+    if mapped != expected:
+        raise CheckFailed(
+            f"source mappings: expected {len(expected)}, observed {len(mapped)}; "
+            f"missing {sorted(expected - mapped)[:3]}"
+        )
+    leaked_imports = sorted(path for path, _ in live.values() if path != root)
+    if leaked_imports or expected - {root} - unmapped:
+        raise CheckFailed(f"completed imports retain source mappings: {leaked_imports[:3]}")
+    if maximum > max_depth + 1:
+        raise CheckFailed(f"{maximum} simultaneous file views exceed DFS depth {max_depth}")
+    return {
+        "mapped_source_files": len(mapped),
+        "explicitly_unmapped_imports": len((expected - {root}) & unmapped),
+        "maximum_simultaneous_file_views": maximum,
+        "root_view_may_live_until_process_exit": True,
+    }
+
+
+def case_imports(cc, directory):
+    # Exactly 5000 files; longest path has 256 import edges / 257 live files.
+    chain_count, leaf_count = 255, 4744
+    paths = [directory / "main.sov"]
+    paths += [directory / f"chain{i:04}.sov" for i in range(1, chain_count + 1)]
+    paths += [directory / f"leaf{i:04}.sov" for i in range(leaf_count)]
+    paths[0].write_text("include chain0001.sov\nmain:\n    print leaf4743\n")
+    for i in range(1, chain_count):
+        (directory / f"chain{i:04}.sov").write_text(f"include chain{i + 1:04}.sov\n")
+    (directory / f"chain{chain_count:04}.sov").write_text(
+        "".join(f"include leaf{i:04}.sov\n" for i in range(leaf_count))
+    )
+    for i in range(leaf_count):
+        (directory / f"leaf{i:04}.sov").write_text(f"leaf{i:04}: {i}\n")
+    output = directory / "app"
+    measured = compile_source(cc, paths[0], output)
+    got = run([output])
+    if got["stdout"] != "4743\n":
+        raise CheckFailed(f"5000-file program produced {got['stdout']!r}")
+    if not shutil.which("strace"):
+        raise CheckFailed("strace is required to verify per-file mapping release")
+    trace = directory / "mapping.trace"
+    traced = run([
+        "strace", "-f", "-qq", "-o", trace, "-e",
+        "trace=open,openat,close,mmap,munmap",
+        cc, paths[0], "-o", output, "--unsafe", "--allow-fs",
+    ])
+    lifetime = inspect_mapping_lifetime(trace.read_text(), directory, paths, 256)
+    return {
+        "files": len(paths), "maximum_import_edges": 256,
+        "compile": measured, "traced_compile": traced, "execution": got,
+        "mapping_lifetime": lifetime,
+    }
+
+
+def case_source200(cc, directory):
+    source = directory / "source200.sov"
+    target_size = 200_000_000
+    tail = b"main:\n    print 200\n"
+    line = b"#" + b"x" * (1_000_000 - 2) + b"\n"
+    with source.open("wb") as stream:
+        remaining = target_size - len(tail)
+        while remaining >= len(line):
+            stream.write(line)
+            remaining -= len(line)
+        if remaining:
+            if remaining < 2:
+                raise CheckFailed("large-source generator has no room for a comment")
+            stream.write(b"#" + b"x" * (remaining - 2) + b"\n")
+        stream.write(tail)
+    compiled = compile_source(cc, source, directory / "app")
+    executed = run([directory / "app"])
+    if executed["stdout"] != "200\n" or source.stat().st_size != target_size:
+        raise CheckFailed("200 MB source did not compile and execute intact")
+    return {"source_bytes": target_size, "compile": compiled, "execution": executed}
+
+
+def case_globals(cc, directory):
+    count = 12000  # crosses both the 4095 ID ceiling and the 70% initial load.
+    declarations = "".join(f"global{i}: {i}\n" for i in range(count))
+    reads = "".join(f"    total: total + global{i}\n" for i in range(count))
+    return expect_program(
+        cc, directory, declarations + "main:\n    total: 0\n" + reads + "    print total\n",
+        f"{count * (count - 1) // 2}\n",
+    )
+
+
+def case_defers(cc, directory):
+    count = 257
+    return expect_program(
+        cc, directory,
+        "hits: 0\nbump:\n    hits: hits + 1\nmain:\n    if 1\n"
+        + "        defer bump()\n" * count + "    print hits\n",
+        f"{count}\n",
+    )
+
+
+def case_fixups(cc, directory):
+    count = 5000
+    return expect_program(
+        cc, directory,
+        "main argc argv:\n    total: 0\n"
+        + "    if argc > 0\n        total: total + 1\n" * count
+        + "    print total\n", f"{count}\n",
+    )
+
+
+def case_calls(cc, directory):
+    count = 9000
+    return expect_program(
+        cc, directory,
+        "hits: 0\nstep value:\n    hits: hits + 1\n    return value + 1\n"
+        + "main:\n    total: 0\n"
+        + "    total: step(total)\n" * count
+        + "    print total\n    print hits\n", f"{count}\n{count}\n",
+    )
+
+
+def case_blocks(cc, directory):
+    depth = 96
+    body = "main argc argv:\n    total: 0\n"
+    for i in range(depth):
+        body += " " * (4 * (i + 1)) + "if argc > 0\n"
+    body += " " * (4 * (depth + 1)) + "total: 9\n    print total\n"
+    return expect_program(cc, directory, body, "9\n")
+
+
+def case_params(cc, directory):
+    results = []
+    for count in (8, 16, 17, 33, 64):
+        names = [f"p{i}" for i in range(count)]
+        body = (
+            "sumall " + " ".join(names) + ":\n    return " + " + ".join(names) + "\n"
+            + "main:\n    print sumall(" + ", ".join(map(str, range(count))) + ")\n"
+        )
+        result = expect_program(
+            cc, directory, body, f"{count * (count - 1) // 2}\n", f"params{count}"
+        )
+        result["parameters"] = count
+        results.append(result)
+    names = [f"p{i}" for i in range(9)]
+    ordered = expect_program(
+        cc, directory,
+        "hits: 0\nnext value:\n    hits: hits * 10 + value\n    return value\n"
+        + "sumall " + " ".join(names) + ":\n    return " + " + ".join(names) + "\n"
+        + "main:\n    print sumall(" + ", ".join(f"next({i})" for i in range(1, 10))
+        + ")\n    print hits\n", "45\n123456789\n", "argument_order",
+    )
+    return {"arity_checks": results, "left_to_right_nested_argument_order": ordered}
+
+
+def case_argchains(cc, directory):
+    count = 24000
+    result = expect_program(
+        cc, directory,
+        "hits: 0\nstep value a b:\n    hits: hits + 1\n    return value + a + b\n"
+        + "main:\n    total: 0\n" + "    total: step(total,1,1)\n" * count
+        + "    print total\n    print hits\n", f"{count * 2}\n{count}\n",
+    )
+    result["calls"] = count
+    result["argument_nodes_at_least"] = count * 3
+    return result
+
+
+def case_values(cc, directory):
+    count = 40000
+    return expect_program(
+        cc, directory, "main:\n    total: 0\n" + "    total: total + 1\n" * count
+        + "    print total\n", f"{count}\n",
+    )
+
+
+def case_locals(cc, directory):
+    count = 70000
+    chosen = [*range(0, count, 257), count - 1]
+    body = "main:\n" + "".join(f"    local{i}: {i % 97}\n" for i in range(count))
+    body += "    total: 0\n" + "".join(f"    total: total + local{i}\n" for i in chosen)
+    body += "    print total\n"
+    result = expect_program(cc, directory, body, f"{sum(i % 97 for i in chosen)}\n")
+    result["distinct_locals"] = count
+    return result
+
+
+def case_writeonly(cc, directory):
+    # Calls make these definitions observable while their result slots are
+    # write-only. A stack store still needs a frame, even without a load.
+    return expect_program(
+        cc, directory,
+        "opaque value:\n    syscall(39,0,0,0,0,0,0)\n    return value\n"
+        "scratch:\n" + "".join(f"    unused{i}: opaque({i})\n" for i in range(9))
+        + "    return 7\nmain:\n    sentinel: 123\n    print scratch()\n    print sentinel\n",
+        "7\n123\n",
+    )
+
+
+def core_variant(body):
+    core = (ROOT / "tools/fast/native_core.sov").read_text()
+    pattern = re.compile(r"(?m)^main argc argv:\s*\n(?:[ \t][^\n]*\n|[ \t]*\n)*")
+    variant, substitutions = pattern.subn(lambda _: body, core)
+    if substitutions != 1:
+        raise CheckFailed(f"expected one native main, found {substitutions}")
+    return variant
+
+
+def case_oom(cc, directory):
+    source, output = directory / "region_oom.sov", directory / "region_oom"
+    source.write_text(core_variant(
+        "main argc argv:\n    if core_init() is not 0\n        return 3\n"
+        "    p3_region(0,0,1099511627776)\n    return 99\n"
+    ))
+    compiled = compile_source(cc, source, output)
+    executed = run([output], allow_error=True)
+    if executed["returncode"] != 3 or "compiler out of memory" not in executed["stderr"]:
+        raise CheckFailed(f"region exhaustion did not fail cleanly: {executed!r}")
+    parent_source, parent_output = directory / "parent_oom.sov", directory / "parent_oom"
+    parent_source.write_text(core_variant(
+        "main argc argv:\n    if core_init() is not 0\n        return 3\n"
+        "    p3_jobs: p3_region(0,0,128)\n    p3_jobn: 0\n"
+        "    as long as p3_jobn < 2\n"
+        "        child: syscall(57,0,0,0,0,0,0)\n"
+        "        if child is 0\n"
+        "            spin: 0\n            as long as 1\n                spin: spin + 1\n"
+        "            return 99\n"
+        "        if child < 0\n            return 22\n"
+        "        poke_i64(p3_jobs,p3_jobn * 64 + 16,child)\n"
+        "        poke_i64(p3_jobs,p3_jobn * 64 + 24,0 - 1)\n"
+        "        p3_jobn: p3_jobn + 1\n        p3_joblive: p3_joblive + 1\n"
+        "        pid_text: arena + DIAG_AT + 2048\n"
+        "        pid_chars: u_dec(child,pid_text)\n"
+        "        poke_byte(pid_text,pid_chars,10)\n"
+        "        syscall(1,1,pid_text,pid_chars + 1,0,0,0)\n"
+        "    p3_region(0,0,1099511627776)\n    return 99\n"
+    ))
+    parent_compiled = compile_source(cc, parent_source, parent_output)
+    trace = directory / "parent_oom.trace"
+    parent_executed = run([
+        "strace", "-f", "-qq", "-o", trace, "-e", "trace=fork,wait4,kill", parent_output,
+    ], allow_error=True)
+    children = [int(pid) for pid in parent_executed["stdout"].split()]
+    remaining = []
+    try:
+        for pid in children:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            remaining.append(pid)
+        if parent_executed["returncode"] != 3 or len(children) != 2 or remaining:
+            raise CheckFailed(f"parent OOM did not reap all workers: {parent_executed!r}; remaining={remaining}")
+        trace_text = trace.read_text()
+        if len(re.findall(r"\bkill\(", trace_text)) != 2:
+            raise CheckFailed("OOM trace did not show two real worker terminations")
+    finally:
+        # A failing regression must not itself leave an unbounded child.
+        for pid in remaining:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return {
+        "requested_region_bytes": 1099511627776, "compile": compiled, "execution": executed,
+        "parent_with_live_workers": {
+            "compile": parent_compiled, "execution": parent_executed,
+            "worker_pids": children, "all_workers_reaped": True,
+            "kernel_trace": trace_text.splitlines(),
+        },
+    }
+
+
+SYMBOL_MAIN = """main argc argv:
+  if core_init() != 0
+    return 3
+  # Retain production compiler hot-emitter eligibility without compiling input.
+  if argc < 0
+    p3bn_unused: compile_src(0)
+  p3bn_count: 1000000
+  p3bn_names: syscall(9,0,p3bn_count * 16,3,34,0 - 1,0)
+  if p3bn_names < 0
+    return 3
+  p3bn_i: 0
+  as long as p3bn_i < p3bn_count
+    p3bn_ptr: p3bn_names + p3bn_i * 16
+    poke_byte(p3bn_ptr,0,115)
+    p3bn_len: 1 + u_dec(p3bn_i,p3bn_ptr + 1)
+    poke_byte(p3bn_ptr,15,p3bn_len)
+    p3bn_id: sym_intern(p3bn_ptr,p3bn_len)
+    if p3bn_id is not p3bn_i + 1
+      return 11
+    set_kind(p3bn_id,3)
+    set_val(p3bn_id,p3bn_i * 13)
+    poke_i32(n_dpos,p3bn_id * 4,p3bn_i + 17)
+    poke_i32(n_mod,p3bn_id * 4,p3bn_i % 5000)
+    p3bn_i: p3bn_i + 1
+  if nsym is not p3bn_count
+    return 12
+  if sym_find("not_in_table",12) is not 0
+    return 13
+  # Verify all stable IDs and metadata after every rehash has completed.
+  p3bn_i: 0
+  as long as p3bn_i < p3bn_count
+    p3bn_ptr: p3bn_names + p3bn_i * 16
+    p3bn_id: sym_find(p3bn_ptr,peek_byte(p3bn_ptr,15))
+    if p3bn_id is not p3bn_i + 1
+      return 14
+    if kind_of(p3bn_id) is not 3
+      return 15
+    if val_of(p3bn_id) is not p3bn_i * 13
+      return 16
+    if peek_i32(n_dpos,p3bn_id * 4) is not p3bn_i + 17
+      return 17
+    if peek_i32(n_mod,p3bn_id * 4) is not p3bn_i % 5000
+      return 18
+    p3bn_i: p3bn_i + 1
+  p3bn_clock: arena + DIAG_AT + 512
+  if syscall(228,1,p3bn_clock,0,0,0,0) is not 0
+    return 19
+  p3bn_start: peek_i64(p3bn_clock,0) * 1000000000 + peek_i64(p3bn_clock,8)
+  p3bn_sum: 0
+  p3bn_i: 0
+  as long as p3bn_i < p3bn_count
+    p3bn_ptr: p3bn_names + p3bn_i * 16
+    p3bn_sum: p3bn_sum + sym_find(p3bn_ptr,peek_byte(p3bn_ptr,15))
+    p3bn_i: p3bn_i + 1
+  syscall(228,1,p3bn_clock,0,0,0,0)
+  p3bn_seq: peek_i64(p3bn_clock,0) * 1000000000 + peek_i64(p3bn_clock,8) - p3bn_start
+  if p3bn_sum is not p3bn_count * (p3bn_count + 1) / 2
+    return 20
+  p3bn_hotptr: p3bn_names + (p3bn_count - 1) * 16
+  p3bn_hotlen: peek_byte(p3bn_hotptr,15)
+  p3bn_hotcount: 10000000
+  syscall(228,1,p3bn_clock,0,0,0,0)
+  p3bn_start: peek_i64(p3bn_clock,0) * 1000000000 + peek_i64(p3bn_clock,8)
+  p3bn_hotsum: 0
+  p3bn_i: 0
+  as long as p3bn_i < p3bn_hotcount
+    p3bn_hotsum: p3bn_hotsum + sym_find(p3bn_hotptr,p3bn_hotlen)
+    p3bn_i: p3bn_i + 1
+  syscall(228,1,p3bn_clock,0,0,0,0)
+  p3bn_hot: peek_i64(p3bn_clock,0) * 1000000000 + peek_i64(p3bn_clock,8) - p3bn_start
+  if p3bn_hotsum is not p3bn_count * p3bn_hotcount
+    return 21
+  print nsym
+  print p3bn_seq
+  print p3bn_hot
+  print p3bn_hotcount
+  print p3bn_hotsum
+  return 0
+"""
+
+
+def physical_cpus():
+    """Use one logical CPU per available physical core, in CPU-number order."""
+    available = sorted(os.sched_getaffinity(0))
+    seen, chosen = set(), []
+    for cpu in available:
+        topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+        try:
+            key = ((topology / "physical_package_id").read_text().strip(),
+                   (topology / "core_id").read_text().strip())
+        except OSError:
+            key = ("unknown", cpu)
+        if key not in seen:
+            seen.add(key)
+            chosen.append(cpu)
+    return chosen
+
+
+def case_symbols(cc, directory):
+    variant = core_variant(SYMBOL_MAIN)
+    source = directory / "symbol_benchmark.sov"
+    executable = directory / "symbol_benchmark"
+    source.write_text(variant)
+    compiled = compile_source(cc, source, executable)
+    cpus = physical_cpus()
+    # Prespecified control: second available physical core; first if there
+    # is only one. Never select a core by inspecting benchmark results.
+    cpu = cpus[min(1, len(cpus) - 1)]
+    samples = []
+    for repetition in range(5):
+        measured = run(["taskset", "-c", cpu, executable])
+        try:
+            count, sequential_ns, hot_ns, hot_count, checksum = map(
+                int, measured["stdout"].split()
+            )
+        except ValueError as error:
+            raise CheckFailed(f"invalid symbol measurements: {measured!r}") from error
+        if count != 1_000_000 or checksum != count * hot_count:
+            raise CheckFailed("symbol benchmark did not verify one million stable IDs")
+        samples.append({"repetition": repetition, "symbols": count,
+                        "sequential_lookup_ns": sequential_ns / count,
+                        "hot_lookup_ns": hot_ns / hot_count,
+                        "execution": measured})
+    sequential = sorted(row["sequential_lookup_ns"] for row in samples)[2]
+    hot = sorted(row["hot_lookup_ns"] for row in samples)[2]
+    result = {
+        "symbols": count, "stable_ids_and_metadata_verified": True,
+        "sequential_lookup_ns": sequential,
+        "sequential_lookup_count": count,
+        "sequential_lookup_target_ns": 20,
+        "sequential_lookup_target_met": sequential < 20,
+        "hot_lookup_ns": hot, "hot_lookup_count": hot_count,
+        "hot_lookup_target_ns": 20, "hot_lookup_target_met": hot < 20,
+        "statistic": "median of five fresh processes; all raw runs retained",
+        "cpu_affinity": [cpu], "available_physical_core_cpus": cpus,
+        "measurement_scope": (
+            "elapsed wall-clock loop cost including calls/checksum; sequential "
+            "walk covers every name; hot loop repeats the final name"
+        ),
+        "compile": compiled, "fresh_process_samples": samples,
+    }
+    if sequential >= 20 or hot >= 20:
+        result["status"] = "fail"
+        result["reason"] = "one or both median lookup working sets are not below 20 ns"
+    return result
+
+
+def expect_refusal(cc, directory, text, tag, contains=()):
+    source, output = directory / (tag + ".sov"), directory / (tag + ".image")
+    source.write_text(text)
+    result = run(
+        [cc, source, "-o", output, "--unsafe", "--allow-fs"], allow_error=True
+    )
+    if result["returncode"] != 2:
+        raise CheckFailed(f"{tag}: expected clean compiler exit 2, got {result!r}")
+    if not result["stderr"].strip():
+        raise CheckFailed(f"{tag}: compiler rejection has no diagnostic")
+    for word in contains:
+        if word not in result["stderr"]:
+            raise CheckFailed(f"{tag}: diagnostic does not mention {word!r}: {result!r}")
+    if output.exists():
+        raise CheckFailed(f"{tag}: rejected compile left an executable")
+    return result
+
+
+def case_visibility(cc, directory):
+    (directory / "left.sov").write_text(
+        "hidden:\n    return 20\n"
+        "private hidden_value: 20\n"
+        "pub exported_value: 20\n"
+        "pub answer:\n    return hidden()\n"
+    )
+    (directory / "right.sov").write_text(
+        "private hidden:\n    return 22\n"
+        "pub answer:\n    return hidden()\n"
+    )
+    positive = expect_program(
+        cc, directory,
+        "mod left\nmod right\nmain:\n    print left.answer() + right.answer()\n",
+        "42\n", "qualified",
+    )
+    private_task = expect_refusal(
+        cc, directory, "mod left\nmain:\n    print left.hidden()\n", "private_task"
+    )
+    private_global = expect_refusal(
+        cc, directory, "mod left\nmain:\n    print left.hidden_value\n", "private_global"
+    )
+    unqualified = expect_refusal(
+        cc, directory, "mod left\nmod right\nmain:\n    print answer()\n", "ambiguous"
+    )
+    duplicate = expect_refusal(
+        cc, directory,
+        "pub twice:\n    return 1\npub twice:\n    return 2\nmain:\n    print twice()\n",
+        "duplicate",
+    )
+    public_value = expect_program(
+        cc, directory, "mod left\nmain:\n    print left.exported_value + 22\n",
+        "42\n", "public_value",
+    )
+    unused_private = expect_refusal(
+        cc, directory,
+        "mod left\nunused:\n    print left.hidden()\nmain:\n    print 1\n",
+        "unused_private",
+    )
+    alias_collision = expect_refusal(
+        cc, directory, "mod left\nleft: 99\nmain:\n    print 1\n", "alias_collision", ("collision",)
+    )
+    unknown_qualified = expect_refusal(
+        cc, directory, "mod left\nmain:\n    print left.missing()\n", "unknown_qualified"
+    )
+    (directory / "wrapper.sov").write_text(
+        "mod left\npub answer:\n    return left.answer() + 22\n"
+    )
+    nested_alias = expect_program(
+        cc, directory, "mod wrapper\nmain:\n    print wrapper.answer()\n", "42\n", "nested_alias"
+    )
+    (directory / "entry.sov").write_text("pub main:\n    print 99\n")
+    root_entry = expect_program(
+        cc, directory, "mod entry\nmain:\n    print 42\n", "42\n", "root_entry"
+    )
+    (directory / "cycle_a.sov").write_text("mod cycle_b\npub answer:\n    return 1\n")
+    (directory / "cycle_b.sov").write_text("mod cycle_a\npub answer:\n    return 2\n")
+    cycle = expect_refusal(
+        cc, directory, "mod cycle_a\nmain:\n    print 1\n", "cycle", ("circular module import",)
+    )
+    for side in ("a", "b"):
+        (directory / side).mkdir()
+        (directory / side / "same.sov").write_text("pub answer:\n    return 1\n")
+    duplicate_alias = expect_refusal(
+        cc, directory, "mod a/same\nmod b/same\nmain:\n    print 1\n", "duplicate_alias", ("collision",)
+    )
+    long_name = "long_" + "a" * 195
+    (directory / (long_name + ".sov")).write_text("pub answer:\n    return 42\n")
+    long_alias = expect_program(
+        cc, directory, f"mod {long_name}\nmain:\n    print {long_name}.answer()\n",
+        "42\n", "long_alias",
+    )
+    return {
+        "long_module_alias_full_spelling": long_alias,
+        "public_value": public_value,
+        "unused_private_reference_rejected": unused_private,
+        "alias_declaration_collision_rejected": alias_collision,
+        "unknown_qualified_rejected": unknown_qualified,
+        "owner_local_nested_alias": nested_alias,
+        "root_entry_preserved": root_entry,
+        "cycle_rejected": cycle,
+        "duplicate_alias_rejected": duplicate_alias,
+        "qualified_exports_and_separate_private_names": positive,
+        "private_task_rejected": private_task,
+        "private_global_rejected": private_global,
+        "ambiguous_unqualified_name_rejected": unqualified,
+        "duplicate_definition_rejected": duplicate,
+    }
+
+
+def case_jobs(cc, directory):
+    # Each task remains parameter-dependent and exceeds 256 IR rows. All
+    # eight are reached from main, so the DCE cannot discard synthetic work.
+    task_count, steps, modulus = 8, 4096, 1_000_003
+    cpus = physical_cpus()
+    if len(cpus) < 4:
+        raise Pending("the four-physical-core acceptance run requires four available cores")
+    affinity_cpus = cpus[:4]
+    affinity_text = ",".join(map(str, affinity_cpus))
+    source = directory / "cold_jobs.sov"
+    parts = [f"mod unit{i}\n" for i in range(task_count - 1)]
+    source_files = [source]
+    expected = 1  # Every generated executable receives exactly argv[0].
+    for task_number in range(task_count):
+        task_parts = [f"pub stage{task_number} value:\n    x: value\n"]
+        for step in range(steps):
+            amount = (step * 17 + task_number * 97) % 997 + 1
+            task_parts.append(f"    x: (x * 33 + {amount}) % {modulus}\n")
+            expected = (expected * 33 + amount) % modulus
+        task_parts.append("    return x\n")
+        if task_number < task_count - 1:
+            task_source = directory / f"unit{task_number}.sov"
+            task_source.write_text("".join(task_parts))
+            source_files.append(task_source)
+        else:
+            parts.extend(task_parts)
+    parts.append("main argc argv:\n    result: argc\n")
+    for task_number in range(task_count):
+        qualifier = f"unit{task_number}." if task_number < task_count - 1 else ""
+        parts.append(f"    result: {qualifier}stage{task_number}(result)\n")
+    parts.append("    print result\n    return 0\n")
+    source.write_text("".join(parts))
+    want = f"{expected}\n"
+    measurements = {workers: [] for workers in (1, 2, 4)}
+    executions = []
+    reference_hash = None
+    reference_size = None
+
+    def checked_image(output, label):
+        nonlocal reference_hash, reference_size
+        digest = hashlib.sha256(output.read_bytes()).hexdigest()
+        size = output.stat().st_size
+        if reference_hash is None:
+            reference_hash, reference_size = digest, size
+        if digest != reference_hash:
+            raise CheckFailed(f"{label}: image differs from fresh -j 1 build")
+        executed = run([output])
+        if executed["stdout"] != want:
+            raise CheckFailed(f"{label}: stdout {executed['stdout']!r}, expected {want!r}")
+        return {"label": label, "sha256": digest, "image_bytes": size,
+                "execution": executed}
+
+    # Rotating launch order limits a systematic warm-host timing advantage.
+    # Every invocation is a fresh compiler process and unique output path.
+    for repetition, order in enumerate(((1, 2, 4), (2, 4, 1), (4, 1, 2))):
+        for workers in order:
+            output = directory / f"round{repetition}-j{workers}.image"
+            measured = run(["taskset", "-c", affinity_text, cc, "build", source,
+                            "-j", workers, "-o", output])
+            measurements[workers].append(measured)
+            executions.append(checked_image(output, f"round{repetition}-j{workers}"))
+            output.unlink()
+    medians = {
+        workers: sorted(item["elapsed_ns"] for item in samples)[1]
+        for workers, samples in measurements.items()
+    }
+    speedups = {workers: medians[1] / medians[workers] for workers in (2, 4)}
+
+    if not shutil.which("strace"):
+        raise CheckFailed("strace is required to verify workers and zero disk intermediates")
+    trace_path = directory / "cold_jobs.trace"
+    trace_output = directory / "trace-j4.image"
+    traced = run([
+        "strace", "-f", "-qq", "-s", "4096", "-o", trace_path, "-e",
+        "trace=open,openat,memfd_create,clone,fork,wait4",
+        "taskset", "-c", affinity_text, cc, "build", source, "-j", 4, "-o", trace_output,
+    ])
+    executions.append(checked_image(trace_output, "trace-j4"))
+    trace = trace_path.read_text()
+    fork_pids, waited_pids, memfd_count = set(), set(), 0
+    active, maximum_active = set(), 0
+    write_paths, read_paths, forbidden = set(), set(), []
+    open_calls, openat_calls = 0, 0
+    allowed_outputs = {str(trace_output.resolve()), str(trace_output.resolve()) + ".sovtmp"}
+    opened = re.compile(
+        r'\b(openat|open)\([^"\n]*("(?:\\.|[^"\\])*")\s*,\s*([^\n]*)'
+    )
+    for line in trace.splitlines():
+        returned = re.search(r"=\s*([0-9]+)\s*$", line)
+        if ("fork(" in line or "clone(" in line
+                or "<... fork resumed>" in line or "<... clone resumed>" in line):
+            if returned and int(returned.group(1)) > 0:
+                pid = int(returned.group(1))
+                fork_pids.add(pid)
+                active.add(pid)
+                maximum_active = max(maximum_active, len(active))
+        if "wait4(" in line or "<... wait4 resumed>" in line:
+            if returned and int(returned.group(1)) > 0:
+                pid = int(returned.group(1))
+                waited_pids.add(pid)
+                active.discard(pid)
+        if "memfd_create(" in line and '"sovren-compile"' in line:
+            if returned:
+                memfd_count += 1
+        match = opened.search(line)
+        if not match:
+            continue
+        if match.group(1) == "openat":
+            openat_calls += 1
+        else:
+            open_calls += 1
+        try:
+            path_text = json.loads(match.group(2))
+        except ValueError as error:
+            raise CheckFailed(f"cannot decode traced path: {line}") from error
+        path = Path(path_text)
+        if not path.is_absolute():
+            path = ROOT / path
+        absolute = str(path.resolve())
+        flags = match.group(3)
+        if re.search(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", flags):
+            write_paths.add(absolute)
+            atomic = re.fullmatch(re.escape(str(trace_output.resolve())) + r"\.sovtmp\.[0-9]+", absolute)
+            if atomic and all(flag in line for flag in ("O_EXCL", "O_NOFOLLOW")):
+                allowed_outputs.add(absolute)
+            if absolute not in allowed_outputs:
+                forbidden.append(line)
+        else:
+            read_paths.add(absolute)
+            # Reject reads from a preexisting compiler cache too. Cold native
+            # compilation needs only its source, library discovery/runtime,
+            # and ordinary platform loader configuration/libraries.
+            permitted_read = (
+                absolute in {str(item.resolve()) for item in source_files}
+                or absolute == str(cc.resolve())
+                or absolute == str((ROOT / "tools/fast/rt.sov").resolve())
+                or absolute.startswith(str((ROOT / "library").resolve()) + "/")
+                or ("= -1 " in line and absolute.endswith("/tools/fast/rt.sov"))
+                or absolute.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))
+                or absolute in ("/etc/ld.so.cache", "/etc/ld.so.preload", "/dev/null")
+            )
+            if not permitted_read:
+                forbidden.append(line)
+    if forbidden:
+        raise CheckFailed("unexpected disk access during cold compile: " + "; ".join(forbidden[:5]))
+    if not write_paths or not write_paths <= allowed_outputs:
+        raise CheckFailed("trace did not show the specified output as the only disk write")
+    if len(fork_pids) < 4 or memfd_count < 4:
+        raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
+    if fork_pids - waited_pids:
+        raise CheckFailed(f"compiler did not reap workers {sorted(fork_pids - waited_pids)}")
+    if maximum_active < 2 or maximum_active > 4:
+        raise CheckFailed(f"-j 4 trace observed {maximum_active} live unreaped workers")
+    if open_calls != 0 or openat_calls == 0:
+        raise CheckFailed("all compiler file opens must be visible to an openat-only audit")
+    best_speedup = max(speedups.values())
+    target_met = speedups[4] >= 3.5
+    affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    result = {
+        "retained_integer_tasks": task_count, "statements_per_task": steps,
+        "source_files": len(source_files), "independent_task_files": task_count,
+        "source_bytes": sum(item.stat().st_size for item in source_files),
+        "workers_tested": [1, 2, 4], "fresh_repetitions_per_worker_count": 3,
+        "byte_identical_images": True, "image_sha256": reference_hash,
+        "image_bytes": reference_size, "expected_stdout": want,
+        "compile_runs": {str(k): v for k, v in measurements.items()},
+        "median_compile_ns": {str(k): v for k, v in medians.items()},
+        "median_speedup_over_j1": {str(k): v for k, v in speedups.items()},
+        "best_observed_median_speedup": best_speedup,
+        "available_cpu_affinity_count": affinity,
+        "benchmark_cpu_affinity": affinity_cpus,
+        "compiler_flags": [],
+        "j4_speedup_target": 3.5,
+        "performance_target_status": "met" if target_met else "not_demonstrated",
+        "speedup_target_met": target_met,
+        "measurement_scope": (
+            "native compiler fresh processes; wrapper startup is included; "
+            "no compiler caches are populated; OS page cache is not flushed"
+        ),
+        "execution_runs": executions, "traced_compile": traced,
+        "trace_evidence": {
+            "open_calls": open_calls, "openat_calls": openat_calls,
+            "worker_pids": sorted(fork_pids), "reaped_worker_pids": sorted(waited_pids),
+            "worker_memfds": memfd_count,
+            "maximum_live_unreaped_workers": maximum_active,
+            "write_paths": sorted(write_paths), "read_paths": sorted(read_paths),
+            "only_output_and_its_atomic_temp_file_written": True,
+            "no_disk_cache_or_intermediate_reads": True,
+        },
+    }
+    if not target_met:
+        result["status"] = "fail"
+        result["reason"] = "correctness and worker isolation passed; median -j 4 speedup is below the 3.5x target"
+    return result
+
+
+def case_conformance(cc, directory):
+    # Reuse the independently recorded native language oracles, with private
+    # outputs and bounded child runs. The platform fixture gets its own path.
+    oracle = runpy.run_path(str(ROOT / "tests/conformance/language_conformance.py"))
+    rows = []
+    for name, expected in oracle["EXPECTED"].items():
+        source = ROOT / "tests/conformance/corpus" / name
+        text = source.read_text()
+        if name == "c14_platform.sov":
+            source = directory / name
+            text = text.replace("/tmp/sovren_conf.tmp", str(directory / "platform.txt"))
+            source.write_text(text)
+        output = directory / (name + ".image")
+        compiled = run([cc, source, "-o", output, *oracle["CASE_FLAGS"].get(name, [])])
+        executed = run([output, *oracle["CASE_ARGV"].get(name, [])])
+        if executed["stdout"].splitlines() != expected:
+            raise CheckFailed(f"{name}: expected {expected!r}, got {executed!r}")
+        rows.append({"name": name, "compile": compiled, "execution": executed})
+    return {"native_corpus_cases": len(rows), "oracles": rows}
+
+
+
+def case_enums(cc, directory):
+    owners, variants = 80, 130
+    text = ''.join(f'enum ScaleOwner{owner}:\n' + ''.join(f'    E{owner}V{i}\n' for i in range(variants))
+                   for owner in range(owners))
+    text += 'chosen: E79V129\nmain:\n    value: chosen\n    match value:\n'
+    text += ''.join(f'        E79V{i}:\n            print {i}\n' for i in range(variants))
+    accepted = expect_program(cc, directory, text, '129\n', 'enum-growth')
+    # Distinct owners with equal numeric tags must still be rejected.
+    mixed = expect_refusal(cc, directory,
+        'enum ScaleA:\n    A0\n    A1\nenum ScaleB:\n    B0\n    B1\nmain:\n'
+        '    value: A0\n    match value:\n        A0:\n            print 0\n'
+        '        B1:\n            print 1\n', 'enum-owner-collision', ('syntax error',))
+    numeric_names = expect_program(cc, directory,
+        'E79V129: 129\ne10: 10\nchosenUpper: E79V129\nchosenLower: e10\n'
+        'mantissa: 1.25\nexponent: 1e2\nmain:\n'
+        '    print chosenUpper\n    print chosenLower\n'
+        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n',
+        '129\n10\n4608308318706860032\n4636737291354636288\n', 'numeric-name-initializers')
+    return {'numeric_name_initializers': numeric_names,
+            'owners': owners, 'variants_per_owner': variants,
+            'global_and_local_owner_preserved': accepted,
+            'mixed_owners_with_equal_tag_ranges_rejected': mixed}
+
+
+def case_matches(cc, directory):
+    count = 300
+    arms = ''.join(f'        choice{i}:\n            total: {i}\n' for i in range(count))
+    declarations = ''.join(f'choice{i}: {i}\n' for i in range(count))
+    wide = expect_program(
+        cc, directory, declarations
+        + 'main argc argv:\n    total: 0\n    match argc + 298:\n' + arms
+        + '        _:\n            total: 999\n    print total\n', '299\n', 'match300',
+    )
+    depth = 33
+    body = 'main argc argv:\n    total: 0\n'
+    for index in range(depth):
+        body += ' ' * (4 + index * 8) + 'match argc:\n'
+        body += ' ' * (8 + index * 8) + '_:\n'
+    body += ' ' * (4 + depth * 8) + 'total: 42\n    print total\n'
+    nested = expect_program(cc, directory, body, '42\n', 'match33nested')
+    return {'arms': count, 'nesting': depth, 'wide': wide, 'nested': nested}
+
+
+def case_argoverflow(cc, directory):
+    # Exceed the optimized IR's former 20-bit argument-tail representation.
+    # Parser emission must retain every call even when optimization defers.
+    count = 350000
+    result = expect_program(
+        cc, directory,
+        'hits: 0\nstep value a b:\n    hits: hits + 1\n    return value + a + b\n'
+        + 'main:\n    total: 0\n' + '    total: step(total,1,1)\n' * count
+        + '    print total\n    print hits\n', f'{count * 2}\n{count}\n',
+    )
+    result.update(calls=count, argument_nodes_at_least=count * 3,
+                  parser_fallback_preserves_all_calls=True)
+    return result
+
+
+SYMBOL_KEYS_MAIN = """main argc argv:
+  core_init()
+  if argc < 0
+    compile_src(0)
+  sk_count: 30000
+  sk_names: p3_region(0,0,sk_count * 512)
+  sk_copy: p3_region(0,0,512)
+  sk_i: 0
+  as long as sk_i < sk_count
+    sk_p: sk_names + sk_i * 512
+    copy_str("same_",5,sk_p)
+    sk_n: 5 + u_dec(sk_i,sk_p + 5)
+    poke_byte(sk_p,sk_n,95)
+    sk_n: sk_n + 1
+    sk_j: 0
+    as long as sk_j < sk_i % 400
+      poke_byte(sk_p,sk_n,97 + sk_j % 26)
+      sk_j: sk_j + 1
+      sk_n: sk_n + 1
+    poke_i32(sk_p,508,sk_n)
+    if sym_intern(sk_p,sk_n) is not sk_i + 1
+      return 11
+    sk_i: sk_i + 1
+  sk_i: 0
+  as long as sk_i < sk_count
+    sk_p: sk_names + sk_i * 512
+    sk_n: peek_i32(sk_p,508)
+    copy_str(sk_p,sk_n,sk_copy)
+    if sym_find(sk_copy,sk_n) is not sk_i + 1
+      return 12
+    if sym_find(sk_p,sk_n) is not sk_i + 1
+      return 13
+    # Same prefix and length, different contents must remain missing.
+    poke_byte(sk_copy,0,100)
+    if sym_find(sk_copy,sk_n) is not 0
+      return 14
+    sk_i: sk_i + 1
+  if sym_find("",0) is not 0
+    return 15
+  if sym_intern("a",1) is not sk_count + 1
+    return 16
+  if sym_find("a",1) is not sk_count + 1
+    return 17
+  if sym_intern("ab",2) is not sk_count + 2
+    return 18
+  if sym_find("ab",2) is not sk_count + 2
+    return 19
+  if sym_intern("abc",3) is not sk_count + 3
+    return 20
+  if sym_find("abc",3) is not sk_count + 3
+    return 21
+  sk_i: 1
+  as long as sk_i <= 5000
+    p3_scope_key: sk_i
+    if p3_sym_probe("private_collision",17,1) is not sk_count + 3 + sk_i
+      return 22
+    sk_i: sk_i + 1
+  sk_i: 1
+  as long as sk_i <= 5000
+    p3_scope_key: sk_i
+    if p3_sym_probe("private_collision",17,0) is not sk_count + 3 + sk_i
+      return 23
+    sk_i: sk_i + 1
+  p3_scope_key: 0
+  if p3_sym_probe("private_collision",17,0) is not 0
+    return 24
+  print nsym
+  return 0
+"""
+
+
+def case_symbolkeys(cc, directory):
+    source = directory / 'symbolkeys.sov'
+    executable = directory / 'symbolkeys'
+    source.write_text(core_variant(SYMBOL_KEYS_MAIN))
+    compiled = compile_source(cc, source, executable)
+    measured = run([executable])
+    if measured['stdout'] != '35003\n':
+        raise CheckFailed(f'symbol key integrity: {measured!r}')
+    return {'same_prefix_names': 30000, 'maximum_name_bytes': 410,
+            'copied_and_original_pointer_lookups': True, 'separate_scopes': 5000,
+            'empty_and_one_two_three_byte_names_checked': True,
+            'compile': compiled, 'execution': measured}
+
+
+def case_library(cc, directory):
+    modules = sorted((ROOT / 'library').glob('*.sov'))
+    source, output = directory / 'facade.sov', directory / 'facade'
+    rows = []
+    for module in modules:
+        source.write_text(f'use {module.stem}\nmain:\n    return 0\n')
+        compiled = compile_source(cc, source, output)
+        executed = run([output])
+        if executed['stdout']:
+            raise CheckFailed(f'{module.stem}: an unused facade printed output')
+        rows.append({'module': module.stem, 'compile': compiled, 'execution': executed})
+        output.unlink()
+    source.write_text(''.join(f'use {module.stem}\n' for module in modules)
+                      + 'main:\n    return 0\n')
+    aggregate = compile_source(cc, source, output)
+    aggregate_run = run([output])
+    qualified = expect_program(cc, directory,
+        'use f64\nuse f64d\nuse arm64\nuse bigint\nmain:\n'
+        '    print f64.f64_to_i64(f64.f64_add(f64.f64_from_i64(20),f64.f64_from_i64(22)))\n'
+        '    print f64d.f64_to_i64(f64d.f64_from_i64(22))\n'
+        '    b: bigint.bi_from(5)\n    m: bigint.bi_from(97)\n'
+        '    print bigint.bi_text(bigint.bi_modpow17(b,17,m))\n',
+        '42\n22\n83\n', 'qualified_library_apis')
+    ambiguous = expect_refusal(cc, directory,
+        'use f64\nuse arm64\nmain:\n    print u64_add(1,2)\n',
+        'ambiguous_library_helper', ('duplicate', 'library/core/f64.sov',
+                                     'library/arch/arm64.sov', 'second definition'))
+    local_mod = expect_program(cc, directory,
+        'use num\nmain:\n    mod: 42\n    print mod\n', '42\n', 'mod_local')
+    shadows = []
+    for tag, body in (
+        ('parameter', 'value u64_add:\n    return u64_add + 1\n'
+                      'main:\n    print value(41)\n'),
+        ('local', 'main:\n    u64_add: 41\n    print u64_add + 1\n'),
+        ('dead_parameter', 'dead u64_add:\n    return u64_add + 1\n'
+                           'main:\n    print 42\n'),
+    ):
+        shadows.append({'name': tag, **expect_program(cc, directory,
+            'use f64\nuse arm64\n' + body, '42\n', 'shadow_' + tag)})
+    task_and_local = expect_program(cc, directory,
+        'answer value:\n    return value + 1\nmain:\n    answer: 9\n'
+        '    print answer(41)\n    print answer\n', '42\n9\n', 'task_and_local')
+    mirror = directory / 'mirror'
+    (mirror / 'compilers/linux').mkdir(parents=True)
+    (mirror / 'tools/fast').mkdir(parents=True)
+    (mirror / 'library').mkdir()
+    mirrored_cc = mirror / 'compilers/linux/compiler'
+    shutil.copyfile(cc, mirrored_cc)
+    mirrored_cc.chmod(0o755)
+    (mirror / 'tools/fast/rt.sov').symlink_to(ROOT / 'tools/fast/rt.sov')
+    (mirror / 'library/sys.sov').symlink_to(ROOT / 'library/sys.sov')
+    for index in range(256):
+        (mirror / f'library/hop{index:03}.sov').write_text(
+            f'use hop{index + 1:03}\n' if index < 255
+            else 'answer:\n    return 42\n')
+    forwarding = expect_program(mirrored_cc, directory,
+        'use hop000\nmain:\n    print hop000.answer()\n', '42\n', 'forwarding_256')
+    (mirror / 'library/loopa.sov').write_text('use loopb\n')
+    (mirror / 'library/loopb.sov').write_text('use loopa\n')
+    cycle = expect_refusal(mirrored_cc, directory,
+        'use loopa\nmain:\n    return 0\n', 'facade_cycle', ('circular module import',))
+    return {'facade_count': len(modules), 'individual_facades': rows,
+            'all_facades_imported_together': aggregate,
+            'all_facades_execution': aggregate_run,
+            'qualified_library_api_oracles': qualified,
+            'ambiguous_helper_names_both_providers': ambiguous,
+            'indented_mod_is_a_local': local_mod,
+            'local_and_parameter_shadowing': shadows,
+            'task_call_and_local_with_same_spelling': task_and_local,
+            'forwarding_chain_files': 256, 'forwarding_chain': forwarding,
+            'forwarding_cycle_rejected': cycle}
+
+
+def expect_default_program(cc, directory, text, expected, name):
+    source, image = directory / (name + '.sov'), directory / name
+    source.write_text(text)
+    built = run([cc, source, '-o', image])
+    executed = run([image])
+    if executed['stdout'] != expected:
+        raise CheckFailed(f'{name}: {executed!r}, expected {expected!r}')
+    return {'compile': built, 'execution': executed}
+
+
+def case_workers(cc, directory):
+    steps = 300
+    flat = 'flat value:\n    x: value\n' + '    x: x + 1\n' * steps + '    return x\n'
+    flow = 'flow value:\n    x: value\n    i: 0\n    as long as i < 3\n'
+    flow += '        x: (x * 33 + 17) % 1000003\n' * steps
+    flow += '        i: i + 1\n    return x\n'
+    fallback = 'fallback value:\n    x: value\n' + '    x: side(x)\n' * steps
+    fallback += '    print "fallback"\n    return x\n'
+    source = directory / 'mixed.sov'
+    source.write_text('hits: 0\nside value:\n    hits: hits + 1\n    return value + 1\n'
+        + flat + flow + fallback
+        + 'main argc argv:\n    print fallback(flow(flat(argc)))\n    print hits\n    return 0\n')
+    expected = 1 + steps
+    for _ in range(steps * 3):
+        expected = (expected * 33 + 17) % 1000003
+    expected += steps
+    want = f'fallback\n{expected}\n{steps}\n'
+    images = []
+    reference = None
+    for workers in (1,2,4):
+        output = directory / f'mixed-j{workers}'
+        compiled = run([cc, source, '-j', workers, '-o', output, '--unsafe', '--allow-fs'])
+        image = output.read_bytes()
+        if reference is not None and image != reference:
+            raise CheckFailed(f'mixed frontend/lowering/fallback image differs at -j {workers}')
+        reference = image
+        executed = run([output])
+        if executed['stdout'] != want:
+            raise CheckFailed(f'mixed -j {workers}: {executed!r}, expected {want!r}')
+        images.append({'workers': workers, 'compile': compiled, 'execution': executed,
+                       'sha256': hashlib.sha256(image).hexdigest()})
+    error_source = directory / 'worker_error.sov'
+    error_source.write_text('invalid value:\n    x: value\n' + '    x: x + 1\n' * steps
+        + '    leave\n    return x\nmain:\n    print invalid(1)\n')
+    errors = []
+    for workers in (1,2,4):
+        output = directory / f'error-j{workers}'
+        result = run([cc, error_source, '-j', workers, '-o', output,
+                      '--unsafe', '--allow-fs'], allow_error=True)
+        if result['returncode'] != 2 or output.exists() or not result['stderr'].strip():
+            raise CheckFailed(f'worker error was not a clean rejection: {workers}: {result!r}')
+        errors.append({'workers': workers, **result})
+    if len({item['stderr'] for item in errors}) != 1:
+        raise CheckFailed(f'worker diagnostics differ from serial: {errors!r}')
+    # Whole-file claiming must keep every task in the claimed owner file,
+    # including when workers encounter highly uneven file/task sizes.
+    task_sizes = ((300, 1200), (310,), (1700, 320), (333,), (2048,), (350, 700), (390,), (1300, 400))
+    root_source = directory / 'uneven.sov'
+    parts = [f'mod uneven{file}\n' for file in range(len(task_sizes))]
+    parts.append('main argc argv:\n    result: argc\n')
+    total = 1
+    for file, sizes in enumerate(task_sizes):
+        tasks = []
+        for task, count in enumerate(sizes):
+            tasks.append(f'pub step{task} value:\n    x: value\n' + '    x: x + 1\n' * count + '    return x\n')
+            parts.append(f'    result: uneven{file}.step{task}(result)\n')
+            total += count
+        (directory / f'uneven{file}.sov').write_text(''.join(tasks))
+    parts.append('    print result\n    return 0\n')
+    root_source.write_text(''.join(parts))
+    uneven = []
+    reference = None
+    for jobs in (1, 2, 4, 4):
+        image = directory / f'uneven-j{jobs}'
+        compiled = run([cc, 'build', root_source, '-j', jobs, '-o', image])
+        content = image.read_bytes()
+        if reference is not None and content != reference:
+            raise CheckFailed(f'uneven file claiming changed output at -j {jobs}')
+        reference = content
+        executed = run([image])
+        if executed['stdout'] != f'{total}\n':
+            raise CheckFailed(f'uneven -j {jobs}: {executed!r}')
+        uneven.append({'workers': jobs, 'compile': compiled, 'execution': executed,
+                       'sha256': hashlib.sha256(content).hexdigest()})
+    # Delay the last worker in a test-only core. Other workers claim all
+    # files before it starts, deterministically exercising a successful empty
+    # memfd stream without changing production scheduling or adding a flag.
+    idle_core = (ROOT / 'tools/fast/native_core.sov').read_text()
+    old = '      p3_batch_worker: p3bb_i + 1\n'
+    new = old + """      if p3_batch_worker is 4
+        p3idle: p3_region(0,0,4096)
+        poke_i64(p3idle,0,0)
+        poke_i64(p3idle,8,100000000)
+        syscall(35,p3idle,0,0,0,0,0)
+"""
+    if idle_core.count(old) != 1:
+        raise CheckFailed('idle-worker instrumentation anchor changed')
+    idle_source, idle_cc = directory / 'idle-core.sov', directory / 'idle-compiler'
+    idle_source.write_text(idle_core.replace(old, new, 1))
+    idle_build = compile_source(cc, idle_source, idle_cc)
+    idle_output = directory / 'idle-image'
+    idle_run = run([idle_cc, 'build', root_source, '-j', 4, '-o', idle_output])
+    if idle_output.read_bytes() != reference:
+        raise CheckFailed('empty successful worker changed the final image')
+    if run([idle_output])['stdout'] != f'{total}\n':
+        raise CheckFailed('empty successful worker lost a task')
+    affinity_policy = expect_default_program(cc, directory,
+        'main:\n    unsafe:\n        mask: _sov_alloc(4096)\n'
+        '        print syscall(204,0,128,mask,0,0,0) > 0\n'
+        '        print syscall(203,0,128,mask,0,0,0)\n'
+        '        pid: syscall(39,0,0,0,0,0,0)\n'
+        '        print syscall(204,pid,128,mask,0,0,0)\n'
+        '        print syscall(203,pid,128,mask,0,0,0)\n'
+        '        print syscall(204,4294967296,128,mask,0,0,0)\n'
+        '        print syscall(41,2,1,0,0,0,0)\n'
+        '        print syscall(257,0 - 100,"/dev/null",0,0,0,0)\n',
+        '1\n0\n-1\n-1\n-1\n-1\n-1\n', 'calling-process-affinity-policy')
+    return {'calling_process_affinity_only': affinity_policy,
+            'workers_tested': [1,2,4], 'mixed_statement_oracles': images,
+            'uneven_file_claiming': uneven, 'uneven_task_sizes': task_sizes,
+            'successful_empty_worker': {'compiler_build': idle_build, 'compile': idle_run},
+            'invalid_worker_body_no_output_and_same_diagnostic': errors,
+            'byte_identical_mixed_images': True}
+
+
+def case_digest(cc, directory):
+    sizes = list(range(130)) + [255, 256, 257, 511, 512, 513, 4095, 4096, 4097, 1048576]
+    body = """main argc argv:
+    if core_init() is not 0
+        return 3
+    if argc < 0
+        compile_src(0)
+    data: _sov_alloc(1048576)
+    out: _sov_alloc(32)
+    i: 0
+    as long as i < 1048576
+        poke_byte(data,i,band(i * 197 + 17,255))
+        i: i + 1
+"""
+    for length in sizes:
+        body += f"    bid_bytes(data,{length},out)\n"
+        body += "    i: 0\n    as long as i < 32\n        print peek_byte(out,i)\n        i: i + 1\n"
+    body += "    return 0\n"
+    data = bytes((i * 197 + 17) & 255 for i in range(1048576))
+    want = ''.join(f'{byte}\n' for n in sizes for byte in hashlib.sha256(data[:n]).digest())
+    core = core_variant(body)
+    rows = []
+    for lane in ('native', 'software'):
+        content = core if lane == 'native' else core.replace('p3bh_hw: hw_sha_have()', 'p3bh_hw: 0')
+        row = expect_program(cc, directory, content, want, 'digest-' + lane)
+        row.update(lane=lane, sizes=sizes, hashlib_sha256_all_equal=True)
+        rows.append(row)
+    return {'streaming_final_padding_bytes_at_most': 128, 'sha256_oracles': rows}
+
+
+def case_frontend(cc, directory):
+    core = (ROOT / 'tools/fast/native_core.sov').read_text()
+    start = core.index('p3_local_update q lim:\n')
+    end = core.index('p3_worker_word p n:\n', start)
+    slow = core[start:end].replace('p3_local_update q lim:', 'reference_local q lim:', 1)
+    start = core.index('dmg_m d:\n')
+    end = core.index('# 1 when the divisor', start)
+    slow += core[start:end].replace('dmg_m d:', 'reference_magic d:', 1)
+    body = """main argc argv:
+    if core_init() is not 0
+        return 3
+    build_classes()
+    if argc < 0
+        compile_src(0)
+    d: 2
+    as long as d < 10000
+        if dmg_m(d) is not reference_magic(d)
+            return 11
+        d: d + 1
+    k: 1
+    as long as k <= 32
+        d: bshl(1,k)
+        if dmg_m(d) is not reference_magic(d)
+            return 12
+        if dmg_m(d - 1) is not reference_magic(d - 1)
+            return 13
+        if dmg_m(d + 1) is not reference_magic(d + 1)
+            return 14
+        k: k + 1
+    seed: 17
+    i: 0
+    as long as i < 20000
+        seed: band(seed * 1664525 + 1013904223,4294967295)
+        d: seed + 2
+        if dmg_m(d) is not reference_magic(d)
+            return 15
+        i: i + 1
+"""
+    lines = ['x: x + 1', 'x: (x * 33 + 8) % 1000003', 'x: x_1 + 1',
+             'x : x + 1', 'x: x(3)', 'x: x (3)', 'x: x.abc + 1', 'x: y + 1',
+             'x: x1 + 2', 'x: 1 + x', 'x: x + x', 'x: x + x\t#hi', 'x:\t x+ 1',
+             'xx: xx + 1', 'x: x + abc', 'x: (x)', 'x:', 'x: x + 4.0', 'x: x + 3 -> 1']
+    for name in ('x', 'xx', 'abcdefgh', 'abcdefghijklmno'):
+        for operator in ('+', '-', '*', '/', '%', '<', '>', '=', '(', ')', '.', '&', '|', '^', ':'):
+            for suffix in ('', ' ', ' + 1', '# comment', 'foo', '(', ' (', '\t'):
+                lines.append(f'{name}: {name} {operator} {name}{suffix}')
+    for index, line in enumerate(lines):
+        name = line.split(':')[0].strip()
+        body += f"""    src: {json.dumps(line)}
+    slen: {len(line)}
+    loc_n: 0
+    loc_gen: loc_gen + 1
+    lmsk: 63
+    loc_new(src,{len(name)})
+    if p3_local_update(0,slen) is not reference_local(0,slen)
+        print {index}
+        return 16
+"""
+    body += f'    print {len(lines)}\n    return 0\n'
+    content = core_variant(body).replace('p3_worker_word p n:\n', slow + 'p3_worker_word p n:\n', 1)
+    result = expect_program(cc, directory, content, f'{len(lines)}\n', 'frontend-leaves')
+    result.update(native_vs_sov_local_scans=len(lines), native_vs_sov_magic_divisors=30094)
+    return result
+
+
+def case_openat(cc, directory):
+    # Exercise the published command on a miniature installation rooted in
+    # this private fixture. It uses the exact compiler under verification.
+    mirror = directory / 'install'
+    (mirror / 'bin').mkdir(parents=True)
+    (mirror / 'compilers/linux').mkdir(parents=True)
+    (mirror / 'tools/fast').mkdir(parents=True)
+    (mirror / 'library').symlink_to(ROOT / 'library', target_is_directory=True)
+    (mirror / 'tools/fast/rt.sov').symlink_to(ROOT / 'tools/fast/rt.sov')
+    for component in ('sov.py', 'sov_tooling.py'):
+        shutil.copyfile(ROOT / 'bin' / component, mirror / 'bin' / component)
+    shutil.copyfile(ROOT / 'sov', mirror / 'sov')
+    (mirror / 'sov').chmod(0o755)
+    (mirror / 'compilers/linux/compiler').symlink_to(cc)
+    source = directory / 'main.sov'
+    parts = []
+    tasks, steps = 8, 1024
+    for task in range(tasks):
+        path = directory / f'part{task}.sov'
+        path.write_text(f'pub add{task} value:\n    x: value\n'
+                        + '    x: x + 1\n' * steps + '    return x\n')
+        parts.append(f'mod part{task}\n')
+    parts.append('main argc argv:\n    value: argc\n')
+    parts.extend(f'    value: part{task}.add{task}(value)\n' for task in range(tasks))
+    parts.append('    print value\n    return 0\n')
+    source.write_text(''.join(parts))
+    command = mirror / 'sov'
+    images, builds = [], []
+    for jobs in (1, 2, 4):
+        out = directory / f'cli-j{jobs}'
+        builds.append({'workers': jobs, **run([command, 'build', source, '-j', jobs, '-o', out])})
+        executed = run([out])
+        if executed['stdout'] != f'{tasks * steps + 1}\n':
+            raise CheckFailed(f'CLI -j {jobs}: {executed!r}')
+        images.append(out.read_bytes())
+    if len(set(images)) != 1:
+        raise CheckFailed('published CLI images differ at -j 1/2/4')
+    trace = directory / 'openat.trace'
+    output = directory / 'exact-openat-output'
+    traced = run(['strace', '-f', '-qq', '-s', '4096', '-o', trace,
+                  '-e', 'trace=openat', command, 'build', source,
+                  '-j', 4, '-o', output])
+    if output.read_bytes() != images[0]:
+        raise CheckFailed('openat-traced CLI image differs')
+    paths, violations = [], []
+    allowed = {str(output), str(output) + '.sovtmp'}
+    for line in trace.read_text().splitlines():
+        match = re.search('\\bopenat\\([^"]*("[^"]*")\\s*,\\s*(.*)', line)
+        if not match:
+            continue
+        path = json.loads(match.group(1))
+        if re.search(r'\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b', match.group(2)):
+            if not Path(path).is_absolute():
+                path = str((ROOT / path).resolve())
+            paths.append(path)
+            atomic = re.fullmatch(re.escape(str(output)) + r"\.sovtmp\.[0-9]+", path)
+            if atomic and all(flag in line for flag in ("O_EXCL", "O_NOFOLLOW")) and not Path(path).exists():
+                allowed.add(path)
+            if path not in allowed:
+                violations.append(line)
+    if violations or not paths:
+        raise CheckFailed(f'openat-only CLI write audit: {violations!r}, paths={paths!r}')
+    leftovers = list(mirror.rglob('__pycache__')) + list(mirror.rglob('*.pyc'))
+    if leftovers:
+        raise CheckFailed(f'CLI persisted Python cache files: {leftovers!r}')
+    return {'command': 'sov build -j N', 'source_files': tasks + 1,
+            'isolated_task_files': tasks, 'statements_per_task': steps,
+            'workers_tested': [1, 2, 4], 'byte_identical_images': True,
+            'image_sha256': hashlib.sha256(images[0]).hexdigest(),
+            'builds': builds, 'strace_filter': 'strace -f -e trace=openat',
+            'traced_compile': traced, 'write_paths': sorted(set(paths)),
+            'only_requested_output_and_atomic_temp_written': True,
+            'no_python_cache_files_created': True,
+            'openat_trace_lines': trace.read_text().splitlines()}
+
+
+CASES = {name: globals()["case_" + name] for name in CASE_NAMES}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, default=DEFAULT_CC)
+    parser.add_argument(
+        "--case", action="append", default=[],
+        help="case name, comma-separated names, or all; may be repeated",
+    )
+    parser.add_argument("--output", type=Path, help="explicit JSON evidence output")
+    args = parser.parse_args()
+    cc = args.compiler.resolve()
+    if not cc.is_file():
+        parser.error(f"compiler does not exist: {cc}")
+    selected = []
+    for group in args.case or ["all"]:
+        for name in group.split(","):
+            if name == "all":
+                selected.extend(CASE_NAMES)
+            elif name in CASES:
+                selected.append(name)
+            else:
+                parser.error(f"unknown case {name!r}; choose {', '.join(CASE_NAMES)}")
+    selected = list(dict.fromkeys(selected))
+    report = {
+        "compiler": str(cc),
+        "compiler_sha256": hashlib.sha256(cc.read_bytes()).hexdigest(),
+        "core_sha256": hashlib.sha256(
+            (ROOT / "tools/fast/native_core.sov").read_bytes()
+        ).hexdigest(),
+        "address_space_limit_bytes": ADDRESS_LIMIT,
+        "test_timeout": "timeout -k 2s 15s",
+        "cache_policy": "no persisted build or result caches",
+        "cases": [],
+    }
+    for name in selected:
+        start = time.perf_counter_ns()
+        try:
+            with tempfile.TemporaryDirectory(prefix=f"sov-phase3-{name}-") as td:
+                result = CASES[name](cc, Path(td))
+            result.setdefault("status", "pass")
+        except Pending as error:
+            result = {"status": "pending", "reason": str(error)}
+        except (CheckFailed, OSError, ValueError) as error:
+            result = {"status": "fail", "reason": str(error)}
+        result.update(case=name, elapsed_ns=time.perf_counter_ns() - start)
+        report["cases"].append(result)
+        if name == "symbols" and "hot_lookup_ns" in result:
+            print(
+                f"{result['status'].upper():7} {name}: "
+                f"sequential {result['sequential_lookup_ns']:.3f} ns, "
+                f"hot {result['hot_lookup_ns']:.3f} ns", flush=True,
+            )
+        else:
+            print(f"{result['status'].upper():7} {name}", flush=True)
+        if result["status"] != "pass":
+            print(result.get("reason", ""), flush=True)
+    report["pass_all_selected"] = all(
+        case["status"] == "pass" for case in report["cases"]
+    )
+    report["full_phase3_verified"] = (
+        set(selected) == set(CASE_NAMES) and report["pass_all_selected"]
+    )
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(
+        f"{sum(case['status'] == 'pass' for case in report['cases'])}/"
+        f"{len(report['cases'])} selected checks passed", flush=True,
+    )
+    return 0 if report["pass_all_selected"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

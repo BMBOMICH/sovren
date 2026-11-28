@@ -35,11 +35,11 @@ import warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SRC = os.environ.get('BSD_ABI_SRC', '/home/user/work/targets')
+SRC = os.environ.get('BSD_ABI_SRC', '~/work/targets')
 JSONP = os.path.join(HERE, 'bsd_abi.json')
 LINUX_KIT = os.path.join(ROOT, 'compilers', 'linux', 'compiler.sov')
 
-TARGETS = ('freebsd', 'netbsd', 'openbsd', 'dragonfly', 'illumos', 'haiku', 'redox', 'qnx', 'serenityos', 'menuetos', 'sovrenos')
+TARGETS = ('freebsd', 'netbsd', 'openbsd', 'dragonfly', 'illumos', 'haiku', 'redox', 'serenityos', 'menuetos', 'sovrenos')
 STD_SRC = {
     'freebsd': 'freebsd/freebsd-src/main',
     'netbsd': 'NetBSD/src/trunk',
@@ -49,12 +49,11 @@ STD_SRC = {
     'haiku': 'haiku/haiku/master',
     'redox': 'redox-os/kernel/master',
     # the QSS public trunk (the vendor's own community tree, QSS copyright headers intact)
-    'qnx': 'vocho/openqnx/master',
     'serenityos': 'SerenityOS/serenity/master',
     # the vendor's own system-call document for the current release
     'menuetos': 'menuetos.net syscalls.txt (v1.61.00)',
     # our own schema: the authoritative native ABI, read live
-    'sovrenos': '/home/user/sovrenos/abi/syscalls.sov (ABI_ROW rows)',
+    'sovrenos': '~/sovrenos/abi/syscalls.sov (ABI_ROW rows)',
 }
 ELFC = {'freebsd': 'elf_common.h', 'netbsd': 'exec_elf.h', 'openbsd': 'exec_elf.h',
         'dragonfly': 'elf_common.h',
@@ -91,11 +90,6 @@ BRAND = {
     # Byte 7 stays 0, the ELF-standard "unspecified".
     'redox': (None,
               'no ELFOSABI_* in the kernel tree (ELF via the object crate); e_ident[7] is never read'),
-    # QNX's own elf.h spells the standard ELFOSABI enum out and stops at AROS:
-    # there is no ELFOSABI_QNX anywhere in the public tree, so a Neutrino
-    # image carries 0, the ABI-standard "unspecified".
-    'qnx': (None,
-            'no ELFOSABI_QNX in the vendor elf.h (the enum stops at AROS); e_ident[7] is 0'),
     # Serenity's own ELFABI.h spells the standard list and stops at ARM 97:
     # the first entry is ELFOSABI_SYSV and nothing is named after Serenity.
     'serenityos': (None,
@@ -332,56 +326,6 @@ def menuet_fns(path):
     if not fns:
         raise SystemExit('menuetos: no function index in %s' % path)
     return fns
-
-
-def qnx_kercalls(path):
-    """QNX's kernel-call numbers, from the vendor's own enum.
-
-    sys/kercalls.h numbers the calls by enum position (__KER_NOP is 0, every
-    name the next value; the header's comments carry the hex).  The kernel's
-    ker_call_table.c lays its handlers out in the same order, so the position
-    of a name in the enum *is* the number - read here, not written."""
-    out = {}
-    rx = re.compile(r'^\s*(__KER_[A-Z0-9_]+)\s*,?\s*(/\*.*\*/)?$')
-    for ln in _lines(path):
-        m = rx.match(ln)
-        if m:
-            name = m.group(1)
-            if name in out:
-                raise SystemExit('qnx: %s appears twice in the enum' % name)
-            out[name] = len(out)
-    if '__KER_BAD' not in out:
-        raise SystemExit('qnx: the enum has no __KER_BAD sentinel')
-    return out
-
-
-def qnx_bad_slots(path):
-    """the enum positions whose dispatch slot is the ENOSYS handler.
-
-    ker_call_table.c lays one handler per enum position; the SPARE slots are
-    `pref##_bad`, and ker_bad() returns ENOSYS - the vendor's own answer for
-    an unimplemented call.  Returned as (positions, count): the count is
-    cross-checked against the enum, so the header and the kernel table cannot
-    drift apart unnoticed."""
-    # the macro body *is* the table: one `pref##_handler,` line per slot, and
-    # the instantiations (MK_KERTABLE(ker) and friends) expand this same list
-    slots = []
-    in_body = False
-    rx = re.compile(r'pref##_([a-z0-9_]+),?\s*\\*?$')
-    for ln in _lines(path):
-        if ln.startswith('#define MK_KERTABLE'):
-            in_body = True
-            continue
-        if not in_body:
-            continue
-        m = rx.search(ln)
-        if m:
-            slots.append(m.group(1))
-            if not ln.rstrip().endswith('\\'):
-                break                      # the last line of the macro body
-        elif ln.strip().rstrip('\\').strip():
-            break                          # the macro body ended
-    return slots
 
 
 def serenity_syscalls(path):
@@ -716,7 +660,7 @@ TNOTE['haiku'] = {
 # Targets whose mapping is decided only by TALIAS above: a name that happens to
 # exist in the vendor's list is not enough on its own, because the frames have
 # to line up.  Everything not named in TALIAS is a gap here.
-TLOCK = ('haiku', 'redox', 'qnx', 'serenityos', 'menuetos', 'sovrenos')
+TLOCK = ('haiku', 'redox', 'serenityos', 'menuetos', 'sovrenos')
 
 # Redox: the kernel's dispatch (kernel/src/syscall/mod.rs, 27 arms) has file
 # and memory calls, and nothing else.  There is no exit, fork, getpid, kill,
@@ -851,169 +795,6 @@ TNOTE['serenityos'] = {
     'getrandom':   "SC_getrandom(buf, size, flags) is three arguments (rbx wall)",
 }
 
-TALIAS['qnx'] = {}
-
-# QNX is a microkernel: the kernel calls are messages, scheduling, signals,
-# time and sync - there is no read, write, open, exit or mmap kernel call at
-# all.  File I/O is a message to a resource manager, the process table is the
-# process manager's (procnto, reached by message), and even the calls the
-# kernel *does* have (ClockTime, TimerTimeout, SignalKill, ThreadDestroy) take
-# their arguments in an order the tree's Linux frames do not.  Every number
-# the tree uses is therefore a gap here, each with the vendor's own reason.
-# The Menuet edition of the rbx wall plus everything the OS does not have.
-# fn 58 - Filesystem is block based (512-byte blocks, asciiz name, no file
-# descriptors, no open or close), fn 64 is a malloc-style manager whose
-# subfunction rides rbx, and there are no signals, no forks, no pipes and no
-# sockets anywhere in the index.  Each reason below is the vendor's own text.
-# Every gap is a schema fact: the row exists but takes fewer/different
-# arguments than the tree passes, or no row exists at all.
-TNOTE['sovrenos'] = {
-    'open':        "OPEN is one 32-byte path and nothing else - no flag word exists in the schema (ABI_ROW_010), and the tree's open carries modes",
-    'openat':      "no dirfd concept: OPEN is one path (ABI_ROW_010); the tree's openat carries dirfd, flags and mode",
-    'lseek':       "no lseek row in the schema; FILE_READ is path based (ABI_ROW_062), fd positions do not exist",
-    'mmap':        "MMAP_ANON takes only the length (ABI_ROW_018); the tree's mmap carries addr/prot/flags/fd/off - the schema has no fd mapping at all",
-    'brk':         "no brk row in the schema (the kernel's compat layer services brk for foreign binaries only)",
-    'mincore':     "no residency query in the schema",
-    'mremap':      "MREMAP exists (39) but takes four arguments the tree never passes",
-    'rt_sigaction': "SIGNAL_INSTALL takes two plain words (ABI_ROW_016); the tree's sigaction carries pointer structs the schema does not model",
-    'ioctl':       "no device-control row in the schema",
-    'dup2':        "DUP is one argument (ABI_ROW_027); dup2's newfd has no row",
-    'nanosleep':   "no sleep row in the schema",
-    'socket':      "NET_SOCKET takes two words (ABI_ROW_069); the tree's socket carries domain/type/protocol",
-    'connect':     "NET_CONNECT takes three words but a descriptor-shaped handle the tree's connect does not produce",
-    'accept':      "no accept row in the schema",
-    'sendto':      "NET_SEND takes fd/buf/len (ABI_ROW_071); the tree's sendto carries addr/alen",
-    'recvfrom':    "NET_RECV takes fd/buf/len (ABI_ROW_072); the tree's recvfrom carries addr/alen",
-    'bind':        "no bind row in the schema",
-    'listen':      "no listen row in the schema",
-    'clone':       "no thread-create row; FORK is a process fork (ABI_ROW_004)",
-    'execve':      "EXEC is one 32-byte path (ABI_ROW_026); the tree's execve carries argv/envv",
-    'wait4':       "WAIT takes one word (ABI_ROW_025); the tree's wait4 carries status/options/rusage pointers",
-    'fsync':       "no sync row in the schema",
-    'ftruncate':   "no truncate row in the schema",
-    'getcwd':      "no cwd row in the schema",
-    'chdir':       "no chdir row in the schema",
-    'rename':      "no rename row in the schema",
-    'rmdir':       "no directory row; FILE_UNLINK (67) is the file unlink",
-    'chmod':       "no chmod row in the schema",
-    'getuid':      "no uid concept in the schema (capability bits instead)",
-    'getgid':      "no gid concept in the schema",
-    'geteuid':     "no uid concept in the schema",
-    'prctl':       "no prctl row; SECCOMP_DENY (14) and DROP_CAPABILITY (15) are fixed one-word calls",
-    'futex':       "no futex row in the schema",
-    'getdents64':  "FILE_LIST is one 32-byte path with a 512-byte copyout (ABI_ROW_065); the tree's getdents64 is fd based",
-    'clock_gettime': "no clock row in the schema",
-    'getrandom':   "no random row in the schema",
-}
-TNOTE['menuetos'] = {
-    'read':        "fn 58/0 reads 512-byte BLOCKS by asciiz name - there is no fd, no byte read and no open to hold one (syscalls.txt 58)",
-    'open':        "no open: fn 58 names the file in every call; the index has no file-descriptor concept at all",
-    'close':       "no close: fn 58 has no descriptors to close (the index defines none)",
-    'lseek':       "fn 58/0 takes a block offset per call; there is no position to seek (syscalls.txt 58)",
-    'mmap':        "fn 64/2 is malloc: the subfunction rides rbx and the amount in rcx, and the tree has no rbx or rcx slot (arg1 in rbx, arg2 in rcx)",
-    'munmap':      "fn 64/3 free needs rbx = 3 - the rbx wall again; the tree cannot place a first argument in rbx",
-    'mprotect':    "fn 64 has no protection calls: the memory manager defines resize, allocate, free and a list read (syscalls.txt 64)",
-    'brk':         "the program's memory is the vendor's fn 64/1 resize, an rbx call - the rbx wall",
-    'madvise':     "no advice concept in fn 64 (resize/allocate/free/list only)",
-    'mincore':     "no residency query in the vendor index",
-    'mlock':       "no lock call in the vendor index",
-    'rt_sigaction': "MenuetOS has no signals: the index defines no signal delivery (fn 63 is the debug board)",
-    'rt_sigreturn': "no signals, so no return frame to restore (the index has no signal calls)",
-    'ioctl':       "no device-object calls: drivers are reached by fn 116 state access, a different shape",
-    'pipe':        "no pipes in the vendor index (fn 60 IPC is message buffers between known processes)",
-    'dup2':        "no descriptors, so nothing to duplicate (the index defines no fd calls)",
-    'fcntl':       "no descriptors, no control verbs (the index has none)",
-    'fsync':       "fn 58/1 write is synchronous block I/O; there is no handle to sync",
-    'ftruncate':   "fn 58 has no truncate verb (read/write/append and date only)",
-    'getpid':      "fn 111/1 'Who am I' returns the PID but wants rbx = 1 - the rbx wall; the site has no register budget for it",
-    'gettid':      "fn 111/1 wants rbx = 1 - the rbx wall",
-    'getuid':      "MenuetOS is single-user: no uid anywhere in the index",
-    'getgid':      "single-user: no gid in the index",
-    'geteuid':     "single-user: no uid in the index",
-    'kill':        "no signals (fn 60 IPC can wake a process, but the tree's kill shape does not map)",
-    'chdir':       "no per-process directory in the vendor index",
-    'getcwd':      "no cwd call in the vendor index",
-    'mkdir':       "fn 58 has no directory verb (read/write/append/date/rename... per the index)",
-    'rmdir':       "no directory verb in fn 58",
-    'rename':      "fn 58's rename rides the block layer with an asciiz pair, not the tree's two-path shape",
-    'unlink':      "no delete verb mapped in the index's fn 58 list",
-    'unlinkat':    "no dirfd concept exists (no descriptors)",
-    'openat':      "no dirfd concept exists (no descriptors)",
-    'getdents64':  "no directory read in the vendor index",
-    'newfstatat':  "no stat shape; fn 58 returns a file size and date, nothing the tree's stat layout holds",
-    'socket':      "no sockets: fn 52/53 are the vendor's own network interface, a different frame (and three arguments hit the rbx wall)",
-    'connect':     "three arguments - the rbx wall - besides the vendor's own network shape",
-    'accept':      "the vendor's network interface has no accept in the tree's shape",
-    'bind':        "the vendor's network interface has no bind in the tree's shape",
-    'listen':      "the vendor's network interface has no listen in the tree's shape",
-    'sendto':      "more arguments than the tree passes carriers for - the rbx wall",
-    'recvfrom':    "more arguments than the tree passes carriers for - the rbx wall",
-    'poll':        "fn 10/11/23 are window events, not descriptor polls",
-    'clock_gettime': "fn 3 returns packed 0x00SSMMHH (and wants rbx = 1) - the format and the rbx wall together",
-    'nanosleep':   "fn 105 wants the delay as a flat count in rbx; the site hands over a timespec pointer (a dereference and a divide have no in-place bytes)",
-    'fork':        "no fork: fn 51 starts a thread at an address with a fresh stack - a different model entirely",
-    'clone':       "fn 51's thread start carries no Linux flag word (and the rbx wall)",
-    'execve':      "fn 256 starts a NEW process by name; nothing replaces the caller",
-    'wait4':       "no parent/child wait in the vendor index (fn 9 reads process info by poll)",
-    'futex':       "no futex in the vendor index",
-    'getrandom':   "no random call in the vendor index",
-    'prctl':       "no prctl in the vendor index",
-}
-TNOTE['qnx'] = {
-    'read':         "read() is an IO_READ message over the fd's connection (__KER_MSG_* family); there is no read kernel call",
-    'write':        "write() is an IO_WRITE message over the fd's connection (__KER_MSG_* family); there is no write kernel call",
-    'open':         "open is a connect + IO message to the process manager; no open kernel call",
-    'openat':       "open is a connect + IO message to the process manager; no open kernel call",
-    'close':        "close is ConnectDetach through the process manager, a message, not a kernel call",
-    'poll':         "poll is ionotify plus a message; no poll kernel call",
-    'lseek':        "lseek is an LSEEK devctl message; no kernel call",
-    'mmap':         "mapping is memmgr: messages to procnto (__KER_MSG_*); there is no mmap kernel call",
-    'mprotect':     "protection changes are memmgr messages; no kernel call",
-    'munmap':       "unmapping is a memmgr message; no kernel call",
-    'rt_sigaction': "__KER_SIGNAL_ACTION exists, but the Linux action-block layout and the sigsetsize argument do not line up with SignalAction's frame",
-    'ioctl':        "ioctl is devctl(), an IO_DEVCTL message; no kernel call",
-    'pipe':         "pipes are two resource-manager connections; no kernel call",
-    'mincore':      "no counterpart on Neutrino",
-    'madvise':      "no madvise kernel call; memmgr takes advice through messages",
-    'dup2':         "dup is a _IO_CONNECT_DUP message; no kernel call",
-    'nanosleep':    "TimerTimeout(id, timeout_flags, event, ntime, otime) (kerargs.h): the tree's timespec lands in id, the frame does not line up",
-    'getpid':       "no kernel call: the pid is handed to the process at startup, and getpid() reads it (like redox)",
-    'socket':       "sockets are resource managers (the nfm stack); no socket kernel calls",
-    'connect':      "sockets are resource managers; connect is a message",
-    'accept':       "sockets are resource managers; accept is a message",
-    'sendto':       "socket writes are messages; no kernel call",
-    'recvfrom':     "socket reads are messages; no kernel call",
-    'bind':         "sockets are resource managers; bind is a message",
-    'listen':       "sockets are resource managers; listen is a message",
-    'clone':        "__KER_THREAD_CREATE exists, but the Linux frame (flags word, child stack, tls, ctid) does not line up with ThreadCreate's",
-    'fork':         "fork is the process manager (procnto) over messages; no kernel call",
-    'execve':       "image loading is the process manager over messages; no exec kernel call",
-    'exit':         "ThreadDestroy(pid, tid, status) carries the status third (kerargs.h); the tree passes it first, and the kill itself goes through the process manager",
-    'wait4':        "waiting is the process manager over messages; no kernel call",
-    'kill':         "SignalKill exists, but libc's kill is SignalKill(-1, pid, tid, sig, 0, 0): pid second, six arguments; the tree passes (pid, sig) first and second",
-    'fsync':        "fsync is an IO message; no kernel call",
-    'ftruncate':    "ftruncate is an IO message; no kernel call",
-    'getcwd':       "getcwd is a process-manager message; no kernel call",
-    'chdir':        "chdir is a process-manager message; no kernel call",
-    'rename':       "rename is a process-manager message; no kernel call",
-    'mkdir':        "mkdir is a connect + IO message; no kernel call",
-    'rmdir':        "rmdir is a connect + IO message; no kernel call",
-    'unlink':       "unlink is a connect + IO message; no kernel call",
-    'chmod':        "chmod is an IO message; no kernel call",
-    'getuid':       "the credentials arrive in a ConnectClientInfo struct (__KER_CONNECT_CLIENT_INFO), not as a return value",
-    'getgid':       "the credentials arrive in a ConnectClientInfo struct, not as a return value",
-    'geteuid':      "the credentials arrive in a ConnectClientInfo struct, not as a return value",
-    'mlock':        "locking is a memmgr message; no kernel call",
-    'prctl':        "no counterpart on Neutrino",
-    'gettid':       "no kernel call: thread ids live in the process manager's tables",
-    'futex':        "__KER_SYNC_MUTEX_LOCK/_UNLOCK exist, but the Linux futex op-word frame (uaddr, op, val, timeout, uaddr2, val3) does not line up",
-    'getdents64':   "directory reads are IO_READ messages in the resource manager's dirent format",
-    'clock_gettime': "ClockTime(id, new, old) (kerargs.h): the get direction passes the timespec third; the tree passes it second, which is the SET direction",
-    'newfstatat':   "stat is a process-manager message filling the QNX stat layout; no stat kernel call",
-    'unlinkat':     "unlink is a connect + IO message; no kernel call",
-    'getrandom':    "randomness is /dev/urandom, a resource manager; no kernel call",
-}
-
 TALIAS['redox'] = {
     'read':          ('SYS_READ', 'exact', None),
     'write':         ('SYS_WRITE', 'exact', None),
@@ -1146,7 +927,7 @@ def load_target(osname):
             'osabi_note': BRAND['serenityos'][1],
         }
     if osname == 'sovrenos':
-        calls = sovrenos_syscalls('/home/user/sovrenos/abi/syscalls.sov')
+        calls = sovrenos_syscalls('~/sovrenos/abi/syscalls.sov')
         probe = 200
         if probe in calls:
             raise SystemExit('sovrenos: probe 200 is defined by the schema')
@@ -1195,34 +976,6 @@ def load_target(osname):
             'mman': {},
             'osabi': 0,
             'osabi_note': BRAND['menuetos'][1],
-        }
-    if osname == 'qnx':
-        calls = qnx_kercalls(os.path.join(d, 'kercalls.h'))
-        slots = qnx_bad_slots(os.path.join(d, 'evidence', 'ker_call_table.c'))
-        # __KER_BAD is the sentinel past the table: the enum has one more name
-        # than the kernel has slots, and its number is the slot count
-        if len(slots) != len(calls) - 1 or calls['__KER_BAD'] != len(slots):
-            raise SystemExit('qnx: the kernel table has %d slots, the enum has %d names'
-                             % (len(slots), len(calls)))
-        bad = [i for i, h in enumerate(slots) if h == 'bad']
-        # the probe is the first SPARE slot: the vendor's own ker_bad answers
-        # ENOSYS there (ker_bad.c), and the enum position is read, not written
-        probe = calls['__KER_SPARE1']
-        if probe not in bad:
-            raise SystemExit('qnx: __KER_SPARE1 is not a ker_bad slot in the kernel table')
-        return {
-            'master': {},
-            'syscall_h': {k[6:].lower(): v for k, v in calls.items()
-                          if k not in ('__KER_BAD',)},
-            'maxsyscall': None,
-            'probe': probe,
-            'probe_note': PROBE_NOTE['qnx'],
-            'arms': [calls[k] for k in calls if calls[k] not in bad],
-            'fcntl': defines(os.path.join(d, 'fcntl.h'), 'O_'),
-            'mman': dict(defines(os.path.join(d, 'mman.h'), 'MAP_'),
-                         **defines(os.path.join(d, 'mman.h'), 'PROT_')),
-            'osabi': 0,
-            'osabi_note': BRAND['qnx'][1],
         }
     if osname == 'haiku':
         # the list is the prototype order (see haiku_syscalls), the boundary is
@@ -1457,10 +1210,6 @@ PROBE_NOTE['redox'] = ('SYS_CLASS_FILE', 0x20000000,
                        'a tagged class value with no call bits; the dispatch has no arm '
                        'for it and answers ENOSYS')
 
-# QNX's own kernel answers an unimplemented call with ENOSYS: the SPARE slots
-# of ker_call_table are `ker_bad`, and ker_bad.c is `return ENOSYS`.  The
-# probe is the first SPARE, __KER_SPARE1, whose number is the enum position -
-# read out of the header, cross-checked against the kernel table.
 PROBE_NOTE['sovrenos'] = ('the schema', 200,
     'fn 200 is not in abi/syscalls.sov (the schema defines 69 functions in '
     '1-75 plus the 240s); the kernel dispatch (kernel/syscalls.sov '
@@ -1471,10 +1220,6 @@ PROBE_NOTE['menuetos'] = ('the vendor index', 200,
     '140-142, 241, 256-258, 300, 400, 500 and 512); the dispatcher answers an '
     'undefined function with nothing - the family convention (KolibriOS '
     'sysfuncs.TXT) is that undeclared registers pass through untouched')
-PROBE_NOTE['qnx'] = ('__KER_SPARE1', 3,
-                     'a SPARE slot: ker_call_table dispatches it to ker_bad, which '
-                     'returns ENOSYS (ker_bad.c)')
-
 # Serenity's SyscallHandler ends its switch with `default:` and returns
 # ENOSYS (SyscallHandler.cpp: "Unknown syscall {} requested"), so any number
 # past the last real call fails - and the vendor names that boundary: it is
@@ -1968,7 +1713,6 @@ SRCLIST = {
     'dragonfly': 'syscalls.master, syscall.h, fcntl.h, mman.h',
     'illumos':   'sys/syscall.h, sys/elf.h, sys/mman.h, sys/fcntl.h',
     'haiku':     'system/syscalls.h (preprocessed, the pragma block), fcntl.h, mman.h, socket.h',
-    'qnx':       'sys/kercalls.h (the vendor enum), ker/ker_call_table.c + ker_bad.c + kerargs.h (the kernel sources), fcntl.h, sys/mman.h, sys/elf.h',
 }
 
 
