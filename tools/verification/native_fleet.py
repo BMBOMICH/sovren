@@ -59,8 +59,8 @@ def main():
     if host_ok and ok:
         compiler.chmod(compiler.stat().st_mode|0o111)
         if system=="Darwin":
-            signed=invoke(["codesign","--force","--sign","-",compiler])
-            rows.append(dict(name="ad-hoc-sign-native-compiler",passed=signed["rc"]==0,result=signed))
+            signed=invoke(["codesign","--verify","--strict",compiler])
+            rows.append(dict(name="verify-original-native-compiler-signature",passed=signed["rc"]==0,result=signed))
         with tempfile.TemporaryDirectory(prefix="sov-native-fleet-") as td:
             d=Path(td);src=d/"hello.sov";image=d/("hello.exe" if system=="Windows" else "hello")
             src.write_text("main:\n    print 42\n    return 0\n")
@@ -69,8 +69,8 @@ def main():
             if image.is_file():
                 image.chmod(image.stat().st_mode|0o111)
                 if system=="Darwin":
-                    signed=invoke(["codesign","--force","--sign","-",image])
-                    rows.append(dict(name="ad-hoc-sign-native-program",passed=signed["rc"]==0,result=signed))
+                    signed=invoke(["codesign","--verify","--strict",image])
+                    rows.append(dict(name="verify-original-native-program-signature",passed=signed["rc"]==0,result=signed))
                 result=invoke([image]);rows.append(dict(name="native-execution",passed=(result["rc"],result["stdout"],result["stderr"])==(0,"42\n",""),result=result,sha256=digest(image)))
             if system == "Linux":
                 core=ROOT/("tools/fast/native_core_arm64.sov" if "arm64" in a.profile else "tools/fast/native_core.sov")

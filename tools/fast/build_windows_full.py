@@ -9,6 +9,7 @@ import argparse,hashlib,json,re,struct,subprocess,sys,tempfile
 from build_shared import replace_task
 from build_foreign import source_for
 import build_windows_direct as minimal
+import windows_cfg
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"tools"))
 from build_windows_port import KERNEL
@@ -51,6 +52,7 @@ def full_bridge(d):
  fixnames=["wp_api_syscall","wp_state_syscall","wp_api_start","wp_state_start","wp_state_veh"]
  fixes=sorted((symbols[n],2000 if "_api_" in n else 2001) for n in fixnames)
  text="emit_windows_full:\n  sec_at: clen + "+str(symbols["wp_syscall_entry"])+"\n"
+ text+="  pe_cfg_veh: clen + "+str(symbols["wp_veh_entry"])+"\n"
  text+="  poke_i64(arena,500008,clen + "+str(symbols["wp_start_entry"])+")\n"
  pos=0
  for at,index in [*fixes,(len(raw),None)]:
@@ -150,7 +152,11 @@ def source(d):
   return emit_windows_minimal()
 """
  core=source_for("sovrenos",dispatch)
- core=process_tls(core)
+ # Flatten maintained compiler includes before moving the derived source to a
+ # temporary build directory or a native Windows bootstrap checkout.
+ core=re.sub(r"^include ([^\n]+)$",lambda m:(ROOT/"tools/fast"/m[1]).read_text(),core,flags=re.M)
+
+ core=windows_cfg.instrument(process_tls(core))
  # Windows enters through its loader rather than a Linux argc/auxv stack.
  # Seed protected frames through the target's SystemFunction036 bridge.
  core=replace_task(core,"emit_canary_seed",lambda _:"""emit_canary_seed:
@@ -200,7 +206,7 @@ def source(d):
  fullmeta,fullsize,fullreloc,fulliat,fulliatsize,state=full_metadata()
  template=(ROOT/"tools/fast/windows_writer.sov").read_text()
  def writer(name,size,reloc,iat,full=False):
-  w=template.replace("write_image_fd fd","write_image_"+name+" fd",1)
+  w=windows_cfg.writer(template,size).replace("write_image_fd fd","write_image_"+name+" fd",1)
   w=w.replace("pe_metadata(","pe_metadata_"+name+"(")
   fix="\n".join("    if off is 0 - "+str(i+1)+"\n      off: mb + "+str(at) for i,at in enumerate(minimal.IAT))
   if full:fix="    if off is 0 - 2000\n      off: mb + "+str(iat)+"\n    if off is 0 - 2001\n      off: mb + "+str(state)

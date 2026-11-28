@@ -4,6 +4,7 @@
 .global wp_api_syscall,wp_state_syscall,wp_api_start,wp_state_start,wp_state_veh
 .hidden wp_syscall_entry,wp_start_entry,wp_veh_entry
 wp_syscall_entry:
+ endbr64
  push %rbp
  mov %rsp,%rbp
  push %rdi
@@ -36,6 +37,7 @@ wp_api_syscall: .long 0
  pop %rbp
  ret
 wp_start_entry:
+ endbr64
  push %rbp
  mov %rsp,%rbp
  and $-16,%rsp
@@ -49,6 +51,7 @@ wp_api_start: .long 0
  pop %rbp
  ret
 wp_veh_entry:
+ endbr64
  push %rbp
  mov %rsp,%rbp
  push %rdi
