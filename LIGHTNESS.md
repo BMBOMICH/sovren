@@ -116,3 +116,18 @@ stack metadata are preserved. Restoring an old envelope that omits those guards
 is prohibited. The dated Z2-2026-11-28.json receipt identifies canonical
 source/include hashes and the complete compiler hash so source growth cannot
 be hidden behind the former approximately 481 KB package measurement.
+
+## Z3 - native Windows compiler size accounting
+
+The size gate's Windows target measures compilers/windows/compiler.exe, the
+actual native PE, and checks the production PE/CFG inspector. The path without
+.exe is a Linux-hosted ELF cross driver; counting it as a PE was incorrect.
+The dated Z3-2026-11-28.json receipt also records that driver separately.
+
+The native Windows run compiles and executes hello in eleven fresh processes.
+The 1,227,264 B PE passes DEP, ASLR, high entropy, real CFG metadata, relocations
+and W^X inspection, but **FAILS** the 100,000 B footprint ceiling by 1,127,264 B.
+The current DllCharacteristics are 0x4160: the requested 0x160 baseline plus
+the subsequently added CFG bit. Clearing CFG merely to return to 0x160 would
+weaken security and is prohibited. Neither a compressed PE stream nor a Linux
+cross driver is accepted as a native Windows compiler size result.
