@@ -1011,12 +1011,21 @@ def case_jobs(cc, directory):
         raise CheckFailed("trace did not show the specified output as the only disk write")
     if len(fork_pids) < 4 or memfd_count < 4:
         raise CheckFailed(f"expected real worker compiles: forks={len(fork_pids)}, memfds={memfd_count}")
-    affinity_masks = {}
+    affinity_masks, unfinished_affinity = {}, {}
     for line in trace.splitlines():
-        match = re.search(r'^(\d+)\s+sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\)\s*=\s*0', line)
+        entry = re.match(r'^(\d+)\s+(.*)', line)
+        if not entry or int(entry.group(1)) not in fork_pids:
+            continue
+        pid, call = int(entry.group(1)), entry.group(2)
+        if call.startswith('sched_setaffinity(') and '<unfinished ...>' in call:
+            unfinished_affinity[pid] = call.split('<unfinished ...>')[0]
+            continue
+        if call.startswith('<... sched_setaffinity resumed>'):
+            call = unfinished_affinity.pop(pid, '') + call.split('resumed>', 1)[1]
+        match = re.match(r'sched_setaffinity\(0,\s*\d+,\s*\[([0-9 ]+)\]\)\s*=\s*0', call)
         if match:
-            affinity_masks.setdefault(int(match.group(1)), []).append(
-                [int(cpu) for cpu in match.group(2).split()])
+            affinity_masks.setdefault(pid, []).append(
+                [int(cpu) for cpu in match.group(1).split()])
     if len(affinity_masks) != 4:
         raise CheckFailed(f'expected placement/restoration for four compile workers, got {affinity_masks}')
     for pid, masks in affinity_masks.items():
