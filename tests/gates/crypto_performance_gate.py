@@ -8,6 +8,7 @@ There are no product modes, binary caches, result reuse or retained artifacts.
 import argparse, hashlib, json, os, statistics, struct, sys, tempfile
 from pathlib import Path
 from crypto_tls_gate import ROOT, run, PRE, val
+from fixture_source import unsafe_tasks
 sys.path.insert(0,str(ROOT/'tools/fast'))
 import roofline_audit as roof
 
@@ -88,6 +89,7 @@ def main():
         elif a.profile=='x25519':s,c,expected=x_sources(mode)
         else:s,c,expected=roof.sources(a.profile,mode)
         with tempfile.TemporaryDirectory(prefix='sovren-wt5-speed-') as temp:
+            s=unsafe_tasks(s)
             td=Path(temp);ss=td/'case.sov';cs=td/'case.c';sb=td/'sov';cb=td/'c';ss.write_text(s);cs.write_text(c)
             sov_command=[ROOT/'compilers/linux/compiler',ss,'-o',sb]
             c_command=['gcc','-O3','-march=native',cs,'-o',cb,'-l:libcrypto.so.3']

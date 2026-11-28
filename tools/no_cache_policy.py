@@ -38,7 +38,12 @@ REVIEW = {
     'compilers/shared/cx86_p1.sov::scutr s st':
         'word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. '
         'Both globals start at 0 in every fresh process. Pure in-run reuse of a pure '
-        'function; no file I/O, no sidecar, no cross-run or cross-edit state.',
+        'function; no file I/O, no sidecar, no cross-run or cross-edit state. '
+        'Reviewed 2026-11-28 for R6: E1 adds the zero-initialized symbol ID '
+        'kid__sov_arr_sum to the globals following this task. The inventory '
+        'includes those declarations in the scutr span. The symbol ID is '
+        'ordinary process-local compiler dispatch state; the task body and '
+        'wid_last pair are unchanged, with no I/O or persisted result.',
     'compilers/shared/cx86_p4.sov::try_stmt_inline var rhs':
         'ml_collect_cached(bf) memoises ml_collect() results per body pointer in '
         'process-local lists (mlc_fi/mlc_txt/mlc_m/...), allocated lazily inside the '

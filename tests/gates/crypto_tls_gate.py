@@ -232,16 +232,33 @@ def ed_vectors():
     sig='e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'
     text='use crypto/ed25519\n'+PRE+'main:\n'+val('seed',seed)
     text+='    pub: ed_pub(seed)\n    send(pub, 32)\n    sig: ed_sign(seed, pub, "", 0)\n    send(sig, 64)\n    print ed_verify(pub, "", 0, sig)\n'
-    assert sov(text+'    return 0\n')==bytes.fromhex(pub+sig)+b'1\n'
+    prefix=bytes.fromhex(pub+sig)+b'1\n'
     groups=json.loads((V/'ed25519_test.json').read_text())['testGroups']
     cases=[(g['publicKey']['pk'],t) for g in groups for t in g['tests']]
     chosen=cases[START:START+COUNT]
     assert chosen,"empty vector slice"
-    text='use crypto/ed25519\n'+PRE+'main:\n'
+    # Pack every vector and its lengths into data, rather than emitting 150
+    # repeated statement groups. The public length-aware API and all oracles
+    # remain the same, while the ARM64 compiler emits one bounded loop.
+    import struct
+    packed=bytearray();table=bytearray()
     for pub,t in chosen:
-        text+=val('pub',pub)+val('sig',t['sig'])+val('msg',t['msg'])
-        text+=f'    print ed_verify_n(pub, msg, {len(bytes.fromhex(t["msg"]))}, sig, {len(bytes.fromhex(t["sig"]))})\n'
-    answers=sov(text+'    return 0\n').splitlines()
+        offsets=[]
+        for value in (pub,t['sig'],t['msg']):
+            offsets.append(len(packed));packed.extend(bytes.fromhex(value))
+        table.extend(struct.pack('<5Q',*offsets,len(bytes.fromhex(t['msg'])),len(bytes.fromhex(t['sig']))))
+    text+=val('vectors',packed.hex())+val('table',table.hex())+'    i: 0\n'
+    text+=f'    as long as i < {len(chosen)}\n'
+    text+='''        row: table + i * 40
+        pk: vectors + peek_i64(row, 0)
+        signature: vectors + peek_i64(row, 8)
+        message: vectors + peek_i64(row, 16)
+        print ed_verify_n(pk, message, peek_i64(row, 24), signature, peek_i64(row, 32))
+        i: i + 1
+'''
+    output=sov(text+'    return 0\n')
+    assert output.startswith(prefix),('RFC 8032 sign/public/verify',output[:len(prefix)].hex())
+    answers=output[len(prefix):].splitlines()
     assert len(answers)==len(chosen)
     for answer,(_,t) in zip(answers,chosen):
         assert answer in [b'0',b'1']

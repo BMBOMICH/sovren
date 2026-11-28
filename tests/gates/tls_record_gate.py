@@ -5,6 +5,24 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import crypto_tls_gate as base
 from crypto_tls_gate import PRE, val, sov
 
+CHECKS=[]
+
+def flush_checks():
+    # Each case owns a new TLS context and socket pair. Compile the independent
+    # case tasks together so ARM64/QEMU compilation fits the bounded gate.
+    if not CHECKS:return
+    source='use tls\n'+PRE
+    for i,(text,want,label) in enumerate(CHECKS):
+        source+=f'record_case_{i}:\n'+text.partition('main:\n')[2]
+    source+='main:\n'+''.join(f'    record_case_{i}()\n' for i in range(len(CHECKS)))+'    return 0\n'
+    output=sov(source,network=True)
+    cursor=0
+    for text,want,label in CHECKS:
+        actual=output[cursor:cursor+len(want)]
+        assert actual==want,(label,actual[:100],want[:100])
+        cursor+=len(want)
+    assert cursor==len(output),('unexpected trailing bytes',output[cursor:])
+
 def expand(secret,label,n):
     label=b'tls13 '+label
     info=n.to_bytes(2,'big')+bytes([len(label)])+label+b'\0'
@@ -51,11 +69,10 @@ def check(records,expected,version=13,cap=100,response=None):
     if response is not None:
         text+=f'    print sock_recv_raw(wr, out, {len(response)})\n    send(out, {len(response)})\n'
     text+='    sock_close(rd)\n    sock_close(wr)\n    tl_context_free(tc)\n    return 0\n'
-    output=sov(text,network=True)
     good=expected is not None
     want=b'1\n'+(b'1\n' if good else b'0\n')+str(len(expected) if good else 0).encode()+b'\n'+(expected or b'')
     if response is not None:want+=str(len(response)).encode()+b'\n'+response
-    assert output==want,(version,len(data),cap,output[:100],want[:100])
+    CHECKS.append((text,want,(version,len(data),cap)))
 def records(version):
     secret=bytes(32)
     wire=(lambda seq,kind,msg:wire13(secret,seq,kind,msg)) if version==13 else wire12
@@ -86,7 +103,7 @@ def updates():
     check([wire13(secret,0,22,b'\x04\xff\xff\xff')],None)
     print('TLS 1.3: KeyUpdate read/write secrets and sequence reset, stale keys, malformed updates, fragmented ticket and interleaving rejection passed')
 def web():
-    text='use web\nuse tls\nmain:\n    print web_socket_limits(0 - 1, 1)\n    print web_socket_limits(0, 0)\n    print web_socket_limits(0, 30001)\n    print tl13_ticket(0, 0)\n    return 0\n'
+    text='use web\nuse tls\nmain:\n    unsafe:\n        print web_socket_limits(0 - 1, 1)\n        print web_socket_limits(0, 0)\n        print web_socket_limits(0, 30001)\n        print tl13_ticket(0, 0)\n    return 0\n'
     assert sov(text)==b'0\n'*4
     print('web socket limits: invalid descriptors and out-of-range timeouts rejected')
 def limits():
@@ -147,4 +164,5 @@ main:
 def main():
     p=argparse.ArgumentParser();p.add_argument('profile',choices=['tls12','tls13','updates','web','limits']);p.add_argument('--arm64',action='store_true');a=p.parse_args();base.ARM=a.arm64
     {'tls12':lambda:records(12),'tls13':lambda:records(13),'updates':updates,'web':web,'limits':limits}[a.profile]()
+    flush_checks()
 if __name__=='__main__':main()

@@ -11,6 +11,7 @@
 #include <ucontext.h>
 #include <stdint.h>
 #include <valgrind/memcheck.h>
+#include "emitted_x86_runtime.h"
 static uintptr_t target;
 /* The pinned compiler documents a conservative all-clobber internal ABI. */
 __attribute__((noinline)) static void invoke(void *p) {
@@ -41,6 +42,7 @@ int main(int argc,char **argv) {
     if((prot&(PROT_WRITE|PROT_EXEC))==(PROT_WRITE|PROT_EXEC)||mprotect(mem,sz,prot))return 11;
   }
   fclose(f);target=loadbase+strtoull(argv[2],NULL,0);
+  if(emitted_runtime_start())return 12;
   unsigned char data[32];
   for(unsigned k=0;k<2;k++) {
     for(unsigned j=0;j<32;j++)data[j]=(unsigned char)(k*71+j*13);
