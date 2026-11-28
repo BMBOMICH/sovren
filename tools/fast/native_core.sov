@@ -8178,6 +8178,10 @@ do_call wp wl:
     dummy: emit_hex("480fc8",3)
     ex_k: 0
     return 0
+  if kw_is(wp,"borrow_shared",13) is 1 or kw_is(wp,"borrow_unique",13) is 1 or kw_is(wp,"borrow_move",11) is 1
+    return tx_borrow(0)
+  if kw_is(wp,"borrow_end",10) is 1
+    return tx_borrow(1)
   tt: tx_scalar(wp,wl)
   if tt >= 0
     return tx_convert(tt)
@@ -10725,6 +10729,8 @@ stmt_at q lim:
   wl: p3_value_len(q,lim)
   if wl is 0 
        return q + 1
+  if kw_is(q,"borrowed",8) is 1
+    return lim
   if kw_is(q,"yield",5) is 1
     return af_yield(q,lim)
   if kw_is(q,"immutable",9) is 1
@@ -30690,6 +30696,11 @@ report code:
   o: cat_lit(":", 1, b, o)
   o: o + u_dec(diag_col, b + o)
   o: cat_lit(": error: ", 9, b, o)
+  if code is 210
+    o: cat_lit("borrowed region violates ownership or slice grammar",51,b,o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
   if code is 66
     o: cat_lit("type mismatch or invalid typed operation",40,b,o)
     poke_byte(b,o,10)
@@ -31130,6 +31141,9 @@ main argc argv:
   nt_enabled: nt_scan(nlen)
   nt_cabi: nt_foreign(exp_rt_at)
   p3_mod_index(nlen)
+  if bad is not 0
+    return report(bad)
+  dummy: bc_validate()
   if bad is not 0
     return report(bad)
   dummy: text_prescan(nlen)
@@ -35671,3 +35685,5 @@ ff_thread_calls:
   dummy: ff_thread_address("pthread_attr_setguardsize",25,192)
   dummy: ff_thread_address("pthread_attr_destroy",20,200)
   return 0
+
+include borrow_check.sov
