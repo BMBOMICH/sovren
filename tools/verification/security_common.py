@@ -55,7 +55,8 @@ def file_at(info, addr):
 def receipt(item, rows, output, *, limits=(), **details):
     result = dict(schema=1, item=item, date='2026-11-28', passed=True,
                   host=dict(system=platform.system(), machine=platform.machine(), release=platform.release()),
-                  source_commit=run(['git','rev-parse','HEAD']).stdout.decode().strip(),
+                  base_commit=run(['git','rev-parse','HEAD']).stdout.decode().strip(),
+                  worktree_diff_sha256=hashlib.sha256(run(['git','diff','--binary','HEAD']).stdout).hexdigest(),
                   inputs={str(p.relative_to(ROOT)): sha(p) for p in sorted(ROOT.glob('tools/verification/security_*.py'))},
                   checks=rows, limits=list(limits), **details)
     output = Path(output)

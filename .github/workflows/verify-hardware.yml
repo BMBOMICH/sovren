@@ -76,6 +76,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Verify emitted CET structure before hardware enforcement
+        run: python3 -B tools/verification/security_cet.py --output cet-structure.json
       - name: Require actual control-protection enforcement
         run: |
           ulimit -v 1048576
@@ -85,5 +87,7 @@ jobs:
         if: always()
         with:
           name: intel-cet
-          path: intel-cet.json
+          path: |
+            intel-cet.json
+            cet-structure.json
           if-no-files-found: error
