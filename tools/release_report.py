@@ -5,6 +5,8 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import posixpath
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-11-27"
@@ -19,6 +21,16 @@ def sha(data):
 
 def write(name, lines, check):
     content = "\n".join(lines).rstrip() + "\n"
+    if name.startswith("docs/"):
+        def local_link(match):
+            target = match[1]
+            if ":" in target or target.startswith(("#", "/")):
+                return match[0]
+            stem, marker, anchor = target.partition("#")
+            if (ROOT / stem).exists():
+                target = posixpath.relpath(stem, posixpath.dirname(name)) + (marker + anchor if marker else "")
+            return "](" + target + ")"
+        content = re.sub(r"\]\(([^\s)]+)\)", local_link, content)
     path = ROOT / name
     if check:
         if not path.is_file() or path.read_text(encoding="utf-8") != content:

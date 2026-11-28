@@ -1,5 +1,7 @@
 # Final closeout verification
 
+> Historical snapshot: use the [November 28 independent audit](audits/2026-11-28-independent-master-plan.md) for the refreshed measurements and their limits.
+
 2026-11-27: the final closeout was deliberately limited at the user request.
 The x86-64 bootstrap passed: shipped compiler == generation 1 == generation 2
 == generation 3, two seed builds were identical, and the launcher compiled.

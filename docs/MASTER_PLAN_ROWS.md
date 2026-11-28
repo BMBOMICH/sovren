@@ -1,5 +1,7 @@
 # Master plan row evidence — 2026-11-28
 
+> Historical snapshot: use the [November 28 independent audit](audits/2026-11-28-independent-master-plan.md) for the refreshed measurements and their limits.
+
 R16 reports a complete capability inventory, not universal execution. Each row records the three local pinned runs and the generated image bytes. None of these rows represents a successful GitHub Actions run or native target certification.
 
 | WebAssembly profile | Emit | Load | Execute | Native Verified | Median build (s) | Proven on | Evidence |

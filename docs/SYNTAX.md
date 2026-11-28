@@ -505,8 +505,8 @@ its defers. The containing task must return the same sum type. Invalid schemas,
 unrelated sums, non-sums, and corrupted tags are rejected or trapped. These
 are concrete sum declarations. Parameterized schemas use
 `enum Option[T]:` or `enum Result[T,E]:` and explicitly typed constructors
-`Some[u8](../u8(42))`, `None[u8]()`, `Ok[u8,i64](../u8(42))`, and
-`Err[u8,i64](../7)`. Instantiations remain distinct exact sum types and use the
+`Some[u8](u8(42))`, `None[u8]()`, `Ok[u8,i64](u8(42))`, and
+`Err[u8,i64](7)`. Instantiations remain distinct exact sum types and use the
 same native match and propagation primitives.
 
 ### Function values and captures
@@ -710,7 +710,7 @@ generic first[T] values array[T]:
     return values[0]
 
 main:
-    print combine[u8](../u8(20), u8(22))
+    print combine[u8](u8(20), u8(22))
 ```
 
 Each generic has one explicit type parameter, an optional trait bound, up to
