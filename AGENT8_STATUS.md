@@ -1,6 +1,6 @@
 # Agent 8 status (retired)
 
-This legacy status document was replaced by the single dated [target census](TARGET_CENSUS.md) on 2026-11-28. Do not use this stub as a second status source.
+The canonical 2026-11-28 result is the [target census](TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.
 
 ## C1 - TLS 1.3 resumption, HRR, and client certificate authentication (2026-11-28)
 

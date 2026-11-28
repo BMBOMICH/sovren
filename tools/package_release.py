@@ -12,14 +12,14 @@ import zipfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
-from sov_install import checked, below
+from sov_install import checked, below, locked_library
 
 def package(output, root=ROOT):
     root = root.resolve()
     release = json.loads((root / "release-files.json").read_bytes())
     if release["schema"] != 1 or release["algorithm"] != "sha256":
         raise ValueError("unsupported release manifest")
-    library = json.loads(checked(root, "sovren-libraries.lock", release["files"]["sovren-libraries.lock"]))
+    library = locked_library(root, release)
     if (library["schema"], library["algorithm"], library["text_eol"]) != (1, "sha256", "lf"):
         raise ValueError("unsupported library lockfile")
     names = set(release["common"])

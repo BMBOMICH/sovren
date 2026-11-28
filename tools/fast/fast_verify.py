@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('tooling_registry', 'commit-pinned library registry and offline upgrade',
+     [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'registry'], 60),
     ('tooling_test', 'structured assertions and isolated test fixtures',
      [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'test'], 30),
     ('tooling_fmt', 'canonical zero-sugar formatter',

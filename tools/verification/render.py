@@ -130,15 +130,8 @@ def main():
                       + ("Yes, hello smoke only" if status == "yes" else "Unverified") + " |")
     if not fleet:target.append("| No fleet probes in this evidence | Unverified | Unverified | Unverified | Unverified |")
     output("TARGETS.md","\n".join(target),a.check)
-    counts=Counter(r["emit"] for r in fleet)
-    rollout=["# Multi-target rollout","",f"{len(fleet)} target probes recorded; {counts['yes']} expected containers emitted.",
-             "",summary,"","Native certification requires execution on the named OS and hardware.",
-             "Current ARM64 probes use QEMU user mode. Unexecuted targets remain unverified.",
-             "The native fleet workflow at .github/workflows/verify-fleet.yml is CI-ready;",
-             "no remote native CI execution is inferred from its presence.",
-             "macOS/iOS, foreign BSD kernels and adequate eight-core hardware remain external requirements.",
-             "Retained legacy artifacts are not promoted by their presence in the registry.",
-             "Use FINAL_VERIFICATION_MATRIX.md for every gate result and TARGETS.md for loader scope."]
+    # Target status has one dated authority; never regenerate a competing rollout table.
+    rollout = ["# Multi-target rollout (retired)", "", 'The canonical 2026-11-28 result is the [target census](TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.']
     output("MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
     registry=json.loads((ROOT/"compilers/registry.json").read_bytes())
     artifacts={e["executable"] for e in registry["entries"] if e.get("executable")}

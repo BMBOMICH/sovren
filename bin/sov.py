@@ -284,13 +284,14 @@ def main() -> int:
             print("sovren: updates disabled by SOVREN_NO_UPDATE=1")
             return 0
         ap = argparse.ArgumentParser(prog="sov upgrade")
+        ap.add_argument("--bundle", type=Path, help="verify/install a local pinned CI ZIP without network I/O")
         ap.add_argument("--url", default=os.environ.get("SOVREN_UPDATE_URL") or DEFAULT_UPDATE_URL)
         ap.add_argument("--sha256", default=os.environ.get("SOVREN_UPDATE_SHA256"))
         ap.add_argument("--prefix", default=str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local")))) + ("/Sovren" if sys.platform == "win32" else ""))
         ap.add_argument("--check", action="store_true")
         a = ap.parse_args(rest)
         try:
-            return cmd_upgrade(a.url, a.sha256, a.prefix, a.check)
+            return cmd_upgrade(a.url, a.sha256, a.prefix, a.check, a.bundle)
         except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
             print("sov upgrade: " + str(exc), file=sys.stderr)
             return 2
