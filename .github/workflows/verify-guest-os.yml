@@ -1,5 +1,15 @@
 name: guest OS qualification
 on:
+  workflow_call:
+    inputs:
+      serenity:
+        type: boolean
+        required: false
+        default: false
+      sovrenos:
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       serenity:
@@ -10,9 +20,6 @@ on:
         description: Boot using the configured pinned SovrenOS input archive
         type: boolean
         default: false
-  push:
-    branches: [main, master]
-  pull_request:
 permissions:
   contents: read
 jobs:
@@ -120,7 +127,7 @@ jobs:
           if-no-files-found: error
 
   serenity:
-    if: github.event_name == 'workflow_dispatch' && inputs.serenity
+    if: inputs.serenity
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -150,7 +157,7 @@ jobs:
           if-no-files-found: error
 
   sovrenos:
-    if: github.event_name == 'workflow_dispatch' && inputs.sovrenos
+    if: inputs.sovrenos
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
