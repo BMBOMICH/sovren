@@ -83,6 +83,21 @@ a repeated hot-key lookup are different working sets: the hot result does not
 satisfy the unmet million-symbol full-table latency target. The latest symbol
 fast-path revision is awaiting measurement.
 
+## Scale rerun S1 (2026-11-28)
+
+The complete 5,000-file / 1,000,000-symbol / 200,000,000-byte source rerun
+uses a bounded 4 GiB address-space envelope. This is required while a large
+anonymous region is grown: the old mapping remains live until `mremap` has
+returned the replacement. The compiler still uses anonymous mappings, keeps
+`MADV_NOHUGEPAGE = 15`, and writes no cache or intermediate object.
+
+Three fresh CPU-pinned samples passed the import mapping lifetime check, exact
+200 MB source check, and stable one-million-ID metadata verification. The S1
+report is [s1-2026-11-28.json](evidence/s1-2026-11-28.json); it records the
+command, compiler/source hashes, host, CPU pin, medians, and artifact path.
+The full-table latency assertion is deferred to S2, which measures the lookup
+implementation separately.
+
 ## Remaining limits and acceptance work
 
 Growable allocation removes storage ceilings; it does not widen every packed
