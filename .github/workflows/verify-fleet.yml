@@ -32,11 +32,16 @@ jobs:
           sudo apt-get install -y python3 gcc clang binutils strace util-linux qemu-user libssl-dev python3-mpmath gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
+      - name: Native ARM64 hardening, seccomp and dudect
+        if: matrix.profile == 'linux-arm64'
+        run: python3 -B tools/verification/security_arm64.py --mode native --output P5-native.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-${{ matrix.profile }}
-          path: native-fleet.json
+          path: |
+            native-fleet.json
+            P5-native.json
           if-no-files-found: error
   desktop:
     strategy:
