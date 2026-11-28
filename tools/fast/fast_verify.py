@@ -28,6 +28,8 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('tooling_lsp', 'project LSP index, rename and references',
+     [PY, 'tools/fast/agent8_tooling_gate.py', '--section', 'lsp'], 30),
     ('e1_array_sum', 'array_sum AVX2/SSE2 reduction and correctness', [PY, 'tools/fast/array_sum_verify.py'], 120),
     ('selfhost', 'two-generation self-host fixed point (both ISAs) + launcher',
      [SH, 'bootstrap.sh'], 300),
