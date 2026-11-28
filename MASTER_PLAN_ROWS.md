@@ -61,3 +61,63 @@ Totals: emit 12/12; custom signature hashes verified 12/12; Apple codesign execu
 | cet | 46158278233 | queued:not_completed | Local strict hardware gate fails; no registered CET self-hosted runner |
 
 [Full run log and evidence hashes](tools/fast/evidence/R12-2026-11-28.json). Queued/skipped lanes do not certify native execution.
+
+## R21 complete registry capability matrix - 2026-11-28
+
+The table contains every one of the 39 registry IDs, with zero blank capability, proving-lane or run-ID cells. Source snapshot: `67f302ed2355a47e324e5ac704339c0364945b9d`. Exact driver, fixture and image hashes must match before earlier measured evidence is reused.
+
+Load/Execute yes means the operation occurred in the stated environment. QEMU results use Linux user mode/glibc; they do not certify native ARM64 hardware or Android/Bionic. Store-profile PE execution is desktop Windows smoke, with Store sandbox qualification unverified. Native Verified is limited to the named kernel/ISA/profile context.
+
+| Registry ID | Emit | Load | Execute | Native Verified | Proving lane | Run ID |
+| --- | --- | --- | --- | --- | --- | --- |
+| android | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64 | local-r12-20261128T150834Z |
+| android/shared-object | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64-glibc-dlopen | local-r21-shared-20261128T151759Z |
+| apple/arm64_32 | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/arm64e | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/ios | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/ios-simulator | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/macos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/macos-arm64 | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/tvos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/tvos-simulator | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/visionos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/visionos-simulator | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/watchos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| apple/watchos-simulator | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| linux/arm64 | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64 | local-r10-20261128-2c65e2ca8541 |
+| linux/arm64-shared-object | yes | yes (QEMU/Linux) | yes (QEMU/Linux) | no (not_verified) | linux-x64-wsl2-qemu-arm64-glibc-dlopen | local-r21-shared-20261128T151759Z |
+| linux | yes | yes | yes | yes | linux-x64-wsl2 | local-r21-20261128T151639Z-delta |
+| operating-systems/dragonfly | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/freebsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/haiku | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/illumos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/menuetos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/netbsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/openbsd | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/redox | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/serenityos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| operating-systems/sovrenos | yes | no (not_verified) | no (not_run) | no (not_verified) | linux-x64-wsl2 | local-r10-20261128-2c65e2ca8541 |
+| webassembly/browser | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/component-model | yes | no (failed) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/edge | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/emscripten | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/wasm32-single-instruction-multiple-data | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/wasm32-threads-atomics | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/wasm32-unknown-unknown | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/wasm64-memory64 | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/webassembly-system-interface | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| webassembly/webassembly-text | yes | yes (Wasm engine) | no (failed) | no (not_verified) | wasm-linux-x64 | local-20261128T015432.749621Z-b8f208f4caca; local-20261128T015524.170931Z-b8f208f4caca; local-20261128T015528.778371Z-b8f208f4caca |
+| windows | yes | yes | yes | yes | windows-amd64-native-PE-smoke | local-r21-20261128T151639Z |
+| windows/store | yes | yes (desktop Windows) | yes (desktop Windows) | no (not_verified) | windows-amd64-native-PE-smoke | local-r21-20261128T151639Z |
+
+Totals across registry IDs: emit 39/39; load 16/39; execute 7/39; native verified 2/39. These counts retain the environment boundaries above.
+
+Supplemental requested profile (outside the 39-ID registry):
+
+| Profile | Emit | Load | Execute | Native Verified | Proving lane | Run ID |
+| --- | --- | --- | --- | --- | --- | --- |
+| windows-arm64 | no (CLI PermissionError) | no (not reached) | no (not reached) | no | linux-x64-wsl2-public-CLI-build-attempt | local-r21-20261128T151639Z |
+
+The registry has ten OS IDs, including MenuetOS. All ten are present above. The extra Windows ARM64 row records three actual CLI failures caused by its retained non-executable driver; no Windows ARM64 host success is inferred.
+
+[Full R21 evidence, per-operation run IDs, environment scopes and input/image hashes](tools/fast/evidence/R21-2026-11-28.json). CI run `46158935856` is recorded as `pending` / `not_completed`; it supplies no completed CI certification.
