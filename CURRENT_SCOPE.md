@@ -35,3 +35,14 @@ perform full certificate path validation; the caller supplies a certificate and
 its already selected issuer. The gate exercises platform adapters with mocked
 OS APIs and records three pinned Linux runs in
 `tools/fast/evidence/C2-2026-11-28.json`.
+
+## Debug information scope — 2026-11-28
+
+The `sov build -g` gate currently verifies Linux x86-64 ELF output, DWARF v4
+task-entry locations, a GDB source breakpoint, deterministic output, and
+unchanged executable protections. It does not yet provide statement-by-
+statement stepping or local-variable locations. PE, Mach-O, and Wasm debug
+sections are not emitted. These gaps remain open; passing the task-entry gate
+is not full debugger qualification. The current gate is
+`tools/fast/agent8_tooling_gate.py --section debug`, with the L3 repair evidence
+in `tools/fast/evidence/L3-2026-11-28.json`.
