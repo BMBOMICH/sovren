@@ -759,7 +759,7 @@ f64_sqrt x:
     if rm != 0 
          q_si: 1
     return f64_round(0, se / 2 - 27)
-# ---- transcendentals (approximate kernels; limited trig reduction) ----
+# ---- transcendentals (bounded polynomials; full-range reduction) ----
 f64_nanx:
     return F64_QNAN
 f64_pow2i k:
@@ -1075,38 +1075,130 @@ f64_pow x y:
             return F64_INFB
         return 0
     return f64_exp(f64_mul(y, f64_log(x)))
-f64_red x:
-    # Small quadrants avoid rounding/conversion and multiplication by 0/+1/-1.
-    # These inclusive magnitude boundaries reproduce the old binary64
-    # roundi(x * INVPIO2) transitions exactly, including their tie rounding.
-    # The independent rational boundary check lives in f64_transcendentals.py.
-    magnitude: band(x,9223372036854775807)
-    if magnitude <= 4605249457297304854
-        f64_rq: 0
-        return x
-    if magnitude <= 4612488097114038737
+# BEGIN generated full-range reduction
+# A 53-bit significand times base-2^24 limbs uses at most 50 bits per
+# column. 1632 retained reciprocal bits leave >600 guard bits even at DBL_MAX.
+# Only quotient mod four and a normalized 106-bit fraction are reconstructed.
+# Scratch belongs to this call; there is no mutable shared table or disk cache.
+private f64_ph_digit i:
+    unsafe:
+        if i < 0 or i >= 68
+            return 0
+        digits: "a2f9836e4e441529fc2757d1f534ddc0db6295993c439041fe5163abdebbc561b7246e3a424dd2e006492eea09d1921cfe1deb1cb129a73ee88235f52ebb4484e99c7026b45f7e413991d639835339f49c845f8bbdf9283b1ff897ffde05980fef2f118b5a0a6d1f6d367ecf27cb09b74f463f669e5fea2d7527bac7ebe5f17b3d0739f78a5292ea6bfb5fb11f8d5d0856033046fc7b6babf0cfbc209af4361da9e391615ee61b086599855f14a068408dffd8804d73273106061556ca73a8c960e27bc08c6b47c419c367cd"
+        at: (67 - i) * 6
+        out: 0
+        j: 0
+        as long as j < 6
+            d: peek_byte(digits, at + j) - 48
+            if d > 9
+                d: d - 39
+            out: out * 16 + d
+            j: j + 1
+        return out
+private f64_ph_bit product bit:
+    unsafe:
+        if bit < 0 or bit >= 1704
+            return 0
+        return band(bshr(peek_i64(product, (bit / 24) * 8), bit % 24), 1)
+private f64_ph_reduce x:
+    unsafe:
+        ax: band(x, 9223372036854775807)
+        exponent: bshr(ax, 52) - 1075
+        mantissa: bor(band(ax, 4503599627370495), 4503599627370496)
+        m0: band(mantissa, 16777215)
+        m1: band(bshr(mantissa, 24), 16777215)
+        m2: bshr(mantissa, 48)
+        # A private one-page mapping is owned and unmapped by this reducer.
+        # Do not make fast callers participate in the scoped bump arena.
+        product: syscall(9, 0, 4096, 3, 34, 0 - 1, 0)
+        if product < 0
+            syscall(60, 71, 0, 0, 0, 0, 0)
+        syscall(28, product, 4096, 15, 0, 0, 0)
+        carry: 0
+        i: 0
+        as long as i < 71
+            column: f64_ph_digit(i) * m0 + f64_ph_digit(i - 1) * m1 + f64_ph_digit(i - 2) * m2 + carry
+            poke_i64(product, i * 8, band(column, 16777215))
+            carry: bshr(column, 24)
+            i: i + 1
+        shift: 1632 - exponent
+        q: f64_ph_bit(product, shift) + f64_ph_bit(product, shift + 1) * 2
+        negative: f64_ph_bit(product, shift - 1)
+        if negative is 1
+            q: band(q + 1, 3)
+            carry: 1
+            i: 0
+            as long as i < 71
+                column: 16777215 - peek_i64(product, i * 8) + carry
+                poke_i64(product, i * 8, band(column, 16777215))
+                carry: bshr(column, 24)
+                i: i + 1
+        top: shift - 1
+        as long as f64_ph_bit(product, top) is 0 and top >= 0
+            top: top - 1
+        high: 0
+        low: 0
+        i: 0
+        as long as i < 53
+            high: high * 2 + f64_ph_bit(product, top - i)
+            low: low * 2 + f64_ph_bit(product, top - 53 - i)
+            i: i + 1
+        highf: f64_ldexp(f64_from_i64(high), top - shift - 52)
+        lowf: f64_ldexp(f64_from_i64(low), top - shift - 105)
+        p: f64_mul(highf, 4609753056924675352)
+        cap: f64_math_cap
+        if cap < 0
+            cap: hw_fma_have()
+            f64_math_cap: cap
+        error: 0
+        if cap is 1
+            error: hw_fma(highf, 4609753056924675352, f64_neg(p))
+        if not
+            # Dekker's split retains the product residual without FMA.
+            split: f64_mul(highf, 4728779608772575232)
+            ah: f64_sub(split, f64_sub(split, highf))
+            al: f64_sub(highf, ah)
+            error: f64_sub(f64_mul(ah, 4609753056853098496), p)
+            error: f64_add(error, f64_mul(ah, 4490388670355865600))
+            error: f64_add(error, f64_mul(al, 4609753056853098496))
+            error: f64_add(error, f64_mul(al, 4490388670355865600))
+        tail: f64_add(f64_mul(lowf, 4609753056924675352), f64_mul(highf, 4364452196894661639))
+        result: f64_add(p, f64_add(error, tail))
         if x < 0
-            r: f64_add(x,F64C_PIO2H1)
-            r: f64_add(r,F64C_PIO2H2)
-            r: f64_add(r,F64C_PIO2H3)
-            f64_rq: 0 - 1
+            q: 0 - q
+            negative: 1 - negative
+        syscall(11, product, 4096, 0, 0, 0, 0)
+        f64_rq: q
+        if negative is 1
+            return f64_neg(result)
+        return result
+# END generated full-range reduction
+f64_red x:
+    unsafe:
+        # Small quadrants avoid rounding/conversion and multiplication by 0/+1/-1.
+        # These inclusive magnitude boundaries reproduce the old binary64
+        # roundi(x * INVPIO2) transitions exactly, including their tie rounding.
+        # The independent rational boundary check lives in f64_transcendentals.py.
+        magnitude: band(x,9223372036854775807)
+        if magnitude <= 4605249457297304854
+            f64_rq: 0
+            return x
+        if magnitude <= 4612488097114038737
+            if x < 0
+                r: f64_add(x,F64C_PIO2H1)
+                r: f64_add(r,F64C_PIO2H2)
+                r: f64_add(r,F64C_PIO2H3)
+                r: f64_add(r,4142048980368378305)
+                f64_rq: 0 - 1
+                return r
+            r: f64_sub(x,F64C_PIO2H1)
+            r: f64_sub(r,F64C_PIO2H2)
+            r: f64_sub(r,F64C_PIO2H3)
+            r: f64_sub(r,4142048980368378305)
+            f64_rq: 1
             return r
-        r: f64_sub(x,F64C_PIO2H1)
-        r: f64_sub(r,F64C_PIO2H2)
-        r: f64_sub(r,F64C_PIO2H3)
-        f64_rq: 1
-        return r
-    # three-part pi/2: H1/H2 carry 24 significant bits each, so q*H is
-    # exact for |q| < 2^29 and the reduced argument stays accurate to
-    # ~1e-16 even at |x| ~ 1e8; full-range accuracy is not guaranteed.
-    q: f64_roundi(f64_mul(x, F64C_INVPIO2))
-    qf: f64_from_i64(q)
-    r: f64_sub(x, f64_mul(qf, F64C_PIO2H1))
-    r: f64_sub(r, f64_mul(qf, F64C_PIO2H2))
-    r: f64_sub(r, f64_mul(qf, F64C_PIO2H3))
-    f64_rq: q
-    return r
-# Preserve the previous kernels outside the bounded reduced interval.
+        return f64_ph_reduce(x)
+    # Preserve the previous kernels outside the bounded reduced interval.
 f64_series_sin r:
     r2: f64_mul(r, r)
     term: r
@@ -1226,11 +1318,13 @@ f64_sin x:
                 r: f64_add(x,F64C_PIO2H1)
                 r: f64_add(r,F64C_PIO2H2)
                 r: f64_add(r,F64C_PIO2H3)
+                r: f64_add(r,4142048980368378305)
                 f64_rq: 0 - 1
                 return f64_neg(f64_poly_cos(r))
             r: f64_sub(x,F64C_PIO2H1)
             r: f64_sub(r,F64C_PIO2H2)
             r: f64_sub(r,F64C_PIO2H3)
+            r: f64_sub(r,4142048980368378305)
             f64_rq: 1
             return f64_poly_cos(r)
         if f64_is_nan(x) is 1
@@ -1249,21 +1343,22 @@ f64_sin x:
             return f64_neg(f64_poly_sin(r))
         return f64_neg(f64_poly_cos(r))
 f64_cos x:
-    if f64_is_nan(x) is 1
-        return x
-    if f64_is_inf(x) is 1
-        return f64_nanx()
-    if f64_is_zero(x) is 1
-        return F64C_ONE
-    r: f64_red(x)
-    q: band(f64_rq, 3)
-    if q is 0
-        return f64_poly_cos(r)
-    if q is 1
-        return f64_neg(f64_poly_sin(r))
-    if q is 2
-        return f64_neg(f64_poly_cos(r))
-    return f64_poly_sin(r)
+    unsafe:
+        if f64_is_nan(x) is 1
+            return x
+        if f64_is_inf(x) is 1
+            return f64_nanx()
+        if f64_is_zero(x) is 1
+            return F64C_ONE
+        r: f64_red(x)
+        q: band(f64_rq, 3)
+        if q is 0
+            return f64_poly_cos(r)
+        if q is 1
+            return f64_neg(f64_poly_sin(r))
+        if q is 2
+            return f64_neg(f64_poly_cos(r))
+        return f64_poly_sin(r)
 f64_tan x:
     unsafe:
         return f64_div(f64_sin(x), f64_cos(x))

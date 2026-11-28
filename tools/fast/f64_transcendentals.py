@@ -2,11 +2,9 @@
 """Runtime-loaded exp/sin/cos versus MPFR and retained pre-Estrin series.
 
 MPFR at 256 and 384 bits must agree after binary64 rounding. This is a
-sampled accuracy gate, not a proof of correct rounding. Reduced kernels
-and exp allow 3 ULP. Full trig through |x| <= 1e8 allows 2**-50 absolute
-error because the existing three-piece reducer loses ULPs near zeros.
-For larger finite inputs reduction/dispatch and the retained fallback are
-checked; full-range trig accuracy remains unresolved.
+sampled accuracy gate, not a proof of correct rounding. All finite exp,
+full-range sin/cos, and reduced kernels allow 3 ULP (4 for retained series).
+The full-range reducer is checked independently by e3_fullrange.py.
 """
 import argparse
 import ast
@@ -491,8 +489,7 @@ def check(cases, output, ref, baseline=None, retained=False):
     for i, (op, raw) in enumerate(cases):
         actual, reduced, q = struct.unpack_from('<QQQ', output, i*24)
         x, got = value(raw), value(actual)
-        name = NAMES[op]; large = name in ('sin', 'cos') and math.isfinite(x) and abs(x) > 1e8
-        bucket = name + ('_large_unresolved' if large else '')
+        name = NAMES[op]; bucket = name
         row = rows.setdefault(bucket, dict(cases=0,max_ulp=0,max_absolute_error=0.0,class_mismatches=0,over_4ulp=0))
         row['cases'] += 1
         expected = ref.get(name.removeprefix('poly_'), raw)
@@ -503,10 +500,6 @@ def check(cases, output, ref, baseline=None, retained=False):
         if baseline is not None:
             old, old_r, old_q = struct.unpack_from('<QQQ', baseline, i*24)
             assert reduced == old_r and q == old_q, (name, 'reduction changed', hex(raw))
-            if large:
-                assert math.isfinite(got) == math.isfinite(value(old)) and math.isnan(got) == math.isnan(value(old)), (name, 'large classification changed', hex(raw))
-                if abs(value(reduced)) > math.pi/4 + 2**-48:
-                    assert actual == old or math.isnan(got) and math.isnan(value(old)), (name,'unbounded fallback changed',hex(raw))
         if math.isfinite(expected) and math.isfinite(got):
             distance = ulps(got, expected)
             error = abs(got-expected)
@@ -517,14 +510,12 @@ def check(cases, output, ref, baseline=None, retained=False):
             row['max_absolute_error'] = max(row['max_absolute_error'], error)
         else:
             row['class_mismatches'] += int(got != expected)
-        if large:
-            continue
         if not math.isfinite(expected):
             assert got == expected, (name, hex(raw), got, expected)
             continue
         assert math.isfinite(got), (name, hex(raw), 'nonfinite result')
         if name in ('sin', 'cos'):
-            assert abs(got-expected) <= 2**-50, (name, hex(raw), got, expected, 'full trig absolute bound')
+            assert ulps(got,expected) <= (4 if retained else 3), (name, hex(raw), got, expected, 'full-range trig ULP bound')
             if abs(value(reduced)) <= math.pi/4 + 2**-48 and x != 0:
                 kernel = 'cos' if (q + (name == 'cos')) & 1 else 'sin'
                 reduced_ref = ref.get(kernel, reduced)
@@ -577,7 +568,11 @@ def main():
             print('ok native FMA',len(cases),'MPFR/dispatch checks; all 32 native table entries',flush=True)
             core = (ROOT/'tools/fast/native_core.sov').read_text()
             assert core.count('SSA_CHECK: 0') == 1
-            ssa_source = tmp/'ssa-compiler.sov'; ssa_source.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1))
+            ssa_source = tmp/'ssa-compiler.sov'
+            private_core = core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)
+            for include in ('borrow_check.sov','float_narrow.sov'):
+                private_core = private_core.replace('include '+include,'include '+str(ROOT/'tools/fast'/include))
+            ssa_source.write_text(private_core)
             ssa_compiler = tmp/'ssa-compiler'
             p = run([ROOT/'compilers/linux/compiler',ssa_source,'-o',ssa_compiler,'--unsafe','--allow-fs'])
             assert p.returncode == 0, ('private SSA compiler',p.returncode,p.stderr[-500:])
@@ -598,8 +593,17 @@ def main():
             reduction_source = REDUCTION_REFERENCE.read_text()
             reduction_library = library.replace(function(library,'f64_red'),function(reduction_source,'f64_red'))
             reduction_output,meta = build_run(tmp,'retained-reduction',reduction_library,io,data)
-            assert reduction_output == output, 'small-quadrant path changed raw result/reduction bytes'
-            meta['bit_exact_current'] = True; lanes.append(meta)
+            unchanged = changed = 0
+            for i,(op,raw) in enumerate(cases):
+                same = op not in (2,3) or (raw & ((1<<63)-1)) <= REDUCTION_BOUNDARIES[0]
+                if same:
+                    assert reduction_output[i*24:i*24+24] == output[i*24:i*24+24], ('unchanged zero quadrant',op,hex(raw))
+                    unchanged += 1
+                else:
+                    changed += reduction_output[i*24:i*24+24] != output[i*24:i*24+24]
+            meta.update(zero_quadrant_and_nontrig_bit_exact=True, unchanged_cases=unchanged,
+                        improved_reduction_cases=changed, historical_large_reducer_is_not_accuracy_oracle=True)
+            lanes.append(meta)
             exp_reference_source = EXP_REFERENCE.read_text()
             exp_reference_library = library.replace(function(library,'f64_exp'),function(exp_reference_source,'f64_exp'))
             exp_reference_output,meta = build_run(tmp,'retained-taylor-exp',exp_reference_library,io,data)
@@ -625,6 +629,14 @@ def main():
                 if same:
                     assert output[i*24:i*24+24] == small_output[i*24:i*24+24], ('small kernel changed fallback',op,hex(raw))
             meta['outside_small_interval_bit_exact'] = True; lanes.append(meta)
+            fallback_cases = [(op,bits(x)) for op in (0,1) for x in (-4.0,-2.0,-1.7,-1.0,1.0,1.7,2.0,4.0)]
+            fallback_data = b''.join(struct.pack('<QQ',*item) for item in fallback_cases)
+            fallback_io = IO.replace('CASE_COUNT',str(len(fallback_cases)))
+            fallback_output,meta = build_run(tmp,'direct-outside-kernel-interval',library,fallback_io,fallback_data)
+            series_io = fallback_io.replace('y: f64_poly_sin(x)','y: f64_series_sin(x)').replace('y: f64_poly_cos(x)','y: f64_series_cos(x)')
+            series_output,_ = build_run(tmp,'direct-series-oracle',library,series_io,fallback_data)
+            assert fallback_output == series_output, 'out-of-interval direct polynomial fallback changed'
+            meta.update(cases=len(fallback_cases),bit_exact_series_fallback=True);lanes.append(meta)
             for name,before,after in [
                 ('small-sin-sign','small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4595172819793696085))','small_p0: f64_add(4607182418800017408,f64_mul(small_z,4595172819793696085))'),
                 ('small-cos-sign','small_p0: f64_sub(4607182418800017408,f64_mul(small_z,4602678819172646912))','small_p0: f64_add(4607182418800017408,f64_mul(small_z,4602678819172646912))'),
@@ -655,6 +667,10 @@ def main():
                 assert target.count(before) == 1, name
                 changed = library.replace(target,target.replace(before,after,1),1)
                 try:
+                    if name.startswith('reduction-'): reduction_proof(changed)
+                    if name == 'sin-lost-interval-fallback':
+                        fallback_bad,_ = build_run(tmp,name+'-outside',changed,fallback_io,fallback_data)
+                        assert fallback_bad == fallback_output, 'out-of-interval fallback mutation detected'
                     bad, _ = build_run(tmp,name,changed,io,data)
                     check(cases,bad,ref,baseline=baseline)
                     if name.startswith('reduction-'): assert bad == output, 'raw reduction mismatch'
@@ -691,12 +707,11 @@ def main():
                       input_sha256=hashlib.sha256(data).hexdigest(),cases_per_lane=len(cases),output_bytes_per_lane=len(output),
                       reference=dict(library='MPFR',version=ref.version,precision_bits=[256,384],rounding='nearest-even',
                                      distinct_values=len(ref.cache),precision_results_agree=True),polynomial_proofs=proofs,
-                      accuracy_limits=dict(exp_and_reduced_kernels_ulp=3,full_trig_abs_x_le_1e8=2**-50,
-                                           full_trig_near_zeros='existing reducer can lose many ULP; absolute bound only',
-                                           full_trig_abs_x_gt_1e8='unresolved; reduction and retained out-of-interval fallback checked'),
+                      accuracy_limits=dict(all_finite_exp_sin_cos_and_reduced_kernels_ulp=3,
+                                           retained_series_ulp=4, sampled_not_correct_rounding_proof=True),
                       lanes=lanes,mutants=mutants,passed=True)
         if args.output: (ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
-        print('8/8 transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
+        print(str(len(lanes))+'/'+str(len(lanes))+' transcendental lanes;',len(cases),'cases each;',len(mutants),'mutants rejected',flush=True)
     finally:
         ref.close()
 
