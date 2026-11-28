@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 from common import ROOT,pins,sha
@@ -11,6 +12,15 @@ from common import ROOT,pins,sha
 BEGIN="<!-- FINAL-EVIDENCE:BEGIN -->"
 END="<!-- FINAL-EVIDENCE:END -->"
 def output(path,text,check,append=False):
+    if path.startswith("docs/"):
+        def local_link(match):
+            target=match[1]
+            if ":" in target or target.startswith(("#", "/")):return match[0]
+            stem,marker,anchor=target.partition("#")
+            if (ROOT/stem).exists():
+                target=posixpath.relpath(stem,posixpath.dirname(path))+(marker+anchor if marker else "")
+            return "]("+target+")"
+        text=re.sub(r"\]\(([^\s)]+)\)",local_link,text)
     path=ROOT/path
     template=ROOT/"tools/release/templates"/(path.name+".in")
     raw=template.read_text()
@@ -133,8 +143,6 @@ def main():
     # Target status has one dated authority; never regenerate a competing rollout table.
     rollout = ["# Multi-target rollout (retired)", "", 'The canonical 2026-11-28 result is the [target census](docs/TARGET_CENSUS.md), backed by [R10 machine-readable evidence](tools/fast/evidence/R10-2026-11-28.json). This redirect contains no second target-status table.']
     output("docs/MULTI_TARGET_ROLLOUT.md","\n".join(rollout),a.check)
-    subprocess.run([__import__("sys").executable, str(ROOT/"tools/final_manifest.py"),
-                    *(["--check"] if a.check else [])], check=True)
     block="\n".join(["## Current generated verification",summary,"",scope,
         f"Release qualification: **{overall}**.",
         "Open or failed gates: "+(", ".join(failed) if failed else "none in the recorded sweep")+".",
@@ -240,5 +248,8 @@ def main():
             "Unsupported native constructs remain failures; no source rewriting is used.",
             "See tools/verification/conformance.py and FINAL_VERIFICATION_MATRIX.md."]
     output("docs/SYNTAX.md","\n".join(syntax),a.check,append=True)
+    # Hash only after every generated document has reached its final bytes.
+    subprocess.run([__import__("sys").executable, str(ROOT/"tools/final_manifest.py"),
+                    *(["--check"] if a.check else [])], check=True)
     print(f"Generated eight documents from {len(rows)} matching evidence rows; release={overall}")
 if __name__=="__main__":main()

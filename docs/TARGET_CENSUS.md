@@ -1,5 +1,7 @@
 # Sovren target census - 2026-11-28
 
+> Historical snapshot: use the [November 28 independent audit](audits/2026-11-28-independent-master-plan.md) for the refreshed measurements and their limits.
+
 **Canonical R10 census: 39/39 expected containers emitted in each of three fresh pinned runs.** The census observed load and execution for 2/39 profiles: Linux x64 on this Linux kernel and Linux ARM64 through QEMU. Native target execution is recorded for Linux x64 only (1/39); WSL2 is the measured host boundary.
 
 Source snapshot: `2c65e2ca85415710b0dfb5f6ac9c29b9052f0309`. Registry SHA-256: `e583f7a4f1ee0f9fd6b9d50eab38fce0643a79084443ef04a0dd0258a18680e8`. Local run ID: `local-r10-20261128-2c65e2ca8541`. This is the single dated target census replacing the old Agent 8 status and rollout tables.

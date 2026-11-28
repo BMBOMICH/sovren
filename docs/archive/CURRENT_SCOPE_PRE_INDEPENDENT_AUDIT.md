@@ -15,7 +15,7 @@ No CI evidence currently certifies the complete language corpus across all targe
 
 ## R18 real foreign-kernel repair - 2026-11-28
 
-All eight targets (FreeBSD, OpenBSD, NetBSD, DragonFly, Haiku, Redox, illumos and SerenityOS) now build clean ELF binaries and execute four exact fixtures, then compile and execute native compiler generations A, B and C with identical bytes. Three complete CPU-0-pinned gate runs each passed 8/8 builds, reproducibility, output and native self-host checks. Full gate reports, exact kernels, image digests, QEMU/CPU commands, driver/source/runtime hashes and the excluded Redox disk-exhaustion attempt are retained in [R18 evidence](tools/fast/evidence/R18-2026-11-28.json).
+All eight targets (FreeBSD, OpenBSD, NetBSD, DragonFly, Haiku, Redox, illumos and SerenityOS) now build clean ELF binaries and execute four exact fixtures, then compile and execute native compiler generations A, B and C with identical bytes. Three complete CPU-0-pinned gate runs each passed 8/8 builds, reproducibility, output and native self-host checks. Full gate reports, exact kernels, image digests, QEMU/CPU commands, driver/source/runtime hashes and the excluded Redox disk-exhaustion attempt are retained in [R18 evidence](../../tools/fast/evidence/R18-2026-11-28.json).
 
 The repair uses explicit lexical unsafe boundaries, the maintained compiler core, target syscall/argument/TLS handling, valid target ELF layouts and notes, and Haiku ABI dynamic metadata. Redox uses a static executable and target-native private-mapping and wait-status semantics. Qualification is under real kernels in full-system QEMU; physical hardware and complete language/ABI/security/thread parity are not claimed. CI observations are recorded separately from these completed local runs. The Redox and SerenityOS CI adapters also passed locally from fresh digest-pinned images; those local checks are not GitHub Actions successes.
 
@@ -30,7 +30,7 @@ program execution; none are certified for a native target kernel or device.
 The Component Model image did not load under the selected Wasmtime command.
 This records measured capability gaps rather than claiming complete Wasm
 execution parity. Full hashes, outputs, tool identities, per-profile medians,
-local run IDs, and artifacts are in [the R16 matrix](tools/fast/evidence/R16-2026-11-28.json).
+local run IDs, and artifacts are in [the R16 matrix](../../tools/fast/evidence/R16-2026-11-28.json).
 
 ## C2 scope — 2026-11-28
 
@@ -59,13 +59,13 @@ in `tools/fast/evidence/L3-2026-11-28.json`.
 
 All twelve registry Apple IDs were refreshed on the pinned Linux x86-64 WSL2 host, three runs per profile and four fixtures per run. The exact profile counts are: emit **12/12**, custom signature hashes verified **12/12**, Apple codesign executed **0/12**, Apple loader load **0/12**, Apple OS execute **0/12**, native verified **0/12**. The trap-rewritten Linux differential harness passes for macOS x64 only (**1/12**); the eleven ARM64 profiles retain their observed QEMU failures. These harness results do not qualify Apple loading or execution.
 
-The argv fixture now places its raw pointer access inside lexical `unsafe`. No shipping compiler was replaced. Generated image bytes, input/driver hashes, all 36 measured runs, medians and diagnostics are retained in [R17 evidence](tools/fast/evidence/R17-2026-11-28.json). Source snapshot: `56171d62c05eb60e1d80c6aa8bc716fb28de47c4`.
+The argv fixture now places its raw pointer access inside lexical `unsafe`. No shipping compiler was replaced. Generated image bytes, input/driver hashes, all 36 measured runs, medians and diagnostics are retained in [R17 evidence](../../tools/fast/evidence/R17-2026-11-28.json). Source snapshot: `56171d62c05eb60e1d80c6aa8bc716fb28de47c4`.
 
 R17 branch CI run `46158201378` for `82133425e11423cb8b2a9ed0aa2c3ee0e3cf31a9` was observed as `queued` / `not completed` after 77 seconds. It supplies no Apple execution certification.
 
 ## R12 CI lane run log - 2026-11-28
 
-Fifteen requested lanes are recorded in [R12 evidence](tools/fast/evidence/R12-2026-11-28.json). The CI run is `46158267136`; dedicated hardware was separately dispatched on main as `46158278233`. Both were queued beyond 60 seconds. The two image-dependent guest lanes are skipped because repository image/input variables are absent. There are zero registered self-hosted runners.
+Fifteen requested lanes are recorded in [R12 evidence](../../tools/fast/evidence/R12-2026-11-28.json). The CI run is `46158267136`; dedicated hardware was separately dispatched on main as `46158278233`. Both were queued beyond 60 seconds. The two image-dependent guest lanes are skipped because repository image/input variables are absent. There are zero registered self-hosted runners.
 
 Local pinned Linux ARM64 and Android QEMU hello executions passed. This establishes instruction execution under QEMU, not native ARM64 hardware or Android/Bionic certification. The local core topology has four distinct cores, and the CET enforcement gate failed. All local commands, compiler/input hashes, outputs, run IDs, and CI job IDs/statuses are retained.
 
@@ -75,7 +75,7 @@ The complete 39-ID registry matrix has zero blank capability, proving-lane or ru
 
 All twelve Apple profiles, all ten registered foreign OS profiles (including MenuetOS), all ten Wasm profiles, Windows Store, Android, Android shared-object and Linux ARM64 shared-object are populated. Desktop execution of the Store-profile PE does not establish Store sandbox policy; QEMU/Linux and glibc execution do not establish Android/Bionic or native ARM64 hardware qualification. The registry excludes Windows ARM64; its supplemental row records all three public CLI build failures caused by a non-executable retained driver.
 
-The matrix is in [MASTER_PLAN_ROWS.md](docs/MASTER_PLAN_ROWS.md), with [full R21 evidence](tools/fast/evidence/R21-2026-11-28.json). CI run `46158935856` was pending after 250 seconds, so it supplies no completed certification. The pinned local evidence supports the authorized admin merge. Later input changes require fresh matching evidence.
+The matrix is in [MASTER_PLAN_ROWS.md](../MASTER_PLAN_ROWS.md), with [full R21 evidence](../../tools/fast/evidence/R21-2026-11-28.json). CI run `46158935856` was pending after 250 seconds, so it supplies no completed certification. The pinned local evidence supports the authorized admin merge. Later input changes require fresh matching evidence.
 
 ## C3 scope — 2026-11-28
 
@@ -131,7 +131,7 @@ cycles. Bounded timing screens do not prove constant-time behavior.
 The same exception, UTF-8, and bounded C ABI contracts now run on x86-64 and
 AArch64 under QEMU through `tools/fast/l12_arm64_parity.py`. The lane includes
 three identical ARM64 self-host generations and `sov build/test --target
-linux-arm64`. See [ARM64 parity scope](docs/ARM64_PARITY.md) and
+linux-arm64`. See [ARM64 parity scope](../ARM64_PARITY.md) and
 `tools/fast/evidence/L12-2026-11-28.json`. This qualifies only the stated
 contracts under emulation; native ARM64 hardware and full-release
 qualification remain separate.

@@ -1,0 +1,33 @@
+usage: phase3_scale.py [-h] [--compiler COMPILER] [--case CASE]
+                       [--output OUTPUT]
+
+Fresh-process native scale checks for the Phase 3 compiler. Run heavy checks
+only under the shared WSL compile lock: flock -w 300 /tmp/sovren_wsl.lock bash
+-lc 'ulimit -v 1048576; python3 -B tools/fast/phase3_scale.py --case imports'
+Every child, including generated programs and strace, gets a 4 GiB address
+space limit and timeout -k 2s 15s (60s for the large jobs compile). Fixtures
+and executable outputs are temporary and deleted in finally blocks. There are
+no saved source, object or result caches. --output writes only the explicitly
+requested measurement report. "symbols" compiles the actual native core with a
+replacement benchmark main. It checks one million stable 32-bit IDs and
+associated metadata, reports both a full-table sequential lookup walk and one-
+key hot lookups. Both must meet the 20 ns target for this performance case to
+pass. These are different working sets and must never be reported as one
+measurement. The visibility fixtures describe the proposed native module
+surface: mod peer # load peer.sov relative to this file pub answer: # export a
+declaration peer.answer() # qualified access A compiler without this surface
+fails the visibility case. The jobs case compares fresh -j 1/2/4 builds and
+executions, retains median speedup evidence, and traces real in-memory workers
+plus disk access. Its median -j 4 build must reach 3.5x over -j 1 on four
+physical cores. A miss remains a failed gate. The additional jobs8 lane keeps
+the same workload and compares -j 1/2/4/8 on eight logical CPUs spanning at
+least four physical cores. It enforces 3.5x at -j 8 and reports worker,
+logical-CPU, and physical-core counts separately; it does not change the four-
+worker acceptance criterion.
+
+options:
+  -h, --help           show this help message and exit
+  --compiler COMPILER
+  --case CASE          case name, comma-separated names, or all; may be
+                       repeated
+  --output OUTPUT      explicit JSON evidence output

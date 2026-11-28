@@ -1,0 +1,109 @@
+{
+  "provenance": "Newly pinned canonical fixtures, 2026-11-26; missing external Nov 17 audit sources are not claimed recovered.",
+  "compiler_sha256": "c7f9bb03daac7fbe37d6ecafd420a1e97cdbde882097ce290ae14ec064081c6c",
+  "manifest_sha256": "07495b294b1f3499ba9e6fefa7c0ee557f364bff8f6d521da6392845ce8028a9",
+  "gcc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "host": [
+    "Linux",
+    "DESKTOP-6L2NOTT",
+    "6.18.54.1-microsoft-standard-WSL2",
+    "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+    "x86_64"
+  ],
+  "pinned_cpu": 0,
+  "processes": "fresh, serial, alternating order",
+  "timing": "blocking wait; monotonic wall clock; in-process CLOCK_MONOTONIC kernel ns",
+  "rows": [
+    {
+      "name": "math1000",
+      "source": "tools/fast/canonical_math.sov",
+      "twin": "tools/fast/canonical_math.c",
+      "source_sha256": "a4aa05b6f6709809e6f66805ded5191733a9b7766117a3c83d74f7f9358b4dc5",
+      "twin_sha256": "ad2721531e781e33a5f9f4e8b5f020e260b25de02ee7362e03594c4b58f2f345",
+      "input": {
+        "steps": 1000,
+        "initial": "1.0",
+        "recurrence": "x=exp(sin(sqrt(x)))",
+        "scalar_type": "binary64"
+      },
+      "kernel_scope": "1000 chained sqrt/sin/exp steps plus snapshot stores; allocation, quantization, I/O excluded",
+      "result_description": "all 1000 snapshots truncated after multiplying by 1e6, signed i64 little endian; not bit-exact IEEE values",
+      "result_bytes": 8000,
+      "result_sha256": "b5933a1e73f2e8fc466fd96a72a3f26f579d453fe2e77ad6522b7b6f597829a3",
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-flto"
+      ],
+      "link_flags": [
+        "-lm"
+      ],
+      "sov_flags": [],
+      "expect_rc": 0,
+      "source_migration": {
+        "prior_sha256": "3cf0cdc65a334a80344db38587f337588cf9fd93dcceb8a8b8327d264be69a01",
+        "reason": "Narrow lexical unsafe declarations acknowledge raw memory, syscall and timer ABI; arithmetic, dimensions, recurrence, independent payload oracle and timing ceilings retained."
+      },
+      "commands": {
+        "sov": [
+          "/tmp/sovren-independent-audit-ffc4c83/compilers/linux/compiler",
+          "/tmp/sovren-independent-audit-ffc4c83/tools/fast/canonical_math.sov",
+          "-o",
+          "/tmp/sov-canonical-3s_1r424/sov"
+        ],
+        "gcc": [
+          "gcc",
+          "-O3",
+          "-march=native",
+          "-flto",
+          "/tmp/sovren-independent-audit-ffc4c83/tools/fast/canonical_math.c",
+          "-o",
+          "/tmp/sov-canonical-3s_1r424/gcc",
+          "-lm"
+        ]
+      },
+      "repeat": 3,
+      "image_sha256": {
+        "sov": "e49c875e509007b3cfbfb918beac6bd85f7f06803f0940d5cf99e66ee18366c8",
+        "gcc": "eff378fc67cd7c32042303f894e266ac8122c4c86a1ab744c90333e390cfa014"
+      },
+      "kernel_samples_ns": {
+        "sov": [
+          31400,
+          30900,
+          30800
+        ],
+        "gcc": [
+          35900,
+          32500,
+          34400
+        ]
+      },
+      "wall_samples_ns": {
+        "sov": [
+          1422501,
+          1010700,
+          936600
+        ],
+        "gcc": [
+          1181200,
+          1149900,
+          1179700
+        ]
+      },
+      "kernel_median_us": {
+        "sov": 30.9,
+        "gcc": 34.4
+      },
+      "wall_median_us": {
+        "sov": 1010.7,
+        "gcc": 1179.7
+      },
+      "kernel_ratio": 0.898,
+      "wall_ratio": 0.857,
+      "byte_equal": true,
+      "independent_reference": true
+    }
+  ],
+  "passed": true
+}
