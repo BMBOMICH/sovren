@@ -17,6 +17,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  security-cet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify every x86-64 ELF writer and the compiler envelope
+        run: python3 -B tools/verification/security_cet.py --output P4.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: security-cet
+          path: P4.json
+          if-no-files-found: error
+
   security-frames:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

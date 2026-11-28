@@ -54,21 +54,24 @@ def pack(original,output):
  with tempfile.TemporaryDirectory(prefix='sov8-pack-') as td:
   d=Path(td);payload,receipt=normalize(original,d);(d/'payload').write_bytes(payload)
   (d/'payload.S').write_text('.section .packed,"a"\n.global packed_start,packed_end\npacked_start:\n.incbin "'+str(d/'payload')+'"\npacked_end:\n.section .note.GNU-stack,"",@progbits\n')
-  flags=['-Oz','-fPIE','-fvisibility=hidden','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-ffunction-sections','-fdata-sections','-fcf-protection=none','-DZ7_LZMA_SIZE_OPT']
+  flags=['-Oz','-fPIE','-fvisibility=hidden','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-ffunction-sections','-fdata-sections','-fcf-protection=full','-DZ7_LZMA_SIZE_OPT']
   objects=[]
   for src in (SDK/'entry.S',SDK/'loader.c',SDK/'LzmaDec.c',SDK/'Bra86.c',d/'payload.S'):
    obj=d/(src.stem+'.o');run(['gcc','-c',*flags,'-I',SDK,src,'-o',obj],capture_output=True);objects.append(obj)
-  (d/'blob.ld').write_text('SECTIONS { . = 176; .blob : { *(.text*) *(.rodata*) *(.packed) } /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) *(.data*) *(.bss*) } }')
+  (d/'blob.ld').write_text('SECTIONS { . = 320; .blob : { *(.text*) *(.rodata*) *(.packed) } /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) *(.data*) *(.bss*) } }')
   run(['ld','--gc-sections','-e','_start','-T',d/'blob.ld','-o',d/'blob.elf',*objects],capture_output=True)
   assert not run(['nm','-u',d/'blob.elf'],capture_output=True).stdout.strip()
   assert b'There are no relocations' in run(['readelf','-r',d/'blob.elf'],capture_output=True).stdout
   syms={v[2]:int(v[0],16) for line in run(['nm','-n',d/'blob.elf'],capture_output=True,text=True).stdout.splitlines() if len(v:=line.split())==3}
   run(['objcopy','-O','binary','-j','.blob',d/'blob.elf',d/'blob'])
-  blob=(d/'blob').read_bytes();size=176+len(blob)
-  header=bytearray(176);header[:16]=b'\x7fELF\x02\x01\x01'+bytes(9)
-  struct.pack_into('<HHIQQQIHHHHHH',header,16,3,62,1,syms['_start'],64,0,0,64,56,2,0,0,0)
+  blob=(d/'blob').read_bytes();size=320+len(blob)
+  header=bytearray(320);header[:16]=b'\x7fELF\x02\x01\x01'+bytes(9)
+  struct.pack_into('<HHIQQQIHHHHHH',header,16,3,62,1,syms['_start'],64,0,0,64,56,4,0,0,0)
   struct.pack_into('<IIQQQQQQ',header,64,1,5,0,0,0,size,size,4096)
   struct.pack_into('<IIQQQQQQ',header,120,0x6474e551,6,0,0,0,0,0,16)
+  struct.pack_into('<IIQQQQQQ',header,176,4,4,288,288,288,32,32,8)
+  struct.pack_into('<IIQQQQQQ',header,232,0x6474e553,4,288,288,288,32,32,8)
+  struct.pack_into('<III4sIIII',header,288,4,16,5,b'GNU\0',0xc0000002,4,3,0)
   result=bytes(header)+blob;output.write_bytes(result);output.chmod(0o755)
   receipt.update(bytes=len(result),sha256=sha(result),envelope_bytes=len(result)-len(payload),payload_offset=syms['packed_start'],payload_bytes=len(payload),compiler_100kb_goal_met=len(result)<=100000,raw_payload_unchanged=True,wx=True,pie=True,nx_stack=True,disk_files_at_runtime=False)
   return receipt
