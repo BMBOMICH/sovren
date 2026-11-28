@@ -126,6 +126,9 @@ p2_reduce t tn m out:
     # Arbitrary caller-supplied moduli retain the original generic reducer.
 p2_mont a b m out inverse:
     unsafe:
+        # Limb products and carries are secret. Even though the split-word
+        # sums fit in 34 bits, use wrapping arithmetic so checked-overflow
+        # branches cannot expose their taint in the emitted instruction trace.
         t: _sov_heap_alloc(144)
         sub: _sov_heap_alloc(64)
         p2_zero(t, 18)
@@ -135,13 +138,13 @@ p2_mont a b m out inverse:
             j: 0
             as long as j < 8
                 product: wrap_mul(peek_i64(a, i * 8), peek_i64(b, j * 8))
-                low: band(product, 4294967295) + peek_i64(t, (i + j) * 8) + carry
+                low: wrap_add(wrap_add(band(product, 4294967295), peek_i64(t, (i + j) * 8)), carry)
                 poke_i64(t, (i + j) * 8, band(low, 4294967295))
-                carry: bshr(product, 32) + bshr(low, 32)
+                carry: wrap_add(bshr(product, 32), bshr(low, 32))
                 j: j + 1
             j: i + 8
             as long as j < 18
-                low: peek_i64(t, j * 8) + carry
+                low: wrap_add(peek_i64(t, j * 8), carry)
                 poke_i64(t, j * 8, band(low, 4294967295))
                 carry: bshr(low, 32)
                 j: j + 1
@@ -153,19 +156,19 @@ p2_mont a b m out inverse:
             j: 0
             as long as j < 8
                 product: wrap_mul(digit, peek_i64(m, j * 8))
-                low: band(product, 4294967295) + peek_i64(t, (i + j) * 8) + carry
+                low: wrap_add(wrap_add(band(product, 4294967295), peek_i64(t, (i + j) * 8)), carry)
                 poke_i64(t, (i + j) * 8, band(low, 4294967295))
-                carry: bshr(product, 32) + bshr(low, 32)
+                carry: wrap_add(bshr(product, 32), bshr(low, 32))
                 j: j + 1
             j: i + 8
             as long as j < 18
-                low: peek_i64(t, j * 8) + carry
+                low: wrap_add(peek_i64(t, j * 8), carry)
                 poke_i64(t, j * 8, band(low, 4294967295))
                 carry: bshr(low, 32)
                 j: j + 1
             i: i + 1
         borrow: p2_sub(t + 64, m, sub, 8)
-        choose: bor(peek_i64(t, 128), 1 - borrow)
+        choose: bor(peek_i64(t, 128), wrap_sub(1, borrow))
         p2_ct_sel(out, sub, t + 64, choose)
         _sov_wipe(sub, 64)
         _sov_free(sub)
