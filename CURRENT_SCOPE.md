@@ -19,6 +19,8 @@ All eight targets (FreeBSD, OpenBSD, NetBSD, DragonFly, Haiku, Redox, illumos an
 
 The repair uses explicit lexical unsafe boundaries, the maintained compiler core, target syscall/argument/TLS handling, valid target ELF layouts and notes, and Haiku ABI dynamic metadata. Redox uses a static executable and target-native private-mapping and wait-status semantics. Qualification is under real kernels in full-system QEMU; physical hardware and complete language/ABI/security/thread parity are not claimed. CI observations are recorded separately from these completed local runs. The Redox and SerenityOS CI adapters also passed locally from fresh digest-pinned images; those local checks are not GitHub Actions successes.
 
+R18 workflow observations at `2026-11-28T18:25:48.687288+00:00`: `ci.yml` run `46175684500` was `queued` / `not_completed`; `verify-guest-os.yml` run `46175687207` was `queued` / `not_completed`. Both dispatches target code commit `4540a6e9bda9a2dc56de4798ee7df98b2a6dc441`; these statuses add no CI passing claim.
+
 ## R16 scope — 2026-11-28
 
 A pinned Linux x86-64 WSL2 matrix gate ran three times for each of the ten

@@ -81,6 +81,8 @@ Local run IDs: `local-r18-20261128-1795888228-1`, `local-r18-20261128-1795888810
 
 [Full R18 evidence](tools/fast/evidence/R18-2026-11-28.json) retains the pinned kernels/base images, QEMU/CPU commands, hashes, exact outputs/statuses, three full reports and the failed Redox disk-exhaustion attempt. These are real target-kernel/native-ABI results under full-system QEMU, with physical hardware qualification separate. SovrenOS historical smoke and unrelated matrix rows are retained. CI run observations are recorded separately; queued CI is not a pass. The Redox and SerenityOS CI adapters also passed locally from fresh digest-pinned images; those local checks are not GitHub Actions successes.
 
+R18 workflow observations at `2026-11-28T18:25:48.687288+00:00`: `ci.yml` run `46175684500` was `queued` / `not_completed`; `verify-guest-os.yml` run `46175687207` was `queued` / `not_completed`. Both dispatches target code commit `4540a6e9bda9a2dc56de4798ee7df98b2a6dc441`; these statuses add no CI passing claim.
+
 ## R21 complete registry capability matrix - 2026-11-28
 
 The table contains every one of the 39 registry IDs, with zero blank capability, proving-lane or run-ID cells. Base inventory snapshot: `67f302ed2355a47e324e5ac704339c0364945b9d`. R18 refreshes only the eight foreign ELF rows against source base `a6d49b1c4b6177d7a71c575577abdf236c0a6ec1` and exact source/runtime/driver/native-image hashes; other rows retain their earlier measured snapshots.
