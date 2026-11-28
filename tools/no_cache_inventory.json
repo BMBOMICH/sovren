@@ -5,7 +5,7 @@
   "review_host": "DESKTOP-6L2NOTT",
   "review": {
     "tools/fast/native_core.sov::ips_ce id depth": "Reviewed 2026-11-27: bounded pure integer evaluation uses at most 64 anonymous arena frames and 2048 full-key entries. Every call-site evaluation advances an anonymous generation tag; only successful values are installed, and inputs/outputs remain small checked integers. It performs no file I/O, never opens or writes an artifact/sidecar and cannot reuse a result in a later process or generation. Unsupported effects/loads, backward edges, cycles and exhausted depth/step budgets preserve the original runtime call.",
-    "compilers/shared/cx86_p1.sov::scutr s st": "word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. Both globals start at 0 in every fresh process. Pure in-run reuse of a pure function; no file I/O, no sidecar, no cross-run or cross-edit state.",
+    "compilers/shared/cx86_p1.sov::scutr s st": "word_id() memoises its last (s -> intern kid) pair in wid_last_s/wid_last_r. Both globals start at 0 in every fresh process. Pure in-run reuse of a pure function; no file I/O, no sidecar, no cross-run or cross-edit state. Reviewed 2026-11-28 for R6: E1 adds the zero-initialized symbol ID kid__sov_arr_sum to the globals following this task. The inventory includes those declarations in the scutr span. The symbol ID is ordinary process-local compiler dispatch state; the task body and wid_last pair are unchanged, with no I/O or persisted result.",
     "compilers/shared/cx86_p4.sov::try_stmt_inline var rhs": "ml_collect_cached(bf) memoises ml_collect() results per body pointer in process-local lists (mlc_fi/mlc_txt/mlc_m/...), allocated lazily inside the run. No persistence, no translation-result reuse across runs.",
     "compilers/shared/cx86_p7.sov::try_scaled_mem name argc argl": "ik_cached(nm) compares a call-name slice pointer with ik_nm_ptr and returns ik_nm_kid on a hit; the cut arena is append-only so pointer identity is exact. Single-run interning shortcut, no file I/O, no sidecar.",
     "compilers/shared/cx86_p1.sov::word_id s": "The wid_last_s/wid_last_r last-result pair itself: two globals initialised to 0 in the data section, written and read only inside word_id() during one compile. No persistence of any kind.",
@@ -161,7 +161,7 @@
       ]
     },
     "compilers/shared/cx86_p1.sov::scutr s st": {
-      "sha256": "741a396bc00b052146a358e34996b484fea0f2089b3013972cad32519db31432",
+      "sha256": "24c519bf0ba3d978cdbfa8a185b5c50d9076b07b7ae3562edf18e1c6bae94752",
       "tokens": [
         "wid_last_r",
         "wid_last_s"
@@ -380,5 +380,10 @@
         "ik_cached"
       ]
     }
+  },
+  "r6_review": {
+    "date": "2026-11-28",
+    "construct": "compilers/shared/cx86_p1.sov::scutr s st",
+    "reason": "E1 adds only zero-initialized kid__sov_arr_sum after scutr; no persistence or task-body change"
   }
 }

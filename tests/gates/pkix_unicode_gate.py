@@ -6,7 +6,6 @@ immutable source distribution assets, never compiler or test result caches.
 """
 import argparse, hashlib, stringprep, unicodedata, tempfile
 from pathlib import Path
-from fixture_source import unsafe_tasks
 import native_crypto_gate as native
 R=native.R
 U=unicodedata.ucd_3_2_0
@@ -100,7 +99,7 @@ def generate():
             out+=f'    cfunc(decoder, code + {i}, "{chunk.hex()}", {len(chunk)})\n'
         out+='    return 1\n'
         print('RFC4518',name,len(blob),hashlib.sha256(blob).hexdigest(),flush=True)
-    return unsafe_tasks(out)
+    return native.raw_library_source(out)
 def main():
     assert U.unidata_version=='3.2.0'
     assert (R/'library/crypto/pkix_unicode.h').read_text()==tables(),'Unicode source tables differ'

@@ -28,7 +28,9 @@ def inputs():
                        and not {"evidence", "__pycache__"}.intersection(p.parts))
         result[base] = sha("\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes())
                                     for p in paths).encode())
-    for name in ("compilers/linux/compiler", "compilers/linux/arm64/compiler.arm64"):
+    for name in ("compilers/linux/compiler", "compilers/linux/arm64/compiler.arm64",
+                 "tools/no_cache_policy.py", "tools/no_cache_inventory.json",
+                 ".github/workflows/crypto-tls.yml"):
         result[name] = sha((ROOT / name).read_bytes())
     return result
 

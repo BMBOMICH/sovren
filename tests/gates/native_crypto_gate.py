@@ -5,7 +5,6 @@ No compiler output survives TemporaryDirectory. The production instruction
 data are source distribution assets, not a translation/result cache.
 """
 from pathlib import Path
-from fixture_source import unsafe_tasks
 import tempfile, subprocess, hashlib, re
 R=Path(__file__).resolve().parents[2]
 def run(args):
@@ -106,6 +105,21 @@ cn_open_for xonly:
         return 0
     return code
 """
+def raw_library_source(text):
+    """Reproduce the explicit raw-ABI task scopes of these library assets.
+
+    The general fixture author inserts narrow unsafe scopes for checked test
+    code. These generated mapping/FFI wrappers already have authored task-wide
+    raw scopes; a change to fixture authoring must not change their spelling.
+    This only emits source and never reads the expected library file.
+    """
+    out=[];inside=False
+    for line in text.splitlines(True):
+        if re.fullmatch(r'\w+(?: \w+)*:\s*',line):
+            inside=True;out.extend([line,'    unsafe:\n'])
+        else:out.append('    '+line if inside and line.strip() else line)
+    return ''.join(out)
+
 def generate(report=False):
     text=HEADER
     for arm in [False,True]:
@@ -124,7 +138,7 @@ def generate(report=False):
                 for j,b in enumerate(part):text+=f'    poke_byte(code, {i+j}, {b})\n'
         text+='    return 0\n'
         print(name,len(blob),len(decoder),hashlib.sha256(blob).hexdigest())
-    return unsafe_tasks(text)
+    return raw_library_source(text)
 def main():
     assert (R/'library/crypto/native.sov').read_text()==generate(True), 'embedded native instructions differ from fresh source build'
     print('native kernels: fresh x86-64/ARM64 source builds match every embedded instruction byte')
