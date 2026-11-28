@@ -117,6 +117,7 @@ IPS_TAB: 335544320
 IPS_ROWS: 335675392
 IPS_MAX: 65536
 IPS_TMP: 336723968
+P3_IPSBYTES: 64000000
 IPS_MAP: 400723968
 IPS_LOC: 400724992
 IPS_ARGS: 400725248
@@ -424,6 +425,10 @@ TX_RESULT: 403262144
 TX_PARAM: 403278528
 TX_STRUCT: 403409600
 TX_FIELD: 403475136
+P3_FIELDCAP: 4096
+p3_type_args: 0
+p3_type_n: 0
+P3_TYPECAP: 4096
 TX_GLOBAL: 403573440
 TX_VARIANT: 403589824
 TX_ENUM: 403622592
@@ -1138,14 +1143,40 @@ ir_meta_grow need:
   IR_SPHEAP_AT: img_mem - arena + img_heap
   IR_VMAX: img_cap
   return 1
+# Row and optimizer scratch descriptors grow together. Splice passes reserve
+# their full output before taking row pointers, so mremap cannot stale them.
+p3_ir_room need:
+  if need > 4294967294 or need < 0
+    return p3_oom(need)
+  if need <= IR_MAX
+    return 0
+  p3ir_cap: IR_MAX
+  as long as p3ir_cap < need
+    p3ir_cap: p3ir_cap * 2
+  ir_base: p3_region(ir_base,IR_MAX * 16,p3ir_cap * 16)
+  p3ir_bytes: p3ir_cap * 16 + 1048576
+  IPS_TMP: p3_region(arena + IPS_TMP,P3_IPSBYTES,p3ir_bytes) - arena
+  P3_IPSBYTES: p3ir_bytes
+  IR_MAX: p3ir_cap
+  return 0
+p3_ir_side_room need:
+  # Side indices occupy the row's 24-bit operand. Fail before truncation.
+  if need > 16777214 or need < 0
+    return p3_oom(need)
+  if need <= IR_SIDE_MAX
+    return 0
+  p3is_cap: IR_SIDE_MAX
+  as long as p3is_cap < need
+    p3is_cap: p3is_cap * 2
+  ir_side_base: p3_region(ir_side_base,IR_SIDE_MAX * 8,p3is_cap * 8)
+  IR_SIDE_MAX: p3is_cap
+  return 0
 p3_ir_row op tw fl def u0 u1 blk:
   if task_id is 0
        return 0
   if ir_n >= 4294967294
     return p3_oom(ir_n)
-  if ir_n >= IR_MAX
-    ir_base: p3_region(ir_base,IR_MAX * 16,IR_MAX * 32)
-    IR_MAX: IR_MAX * 2
+  p3_ir_room(ir_n + 1)
   irr_v: def
   if irr_v is 0 - 2
     ir_vn: ir_vn + 1
@@ -1170,9 +1201,7 @@ p3_ir_row op tw fl def u0 u1 blk:
 # A 64-bit immediate the 24-bit operand field cannot hold goes here; the row
 # keeps its index in u1 with F_SIDE set.
 ir_side_add v:
-  if ir_side_n >= IR_SIDE_MAX
-    ir_side_base: p3_region(ir_side_base,IR_SIDE_MAX * 8,IR_SIDE_MAX * 16)
-    IR_SIDE_MAX: IR_SIDE_MAX * 2
+  p3_ir_side_room(ir_side_n + 1)
   irr_o: ir_side_n
   poke_i64(ir_side_base,irr_o * 8,v)
   ir_side_n: ir_side_n + 1
@@ -2197,6 +2226,10 @@ core_init:
     dbuf: p3_initial(DATA_CAP)
     IR_MAX: 16384
     ir_base: p3_initial(IR_MAX * 16)
+    P3_IPSBYTES: IR_MAX * 16 + 1048576
+    IPS_TMP: p3_initial(P3_IPSBYTES) - arena
+    P3_FIELDCAP: 128
+    TX_FIELD: p3_initial(P3_FIELDCAP * 24) - arena
     IR_SIDE_MAX: 4096
     ir_side_base: p3_initial(IR_SIDE_MAX * 8)
     LINE_MAX: 4096
@@ -2206,6 +2239,7 @@ core_init:
     # and the build-id digest workspace fit within the bounded 1 GiB process.
     syscall(11,arena + 67108864,134217728,0,0,0,0)
     syscall(11,arena + 256004096,63991808,0,0,0,0)
+  p3_type_args: p3_initial(P3_TYPECAP * 4)
   cfg_base: p3_initial(CFG_MAX * 16)
   p3_pathhash: p3_initial((P3_PATHMASK + 1) * 4)
   p3_dce_hash: p3_initial((P3_DCEMASK + 1) * 4)
@@ -11703,6 +11737,8 @@ open_task q wl np_pos colon ln:
     if kw_is(q,"main",4) is 1
       main_addr: clen - 4
   poke_i32(params,(id) * 4,0)
+  poke_i64(arena + TX_PARAM,id * 32,p3_type_n + 1)
+  poke_i64(arena + TX_PARAM,id * 32 + 8,0)
   task_id: id
   af_task: af_pending
   af_pending: 0
@@ -11811,10 +11847,7 @@ open_task q wl np_pos colon ln:
           poke_byte(loc_t,s,2)
         ta: tx_type_end(ta,colon)
         hi: 1
-      if i < 8
-        poke_i32(arena + TX_PARAM,(id * 8 + i) * 4,peek_i32(arena + TX_LOCAL,s * 4))
-      if i >= 8 and peek_i32(arena + TX_LOCAL,s * 4) is not 0
-        return tx_error()
+      dummy: tx_param_add(id,peek_i32(arena + TX_LOCAL,s * 4))
       st_slot(i, s)
       i: i + 1
       a: ta
@@ -14209,8 +14242,7 @@ ips_hoist f n:
 
 ips_run f n:
   ips_changed: 0
-  if n + 1024 > IR_MAX
-    return n
+  p3_ir_room(n + 1024)
   # Most tasks have no eligible call: do not touch the splice window for
   # them and do not rerun constant propagation for an unchanged stream.
   ipsr_probe: f
@@ -16125,14 +16157,14 @@ lir_x_bc_prove f n head edge invariant:
   if lbc_nested is 1
     if lbc_up + 1 is not edge
       return 0
-  # Both row indices fit 22 bits (IR_MAX < 2^22). No global outputs.
-  return lbc_br + 1 + (lbc_up + 1) * 4194304
+  # Full 32-bit row positions survive growth beyond the old 4M-row window.
+  return bor(lbc_br + 1,bshl(lbc_up + 1,32))
 lir_x_bc_loop f n head edge:
   lbc_proof: lir_x_bc_prove(f,n,head,edge,0)
   if lbc_proof is 0
     return 0
-  lbc_br: band(lbc_proof,4194303) - 1
-  lbc_up: bshr(lbc_proof,22) - 1
+  lbc_br: band(lbc_proof,4294967295) - 1
+  lbc_up: bshr(lbc_proof,32) - 1
   lbc_w1: peek_i64(ir_base + lbc_br * 16,8)
   lbc_cv: band(bshr(lbc_w1,32),16777215)
   lbc_cmp: (peek_i32(arena + IR_VDEF_AT,lbc_cv * 4) - 1)
@@ -16292,8 +16324,7 @@ lir_x_ucopy out row head edge delta:
 lir_x_unroll_tail f n head edge branch cmp factor:
   lut_beg: branch + 1
   lut_size: edge - head + 1 + (edge - lut_beg) * (factor - 1) + 3
-  if n + lut_size >= IR_MAX
-    return n
+  p3_ir_room(n + lut_size)
   if ir_vn + lut_size + 2 > IR_VMAX
     return n
   if ir_arg_n + lut_size * 4 >= 65536
@@ -16383,8 +16414,8 @@ lir_x_unroll_one f n head edge:
   luo_proof: lir_x_bc_prove(f,n,head,edge,1)
   if luo_proof is 0
     return n
-  luo_br: band(luo_proof,4194303) - 1
-  luo_up: bshr(luo_proof,22) - 1
+  luo_br: band(luo_proof,4294967295) - 1
+  luo_up: bshr(luo_proof,32) - 1
   if luo_up + 1 is not edge
     return n
   luo_beg: luo_br + 1
@@ -16404,8 +16435,7 @@ lir_x_unroll_one f n head edge:
   if band(luo_count,3) is 0
     luo_factor: 4
   luo_extra: (edge - luo_beg) * (luo_factor - 1)
-  if n + luo_extra >= IR_MAX
-    return n
+  p3_ir_room(n + luo_extra)
   if ir_vn + luo_extra + 2 > IR_VMAX
     return n
   if ir_arg_n + luo_extra * 4 >= 65536
@@ -22534,8 +22564,8 @@ lir_x_acvalue row:
 lir_x_affine f n:
   if n - f > 1024 or ir_vn + 4 >= IR_VMAX
     return n
-  if ir_side_n + 2 >= IR_SIDE_MAX or n + 3 >= IR_MAX
-    return n
+  p3_ir_room(n + 3)
+  p3_ir_side_room(ir_side_n + 2)
   dummy: lir_x_ivals(f,n)
   la_root: n - 1
   as long as la_root >= f
@@ -22980,8 +23010,6 @@ ips_record_summary f n:
 # BR may follow its body's label while logically belonging to its predecessor:
 # move a taken replacement jump before that label, retaining the label itself.
 lir_x_deadbranches f n:
-  if n - f > IR_MAX
-    return n
   ldb_out: 0
   ldb_changed: 0
   ldb_i: f
@@ -23071,8 +23099,9 @@ lir_x_textlife f n:
     return n
   if main_addr is 0 or val_of(task_id) is not main_addr
     return n
-  if n - f > 512 or n + 1 >= IR_MAX
+  if n - f > 512
     return n
+  p3_ir_room(n + 1)
   if ir_vn + 2 >= IR_VMAX or ir_arg_n + 1 >= 65536
     return n
   ltl_cat: sym_find("_sov_strcat",11)
@@ -32673,13 +32702,35 @@ tx_store q lim:
   dummy: tx_pop(2)
   dummy: tx_write(t)
   return ep
-tx_argument id index actual:
-  if index >= 7
+# Per-symbol descriptors reference an append-only bank of parameter types.
+# Neither symbol growth nor bank relocation changes an argument's index.
+tx_param_add id t:
+  if p3_type_n >= P3_TYPECAP
+    p3_type_args: p3_region(p3_type_args,P3_TYPECAP * 4,P3_TYPECAP * 8)
+    P3_TYPECAP: P3_TYPECAP * 2
+  poke_i32(p3_type_args,p3_type_n * 4,t)
+  p3_type_n: p3_type_n + 1
+  tp_b: arena + TX_PARAM + id * 32
+  poke_i64(tp_b,8,peek_i64(tp_b,8) + 1)
+  return 0
+tx_param_type id index:
+  if id <= 0 or index < 0
     return 0
+  tp_b: arena + TX_PARAM + id * 32
+  tp_start: peek_i64(tp_b,0)
+  if tp_start is 0 or index >= peek_i64(tp_b,8)
+    return 0
+  return peek_i32(p3_type_args,(tp_start - 1 + index) * 4)
+p3_fields_room:
+  if tx_fields >= P3_FIELDCAP
+    TX_FIELD: p3_region(arena + TX_FIELD,P3_FIELDCAP * 24,P3_FIELDCAP * 48) - arena
+    P3_FIELDCAP: P3_FIELDCAP * 2
+  return 0
+tx_argument id index actual:
   expected: 0
   if id > 0
     if kind_of(id) is 1
-      expected: peek_i32(arena + TX_PARAM,(id * 8 + index) * 4)
+      expected: tx_param_type(id,index)
   if actual is not expected
     return tx_error()
   return 0
@@ -32712,7 +32763,7 @@ tx_struct_field q lim:
   n: word_len(q,lim)
   r: skip_space(q + n,lim)
   t: tx_read_type(r,lim)
-  if n < 1 or t < 1 or tx_fields >= 4096
+  if n < 1 or t < 1
     return tx_error()
   if tx_type_end(r,lim) is not lim
     return tx_error()
@@ -32722,6 +32773,7 @@ tx_struct_field q lim:
   width: tx_size(t)
   off: peek_i32(b,8)
   off: ((off + width - 1) / width) * width
+  p3_fields_room()
   f: arena + TX_FIELD + tx_fields * 24
   poke_i64(f,0,src + q)
   poke_i32(f,8,n)
@@ -33170,8 +33222,8 @@ tx_verify_calls:
       dummy: tx_error()
     if peek_i32(check,8) is not 1
       j: 0
-      as long as j < peek_i32(params,id * 4) and j < 8
-        if peek_i32(arena + TX_PARAM,(id * 8 + j) * 4) is not 0
+      as long as j < peek_i32(params,id * 4)
+        if tx_param_type(id,j) is not 0
           epos: peek_i32(check,12)
           dummy: tx_error()
         j: j + 1
@@ -33266,7 +33318,7 @@ tx_closure:
       return tx_error()
     if count >= 6 or count >= peek_i32(params,id * 4)
       return tx_error()
-    if tx_type is not peek_i32(arena + TX_PARAM,(id * 8 + count) * 4)
+    if tx_type is not tx_param_type(id,count)
       return tx_error()
     w3(72,139,20)
     poke_byte(code,clen,36)
@@ -34776,7 +34828,7 @@ gp_line q lim:
     return tx_error()
   i: 0
   as long as i < arity
-    if peek_i32(arena + TX_PARAM,(target * 8 + i) * 4) is not t
+    if tx_param_type(target,i) is not t
       return tx_error()
     i: i + 1
   poke_i64(r,24 + method * 8,target)
@@ -35714,7 +35766,7 @@ ff_callback:
   floats: 0
   i: 0
   as long as i < count
-    t: peek_i32(arena + TX_PARAM,(target * 8 + i) * 4)
+    t: tx_param_type(target,i)
     if t is 8 or t >= 32
       return tx_error()
     if t is 8 or t is 9 or t is 10
