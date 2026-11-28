@@ -157,3 +157,19 @@ replace those sources. The audit records exact source hashes, retained fork
 counts, missing adapters, each rebuild and each fixture in
 tools/fast/evidence/Z6-2026-11-28.json. Rebuilding eleven modern target paths is
 not represented as having removed or consolidated thirteen forks.
+
+## Z5 follow-up - preserve stronger Windows package hardening
+
+The Store packager accepts the required DEP/ASLR/high-entropy bits as a
+baseline rather than requiring that all other PE characteristics be absent.
+This preserves and accepts the shipping compiler's newer CFG flag (0x4160).
+The SDK receipt records the actual source DllCharacteristics. The negative
+control clears only DEP and preserves the source's other characteristics, so
+the same gate proves that accepting CFG does not permit DEP removal.
+
+The refreshed native Windows SDK result in
+tools/fast/evidence/Z5-store-cfg-2026-11-28.json records real MSIX creation,
+archive/layout byte parity, native hello compilation/execution from the
+packaged layout, and rejection of the DEP-cleared compiler. It supplements the
+original Z5 MenuetOS system-QEMU boot evidence; Store certification remains
+outside the qualification scope.
