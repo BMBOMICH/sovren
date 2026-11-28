@@ -1,7 +1,26 @@
 # Sovren Master Plan — Hardware-Limit Speed, Lightness, Privacy, Security & Complete Language Roadmap
 
-**Baseline Date:** 2026-11-17  
-**Host Verified On:** Intel Core i3-10100 @ 3.60 GHz (4C/8T, L1d 128 KiB, L2 1 MiB, L3 6 MiB, AVX2/FMA/AES-NI/PCLMUL/ADX/BMI1-2/RDRAND/RDSEED, no AVX-512, DDR4-2666 ~42.7 GB/s peak), WSL2 Linux 6.18.54.1, GCC 13.3.0, Clang 18.1.3, TCC 0.9.28rc (`9735f06a…`), OpenSSL 3.0.13, Node v18.19.1, Python 3.12.3, QEMU-AArch64 8.2.2.  
+**Historical baseline date:** 2026-11-17 (unverified fixture record; see provenance below)
+
+**Historical host description (not a fresh verification):** Intel Core i3-10100 @ 3.60 GHz (4C/8T, L1d 128 KiB, L2 1 MiB, L3 6 MiB, AVX2/FMA/AES-NI/PCLMUL/ADX/BMI1-2/RDRAND/RDSEED, no AVX-512, DDR4-2666 ~42.7 GB/s peak), WSL2 Linux 6.18.54.1, GCC 13.3.0, Clang 18.1.3, TCC 0.9.28rc (`9735f06a…`), OpenSSL 3.0.13, Node v18.19.1, Python 3.12.3, QEMU-AArch64 8.2.2.
+
+## Evidence provenance correction — R19, 2026-11-28
+
+Sections 1–3 and the baseline comparisons in sections 4–7 retain the November 17
+planning record. Their original fixture sources and complete raw measurements
+have not been recovered. **All numbers, sweep counts, output-equality statements,
+rankings, and defect observations in that record are historical and unverified
+for the current tree.** An artifact hash identifies bytes; it does not recover
+an absent workload or prove its reported timing. Hardware ceilings and acceptance
+budgets remain goals, subject to the actual workload and security requirements.
+
+Current, independently authored workloads qualify only their named source bytes,
+input sizes and output oracles. They do not close missing November 17 rows, even
+when names match. Later dated sections and source-pinned evidence (including the
+T1/T2/T3 reports below) retain their recorded date and scope; no historical value
+is promoted to current certification. See [R19 evidence policy](docs/R19_EVIDENCE_POLICY.md)
+and [verification](VERIFICATION.md) for the provenance boundary.
+
 ## Live closeout addendum — 2026-11-28
 
 The acceptance floor remains strict W^X, NX stack, PIE/ASLR, and the platform-specific control-flow protections already required above. A smaller artifact is never accepted by weakening those properties. The current main CI run `46092054306` was queued when this addendum was written; run `46089913636` on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2` is not current certification. The `p_align=1` tiny-output idea is not an accepted security tradeoff or a row in this plan. Current artifact results belong in the verification matrix and ledger, not in historical plan estimates.
@@ -51,10 +70,10 @@ until compiler initialization is reduced without changing generated behavior.
 
 ---
 
-## 1. Verified Live Baseline
+## 1. Historical November 17 Baseline — Unverified Fixtures
 
-### 1.1 Locked Artifacts
-| Artifact | Size (B) | SHA-256 | Current Role & Status |
+### 1.1 Historical Artifact Identities
+| Artifact | Size (B) | SHA-256 | Reported Historical Role & Status |
 |---|---:|---|---|
 | `compilers/linux/compiler` | 76,324 | `bffcd1f7eb5356ed743e84bda21c750c03fb95942b8969b400b8c44ad735aa56` | Promoted Linux x86-64 Part 1 (`ET_EXEC` RWE, `~3.69–4.13 ms` self-compile) |
 | `tools/fast/native_core.sov` | 70,409 | `7aea1a555aac25c330bf2eb3a4b9a5c4b90d3e10b7b86e36d0b232ad5f550402` | Shared single-pass core (`compilers/linux/compiler.sov` identical) |
@@ -64,7 +83,7 @@ until compiler initialization is reduced without changing generated behavior.
 | `sovren-assembler/sa` | 79,218 | `e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86` | Locked assembler reference (`2.52–3.31 ms`, 64-byte AVX2 `scan_a`) |
 | `compilers/linux/compiler.old-cport` | 320,304 | `4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7` | Legacy optimizer-rich x86-64 baseline (faster execution on `fnv`/`lcg`/`binary-trees`) |
 
-### 1.2 Translation Speed & Profile (Warm OS Cache, Pinned Fresh Processes)
+### 1.2 Historical Translation Reports (Original Fixtures Unrecovered)
 | Harness / Target | Bytes | Min ms | Median ms | Throughput | Notes |
 |---|---:|---:|---:|---:|---|
 | Empty static `SYS_exit(0)` (C launcher / `timeit`) | ~176–364 | 0.117 | **0.122–0.214** | — | Hard process launch OS floor |
@@ -81,7 +100,7 @@ until compiler initialization is reduced without changing generated behavior.
 **`perf stat` (`bffcd1f7…` self-compile, 5 runs):** `19,607,613` cycles · `31,191,521` instructions (**IPC `1.59`**) · `3.08%` branch misses · **`39.80%` cache misses** · `302` minor faults (inside one `64 MiB` `MADV_NOHUGEPAGE` arena) · `10` syscalls (`2` read `70,409 B + EOF`, `2` open/close, `1` mmap, `1` madvise, `1` writev, `1` execve).  
 **Symbolized Hotspots (`perf record`, 691 samples):** `main` (`0x412784`, line `2840`, `36.66%` global/table probe) · `compile_src` (`0x410c53`, line `2620`, `28.83%`) · `body_line` (`0x410db7`, line `2633`, `26.34%` line/comment scan) · `stmts_run` (`0x411168`, line `2663`, `26.16%` byte scan) · `stmt_at` (`0x40df83`, line `2133`, `~10%`). *(Call-tree shares overlap.)*
 
-### 1.3 Execution Speed Matrix (Verified Outputs Byte-Equal Unless Flagged)
+### 1.3 Historical Execution Reports (Unverified Timings and Output Equality)
 
 | Workload | `bffcd1f7…` (ms) | `old-cport` (ms) | `gcc -O3` (ms)* | `clang -O3` (ms)* | `tcc` (ms) | `Node V8` (ms) | `Python 3` (ms) | `bffcd1f7` / `gcc` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -123,7 +142,7 @@ until compiler initialization is reduced without changing generated behavior.
 \* `div`..`int print`, `array_sum`, `loopsum`, `sort 1M`, `f64 math`, `buf` used `gcc -O3 -march=native -mtune=native -flto` (`+ -lm`); `lcg`..`startup` used `gcc -O3` with `volatile` guards preventing hoisting/DCE. † Crypto C twins used `libcrypto.so.3` (OpenSSL 3.0.13) + hand C ChaCha20; SHA-256 and AES outputs mismatch standard (`N49`/`N50`).  
 **ARM64 (QEMU) & Wasm32 (Node WASI):** `fib(35)`, `lcg`, `tak`, `fnv`, `sortqs` all produced exact matching outputs (`fib` 608 / 2,102 ms; `lcg` 2.14 / 9.64 s; `fnv` 3.82 / 10.76 s; `sortqs` 5.03 / 6.75 s; `strcat` >20 s timeout).
 
-### 1.4 Lightness, Privacy & Security Baseline
+### 1.4 Historical Lightness, Privacy & Security Reports
 - **Binary Sizes:** Empty `364 B` · `hello.sov` `622 B` · `lcg` `497 B` · `matmul` `9,133 B` · `fnv` `12,469 B` · `f64` `30,155 B` · Linux compiler `76,324 B` · ARM64 compiler `115,068 B` (`hello` `672 B`) · Wasm `fib` `11,516 B` (`fnv` `92,983 B`) · Windows `hello.exe` `1,817 B` · Full `library/` (`243` files): `2.37 MB` · Minimal compiler+runtime: `83,736 B`.
 - **DCE Audit (`N36`):** Unused `use string` adds **`+11,860 B`** (`364 → 12,224 B`); unused `use f64` adds **`+18,748 B`** (`364 → 19,112 B`).
 - **Peak RSS:** `startup`/`lcg`/`f64`/`autores` **`264 KiB`** (`15` minor faults) · Compiler `8,192 KiB` · `fnv` `32,768 KiB` · `alloc` `31,232 KiB` · `strcat` **`2.54 GB`** (no `_sov_free` reuse).
@@ -133,9 +152,9 @@ until compiler initialization is reduced without changing generated behavior.
 
 ---
 
-## 2. Exact Hardware & Spec Ceilings (Targets to Push To)
+## 2. Planning Estimates for Hardware & Spec Ceilings
 
-| Pillar | Hardware / Spec Limit on This Host (i3-10100 @ 3.60 GHz) | Current `bffcd1f7…` | Master-Plan Target |
+| Pillar | Hardware / Spec Limit on This Host (i3-10100 @ 3.60 GHz) | Historical unverified `bffcd1f7…` report | Master-Plan Target |
 |---|---|---|---|
 | **Translation Speed** | Empty OS floor `0.12–0.21 ms`; `mmap` + `~10` syscalls + single-pass AVX2 scan/flat-encode (`~3–6 cyc/B` → `~0.6–1.2 ms` floor on `70 KB`) | `3.69–4.13 ms` (`19.61M` cycles, `39.8%` cache miss, `read()`) | **`<= sa` everywhere** (`<= 2.5–3.3 ms` self-compile, `>= 50 MB/s` across x86-64/ARM64/Wasm32) |
 | **Execution Speed** | `lcg` `~3 cyc/iter` (`~0.17 s`); `fnv` `~3 cyc/B` (`~14 ms`); `str/mem` DDR4 `~42.7 GB/s` / L1 `~166 GB/s`; `matmul` AVX2 `8 MAC/cyc`; `f64` SSE2/AVX2+FMA; `div` IDIV `~20–30 cyc` | `14.77×` geomean slower than `gcc -O3` (`str/mem 44.9×`, `fnv 20.4×`, `f64 1,818×`, `strcat 16,516×`) | **Staged gates, no universal shortcut:** integer/string/memory kernels `<= 1.0× gcc`; f64/math `<= 1.2×`; crypto `<= 2×` OpenSSL/C; concurrency linear to 8 threads; every kernel roofline-checked. No regression on any defined row. |
@@ -146,9 +165,9 @@ until compiler initialization is reduced without changing generated behavior.
 
 ---
 
-## 3. Complete Repo Sweep & Verified Defect Ledger (`N01–N50`)
+## 3. Historical Sweep Reports & Defect Ledger (`N01–N50`)
 
-### 3.1 Repo Sweep Coverage (`100%` Swept, Zero Sampling)
+### 3.1 Reported Historical Coverage (No Current Qualification)
 - **233 Conformance Cases:** `134` pass · `12` reject_ok · **`65` compile_refuse** (`try`, `repeat`, `fn ptr`, `unsafe`, bitwise/compound, `immutable`) · **`18` run_mismatch** (`short-circuit`, wrap overflow, quotes/escapes, `c07_argv`, text returns, `stop`/`forever` rc=1) · **`4` SIGFPE crashes** (`div-zero`/`div-overflow`).
 - **82 Part 1 Workloads:** `59` pass (`<5 s`) · `5` slow/OOM (`fpbattery`, `fpwide`, `mand`, `strcat 13.9s / 2.54 GB`, `lcg64 6.7s`) · `18` refuse.
 - **131 `tests/*.sov` Files:** `89` pass · `31` refuse · `5` timeout · **`1` crash (`library_collections_smoke.sov` SIGSEGV)** · `5` intentional exit/target-specific tests.
@@ -156,7 +175,7 @@ until compiler initialization is reduced without changing generated behavior.
 - **40 `compilers/` Drivers:** `39` emit artifacts (`1` `qnx` fails missing `/usr/bin/qcc`), only `1` (`linux`) runs correctly on host (`8` foreign ELF SIGSEGV, `sovrenos` silent exit 0, `29` foreign formats unexecuted on Linux).
 - **15 Semantics:** `15/15` compile, `14/15` run (`no_main` intentional rc 7). **8/8 `autores`** pass (`264 KiB`). **131,073 locals** pass (`105.8 ms`). **`transpilers/` (`HEAD`):** `57` files / `28` legacy adapter shims pointing at absent targets (removed from disk; unused).
 
-### 3.2 Complete Defect Ledger (`N01–N50`)
+### 3.2 Historical Defect Observations (`N01–N50`)
 
 **Critical (Blockers)**
 - **N02** (`native_core.sov:2788-2804`, ARM64 `342b582c`): All ELF outputs emit single `ET_EXEC` **`RWE`** segment, no `PT_GNU_STACK`, no PIE/ASLR.
@@ -260,15 +279,20 @@ Build a test-only artifact from the same source:
 Measure on the same host, fresh process, pinned CPU, zero persistent cache:
 
 ```text
-T_current = current bffcd1f7 self-compile
+T_historical = unverified November 17 bffcd1f7 self-compile
 T_noopt   = new compiler.noopt self-compile
 T_opt     = new production compiler self-compile
 T_sa      = sa self-assemble
 
-T_noopt - T_current = front-end/IR overhead
+T_noopt - T_historical = front-end/IR overhead
 T_opt - T_noopt     = optimization cost
 T_opt <= T_sa       = translation-parity target
 ```
+
+The unrecovered historical timing cannot serve as a current subtraction input.
+Re-measure a pinned baseline and both controls on identical source bytes before
+attributing overhead; this formula is retained only as the original plan.
+
 
 Per-pass timers and `perf` identify expensive passes. Make them cheaper by implementation, for example:
 
@@ -302,9 +326,9 @@ If a pass cannot be made cheap enough, execution quality wins and the translatio
 
 3. **Benchmark Integrity Suite (All 16 Goose Workloads + Full Domains):**
    Track via a unified `/tmp`-isolated `exec_gate.py` comparing against `gcc -O3 -march=native -flto` and `clang -O3 -march=native -flto` across all 25+ measured kernels **plus** all 16 Goose-style systems workloads (`sum`, `push`, `strlist`, `records`, `tree`, `interp`, `graph`, `words`, `particles`, `sexp`, `lru`, `scene`, `calc`, `bintrees`, `respond`, `blur`), plus regex, LZ4-style compression, HTTP/TLS throughput, and multi-thread contention.
-   - **Corpus prerequisite:** those 16 source files are not present in the repository. Wave 0 must source or define them, add matching C/JS/Python twins, pin exact algorithms/sizes, record expected outputs, and add per-test timeouts before any Goose row can be marked verified.
+   - **Historical corpus prerequisite:** the original November 17 sources remain unrecovered. Independently authored Goose sources now exist; each needs matching C/JS/Python twins, pinned algorithms/sizes, expected outputs, and per-test timeouts for qualification of its own source bytes.
 
-**Goose-16 working definitions** (labels only; no official source or provenance in this checkout):
+**Historical Goose-16 working definitions** (planning labels; original November 17 sources unrecovered):
 
 | Name | Intended workload |
 |---|---|
@@ -325,7 +349,7 @@ If a pass cannot be made cheap enough, execution quality wins and the translatio
 | `respond` | request/response or HTTP-style handler |
 | `blur` | image blur / convolution kernel |
 
-These are **not verified specifications**. Wave 0 must pin exact source, algorithm, input size, expected output, timeout, and C/JS/Python twins for every row. Until then, the Goose rows are labels, not measurements.
+These are **historical planning labels, not recovered November 17 specifications**. Each current independently authored workload must pin exact source, algorithm, input size, expected output, timeout, and C/JS/Python twins for every row. Only its dated, source-pinned report can qualify a current Goose workload; these historical rows remain unverified.
 
 #### 4A.4 Roofline Gates
 
@@ -413,15 +437,15 @@ All additions parse inline in the existing single-pass frontend (zero multi-pass
 
 ---
 
-## 6. Cross-Language Scorecard (1–10) & How Sovren Beats Every Language
+## 6. Historical Cross-Language Estimates and Planning Targets
 
-*Exact criteria: **T** 320 KB fresh compile (`10 <=5 ms`); **E** geomean vs `gcc -O3 -march=native` (`10 <=1.0x`); **S** empty startup (`10 <=0.3 ms`); **L** hello bytes & RSS (`10 <=1 KB & 264 KiB`); **P** zero telemetry/metadata (`10` clean); **Sec** W^X/ASLR/bounds/CT/atomics (`10` full); **X** modern types/ADTs/generics/async/FFI; **Tool** CLI/diagnostics/fmt/LSP/debugger/libs.* *(Note: `Sovren`, `sa`, `C/C++`, `Python`, `Node` are live-measured; other rows are design-level capability estimates since those toolchains are absent on host. **10/10 is the target, not a verified current score; the `Post-Master-Plan target` row is a goal, not a claim.**)*
+*Exact criteria: **T** 320 KB fresh compile (`10 <=5 ms`); **E** geomean vs `gcc -O3 -march=native` (`10 <=1.0x`); **S** empty startup (`10 <=0.3 ms`); **L** hello bytes & RSS (`10 <=1 KB & 264 KiB`); **P** zero telemetry/metadata (`10` clean); **Sec** W^X/ASLR/bounds/CT/atomics (`10` full); **X** modern types/ADTs/generics/async/FFI; **Tool** CLI/diagnostics/fmt/LSP/debugger/libs.* *(Note: `Sovren`, `sa`, `C/C++`, `Python`, `Node` values were reported in the unverified historical fixture record; other rows are design-level capability estimates since those toolchains are absent on host. **10/10 is the target, not a verified current score; the `Post-Master-Plan target` row is a goal, not a claim.**)*
 
 ### 6A. Major Competing Languages (Direct Matrix)
 
 | Language | T | E | S | L | P | Sec | X | Tool | What Beats Sovren Today & Exact Closing Move |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Sovren (Current `bffcd1f7…`)** | **8** | **5** | **10** | **9** | **8** | **3** | **4** | **2** | Baseline (`3.7–4.1 ms` self, `14.8×` geomean, `364 B`, `RWE`, no DCE/regs/f64/TLS) |
+| **Sovren (Historical unverified `bffcd1f7…`)** | **8** | **5** | **10** | **9** | **8** | **3** | **4** | **2** | Baseline (`3.7–4.1 ms` self, `14.8×` geomean, `364 B`, `RWE`, no DCE/regs/f64/TLS) |
 | **Sovren (Post-Master-Plan target)** | **10** | **10** | **10** | **10** | **10** | **9** | **9** | **8** | **Target scores, not verified results**; across Waves 1–9 below (automatic, zero flag clutter) |
 | **Assembly (`sa`)** | 9 | 8 | 10 | 10 | 10 | 2 | 2 | 4 | **Beats Sovren on T (`2.5–3.3 ms`) & cache locality.** Close via AVX2 `native_core` lexer + `mmap` + compact symbol table. |
 | **C (`gcc -O3` / `clang -O3`)** | 2 | 10 | 9 | 7 | 8 | 3 | 5 | 10 | **Beats on E (`14.8×` faster) & Tooling.** Close via regalloc, inlining, native `f64`, AVX2 kernels/auto-vec, FFI, LSP/debugger. |
@@ -433,7 +457,7 @@ All additions parse inline in the existing single-pass frontend (zero multi-pass
 | **Odin** | 4 | 9 | 9 | 8 | 8 | 6 | 7 | 5 | **Beats on E, Sec, X, Tool.** Close via typed structs/slices/vectors + regalloc/inlining while winning startup/size/translation. |
 | **Goose** | 5 | 9 | 8 | 8 | 8 | 8 | 7 | 5 | **Beats on arena+BCE loop speed (`blur`/`bintrees`/`particles`).** Close via fixed `keep()`/`rt.sov` arenas + BCE + auto-vec + structs/enums. |
 | **Julia** | 2 | 9 | 1 | 1 | 6 | 8 | 8 | 8 | **Beats on FP/numerical speed.** Close via native `f64`/AVX2+FMA + typed arrays/matrices while winning startup 100×. |
-| **JS / TS (Node V8)** | 5† | 3 | 2 | 1 | 3 | 7 | 8 | 10 | **Beats on X, Tool, async/Web (`bffcd1f7` already beats Node 4–13× on `JSON`/`CSV`/`matmul`/`bintrees`!).** Close via Wasm native emitter + TS-grade LSP. |
+| **JS / TS (Node V8)** | 5† | 3 | 2 | 1 | 3 | 7 | 8 | 10 | **Historical capability estimates; the reported Node timing ratios have no recovered original fixtures.** Close via Wasm native emitter + TS-grade LSP. |
 | **Python 3** | 5† | 1 | 2 | 1 | 4 | 8 | 8 | 10 | **Beats on X, Tool, ecosystem.** Close via REPL + C FFI + library ecosystem. |
 | **Java / C#** | 4† | 4 | 1 | 1 | 4 | 8 | 9 | 10 | **Beats on Sec, X, Tool.** Close via safe memory/ADTs/concurrency/LSP while winning binary size/startup/RSS by orders of magnitude. |
 
@@ -451,7 +475,7 @@ All additions parse inline in the existing single-pass frontend (zero multi-pass
 
 ---
 
-## 7. Ordered Execution Waves & Hard Gates
+## 7. Original Execution Waves & Acceptance Goals (Historical Planning)
 
 Execute strictly in order; **no wave advances without passing every gate on fresh processes (zero cache)**:
 
