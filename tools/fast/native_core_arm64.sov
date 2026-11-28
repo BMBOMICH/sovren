@@ -245,7 +245,7 @@ IR_VLU_AT: 330600000
 IR_VLOC_AT: 331200000
 IR_ROCC_AT: 331600000
 IR_VMAX: 74000
-LAR_REGN: 16
+LAR_REGN: 24
 lat_mask: 0
 IVAL_DUMP: 0
 # per-open-block IR state: the pending branch row and the condition value id
@@ -7601,13 +7601,11 @@ lir_a_ivstats f n:
     print lai_live
   return 0
 
-# P2.4 commit 1, ARM64 -- the same exact-lifetime scan as x86-64.  The pool is
-# x3..x8 (x0 accumulates, x1 and x2 carry operands, x9 holds the data address,
-# x10 the canary cookie, x29/x30 and sp the frame) plus the callee-saved bank
-# x19..x28 a call-crossing value can live in: a call loads its arguments into
-# x0..x7 and the bl erases x0..x17, so a value that must survive one keeps a
-# register the prologue saves and the epilogue restores.  Memory rows sequence
-# through x0/x1/x2 only, so they no longer bar allocation.
+# T6 extends the exact-lifetime ARM64 allocator: x3..x8 and x11..x18 are
+# caller-saved homes for intervals that do not cross a call; x19..x28 hold
+# call-crossing values (and any remaining pressure). x0..x2 are operation
+# operands, x9 is the address scratch, and x10 is the canary cookie. A call
+# kills x0..x18, so a crossing interval starts in the callee-saved bank.
 lir_a_argscan f n:
   # The exact last use of an argument-table value is the row that consumes it,
   # not the end of the task; the walk follows each row's chain from its tail
@@ -7651,7 +7649,7 @@ lir_a_take i d e n:
   as long as lat_s < lat_e
     lat_o: band(peek_i64(ir_base + lat_s * 16,0),255)
     if lat_o is IROP_CALL or lat_o is IROP_CALL_AT
-      lat_need: 6
+      lat_need: 14
     lat_s: lat_s + 1
   lat_r: lat_need
   lat_free: 0 - 1
@@ -7663,8 +7661,8 @@ lir_a_take i d e n:
   if lat_free >= 0
     poke_i32(arena + IR_VLOC_AT,d * 4,lat_free + 1)
     poke_i64(arena + IR_ROCC_AT,lat_free * 8,d)
-    if lat_free >= 6
-      lat_mask: bor(lat_mask,bshl(1,lat_free - 6))
+    if lat_free >= 14
+      lat_mask: bor(lat_mask,bshl(1,lat_free - 14))
   return 0
 # Step 5: one back edge at row j.  A value defined before the edge's head and
 # used at or after the head is re-read on every later iteration while its
@@ -7797,11 +7795,11 @@ lir_a_coalesce_slot f lt be s:
     if lcs_o is IROP_JMP
       return 0
     lcs_c: lcs_c + 1
-  # the top bank slots first, so take() keeps the low ones it has always
-  # preferred: x19..x28 are pool 6..15, chains take the high entries
+  # the high callee-saved slots first; caller-saved homes remain available
+  # to ordinary intervals, and loop-carried chain values preserve x19..x28.
   lcs_r: 0 - 1
-  lcs_c: 15
-  as long as lcs_c >= 8
+  lcs_c: 23
+  as long as lcs_c >= 14
     if band(bshr(lco_used,lcs_c),1) is 0
       lcs_r: lcs_c
       lcs_c: 7
@@ -7836,7 +7834,7 @@ lir_a_coalesce_slot f lt be s:
   poke_i64(arena + IR_VDEF_AT,lcs_w * 8,lcs_pre)
   poke_i64(arena + IR_VLU_AT,lcs_w * 8,be)
   poke_i64(arena + IR_ROCC_AT,lcs_r * 8,lcs_w)
-  lat_mask: bor(lat_mask,bshl(1,lcs_r - 6))
+  lat_mask: bor(lat_mask,bshl(1,lcs_r - 14))
   lcs_j: lt
   as long as lcs_j <= be
     lcs_w0: peek_i64(ir_base + lcs_j * 16,0)
@@ -8009,36 +8007,55 @@ lir_a_get2 v:
 lir_a_vreg v:
   lvr_l: peek_i32(arena + IR_VLOC_AT,v * 4)
   if lvr_l > 6
-    return lvr_l + 12
+    return lvr_l + 4
   if lvr_l > 0
     return lvr_l + 2
   return 0
-# one str/ldr per saved register, addressed off sp into the save area the
-# prologue carved at the bottom of the frame.  The offset counts set bits, not
-# register positions, so a mask with a hole still lands inside the area the
-# popcount rounded out.
+# Save/restore adjacent callee-saved registers with paired accesses. The
+# frame packs live registers densely; holes in the register mask fall back to
+# a single access without changing the slot order or frame size.
 lat_mask_save:
-  # str x(19+j), [sp, #(8*p)] = 0xF9000000 | (p << 10) | (31 << 5) | (19 + j);
-  # the decimal bases are written out because a three-term expression may not
-  # appear inside a call argument
   lms_j: 0
   lms_p: 0
   as long as lms_j < 10
     if band(bshr(lat_mask,lms_j),1) is 1
-      lms_w: 4177527795 + lms_p * 1024
-      emit4(lms_w + lms_j)
-      lms_p: lms_p + 1
+      if lms_j + 1 < 10
+        if band(bshr(lat_mask,lms_j + 1),1) is 1
+          # stp x(19+j),x(20+j),[sp,#(8*p)]
+          lms_w: 2835349504 + lms_p * 32768 + (20 + lms_j) * 1024 + 1011 + lms_j
+          emit4(lms_w)
+          lms_p: lms_p + 2
+          lms_j: lms_j + 1
+        if not
+          lms_w: 4177527795 + lms_p * 1024
+          emit4(lms_w + lms_j)
+          lms_p: lms_p + 1
+      if not
+        lms_w: 4177527795 + lms_p * 1024
+        emit4(lms_w + lms_j)
+        lms_p: lms_p + 1
     lms_j: lms_j + 1
   return 0
 lat_mask_restore:
-  # ldr x(19+j), [sp, #(8*p)] = 0xF9400000 | (p << 10) | (31 << 5) | (19 + j)
   lmr_j: 0
   lmr_p: 0
   as long as lmr_j < 10
     if band(bshr(lat_mask,lmr_j),1) is 1
-      lmr_w: 4181722099 + lmr_p * 1024
-      emit4(lmr_w + lmr_j)
-      lmr_p: lmr_p + 1
+      if lmr_j + 1 < 10
+        if band(bshr(lat_mask,lmr_j + 1),1) is 1
+          # ldp x(19+j),x(20+j),[sp,#(8*p)]
+          lmr_w: 2839543808 + lmr_p * 32768 + (20 + lmr_j) * 1024 + 1011 + lmr_j
+          emit4(lmr_w)
+          lmr_p: lmr_p + 2
+          lmr_j: lmr_j + 1
+        if not
+          lmr_w: 4181722099 + lmr_p * 1024
+          emit4(lmr_w + lmr_j)
+          lmr_p: lmr_p + 1
+      if not
+        lmr_w: 4181722099 + lmr_p * 1024
+        emit4(lmr_w + lmr_j)
+        lmr_p: lmr_p + 1
     lmr_j: lmr_j + 1
   return 0
 
@@ -15160,29 +15177,39 @@ emit_arm_kernels:
   ak_base: clen
   emit4(3573752927)
   emit4(4043309151)
-  emit4(1409287053)
+  emit4(1409287373)
   emit4(3942711327)
-  emit4(1409286568)
-  emit4(4043325535)
+  emit4(1409286728)
+  emit4(4043341919)
   emit4(1409286307)
+  emit4(2898330656)
+  emit4(2894136320)
+  emit4(3506470978)
+  emit4(402653179)
+  emit4(4043325535)
+  emit4(1409286275)
   emit4(1019282464)
   emit4(1015088128)
   emit4(3506454594)
-  emit4(402653179)
-  emit4(3019899490)
+  emit4(3019899650)
   emit4(943723555)
   emit4(939529219)
   emit4(4043310146)
   emit4(1426063265)
-  emit4(335544334)
+  emit4(335544339)
   emit4(2332164096)
   emit4(2332164129)
-  emit4(4043325535)
+  emit4(4043341919)
   emit4(1409286307)
+  emit4(2919171104)
+  emit4(2914976768)
+  emit4(3506470978)
+  emit4(402653179)
+  emit4(4043325535)
+  emit4(1409286275)
   emit4(1021250592)
   emit4(1017056256)
   emit4(3506454594)
-  emit4(402653179)
   emit4(3019899042)
   emit4(945814563)
   emit4(941620227)
@@ -15192,13 +15219,17 @@ emit_arm_kernels:
   emit4(3596551104)
   emit4(3573752927)
   emit4(4043309151)
-  emit4(1409286509)
+  emit4(1409286637)
   emit4(1308691488)
-  emit4(4043325535)
+  emit4(4043341919)
   emit4(1409286275)
+  emit4(2894135296)
+  emit4(3506470978)
+  emit4(402653180)
+  emit4(4043325535)
+  emit4(1409286243)
   emit4(1015088128)
   emit4(3506454594)
-  emit4(402653180)
   emit4(3019899010)
   emit4(939529217)
   emit4(4043310146)
@@ -15359,7 +15390,7 @@ emit_arm_kernels:
   emit4(2902459392)
   emit4(3596551104)
   arm_copy_addr: ak_base + 0
-  arm_set_addr: ak_base + 128
+  arm_set_addr: ak_base + 168
   arm_crc_addr: clen
   a64_push(0)
   dummy: arm_cap(7)
@@ -15369,8 +15400,8 @@ emit_arm_kernels:
   emit4(3019898884)
   ak_hw: clen
   emit4(335544320)
-  a64_patch26(ak_hw,ak_base + 188)
-  a64_patch_cbz(ak_crc_soft,ak_base + 248)
+  a64_patch26(ak_hw,ak_base + 244)
+  a64_patch_cbz(ak_crc_soft,ak_base + 304)
   arm_sha_addr: clen
   a64_push(0)
   dummy: arm_cap(6)
@@ -15380,7 +15411,7 @@ emit_arm_kernels:
   emit4(3019898884)
   ak_sha_hw: clen
   emit4(335544320)
-  a64_patch26(ak_sha_hw,ak_base + 316)
+  a64_patch26(ak_sha_hw,ak_base + 372)
   a64_patch_cbz(ak_sha_soft,sw_sha_addr)
   return 0
 

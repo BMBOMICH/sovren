@@ -1371,3 +1371,17 @@ P5.10 is the cheapest 10× in developer productivity: today `readelf -S` says *"
 5. Phase 5 only after 2 and 3.
 
 **Primary risk:** compile-time regression. There is no `-O0` escape hatch by design, so the CI row must fail on any regression of the single mode (0.6 ms hello, 5.5 ms/1 kLOC, ≥30 MB/s self-build). **Second risk:** Phase 3's dynamic regions could break the byte-identical self-build; keep the fixed-layout switch and test it in CI on every commit.
+
+
+## 2026-11-28 — T6 ARM64 execution code generation
+
+T6 widens the ARM64 exact-lifetime allocation pool with x11–x18 for values
+that do not cross calls, keeps call-crossing values in x19–x28, pairs adjacent
+callee-save operations, and uses 32-byte NEON copy/set loops. The shipped
+AArch64 image reaches a byte-identical four-generation fixed point. Pinned
+three-run QEMU evidence shows 1.261x on the call-pressure proxy and 0.951x on
+the 1 MiB copy/set proxy, with identical output. The latter is not a measured
+gain, and QEMU does not establish native ARM64 parity. Bootstrap, optimizer,
+NEON memory, and kernel embedding checks passed. Native ARM64 lane status and its run ID will be recorded in
+`tools/fast/evidence/T6-2026-11-28.json`; the existing lane measures hello
+and self-build timing rather than execution parity.

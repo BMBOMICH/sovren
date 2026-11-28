@@ -12,37 +12,49 @@ sov_arm_copy:
     cmp x0,x1
     b.hi 4f
 1:
-    cmp x2,#16
+    cmp x2,#32
     b.lo 2f
+    ldp q0,q1,[x1],#32
+    stp q0,q1,[x0],#32
+    sub x2,x2,#32
+    b 1b
+2:
+    cmp x2,#16
+    b.lo 3f
     ldr q0,[x1],#16
     str q0,[x0],#16
     sub x2,x2,#16
-    b 1b
-2:
-    cbz x2,9f
 3:
+    cbz x2,9f
+5:
     ldrb w3,[x1],#1
     strb w3,[x0],#1
     subs x2,x2,#1
-    b.ne 3b
+    b.ne 5b
     b 9f
 4:
     add x0,x0,x2
     add x1,x1,x2
-5:
+6:
+    cmp x2,#32
+    b.lo 7f
+    ldp q0,q1,[x1,#-32]!
+    stp q0,q1,[x0,#-32]!
+    sub x2,x2,#32
+    b 6b
+7:
     cmp x2,#16
-    b.lo 6f
+    b.lo 8f
     ldr q0,[x1,#-16]!
     str q0,[x0,#-16]!
     sub x2,x2,#16
-    b 5b
-6:
+8:
     cbz x2,9f
-7:
+10:
     ldrb w3,[x1,#-1]!
     strb w3,[x0,#-1]!
     subs x2,x2,#1
-    b.ne 7b
+    b.ne 10b
 9:
     mov x0,#0
     ret
@@ -52,17 +64,22 @@ sov_arm_set:
     b.le 4f
     dup v0.16b,w1
 1:
-    cmp x2,#16
+    cmp x2,#32
     b.lo 2f
-    str q0,[x0],#16
-    sub x2,x2,#16
+    stp q0,q0,[x0],#32
+    sub x2,x2,#32
     b 1b
 2:
-    cbz x2,4f
+    cmp x2,#16
+    b.lo 3f
+    str q0,[x0],#16
+    sub x2,x2,#16
 3:
+    cbz x2,4f
+5:
     strb w1,[x0],#1
     subs x2,x2,#1
-    b.ne 3b
+    b.ne 5b
 4:
     mov x0,#0
     ret
