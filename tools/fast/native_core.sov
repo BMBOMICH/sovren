@@ -8734,7 +8734,7 @@ legacy_do_call wp wl:
   dummy: ex_check()
   tx_type: peek_i32(arena + TX_RESULT,id * 4)
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 # Wrap builtins with a literal right operand: keep the left value in rax and
@@ -11587,9 +11587,9 @@ cfg_dominators:
 # otherwise point at bytes the allocator hands out again.  This is the true
 # cause of the "parameter lost in recursion" fixture - the parameter arrived
 # intact; the node it was written into had been bumped back and reused.
-# NOTE: this language has no shadowing - a declaration of a name that is also a
-# top-level global updates that global - so the locals below are unique on
-# purpose (bpw_*), and the keywords are matched byte-wise, no calls.
+# Task-local/parameter bindings win over globals. A fresh assignment to an
+# existing global updates that global, so these fresh locals use unique
+# spellings (bpw_*). Keywords are matched byte-wise, without calls.
 body_publishes bpw0:
   bpw_c: bpw0
   bpw_g: 0
@@ -11770,6 +11770,12 @@ open_task q wl np_pos colon ln:
     p3_code_room(4096)
     pw: word_len(a, colon)
     if pw > 0
+      # Parameters introduce task-local bindings. A repeated spelling would
+      # leave an unreachable slot and silently select the first argument.
+      if p3_loc_find(src + a,pw) >= 0
+        bad: 1
+        bad_at: a
+        return 0
       s: loc_new(src + a, pw)
       ta: skip_space(a + pw,colon)
       tr: tx_read_type(ta,colon)
@@ -31638,6 +31644,8 @@ tx_scalar q n:
       return 7
     if str_eq(src + q,"i64",3) is 1
       return 0
+    if str_eq(src + q,"f16",3) is 1
+      return 8
     if str_eq(src + q,"f32",3) is 1
       return 9
     if str_eq(src + q,"f64",3) is 1
@@ -31775,7 +31783,7 @@ tx_type_end q lim:
 tx_size t:
   if t is 1 or t is 5
     return 1
-  if t is 2 or t is 6
+  if t is 2 or t is 6 or t is 8
     return 2
   if t is 3 or t is 7 or t is 9
     return 4
@@ -31867,7 +31875,7 @@ tx_convert t:
     if literal is 0 and from is not 4
       test_rax()
       dummy: tx_jcc(121)
-  if t < 9
+  if t < 8
     if ex_k is 1 or from >= 32
       return tx_error()
     if (t is 0 or t >= 5) and from is 4
@@ -31875,7 +31883,7 @@ tx_convert t:
       dummy: tx_jcc(121)
     dummy: tx_range(t)
     ex_k: 0
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     if from >= 32
       return tx_error()
     if ex_k is 0
@@ -31914,6 +31922,9 @@ tx_convert t:
       clen: clen + 2
     if t is 9
       dummy: tx_round()
+    if t is 8
+      dummy: tx_pack16()
+      dummy: tx_widen16()
     ex_k: 1
   tx_type: t
   ep: ep + 1
@@ -32018,6 +32029,9 @@ tx_array:
   ex_k: 0
   return 0
 tx_load t:
+  if t is 8
+    w3(15,183,0)
+    dummy: tx_widen16()
   if t is 1
     w3(15,182,0)
   if t is 5
@@ -32050,11 +32064,15 @@ tx_load t:
     poke_byte(code,clen + 1,192)
     clen: clen + 2
   ex_k: 0
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     ex_k: 1
   tx_type: t
   return 0
 tx_write t:
+  if t is 8
+    dummy: tx_pack16()
+    w3(102,137,2)
+    return 0
   # Value rax, destination rdx. Width comes exclusively from the lvalue type.
   if tx_owned(t) is 1
     dummy: tx_push()
@@ -32368,17 +32386,34 @@ apply_op op lvl:
   dummy: rhs_rcx()
   return tx_binary(t,op)
 tx_binary t op:
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     if op is not 16 and op is not 17 and op is not 18 and op is not 19
       if op < 3 or op > 10
         return tx_error()
     dummy: ir_rec_bin(op,1,1)
-    dummy: flt_op(op,1,1)
+    if (t is 8 or t is 9) and op >= 16
+      # Operands are exact binary64 carriers; arithmetic itself is binary32.
+      dummy: emit_hex("66480f6ec066480f6ec9f20f5ac0f20f5ac9",18)
+      opcode: 88
+      if op is 17
+        opcode: 92
+      if op is 18
+        opcode: 89
+      if op is 19
+        opcode: 94
+      w3(243,15,opcode)
+      poke_byte(code,clen,193)
+      clen: clen + 1
+      dummy: emit_hex("f30f5ac066480f7ec0",9)
+      ex_k: 1
+    if not
+      dummy: flt_op(op,1,1)
     if op >= 3 and op <= 10
       tx_type: 0
       return 0
-    if t is 9
-      dummy: tx_round()
+    if t is 8
+      dummy: tx_pack16()
+      dummy: tx_widen16()
     tx_type: t
     return 0
   dummy: ir_rec_bin(op,0,0)
@@ -32627,7 +32662,7 @@ tx_bind_arm depth index:
   dummy: tx_load(0)
   tx_type: t
   ex_k: 0
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     ex_k: 1
   s: loc_new(src + q,n)
   poke_i32(arena + TX_LOCAL,s * 4,t)
@@ -32924,7 +32959,7 @@ tx_invoke slot callable:
   dummy: ex_check()
   tx_type: peek_i32(arena + TX_RESULT,id * 4)
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 
@@ -33221,7 +33256,7 @@ ex_except q lim:
   dummy: patch_at(matches)
   slot: loc_new(src + a,n)
   poke_i32(arena + TX_LOCAL,slot * 4,t)
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     poke_byte(loc_t,slot,2)
   tx_epoch: tx_epoch + 1
   poke_i64(record,16,tx_epoch)
@@ -33428,7 +33463,7 @@ nt_join:
   dummy: ex_check()
   tx_type: peek_i32(arena + TX_RESULT,(t - 65536) * 4)
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 nt_chan:
@@ -33516,7 +33551,7 @@ nt_recv:
   dummy: tx_runtime(704,1)
   tx_type: t - 131072
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 nt_start:
@@ -33634,7 +33669,7 @@ ff_decl q lim:
     pn: word_len(q,lim)
     q: skip_space(q + pn,lim)
     t: tx_scalar(q,word_len(q,lim))
-    if pn < 1 or t < 0 or count >= 6
+    if pn < 1 or t < 0 or t is 8 or count >= 6
       return tx_error()
     poke_i32(rec,40 + count * 4,t)
     count: count + 1
@@ -33643,6 +33678,8 @@ ff_decl q lim:
     return tx_error()
   q: skip_space(q + 7,lim)
   t: tx_scalar(q,word_len(q,lim))
+  if t is 8
+    return tx_error()
   if t < 0 or skip_space(q + word_len(q,lim),lim) is not lim
     return tx_error()
   poke_i32(rec,28,t)
@@ -33688,7 +33725,7 @@ ff_call id:
     if tx_type is not t or secret_expr(start,ep) is 1
       return tx_error()
     dummy: tx_push()
-    if t is 9 or t is 10
+    if t is 8 or t is 9 or t is 10
       floats: floats + 1
     if not
       ints: ints + 1
@@ -33704,7 +33741,7 @@ ff_call id:
   i: count - 1
   as long as i >= 0
     t: peek_i32(rec,40 + i * 4)
-    if t is 9 or t is 10
+    if t is 8 or t is 9 or t is 10
       floats: floats - 1
       dummy: tx_pop(0)
       dummy: ff_xmm(floats,t)
@@ -33740,7 +33777,7 @@ ff_call id:
     w3(243,15,90)
     poke_byte(code,clen,192)
     clen: clen + 1
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     w3(102,72,15)
     poke_byte(code,clen,126)
     poke_byte(code,clen + 1,192)
@@ -33766,7 +33803,7 @@ ff_call id:
   dummy: ex_check()
   tx_type: t
   ex_k: 0
-  if t is 9 or t is 10
+  if t is 8 or t is 9 or t is 10
     ex_k: 1
   return 0
 ff_space n:
@@ -34460,7 +34497,7 @@ gp_emit root t:
     clen: clen + 4
     tx_type: gp_resolve(peek_i64(arena + GP_DECL + gp_decl * 192,128 + data * 8),t)
     ex_k: 0
-    if tx_type is 9 or tx_type is 10
+    if tx_type is 8 or tx_type is 9 or tx_type is 10
       ex_k: 1
     return 0
   if kind is 2
@@ -34597,7 +34634,7 @@ gp_emit root t:
       dummy: patch_at(okay)
     tx_type: t
     ex_k: 0
-    if t is 9 or t is 10
+    if t is 8 or t is 9 or t is 10
       ex_k: 1
     return 0
   return tx_error()
@@ -34752,7 +34789,7 @@ gp_call id:
   dummy: ex_check()
   tx_type: peek_i64(instance,32)
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 
@@ -35223,7 +35260,7 @@ af_await:
       clen: clen + 1
   tx_type: element
   ex_k: 0
-  if element is 9 or element is 10
+  if element is 8 or element is 9 or element is 10
     ex_k: 1
   return 0
 af_poll:
@@ -35251,7 +35288,7 @@ ff_callback:
   ep: ep + 1
   count: peek_i32(params,target * 4)
   result: peek_i32(arena + TX_RESULT,target * 4)
-  if count > 6 or result >= 32
+  if count > 6 or result is 8 or result >= 32
     return tx_error()
   skip: jmp_f()
   entry: clen
@@ -35266,9 +35303,9 @@ ff_callback:
   i: 0
   as long as i < count
     t: peek_i32(arena + TX_PARAM,(target * 8 + i) * 4)
-    if t >= 32
+    if t is 8 or t >= 32
       return tx_error()
-    if t is 9 or t is 10
+    if t is 8 or t is 9 or t is 10
       reg: floats
       if t is 9
         w3(243,15,90)
@@ -35349,7 +35386,7 @@ ff_callback:
   edepth: saved_ed
   sdepth: saved_sd
   tx_saved_bytes: saved_sb
-  if result is 9 or result is 10
+  if result is 8 or result is 9 or result is 10
     dummy: ff_xmm(0,result)
   poke_byte(code,clen,201)
   poke_byte(code,clen + 1,195)
@@ -35547,7 +35584,7 @@ gp_question node t:
   clen: clen + 1
   tx_type: ge_payload(success,owner) - 1
   ex_k: 0
-  if tx_type is 9 or tx_type is 10
+  if tx_type is 8 or tx_type is 9 or tx_type is 10
     ex_k: 1
   return 0
 
@@ -35687,3 +35724,5 @@ ff_thread_calls:
   return 0
 
 include borrow_check.sov
+
+include float_narrow.sov

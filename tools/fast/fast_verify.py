@@ -28,6 +28,10 @@ PY = sys.executable or 'python3'
 SH = 'sh'
 # (id, description, command, timeout_seconds)
 CHECKS = [
+    ('shadowing', 'task binding and variable shadowing conformance',
+     [PY, 'tools/fast/l10_shadow_gate.py'], 30),
+    ('narrow_float', 'native f16/f32 hardware arithmetic and baseline CPU fallback',
+     [PY, 'tools/fast/l9_float_gate.py'], 30),
     ('borrow_slice', 'native explicit borrow regions and compile-time rejections',
      [PY, 'tools/fast/l8_borrow_gate.py'], 30),
     ('tooling_registry', 'commit-pinned library registry and offline upgrade',
