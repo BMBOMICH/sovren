@@ -1,0 +1,23 @@
+# Linux CUDA Driver API. Requires a real NVIDIA driver exporting libcuda.so.1.
+# CUdeviceptr and size_t are explicit u64 on this LP64 ABI; opaque host handles
+# are unsafe machine-word addresses. Callers own contexts, modules and buffers.
+extern "libcuda.so.1" cuInit flags u32 returns i32
+extern "libcuda.so.1" cuDriverGetVersion version_out i64 returns i32
+extern "libcuda.so.1" cuDeviceGetCount count_out i64 returns i32
+extern "libcuda.so.1" cuDeviceGet device_out i64 ordinal i32 returns i32
+extern "libcuda.so.1" cuDeviceGetName name i64 size i32 device i32 returns i32
+extern "libcuda.so.1" cuDeviceGetAttribute value_out i64 attribute i32 device i32 returns i32
+extern "libcuda.so.1" cuCtxCreate_v2 context_out i64 flags u32 device i32 returns i32
+extern "libcuda.so.1" cuCtxDestroy_v2 context i64 returns i32
+extern "libcuda.so.1" cuCtxSynchronize returns i32
+extern "libcuda.so.1" cuMemAlloc_v2 device_address_out i64 bytes u64 returns i32
+extern "libcuda.so.1" cuMemFree_v2 device_address u64 returns i32
+extern "libcuda.so.1" cuMemcpyHtoD_v2 destination u64 source i64 bytes u64 returns i32
+extern "libcuda.so.1" cuMemcpyDtoH_v2 destination i64 source u64 bytes u64 returns i32
+extern "libcuda.so.1" cuModuleLoadData module_out i64 image i64 returns i32
+extern "libcuda.so.1" cuModuleUnload module i64 returns i32
+extern "libcuda.so.1" cuModuleGetFunction function_out i64 module i64 name i64 returns i32
+extern "libcuda.so.1" cuGetErrorString status i32 text_out i64 returns i32
+# Correctly typed adaptation of the driver's eleven-argument launch function.
+# Parameters points to the usual CUDA array of pointers to argument storage.
+extern "libsovren_cuda.so" sov_cuda_launch_1d function i64 count u32 block_size u32 parameters i64 returns i32

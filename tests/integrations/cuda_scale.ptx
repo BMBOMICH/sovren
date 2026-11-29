@@ -1,0 +1,28 @@
+.version 6.0
+.target sm_50
+.address_size 64
+
+.visible .entry sov_scale_u32(
+    .param .u64 data,
+    .param .u32 count
+)
+{
+    .reg .pred %outside;
+    .reg .b32 %index, %block, %width, %thread, %count, %value;
+    .reg .b64 %base, %offset, %address;
+    ld.param.u64 %base, [data];
+    ld.param.u32 %count, [count];
+    mov.u32 %block, %ctaid.x;
+    mov.u32 %width, %ntid.x;
+    mov.u32 %thread, %tid.x;
+    mad.lo.u32 %index, %block, %width, %thread;
+    setp.ge.u32 %outside, %index, %count;
+    @%outside bra done;
+    mul.wide.u32 %offset, %index, 4;
+    add.u64 %address, %base, %offset;
+    ld.global.u32 %value, [%address];
+    mad.lo.u32 %value, %value, 3, 7;
+    st.global.u32 [%address], %value;
+done:
+    ret;
+}
