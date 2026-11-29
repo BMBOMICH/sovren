@@ -65,13 +65,13 @@ def fixture(core):
                 if op==27:x=rng.randrange(locals+3)
                 a=op|(65<<8)|(rng.randrange(cfg)<<24)|(d<<48)
                 b=(d>>16)|(x<<8)|(y<<32)
-                put(low,ROWS+row*16,a);put(low,ROWS+row*16+8,b)
+                put(low,ROWS+row*24,a);put(low,ROWS+row*24+8,b);put(low,ROWS+row*24+16,0)
             features=rng.choice((0,1<<34,1<<61,(1<<34)|(1<<61)))
             header=(kind,f,n,locals,top,case%2,rng.randrange(1,9),features,
                     rng.randrange(8),rng.randrange(8),rng.randrange(8),rng.randrange(8))
             records+=struct.pack("<12Q",*header)+low
     fields=set(re.findall(r"\bG\((\w+)\)",(ROOT/"tools/fast/kernels_compiler_native.c").read_text()))-{"name"}
-    values=dict(IR_VMAX=63,IR_LROW_AT=720000,P3_LROW_SLOTS=851072,IPS_TMP=16384,IPS_FACT=24576,
+    values=dict(IR_ROW_BYTES=24,IR_VMAX=63,IR_LROW_AT=720000,P3_LROW_SLOTS=851072,IPS_TMP=16384,IPS_FACT=24576,
                 IR_KNOWN_AT=65024,IR_VDEF_AT=65536,IR_VLU_AT=66048,
                 IR_VLOC_AT=66560,IR_ROCC_AT=67072,LIR_REGN=9,NONE32=0xffffffff,
                 CONST_PASS=1,CFG_MAX=2048,

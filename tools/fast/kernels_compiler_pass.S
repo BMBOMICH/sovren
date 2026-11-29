@@ -13,8 +13,8 @@ k_compiler_features:
     mov r10,[rip+0x7f060014] /* F_CHK */
     xor eax,eax
     mov r11,-1
-    shl rdi,4
-    shl rsi,4
+    imul rdi,rdi,24
+    imul rsi,rsi,24
     add rdi,r8
     add rsi,r8
 .Lft_row:
@@ -67,7 +67,7 @@ k_compiler_features:
     cmp rcx,r11
     cmovg r11,rcx
 .Lft_next:
-    add rdi,16
+    add rdi,24
     jmp .Lft_row
 .Lft_done:
     ret
@@ -99,8 +99,7 @@ k_compiler_deadstores:
 .Lds_scan:
     cmp rdx,rsi
     jge .Lds_compact_start
-    mov rax,rdx
-    shl rax,4
+    imul rax,rdx,24
     movzx ecx,byte ptr [r8+rax]
     cmp ecx,34
     je .Lds_unchanged
@@ -123,7 +122,7 @@ k_compiler_deadstores:
     cmp rdx,rsi
     jge .Lds_finish
     mov rdi,rdx
-    shl rdi,4
+    imul rdi,rdi,24
     mov rbx,[r8+rdi]
     mov r12,[r8+rdi+8]
     cmp bl,26
@@ -144,9 +143,10 @@ k_compiler_deadstores:
     cmp rax,rdx
     je .Lds_kept
     mov rdi,rax
-    shl rdi,4
+    imul rdi,rdi,24
     mov [r8+rdi],rbx
     mov [r8+rdi+8],r12
+    mov qword ptr [r8+rdi+16],0
 .Lds_kept:
     inc rax
 .Lds_drop:
@@ -206,7 +206,7 @@ k_compiler_copies:
     cmp r12,r13
     jge .Lcp_done
     mov rdi,r12
-    shl rdi,4
+    imul rdi,rdi,24
     add rdi,r14
     mov rax,[rdi]
     mov r8,[rdi+8] /* w1 */
@@ -400,7 +400,7 @@ k_compiler_dce:
     cmp r12,[rsp+16]
     jl .Ldx_compact_start
     mov rdi,r12
-    shl rdi,4
+    imul rdi,rdi,24
     add rdi,r14
     mov rax,[rdi]
     mov r8,[rdi+8]
@@ -506,13 +506,14 @@ k_compiler_dce:
     cmp r12,r13
     jge .Ldx_done
     mov rdi,r12
-    shl rdi,4
+    imul rdi,rdi,24
     cmp byte ptr [r14+rdi],0
     je .Ldx_compact_next
     movdqu xmm0,[r14+rdi]
     mov rdi,rax
-    shl rdi,4
+    imul rdi,rdi,24
     movdqu [r14+rdi],xmm0
+    mov qword ptr [r14+rdi+16],0
     inc rax
 .Ldx_compact_next:
     inc r12
@@ -547,8 +548,8 @@ k_compiler_cnst:
     mov rax,[rip+0x7f060001]
     mov r12,[rip+0x7f060002]
     mov r13,rsi
-    shl rdi,4
-    shl r13,4
+    imul rdi,rdi,24
+    imul r13,r13,24
     add r13,r12
     add r12,rdi
     mov r14,[rip+0x7f06000c] /* IR_KNOWN_AT */
@@ -568,7 +569,7 @@ k_compiler_cnst:
     jge .Lcn_row
     cmp byte ptr [rdi],34
     je .Lcn_has_alias
-    add rdi,16
+    add rdi,24
     jmp .Lcn_alias
 .Lcn_has_alias:
     mov qword ptr [rsp+24],0
@@ -720,7 +721,7 @@ k_compiler_cnst:
     jnc .Lcn_next
     mov [r14+rdx*8],r8
 .Lcn_next:
-    add r12,16
+    add r12,24
     jmp .Lcn_row
 .Lcn_done:
     mov [rip+0x7f06000e],rbp
@@ -899,7 +900,7 @@ k_compiler_cse:
     cmp r12,r13
     jge .Lcv_done
     mov rdi,r12
-    shl rdi,4
+    imul rdi,rdi,24
     add rdi,r14
     mov r8,[rdi]
     mov r9,[rdi+8]
@@ -965,7 +966,7 @@ k_compiler_cse:
     mov ecx,[rsp+8]
     cmp rcx,[rsp]
     jae .Lcv_probe_next
-    shl rcx,4
+    imul rcx,rcx,24
     add rcx,r14
     mov rdx,[rcx]
     xor rdx,r8

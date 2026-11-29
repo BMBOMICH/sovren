@@ -82,7 +82,7 @@ def fixture(core):
                     uses[value] = max(uses[value], row)
         data = struct.pack("<7Q", first, first + count, top, vmax, cfg, base, count)
         data += struct.pack("<192I", *av, *pv, *counts)
-        data += b"".join(struct.pack("<QQ", *row) for row in rows)
+        data += b"".join(struct.pack("<QQQ", *row, 0) for row in rows)
         records.append(data)
         expected += [back, SENTINEL, SENTINEL, SENTINEL] + defs + uses + labels
     source = """src: 0
@@ -97,6 +97,7 @@ p3_initial need:
   return _sov_alloc(need)
 arena: 0
 ir_base: 0
+IR_ROW_BYTES: 24
 IR_VDEF_AT: 0
 IR_VLU_AT: 0
 IR_LROW_AT: 0
@@ -119,13 +120,14 @@ compile_src n:
   return n
 """
     for name in ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is",
-                 "lir_x_defs", "lir_x_reads", "p3_argc", "p3_ivforward"):
+                 "lir_x_defs", "lir_x_reads", "p3_argc", "p3_ivforward24"):
         source += function(core, name)
     source += """guarded bytes:
-  mapping: syscall(9,0,12288,0,34,0 - 1,0)
-  if syscall(10,mapping + 4096,4096,3,0,0,0) is not 0
+  size: (bytes + 4095) / 4096 * 4096
+  mapping: syscall(9,0,size + 8192,0,34,0 - 1,0)
+  if syscall(10,mapping + 4096,size,3,0,0,0) is not 0
     syscall(60,5,0,0,0,0,0)
-  return mapping + 8192 - bytes
+  return mapping + 4096 + size - bytes
 main:
   dummy: core_init()
   dummy: compile_src(0)
@@ -160,7 +162,7 @@ main:
     labels: guarded((cfg_n + 1) * 8)
     args: guarded(256)
     previous: guarded(256)
-    rows: guarded(count * 16)
+    rows: guarded(count * 24)
     arena: definitions
     IR_VDEF_AT: 0
     IR_VLU_AT: last - arena
@@ -168,7 +170,7 @@ main:
     IR_LROW_AT: labels - arena
     IR_ARG_AT: args - arena
     IR_ARG_PV: previous - arena
-    ir_base: rows - first * 16
+    ir_base: rows - first * 24
     index: 0
     as long as index <= IR_VMAX
       poke_i32(definitions,index * 4,1431655766)
@@ -184,10 +186,10 @@ main:
       poke_i32(p3_argcounts,index * 4,peek_i32(record,568 + index * 4))
       index: index + 1
     index: 0
-    as long as index < count * 2
+    as long as index < count * 3
       poke_i64(rows,index * 8,peek_i64(record,824 + index * 8))
       index: index + 1
-    print p3_ivforward(first,finish,top)
+    print p3_ivforward24(first,finish,top)
     print peek_i64(definitions,0 - 8)
     print peek_i64(last,0 - 8)
     print peek_i64(labels,0 - 8)
@@ -203,7 +205,7 @@ main:
     as long as index <= cfg_n
       print peek_i64(labels,index * 8)
       index: index + 1
-    at: at + 824 + count * 16
+    at: at + 824 + count * 24
   return 0
 """
     return source, b"".join(records), expected
@@ -212,6 +214,7 @@ main:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--compiler", type=Path, default=CC)
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -223,7 +226,7 @@ def main():
         for lane in ("source", "redirected"):
             src, out = tmp / "probe.sov", tmp / "probe"
             src.write_text(source.replace("compile_src", "probe_compile") if lane == "source" else source)
-            run([CC, src, "-o", out, "--unsafe", "--allow-fs"])
+            run([args.compiler.resolve(), src, "-o", out, "--unsafe", "--allow-fs"])
             native_prefix = instruction_bytes(function(core, "emit_compiler_ivforward"))[:23]
             assert (native_prefix in out.read_bytes()) == (lane == "redirected"), (lane, "native replacement not exercised")
             result = run([out], data)
@@ -231,7 +234,7 @@ def main():
             assert actual == expected, (lane, next(((i, x, y) for i, (x, y) in enumerate(zip(actual, expected)) if x != y), ("length", len(actual), len(expected))))
             lanes[lane] = dict(answers=len(actual), stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, cases=512, lanes=lanes,
-                  compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
+                  compiler_sha256=hashlib.sha256(args.compiler.read_bytes()).hexdigest(),
                   input_sha256=hashlib.sha256(data).hexdigest(),
                   all_byte_opcodes=True, guarded_arrays=True, moving_descriptors=True)
     if args.output:

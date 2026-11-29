@@ -27,7 +27,7 @@ G(P3_CFG_32768);
 G(P3_CFG_557056);
 G(P3_CFG_819200);
 G(P3_CFG_843776);
-G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
+G(arena); G(ir_base); G(IR_ROW_BYTES); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
 G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
 G(cfg_base); G(cfg_n); G(NONE32); G(task_id); G(ir_fn_start); G(ir_n);
 G(ir_fail); G(IROP_MAX); G(ir_lab_base); G(ir_side_n); G(ir_fn_clen); G(ir_over);
@@ -69,7 +69,7 @@ I k_compiler_sforward(I f,I n){
   I table=arena+IR_LROW_AT+131072,top=minimum(loc_n,4096);
   for(I i=0;i<top;++i)w64(table,i*8,0);
   for(I i=f;i<n;++i){
-    I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;
+    I p=ir_base+i*IR_ROW_BYTES;U a=r64(p,0),b=r64(p,8);I op=a&255;
     if(op==34)return 0;
     if(op==30||op==26){
       I slot=dest(a,b)-1;
@@ -81,13 +81,13 @@ I k_compiler_sforward(I f,I n){
   }
   I count=0;
   for(I i=f;i<n;++i){
-    I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);
+    I p=ir_base+i*IR_ROW_BYTES;U a=r64(p,0),b=r64(p,8);
     if((a&255)!=27)continue;
     I slot=u0(b)-1;
     if(slot<0||slot>=top||(r8(loc_t,slot)&8))continue;
     I st=(I)r64(table,slot*8)-1;
     if(st<f||st>=i)continue;
-    I q=ir_base+st*16;
+    I q=ir_base+st*IR_ROW_BYTES;
     I sb=(r64(q,0)>>24)&16777215,lb=(a>>24)&16777215;
     if(dominates(sb,lb)){
       w64(p,0,a-27+36);
@@ -101,10 +101,10 @@ I k_compiler_sforward(I f,I n){
 I k_compiler_bforward(I f,I n){
   I top=minimum(loc_n,4096),tags=arena+IPS_TMP,vals=tags+16384;
   for(I i=0;i<top;++i)w32(tags,i*4,0);
-  for(I i=f;i<n;++i)if((r64(ir_base+i*16,0)&255)==34)return 0;
+  for(I i=f;i<n;++i)if((r64(ir_base+i*IR_ROW_BYTES,0)&255)==34)return 0;
   I gen=1,prev=-1,count=0;
   for(I i=f;i<n;++i){
-    I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255,block=(a>>24)&16777215;
+    I p=ir_base+i*IR_ROW_BYTES;U a=r64(p,0),b=r64(p,8);I op=a&255,block=(a>>24)&16777215;
     if(op==1){
       int keep=0;
       if(block>=0&&block<cfg_n){
@@ -136,7 +136,7 @@ I k_compiler_sr(I f,I n){
   sov_lir_x_ivals(f,n);
   lir_sr_slot=-1;lir_sr_scale=0;lir_sr_guard=0;
   for(I i=f;i<n;++i){
-    I p=ir_base+i*16,op=r64(p,0)&255;
+    I p=ir_base+i*IR_ROW_BYTES,op=r64(p,0)&255;
     if(op==1||op==39||op==40||op==41||op==26){lir_sr_slot=-1;lir_sr_guard=0;}
     if(op==46)sov_lir_x_sr1(i,r64(p,8),2);
     if(op==47)sov_lir_x_sr1(i,r64(p,8),3);
@@ -158,11 +158,11 @@ I k_compiler_alloc(I f,I n,I features){
   for(I r=0;r<LIR_REGN;++r)w64(arena+IR_ROCC_AT,r*8,0);
   sov_lir_x_lprom(f,n,features);sov_lir_x_pprom(f,n);sov_lir_x_fvals(f,n);
   I nc=f;
-  while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;
+  while(nc<n&&!iscall(r64(ir_base+nc*IR_ROW_BYTES,0)&255))++nc;
   I expire=f;
   for(I i=f;i<n;++i){
-    while(nc<i){++nc;while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;}
-    I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;
+    while(nc<i){++nc;while(nc<n&&!iscall(r64(ir_base+nc*IR_ROW_BYTES,0)&255))++nc;}
+    I p=ir_base+i*IR_ROW_BYTES;U a=r64(p,0),b=r64(p,8);I op=a&255;
     if(i>=expire){
       expire=n;
       for(I r=0;r<LIR_REGN;++r){
@@ -215,7 +215,7 @@ extern I sov_sym_find(I,I);
 extern I sov_kind_of(I);
 extern I sov_val_of(I);
 extern I sov_ld_abs(I);
-extern I sov_p3_ir_row(I,I,I,I,I,I,I);
+extern I sov_p3_ir_row24(I,I,I,I,I,I,I);
 extern I sov_ir_const_i(I);
 extern I sov_ir_const_f(I);
 extern I sov_ir_side_add(I);
@@ -312,7 +312,7 @@ I k_compiler_unary(void){
     ++ep;sov_unary_expr();
     if(ex_k&1){
       I fv=ir_cur,fs=sov_ir_const_i((I)((U)1<<63));
-      sov_p3_ir_row(12,TW_I64,0,-2,fv,fs,cfg_cur);
+      sov_p3_ir_row24(12,TW_I64,0,-2,fv,fs,cfg_cur);
       *(B*)(code+clen)=72;*(B*)(code+clen+1)=186;
       w64(code,clen+2,(U)1<<63);clen+=10;
       *(B*)(code+clen)=72;*(B*)(code+clen+1)=49;*(B*)(code+clen+2)=208;clen+=3;
@@ -351,18 +351,18 @@ I k_compiler_movimm(I value){
 }
 I k_compiler_consti(I value){
   I v=-1;
-  if(value>=0&&value<16777214)v=sov_p3_ir_row(31,TW_I64,0,-2,value,-1,cfg_cur);
-  if(v<0){I side=sov_ir_side_add(value);v=sov_p3_ir_row(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
+  if(value>=0&&value<16777214)v=sov_p3_ir_row24(31,TW_I64,0,-2,value,-1,cfg_cur);
+  if(v<0){I side=sov_ir_side_add(value);v=sov_p3_ir_row24(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
   if(v>=0&&v+1<=IR_VMAX&&value>=0&&value<16777214)w64(arena+IR_KNOWN_AT,(v+1)*8,value);
   return v;
 }
 I k_compiler_constf(I value){
   I side=sov_ir_side_add(value);
-  return sov_p3_ir_row(32,TW_F64,F_SIDE,-2,-1,side,cfg_cur);
+  return sov_p3_ir_row24(32,TW_F64,F_SIDE,-2,-1,side,cfg_cur);
 }
 I k_compiler_ldlod(I slot){
   I tw=(r8(loc_t,slot)&2)?TW_F64:TW_I64;
-  sov_p3_ir_row(27,tw,0,-2,slot,-1,cfg_cur);
+  sov_p3_ir_row24(27,tw,0,-2,slot,-1,cfg_cur);
   I d=-(slot+1)*8;
   if(slot==0&&dm0==0){w32(code,clen,14190920);clen+=3;return 0;}
   if(slot==1&&dm1==0){w32(code,clen,14715212);clen+=3;return 0;}

@@ -84,7 +84,7 @@ def fixture(core):
             fail = 1
         fields = [task, n, maximum, vn, cap, cur, over, fail, op, tw, flags, dest, u0, u1, block]
         records += struct.pack("<15Q", *(x & MASK for x in fields))
-        rows, known, growth, result = [SENTINEL] * 32, [SENTINEL] * 256, 0, 0
+        rows, known, growth, result = [SENTINEL] * 48, [SENTINEL] * 256, 0, 0
         if task:
             if n >= maximum:
                 maximum *= 2
@@ -108,7 +108,7 @@ def fixture(core):
                     d = (dest + 1) & 0xffffff
                     word0 = (op & 255) | ((tw & 255) << 8) | ((flags & 255) << 16) | ((block & 0xffffff) << 24) | ((d & 65535) << 48)
                     word1 = (d >> 16) | (((u0 + 1) & 0xffffff) << 8) | (((u1 + 1) & 0xffffff) << 32)
-                    rows[n * 2:n * 2 + 2] = [word0, word1]
+                    rows[n * 3:n * 3 + 3] = [word0, word1, 0]
                     n += 1
                     result = dest
         expected += [result, n, vn, cur, over, cap, growth] + rows + known
@@ -116,6 +116,8 @@ def fixture(core):
         "p3_region old bytes need:\n  if old is 0\n    return _sov_alloc(need)\n  return old") + """task_id: 0
 ir_n: 0
 IR_MAX: 8
+IR_ROW_BYTES: 24
+IR_MAX_LIMIT: 2600000
 IPS_TMP: 0
 P3_IPSBYTES: 1048576
 ir_vn: 0
@@ -136,7 +138,7 @@ ir_meta_grow need:
     return 0
   IR_VMAX: need * 2
   return 1
-""" + function(core, "p3_ir_room") + function(core, "p3_ir_row")
+""" + function(core, "p3_ir_room") + function(core, "p3_ir_row24")
     source += f"""main:
   dummy: oracle_init()
   input: _sov_alloc({len(records)})
@@ -149,7 +151,7 @@ ir_meta_grow need:
   mapping: syscall(9,0,8192,3,34,0 - 1,0)
   if syscall(10,mapping + 4096,4096,0,0,0,0) is not 0
     return 5
-  ir_base: mapping + 4096 - 256
+  ir_base: mapping + 4096 - 384
   arena: _sov_alloc(4096)
   IR_KNOWN_AT: 128
   at: 0
@@ -165,14 +167,14 @@ ir_meta_grow need:
     grow_fail: peek_i64(record,56)
     growth: 0
     index: 0
-    as long as index < 32
+    as long as index < 48
       poke_i64(ir_base,index * 8,1431655765)
       index: index + 1
     index: 0
     as long as index < 256
       poke_i64(arena + IR_KNOWN_AT,index * 8,1431655765)
       index: index + 1
-    print p3_ir_row(peek_i64(record,64),peek_i64(record,72),peek_i64(record,80),peek_i64(record,88),peek_i64(record,96),peek_i64(record,104),peek_i64(record,112))
+    print p3_ir_row24(peek_i64(record,64),peek_i64(record,72),peek_i64(record,80),peek_i64(record,88),peek_i64(record,96),peek_i64(record,104),peek_i64(record,112))
     print ir_n
     print ir_vn
     print ir_cur
@@ -180,7 +182,7 @@ ir_meta_grow need:
     print IR_VMAX
     print growth
     index: 0
-    as long as index < 32
+    as long as index < 48
       print peek_i64(ir_base,index * 8)
       index: index + 1
     index: 0
@@ -197,6 +199,7 @@ ir_meta_grow need:
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path)
+    ap.add_argument("--compiler", type=Path, default=CC)
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -208,16 +211,18 @@ def main():
         for lane in ("source", "redirected"):
             src, image = t / "probe.sov", t / "probe"
             src.write_text(source if lane == "redirected" else source.replace("compile_src", "probe_compile"))
-            run([CC, src, "-o", image, "--unsafe", "--allow-fs"])
+            run([a.compiler.resolve(), src, "-o", image, "--unsafe", "--allow-fs"])
             assert (native_signature(core, "emit_compiler_irrow") in image.read_bytes()) == (lane == "redirected")
             result = run([image], data)
             actual = list(map(int, result.stdout.split()))
             assert actual == expected, (lane, next(((i, x, y) for i, (x, y) in enumerate(zip(actual, expected)) if x != y), ("length", len(actual), len(expected))))
             lanes[lane] = dict(answers=len(actual), stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, cases=768, lanes=lanes,
-                  compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
+                  compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   input_sha256=hashlib.sha256(data).hexdigest(), guarded_rows=True,
-                  growth_success_and_failure=True, value_and_row_overflow=True)
+                  growth_success_and_failure=True, value_and_row_overflow=True,
+                  row_bytes=24, metadata_word_verified=True,
+                  core_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest())
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")
     print(f"{len(expected)} independent packed-row and diagnostic answers in each source/native lane")

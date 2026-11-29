@@ -467,8 +467,7 @@ k_compiler_ivforward:
 .Liv_row:
     cmp r12,r13
     jge .Liv_done
-    mov rax,r12
-    shl rax,4
+    imul rax,r12,24
     mov rdi,[r15+rax]
     mov r8,[r15+rax+8]
     movzx eax,dil /* op */
@@ -744,11 +743,11 @@ k_compiler_irrow:
     shl r9,32
     or rax,r9
     mov r11,[rip+0x7f040009] /* ir_base */
-    mov rdx,r10
-    shl rdx,4
+    imul rdx,r10,24
     add r11,rdx
     mov [r11],rdi
     mov [r11+8],rax
+    mov qword ptr [r11+16],0
     inc r10
     mov [rip+0x7f040002],r10
     lea rax,[rcx-1]

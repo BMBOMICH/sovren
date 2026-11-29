@@ -13,7 +13,7 @@ from keyword_ids import function
 from source_dependencies import relative_includes
 
 ROOT = Path(__file__).resolve().parent
-NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_index", "p3_mod_refs", "p3_mod_flood", "p3_mod_node", "p3_mod_edge", "p3_mod_seed", "p3_argc", "p3_args_pack", "p3_line_room", "p3_source_discard", "p3_source_job", "optimize_prefix", "expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
+NAMES = ["p3_id_hash", "p3_ir_row24", "p3_sym_probe", "source_parens", "p3_mod_index", "p3_mod_refs", "p3_mod_flood", "p3_mod_node", "p3_mod_edge", "p3_mod_seed", "p3_argc", "p3_args_pack", "p3_line_room", "p3_source_discard", "p3_source_job", "optimize_prefix", "expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
          "lir_x_take", "lir_x_reuse", "lir_x_clobbers", "lir_x_regsafe", "lir_x_victim", "lir_x_iprom", "lir_x_ipup",
          "lir_x_ipsafe", "lir_x_ipbusy", "lir_x_ipval", "lir_x_bce",
          "lir_x_rng_init", "lir_x_rng_fold", "lir_x_bc_loop",
@@ -98,7 +98,7 @@ NAMES += [
     'defer_emit', 'append_rt', 'body_publishes', 'sub_at', 'st_slot',
     'ssa_linear', 'ssa_build', 'lir_fix_add', 'lir_lab_set', 'lir_lab_clear',
     'lir_x_licm_v', 'lir_x_licm_ok', 'lir_x_licm_one', 'lir_x_licm', 'lcn_known',
-    'p3_ivforward', 'lir_x_rf_keep', 'lir_fix_resolve', 'lir_x_jmp', 'lir_x_jcc',
+    'p3_ivforward24', 'lir_x_rf_keep', 'lir_fix_resolve', 'lir_x_jmp', 'lir_x_jcc',
     'lir_x_jcc_cc', 'lir_x_argscan', 'lir_x_cc', 'lir_x_dimm_ok', 'lir_x_fcdef',
     'lir_x_fcdata', 'lir_x_cse_bar', 'lir_x_cse_pure', 'lir_x_cse_h', 'lir_x_cse_same',
     'lir_x_sr_mul', 'lir_x_sr1', 'lir_x_bc_init', 'lir_x_bc_len', 'lir_x_bc_mem',

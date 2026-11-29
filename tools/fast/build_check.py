@@ -42,10 +42,17 @@ def build(out: Path, arm: bool = False, extra: dict | None = None) -> tuple[bool
         if k not in src:
             return False, f'{core.name}: missing switch {k!r}'
         src = src.replace(k, v, 1)
-    tmp = Path(tempfile.mkdtemp(prefix='sov-check-'))
+    # Keep the rewritten compiler source beside native_core.sov.  The core
+    # resolves its relative helper includes from the source file's directory;
+    # moving this copy to the system temp directory makes borrow_check.sov and
+    # float_narrow.sov disappear and fails before the check can run.
+    with tempfile.NamedTemporaryFile(
+        mode='w', encoding='utf-8', newline='\n', prefix='.native_core-check-',
+        suffix='.sov', dir=core.parent, delete=False,
+    ) as source_file:
+        source_file.write(src)
+        p = Path(source_file.name)
     try:
-        p = tmp / 'core.check.sov'
-        p.write_text(src)
         seed = SEED_ARM if arm else SEED
         cmd = [str(seed), str(p), '-o', str(out), '--unsafe', '--allow-fs']
         if arm:
@@ -55,8 +62,7 @@ def build(out: Path, arm: bool = False, extra: dict | None = None) -> tuple[bool
             return False, (r.stderr or r.stdout).decode(errors='replace')[:300]
         return True, ''
     finally:
-        import shutil
-        shutil.rmtree(tmp, ignore_errors=True)
+        p.unlink(missing_ok=True)
 
 
 def main() -> int:

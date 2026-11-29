@@ -31,16 +31,18 @@ def check(path: Path) -> dict:
                 bad_stride.append(n)
     if bad_stride:
         errors.append("IR row access still uses * 16 at lines " + ",".join(map(str, bad_stride[:8])))
-    row_start = text.find("p3_ir_row op tw fl def u0 u1 blk:")
+    if "\np3_ir_row op " in text or "\np3_ivforward " in text:
+        errors.append("unversioned 16-byte seed hook symbol is active")
+    row_start = text.find("p3_ir_row24 op tw fl def u0 u1 blk:")
     row_end = text.find("\n# A 64-bit immediate", row_start)
     if row_start < 0 or row_end < 0:
-        errors.append("p3_ir_row block not found")
+        errors.append("p3_ir_row24 block not found")
     else:
         row = text[row_start:row_end]
         if "irr_p: ir_base + ir_n * IR_ROW_BYTES" not in row:
-            errors.append("p3_ir_row does not use IR_ROW_BYTES")
+            errors.append("p3_ir_row24 does not use IR_ROW_BYTES")
         if not re.search(r"poke_i64\(irr_p,16,0\)", row):
-            errors.append("p3_ir_row does not initialize reserved metadata word")
+            errors.append("p3_ir_row24 does not initialize reserved metadata word")
     if text.count("FIXED_LAYOUT: 0") != 1:
         errors.append("FIXED_LAYOUT production default is not source-only 0")
     if "SOVREN_FIXED_LAYOUT" in text or "SOVREN_NOOPT" in text:

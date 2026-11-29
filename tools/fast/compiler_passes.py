@@ -18,6 +18,7 @@ CC = ROOT / "compilers/linux/compiler"
 MASK = (1 << 64) - 1
 SIZE = 131072
 ROW = 4096
+ROW_BYTES = 24
 TMP = 8192
 ARG = 14000
 PREV = 14512
@@ -56,7 +57,7 @@ def reads(op):
 
 
 def fields(a, row):
-    w0, w1 = struct.unpack_from("<QQ", a, ROW + row * 16)
+    w0, w1 = struct.unpack_from("<QQ", a, ROW + row * ROW_BYTES)
     return w0, w1, w0 & 255, (w0 >> 48) | ((w1 & 255) << 16), (w1 >> 8) & 0xffffff, (w1 >> 32) & 0xffffff
 
 
@@ -108,8 +109,8 @@ def reference(kind, a, f, n, top, locals, iv, state):
                     kn = qget(a, FACT + u0 * 16 + 8)
             if kn < 1 << 63 and op in (36, 27):
                 iv = 0
-                qput(a, ROW + row * 16, w0 - op + 31)
-                qput(a, ROW + row * 16 + 8, ((kn + 1) * 256) + (w1 & 255))
+                qput(a, ROW + row * ROW_BYTES, w0 - op + 31)
+                qput(a, ROW + row * ROW_BYTES + 8, ((kn + 1) * 256) + (w1 & 255))
             if op == 31 and fl == 0:
                 kn = u0 - 1
             if 3 <= op <= 24 and 0 < u0 <= top and 0 < u1 <= top:
@@ -118,8 +119,8 @@ def reference(kind, a, f, n, top, locals, iv, state):
                     result = fold(op, x, y)
                     if 0 <= result < 16777214:
                         iv = 0
-                        qput(a, ROW + row * 16, w0 - op - fl * 65536 + 31)
-                        qput(a, ROW + row * 16 + 8, ((result + 1) * 256) + (w1 & 255))
+                        qput(a, ROW + row * ROW_BYTES, w0 - op - fl * 65536 + 31)
+                        qput(a, ROW + row * ROW_BYTES + 8, ((result + 1) * 256) + (w1 & 255))
                         kn = result
             if 0 < d <= top and op < 64 and (DEFS >> op) & 1:
                 qput(a, KNOWN + d * 8, kn)
@@ -158,8 +159,8 @@ def reference(kind, a, f, n, top, locals, iv, state):
                 if hit >= 0:
                     iv = 0
                     hd = fields(a, hit)[3]
-                    qput(a, ROW + row * 16, (w0 & ~0xff00ff) | 36)
-                    qput(a, ROW + row * 16 + 8, (d >> 16) | (hd << 8))
+                    qput(a, ROW + row * ROW_BYTES, (w0 & ~0xff00ff) | 36)
+                    qput(a, ROW + row * ROW_BYTES + 8, (d >> 16) | (hd << 8))
                 elif vacant >= 0:
                     qput(a, CSE + vacant * 8, (value_gen << 32) | (row & 0xffffffff))
         state[1] = gen
@@ -192,7 +193,7 @@ def reference(kind, a, f, n, top, locals, iv, state):
             if op == 26 and 0 <= d - 1 < locals and not (a[TYPES + d - 1] & 8) and not a[HOT + d - 1]:
                 continue
             if row != out:
-                a[ROW + out * 16:ROW + (out + 1) * 16] = a[ROW + row * 16:ROW + (row + 1) * 16]
+                a[ROW + out * ROW_BYTES:ROW + (out + 1) * ROW_BYTES] = a[ROW + row * ROW_BYTES:ROW + (row + 1) * ROW_BYTES]
             out += 1
         return out, 0 if out != n else iv
     if kind == "copies":
@@ -214,7 +215,7 @@ def reference(kind, a, f, n, top, locals, iv, state):
                 if v != u1:
                     w1 = (w1 - (u1 << 32) + (v << 32)) & MASK
                     changed += 1
-            qput(a, ROW + row * 16 + 8, w1)
+            qput(a, ROW + row * ROW_BYTES + 8, w1)
             if op == 36 and 0 < d <= top:
                 iput(a, TMP + d * 4, u0)
             if op in (41, 46, 47):
@@ -232,7 +233,7 @@ def reference(kind, a, f, n, top, locals, iv, state):
     for row in range(n - 1, f - 1, -1):
         w0, w1, op, d, u0, u1 = fields(a, row)
         if 0 < d <= top and not a[USED + d] and op < 64 and ((PURE >> op) & 1):
-            a[ROW + row * 16] = 0
+            a[ROW + row * ROW_BYTES] = 0
             first = row
             continue
         rm = reads(op)
@@ -247,8 +248,8 @@ def reference(kind, a, f, n, top, locals, iv, state):
         return n, iv
     out = first
     for row in range(first + 1, n):
-        if a[ROW + row * 16]:
-            a[ROW + out * 16:ROW + (out + 1) * 16] = a[ROW + row * 16:ROW + (row + 1) * 16]
+        if a[ROW + row * ROW_BYTES]:
+            a[ROW + out * ROW_BYTES:ROW + (out + 1) * ROW_BYTES] = a[ROW + row * ROW_BYTES:ROW + (row + 1) * ROW_BYTES]
             out += 1
     return out, 0
 
@@ -296,13 +297,14 @@ def fixture(core):
                     if op == 31: fl = 0
                 w0 = op | (tw << 8) | (fl << 16) | (block << 24) | ((d & 65535) << 48)
                 w1 = (d >> 16) | (u0 << 8) | (u1 << 32) | (rng.randrange(256) << 56)
-                qput(a, ROW + row * 16, w0)
-                qput(a, ROW + row * 16 + 8, w1)
+                qput(a, ROW + row * ROW_BYTES, w0)
+                qput(a, ROW + row * ROW_BYTES + 8, w1)
+                qput(a, ROW + row * ROW_BYTES + 16, 0)
             if count >= 4 and top >= 7:
                 # A guaranteed flattened chain and consumers, independent of RNG.
                 for offset, op, d, u0, u1 in ((0, 36, 2, 1, 0), (1, 36, 3, 2, 0), (2, 22, 4, 3, 2), (3, 59, 0, 4, 0)):
-                    qput(a, ROW + (f + offset) * 16, op | 65 << 8 | d << 48)
-                    qput(a, ROW + (f + offset) * 16 + 8, u0 << 8 | u1 << 32)
+                    qput(a, ROW + (f + offset) * ROW_BYTES, op | 65 << 8 | d << 48)
+                    qput(a, ROW + (f + offset) * ROW_BYTES + 8, u0 << 8 | u1 << 32)
             header = struct.pack("<8Q", k, iv, f, n, top, locals, *state)
             records += header + a
             result, final_iv = reference(kind, a, f, n, top, locals, iv, state)
@@ -323,6 +325,7 @@ IR_LHOT_AT: 7200
 IR_VUSE_AT: 15360
 TW_F64: 83
 F_CHK: 64
+IR_ROW_BYTES: 24
 IR_KNOWN_AT: 16384
 IPS_FACT: 32768
 lir_cnst_gen: 0
