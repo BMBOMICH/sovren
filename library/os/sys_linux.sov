@@ -112,11 +112,22 @@ sys_exec path argv envp:
 sys_wait pid:
     unsafe:
         st: _sov_alloc(8)
+        poke_i64(st, 0, 0)
         if arch_arm64() is 1
-            pid2: syscall(260, pid, st, 0, 0, 0, 0)
-            return peek_i64(st, 0)
-        pid3: syscall(61, pid, st, 0, 0, 0, 0)
-        return peek_i64(st, 0)
+            waited: syscall(260, pid, st, 0, 0, 0, 0)
+            if waited < 0
+                _sov_free(st)
+                return waited
+            status: peek_i64(st, 0)
+            _sov_free(st)
+            return status
+        waited: syscall(61, pid, st, 0, 0, 0, 0)
+        if waited < 0
+            _sov_free(st)
+            return waited
+        status: peek_i64(st, 0)
+        _sov_free(st)
+        return status
 sys_getpid:
     unsafe:
         if arch_arm64() is 1

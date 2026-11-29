@@ -27316,6 +27316,7 @@ emit_rt_hot:
        return 0
   o_base: hot_data("rt_base",7)
   o_owned: hot_data("rt_free_span",12)
+  o_secret: hot_data("rt_secret_mode",14)
   o_last: hot_data("rt_last",7)
   o_sd: hot_data("rt_sdepth",9)
   o_td: hot_data("rt_tdepth",9)
@@ -27412,23 +27413,27 @@ emit_rt_hot:
   poke_byte(code,clen + 2,192)
   clen: clen + 3
   hfz1: hot_jcc(132)
+  hot_ld_rcx(o_secret)
+  w3(72,133,201)
+  hfsecret: hot_jcc(133)
   # Prove an exact slot in the cached, never-unmapped 32-byte slab before
   # reading p-8. Header magic alone cannot validate an unmapped address.
   hot_ld_rdx(o_owned)
   w3(72,133,210)
   hfo0: hot_jcc(132)
   w3(72,131,122)
-  poke_byte(code,clen,8)
+  poke_byte(code,clen,16)
   poke_byte(code,clen + 1,1)
   clen: clen + 2
   hfo1: hot_jcc(133)
+  w3(72,139,18)
   w3(72,137,249)
   w3(72,41,209)
   w3(72,131,233)
   poke_byte(code,clen,32)
   clen: clen + 1
   w3(72,129,249)
-  poke_i32(code,clen,4032)
+  poke_i32(code,clen,65472)
   clen: clen + 4
   hfo2: hot_jcc(135)
   w3(72,247,193)
@@ -27466,22 +27471,6 @@ emit_rt_hot:
   poke_byte(code,clen + 4,32)
   clen: clen + 5
   hfc3: hot_jcc(133)
-  poke_byte(code,clen,102)
-  poke_byte(code,clen + 1,15)
-  poke_byte(code,clen + 2,239)
-  poke_byte(code,clen + 3,192)
-  clen: clen + 4
-  poke_byte(code,clen,243)
-  poke_byte(code,clen + 1,15)
-  poke_byte(code,clen + 2,127)
-  poke_byte(code,clen + 3,7)
-  clen: clen + 4
-  poke_byte(code,clen,243)
-  poke_byte(code,clen + 1,15)
-  poke_byte(code,clen + 2,127)
-  poke_byte(code,clen + 3,71)
-  poke_byte(code,clen + 4,16)
-  clen: clen + 5
   hot_ld_rdx(o_dead)
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
@@ -27527,6 +27516,7 @@ emit_rt_hot:
   hot_patch(hfo2)
   hot_patch(hfo3)
   hot_patch(hfz1)
+  hot_patch(hfsecret)
   hot_jmp_task(hfs,hf,1)
   # Null and pre-heap frees are no-ops, as in the source body.
   hot_patch(hfz0)
@@ -28698,52 +28688,48 @@ emit_rt_small:
       dummy: set_val(es_free,clen)
       poke_i64(code,clen,1152786578110550003)
       clen: clen + 8
-      poke_i64(code,clen,14408774426562695812)
+      poke_i64(code,clen,9459922067966171268)
       clen: clen + 8
-      poke_i64(code,clen,7277817000171474703)
+      poke_i64(code,clen,1080863910578890044)
       clen: clen + 8
-      poke_i64(code,clen,34980793160)
+      poke_i64(code,clen,10036382820269591429)
       clen: clen + 8
-      poke_i64(code,clen,65398390938174792)
+      poke_i64(code,clen,9603926205368116484)
       clen: clen + 8
-      poke_i64(code,clen,8412870649806061568)
+      poke_i64(code,clen,2671913621994173632)
       clen: clen + 8
-      poke_i64(code,clen,2292501260559729)
+      poke_i64(code,clen,8417937197793018024)
       clen: clen + 8
-      poke_i64(code,clen,23811850240)
+      poke_i64(code,clen,7526923522506180719)
       clen: clen + 8
-      poke_i64(code,clen,5213890702818757632)
+      poke_i64(code,clen,9459822198315911496)
       clen: clen + 8
-      poke_i64(code,clen,8575409507749351307)
+      poke_i64(code,clen,71988296909594857)
       clen: clen + 8
-      poke_i64(code,clen,15224418540327058001)
+      poke_i64(code,clen,70102310811392)
       clen: clen + 8
-      poke_i64(code,clen,7368863021704759522)
+      poke_i64(code,clen,6095838737664)
       clen: clen + 8
-      poke_i64(code,clen,9585770038372134671)
+      poke_i64(code,clen,4644891575490183168)
       clen: clen + 8
-      poke_i64(code,clen,1173045934431761609)
+      poke_i64(code,clen,5204319495459406664)
       clen: clen + 8
-      poke_i64(code,clen,5476377146882886476)
+      poke_i64(code,clen,10037453148146139011)
       clen: clen + 8
-      poke_i64(code,clen,5244464354530183049)
+      poke_i64(code,clen,5154734811385954309)
       clen: clen + 8
-      poke_i64(code,clen,7334178553504749449)
+      poke_i64(code,clen,6307651953657334008)
       clen: clen + 8
-      poke_i64(code,clen,172423395656)
+      poke_i64(code,clen,4127660145541466352)
       clen: clen + 8
-      poke_i64(code,clen,2892723589614996853)
+      poke_i64(code,clen,969681294770840892)
       clen: clen + 8
-      poke_i64(code,clen,3530822107858468864)
+      poke_i64(code,clen,44139459070053)
       clen: clen + 8
-      poke_byte(code,clen,192)
-      clen: clen + 1
-      poke_byte(code,clen,195)
-      clen: clen + 1
-      es_link: sym_intern("_sov_block_owned",16)
-      dummy: hot_fix_task(es_free_at + 39,es_link,es_free,1)
-      dummy: rf_at(es_free_at + 61,hot_data("RT_MAGIC",8) + (0))
-      dummy: rf_at(es_free_at + 115,hot_data("RT_MAGIC_DEAD",13) + (0))
+      poke_i64(code,clen,14105327908994154496)
+      clen: clen + 8
+      dummy: rf_at(es_free_at + 94,hot_data("RT_MAGIC",8) + (0))
+      dummy: rf_at(es_free_at + 121,hot_data("RT_MAGIC_DEAD",13) + (0))
       dummy: hot_jmp_task(es_free_slow,es_free,1)
   es_len: sym_find("_sov_strlen",11)
   es_len_slow: sym_find("_sov_strlen_slow",16)
@@ -28782,37 +28768,33 @@ emit_rt_small:
     if kind_of(es_alloc) is 1 and kind_of(es_alloc_slow) is 1
       es_alloc_at: clen
       dummy: set_val(es_alloc,clen)
-      poke_i64(code,clen,71918269495119859)
+      poke_i64(code,clen,8718833952092983283)
       clen: clen + 8
-      poke_i64(code,clen,10036383131637907457)
+      poke_i64(code,clen,1103798290513)
       clen: clen + 8
-      poke_i64(code,clen,9603926205368116484)
+      poke_i64(code,clen,586880322703280255)
       clen: clen + 8
-      poke_i64(code,clen,18411639730572260544)
+      poke_i64(code,clen,4212203230169399296)
       clen: clen + 8
-      poke_i64(code,clen,13623388149312486928)
+      poke_i64(code,clen,684002883012184369)
       clen: clen + 8
-      poke_i64(code,clen,14417301448539341770)
+      poke_i64(code,clen,16826515546152327053)
       clen: clen + 8
-      poke_i64(code,clen,4795009930548643144)
+      poke_i64(code,clen,15169610944042715139)
       clen: clen + 8
-      poke_i64(code,clen,399497413905698032)
+      poke_i64(code,clen,9893546650021666932)
       clen: clen + 8
-      poke_i64(code,clen,17889011629379551232)
+      poke_i64(code,clen,23811901444)
       clen: clen + 8
-      poke_i64(code,clen,44139723442277)
+      poke_i64(code,clen,9892268698461883392)
       clen: clen + 8
-      poke_byte(code,clen,0)
-      clen: clen + 1
-      poke_byte(code,clen,72)
-      clen: clen + 1
-      poke_byte(code,clen,137)
-      clen: clen + 1
+      poke_i64(code,clen,9892156581521925396)
+      clen: clen + 8
       poke_byte(code,clen,208)
       clen: clen + 1
       poke_byte(code,clen,195)
       clen: clen + 1
-      dummy: rf_at(es_alloc_at + 64,hot_data("RT_MAGIC",8) + (0))
+      dummy: rf_at(es_alloc_at + 69,hot_data("RT_MAGIC",8) + (0))
       dummy: hot_jmp_task(es_alloc_slow,es_alloc,1)
   es_dictprobe: sym_find("_sov_dict_probe",15)
   es_dictprobe_slow: sym_find("_sov_dict_probe_slow",20)
@@ -29445,33 +29427,22 @@ emit_rt_small:
     if kind_of(es_keep) is 1 and kind_of(es_keep_slow) is 1
       es_keep_at: clen
       dummy: set_val(es_keep,clen)
-      poke_i64(code,clen,17314323036508147)
+      poke_i64(code,clen,4360408467049943027)
       clen: clen + 8
-      poke_i64(code,clen,5216621325866500096)
+      poke_i64(code,clen,2987293927830245413)
       clen: clen + 8
-      poke_i64(code,clen,8935141660839722043)
+      poke_i64(code,clen,8956017330277)
       clen: clen + 8
-      poke_i64(code,clen,2292501260559643)
+      poke_i64(code,clen,2667410022360382464)
       clen: clen + 8
-      poke_i64(code,clen,1163340490891132928)
+      poke_i64(code,clen,289154399710740488)
       clen: clen + 8
-      poke_i64(code,clen,14355584496886087680)
+      poke_i64(code,clen,5191084665800232997)
       clen: clen + 8
-      poke_byte(code,clen,125)
-      clen: clen + 1
-      poke_byte(code,clen,2)
-      clen: clen + 1
-      poke_byte(code,clen,235)
-      clen: clen + 1
-      poke_byte(code,clen,3)
-      clen: clen + 1
-      poke_byte(code,clen,49)
-      clen: clen + 1
-      poke_byte(code,clen,192)
-      clen: clen + 1
+      poke_i64(code,clen,13848854637034981177)
+      clen: clen + 8
       poke_byte(code,clen,195)
       clen: clen + 1
-      dummy: rf_at(es_keep_at + 7,hot_data("rt_over_count",13) + (-1))
       dummy: hot_jmp_task(es_keep_slow,es_keep,1)
   es_dictreindex: sym_find("_sov_dict_reindex",17)
   es_dictreindex_slow: sym_find("_sov_dict_reindex_slow",22)
@@ -35085,6 +35056,24 @@ ex_tls_decl id q n:
     offset: 184
   if kw_is(q,"rt_secret_capacity",18) is 1
     offset: 192
+  if kw_is(q,"rt_overflow",11) is 1
+    offset: 200
+  if kw_is(q,"rt_over_count",13) is 1
+    offset: 208
+  if kw_is(q,"rt_over_cap",11) is 1
+    offset: 216
+  if kw_is(q,"rt_slices",9) is 1
+    offset: 224
+  if kw_is(q,"rt_slice_count",14) is 1
+    offset: 232
+  if kw_is(q,"rt_slice_cap",12) is 1
+    offset: 240
+  if kw_is(q,"rt_secret_actions",17) is 1
+    offset: 248
+  if kw_is(q,"rt_secret_stack",15) is 1
+    offset: 256
+  if kw_is(q,"rt_secret_in_signal",19) is 1
+    offset: 264
   if offset > 0
     poke_i32(arena + TX_TLS,id * 4,offset + 1)
   return 0
