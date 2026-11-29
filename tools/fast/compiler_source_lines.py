@@ -9,6 +9,7 @@ import resource
 import struct
 import tempfile
 from pathlib import Path
+from source_dependencies import stage_relative_includes
 from compiler_rows import support, run
 from compiler_native import longest_signature
 from compiler_descriptor import signature as descriptor_signature, main_variant
@@ -130,8 +131,15 @@ def main():
   if syscall(10,sl_map + 4096,4096,0,0,0,0) is not 0
     return 6
   sl_out: _sov_alloc(400)
-  sl_original_at: LINE_AT
-  sl_original_id: LINE_ID
+  # Give the artificial tiny capacities independent anonymous pages.
+  # The production initial descriptors can be slices of a packed arena;
+  # growing those only preserves their declared capacity, not sentinel tail.
+  sl_page_at: syscall(9,0,4096,3,34,0 - 1,0)
+  sl_page_id: syscall(9,0,4096,3,34,0 - 1,0)
+  if sl_page_at < 0 or sl_page_id < 0
+    return 7
+  sl_original_at: sl_page_at - arena
+  sl_original_id: sl_page_id - arena
   sl_at: 0
   as long as sl_at < {len(records)}
     sl_n: peek_i32(sl_input,sl_at)
@@ -196,6 +204,7 @@ def main():
                 probe = probe.replace(old, old.replace("\n", "\n  # helper identity mutation\n", 1), 1)
             path, out = t / "probe.sov", t / "probe"
             path.write_text(probe)
+            stage_relative_includes(ROOT/"tools/fast/native_core.sov",t,probe)
             run([ROOT / "compilers/linux/compiler", path, "-o", out, "--unsafe", "--allow-fs"])
             assert (signature in out.read_bytes()) == (lane == "native"), (lane, "selection")
             result = run([out], bytes(records))

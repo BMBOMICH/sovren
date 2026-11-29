@@ -127,6 +127,32 @@ long_length:
     cmp r11, rdi
     je hit
 compare_init:
+    cmp rsi, 8
+    jb compare_short
+    xor edx, edx
+compare_words:
+    mov rcx, QWORD PTR [rdi+rdx]
+    cmp rcx, QWORD PTR [r11+rdx]
+    jne next
+    add rdx, 8
+    lea rcx, [rdx+8]
+    cmp rcx, rsi
+    jb compare_words
+    mov rcx, QWORD PTR [rdi+rsi-8]
+    cmp rcx, QWORD PTR [r11+rsi-8]
+    jne next
+    jmp hit
+compare_short:
+    cmp rsi, 4
+    jb compare_bytes_init
+    mov ecx, DWORD PTR [rdi]
+    cmp ecx, DWORD PTR [r11]
+    jne next
+    mov ecx, DWORD PTR [rdi+rsi-4]
+    cmp ecx, DWORD PTR [r11+rsi-4]
+    jne next
+    jmp hit
+compare_bytes_init:
     xor edx, edx
 compare:
     movzx ecx, BYTE PTR [rdi+rdx]

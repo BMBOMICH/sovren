@@ -22,6 +22,7 @@ TMP = 8192
 ARG = 14000
 PREV = 14512
 USED = 15360
+COUNTS = 15872
 HOT = 7200
 TYPES = 7000
 READ0 = 215022840053766
@@ -61,6 +62,8 @@ def fields(a, row):
 
 def args(a, desc):
     p, count = (desc - 1) >> 4, (desc - 1) & 15
+    if count == 15:
+        count = iget(a, COUNTS + p * 4)
     for _ in range(count):
         yield p, iget(a, ARG + p * 4) + 1
         p = iget(a, PREV + p * 4) - 1
@@ -124,19 +127,26 @@ def reference(kind, a, f, n, top, locals, iv, state):
         return 0, iv
     if kind == "cse":
         if n <= f: return 0, iv
-        gen = state[1]
+        # A new invocation invalidates the previous task's numbering table.
+        # Local stores advance local generations while an immutable global
+        # load retains its own generation until a global-effect barrier.
+        gen = state[1] + 1
+        global_gen = gen
         for row in range(f, n):
             w0, w1, op, d, u0, u1 = fields(a, row)
             tw, fl = (w0 >> 8) & 255, (w0 >> 16) & 255
             if op < 64 and (1729540055451566086 >> op) & 1:
                 gen += 1
+                if op not in (26, 30):
+                    global_gen = gen
             elif op < 64 and (166199288 >> op) & 1 and 0 < d <= top and u0 > 0:
+                value_gen = global_gen if op == 29 else gen
                 h = (op + tw * 7 + fl * 13 + u0 * 3 + u1 * 5) & 4095
                 hit, vacant = -1, -1
                 for offset in range(4):
                     at = (h + offset) & 4095
                     entry = qget(a, CSE + at * 8)
-                    if entry >> 32 == gen:
+                    if entry >> 32 == value_gen:
                         other = entry & 0xffffffff
                         if other < n:
                             ow0, ow1, oo, od, oa, ob = fields(a, other)
@@ -151,7 +161,7 @@ def reference(kind, a, f, n, top, locals, iv, state):
                     qput(a, ROW + row * 16, (w0 & ~0xff00ff) | 36)
                     qput(a, ROW + row * 16 + 8, (d >> 16) | (hd << 8))
                 elif vacant >= 0:
-                    qput(a, CSE + vacant * 8, (gen << 32) | (row & 0xffffffff))
+                    qput(a, CSE + vacant * 8, (value_gen << 32) | (row & 0xffffffff))
         state[1] = gen
         return 0, iv
     if kind == "features":
@@ -273,8 +283,9 @@ def fixture(core):
                 u0 = rng.randrange(top + 32)
                 u1 = rng.randrange(top + 32)
                 if op in (41, 46, 47):
-                    c = rng.randrange(8)
-                    u1 = (rng.randrange(16, 100) * 16 + c) + 1
+                    head, c = rng.randrange(32, 100), rng.randrange(33)
+                    iput(a, COUNTS + head * 4, c)
+                    u1 = (head * 16 + min(c, 15)) + 1
                 if op == 27:
                     u0 = rng.randrange(locals + 8)
                 tw, fl, block = rng.randrange(256), rng.randrange(256), rng.randrange(1, 100)
@@ -305,6 +316,7 @@ lir_iv_ok: 0
 IPS_TMP: 8192
 IR_ARG_AT: 14000
 IR_ARG_PV: 14512
+p3_argcounts: 0
 loc_n: 0
 loc_t: 0
 IR_LHOT_AT: 7200
@@ -318,7 +330,7 @@ IR_CSE_AT: 65536
 lir_cse_gen: 0
 ir_n: 0
 """
-    deps = ("lir_x_defs", "lir_x_pure", "lir_x_reads", "lir_x_copyval", "lcn_known", "lir_x_cnst2", "lir_x_cse_bar", "lir_x_cse_pure", "lir_x_cse_h", "lir_x_cse_same")
+    deps = ("p3_argc", "lir_x_defs", "lir_x_pure", "lir_x_reads", "lir_x_copyval", "lcn_known", "lir_x_cnst2", "lir_x_cse_bar", "lir_x_cse_pure", "lir_x_cse_h", "lir_x_cse_same")
     import re
     globals += "".join(line + "\n" for line in re.findall(r"^IROP_[A-Z0-9_]+: [0-9]+$", core, re.M))
     src = support(core) + globals + "".join(function(core, n) for n in deps)
@@ -337,6 +349,7 @@ ir_n: 0
     rec: records + at
     arena: rec + 64
     ir_base: arena + {ROW}
+    p3_argcounts: arena + {COUNTS}
     loc_t: arena + {TYPES}
     ir_vn: peek_i64(rec,32) - 1
     IR_VMAX: peek_i64(rec,32)
@@ -397,6 +410,40 @@ def main():
             actual = run([image], records).stdout
             assert actual == expected, (lane, "byte/state mismatch", next(((i, x, y) for i, (x, y) in enumerate(zip(actual, expected)) if x != y), ("length", len(actual), len(expected))))
             lanes[lane] = dict(bytes_checked=len(actual), output_sha256=hashlib.sha256(actual).hexdigest())
+        # Changing an authored pass must retain the changed implementation,
+        # even when marker names and every global redirection cell remain.
+        original = function(source, "lir_x_features")
+        changed = original.split("\n", 1)[0] + "\n  return 17\n"
+        mutant = source.replace(original, changed, 1)
+        src, image = t / "edited-pass.sov", t / "edited-pass"
+        src.write_text(mutant)
+        run([a.compiler, src, "-o", image, "--unsafe", "--allow-fs"])
+        assert signature(core, "features") not in image.read_bytes(), "edited pass was replaced"
+        changed_expected = bytearray(expected)
+        for case in range(counts["features"]):
+            qput(changed_expected, case * (SIZE + 64), 17)
+        actual = run([image], records).stdout
+        assert actual == changed_expected, "authored pass edit was ignored"
+        lanes["edited-pass"] = dict(bytes_checked=len(actual),
+            output_sha256=hashlib.sha256(actual).hexdigest(), fallback_preserves_return=17)
+        original_helper = function(source, "p3_argc")
+        changed_helper = original_helper.split("\n", 1)[0] + "\n  return 0\n"
+        helper_probe = source.replace(original_helper, changed_helper, 1)
+        helper_expected = None
+        for helper_lane in ("source", "native"):
+            src, image = t / "edited-helper.sov", t / "edited-helper"
+            src.write_text(helper_probe if helper_lane == "native" else helper_probe.replace("compile_src", "probe_compile"))
+            run([a.compiler, src, "-o", image, "--unsafe", "--allow-fs"])
+            for name in ("copies", "dce"):
+                assert signature(core, name) not in image.read_bytes(), (helper_lane, name, "edited helper was ignored")
+            helper_actual = run([image], records).stdout
+            if helper_lane == "source":
+                helper_expected = helper_actual
+            else:
+                assert helper_actual == helper_expected, ("inlined helper edit did not deoptimize", next(((i, x, y) for i, (x, y) in enumerate(zip(helper_actual, helper_expected)) if x != y), ("length", len(helper_actual), len(helper_expected))))
+        lanes["edited-helper"] = dict(bytes_checked=len(helper_actual),
+            output_sha256=hashlib.sha256(helper_actual).hexdigest(),
+            source_native_equal=True, replacements_declined=["copies", "dce"])
     result = dict(passed=True, cases=counts, lanes=lanes,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())

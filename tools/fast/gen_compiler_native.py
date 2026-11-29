@@ -21,14 +21,14 @@ END = "# END generated native compiler passes\n"
 NAMES = dict(sforward="lir_x_sforward", bforward="lir_x_bforward",
              sr="lir_x_sr", alloc="lir_x_alloc",
              movimm="mov_imm", consti="ir_const_i",
-             constf="ir_const_f", recbin="ir_rec_bin2", ldlod="ld_lod")
+             constf="ir_const_f", ldlod="ld_lod")
 
 NAMES.update({"auto_" + name: name for name in AUTO_NAMES})
 NAMES["bodyok"] = "native_bodyok"
 
 
 def run(*command):
-    return subprocess.check_output(["timeout", "-k", "2s", "15s", *map(str, command)])
+    return subprocess.check_output(["timeout", "-k", "2s", "120s", *map(str, command)])
 
 
 def sections(data):
@@ -61,7 +61,10 @@ def compile_kernels():
                for name,args in re.findall(r"extern I sov_(\w+)\(([^)]*)\);",source)}
     with tempfile.TemporaryDirectory(prefix="sov-compiler-native-") as td:
         obj=Path(td)/"native.o"
-        run("gcc","-c","-O3","-fno-pic","-fno-pie","-fno-semantic-interposition",
+        # Keep independent entry sections and PC-relative data references.
+        # Size optimization saves both executable bytes and the embedded copy
+        # of each maintained template; ICF would create untracked local calls.
+        run("gcc","-c","-Os","-fPIE","-fno-ipa-icf","-fno-semantic-interposition",
             "-fvisibility=hidden","-fno-strict-aliasing","-fwrapv","-fno-builtin",
             "-fno-jump-tables","-fno-tree-switch-conversion",
             "-fno-asynchronous-unwind-tables","-fno-unwind-tables",
@@ -190,9 +193,11 @@ def generate(kernels):
     core = (ROOT / "native_core.sov").read_text()
     _, dependencies = generate_with_dependencies()
     bodies = all_body_bytes(core)
-    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS
+    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS, PASS_HELPER_GUARDS
     names = set(NAMES.values()) | set(PASS_NAMES.values()) | set(PASS_FIELDS)
     guard_names = set().union(*dependencies.values())
+    guard_names.update(set().union(*PASS_HELPER_GUARDS.values()))
+    names.update(guard_names)
     for key, (_, relocs) in kernels.items():
         names.update(dependencies.get(NAMES[key], ()))
         for _, kind, value in relocs:
@@ -202,6 +207,8 @@ def generate(kernels):
     assert len(symbols) * 64 <= 1048576 - 880640, "bounded private identifier pool"
     rows = [BEGIN.rstrip(), """native_ready: 0
 native_count: 0
+native_rows: 0
+native_hash: 0
 native_print value:
   print value
   return 0
@@ -228,25 +235,27 @@ native_body q nn:
       native_ready: 0 - 1
       return 0
     dummy: native_init()
+    if native_ready is not 1
+      return 0
   # The exact-name index is private to this translation. Records and slots
-  # occupy the unused low arena gap after the initial value descriptors.
-  nb_h: band(p3_id_hash(src + q,nn),1023)
+  # use independent bounded mappings owned by this process.
+  nb_h: band(p3_id_hash(src + q,nn),4095)
   nb_guard: 0
-  as long as nb_guard < 1024
-    nb_i: peek_i32(arena + 851968,nb_h * 4)
+  as long as nb_guard < 4096
+    nb_i: peek_i32(native_hash,nb_h * 4)
     if nb_i is 0
       return 0
-    nb_row: arena + 806912 + (nb_i - 1) * 48
+    nb_row: native_rows + (nb_i - 1) * 48
     if peek_i64(nb_row,8) is nn
       if str_eq(peek_i64(nb_row,0),src + q,nn) is 1
         if nn is 13 and str_eq(src + q,"native_bodyok",13) is 1
           return 0
         return native_reloc(peek_i64(nb_row,32),peek_i64(nb_row,40),0,task_id,2)
-    nb_h: band(nb_h + 1,1023)
+    nb_h: band(nb_h + 1,4095)
     nb_guard: nb_guard + 1
   return 0
 native_add name nn hex hn meta mn:
-  na_row: arena + 806912 + native_count * 48
+  na_row: native_rows + native_count * 48
   poke_i64(na_row,0,name)
   poke_i64(na_row,8,nn)
   poke_i64(na_row,16,hex)
@@ -254,10 +263,10 @@ native_add name nn hex hn meta mn:
   poke_i64(na_row,32,meta)
   poke_i64(na_row,40,mn)
   native_count: native_count + 1
-  na_h: band(p3_id_hash(name,nn),1023)
-  as long as peek_i32(arena + 851968,na_h * 4) is not 0
-    na_h: band(na_h + 1,1023)
-  poke_i32(arena + 851968,na_h * 4,native_count)
+  na_h: band(p3_id_hash(name,nn),4095)
+  as long as peek_i32(native_hash,na_h * 4) is not 0
+    na_h: band(na_h + 1,4095)
+  poke_i32(native_hash,na_h * 4,native_count)
   return 0
 native_bodyok id count expected:
   nb_ln: peek_i32(n_dpos,id * 4)
@@ -355,7 +364,12 @@ native_dependency index dry:
     if nd_slot >= 0
       nd_row: arena + DCE_HASH + nd_slot * 32
       if peek_byte(nd_row,25) is 1 and peek_byte(nd_row,27) is 0
-        nd_ok: native_spanok(peek_i32(nd_row,28),peek_i64(nd_pool,16),peek_i64(nd_pool,24))
+        # The graph row's +28 field is an adjacency head. Declaration lines
+        # remain stable even when the DCE walk replaces p3_decl_pos with ends.
+        nd_ln: peek_i32(p3_symnames,nd_slot * 16 + 12)
+        if nd_ln > 0 and nd_ln < LINE_MAX
+          nd_start: peek_i32(arena + LINE_AT,(nd_ln - 1) * 4) + 1
+          nd_ok: native_spanok(nd_start,peek_i64(nd_pool,16),peek_i64(nd_pool,24))
   if not
     nd_id: native_ref(index)
     if nd_id > 0
@@ -459,7 +473,7 @@ emit_compiler_native:
     dummy: native_init()
   ne_i: 0
   as long as ne_i < native_count
-    ne_row: arena + 806912 + ne_i * 48
+    ne_row: native_rows + ne_i * 48
     if peek_i64(ne_row,24) > 0
       dummy: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40))
     ne_i: ne_i + 1
@@ -469,9 +483,12 @@ native_init:
     return 0
   native_count: 0
   native_ready: 1
+  if native_rows is 0
+    native_rows: p3_initial(49152)
+    native_hash: p3_initial(16384)
   ni_i: 0
-  as long as ni_i < 4096
-    poke_i64(arena + 851968,ni_i,0)
+  as long as ni_i < 16384
+    poke_i64(native_hash,ni_i,0)
     ni_i: ni_i + 8
   dummy: native_span_reset()
   if 0
@@ -491,7 +508,7 @@ native_init:
     # Existing assembly implementations are still emitted by their audited
     # dispatcher. Exact source bodies can skip redundant source optimization;
     # zero code length marks a validation-only descriptor, never a new body.
-    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS
+    from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS, PASS_HELPER_GUARDS
     from compact_emitters import instruction_bytes
     from keyword_ids import function
     for key, name in PASS_NAMES.items():
@@ -500,6 +517,8 @@ native_init:
                   if (0x7f060000 + i).to_bytes(4, "little") in data]
         body = bodies[name]
         meta = guard_record("G", body)
+        meta += b"".join(guard_record("B", bodies[helper], helper, symbols)
+                         for helper in PASS_HELPER_GUARDS.get(key, ()))
         meta += b"".join(b"D" + struct.pack("<HH", symbols[field], 0) for field in fields)
         entries.append((name, "", 0, meta))
     # Linkable implementation bytes and relocation records remain source data.

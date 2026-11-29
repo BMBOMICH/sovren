@@ -2,6 +2,7 @@
 """Independent dictionary oracle for scoped, growing stable symbol IDs."""
 import argparse, hashlib, json, random, resource, struct, tempfile
 from pathlib import Path
+from source_dependencies import stage_relative_includes
 from compiler_rows import run
 from compiler_descriptor import main_variant, signature
 ROOT=Path(__file__).resolve().parents[2]
@@ -84,6 +85,7 @@ def main():
         for lane in ("source","native"):
             probe=source.replace("p3_sym_probe","symbol_reference_probe") if lane=="source" else source
             path,out=d/"probe.sov",d/"probe";path.write_text(probe)
+            stage_relative_includes(ROOT/"tools/fast/native_core.sov",d,probe)
             run([CC,path,"-o",out,"--unsafe","--allow-fs"])
             # The symbol probe now includes the pointer identity fast path, so
             # its source body is no longer byte-identical to the historical

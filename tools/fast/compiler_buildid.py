@@ -37,7 +37,7 @@ def main():
         digest = hashlib.sha256(row).digest()
         expected += digest + hashlib.sha256(digest + b"\x3e\x00").digest()
     core = CORE.read_text()
-    source = "arena: 0\n" + "".join(function(core, name) for name in ("bid_k", "bid_kinit", "bid_bytes", "bid_of"))
+    source = "arena: 0\nsrc: 0\np3_source_at: 0\np3_source_n: 0\np3_source_maps: 0\np3_initial need:\n  return _sov_alloc(need)\n" + "".join(function(core, name) for name in ("p3_source_discard", "bid_k", "bid_kinit", "bid_bytes", "bid_of"))
     source += f"""main:
   arena: syscall(9,0,1048576,3,34,0 - 1,0)
   if arena < 0
@@ -83,7 +83,9 @@ def main():
             lanes[lane] = dict(digests=len(lengths) * 2, stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
         integration = []
         for length in (32, 55, 56, 63, 64, 65, 127, 128, 129, 4095, 4096, 4097, 65536):
-            base = b"main:\n    return 0\n#"
+            # A print keeps this in the general ELF lane; Z1 intentionally
+            # emits its 282-byte exit-only image without a build-ID note.
+            base = b"main:\n    print 42\n#"
             raw = base + b"a" * (length - len(base) - 1) + b"\n"
             src, image = t / "program.sov", t / "program"
             src.write_bytes(raw)

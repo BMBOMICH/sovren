@@ -14,7 +14,7 @@ from source_dependencies import relative_includes
 
 ROOT = Path(__file__).resolve().parent
 NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_index", "p3_mod_refs", "p3_mod_flood", "p3_mod_node", "p3_mod_edge", "p3_mod_seed", "p3_argc", "p3_args_pack", "p3_line_room", "p3_source_discard", "p3_source_job", "optimize_prefix", "expr_lvl", "primary", "unary_expr", "load_name", "do_call", "apply_op", "st_decl", "st_if", "st_return",
-         "lir_x_take", "lir_x_reuse", "lir_x_iprom", "lir_x_ipup",
+         "lir_x_take", "lir_x_reuse", "lir_x_clobbers", "lir_x_regsafe", "lir_x_victim", "lir_x_iprom", "lir_x_ipup",
          "lir_x_ipsafe", "lir_x_ipbusy", "lir_x_ipval", "lir_x_bce",
          "lir_x_rng_init", "lir_x_rng_fold", "lir_x_bc_loop",
          "dce_fact", "source_lines", "sov_mark",
@@ -27,6 +27,8 @@ NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_ind
          "source_maybe_sugar", "dbytes", "dstrz", "native_hex",
          "native_reloc", "native_graphref", "native_body", "native_one",
          "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_ref", "native_gslot", "native_dependency", "native_span_reset", "native_spanok", "native_graphdata", "emit_hex"]
+NAMES += ['lir_x_vdag_base', 'lir_x_vdag_mem', 'lir_x_vdag_node', 'lir_x_vdag_alloc', 'lir_x_vdag_match', 'lir_x_vdag_slot', 'lir_x_vdag_stack', 'lir_x_vdag_saved', 'lir_x_vdag_get', 'lir_x_vdag_exit', 'lir_x_vdag_operand', 'lir_x_vdag_emit']
+NAMES += ["lir_x_udimm"]
 # Additional bounded integer pass drivers retain their source implementations.
 NAMES += ["dce_runtime_roots", "cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
@@ -49,6 +51,7 @@ NAMES += ["dce_runtime_roots", "cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg
 # Retained parser, IR, emitter and optimizer leaves use the same exact-body
 # validation as the selected drivers. Calls remain independently relocatable.
 NAMES += [
+    'ir_rec_bin2',
     'ir_side_add', 'ir_left_save', 'ir_left_take', 'ir_rec_bin', 'ir_rec_un',
     'ir_br_pend', 'ir_br_set', 'w3', 'rr_rex', 'rr_me',
     'mov_rr', 'cmp_rr', 'imul_rax', 'imul_rr', 'imul_slo',
@@ -137,17 +140,26 @@ NAMES += ["native_b64", "native_unpack", "native_copy", "core_init", "dce_add",
           "load_file", "load_into", "load_module", "write_image_fd", "flush_image"]
 # Instruction writers retain the same bounded exact-source guards.
 NAMES += ['emit_print_int', 'emit_print_bytes', 'emit_print_text', 'emit_compiler_cnst', 'emit_compiler_copies', 'emit_compiler_cse', 'emit_compiler_dce', 'emit_compiler_dcefind', 'emit_compiler_dceput', 'emit_compiler_dceslot', 'emit_compiler_dceword', 'emit_compiler_deadstores', 'emit_compiler_features', 'emit_compiler_fmap', 'emit_compiler_fnumlen', 'emit_compiler_idhash', 'emit_compiler_intrinsicid', 'emit_compiler_irrow', 'emit_compiler_ivforward', 'emit_compiler_kw', 'emit_compiler_lf', 'emit_compiler_locfind', 'emit_compiler_lochash', 'emit_compiler_numat', 'emit_compiler_numlen', 'emit_compiler_numscan', 'emit_compiler_quotespan', 'emit_compiler_stmtid', 'emit_compiler_symprobe', 'emit_compiler_word', 'emit_hw', 'emit_reduce', 'emit_find', 'emit_text_find', 'emit_text_find_scalar', 'emit_blen', 'emit_bfind', 'emit_bcopy', 'emit_strlen', 'emit_vset', 'emit_copy', 'emit_veq', 'emit_fma_kernel', 'emit_fma_cap_kernel', 'emit_exp_fma_kernel', 'emit_sin_fma_kernel', 'emit_gemm_i64_kernel', 'emit_gemm_f64_kernel', 'emit_canary_seed']
+NAMES += ['p3_resolve', 'p3_value_len', 'p3_name_len', 'p3_prelude_word', 'text_prescan', 'lir_x_gvn', 'lir_x_gvn_key', 'lir_x_commutative', 'lir_x_identities', 'lir_x_localdse', 'lir_x_pprom', 'p3_definition_find', 'p3_definition_intern', 'p3_assignment_id', 'p3_scope_hash', 'p3_ptr_add', 'p3_ptr_find', 'p3_ptr_rehash', 'p3_shard', 'p3_sym_room', 'p3_rehash', 'p3_mod_explicit', 'p3_mod_scoped', 'p3_alias_find', 'p3_alias_in', 'p3_export_pick']
+# Native fallback coverage for retained integer parser, optimizer, and emitter
+# tasks. Each template uses the same exact body and dependency guards.
+NAMES += ['af_await', 'af_call', 'af_close', 'af_complete', 'af_count_patch', 'af_entry', 'af_handle', 'af_poll', 'af_scan', 'af_suspend', 'af_yield', 'bounds_validate', 'buf_append_globals_ok', 'buf_append_source_ok', 'count_bytes_globals_ok', 'count_bytes_source_ok', 'definite_assignment', 'diag_remap', 'diag_span_add', 'diag_warn_scan', 'diag_warning', 'div_auto', 'emit_print_direct', 'emit_rt_small', 'ewrite', 'ex_check', 'ex_defer_call', 'ex_edge', 'ex_epilogue', 'ex_except', 'ex_jump', 'ex_raise', 'ex_route', 'ex_scan', 'ex_target', 'ex_tls_decl', 'ex_tls_load', 'ex_tls_store', 'ex_try', 'ex_verify', 'fb_add', 'fb_cmp', 'fb_half', 'fb_mul', 'fb_sub', 'ff_call', 'ff_callback', 'ff_decl', 'ff_enter', 'ff_finish', 'ff_header', 'ff_leave', 'ff_runtime', 'ff_runtime_one', 'ff_space', 'ff_string', 'ff_tag', 'ff_thread_address', 'ff_thread_calls', 'ff_xmm', 'fmap', 'fwd_once', 'ge_call', 'ge_header', 'ge_instance', 'ge_line', 'ge_owner', 'ge_payload', 'ge_type', 'gp_atom', 'gp_call', 'gp_close', 'gp_dce', 'gp_emit', 'gp_expr', 'gp_header', 'gp_impl', 'gp_line', 'gp_method', 'gp_node', 'gp_pattern', 'gp_post', 'gp_question', 'gp_resolve', 'gp_sum_atom', 'gp_sum_emit', 'gp_var', 'hot_fix_task', 'ips_ce', 'ips_harg', 'ips_hloop', 'ips_hoist', 'ips_hpure', 'ips_record_entry', 'ips_record_summary', 'ir_meta_grow', 'is_sov', 'is_sp', 'is_wordc', 'it_new', 'it_next', 'jns_f', 'kind_of', 'kw_is', 'legacy_apply_op', 'legacy_do_call', 'line_end', 'lir_x_abi', 'lir_x_aconst', 'lir_x_acvalue', 'lir_x_affine', 'lir_x_bc_stride', 'lir_x_bl_inv', 'lir_x_breadth_licm', 'lir_x_callargs', 'lir_x_callstores', 'lir_x_checked_load', 'lir_x_checked_store', 'lir_x_cold_overflow', 'lir_x_coldblocks', 'lir_x_deadbranches', 'lir_x_defs', 'lir_x_entry_leaf', 'lir_x_entry_path', 'lir_x_frame_compact', 'lir_x_gvn_flow', 'lir_x_gvn_h', 'lir_x_gvn_same', 'lir_x_hoist', 'lir_x_hread', 'lir_x_hregion', 'lir_x_leaf_value', 'lir_x_mdisp', 'lir_x_memdisp', 'lir_x_overstores', 'lir_x_path_get', 'lir_x_path_keep', 'lir_x_path_try', 'lir_x_path_value', 'lir_x_pure', 'lir_x_record', 'lir_x_record_flow', 'lir_x_record_set', 'lir_x_records', 'lir_x_textlife', 'lir_x_ucopy', 'lir_x_umark', 'lir_x_unroll_tail', 'lir_x_vec_byte', 'lir_x_vec_code12', 'lir_x_vec_code13', 'lir_x_vec_code14', 'lir_x_vec_linear', 'lir_x_vec_slice', 'lir_x_vec_small', 'loc_hash', 'native_b64val', 'nt_chan', 'nt_edge', 'nt_foreign', 'nt_global', 'nt_hot_offset', 'nt_hot_tls', 'nt_join', 'nt_maybe', 'nt_recv', 'nt_scan', 'nt_send', 'nt_spawn', 'nt_start', 'nt_verify', 'num_into_globals_ok', 'num_into_source_ok', 'p3_alias_add', 'p3_batch_begin', 'p3_batch_exit', 'p3_batch_skip', 'p3_batch_wait', 'p3_block_room', 'p3_calls_room', 'p3_cfg_edges', 'p3_cfg_room', 'p3_code_room', 'p3_data_room', 'p3_dce_edge_room', 'p3_dce_findat', 'p3_dce_params', 'p3_dce_slot', 'p3_dep', 'p3_diag_owner', 'p3_emit_front_hot', 'p3_emit_sym_hot', 'p3_enum_room', 'p3_expand_room', 'p3_export_add', 'p3_external', 'p3_fields_room', 'p3_file_room', 'p3_fx_room', 'p3_heap_add', 'p3_heap_pop', 'p3_initial', 'p3_io', 'p3_ir_room', 'p3_ir_side_room', 'p3_job_at', 'p3_job_begin', 'p3_job_cpu', 'p3_job_cpu_restore', 'p3_job_done', 'p3_job_inside', 'p3_job_link', 'p3_job_link_copy', 'p3_job_map', 'p3_job_spawn', 'p3_job_wait', 'p3_loc_find', 'p3_loc_room', 'p3_local_update', 'p3_many_call', 'p3_mod_declare', 'p3_oom', 'p3_packed', 'p3_path_add', 'p3_path_find', 'p3_print_room', 'p3_ptr_hash', 'p3_pure_end', 'p3_region', 'p3_result_map', 'p3_rf_room', 'p3_signature', 'p3_source_check', 'p3_source_copy', 'p3_source_map', 'p3_span_add', 'p3_use_closure', 'p3_worker_word', 'prepare_output', 'quote_end', 'raw_analyze', 'raw_builtin', 'raw_check', 'raw_node', 'raw_required', 'raw_safe', 'report', 'run_image_fd', 'same_input_inode', 'scv_binary', 'scv_bound', 'scv_operand', 'scv_push', 'scv_store', 'sec_analyze', 'sec_body', 'sec_expr', 'sec_fresh', 'sec_local', 'sec_node', 'sec_pure', 'sec_set', 'sec_value', 'sec_walk', 'set_kind', 'set_val', 'skip_space', 'st_immutable', 'startup_exec', 'str_eq', 'str_eq_n', 'tx_access', 'tx_argument', 'tx_array', 'tx_binary', 'tx_bind_arm', 'tx_capture_reg', 'tx_closure', 'tx_construct', 'tx_convert', 'tx_error', 'tx_field', 'tx_fn', 'tx_fn_target', 'tx_fn_type', 'tx_forever', 'tx_has_struct', 'tx_hidden', 'tx_invoke', 'tx_isarray', 'tx_jcc', 'tx_load', 'tx_owned', 'tx_param_add', 'tx_param_type', 'tx_pop', 'tx_postfix', 'tx_print_u64', 'tx_print_utf8', 'tx_publish_local', 'tx_push', 'tx_question', 'tx_range', 'tx_read_inner', 'tx_read_type', 'tx_region_bind', 'tx_repeat', 'tx_reserved', 'tx_return_check', 'tx_round', 'tx_runtime', 'tx_runtime_call', 'tx_scalar', 'tx_scope_allowed', 'tx_size', 'tx_slice', 'tx_store', 'tx_struct_field', 'tx_struct_open', 'tx_sum', 'tx_sum_schema', 'tx_type_end', 'tx_utf8', 'tx_utf8_index', 'tx_verify_calls', 'tx_write', 'val_of', 'word_len', 'xexec', 'z1_entry_ir', 'z1_write_image', 'z1_zero_return']
 INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind",
           "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
-          "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom")
+          "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom",
+          "skip_space", "kw_is", "word_len", "safe_checks", "nt_hot_offset", "lir_x_commutative")
 
 # Keep frequently nested frontend and relocation work in one native walk.
 # Every inlined retained body remains part of the caller's transitive guards.
 EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
                 "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
                 "p3_dce_slot", "p3_dce_findat", "p3_dce_putat", "p3_dce_word", "dce_add", "is_sp",
-                "intrinsic_id")
+                "intrinsic_id", "p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "loc_hash", "p3_prelude_word")
 SPECIAL_INLINE = {
+    "p3_mod_refs": ("p3_prelude_word",),
+    "p3_sym_probe": ("p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "str_eq"),
+    "p3_loc_find": ("loc_hash", "str_eq"),
+    "p3_scope_hash": ("p3_id_hash",),
     "kw_at": ("str_eq",),
     "has_rt_word": ("kw_at",),
     "root_runtime_words": ("has_rt_word", "str_eq"),
@@ -186,7 +198,7 @@ class Lower:
             return name
         return "v_"+name
     def call(self,name,args):
-        builtin = dict(atomic_cas="__sync_val_compare_and_swap((I*){0},{1},{2})",syscall="compiler_host_syscall({0},{1},{2},{3},{4},{5},{6})",peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(AW*)({0}+{1})",
+        builtin = dict(ctz="({0} ? (I)__builtin_ctzl((U){0}) : (I)64)",atomic_cas="__sync_val_compare_and_swap((I*){0},{1},{2})",syscall="compiler_host_syscall({0},{1},{2},{3},{4},{5},{6})",peek_byte="(I)*(B*)({0}+{1})",peek_i32="(I)*(AW*)({0}+{1})",
                        peek_i64="*(AI*)({0}+{1})",peek_ptr="*(AI*)({0}+{1}*8)",
                        poke_byte="(*(B*)({0}+{1})=(B){2},(I){2})",
                        poke_i32="(*(AW*)({0}+{1})=(W){2},(I){2})",
@@ -345,6 +357,8 @@ class Lower:
             result = c_kernel("intrinsic_id", INTRINSICS)
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
+        if name == "source_parens":
+            result = (ROOT / "kernels_compiler_parens.inc").read_text()
         if name == "source_lines":
             self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard"))
             # The maintained walk fuses the exact LF and sugar-candidate scans.

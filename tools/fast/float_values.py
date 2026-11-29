@@ -18,17 +18,18 @@ sys.path.insert(0,str(ROOT/'tools/fast'))
 from intervals import TRACE as INTERVAL_TRACE, reference, direct
 import f64
 from fixture_source import unsafe_tasks
+from source_dependencies import stage_relative_includes
 
 CALL='  dummy: lir_x_fvals(f,n)\n'
-ASSIGN='''                      poke_i64(lfv_occ,lfv_k * 8,lfv_end + 1)
+ASSIGN='''                  poke_i64(lfv_occ,lfv_k * 8,lfv_d)
 '''
-ASSIGN_TRACE='''                      print 941
-                      print lfv_i
-                      print lfv_d
-                      print lfv_k
-                      print lfv_end
-                      print lfv_nc
-                      print peek_byte(arena + IR_XUSE_AT,lfv_d)
+ASSIGN_TRACE='''                  print 941
+                  print lfv_i
+                  print lfv_d
+                  print lfv_k
+                  print lfv_end
+                  print lfv_nc
+                  print peek_byte(arena + IR_XUSE_AT,lfv_d)
 '''
 MASK=(1<<64)-1
 ORDER_REPRO='''use f64
@@ -80,6 +81,9 @@ def proof(data):
             v,definition,last=[next(nums) for _ in range(3)];task['values'][v]=(definition,last)
         elif tag==940:task['mask']=next(nums)
         elif tag==941:task['assignments'].append([next(nums) for _ in range(6)])
+        elif tag==942:
+            evicted=next(nums)
+            task['assignments']=[row for row in task['assignments'] if row[1]!=evicted]
         else:raise AssertionError(('trace tag',tag))
     assignments=reuses=multi=0;ops=set();bank=set();global_bank=set();global_count=0
     for task in tasks:
@@ -92,7 +96,7 @@ def proof(data):
             _,op,d,_,_=rows[i]
             assert op in (29,48,49,50,51) and v==d and 1<=v<=task['top']
             assert task['values'][v]==(i,end) and end>i
-            assert 2<=k<=13 and not task['mask']&(1<<k),('reserved xmm',task['id'],v,k)
+            assert 2<=k<=15 and not task['mask']&(1<<k),('reserved xmm',task['id'],v,k)
             clobbers=[r for r,o,*_ in task['rows'] if r>=i and o in (28,41,58,59,60)]
             assert nc==min(clobbers,default=task['end']) and end<nc,('call clobber',task['id'],v,i,end,nc)
             assert reads&3==1
@@ -101,9 +105,9 @@ def proof(data):
                 if v in direct(o,a,b)+task['args'].get(row,[]):actual_reads.append((row,o))
             assert all(o in (25,26,48,49,50,51,53,54,55,56,57) for _,o in actual_reads),('non-FP consumer',task['id'],v,actual_reads)
             if k in active:
-                assert active[k]<i,('overlapping xmm values',task['id'],v,k,active[k],i)
+                assert active[k][0]<i or (active[k][0]==i and op in (48,49,50,51) and rows[i][3]==active[k][1]),('overlapping xmm values',task['id'],v,k,active[k],i)
                 reuses+=1
-            active[k]=end;assignments+=1;multi+=bool(reads&4);ops.add(op);bank.add(k)
+            active[k]=(end,v);assignments+=1;multi+=bool(reads&4);ops.add(op);bank.add(k)
             if op==29:global_bank.add(k);global_count+=1
     return dict(tasks=len(tasks),assignments=assignments,reuses=reuses,multiple_reads=multi,opcodes=sorted(ops),registers=sorted(bank),global_assignments=global_count,global_registers=sorted(global_bank))
 
@@ -238,13 +242,17 @@ def main():
     cc=ROOT/args.compiler;core=(ROOT/args.source).read_text();source,inp,expected=fixtures()
     trace=INTERVAL_TRACE[:INTERVAL_TRACE.index('  lxt_s: 0\n')]
     trace='  if lir_xon is 1\n'+''.join('  '+line+'\n' for line in trace.splitlines() if line.strip())+'    print 940\n    print lir_xmask\n'
-    diagnostic=core.replace(CALL,trace+CALL,1).replace(ASSIGN,ASSIGN+ASSIGN_TRACE,1)
+    eviction='                    poke_i32(arena + IR_XHOM_AT,lfv_owner * 4,0)\n'
+    eviction_trace='                    print 942\n                    print lfv_owner\n'
+    diagnostic=core.replace(CALL,trace+CALL,1).replace(ASSIGN,ASSIGN+ASSIGN_TRACE,1).replace(eviction,eviction_trace+eviction,1)
     assert core.count(CALL)==core.count(ASSIGN)==1
     checks=[]
     with tempfile.TemporaryDirectory(prefix='sov-float-values-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td)
         def build(compiler,text,name,flags=()):
-            src=t/(name+'.sov');src.write_text(text if flags else unsafe_tasks(text));out=t/name;p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
+            src=t/(name+'.sov');src.write_text(text if flags else unsafe_tasks(text));out=t/name
+            if flags:stage_relative_includes(ROOT/args.source,t,text)
+            p=run([compiler,src,'-o',out,*flags]);assert p.returncode==0,(name,p.returncode,p.stderr[-600:]);return out,p.stdout
         compilers={'normal':cc}
         for lane,text in [('trace',diagnostic),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('disabled',core.replace(CALL,'',1))]:
             compilers[lane]=build(cc,text,'cc-'+lane,['--unsafe','--allow-fs'])[0]
@@ -262,9 +270,9 @@ def main():
             assert p.returncode==0 and p.stdout==b'6\n8\n',(lane,'RHS destination regression',p.returncode,p.stdout)
         assert allocation['assignments']>=40 and allocation['reuses']>=20 and allocation['multiple_reads']>=1,allocation
         assert set(allocation['opcodes'])=={29,48,49,50,51} and len(allocation['registers'])>=8,allocation
-        mutants=[('live-overlap',diagnostic.replace('poke_i64(lfv_occ,lfv_k * 8,lfv_end + 1)','poke_i64(lfv_occ,lfv_k * 8,0)',1)),
+        mutants=[('live-overlap',diagnostic.replace('if peek_i32(arena + IR_VLU_AT,lfv_owner * 4) - 1 < lfv_i','if lfv_owner > 0',1)),
                  ('call-clobber',diagnostic.replace('lfv_end < lfv_nc','lfv_end < n',1)),
-                 ('reserved-bank',diagnostic.replace('if band(bshr(lir_xmask,lfv_k),1) is 0','if lfv_k > 0',1)),
+                 ('reserved-bank',diagnostic.replace('band(bshr(lir_xmask,lfv_k),1) is 0','lfv_k > 0')),
                  ('integer-consumer',diagnostic.replace('if band(peek_byte(arena + IR_XUSE_AT,lfv_d),3) is 1','if peek_byte(arena + IR_XUSE_AT,lfv_d) > 0',1)),
                  ('vector-prefix-clobber',diagnostic.replace('if lfv_sop is IROP_MEM_LD or lfv_sop is IROP_MEM_ST','if lfv_sop is 0',1))]
         rejected=[]
@@ -315,9 +323,9 @@ def main():
         # Let this private lane reuse an operand at that row, to exercise the
         # emitter's right-operand alias handling with the same input homes
         # in the reference and mutant.
-        release='if peek_i64(lfv_occ,lfv_k * 8) <= lfv_i'
+        release='if peek_i32(arena + IR_VLU_AT,lfv_owner * 4) - 1 < lfv_i'
         assert core.count(release)==1
-        sharing=core.replace(release, release+' + 1', 1)
+        sharing=core.replace(release, release.replace(' < ', ' <= '), 1)
         ref=build(cc,sharing,'cc-share-rhs',['--unsafe','--allow-fs'])[0]
         compiler=build(cc,sharing.replace(old,replacement,1),'cc-mutant-rhs-destination',['--unsafe','--allow-fs'])[0]
         out,_=build(ref,RHS_REPRO,'rhs-destination-reference');p=run([out])

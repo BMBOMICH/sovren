@@ -14,7 +14,8 @@ from compiler_native import longest_signature
 from gen_compiler_native import compile_kernels
 
 ROOT=Path(__file__).resolve().parents[2]
-WORD=set(b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789')
+# A period belongs to a qualified identifier, so ._sov_x is one word.
+WORD=set(b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.')
 
 def oracle(row):
     i=0

@@ -53,6 +53,8 @@ lmsk: 63
 p3_localops: 0
 p3_region old bytes need:
   return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
 lhash: 0
 loc_n: 0
 loc_gen: 0
@@ -164,7 +166,7 @@ def main():
             lanes[lane] = dict(answers=len(actual), stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, lanes=lanes, compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
                   input_sha256=hashlib.sha256(data).hexdigest(), guarded_queries=True,
-                  bucket_capacities=[1 << n for n in range(6, 17)], probe_bound=512)
+                  bucket_capacities=[1 << n for n in range(6, 17)], probe_bound="lmsk + 1")
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")
     print(f"{len(expected)} independent local lookup answers per source/native lane, all table capacities and guarded names")

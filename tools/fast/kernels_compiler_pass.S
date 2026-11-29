@@ -308,6 +308,10 @@ k_compiler_copies:
     mov ecx,r8d
     and ecx,15
     shr r8,4
+    cmp ecx,15
+    jne .Lcp_arg
+    mov rdi,[rip+0x7f06001b] /* p3_argcounts, extended chain length */
+    mov ecx,[rdi+r8*4]
 .Lcp_arg:
     test ecx,ecx
     jz .Lcp_next
@@ -467,6 +471,10 @@ k_compiler_dce:
     mov ecx,r8d
     and ecx,15
     shr r8,4
+    cmp ecx,15
+    jne .Ldx_arg
+    mov rdi,[rip+0x7f06001b] /* p3_argcounts, extended chain length */
+    mov ecx,[rdi+r8*4]
 .Ldx_arg:
     test ecx,ecx
     jz .Ldx_next
@@ -875,13 +883,15 @@ k_compiler_cse:
     push r13
     push r14
     push r15
-    sub rsp,16
+    sub rsp,32
     mov r12,rdi
     mov r13,rsi
     mov r14,[rip+0x7f060002]
     mov r15,[rip+0x7f06000f] /* IR_CSE_AT */
     add r15,[rip+0x7f060001]
     mov rbp,[rip+0x7f060010] /* lir_cse_gen */
+    inc rbp /* a fresh numbering generation for this invocation */
+    mov [rsp+16],rbp /* global-load generation survives local stores */
     mov rbx,[rip+0x7f060004]
     mov rax,[rip+0x7f060011] /* ir_n */
     mov [rsp],rax
@@ -944,7 +954,13 @@ k_compiler_cse:
     mov rcx,[r15+rdx*8]
     mov [rsp+8],ecx /* candidate row */
     shr rcx,32
+    cmp r11d,29
+    jne .Lcv_local_generation
+    cmp rcx,[rsp+16]
+    jmp .Lcv_generation_ready
+.Lcv_local_generation:
     cmp rcx,rbp
+.Lcv_generation_ready:
     jne .Lcv_vacant
     mov ecx,[rsp+8]
     cmp rcx,[rsp]
@@ -972,6 +988,8 @@ k_compiler_cse:
     test r10,r10
     js .Lcv_next
     mov rdx,rbp
+    cmp r11d,29
+    cmove rdx,[rsp+16]
     shl rdx,32
     mov eax,r12d
     or rax,rdx
@@ -996,13 +1014,18 @@ k_compiler_cse:
     jmp .Lcv_next
 .Lcv_boundary:
     inc rbp
+    cmp r11d,26
+    je .Lcv_next
+    cmp r11d,30
+    je .Lcv_next
+    mov [rsp+16],rbp
 .Lcv_next:
     inc r12
     jmp .Lcv_row
 .Lcv_done:
     mov [rip+0x7f060010],rbp
     xor eax,eax
-    add rsp,16
+    add rsp,32
     pop r15
     pop r14
     pop r13

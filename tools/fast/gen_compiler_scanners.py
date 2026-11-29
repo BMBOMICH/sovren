@@ -7,8 +7,15 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src", "ep", "cls", "DCE_HASH", "DCE_IDS", "source_avx")
+PASS_FIELDS = ("arena", "ir_base", "ir_vn", "IR_VMAX", "lir_iv_ok", "IPS_TMP", "IR_ARG_AT", "IR_ARG_PV", "loc_n", "loc_t", "IR_LHOT_AT", "IR_KNOWN_AT", "IPS_FACT", "lir_cnst_gen", "IR_CSE_AT", "lir_cse_gen", "ir_n", "IR_VUSE_AT", "TW_F64", "F_CHK", "src", "ep", "cls", "DCE_HASH", "DCE_IDS", "source_avx", "p3_argcounts")
 PASS_NAMES = {"quotespan": "quote_span", "features": "lir_x_features", "deadstores": "lir_x_deadstores", "copies": "lir_x_copies", "dce": "lir_x_dce", "cnst": "lir_x_cnst", "cse": "lir_x_cse", "stmtid": "kw_id", "intrinsicid": "intrinsic_id", "numat": "num_at", "numlen": "num_len", "fnumlen": "fnum_len", "numscan": "num_scan"}
+# These assembly entries inline authored helper semantics. Editing a helper
+# requires the retained call path rather than an older inlined instruction body.
+PASS_HELPER_GUARDS = {
+    "copies": ("lir_x_reads", "lir_x_copyval", "p3_argc"),
+    "dce": ("lir_x_pure", "lir_x_reads", "p3_argc"),
+    "cse": ("lir_x_cse_bar", "lir_x_cse_pure", "lir_x_cse_h", "lir_x_cse_same"),
+}
 BEGIN = "# BEGIN generated compiler scanners\n"
 END = "# END generated compiler scanners\n"
 
@@ -70,10 +77,18 @@ def main():
     for key, name in PASS_NAMES.items():
         dispatch += [f'  ec_pass: sym_find("{name}",{len(name)})',
                      "  if ec_pass > 0", "    ec_passok: 1"]
-        if key == "quotespan":
-            body = body_bytes(core_source, name)
-            dispatch += [f"    if native_bodyok(ec_pass,{len(body)},{fingerprint(body)}) is 0",
-                         "      ec_passok: 0"]
+        # Every handwritten substitution must prove its authored body. A
+        # marker name and matching globals do not authorize replacing edits.
+        body = body_bytes(core_source, name)
+        dispatch += [f"    if native_bodyok(ec_pass,{len(body)},{fingerprint(body)}) is 0",
+                     "      ec_passok: 0"]
+        for helper in PASS_HELPER_GUARDS.get(key, ()):
+            helper_body = body_bytes(core_source, helper)
+            dispatch += [f'    ec_dep: sym_find("{helper}",{len(helper)})',
+                         "    if ec_dep < 1", "      ec_passok: 0",
+                         "    if ec_dep > 0",
+                         f"      if native_bodyok(ec_dep,{len(helper_body)},{fingerprint(helper_body)}) is 0",
+                         "        ec_passok: 0"]
         for field in PASS_FIELDS:
             magic = (0x7f060000 + PASS_FIELDS.index(field) + 1).to_bytes(4, "little")
             # Each kernel is independently guarded by exactly its own cells.

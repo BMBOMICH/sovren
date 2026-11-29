@@ -15,7 +15,7 @@ ROOT=Path(__file__).resolve().parents[2]
 CASES=[('_sov_alloc',2,0),('"_sov_alloc"',0,0),("# _sov_alloc",0,0),('_raw_pointer',2,2),('secret',2,2),('wrap_add',0,0),('wrap_unknown',2,2),('atomic_add',0,0),('atomic_unknown',2,2),('ordinary_name',0,0),('_abc',0,0)]
 
 def fixture(core,mutation,forward=False):
-    text=support(core)+'psc: 0\n'
+    text=support(core)+'psc: 0\nLIR_REGN: 14\n'
     names=('str_eq','intrinsic_id','source_lf','cpyn','lir_x_lreg','sov_mark','is_sov') if forward else ('is_sov','str_eq','intrinsic_id','source_lf','cpyn','lir_x_lreg','sov_mark')
     text+=''.join(function(core,name) for name in names+('quote_span',))
     if mutation in ('prefix','allprefix'):
@@ -51,8 +51,8 @@ def main():
                 expected=[row[2] if mutation=='prefix' else 2 if mutation=='allprefix' and row[0]=='_abc' else row[1] for row in CASES]
                 if mutation == 'compare':
                     expected = [2 if i == 0 else 0 for i in range(len(CASES))]
-                registers=(0,6,7,8,9,3,12,13,14,15)
-                expected += [registers[h] if 0 <= h < len(registers) else 0 for h in range(-64,129)]
+                registers=(-1,6,7,8,9,3,12,13,14,15,10,11,2,1,0)
+                expected += [registers[h] if 0 <= h < len(registers) else -1 for h in range(-64,129)]
                 for lane in ('source','native'):
                     text=fixture(core,mutation,forward)
                     if lane=='source':text=text.replace('compile_src','probe_compile')

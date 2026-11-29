@@ -13,6 +13,8 @@ import tempfile
 
 from intervals import TRACE, reference
 from fixture_source import unsafe_tasks
+from keyword_ids import function
+from source_dependencies import stage_relative_includes
 
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 ALU = {11, 12, 13, 16, 17, 18, 22, 23, 24}
@@ -53,8 +55,8 @@ def trace_reference(data):
             home = task['homes'][value]
             if home <= 0 or last <= definition or definition < task['first']:
                 continue
-            assert 1 <= home <= 9, ('invalid home', task['id'], value, home)
-            if home <= 4:
+            assert 1 <= home <= 14, ('invalid home', task['id'], value, home)
+            if home <= 4 or home >= 10:
                 assert not any(definition <= row < last and op in CALLS for row, op, *_ in task['rows']), ('caller-saved survives call', task['id'], value)
             by_home.setdefault(home, []).append((definition, last, value))
         for home, intervals in by_home.items():
@@ -72,29 +74,27 @@ def trace_reference(data):
 
 
 def helper_probe(compiler, directory, core):
-    match = re.search(r'^lir_x_reuse i v need:\n.*?(?=^lir_x_take )', core, re.M | re.S)
-    assert match
     source = '''arena: 0
 IR_VMAX: 64
-LIR_REGN: 9
+LIR_REGN: 14
 IR_VLU_AT: 0
 IR_VLOC_AT: 1024
 IR_ROCC_AT: 2048
-''' + match.group() + '''main:
+''' + function(core,'lir_x_reuse') + '''main:
     arena: _sov_alloc(4096)
     h: 0
-    as long as h < 11
+    as long as h < 16
         poke_i32(arena + IR_VLOC_AT,4,h)
         need: 0
-        as long as need < 10
+        as long as need < 15
             owner: 0 - 1
             as long as owner < 3
                 if h > 0
-                    if h <= 9
+                    if h <= 14
                         poke_i64(arena + IR_ROCC_AT,(h - 1) * 8,owner)
                 last: 4
                 as long as last < 7
-                    poke_i64(arena + IR_VLU_AT,8,last)
+                    poke_i32(arena + IR_VLU_AT,4,last + 1)
                     print lir_x_reuse(5,1,need)
                     last: last + 1
                 owner: owner + 1
@@ -109,8 +109,8 @@ IR_ROCC_AT: 2048
     p = run([compiler, src, '-o', exe, '--unsafe'])
     assert p.returncode == 0, ('helper compile', p.returncode, p.stderr)
     p = run([exe]); assert p.returncode == 0, ('helper run', p.returncode, p.stderr)
-    expected = [h-1 if 1 <= h <= 9 and h-1 >= need and owner == 1 and last == 5 else -1
-                for h in range(11) for need in range(10) for owner in range(-1,3) for last in range(4,7)] + [-1]*3
+    expected = [h-1 if 1 <= h <= 14 and h-1 >= need and owner == 1 and last == 5 else -1
+                for h in range(16) for need in range(15) for owner in range(-1,3) for last in range(4,7)] + [-1]*3
     assert list(map(int, p.stdout.split())) == expected, 'helper accepted stale ownership, nonfinal reads or an invalid bank'
     return dict(cases=len(expected), passed=True)
 
@@ -129,9 +129,9 @@ def main():
         t = Path(td)
         # Observe the ordinary value allocator before the independent IV-home pass.
         trace = TRACE[:TRACE.index('  lxt_s: 0\n')]
-        trace = trace.replace('    print peek_i64(arena + IR_VLU_AT,lxt_v * 8)\n',
-                              '    print peek_i64(arena + IR_VLU_AT,lxt_v * 8)\n    print peek_i32(arena + IR_VLOC_AT,lxt_v * 4)\n')
-        anchor = '  dummy: lir_x_iprom(f,n)\n'
+        trace = trace.replace('    print peek_i32(arena + IR_VLU_AT,lxt_v * 4) - 1\n',
+                              '    print peek_i32(arena + IR_VLU_AT,lxt_v * 4) - 1\n    print peek_i32(arena + IR_VLOC_AT,lxt_v * 4)\n')
+        anchor = '  # Coalesce hot induction slots only after ordinary values have homes.\n'
         assert core.count(anchor) == 1
         disabled = '  if lxt_two is 1\n'
         assert core.count(disabled) == 1
@@ -140,6 +140,7 @@ def main():
                              ('SSA', core.replace('SSA_CHECK: 0', 'SSA_CHECK: 1', 1)),
                              ('off', core.replace(disabled, '  if lxt_two is 2\n'))]:
             src = t/(lane+'.sov'); src.write_text(source)
+            stage_relative_includes(ROOT/'tools/fast/native_core.sov',t,source)
             out = t/lane
             p = run([compiler, src, '-o', out, '--unsafe', '--allow-fs'])
             assert p.returncode == 0, (lane, p.returncode, p.stderr[-400:])
@@ -177,6 +178,19 @@ def main():
         pressure += ['    r: a0 - a1']+[f'    print a{i}' for i in range(14)]+['    print r','main:','    p: _sov_alloc(112)']
         pressure += [f'    poke_i64(p,{i*8},{i*17+3})' for i in range(14)]+['    f(p)']
         case('fourteen-live-values','\n'.join(pressure)+'\n',(''.join(f'{i*17+3}\n' for i in range(14))+'-17\n').encode())
+        # Evict a low-density address value, then consume it through a
+        # dynamic index. The address must be reloaded from its spill slot.
+        # This fixture returned zero before the spilled-base lowering fix.
+        pressure_base = ['f p index:', '    base: peek_i64(p,0)']
+        pressure_base += [f'    a{i}: peek_i64(p,{(i+1)*8})' for i in range(10)]
+        pressure_base += ['    sum: '+' + '.join(f'a{i}' for i in range(10)),
+                          '    print sum', '    print peek_i64(base,index)',
+                          'main:', '    p: _sov_alloc(88)',
+                          '    base: _sov_alloc(32)',
+                          '    poke_i64(base,16,314159)', '    poke_i64(p,0,base)']
+        pressure_base += [f'    poke_i64(p,{(i+1)*8},{i+1})' for i in range(10)]
+        pressure_base += ['    f(p,16)']
+        case('evicted-address-dynamic-index', '\n'.join(pressure_base)+'\n', b'55\n314159\n')
         case('survive-call','touch p:\n    poke_i64(p,0,99)\n    return 0\nf p:\n    a: peek_i64(p,0)\n    b: peek_i64(p,8)\n    r: a - b\n    touch(p)\n    print r\n    print a\n    print peek_i64(p,0)\n'+tail,b'12\n19\n99\n')
         case('survive-literal-write',head+'    r: a - b\n    print "literal"\n    print r\n    print a\n'+tail,b'literal\n12\n19\n')
         nested='f n:\n    total: 0\n    i: 0\n    as long as i < 11\n        j: 0\n        as long as j < 7\n            total: total + n * 3 + i - j\n            j: j + 1\n        i: i + 1\n    return total\nmain argc argv:\n    print f(argc)\n'

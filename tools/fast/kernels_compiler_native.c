@@ -35,6 +35,7 @@ G(IR_VDEF_AT); G(IR_VLU_AT); G(IR_ARG_AT); G(IR_ARG_PV); G(CFG_MAX);
 G(lir_iv_t); G(lir_iv_f); G(lir_iv_n); G(lir_iv_v);
 G(IR_VLOC_AT); G(IR_ROCC_AT); G(LIR_REGN); G(lcr_mask); G(lcr_pad);
 G(lir_ip_home); G(lir_ip_hold);
+G(lir_cost_ready); G(lir_cost_first); G(lir_cost_limit);
 extern I sov_lir_x_cnst(I,I);
 extern I sov_lir_x_ivals(I,I);
 extern I sov_lir_x_sr1(I,I,I);
@@ -149,6 +150,7 @@ static inline __attribute__((always_inline)) int defs(I op){
   return op<64&&(((U)288057151161630712>>op)&1);
 }
 I k_compiler_alloc(I f,I n,I features){
+  lir_cost_ready=0;lir_cost_first=f;lir_cost_limit=n;
   lcr_mask=0;lcr_pad=0;
   sov_lir_x_ivals(f,ir_n);sov_lir_x_argscan(f,n);
   I top=minimum(ir_vn+1,IR_VMAX);
@@ -357,17 +359,6 @@ I k_compiler_consti(I value){
 I k_compiler_constf(I value){
   I side=sov_ir_side_add(value);
   return sov_p3_ir_row(32,TW_F64,F_SIDE,-2,-1,side,cfg_cur);
-}
-I k_compiler_recbin(I op,I lf,I rf,I left,I right){
-  I tw=TW_I64,opcode=op,flags=0;
-  if(op>=22&&op<=24)flags=F_WRAP;
-  if(op==15)flags=F_SIGN;
-  if((lf|rf)!=0){
-    tw=TW_F64;
-    if(op>=16&&op<=19)opcode=op+32;
-    if(op>=3&&op<=10)opcode=52;
-  }
-  return sov_p3_ir_row(opcode,tw,flags,-2,left,right,cfg_cur);
 }
 I k_compiler_ldlod(I slot){
   I tw=(r8(loc_t,slot)&2)?TW_F64:TW_I64;

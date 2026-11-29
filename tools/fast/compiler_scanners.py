@@ -34,9 +34,9 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core = CORE.read_text()
     expected = []
-    source = "src: 0\nslen: 4096\ncls: 0\nsource_avx: 0\nlmsk: 63\nTAB_MASK: 16383\n"
+    source = "src: 0\nslen: 4096\ncls: 0\nsource_avx: 0\nlmsk: 63\np3_localops: 0\np3_initial need:\n  return _sov_alloc(need)\nTAB_MASK: 16383\n"
     source += "core_init:\n  return 0\ncompile_src n:\n  return n\n"
-    names = ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is", "source_lf", "id_hash", "loc_hash")
+    names = ("build_classes", "is_wordc", "skip_space", "word_len", "kw_is", "source_lf", "p3_id_hash", "loc_hash")
     source += "".join(function(core, name) for name in names)
     source += """main:
   dummy: core_init()
@@ -85,7 +85,7 @@ def main():
       length: length + 1
     mode: mode + 1
 """
-    wordbytes = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")
+    wordbytes = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789.")
     for mode in range(2):
         for value in range(256):
             expected.append(int(value in wordbytes))
@@ -103,14 +103,27 @@ def main():
         elif data == bytes([255]) * 127:
             value = "255"
         source += f"  pos: 0\n  as long as pos < {len(data)}\n    poke_byte(src,{q} + pos,{value})\n    pos: pos + 1\n"
-        source += f"  print id_hash(src + {q},{len(data)})\n"
+        source += f"  print p3_id_hash(src + {q},{len(data)})\n"
+        # Independent unsigned-word oracle for the production hash. Short
+        # names use two overlapping in-bounds u32 reads; long names keep the
+        # full wrapping state until the final u32 avalanche.
+        mask = (1 << 64) - 1
         h, i = 5381, 0
-        while i + 8 <= len(data):
-            h = ((h ^ int.from_bytes(data[i:i + 8], "little")) * 33) & 262143
-            i += 8
-        for value in data[i:]:
-            h = (h * 33 + value) & 262143
-        expected.append(h & 16383)
+        if 4 <= len(data) < 8:
+            tail = int.from_bytes(data[-4:], "little")
+            rotated = ((tail << 13) & 0xffffffff) | (tail >> 19)
+            h = int.from_bytes(data[:4], "little") ^ rotated ^ h
+            h = ((h * 11400714819323198485) & mask) >> 32
+        else:
+            while i + 8 <= len(data):
+                h = ((h ^ int.from_bytes(data[i:i + 8], "little")) * 11400714819323198485) & mask
+                i += 8
+            for value in data[i:]:
+                h = (h * 33 + value) & mask
+            h ^= h >> 33
+            h = (h * 14029467366897019727) & mask
+            h = (h ^ (h >> 29)) & 0xffffffff
+        expected.append(h)
         for mask in (63, 127, 65535):
             source += f"  lmsk: {mask}\n  print loc_hash(src + {q},{len(data)})\n"
             h = 0

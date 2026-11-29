@@ -93,6 +93,8 @@ lmsk: 63
 p3_localops: 0
 p3_region old bytes need:
   return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
 arena: 0
 ir_base: 0
 IR_VDEF_AT: 0
