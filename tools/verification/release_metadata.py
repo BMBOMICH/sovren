@@ -78,6 +78,28 @@ def main():
         changed["complete_sweep"] = True
         check("incomplete-sweep-inventory-refused", not gate_summary(changed, before)["passed"])
 
+        registry = json.loads((ROOT / "library/registry.json").read_bytes())
+        publication = dict(kind="unauthenticated-public-library-publication", http_status=200,
+            all_source_sha256_bytes_git_blob_records_equal=True, source=registry["source"],
+            files=len(registry["files"]), input_sha256={name: before[name] for name in
+                ("@library-tree", "library/registry.json", "library/stdlib.lock")})
+        check("matching-publication-inputs-recognized", gate_summary(publication, before)["passed"])
+        changed = json.loads(json.dumps(publication))
+        changed["input_sha256"].pop("@library-tree")
+        check("unbound-publication-tree-refused", not gate_summary(changed, before)["passed"])
+        changed = json.loads(json.dumps(publication))
+        changed["input_sha256"]["@library-tree"] = "0" * 64
+        check("changed-publication-tree-refused", not gate_summary(changed, before)["passed"])
+        changed = json.loads(json.dumps(publication))
+        changed["input_sha256"]["library/stdlib.lock"] = "0" * 64
+        check("changed-publication-lockfile-refused", not gate_summary(changed, before)["passed"])
+        changed = json.loads(json.dumps(publication))
+        changed["input_drift"] = True
+        check("drifted-publication-refused", not gate_summary(changed, before)["passed"])
+        changed = json.loads(json.dumps(publication))
+        changed["source"]["commit"] = "0" * 40
+        check("different-publication-commit-refused", not gate_summary(changed, before)["passed"])
+
         path, receipt_path = directory / "raw.json", directory / "qualification.json"
         path.write_text(json.dumps(proof), encoding="utf-8")
         receipt = capture(["probe=" + str(path)], receipt_path)

@@ -50,7 +50,9 @@ def gate_summary(data, inputs):
               and all(row.get("passed") is True for row in rows)
               and not mismatch and not data.get("input_drift", False))
     if data.get("kind") == "unauthenticated-public-library-publication":
-        passed = (data.get("http_status") == 200 and data.get("all_source_sha256_bytes_git_blob_records_equal") is True
+        required = {"@library-tree", "library/registry.json", "library/stdlib.lock"}
+        passed = (required.issubset(recorded) and not mismatch and not data.get("input_drift", False)
+                  and data.get("http_status") == 200 and data.get("all_source_sha256_bytes_git_blob_records_equal") is True
                   and data.get("source") == json.loads((ROOT / "library/registry.json").read_bytes())["source"])
     complete = False
     if data.get("complete_sweep") is True:
@@ -219,6 +221,25 @@ def render(receipt, receipt_path, check):
         *[f"| `{p.name}` | Explicit non-stdlib/standalone/provider or retired compiler facade |" for p in facades], "",
         "suite is retained as a standalone legacy self-test program, testrun as its legacy harness, and mmio as a privileged per-OS raw-memory facade. They are not counted as qualified standard-library APIs.",
         "The historical suite <=64 KiB split and the original 13-facade mapping remain visible obligations; current aggregate import counts cannot close them."]
+    facade_results = {}
+    for gate in receipt["gates"].values():
+        raw = json.loads((ROOT / gate["receipt"]).read_bytes())
+        if gate["passed"] and raw.get("kind") == "library-qualification":
+            facade_results.update((row["path"], row) for row in raw["rows"]
+                                  if row.get("classification") == "non-stdlib facade")
+    facade_table = ["| Retained source | Working-tree bytes | Current import control | Classification |",
+                    "| --- | ---: | --- | --- |"]
+    for path in facades:
+        row = facade_results.get(path.relative_to(ROOT).as_posix(), {})
+        outcome = ("Qualified" if row.get("qualified_import") else "Not qualified") if row else "Not present in receipt"
+        reason = row.get("classification_reason") or "See the matching roots/facade receipt"
+        facade_table.append(f"| `{path.name}` | {path.stat().st_size} | {outcome} | {reason} |")
+    docs["library/nonportable/README.md"] = ["# Retained nonportable and legacy sources", *heading, *inventory, "",
+        "These retained sources are outside the standard-library root population. A reviewed classification is not a successful import or API execution.",
+        "The import column reports only the bounded control in the matching library-qualification receipt; it does not certify the source's complete behavior.", "",
+        *facade_table, "",
+        "suite.sov retains the legacy self-test driver and embedded fixtures. Its <=64 KiB split remains open; classifying it does not waive that size requirement.",
+        "Historical bytes, failure reasons and the old 222-root claim are preserved under docs/archive/pre-2026-11-30-release-reconciliation/library/nonportable/README.md."]
     docs["README.md"] = ["# Sovren", *heading, "A self-hosting systems compiler with pinned native backend packs and a unified CLI.", "",
         "## Try this checkout", "", "Requires Python 3.10+ and the matching packaged host compiler.", "", "```sh",
         "./sov build tests/hello.sov -o hello", "./hello", "./sov run tests/hello.sov", "./sov check tests/hello.sov", "```", "",
@@ -241,7 +262,7 @@ def render(receipt, receipt_path, check):
         "library/registry.json and library/stdlib.lock bind SHA-256, byte counts and Git blobs. This source publication is distinct from a compiler release.", "",
         "Root module names: " + ", ".join("`" + p.stem + "`" for p in roots) + ".", "", *gates]
     for name, lines in docs.items():
-        prefix = "../" if name.startswith("docs/") else ""
+        prefix = "../" * (len(Path(name).parts) - 1)
         lines += ["", "Receipt: [qualification.json](" + prefix + reference + ").", ""]
         content = "\n".join(lines)
         target = ROOT / name
