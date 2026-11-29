@@ -43,5 +43,11 @@ case('iterator-escape','make:\n    a: array(u8,1)\n    a[0]: u8(42)\n    return 
 case('iterator-composite',PAIR+body('it: iter(array(Pair,1,Pair(42)))\nprint next(it).value'),'42\n')
 case('iterator-secret',body('secret a: array(u8,1)\nit: iter(a)'),reject=True)
 case('secret-loop-all-wiped',WATCH.replace('    secret a: array(u8,32)\n    a[0]: u8(42)\n','    repeat 4:\n        secret a: array(u8,32)\n        a[0]: u8(42)\n')+body('unsafe:\n    dummy: _sov_heap_base()\n    seal()\ni: start\ntotal: 0\nunsafe:\n    as long as i < finish\n        total: total + peek_byte(i,0)\n        i: i + 1\nprint total'),'0\n')
+v.PRIVATE_MODULE += 'read_hidden item Hidden:\n    return item.value\nprivate struct ModulePayload:\n    data array[u8]\n    weight f64\nmake_payload:\n    return ModulePayload(array(u8,2),f64(42))\nread_payload item ModulePayload:\n    return item.data\nweigh_payload item ModulePayload:\n    return item.weight\nsize_payload item ModulePayload:\n    return item.data.len\n'
+case('imported-private-field-return','use WT7_MODULE\n'+body('print read_hidden(make_hidden())'),'42\n')
+case('imported-owned-field-return','use WT7_MODULE\n'+body('data: read_payload(make_payload())\nprint data.len'),'2\n')
+case('imported-float-field-return','use WT7_MODULE\n'+body('print weigh_payload(make_payload()) is f64(42)'),'1\n')
+case('imported-field-chain-return','use WT7_MODULE\n'+body('print size_payload(make_payload())'),'2\n')
+
 if __name__=='__main__':
  raise SystemExit(v.main())
