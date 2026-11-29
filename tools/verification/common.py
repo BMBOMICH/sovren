@@ -35,6 +35,12 @@ def constrain():
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def source_inventory_sha256(records):
+    # WindowsPath ordering folds case; PosixPath ordering preserves it. Sort
+    # portable strings instead, retaining every path's case in the hash.
+    return sha("\\n".join(sorted(records)).encode())
+
+
 def pins(paths=INPUTS):
     result = {p: sha((ROOT / p).read_bytes()) for p in paths}
     # The authored grammar is authoritative input. The renderer-owned block
@@ -47,8 +53,8 @@ def pins(paths=INPUTS):
     grammar = re.sub(re.escape(begin) + rb".*?" + re.escape(end), b"", grammar, flags=re.S)
     result["@syntax-authority"] = sha(grammar.rstrip() + b"\n")
     library = sorted((ROOT / "library").rglob("*.sov"))
-    inventory = "\\n".join(p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library)
-    result["@library-tree"] = sha(inventory.encode())
+    inventory = [p.relative_to(ROOT).as_posix() + ":" + sha(p.read_bytes()) for p in library]
+    result["@library-tree"] = source_inventory_sha256(inventory)
     for p in ("bin/sov.py", "bin/sov", "sov", "install.sh", "install.ps1",
               "release-files.json", "library/stdlib.lock", "library/registry.json",
               "compilers/registry.json", "tests/conformance/full_language_cases.json"):
@@ -79,7 +85,7 @@ def pins(paths=INPUTS):
     for name in ("bootstrap.sh", "tools/install_local.py", "tools/release_pins.py",
                  "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
-    result["@verification-sources"] = sha("\\n".join(audit).encode())
+    result["@verification-sources"] = source_inventory_sha256(audit)
     return result
 
 def run(command, cwd=ROOT, env=None):

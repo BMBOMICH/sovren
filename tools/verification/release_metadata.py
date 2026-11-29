@@ -35,6 +35,14 @@ def main():
         else:
             check(name, False)
 
+    from common import source_inventory_sha256
+    inventory = ["tests/a.sov:lower", "tests/A.sov:upper", "bin/sov.py:entry"]
+    windows_order, posix_order = sorted(inventory, key=str.casefold), sorted(inventory)
+    check("source-inventory-order-is-host-independent", windows_order != posix_order and
+          source_inventory_sha256(windows_order) == source_inventory_sha256(posix_order))
+    check("source-inventory-preserves-path-case", source_inventory_sha256(["tests/A.sov:same"]) !=
+          source_inventory_sha256(["tests/a.sov:same"]))
+
     evidence = ROOT / "tools/fast/evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".release-metadata-", dir=evidence) as td:
