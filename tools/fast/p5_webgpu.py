@@ -41,7 +41,10 @@ def controls(hardware, kind):
          '            values[index]: u32(index)\n            index: index + 1\n'
          '        shader: ' + json.dumps(SHADER) + '\n'
          '        status: sov_wgpu_apply_u32(context,as ptr shader,values.ptr,u32(values.len),u32(5))\n'
-         '        print status\n        print values[0]\n        print values[63]\n        print values[258]\n'
+         '        print status\n        index: 0\n        as long as index < values.len\n'
+         '            if values[index] is not u32(index * 3 + 7)\n                raise 1102\n'
+         '            index: index + 1\n'
+         '        print values[0]\n        print values[63]\n        print values[258]\n'
          '        print sov_wgpu_close(context)\n', '1\n0\n7\n196\n781\n0\n')
     case('WebGPU-validation-recovery',
          '        values: array(u32,1)\n        values[0]: u32(42)\n        bad: "this is not WGSL"\n'
@@ -89,39 +92,39 @@ def main():
         build = subprocess.run(command, capture_output=True, text=True, timeout=60)
         if build.returncode:
             raise RuntimeError(build.stderr)
-        drivers = [p.resolve(strict=True) for p in args.vulkan_driver]
-        if drivers:
-            os.environ['VK_DRIVER_FILES'] = ':'.join(map(str, drivers))
         vendor_keys = ('VK_DRIVER_FILES','XDG_CACHE_HOME','XDG_RUNTIME_DIR','MESA_SHADER_CACHE_DISABLE','LP_NUM_THREADS','MALLOC_ARENA_MAX')
         previous_vendor = {key: os.environ.get(key) for key in vendor_keys}
-        os.environ['XDG_CACHE_HOME'] = str(root / 'cache')
-        os.environ['XDG_RUNTIME_DIR'] = str(root)
-        os.environ['MESA_SHADER_CACHE_DISABLE'] = 'true'
-        # Bound the software driver's worker/allocator overhead under the same
-        # unchanged 1 GiB child limit. Shader and input sizes remain identical.
-        os.environ['LP_NUM_THREADS'] = '1'
-        os.environ['MALLOC_ARENA_MAX'] = '2'
-        library = ctypes.CDLL(str(adapter))
-        library.sov_wgpu_open.argtypes = [ctypes.c_int32]
-        library.sov_wgpu_open.restype = ctypes.c_void_p
-        library.sov_wgpu_adapter_kind.argtypes = [ctypes.c_void_p]
-        library.sov_wgpu_adapter_kind.restype = ctypes.c_int32
-        library.sov_wgpu_adapter_name.argtypes = [ctypes.c_void_p]
-        library.sov_wgpu_adapter_name.restype = ctypes.c_char_p
-        library.sov_wgpu_close.argtypes = [ctypes.c_void_p]
-        library.sov_wgpu_close.restype = ctypes.c_int32
-        context = library.sov_wgpu_open(int(args.require_hardware))
-        if not context:
-            raise RuntimeError('no usable WebGPU adapter; require_hardware=' + str(args.require_hardware))
-        try:
-            kind = library.sov_wgpu_adapter_kind(context)
-            name = library.sov_wgpu_adapter_name(context).decode(errors='replace')
-        finally:
-            library.sov_wgpu_close(context)
-        controls(args.require_hardware, kind)
+        drivers = [p.resolve(strict=True) for p in args.vulkan_driver]
         previous = os.environ.get('LD_LIBRARY_PATH')
-        os.environ['LD_LIBRARY_PATH'] = str(root) + (':' + previous if previous else '')
         try:
+            if drivers:
+                os.environ['VK_DRIVER_FILES'] = ':'.join(map(str, drivers))
+            os.environ['XDG_CACHE_HOME'] = str(root / 'cache')
+            os.environ['XDG_RUNTIME_DIR'] = str(root)
+            os.environ['MESA_SHADER_CACHE_DISABLE'] = 'true'
+            # Bound the software driver's worker/allocator overhead under the same
+            # unchanged 1 GiB child limit. Shader and input sizes remain identical.
+            os.environ['LP_NUM_THREADS'] = '1'
+            os.environ['MALLOC_ARENA_MAX'] = '2'
+            library = ctypes.CDLL(str(adapter))
+            library.sov_wgpu_open.argtypes = [ctypes.c_int32]
+            library.sov_wgpu_open.restype = ctypes.c_void_p
+            library.sov_wgpu_adapter_kind.argtypes = [ctypes.c_void_p]
+            library.sov_wgpu_adapter_kind.restype = ctypes.c_int32
+            library.sov_wgpu_adapter_name.argtypes = [ctypes.c_void_p]
+            library.sov_wgpu_adapter_name.restype = ctypes.c_char_p
+            library.sov_wgpu_close.argtypes = [ctypes.c_void_p]
+            library.sov_wgpu_close.restype = ctypes.c_int32
+            context = library.sov_wgpu_open(int(args.require_hardware))
+            if not context:
+                raise RuntimeError('no usable WebGPU adapter; require_hardware=' + str(args.require_hardware))
+            try:
+                kind = library.sov_wgpu_adapter_kind(context)
+                name = library.sov_wgpu_adapter_name(context).decode(errors='replace')
+            finally:
+                library.sov_wgpu_close(context)
+            controls(args.require_hardware, kind)
+            os.environ['LD_LIBRARY_PATH'] = str(root) + (':' + previous if previous else '')
             result = v.main()
             payload = json.loads(report.read_text())
             payload['webgpu'] = {
