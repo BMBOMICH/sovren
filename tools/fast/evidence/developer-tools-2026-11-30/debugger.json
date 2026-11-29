@@ -1,0 +1,247 @@
+{
+  "commit": "4aee8bfe396644d892cee7a6ba6fde29239638c8",
+  "dirty_state": " M CURRENT_SCOPE.md\n M FINAL_VERIFICATION_MATRIX.md\n M README.md\n M docs/MASTER_PLAN_ROWS.md\n M docs/MULTI_TARGET_ROLLOUT.md\n M docs/RUNTIME_MODEL.md\n M docs/SYNTAX.md\n M docs/TARGETS.md\n M docs/THREAT_MODEL.md\n M docs/VERIFICATION.md\n M library/nonportable/README.md\n?? docs/LIBRARY_INVENTORY.md\n?? docs/RELEASE.md\n?? docs/archive/pre-2026-11-30-release-reconciliation/\n?? tools/fast/evidence/developer-tools-2026-11-30/\n",
+  "host": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "input_sha256": {
+    "bin/sov.py": "9736d2d50da35668ce099c0cf47e125805a5d5145e410440ae96c4b2d42d45a5",
+    "bin/sov_debug.py": "9e1943a7f561f9a45520d244d2a3aacbe5e9f4259f04bda8f5395c71bdf5decc",
+    "compilers/drivers/sovren-backend-linux-x64.pack": "04b08d0dbec3ecac560d97b50747cb68982e5200562f72de2a724c62eaa8cc20",
+    "compilers/linux/compiler": "ac2eee0d66b599f38ec769b4064dcb0167ac548142136cbddb72dec56dd9a58e",
+    "tools/verification/debugger.py": "b4b20d784c988de5b0a7e1276d9334807c4b70a05e005679681d3b97b7b5e124"
+  },
+  "kind": "debugger-qualification",
+  "machine": "x86_64",
+  "pass_all": false,
+  "rows": [
+    {
+      "name": "oracle-program-headers-preserved",
+      "passed": true
+    },
+    {
+      "metadata_sha256": "233630c9cc68112fd6fe02376e64d7fa5f4cd84a31ee18e6f151097d97da5d64",
+      "name": "oracle-real-GDB-statement-step-and-register-local",
+      "passed": true,
+      "result": {
+        "command": [
+          "gdb",
+          "-nx",
+          "-q",
+          "-batch",
+          "-ex",
+          "set debuginfod enabled off",
+          "-ex",
+          "set disable-randomization off",
+          "-ex",
+          "directory /tmp/sov-debugger-bcjzcthm",
+          "-ex",
+          "break fixture.sov:5",
+          "-ex",
+          "run",
+          "-ex",
+          "print x",
+          "-ex",
+          "next",
+          "-ex",
+          "print x",
+          "-ex",
+          "print saved",
+          "-ex",
+          "print value",
+          "-ex",
+          "print answer",
+          "-ex",
+          "continue",
+          "/tmp/sov-debugger-bcjzcthm/oracle"
+        ],
+        "exit": 0,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "Breakpoint 1 at 0x102c: file fixture.sov, line 5.\n\nBreakpoint 1, main (value=7) at fixture.sov:5\n5\t    x: x + 2\n$1 = 40\n6\t    return x\n$2 = 42\n$3 = 7\n$4 = 7\n$5 = 42\n[Inferior 1 (process 1721) exited with code 052]\n",
+        "stdout_sha256": "b3d0c08c593d62813ae9334ce8a8109cc3cdc5775baf26cb2b470c9addc4a3ad"
+      },
+      "scope": "independent assembler oracle; DWARF writer only"
+    },
+    {
+      "name": "oracle-real-GDB-frame-parameter-and-constant-locations",
+      "passed": true,
+      "result": {
+        "command": [
+          "gdb",
+          "-nx",
+          "-q",
+          "-batch",
+          "-ex",
+          "set debuginfod enabled off",
+          "-ex",
+          "set disable-randomization off",
+          "-ex",
+          "directory /tmp/sov-debugger-bcjzcthm",
+          "-ex",
+          "break fixture.sov:5",
+          "-ex",
+          "run",
+          "-ex",
+          "print x",
+          "-ex",
+          "next",
+          "-ex",
+          "print x",
+          "-ex",
+          "print saved",
+          "-ex",
+          "print value",
+          "-ex",
+          "print answer",
+          "-ex",
+          "continue",
+          "/tmp/sov-debugger-bcjzcthm/oracle"
+        ],
+        "exit": 0,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "Breakpoint 1 at 0x102c: file fixture.sov, line 5.\n\nBreakpoint 1, main (value=7) at fixture.sov:5\n5\t    x: x + 2\n$1 = 40\n6\t    return x\n$2 = 42\n$3 = 7\n$4 = 7\n$5 = 42\n[Inferior 1 (process 1721) exited with code 052]\n",
+        "stdout_sha256": "b3d0c08c593d62813ae9334ce8a8109cc3cdc5775baf26cb2b470c9addc4a3ad"
+      },
+      "scope": "independent assembler oracle; DWARF writer only"
+    },
+    {
+      "image_sha256": "8c2310b603062da0f4043c3bcbb0c064834055c4a6cb02ec50085b61bd8c0a40",
+      "name": "oracle-DWARF-determinism",
+      "passed": true
+    },
+    {
+      "name": "invalid-final-local-range-refused-atomically",
+      "passed": true
+    },
+    {
+      "name": "shipped-compiler-debug-build",
+      "passed": true,
+      "result": {
+        "command": [
+          "/usr/bin/python3",
+          "-B",
+          "/tmp/sovren-agent08-2kx1egdd/bin/sov.py",
+          "build",
+          "/tmp/sov-debugger-bcjzcthm/fixture.sov",
+          "-g",
+          "-o",
+          "/tmp/sov-debugger-bcjzcthm/oracle"
+        ],
+        "exit": 0,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "shipped-compiler-task-breakpoint",
+      "passed": true,
+      "result": {
+        "command": [
+          "gdb",
+          "-nx",
+          "-q",
+          "-batch",
+          "-ex",
+          "set debuginfod enabled off",
+          "-ex",
+          "set disable-randomization off",
+          "-ex",
+          "directory /tmp/sov-debugger-bcjzcthm",
+          "-ex",
+          "break answer",
+          "-ex",
+          "run",
+          "-ex",
+          "next",
+          "-ex",
+          "info locals",
+          "-ex",
+          "print total",
+          "-ex",
+          "continue",
+          "/tmp/sov-debugger-bcjzcthm/oracle"
+        ],
+        "exit": 0,
+        "stderr": "No symbol \"total\" in current context.\n",
+        "stderr_sha256": "ea63c27114f5535dfaeeaf0183e2f472528381898cdf978782bf49797c0a3038",
+        "stdout": "Breakpoint 1 at 0x1212: file fixture.sov, line 1.\n\nBreakpoint 1, 0x000070ad204ad212 in answer () at fixture.sov:1\n1\tanswer value:\n3\n3\n0x000070ad204ad020 in _start ()\nNo locals.\n[Inferior 1 (process 1746) exited normally]\n",
+        "stdout_sha256": "f07faa3b3eab5c72a9ece53b3fe84be6f822ca8dc62966c25dd5899c63c66b87"
+      }
+    },
+    {
+      "name": "shipped-compiler-optimized-local-locations",
+      "passed": false,
+      "result": {
+        "command": [
+          "gdb",
+          "-nx",
+          "-q",
+          "-batch",
+          "-ex",
+          "set debuginfod enabled off",
+          "-ex",
+          "set disable-randomization off",
+          "-ex",
+          "directory /tmp/sov-debugger-bcjzcthm",
+          "-ex",
+          "break answer",
+          "-ex",
+          "run",
+          "-ex",
+          "next",
+          "-ex",
+          "info locals",
+          "-ex",
+          "print total",
+          "-ex",
+          "continue",
+          "/tmp/sov-debugger-bcjzcthm/oracle"
+        ],
+        "exit": 0,
+        "stderr": "No symbol \"total\" in current context.\n",
+        "stderr_sha256": "ea63c27114f5535dfaeeaf0183e2f472528381898cdf978782bf49797c0a3038",
+        "stdout": "Breakpoint 1 at 0x1212: file fixture.sov, line 1.\n\nBreakpoint 1, 0x000070ad204ad212 in answer () at fixture.sov:1\n1\tanswer value:\n3\n3\n0x000070ad204ad020 in _start ()\nNo locals.\n[Inferior 1 (process 1746) exited normally]\n",
+        "stdout_sha256": "f07faa3b3eab5c72a9ece53b3fe84be6f822ca8dc62966c25dd5899c63c66b87"
+      },
+      "scope": "required actual compiler producer; oracle evidence cannot satisfy this row"
+    },
+    {
+      "name": "shipped-compiler-debug-relocation-determinism",
+      "passed": true,
+      "result": {
+        "command": [
+          "/usr/bin/python3",
+          "-B",
+          "/tmp/sovren-agent08-2kx1egdd/bin/sov.py",
+          "build",
+          "/tmp/sov-debugger-bcjzcthm/relocated/fixture.sov",
+          "-g",
+          "-o",
+          "/tmp/sov-debugger-bcjzcthm/relocated/image"
+        ],
+        "exit": 0,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "runner_provenance": {
+    "command": [
+      "/usr/bin/python3",
+      "-B",
+      "tools/verification/debugger.py",
+      "--output",
+      "/mnt/c/Users/Elxan/Documents/Codex/sovren-completion-2026-11-30/evidence/agent-08/final-debugger.raw.json"
+    ],
+    "private_refreshed_git_index": true,
+    "raw_receipt_sha256": "5c79c6293f82b0bd85a17fae89613845512558dbc762734a17df91dbe98a3742",
+    "source_commit": "4aee8bfe396644d892cee7a6ba6fde29239638c8",
+    "source_storage": "fresh byte-identical temporary Linux filesystem copy"
+  },
+  "schema": 1,
+  "scope": "ELF64 x64 with actual GDB; PE/Mach-O/Wasm debug formats remain separately unqualified"
+}

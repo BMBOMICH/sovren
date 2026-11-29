@@ -1,23 +1,15 @@
 # Sovren
 
-<!-- LIMITED-CLOSEOUT:BEGIN -->
-## Independent audit — November 28, 2026
+Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
+Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Working tree at capture: modified candidate inputs.
+Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
 
-The [current audit](docs/audits/2026-11-28-independent-master-plan.md) records fresh 233/233 canonical cases on x64 and
-QEMU ARM, 367/367 crypto/TLS checks, and a full strict master gate with
-42 PASS, zero FAIL and two UNVERIFIED rows. It also records missed performance
-and size targets: array sum 161.967103 ms, zero-return ELF 4,499 B, oversized
-compiler binaries and copy/translation gaps. Full cold-sweep and hardware
-qualification remain **UNVERIFIED**. See [CURRENT_SCOPE.md](CURRENT_SCOPE.md)
-and [the matrix](FINAL_VERIFICATION_MATRIX.md) before relying on older receipts.
-<!-- LIMITED-CLOSEOUT:END -->
+A self-hosting systems compiler with pinned native backend packs and a unified CLI.
 
-Sovren is a small self-hosting systems compiler and an early evaluation
-release. The primary compiler runs on Linux x86-64 and Linux ARM64. The
-repository also contains a packaged Windows x64 driver and legacy
-cross-target artifacts.
+## Try this checkout
 
-## Try it
+Requires Python 3.10+ and the matching packaged host compiler.
 
 ```sh
 ./sov build tests/hello.sov -o hello
@@ -26,306 +18,64 @@ cross-target artifacts.
 ./sov check tests/hello.sov
 ```
 
-```sov
-main:
-    print "hello from Sovren"
-    return 0
+## Install this checkout
+
+```sh
+./install.sh --prefix "$HOME/.local"
 ```
 
-The Linux `run` command uses a sealed memory file and returns the program's
-exit status. Pass application arguments after `--`; empty arguments and
-spaces are preserved. Linux x86-64 has a native run check. ARM64
-`build` and execution with QEMU are verified separately from native `run`.
+```powershell
+./install.ps1 -Prefix "$env:LOCALAPPDATA/Sovren"
+```
 
-## Install from this checkout
-
-Python 3.10+ is needed for the CLI and local installers.
-
-- Linux: `./install.sh --prefix "$HOME/.local"`
-- Windows PowerShell: `./install.ps1 -Prefix "$env:LOCALAPPDATA/Sovren"`
-
-Both commands install `sov` and `sovren` under the prefix's `bin`.
-The installers verify the local binaries and libraries with SHA-256 pins.
-The Windows installer also accepts `-Python` to select an interpreter.
+Both installers verify pinned payloads and create sov and sovren in the prefix bin directory. PowerShell accepts -Python for an explicit interpreter.
+Standalone installers accept an explicit HTTPS archive URL and separately authenticated SHA-256. Public compiler-release assets remain gated on integrated acceptance; this candidate does not invent a release download.
 
 ## Commands
 
-| Command | Use |
+| Command | Behavior |
 | --- | --- |
-| `sov build file.sov -o out` | Compile from source; picks the native host driver by default |
-| `sov build file.sov --target linux-arm64 -o out` | Choose a driver explicitly |
-| `sov run file.sov -- arg` | Compile and execute on the current host |
-| `sov check file.sov` | Compile in a temporary directory and report diagnostics |
-| `sov test file.sov` | Run a program and check its exit status |
-| `sov fmt --check file.sov` | Check whitespace formatting without rewriting syntax |
-| `sov doctor`, `sov lsp`, `sov targets` | Probe the default driver, start the language server, list driver names |
+| sov build file.sov -o out | Build using the host OS/CPU; --target selects an explicit target |
+| sov run file.sov -- arg | Compile and run on the host with application arguments |
+| sov check file.sov | Compile to a private temporary output |
+| sov test tests | Discover test_*.sov and *_test.sov and check assertions |
+| sov fmt file.sov; sov fmt --check file.sov | Canonical formatting and idempotence check |
+| sov doctor; sov lsp; sov targets | Host probe, stdio JSON-RPC and routing names |
+| sov repl | One expression/statement per line; imports persist, values do not |
+| sov upgrade --bundle archive.zip --sha256 DIGEST | Verify a pinned update; --check does not install |
 
-Directory tests select `test_*.sov` and `*_test.sov` programs. The
-`upgrade` command honors `SOVREN_NO_UPDATE=1`; a remote update source is
-still unconfigured. Parallel project builds are checked with exact output and
-byte equality; measured speedup depends on the worker count and workload.
+SOVREN_NO_UPDATE=1 disables upgrade before disk/network access. Unknown and dangling options are refused.
+Debug builds currently provide task-entry DWARF; optimized statement/local and other-format qualification remains open (docs/DEBUGGING.md).
 
-## Language and libraries
+## Libraries
 
-[SYNTAX.md](docs/SYNTAX.md) is the canonical grammar. A program imports library
-source with `use <module>`. The [library lockfile](library/stdlib.lock)
-pins source files for the local package. A digest pin is separate from a
-claim that every module or advanced language feature passed validation.
+494 recursive source pins, 230 root modules (204 standard-library roots and 26 provider integrations), and 18 retained facades are different populations.
+Import qualification, materialized public task bodies and actual API execution are separate evidence scopes.
+The master plan names 13 historical OS facades without supplying their individual names. The current 18-file set must not be relabeled as that historical set; named membership remains an explicit open reconciliation.
 
-## Standard library
+Separate repository: https://github.com/BMBOMICH/sovren-libraries.git; pinned commit `5f114c41d324b21d84bfc687ae60251967171a9a`.
+library/registry.json and library/stdlib.lock bind SHA-256, byte counts and Git blobs. This source publication is distinct from a compiler release.
 
-The top-level modules shipped in `library/` are inventoried here; nested platform and test modules remain under their directory paths.
+Root module names: `aes`, `arena`, `arg`, `arm`, `arm64`, `array`, `ascii`, `assert`, `audio`, `auth`, `base32`, `base64`, `bench`, `bigint`, `binfile`, `bit32`, `bit64`, `bitset`, `block`, `bmp`, `bounds`, `browser`, `buf`, `calc`, `cap`, `case`, `cffi`, `chacha20`, `chachapoly`, `channel`, `chat`, `check`, `checked_integer`, `cmp`, `color`, `constant`, `constant_eval`, `convert`, `count`, `crc32`, `cshim`, `csv`, `cwpa`, `date`, `deque`, `dict`, `dir`, `dm`, `draw`, `driver_compat`, `dump`, `ed25519`, `encrypt`, `env`, `escape`, `f16`, `f32`, `f64`, `f64d`, `f64out`, `face`, `feed`, `file`, `fill`, `filter`, `fixed`, `flag`, `fmt`, `frac`, `fuzzlib`, `gcd`, `gcm`, `glob`, `hash`, `heap`, `hex`, `hkdf`, `hmac`, `http`, `httpd`, `image`, `ini`, `invite`, `ipaddr`, `json`, `jsonp`, `kacpi`, `kblock`, `kdefer`, `kdisplay`, `kdma`, `kdriver`, `key`, `kfont8`, `khandle`, `kio`, `kiommu`, `kirq`, `kpci`, `ksurface`, `ktest_a`, `ktest_b`, `ktest_c`, `ktest_d`, `ktest_e`, `ktest_f`, `ktest_g`, `ktest_h`, `ktest_i`, `ktest_j`, `ktest_k`, `ktest_l`, `ktest_m`, `ktest_n`, `ktiny`, `kusb`, `lev`, `like`, `line`, `list`, `lock`, `log`, `lz`, `lz2`, `lz4`, `map`, `match`, `math`, `matmul`, `matrix`, `md5`, `mem`, `msg`, `notify`, `num`, `os`, `p256`, `pass`, `path`, `pbkdf2`, `perm`, `pipe`, `poly1305`, `port`, `presence`, `prime`, `privtest`, `proc`, `profile`, `psub`, `queue`, `race`, `rand`, `range`, `rate`, `regex`, `report`, `roman`, `room`, `rsa`, `rt_baked`, `rt_baked_darwin`, `rt_baked_darwin32`, `rt_baked_menuet`, `rt_baked_sovrenos`, `run`, `sbuf`, `search`, `secret`, `seq`, `session`, `set`, `sha1`, `sha256`, `sha384`, `sha512`, `shell`, `simpletest`, `site`, `sock`, `sort`, `sovnet_abi`, `sovproc_abi`, `sovprocess_abi`, `sovservice_abi`, `sovservice_contracts`, `sovstorage_abi`, `sovsys_abi`, `sovsys_kernel_abi`, `sovsyslog_abi`, `sp`, `split`, `stamp`, `stats`, `store`, `string`, `struct`, `sys`, `sys_linux`, `telegram`, `term`, `termkit`, `test`, `time`, `tls`, `tls12`, `tls13`, `token`, `toml`, `tool`, `trie`, `trig`, `tsv`, `tui`, `uid`, `url`, `urlenc`, `user`, `utf`, `vault`, `vec`, `vec3`, `walk`, `wasm`, `web`, `x25519`, `x509`, `x86`, `x86os`, `zzprobe`.
 
-- `aes`
-- `arena`
-- `arg`
-- `arm`
-- `arm64`
-- `array`
-- `ascii`
-- `assert`
-- `audio`
-- `auth`
-- `base32`
-- `base64`
-- `bench`
-- `bigint`
-- `binfile`
-- `bit32`
-- `bit64`
-- `bitset`
-- `block`
-- `bmp`
-- `bounds`
-- `browser`
-- `buf`
-- `calc`
-- `cap`
-- `case`
-- `cffi`
-- `chacha20`
-- `chachapoly`
-- `channel`
-- `chat`
-- `check`
-- `checked_integer`
-- `cmp`
-- `color`
-- `constant`
-- `constant_eval`
-- `convert`
-- `count`
-- `crc32`
-- `cshim`
-- `csv`
-- `cwpa`
-- `date`
-- `deque`
-- `dict`
-- `dir`
-- `dm`
-- `draw`
-- `driver_compat`
-- `dump`
-- `ed25519`
-- `encrypt`
-- `env`
-- `escape`
-- `f16`
-- `f32`
-- `f64`
-- `f64d`
-- `f64out`
-- `face`
-- `feed`
-- `file`
-- `fill`
-- `filter`
-- `fixed`
-- `flag`
-- `fmt`
-- `frac`
-- `fuzzlib`
-- `gcd`
-- `gcm`
-- `glob`
-- `hash`
-- `heap`
-- `hex`
-- `hkdf`
-- `hmac`
-- `http`
-- `httpd`
-- `image`
-- `ini`
-- `invite`
-- `ipaddr`
-- `json`
-- `jsonp`
-- `kacpi`
-- `kblock`
-- `kdefer`
-- `kdisplay`
-- `kdma`
-- `kdriver`
-- `key`
-- `kfont8`
-- `khandle`
-- `kio`
-- `kiommu`
-- `kirq`
-- `kpci`
-- `ksurface`
-- `ktest_a`
-- `ktest_b`
-- `ktest_c`
-- `ktest_d`
-- `ktest_e`
-- `ktest_f`
-- `ktest_g`
-- `ktest_h`
-- `ktest_i`
-- `ktest_j`
-- `ktest_k`
-- `ktest_l`
-- `ktest_m`
-- `ktest_n`
-- `ktiny`
-- `kusb`
-- `lev`
-- `like`
-- `line`
-- `list`
-- `lock`
-- `log`
-- `lz`
-- `lz2`
-- `lz4`
-- `map`
-- `match`
-- `math`
-- `matmul`
-- `matrix`
-- `md5`
-- `mem`
-- `msg`
-- `notify`
-- `num`
-- `os`
-- `p256`
-- `pass`
-- `path`
-- `pbkdf2`
-- `perm`
-- `pipe`
-- `poly1305`
-- `port`
-- `presence`
-- `prime`
-- `privtest`
-- `proc`
-- `profile`
-- `psub`
-- `queue`
-- `race`
-- `rand`
-- `range`
-- `rate`
-- `regex`
-- `report`
-- `roman`
-- `room`
-- `rsa`
-- `rt_baked`
-- `rt_baked_darwin`
-- `rt_baked_darwin32`
-- `rt_baked_menuet`
-- `rt_baked_sovrenos`
-- `run`
-- `sbuf`
-- `search`
-- `secret`
-- `seq`
-- `session`
-- `set`
-- `sha1`
-- `sha256`
-- `sha384`
-- `sha512`
-- `shell`
-- `simpletest`
-- `site`
-- `sock`
-- `sort`
-- `sovnet_abi`
-- `sovproc_abi`
-- `sovprocess_abi`
-- `sovservice_abi`
-- `sovservice_contracts`
-- `sovstorage_abi`
-- `sovsys_abi`
-- `sovsys_kernel_abi`
-- `sovsyslog_abi`
-- `sp`
-- `split`
-- `stamp`
-- `stats`
-- `store`
-- `string`
-- `struct`
-- `sys`
-- `sys_linux`
-- `telegram`
-- `term`
-- `termkit`
-- `test`
-- `time`
-- `tls`
-- `tls12`
-- `tls13`
-- `token`
-- `toml`
-- `tool`
-- `trie`
-- `trig`
-- `tsv`
-- `tui`
-- `uid`
-- `url`
-- `urlenc`
-- `user`
-- `utf`
-- `vault`
-- `vec`
-- `vec3`
-- `walk`
-- `wasm`
-- `web`
-- `x25519`
-- `x509`
-- `x86`
-- `x86os`
-- `zzprobe`
+| Gate | Passing controls | Current matching receipt |
+| --- | --- | --- |
+| arena-arm64-qemu | 1/1 | PASS |
+| arena-x64 | 1/1 | PASS |
+| debugger | 8/9 | OPEN / FAIL |
+| developer-tools-linux | 73/73 | PASS |
+| developer-tools-windows | 73/73 | PASS |
+| library-apis-arm64-qemu | 7/7 | PASS |
+| library-apis-x64 | 7/7 | PASS |
+| library-publication | 494/494 | PASS |
+| library-roots | 248/248 | PASS |
+| library-surface-x64 | 230/230 | PASS |
+| lsp-modules-linux | 24/24 | PASS |
+| lsp-modules-windows | 24/24 | PASS |
+| native-windows | 6/6 | PASS |
+| posix-installers | 19/19 | PASS |
+| release-metadata | 28/28 | PASS |
+| tls | 1/1 | PASS |
+| tooling | 8/8 | PASS |
 
-`rsa` is a forwarding module for the documented crypto profile. There is no verified constant-time RSA implementation claim; private RSA use remains outside the release qualification boundary.
-
-## Security
-
-Security claims are limited to the concrete gates and fixtures recorded in [THREAT_MODEL.md](docs/THREAT_MODEL.md).
-
-## Verification
-
-```sh
-sh bootstrap.sh
-python3 tools/fast/fast_verify.py --list
-python3 tools/fast/fast_verify.py --only conformance,goose,atomics
-```
-
-Bootstrap requires x86-64 and QEMU ARM64 on the WSL validation host.
-See [VERIFICATION.md](docs/VERIFICATION.md) for compiler gates,
-[FINAL_VERIFICATION_MATRIX.md](FINAL_VERIFICATION_MATRIX.md) for fresh target
-results, and [TARGETS.md](docs/TARGETS.md) for driver scope.
-
-[THREAT_MODEL.md](docs/THREAT_MODEL.md) describes the checked security boundary.
-The library crypto and TLS code have not been independently audited.
-Sovren is source-visible proprietary software under [LICENSE](LICENSE).
+Receipt: [qualification.json](tools/fast/evidence/developer-tools-2026-11-30/qualification.json).

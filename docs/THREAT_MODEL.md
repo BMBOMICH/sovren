@@ -1,22 +1,40 @@
-# Threat model — current evidence boundary
+# Threat model and verification boundary
 
-## Trust boundaries
+Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
+Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Working tree at capture: modified candidate inputs.
+Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
 
-Sovren accepts untrusted source text, imported source, output paths, release archives, network responses, and concurrent program inputs. The compiler, runtime, installer, and generated program are separate trust boundaries. The OS kernel, loader, local bootstrap compiler, Python host, and the separately supplied archive digest remain trusted components.
+Untrusted inputs include source/imports, output paths, release archives, TLS peers and concurrent runtime inputs.
+Trusted components include the bootstrap compiler, kernel/loader, Python runtime and separately supplied archive digest.
 
-## Current controls and limits
+The compiler and installed backend packs are executable trusted code. Package SHA-256 and Git-blob identity prevent accidental/substituted inputs only when the trust anchor is authentic.
+Upgrade transport requires HTTPS with certificate validation, refuses credential-bearing URLs and downgrade redirects, and verifies the out-of-band archive SHA-256 before extraction.
+Installers reject traversal, archive symlinks, duplicate unsafe paths and member-pin mismatches. Managed alias replacement rolls back earlier changes if a later alias update fails.
 
-| Boundary | Current control evidenced in source or prior scoped probes | Remaining limit |
-|---|---|---|
-| Compiler input | Bounded source windows, positioned diagnostics, symbol/value limits, and current lexical `unsafe` checks | R18 found foreign compiler-driver rebuild failures; general hostile-source safety is not certified by a complete current-main CI sweep |
-| Generated code | Linux images have hardened ELF layout paths; Windows and Apple writers are retained | Current CI has not completed matching-main validation of every platform; native ARM64 BTI enforcement failed in run `46089913636` on older commit |
-| Runtime isolation | Capability grants are explicit; Linux runtime paths use bounded mappings and no executable disk cache | Unsafe code, granted capabilities, compromised kernel, and arbitrary memory corruption remain outside complete proof |
-| Secrets and cryptography | P1 fatal-signal cleanup and register erasure; P2 whole-program secret-flow rejection for output, branches, array indices and unsupported escapes; scoped crypto checks | The source pass does not cover arbitrary unsafe, external native or handwritten assembly code. ARM64 flow evidence uses QEMU; no independent audit or end-to-end constant-time proof is claimed |
-| Release/update package | Installer verifies pinned member hashes; upgrade verifies archive SHA-256, rejects unsafe ZIP paths, and requires HTTPS | Archive digest is an out-of-band trust anchor; no signed publisher metadata or published release was tested here |
-| Control-flow enforcement | Landing pads and hardened image metadata exist | Native BTI failed; CET and hardware IBT enforcement were skipped/unverified |
+W^X/NX/PIE, bounds/trap behavior, secret cleanup, seccomp and cryptographic constant-time properties are separate checks. Metadata, landing pads and an empty security-manifest run cannot prove kernel/hardware enforcement.
+QEMU can establish emulated behavior; it cannot prove native ARM kernel policy, BTI/CET enforcement, physical timing or foreign OS loader behavior.
+Unsafe/FFI/native assembly, a compromised compiler/kernel, a malicious trust anchor and incomplete target qualification remain limits.
+No independent end-to-end security proof or universal target certification is claimed by this candidate.
 
-## CI evidence boundary
+| Gate | Passing controls | Current matching receipt |
+| --- | --- | --- |
+| arena-arm64-qemu | 1/1 | PASS |
+| arena-x64 | 1/1 | PASS |
+| debugger | 8/9 | OPEN / FAIL |
+| developer-tools-linux | 73/73 | PASS |
+| developer-tools-windows | 73/73 | PASS |
+| library-apis-arm64-qemu | 7/7 | PASS |
+| library-apis-x64 | 7/7 | PASS |
+| library-publication | 494/494 | PASS |
+| library-roots | 248/248 | PASS |
+| library-surface-x64 | 230/230 | PASS |
+| lsp-modules-linux | 24/24 | PASS |
+| lsp-modules-windows | 24/24 | PASS |
+| native-windows | 6/6 | PASS |
+| posix-installers | 19/19 | PASS |
+| release-metadata | 28/28 | PASS |
+| tls | 1/1 | PASS |
+| tooling | 8/8 | PASS |
 
-Run `46089913636` completed on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2`; it was cancelled overall, and its full-sweep artifact reports 49/50 checks with `complete_sweep: false`. Matching-main run `46092054306` was queued when this document was refreshed. No claim in the historical run is silently promoted to current-main artifacts.
-
-A compromised compiler, kernel, installer trust root, or supplied archive digest can defeat the controls above. See [SECURITY.md](SECURITY.md), [CURRENT_SCOPE.md](../CURRENT_SCOPE.md), and [OPEN_FAILURES.md](../tools/verification/OPEN_FAILURES.md) for the current boundaries.
+Receipt: [qualification.json](../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).

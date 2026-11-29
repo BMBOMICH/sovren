@@ -1,31 +1,39 @@
-# `library/nonportable/` — modules that cannot be imported by this compiler
+# Retained nonportable and legacy sources
 
-Every one of the 222 modules in `library/*.sov` imports and compiles cleanly on
-the host toolchain; `tests/gates/library_imports.sh` enforces that and fails if
-the count drops below 200.  The files here are kept for reference but are
-**not** part of the importable standard library, because each one needs
-something the current single-mode compiler cannot give it.  Measured on
-2026-11-21 with `compilers/linux/compiler`; every case below was reproduced.
+Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
+Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Working tree at capture: modified candidate inputs.
+Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
 
-| module | bytes | why it cannot be imported |
-|---|---|---|
-| `carm.sov`, `cx86.sov`, `ccore.sov`, `carm2.sov` | 54–128 | `include ../compilers/shared/*.sov` compatibility shims for the retirement of the old per-target compiler sources.  The target they chain to includes `compilers/shared/cx86_p1..p7.sov`, which is 500 KB of source with individual parts of 50–175 KB — far past the per-module window.  They are build *inputs* for a compiler, not library modules. |
-| `bsd_cx86.sov`, `darwin_cx86.sov`, `menuet_cx86.sov`, `sovrenos_cx86.sov`, `windows_cx86.sov` | 54–59 | The same shims for the non-Linux targets (`include compilers/shared/<target>.sov`, 790 KB each). |
-| `carm2_darwin.sov` | 541 591 | One generated 541 KB arm64-darwin backend dump; a single module cannot be that large. |
-| `mmio.sov` | 194 | Calls `poke_raw8`/`peek_raw8`/`poke_raw64`/`peek_raw64` with the wrong arity (those tasks are `p o [v]`, the wrappers pass `addr v`), and no task of those names exists in `tools/fast/rt.sov` at all — raw MMIO is a per-OS runtime feature, not a host one. |
-| `game.sov`, `ui.sov` | 5 680 / 5 923 | Both `use winx11`, and `library/winx11.sov` does not exist: the X11 backend was never written for this tree. |
-| `x86run.sov`, `a64run.sov` | 4 921 / — | Both define `main`.  A module that owns the entry point cannot be imported next to a program that also defines `main` (now a hard duplicate-definition error, code 56). |
-| `suite.sov` | 204 395 | The stdlib self-test driver.  It `use`s `testrun`, so it inherits that failure, and it has its own arity error (`code 38`). |
-| `testrun.sov` | 9 537 | Initialises top-level names from calls (`tr_flat_names: list_new()`).  A top-level `name: expr` is a compile-time constant: only literals, previously-defined constants, unary minus and parenthesised constant expressions fold, so a call there is a syntax error.  This module has never compiled on this compiler. |
+494 recursive source pins, 230 root modules (204 standard-library roots and 26 provider integrations), and 18 retained facades are different populations.
+Import qualification, materialized public task bodies and actual API execution are separate evidence scopes.
+The master plan names 13 historical OS facades without supplying their individual names. The current 18-file set must not be relabeled as that historical set; named membership remains an explicit open reconciliation.
 
-`discord.sov` is here for the same reason: importing it used to
-die with `SIGFPE` inside the compiler's constant folder.  P0.10 turned that into
-a positioned diagnostic — `division by zero in a constant expression` — because
-its transitive closure contains a top-level constant that divides by a constant
-defined later in the same expansion, which is still 0 when the folder runs.
-That is a source-order bug in the module, not a compiler bug, and the folder now
-fails closed instead of trapping.
+These retained sources are outside the standard-library root population. A reviewed classification is not a successful import or API execution.
+The import column reports only the bounded control in the matching library-qualification receipt; it does not certify the source's complete behavior.
 
-Nothing here is referenced by a buildable artefact except the two Python helpers
-that read `suite.sov` as text (`tools/p0_gate.py`, `tools/p0_reduce.py`), which
-point at this directory.
+| Retained source | Working-tree bytes | Current import control | Classification |
+| --- | ---: | --- | --- |
+| `a64run.sov` | 1300 | Qualified | standalone emulator entry point; not an importable library |
+| `bsd_cx86.sov` | 54 | Not qualified | retired compiler backend facade; not standard library |
+| `carm.sov` | 127 | Not qualified | retired compiler backend facade; not standard library |
+| `carm2.sov` | 54 | Not qualified | retired compiler backend facade; not standard library |
+| `carm2_darwin.sov` | 617132 | Not qualified | retired compiler backend facade; not standard library |
+| `ccore.sov` | 128 | Not qualified | retired compiler backend facade; not standard library |
+| `cx86.sov` | 127 | Not qualified | retired compiler backend facade; not standard library |
+| `darwin_cx86.sov` | 57 | Not qualified | retired compiler backend facade; not standard library |
+| `discord.sov` | 5232 | Qualified | retained application integration, not standard library |
+| `game.sov` | 6782 | Not qualified | unavailable winx11 platform provider |
+| `menuet_cx86.sov` | 57 | Not qualified | retired compiler backend facade; not standard library |
+| `mmio.sov` | 258 | Qualified | privileged per-OS raw-memory facade |
+| `sovrenos_cx86.sov` | 59 | Not qualified | retired compiler backend facade; not standard library |
+| `suite.sov` | 216272 | Not qualified | legacy standalone self-test program |
+| `testrun.sov` | 10947 | Qualified | legacy self-test harness with runtime global initialization |
+| `ui.sov` | 6918 | Not qualified | unavailable winx11 platform provider |
+| `windows_cx86.sov` | 58 | Not qualified | retired compiler backend facade; not standard library |
+| `x86run.sov` | 5516 | Qualified | standalone emulator entry point; not an importable library |
+
+suite.sov retains the legacy self-test driver and embedded fixtures. Its <=64 KiB split remains open; classifying it does not waive that size requirement.
+Historical bytes, failure reasons and the old 222-root claim are preserved under docs/archive/pre-2026-11-30-release-reconciliation/library/nonportable/README.md.
+
+Receipt: [qualification.json](../../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).

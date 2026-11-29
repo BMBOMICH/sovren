@@ -1,20 +1,16 @@
 # Sovren canonical surface syntax (sugar-free)
 
-<!-- LIMITED-CLOSEOUT:BEGIN -->
-## Final closeout scope — 2026-11-27
+<!-- FINAL-EVIDENCE:BEGIN -->
+## Verification scope
 
-The final closeout reruns only `sh bootstrap.sh --x86-only` and the native
-Windows package/`compiler.exe` hello PE check. The x86-64 three-generation
-bootstrap, determinism and launcher checks passed. The native Windows check
-covers archive creation, PowerShell installation, both aliases, compilation
-and execution of hello; its matching report is `tools/fast/evidence/native-windows.json`.
+Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
+Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Working tree at capture: modified candidate inputs.
+Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
 
-**The complete `full_sweep.py` and slow QEMU ARM64 suites were not rerun for
-this final closeout.** Earlier suite results retain their original input
-identities and do not establish a complete pass after the final fixes.
-Release qualification remains **UNVERIFIED**. See `VERIFICATION.md` for the
-exact skipped scope. Earlier measurements below are historical.
-<!-- LIMITED-CLOSEOUT:END -->
+The authored grammar remains the language authority. Parser/refusal and full-language qualification require their matching execution receipts.
+Receipt: [qualification.json](../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).
+<!-- FINAL-EVIDENCE:END -->
 
 This document is the single surface grammar. **There is no syntactic sugar.**
 Every program is written in exactly the form the parser sees; no pass rewrites

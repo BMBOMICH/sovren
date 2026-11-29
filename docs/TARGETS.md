@@ -1,31 +1,54 @@
-# Targets
+# Registered targets
 
-<!-- LIMITED-CLOSEOUT:BEGIN -->
-## Final closeout scope — 2026-11-27
+Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
+Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Working tree at capture: modified candidate inputs.
+Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
 
-The final closeout reruns only `sh bootstrap.sh --x86-only` and the native
-Windows package/`compiler.exe` hello PE check. The x86-64 three-generation
-bootstrap, determinism and launcher checks passed. The native Windows check
-covers archive creation, PowerShell installation, both aliases, compilation
-and execution of hello; its matching report is `tools/fast/evidence/native-windows.json`.
+There are 39 registered target entries. Registration is not native certification.
+Candidate install profiles cover Linux x64, Linux ARM64 and Windows x64. Automatic routing recognizes host OS/CPU and missing native packages fail explicitly.
+Use sov targets for available routing names and sov build --target <target> for an explicit build. Cross-target execution requires the matching runner.
 
-**The complete `full_sweep.py` and slow QEMU ARM64 suites were not rerun for
-this final closeout.** Earlier suite results retain their original input
-identities and do not establish a complete pass after the final fixes.
-Release qualification remains **UNVERIFIED**. See `VERIFICATION.md` for the
-exact skipped scope. Earlier measurements below are historical.
-<!-- LIMITED-CLOSEOUT:END -->
+| Target | Can Emit | Can Load | Can Execute | Native Verified |
+| --- | --- | --- | --- | --- |
+| `android` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `android/shared-object` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/arm64_32` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/arm64e` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/ios` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/ios-simulator` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/macos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/macos-arm64` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/tvos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/tvos-simulator` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/visionos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/visionos-simulator` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/watchos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `apple/watchos-simulator` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `linux/arm64` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `linux/arm64-shared-object` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `linux` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/dragonfly` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/freebsd` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/haiku` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/illumos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/menuetos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/netbsd` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/openbsd` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/redox` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/serenityos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `operating-systems/sovrenos` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/browser` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/component-model` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/edge` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/emscripten` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/wasm32-single-instruction-multiple-data` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/wasm32-threads-atomics` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/wasm32-unknown-unknown` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/wasm64-memory64` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/webassembly-system-interface` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `webassembly/webassembly-text` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `windows` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
+| `windows/store` | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt | Unverified in this receipt |
 
-`compilers/registry.json` retains 39 target IDs. The target ID names the
-output format and ABI; the driver may be hosted on a different OS.
-Older registry certifications refer to historical artifact hashes.
-
-| Driver | Host used | Current scope |
-| --- | --- | --- |
-| Linux x86-64 | WSL2 Linux kernel | Self-host, native corpus, Goose, loader and CLI |
-| Linux ARM64 | QEMU Linux user mode | Self-host, native corpus under emulation, atomics, source loading |
-| Windows x64 | Windows | Packaged prebuilt driver; build and run hello |
-| Other retained targets | See the evidence | Native target OS execution remains unverified |
-
-Use `sov targets` for driver routing names. For fresh details, see
-[the final verification matrix](../FINAL_VERIFICATION_MATRIX.md).
+Receipt: [qualification.json](../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).
