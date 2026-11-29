@@ -32728,6 +32728,11 @@ report code:
     o: cat_lit("'\n", 2, b, o)
     ewrite(b,o)
     return 2
+  if code is 70
+    o: cat_lit("generic instantiation limit exceeded (256)", 42, b, o)
+    poke_byte(b,o,10)
+    ewrite(b,o + 1)
+    return 2
   if code is 69
     o: cat_lit("inconsistent text kind or missing text return", 45, b, o)
     poke_byte(b,o,10)
@@ -36752,7 +36757,9 @@ gp_call id:
     k: k + 1
   if instance is 0
     if gp_instances >= 256
-      return tx_error()
+      bad: 70
+      bad_at: epos
+      return 0
     instance: arena + GP_INST + gp_instances * 40
     gp_instances: gp_instances + 1
     poke_i64(instance,0,task_id)
