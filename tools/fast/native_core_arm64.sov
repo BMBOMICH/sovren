@@ -11645,7 +11645,7 @@ u_dec v dst:
 dloc at:
   if at < 0 
        at: 0
-  if at < slen
+  if epos_raw is 0 and at < slen
     if peek_byte(src,at) is 10 
          at: at + 1
   if epos_raw is 1
@@ -11809,11 +11809,35 @@ report code:
   return 2
 # "sovren: <msg>[ <arg>]" on stderr; returns 2
 report_sugar:
+  # ARM's expanded stream has module markers, not source-span metadata.
+  # Resolve a rejected token against the retained raw mappings only on this
+  # diagnostic path. Valid compilations do no extra source walk.
+  if sug_src is src and exp_nf > 0
+    sug_n: 0
+    file: 0
+    as long as file < exp_nf and sug_n is 0
+      raw: peek_i64(fptr_tab,file * 8)
+      size: peek_i64(flen_tab,file * 8)
+      at: 0
+      as long as at < size and sug_n is 0
+        finish: source_lf(raw,at,size)
+        if source_maybe_sugar(raw,at,finish) is 1
+          dummy: source_sugar(raw,at,finish,0)
+        at: finish + 1
+      file: file + 1
   b: arena + DIAG_AT
   o: 0
   if in_path is 0 
        in_path: "?"
-  o: o + copy_str(in_path, s_len(in_path), b + o)
+  path: in_path
+  if sug_src is not 0 and sug_src is not src
+    file: 0
+    as long as file < exp_nf
+      if peek_i64(fptr_tab,file * 8) is sug_src
+        path: fpath_tab + file * 320
+        leave
+      file: file + 1
+  o: o + copy_str(path, s_len(path), b + o)
   o: cat_lit(":", 1, b, o)
   epos: sug_at
   saved: in_buf

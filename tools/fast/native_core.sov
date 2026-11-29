@@ -32576,7 +32576,7 @@ dloc at insertion:
       return 0
   if at < 0 
        at: 0
-  if at < slen
+  if epos_raw is 0 and at < slen
     if peek_byte(src,at) is 10
       if insertion is 0
         at: at + 1
@@ -32810,6 +32810,15 @@ report_sugar:
     epos_raw: 0
   dloc(epos,0)
   in_buf: saved
+  # A rejected import directive is diagnosed before expanded-source spans
+  # exist. Its raw mapping still belongs to the loader's current file.
+  if sug_src is not 0 and sug_src is not src
+    file: 0
+    as long as file < exp_nf
+      if peek_i64(fptr_tab,file * 8) is sug_src
+        diag_path: fpath_tab + file * 320
+        leave
+      file: file + 1
   o: o + copy_str(diag_path,s_len(diag_path),b + o)
   o: cat_lit(":",1,b,o)
   o: o + u_dec(diag_line, b + o)

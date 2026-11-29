@@ -1387,6 +1387,14 @@ def case_library(cc, directory):
     mirrored_cc = mirror / 'compilers/linux/compiler'
     shutil.copyfile(cc, mirrored_cc)
     mirrored_cc.chmod(0o755)
+    # The maintained entrypoint is a pinned loader.  Mirror its immutable
+    # engine inputs as well as the entrypoint, so a missing package cannot
+    # masquerade as a module-forwarding or cycle-detection failure.
+    drivers = mirror / 'compilers/drivers'
+    drivers.mkdir()
+    for name in ('index.json', 'sovren-backend-linux-x64.pack'):
+        shutil.copyfile(ROOT / 'compilers/drivers' / name, drivers / name)
+    (drivers / 'sovren-backend-linux-x64.pack').chmod(0o755)
     (mirror / 'tools/fast/rt.sov').symlink_to(ROOT / 'tools/fast/rt.sov')
     (mirror / 'library/sys.sov').symlink_to(ROOT / 'library/sys.sov')
     for index in range(256):
@@ -1407,6 +1415,9 @@ def case_library(cc, directory):
             'indented_mod_is_a_local': local_mod,
             'local_and_parameter_shadowing': shadows,
             'task_call_and_local_with_same_spelling': task_and_local,
+            'mirrored_package_inputs_sha256': {
+                name: hashlib.sha256((drivers / name).read_bytes()).hexdigest()
+                for name in ('index.json', 'sovren-backend-linux-x64.pack')},
             'forwarding_chain_files': 256, 'forwarding_chain': forwarding,
             'forwarding_cycle_rejected': cycle}
 
