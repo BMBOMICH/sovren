@@ -15,11 +15,11 @@ def main():
     for n in ["tools/install_local.py","release-files.json","install.sh","install.ps1","LICENSE","README.md","docs/TARGETS.md","FINAL_VERIFICATION_MATRIX.md","docs/THREAT_MODEL.md"]:
         data[n]=(ROOT/n).read_bytes()
     a.output.parent.mkdir(parents=True,exist_ok=True)
-    with zipfile.ZipFile(a.output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+    with zipfile.ZipFile(a.output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:
         for name,content in sorted(data.items()):
             info=zipfile.ZipInfo("sovren/"+name,(1980,1,1,0,0,0));info.create_system=3
             executable=name.endswith(".sh") or name=="bin/sov.py" or (name in files and not files[name]["text_lf"])
             info.external_attr=(stat.S_IFREG|(0o755 if executable else 0o644))<<16
-            info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,content)
+            info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,content,compresslevel=1)
     print(hashlib.sha256(a.output.read_bytes()).hexdigest(),a.output.name)
 if __name__=="__main__":main()

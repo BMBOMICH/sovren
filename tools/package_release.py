@@ -35,13 +35,16 @@ def package(output, root=ROOT):
         raise ValueError("release archive cannot replace a package input")
     # Pin ZIP order, timestamps, mode and compression. No intermediate tree,
     # generated code, downloaded installer, or cached build is involved.
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    # Engines are already final native images. Deflate level 1 keeps the full
+    # pinned multi-profile transport fixture bounded without recompiling,
+    # omitting members, or changing installed compiler bytes.
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for name, data in sorted(files.items()):
             item = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             item.compress_type = zipfile.ZIP_DEFLATED
             item.create_system = 3
             item.external_attr = 0o100644 << 16
-            zf.writestr(item, data, compresslevel=9)
+            zf.writestr(item, data, compresslevel=1)
     raw = output.read_bytes()
     return {"archive": str(output), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
             "profiles": sorted(release["profiles"]), "pinned_files": len(files),

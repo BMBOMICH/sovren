@@ -109,6 +109,8 @@ def main():
                     result["rc"], result["stdout"], result["stderr"]) == (0, "42\n", ""), result=result))
     after = input_pins(root)
     document = dict(schema=1, kind="native-windows", host=platform.platform(), machine=platform.machine(),
+                    commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
+                    dirty_state=subprocess.check_output(["git", "status", "--porcelain=v1"], cwd=root).decode(),
                     input_sha256=before, input_drift=before != after, archive_sha256=archive_sha,
                     rows=rows, pass_all=len(rows) == 6 and all(r["passed"] for r in rows) and before == after,
                     memory_limit_bytes=1024 ** 3, memory_enforcement="Windows inherited process job",

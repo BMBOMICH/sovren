@@ -24,7 +24,9 @@ def main():
         if result.returncode:
             return result.returncode
         commands = [gdb, "-nx", "-q", "-iex", "set auto-load off",
-                    "-ex", "set debuginfod enabled off", "-ex", "set disable-randomization off"]
+                    "-ex", "set debuginfod enabled off", "-ex", "set disable-randomization off",
+                    "-ex", 'directory "' + str(args.source.resolve().parent).replace('"', '\\"') + '"',
+                    "-ex", 'set substitute-path @sovren "' + str(root).replace('"', '\\"') + '"']
         if not args.interactive:
             commands += ["-batch", "--return-child-result"]
         commands += ["-ex", "start", "-ex", "info line"]

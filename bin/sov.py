@@ -74,13 +74,16 @@ ALIASES = {"arm64": "linux-arm64", "linux-aarch64": "linux-arm64",
 def _host() -> str:
     machine = platform.machine().lower()
     cpu = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
-    if cpu and (sys.platform.startswith("linux") or sys.platform == "win32"):
-        return ("windows-" if sys.platform == "win32" else "linux-") + cpu
+    os_name = "linux" if sys.platform.startswith("linux") else {"win32": "windows", "darwin": "macos"}.get(sys.platform)
+    if cpu and os_name:
+        return os_name + "-" + cpu
     raise SystemExit(f"sov: no native compiler for {sys.platform}/{machine}")
 
 
 def _target(target: str | None) -> str:
-    return ALIASES.get(target, target) if target else _host()
+    if target == "":
+        raise SystemExit("sov: target name must not be empty")
+    return ALIASES.get(target, target) if target is not None else _host()
 
 
 def _compiler(target: str) -> list[str]:
@@ -97,6 +100,13 @@ def _compiler(target: str) -> list[str]:
         if (ROOT / "compilers/linux/arm64/compiler.hosted").is_file():
             rel = "compilers/linux/arm64/compiler.hosted"
     if host == "linux-x64" and target != host and rel in PACK_TARGETS:
+        if not (ROOT / "compilers/linux/compiler").is_file():
+            raise SystemExit("sov: target compiler missing: compilers/linux/compiler")
+        pack = next(row for row in json.loads(_PACKS.read_text())["packs"]
+                    if row["host"] == host and row["original_entry"] == rel)
+        pack_path = "compilers/drivers/" + pack["file"]
+        if not (ROOT / pack_path).is_file():
+            raise SystemExit("sov: target backend missing: " + pack_path)
         return [str(ROOT / "compilers/linux/compiler"), "--target", PACK_TARGETS[rel]]
     if sys.platform != "win32":
         exe = ROOT / rel
@@ -245,19 +255,86 @@ def cmd_doctor() -> int:
     print(f"sovren host: {host}", flush=True)
     compiler = _compiler(host)
     print(f"compiler: {compiler[-1]}", flush=True)
-    if sys.platform == "win32":
-        with tempfile.TemporaryDirectory(prefix="sov-doctor-") as d:
-            src = Path(d) / "probe.sov"
-            out = Path(d) / "probe.exe"
-            src.write_text("main:\n    return 0\n", encoding="utf-8")
-            rc = cmd_build(str(src), str(out), host, [])
-            if rc:
-                return rc
-            if not out.is_file() or not out.read_bytes().startswith(b"MZ"):
-                print("sov: compiler did not emit a PE image", file=sys.stderr)
-                return 2
-            return subprocess.run([str(out)]).returncode
-    return subprocess.run([*compiler, "--version"]).returncode
+    from sov_install import validate
+    count, profile = validate(ROOT)
+    print(f"pinned package: {profile}, {count} library sources", flush=True)
+    with tempfile.TemporaryDirectory(prefix="sov-doctor-") as d:
+        src = Path(d) / "probe.sov"
+        out = Path(d) / ("probe.exe" if sys.platform == "win32" else "probe")
+        src.write_text("main:\n    return 0\n", encoding="utf-8")
+        rc = cmd_build(str(src), str(out), host, [])
+        if rc:
+            return rc
+        expected = b"MZ" if sys.platform == "win32" else b"\x7fELF" if host.startswith("linux-") else None
+        if not out.is_file() or expected is not None and not out.read_bytes().startswith(expected):
+            print("sov: compiler did not emit the native image format", file=sys.stderr)
+            return 2
+        return subprocess.run([str(out)], timeout=15).returncode
+
+
+def cmd_repl(script: str | None, target: str, flags: list[str]) -> int:
+    """Evaluate one expression or statement per line in a fresh native process.
+
+    Imports persist for the session. Program state does not: this is the same
+    expression REPL as repl.sov, using the installed host compiler and private
+    temporary files on both Windows and POSIX.
+    """
+    if target != _host():
+        raise ValueError("the REPL requires the host target")
+    interactive = script is None and sys.stdin.isatty()
+    stream = open(script, encoding="utf-8") if script and script != "-" else sys.stdin
+    imports, failed = [], False
+    try:
+        if interactive:
+            print("Sovren. One expression or statement per line; use name imports a library; :quit leaves.")
+        with tempfile.TemporaryDirectory(prefix="sov-repl-") as directory:
+            source = Path(directory) / "input.sov"
+            image = Path(directory) / ("program.exe" if sys.platform == "win32" else "program")
+            while True:
+                if interactive:
+                    print("sovren> ", end="", flush=True)
+                line = stream.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if line in (":quit", "quit", "exit"):
+                    break
+                if not line or line.startswith("#"):
+                    continue
+                if line == ":help":
+                    print("Enter an expression, a single statement, or use <module>. :quit exits. Imports persist; values do not.")
+                    continue
+                importing = line.startswith("use ")
+                variants = ["return 0"] if importing else ["print " + line, line]
+                diagnostics = b""
+                for statement in variants:
+                    header = imports + ([line] if importing else [])
+                    source.write_text("\n".join([*header, "main:", "    " + statement, ""]), encoding="utf-8")
+                    image.unlink(missing_ok=True)
+                    result = subprocess.run(_compiler(target) + [str(source), "-o", str(image), *flags],
+                                            cwd=ROOT, capture_output=True)
+                    diagnostics = result.stderr or result.stdout
+                    if result.returncode == 0 and image.is_file():
+                        break
+                else:
+                    failed = True
+                    sys.stderr.buffer.write(diagnostics or b"sov repl: compilation failed\n")
+                    continue
+                if importing:
+                    imports.append(line)
+                    print("ok", flush=True)
+                else:
+                    result = subprocess.run([str(image)], capture_output=True)
+                    sys.stdout.buffer.write(result.stdout)
+                    sys.stdout.buffer.flush()
+                    sys.stderr.buffer.write(result.stderr)
+                    if result.returncode:
+                        failed = True
+                        print("sov repl: program exited " + str(result.returncode), file=sys.stderr)
+        return int(failed and not interactive)
+    finally:
+        if stream is not sys.stdin:
+            stream.close()
 
 
 def _program_options(ap: argparse.ArgumentParser) -> None:
@@ -271,10 +348,16 @@ def _program_options(ap: argparse.ArgumentParser) -> None:
 
 def main() -> int:
     argv = sys.argv[1:]
-    if not argv or argv[0] in ("-h", "--help", "help"):
-        print("usage: sovren <new|init|build|run|check|test|fmt|doctor|lsp|upgrade|targets|version> ...")
+    if not argv:
+        print("usage: sovren <new|init|build|run|check|test|fmt|doctor|repl|lsp|upgrade|targets|version> ...")
         return 0
     cmd, *rest = argv
+    if cmd in ("-h", "--help", "help"):
+        argparse.ArgumentParser(prog="sovren", add_help=False).parse_args(rest)
+        print("usage: sovren <new|init|build|run|check|test|fmt|doctor|repl|lsp|upgrade|targets|version> ...")
+        return 0
+    if cmd in ("--version", "version", "targets", "doctor", "lsp"):
+        argparse.ArgumentParser(prog="sov " + cmd).parse_args(rest)
     if cmd in ("--version", "version"):
         return cmd_version()
     if cmd == "targets":
@@ -315,6 +398,15 @@ def main() -> int:
         return cmd_fmt(a.path, a.check)
     if cmd == "lsp":
         return cmd_lsp()
+    if cmd == "repl":
+        ap = argparse.ArgumentParser(prog="sov repl")
+        ap.add_argument("script", nargs="?")
+        ap.add_argument("--target")
+        ap.add_argument("--unsafe", action="store_true")
+        ap.add_argument("--allow-fs", action="store_true")
+        ap.add_argument("--allow-net", action="store_true")
+        a = ap.parse_args(rest)
+        return cmd_repl(a.script, _target(a.target), _flags(a.unsafe, a.allow_fs, a.allow_net))
     if cmd in ("build", "check", "run"):
         ap = argparse.ArgumentParser(prog=f"sov {cmd}")
         _program_options(ap)
@@ -369,4 +461,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print("sov: " + str(exc), file=sys.stderr)
+        raise SystemExit(2)
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        raise SystemExit(130)

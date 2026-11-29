@@ -1,4 +1,4 @@
-"""Append deterministic DWARF v4 task locations and ELF symbols.
+"""Append deterministic DWARF v4 locations and ELF symbols.
 
 Only the compiler's final symbol addresses are used. Optimized statements and
 locals without a location map are deliberately not assigned invented locations.
@@ -6,6 +6,7 @@ The added sections have no SHF_ALLOC flag and cannot change load protections.
 """
 from pathlib import Path
 import os
+import json
 import re
 import struct
 
@@ -41,7 +42,7 @@ def sources(source, root):
             continue
         seen.add(p)
         for line, text in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            m = re.match(r"^(?:private\s+)?([A-Za-z_]\w*)(?:\s+[^:#]+)?:\s*(?:#.*)?$", text)
+            m = re.match(r"^(?:(?:private|pub)\s+)?([A-Za-z_]\w*)(?:\s+[^:#]+)?:\s*(?:#.*)?$", text)
             if m and m[1] not in ("enum", "unsafe"):
                 result.setdefault(m[1], []).append((p, line))
             m = re.match(r"^(use|include)\s+([^\s#]+)", text)
@@ -57,9 +58,23 @@ def sources(source, root):
 
 def append_debug(path, source, metadata, root):
     parts = metadata.decode("utf-8").splitlines()
+    advanced = None
+    if parts and parts[0] == "SOVDBG2":
+        advanced = json.loads("\n".join(parts[1:]))
+        if advanced.get("schema") != 2 or not isinstance(advanced.get("tasks"), list):
+            raise ValueError("invalid final location map schema")
+        if type(advanced.get("code_size")) is not int:
+            raise ValueError("invalid final executable code size")
+        parts = ["SOVDBG1", str(advanced["code_size"])]
+        for task in advanced["tasks"]:
+            if any(type(task.get(key)) is not int for key in ("offset", "size")):
+                raise ValueError("invalid final task bounds")
+            parts.extend([task["name"], str(task.get("line", 1)), str(task["offset"])])
     if not parts or parts[0] != "SOVDBG1" or (len(parts) - 2) % 3:
         raise ValueError("compiler did not produce a complete final symbol map")
     csz = int(parts[1])
+    if csz <= 0:
+        raise ValueError("invalid executable code size")
     data = bytearray(path.read_bytes())
     if data[:6] != b"\x7fELF\x02\x01" or len(data) < 64:
         raise ValueError("DWARF emission currently requires little-endian ELF64")
@@ -68,12 +83,13 @@ def append_debug(path, source, metadata, root):
     entry = struct.unpack_from("<Q", data, 24)[0]
     phoff = struct.unpack_from("<Q", data, 32)[0]
     phsize, phnum = struct.unpack_from("<HH", data, 54)
-    textoff = None
+    textoff, textend = None, None
     for i in range(phnum):
         typ, flags, off, va, _, filesz, memsz, align = struct.unpack_from("<IIQQQQQQ", data, phoff + i * phsize)
         if typ == 1 and flags & 1 and va <= entry < va + filesz:
             textoff = off + entry - va
-    if textoff is None or textoff + csz > len(data):
+            textend = off + filesz
+    if textoff is None or textoff + csz > min(len(data), textend):
         raise ValueError("compiler symbol map does not fit executable segment")
     locations = sources(source, root)
     symbols = []
@@ -86,19 +102,32 @@ def append_debug(path, source, metadata, root):
     symbols = sorted(set(symbols))
     sized = [(off, name, (symbols[i + 1][0] if i + 1 < len(symbols) else csz) - off)
              for i, (off, name) in enumerate(symbols)]
+    maps = {task["name"]: task for task in advanced["tasks"]} if advanced else {}
+    if advanced:
+        if len(maps) != len(advanced["tasks"]):
+            raise ValueError("duplicate task in final location map")
+        sized = [(off, name, int(maps[name]["size"])) for off, name, _ in sized]
+        if any(size <= 0 or off + size > csz for off, _, size in sized):
+            raise ValueError("task location exceeds executable code")
+        if any(off + size > next_off for (off, _, size), (next_off, _, _) in zip(sized, sized[1:])):
+            raise ValueError("overlapping final task bounds")
     # DW_TAG_compile_unit: producer/string, language/data2, name/string,
     # comp_dir/string, stmt_list/sec_offset, low_pc/addr, high_pc/data8.
     abbrev = bytearray()
     for code, tag, children, attrs in (
         (1, 0x11, 1, ((0x25, 8), (0x13, 5), (3, 8), (0x1b, 8), (0x10, 0x17), (0x11, 1), (0x12, 7))),
-        (2, 0x2e, 0, ((3, 8), (0x3a, 0x0f), (0x3b, 0x0f), (0x11, 1), (0x12, 7), (0x3f, 0x19))),
+        (2, 0x2e, 1, ((3, 8), (0x3a, 0x0f), (0x3b, 0x0f), (0x11, 1), (0x12, 7), (0x3f, 0x19), (0x40, 0x18))),
+        (3, 0x34, 0, ((3, 8), (0x49, 0x13), (0x3a, 0x0f), (0x3b, 0x0f), (2, 0x17))),
+        (4, 0x34, 0, ((3, 8), (0x49, 0x13), (0x3a, 0x0f), (0x3b, 0x0f))),
+        (5, 0x24, 0, ((3, 8), (0x3e, 0x0b), (0x0b, 0x0b))),
+        (6, 0x05, 0, ((3, 8), (0x49, 0x13), (0x3a, 0x0f), (0x3b, 0x0f), (2, 0x17))),
     ):
         abbrev += uleb(code) + uleb(tag) + bytes([children])
         for attr, form in attrs:
             abbrev += uleb(attr) + uleb(form)
         abbrev += b"\0\0"
     abbrev += b"\0"
-    info, lines = bytearray(), bytearray()
+    info, lines, loclists = bytearray(), bytearray(), bytearray()
     byfile = {}
     for off, name, size in sized:
         if name in locations:
@@ -106,22 +135,83 @@ def append_debug(path, source, metadata, root):
             byfile.setdefault(p, []).append((off, name, size, line))
     if not byfile:
         raise ValueError("no unambiguous source task locations in final symbol map")
-    for p in sorted(byfile, key=str):
+    def logical_path(p):
+        if p.is_relative_to(root):
+            return "@sovren", p.relative_to(root).as_posix()
+        return ".", Path(os.path.relpath(p, source.parent)).as_posix()
+    for p in sorted(byfile, key=logical_path):
         funcs = byfile[p]
+        directory, filename = logical_path(p)
+        line_count = len(p.read_text(encoding="utf-8").splitlines())
         line_at = len(lines)
         header = bytes([1, 1, 1, 251, 14, 13]) + bytes([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1])
-        header += b"\0" + z(p.name) + b"\0\0\0\0"
+        header += b"\0" + z(filename) + b"\0\0\0\0"
         prog = bytearray()
         for off, name, size, line in funcs:
+            statements = maps.get(name, {}).get("statements", [{"offset": off, "line": line, "column": 1}])
             prog += b"\0" + uleb(9) + b"\x02" + struct.pack("<Q", entry + off)
-            prog += b"\x03" + sleb(line - 1) + b"\x01"
-            prog += b"\x02" + uleb(size) + b"\0\x01\x01"
+            address, lineno = off, 1
+            for statement in sorted(statements, key=lambda row: row["offset"]):
+                at, ln, col = statement["offset"], statement["line"], statement.get("column", 1)
+                if (type(at) is not int or not off <= at < off + size or
+                        type(ln) is not int or not 1 <= ln <= line_count or type(col) is not int or col < 0):
+                    raise ValueError("invalid final statement location")
+                prog += b"\x02" + uleb(at - address) + b"\x03" + sleb(ln - lineno)
+                prog += b"\x05" + uleb(col) + b"\x01"
+                address, lineno = at, ln
+            prog += b"\x02" + uleb(off + size - address) + b"\0\x01\x01"
         body = struct.pack("<HI", 4, len(header)) + header + prog
         lines += struct.pack("<I", len(body)) + body
-        die = uleb(1) + z("Sovren final-symbol DWARF") + struct.pack("<H", 0x8000)
-        die += z(p.name) + z(str(p.parent)) + struct.pack("<IQQ", line_at, entry, csz)
+        die = uleb(1) + z("Sovren final-location DWARF" if advanced else "Sovren task-entry DWARF") + struct.pack("<H", 0x8000)
+        die += z(filename) + z(directory) + struct.pack("<IQQ", line_at, entry, csz)
+        types = {}
+        for typename, encoding in (("i64", 5), ("u64", 7), ("f64", 4), ("address", 1)):
+            types[typename] = 11 + len(die)
+            die += uleb(5) + z(typename) + bytes([encoding, 8])
         for off, name, size, line in funcs:
             die += uleb(2) + z(name) + uleb(1) + uleb(line) + struct.pack("<QQ", entry + off, size)
+            frame_register = maps.get(name, {}).get("frame_register", 6)
+            if type(frame_register) is not int or not 0 <= frame_register <= 255:
+                raise ValueError("invalid DWARF frame register")
+            frame = b"\x90" + uleb(frame_register)
+            die += uleb(len(frame)) + frame
+            for local in maps.get(name, {}).get("locals", []):
+                if not re.fullmatch(r"[A-Za-z_]\w*", local["name"]):
+                    raise ValueError("invalid local name")
+                typename = local.get("type", "i64")
+                if typename not in types:
+                    raise ValueError("unsupported final local type")
+                decl_line = local.get("line", line)
+                if type(decl_line) is not int or not 1 <= decl_line <= line_count:
+                    raise ValueError("invalid local declaration line")
+                ranges = local.get("ranges", [])
+                loc_at, previous = len(loclists), off
+                for location in sorted(ranges, key=lambda row: row["start"]):
+                    lo, hi, expression = location["start"], location["end"], location["location"]
+                    if type(lo) is not int or type(hi) is not int or not previous <= lo < hi <= off + size:
+                        raise ValueError("invalid or overlapping optimized local range")
+                    previous = hi
+                    kind, value = expression["kind"], expression["value"]
+                    if type(value) is not int:
+                        raise ValueError("invalid final local location")
+                    if kind == "frame_offset":
+                        encoded = b"\x91" + sleb(value)
+                    elif kind == "register" and 0 <= value <= 255:
+                        encoded = b"\x90" + uleb(value)
+                    elif kind == "constant":
+                        encoded = b"\x11" + sleb(value) + b"\x9f"
+                    else:
+                        raise ValueError("unsupported optimized local location")
+                    # DWARF v4 list entries are relative to the CU low_pc.
+                    # Adding entry here would apply the PIE/CU base twice.
+                    loclists += struct.pack("<QQH", lo, hi, len(encoded)) + encoded
+                if ranges:
+                    loclists += b"\0" * 16
+                die += uleb(6 if local.get("parameter") and ranges else 3 if ranges else 4)
+                die += z(local["name"]) + struct.pack("<I", types[typename]) + uleb(1) + uleb(decl_line)
+                if ranges:
+                    die += struct.pack("<I", loc_at)
+            die += b"\0"
         die += b"\0"
         unit = struct.pack("<HIB", 4, 0, 8) + die
         info += struct.pack("<I", len(unit)) + unit
@@ -148,8 +238,11 @@ def append_debug(path, source, metadata, root):
     section(".debug_abbrev", 1, 0, 0, abbrev)
     section(".debug_info", 1, 0, 0, info)
     section(".debug_line", 1, 0, 0, lines)
+    if loclists:
+        section(".debug_loc", 1, 0, 0, loclists)
+    strings_index = len(specs)
     section(".strtab", 3, 0, 0, strings)
-    section(".symtab", 2, 0, 0, symtab, link=5, extra=1, alignment=8, entsize=24)
+    section(".symtab", 2, 0, 0, symtab, link=strings_index, extra=1, alignment=8, entsize=24)
     name_at = len(names)
     names.extend(z(".shstrtab"))
     data.extend(names)

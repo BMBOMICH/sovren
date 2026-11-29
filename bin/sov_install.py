@@ -149,7 +149,22 @@ def install(prefix, root=None):
     with tempfile.TemporaryDirectory(prefix=".sov-links-", dir=bindir) as d:
         stage = Path(d)
         entry = dest / "bin/sov.py"
+        backups = {}
         for alias in aliases:
+            backup = stage / (alias.name + ".previous")
+            if alias.is_symlink():
+                backup.symlink_to(os.readlink(alias))
+                backups[alias] = backup
+            elif alias.is_file():
+                # Retain the original file identity when the filesystem
+                # supports links; byte copies remain a portable fallback.
+                try:
+                    os.link(alias, backup)
+                except OSError:
+                    backup.write_bytes(alias.read_bytes())
+                backups[alias] = backup
+            else:
+                backups[alias] = None
             link = stage / alias.name
             if windows:
                 python = sys.executable.replace("%", "%%")
@@ -164,8 +179,25 @@ def install(prefix, root=None):
                         link.write_bytes(primary.read_bytes())
             else:
                 link.symlink_to(os.path.relpath(entry, bindir))
-        for alias in aliases:
-            (stage / alias.name).replace(alias)
+        changed = []
+        try:
+            for alias in aliases:
+                (stage / alias.name).replace(alias)
+                changed.append(alias)
+        except OSError as error:
+            failures = []
+            for alias in reversed(changed):
+                try:
+                    backup = backups[alias]
+                    if backup is None:
+                        alias.unlink()
+                    else:
+                        backup.replace(alias)
+                except OSError as rollback_error:
+                    failures.append(str(rollback_error))
+            if failures:
+                raise OSError("alias update failed; rollback also failed: " + "; ".join(failures)) from error
+            raise
     return bindir, len(library["files"]), profile
 
 

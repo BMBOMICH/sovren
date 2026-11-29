@@ -21,7 +21,7 @@ for _profile, _host in (("linux-x64", "linux-x64"), ("linux-arm64", "linux-arm64
 PROFILES["linux-x64"] += ["compilers/linux/arm64/compiler.hosted", "tools/fast/rt_arm64.sov", "tools/fast/core_driver_runtime.sov"]
 for _path in sorted((ROOT / "compilers").rglob("rt.sov")):
     if "drivers" not in _path.parts:
-        _rel = str(_path.relative_to(ROOT))
+        _rel = _path.relative_to(ROOT).as_posix()
         if _rel not in PROFILES["linux-x64"]:
             PROFILES["linux-x64"].append(_rel)
 COMMON = ["compilers/drivers/index.json", "bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "library/stdlib.lock", "library/registry.json"]

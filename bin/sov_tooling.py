@@ -29,7 +29,7 @@ KEYWORDS = {
     "enum": "Declare named variants in an indented block.",
     "print": "Write the value and a newline.",
 }
-DECL = re.compile(r"^(\s*)(?:private\s+)?([A-Za-z_]\w*)(?:[ \t]+([^:#]*))?:[ \t]*(?:#.*)?$")
+DECL = re.compile(r"^(\s*)(?:(?:private|pub)\s+)?([A-Za-z_]\w*)(?:[ \t]+([^:#]*))?:[ \t]*(?:#.*)?$")
 
 def _code(line):
     quote, escape = None, False
@@ -220,6 +220,12 @@ def _diagnostics(text):
             add(ln, line, line.index("\t"), 1, "use spaces for indentation")
         if code[indent:].startswith("use:"):
             add(ln, line, indent, 4, "removed syntax 'use:': use one 'use <module>' line")
+        if indent and re.fullmatch(r"emit\s*:\s*", code[indent:]):
+            add(ln, line, indent, 4, "removed syntax 'emit:': write explicit statements")
+        if re.match(r"[A-Za-z_]\w*\s*=(?!=)", code[indent:]):
+            add(ln, line, indent, 1, "removed assignment form: use name: expression")
+        if re.match(r"<[^>]+>\s*:", code[indent:]):
+            add(ln, line, indent, 1, "removed value block: write explicit statements")
         if indent and re.match(r"(use|include)\s", code[indent:]):
             add(ln, line, indent, 3, "use/include directives must start at column zero")
         quote, escaped = None, False
@@ -247,7 +253,7 @@ def _declarations(text):
         m = DECL.match(code)
         if not m or m[2] in ("enum", "unsafe"):
             continue
-        at = len(m[1]) + (len("private ") if code.lstrip().startswith("private ") else 0)
+        at = m.start(2)
         start = _units(line[:at])
         out.append({"name": m[2], "kind": 12 if not m[1] else 13,
                     "range": _range(i, 0, _units(line)),
@@ -270,7 +276,7 @@ def _symloc(text, word, position=None):
         finish = next((i for i, _ in top if i > start), len(lines))
         if line_no < finish:
             local = re.compile(r"^([ \t]+)(" + re.escape(word) + r")\s*:")
-            for i in range(min(line_no, finish - 1), start, -1):
+            for i in range(start + 1, min(line_no, finish - 1) + 1):
                 m = local.match(_code(lines[i])[0])
                 if m:
                     at = len(m[1])
@@ -279,7 +285,7 @@ def _symloc(text, word, position=None):
             for m in re.finditer(r"[A-Za-z_]\w*", _code(lines[start])[0]):
                 if m[0] == word and m.start() >= header.end(2):
                     return {"uri": "", "range": _range(start, _units(lines[start][:m.start()]), _units(lines[start][:m.end()]))}
-    global_decl = re.compile(r"^(?:private[ \t]+)?(" + re.escape(word) + r")(?:[ \t]+[^:#]+)?:")
+    global_decl = re.compile(r"^(?:(?:private|pub)[ \t]+)?(" + re.escape(word) + r")(?:[ \t]+[^:#]+)?:")
     for i, line in enumerate(lines):
         m = global_decl.match(_code(line)[0])
         if m:
@@ -334,10 +340,12 @@ def _compiler_diagnostics(uri, text):
     path = _file_uri(uri)
     if path is None or not path.parent.is_dir():
         return []
-    compiler = ROOT / ("compilers/windows/compiler.exe" if sys.platform == "win32" else "compilers/linux/compiler")
-    if not compiler.is_file():
+    try:
+        from sov import _compiler, _host
+        compiler = _compiler(_host())
+    except (SystemExit, OSError, ValueError) as exc:
         return [{"range": _range(0, 0, 0), "severity": 3, "source": "sovren",
-                 "message": "Semantic diagnostics unavailable: host compiler is missing"}]
+                 "message": "Semantic diagnostics unavailable: " + str(exc)}]
     temporary = None
     try:
         # A sibling overlay preserves the original source's relative includes.
@@ -346,7 +354,7 @@ def _compiler_diagnostics(uri, text):
             temporary = Path(stream.name)
             stream.write(text)
         with tempfile.TemporaryDirectory(prefix="sov-lsp-output-") as output:
-            result = subprocess.run([str(compiler), str(temporary), "-o", str(Path(output) / "image")],
+            result = subprocess.run([*compiler, str(temporary), "-o", str(Path(output) / "image")],
                     cwd=ROOT, capture_output=True, timeout=15,
                     env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         diagnostics = []
@@ -472,7 +480,7 @@ def _global_declarations(texts, word):
         for line_no, line in enumerate(lines):
             m = DECL.match(_code(line)[0])
             if m and not m[1] and m[2] == word and word not in ("enum", "unsafe"):
-                at = len(m[1]) + (len("private ") if _code(line)[0].lstrip().startswith("private ") else 0)
+                at = m.start(2)
                 col = _units(line[:at])
                 result.append({"uri": uri, "line": line_no,
                                "range": _range(line_no, col, col + _units(word))})
@@ -553,15 +561,23 @@ def _workspace_symbols(texts, query):
     return out
 
 def cmd_lsp():
-    docs, versions, roots, shutdown = {}, {}, [], False
+    docs, versions, roots, shutdown, started = {}, {}, [], False, False
     while True:
         try:
             msg = _read_msg()
+        except json.JSONDecodeError:
+            _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            continue
         except (ValueError, UnicodeError) as exc:
             print("sov lsp: " + str(exc), file=sys.stderr)
             return 2
         if msg is None:
             return 0
+        if (msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str)
+                or ("params" in msg and not isinstance(msg["params"], dict))):
+            _send({"jsonrpc": "2.0", "id": msg.get("id"),
+                   "error": {"code": -32600, "message": "invalid request"}})
+            continue
         method, mid = msg.get("method", ""), msg.get("id")
         params = msg.get("params") or {}
         result, error = None, None
@@ -571,8 +587,14 @@ def cmd_lsp():
             if shutdown:
                 if mid is not None:
                     error = (-32600, "server has shut down")
+            elif not started and method != "initialize":
+                if mid is not None:
+                    error = (-32002, "server is not initialized")
+            elif method == "initialize" and started:
+                error = (-32600, "server is already initialized")
             elif method == "initialize":
                 roots = _workspace_roots(params)
+                started = True
                 result = {"capabilities": {
                     "positionEncoding": "utf-16",
                     "textDocumentSync": {"openClose": True, "change": 2},
@@ -636,9 +658,15 @@ def cmd_lsp():
                     if description or loc:
                         result = {"contents": {"kind": "plaintext", "value": description or ("Sovren symbol: " + word)}}
                 elif method == "textDocument/definition":
-                    result = _symloc(text, word, pos)
-                    if result:
-                        result["uri"] = uri
+                    texts = _workspace_texts(roots, docs)
+                    text = texts.get(uri, "")
+                    word = _word_at(text, pos.get("line", 0), pos.get("character", 0))
+                    scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
+                    if scope:
+                        result = ({"uri": scope["uri"], "range": scope["definition"]}
+                                  if scope["kind"] == "local" else
+                                  {"uri": scope["declarations"][0]["uri"],
+                                   "range": scope["declarations"][0]["range"]})
                     else:
                         path = _file_uri(uri)
                         if path:

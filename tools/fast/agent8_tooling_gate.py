@@ -11,13 +11,21 @@ import resource
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
+from datetime import datetime, timezone
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bin"))
 import sov_tooling as tooling
 import sov_install
 CLI = [sys.executable, "-B", str(ROOT / "bin/sov.py")]
+
+def input_pins():
+    release = json.loads((ROOT / "release-files.json").read_bytes())
+    names = set(release["files"]) | {"release-files.json", "tools/fast/agent8_tooling_gate.py",
+            "tools/package_release.py", "tools/fast/native_core.sov", "tools/fast/native_core_arm64.sov"}
+    return {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in sorted(names)}
 
 def run(args, cwd=ROOT, data=None, env=None):
     p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, args)], cwd=cwd, input=data,
@@ -32,6 +40,7 @@ def ok(p):
 def frames(messages):
     result = bytearray()
     for msg in messages:
+        msg = dict(jsonrpc="2.0", **msg)
         data = json.dumps(msg, ensure_ascii=False).encode()
         result += b"Content-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data
     return bytes(result)
@@ -311,7 +320,9 @@ def registry(d):
     raw = ok(run(['git', 'cat-file', '--batch'], data=('\n'.join(reg['source']['commit'] + ':' + n for n in names) + '\n').encode()))
     offset = 0
     for name, pin in reg['files'].items():
-        end = raw.index(b'\n', offset); header = raw[offset:end].split(); size = int(header[2])
+        end = raw.index(b'\n', offset); header = raw[offset:end].split()
+        assert len(header) == 3 and header[1] == b'blob', ('missing pinned Git object', name, header)
+        size = int(header[2])
         data = raw[end + 1:end + 1 + size].replace(b'\r\n', b'\n')
         offset = end + size + 2
         assert hashlib.sha256(data).hexdigest() == lock['files'][name] == pin['sha256'], name
@@ -340,10 +351,16 @@ def upgrade_tls(d):
     import threading
     sys.path.insert(0, str(ROOT / "tools"))
     from package_release import package
+    started, stages = time.monotonic(), []
+    def stage(name):
+        stages.append(dict(name=name, elapsed_seconds=round(time.monotonic() - started, 6)))
+        print("upgrade_tls: " + name + " at " + str(stages[-1]["elapsed_seconds"]) + "s", flush=True)
     one, two = d / "one.zip", d / "two.zip"
     report = package(one)
+    stage("first complete archive")
     package(two)
     assert one.read_bytes() == two.read_bytes(), "nondeterministic release ZIP"
+    stage("second identical archive")
     cert, key = d / "cert.pem", d / "key.pem"
     ok(run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
@@ -377,11 +394,15 @@ def upgrade_tls(d):
         # Without the trusted temporary CA the self-signed endpoint is refused.
         untrusted = dict(env, SSL_CERT_FILE=str(d / "not-a-ca"))
         assert run(CLI + args + ["--check"], env=untrusted).returncode != 0
+        stage("untrusted certificate refused")
         ok(run(CLI + args + ["--check"], env=env))
+        stage("trusted download checked")
         assert not (d / "installed").exists()
         ok(run(CLI + args, env=env))
+        stage("trusted download installed")
         assert ok(run([d / "installed/bin/sov", "run",
                        ROOT / "tools/fast/fixtures/rollout_hello.sov"])) == b"42\n"
+        stage("installed native program executed")
         bad = list(args)
         bad[2] = url + "/downgrade"
         assert run(CLI + bad + ["--check"], env=env).returncode == 2
@@ -395,6 +416,7 @@ def upgrade_tls(d):
                        "certificate validation", "TLS install and native CLI run",
                        "live HTTPS downgrade refused", "opt-out"],
             "archive_sha256": report["sha256"], "archive_bytes": report["bytes"],
+            "stages": stages,
             "public_endpoint": "not supplied or published; loopback TLS endpoint only"}
 
 def main():
@@ -402,6 +424,7 @@ def main():
     ap.add_argument("--section", choices=("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "registry", "all"), default="all")
     ap.add_argument("--output", type=Path)
     a = ap.parse_args()
+    before = input_pins()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     rows = []
@@ -409,12 +432,25 @@ def main():
         for name in (("lsp", "fmt", "test", "project", "debug", "upgrade", "upgrade_tls", "registry") if a.section == "all" else (a.section,)):
             d = Path(td) / name
             d.mkdir()
-            detail = globals()[name](d)
-            rows.append(dict(id=name, passed=True, **detail))
-            print(name + ": passed", flush=True)
-    result = {"schema": 1, "date": "2026-11-27", "compiler_sha256": hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
-              "rows": rows}
+            try:
+                detail = globals()[name](d)
+                rows.append(dict(id=name, passed=True, **detail))
+                print(name + ": passed", flush=True)
+            except (AssertionError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as exc:
+                rows.append(dict(id=name, passed=False, error=str(exc)))
+                print(name + ": FAILED: " + str(exc), flush=True)
+    after = input_pins()
+    provenance = {}
     if a.output:
+        provenance = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip(),
+                          dirty_state=subprocess.check_output(["git", "status", "--porcelain=v1"], cwd=ROOT).decode())
+    result = {"schema": 1, "date": datetime.now(timezone.utc).isoformat(), **provenance,
+              "compiler_sha256": hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
+              "input_sha256": before, "input_drift": before != after,
+              "rows": rows, "pass_all": bool(rows) and all(row["passed"] for row in rows) and before == after}
+    if a.output:
+        a.output.parent.mkdir(parents=True, exist_ok=True)
         a.output.write_text(json.dumps(result, indent=2) + "\n")
+    return 0 if result["pass_all"] else 1
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
