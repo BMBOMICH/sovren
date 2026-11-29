@@ -1,0 +1,19 @@
+# libpq scalar ABI. Conninfo/SQL and returned text use explicit raw UTF-8
+# addresses. PGconn and PGresult handles are caller-owned unsafe resources.
+extern "libpq.so.5" PQlibVersion returns i32
+extern "libpq.so.5" PQconnectdb conninfo i64 returns i64
+extern "libpq.so.5" PQstatus connection i64 returns i32
+extern "libpq.so.5" PQerrorMessage connection i64 returns i64
+extern "libpq.so.5" PQexec connection i64 sql i64 returns i64
+extern "libpq.so.5" PQresultStatus result i64 returns i32
+extern "libpq.so.5" PQresultErrorMessage result i64 returns i64
+extern "libpq.so.5" PQntuples result i64 returns i32
+extern "libpq.so.5" PQnfields result i64 returns i32
+extern "libpq.so.5" PQgetisnull result i64 row i32 column i32 returns i32
+extern "libpq.so.5" PQgetvalue result i64 row i32 column i32 returns i64
+extern "libpq.so.5" PQgetlength result i64 row i32 column i32 returns i32
+# Correctly typed C adapters for libpq's void cleanup functions. Build the
+# supplied library/native/postgres.c as libsovren_pq.so and expose its directory
+# through the platform loader. These return -1 for NULL, zero after cleanup.
+extern "libsovren_pq.so" sov_pq_clear result i64 returns i32
+extern "libsovren_pq.so" sov_pq_finish connection i64 returns i32

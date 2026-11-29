@@ -225,7 +225,9 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--compiler',default='compilers/linux/compiler')
     parser.add_argument('--runner',default='')
+    parser.add_argument('--program-arg',action='append',default=[],dest='program_args',help='Explicit argument passed after each generated program')
     parser.add_argument('--compiler-runner',default='')
+    parser.add_argument('--compiler-flag',action='append',default=[],dest='compiler_flags',help='Explicit flag passed to each compiler child')
     parser.add_argument('--shard',default='1/1')
     parser.add_argument('--case',action='append',dest='names')
     parser.add_argument('--output',type=Path)
@@ -255,16 +257,19 @@ def main():
             path.write_text(source)
             binary.unlink(missing_ok=True)
             result=None
+            build=None
+            image_hash=None
             error=None
             try:
-                build=subprocess.run([*compiler_runner,str(compiler),str(path),'-o',str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
+                build=subprocess.run([*compiler_runner,str(compiler),str(path),'-o',str(binary),*args.compiler_flags],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
+                image_hash=hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None
                 if reject:
                     ok=build.returncode==2 and b'error:' in build.stderr and not binary.exists()
                     result=build
                 elif build.returncode:
                     ok=False; result=build
                 else:
-                    result=subprocess.run([*runner,str(binary)],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
+                    result=subprocess.run([*runner,str(binary),*args.program_args],cwd=ROOT,env=env,capture_output=True,timeout=args.timeout)
                     if trap:
                         ok=result.returncode in ((-signal.SIGILL,-signal.SIGABRT,-signal.SIGTRAP) if runner else (-signal.SIGILL,-signal.SIGABRT))
                     elif rc:
@@ -277,7 +282,10 @@ def main():
             rows.append({'name':name,'source_sha256':hashlib.sha256(source.encode()).hexdigest(),
                          'expected_stdout_sha256':hashlib.sha256(expected).hexdigest(),
                          'reject':reject,'trap':trap,'expected_rc':rc,'pass':bool(ok),
+                         'compiler_rc':build.returncode if build else None,
+                         'image_sha256':image_hash,
                          'actual_rc':result.returncode if result else None,
+                         'stderr_sha256':hashlib.sha256(result.stderr).hexdigest() if result else None,
                          'stdout_sha256':hashlib.sha256(result.stdout).hexdigest() if result else None,
                          'error':error})
             if not ok:
@@ -285,7 +293,7 @@ def main():
                 print('FAIL',name, error or ('rc '+str(result.returncode)+' stdout '+repr(result.stdout[:250])+' stderr '+repr(result.stderr[:400])),flush=True)
     if args.output:
         report={'schema':1,'scope':GATE_SCOPE.replace('Linux x86-64','Linux ARM64 under QEMU' if runner else 'Linux x86-64'),
-                'runner':runner,'compiler_runner':compiler_runner,'child_timeout_seconds':args.timeout,
+                'runner':runner,'compiler_runner':compiler_runner,'program_args':args.program_args,'compiler_flags':args.compiler_flags,'child_timeout_seconds':args.timeout,
                 'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 'gate_sha256':hashlib.sha256(GATE_SOURCE.read_bytes()).hexdigest(),
                 'implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()

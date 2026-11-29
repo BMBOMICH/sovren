@@ -1,0 +1,20 @@
+# SQLite's scalar C ABI. Handles and UTF-8 NUL-terminated addresses are
+# explicitly unsafe. Finalize every statement before closing its database.
+# SQLITE_STATIC (destructor 0) requires binding storage to outlive the statement.
+extern "libsqlite3.so.0" sqlite3_libversion_number returns i32
+extern "libsqlite3.so.0" sqlite3_open_v2 filename i64 database_out i64 flags i32 vfs i64 returns i32
+extern "libsqlite3.so.0" sqlite3_close_v2 database i64 returns i32
+extern "libsqlite3.so.0" sqlite3_prepare_v2 database i64 sql i64 bytes i32 statement_out i64 tail_out i64 returns i32
+extern "libsqlite3.so.0" sqlite3_step statement i64 returns i32
+extern "libsqlite3.so.0" sqlite3_reset statement i64 returns i32
+extern "libsqlite3.so.0" sqlite3_finalize statement i64 returns i32
+extern "libsqlite3.so.0" sqlite3_bind_int64 statement i64 index i32 value i64 returns i32
+extern "libsqlite3.so.0" sqlite3_bind_double statement i64 index i32 value f64 returns i32
+extern "libsqlite3.so.0" sqlite3_bind_null statement i64 index i32 returns i32
+extern "libsqlite3.so.0" sqlite3_bind_text statement i64 index i32 text i64 bytes i32 destructor i64 returns i32
+extern "libsqlite3.so.0" sqlite3_column_int64 statement i64 column i32 returns i64
+extern "libsqlite3.so.0" sqlite3_column_double statement i64 column i32 returns f64
+extern "libsqlite3.so.0" sqlite3_column_text statement i64 column i32 returns i64
+extern "libsqlite3.so.0" sqlite3_column_bytes statement i64 column i32 returns i32
+extern "libsqlite3.so.0" sqlite3_column_type statement i64 column i32 returns i32
+extern "libsqlite3.so.0" sqlite3_errmsg database i64 returns i64

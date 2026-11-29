@@ -1,0 +1,18 @@
+# CBLAS LP64 ABI. Raw addresses require the caller's lexical unsafe scope.
+extern "libblas.so.3" cblas_ddot count i32 left i64 left_stride i32 right i64 right_stride i32 returns f64
+extern "libblas.so.3" cblas_dnrm2 count i32 values i64 stride i32 returns f64
+
+# Owned typed arrays keep both backing stores alive throughout the call.
+blas_dot left array[f64] right array[f64]:
+    if left.len is not right.len
+        raise 1101
+    if left.len > 2147483647
+        raise 1102
+    unsafe:
+        return cblas_ddot(i32(left.len),left.ptr,i32(1),right.ptr,i32(1))
+
+blas_norm2 values array[f64]:
+    if values.len > 2147483647
+        raise 1102
+    unsafe:
+        return cblas_dnrm2(i32(values.len),values.ptr,i32(1))

@@ -1,0 +1,12 @@
+# LAPACKE LP64 ABI, backed by the installed LAPACK implementation.
+extern "liblapacke.so.3" LAPACKE_dpotrf layout i32 triangle u8 order i32 matrix i64 leading_dimension i32 returns i32
+
+# Row-major in-place lower Cholesky. Return LAPACK info: zero succeeds;
+# positive info identifies the non-positive-definite leading minor.
+lapack_cholesky_lower matrix array[f64] order i64:
+    if order < 1 or order > 2147483647
+        raise 1103
+    if matrix.len is not order * order
+        raise 1104
+    unsafe:
+        return LAPACKE_dpotrf(i32(101),u8(76),i32(order),matrix.ptr,i32(order))
