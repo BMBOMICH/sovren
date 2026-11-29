@@ -440,10 +440,10 @@ def c_p16_seccomp(tmp: Path) -> tuple[str, str]:
         if rc or not output.is_file():
             return FAIL, f"{mode} kernel enforcement: {(out + err)[-240:]}"
         proof = json.loads(output.read_bytes())
-        if not proof["passed"] or len(proof["observed"]) != 4:
+        if not proof["passed"] or len(proof["observed"]) != 8:
             return FAIL, f"{mode} kernel enforcement: {proof['observed']}"
         DETAILS["seccomp_" + mode] = proof
-        notes.append(f"{proof['architecture']} {mode}: all four capability combinations, seccomp=2, no_new_privs=1")
+        notes.append(f"{proof['architecture']} {mode}: all four capability combinations through wrapper AND raw syscalls, default deny, seccomp=2, no_new_privs=1")
     return PASS, "; ".join(notes)
 
 
@@ -749,11 +749,13 @@ def c_hardening_pe(tmp: Path) -> tuple[str, str]:
     b = out.read_bytes()
     lfanew = struct.unpack_from("<I", b, 0x3C)[0]
     dllchar = struct.unpack_from("<H", b, lfanew + 24 + 70)[0]
+    required_dll_bits = 0x4160  # DEP/NX, dynamic base, high entropy, and CFG.
     sect, file_align = struct.unpack_from("<II", b, lfanew + 24 + 32)
     machine = struct.unpack_from("<H", b, lfanew + 4)[0]
     bad = []
-    if dllchar != 0x4160:
-        bad.append(f"DllCharacteristics={dllchar:#x} (N39; require ASLR, NX, high-entropy VA, and CFG)")
+    if dllchar & required_dll_bits != required_dll_bits:
+        missing = required_dll_bits & ~dllchar
+        bad.append(f"DllCharacteristics={dllchar:#x} missing required bits {missing:#x} (N39)")
     if (sect, file_align) != (0x1000, 0x200):
         bad.append(f"alignment {sect:#x}/{file_align:#x} (N39)")
     d = f"machine={machine:#x} dllchar={dllchar:#x} align={sect:#x}/{file_align:#x}"

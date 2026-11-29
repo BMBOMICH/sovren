@@ -32200,10 +32200,12 @@ z1_zero_return csz dsz:
   return z1_leaf
 z1_write_image fd img:
   i: 0
-  as long as i < 282
+  as long as i < 352
     poke_byte(img,i,0)
     i: i + 1
-  # ET_DYN, x86-64, entry=232, and three program headers.
+  # ET_DYN, x86-64, entry=288, and four program headers. The fourth header
+  # separately advertises the GNU property note to loaders that inspect
+  # PT_GNU_PROPERTY rather than walking PT_NOTE records.
   poke_byte(img,0,127)
   poke_byte(img,1,69)
   poke_byte(img,2,76)
@@ -32214,42 +32216,44 @@ z1_write_image fd img:
   poke_byte(img,16,3)
   poke_byte(img,18,62)
   poke_byte(img,20,1)
-  poke_i64(img,24,232)
+  poke_i64(img,24,288)
   poke_i64(img,32,64)
   poke_byte(img,52,64)
   poke_byte(img,54,56)
-  poke_byte(img,56,3)
+  poke_byte(img,56,4)
   poke_byte(img,58,64)
-  phdr(img,64,1,5,0,0,282)
-  phdr(img,120,4,4,248,248,32)
+  phdr(img,64,1,5,0,0,352)
+  phdr(img,120,4,4,320,320,32)
   poke_i64(img,168,4)
   phdr(img,176,1685382481,6,0,0,0)
   poke_i64(img,224,16)
+  phdr(img,232,1685382483,4,320,320,32)
+  poke_i64(img,280,8)
   # ENDBR64; exit(0). No writable mapping or executable stack is needed.
-  poke_byte(img,232,243)
-  poke_byte(img,233,15)
-  poke_byte(img,234,30)
-  poke_byte(img,235,250)
-  poke_byte(img,236,49)
-  poke_byte(img,237,255)
-  poke_byte(img,238,184)
-  poke_byte(img,239,60)
-  poke_byte(img,243,15)
-  poke_byte(img,244,5)
-  # GNU_PROPERTY_X86_FEATURE_1_AND advertises IBT in a PT_NOTE.
-  poke_i32(img,248,4)
-  poke_i32(img,252,16)
-  poke_i32(img,256,5)
-  poke_byte(img,260,71)
-  poke_byte(img,261,78)
-  poke_byte(img,262,85)
-  poke_byte(img,263,0)
-  poke_i32(img,264,3221225474)
-  poke_i32(img,268,4)
-  poke_i32(img,272,1)
+  poke_byte(img,288,243)
+  poke_byte(img,289,15)
+  poke_byte(img,290,30)
+  poke_byte(img,291,250)
+  poke_byte(img,292,49)
+  poke_byte(img,293,255)
+  poke_byte(img,294,184)
+  poke_byte(img,295,60)
+  poke_byte(img,299,15)
+  poke_byte(img,300,5)
+  # GNU_PROPERTY_X86_FEATURE_1_AND advertises IBT and SHSTK.
+  poke_i32(img,320,4)
+  poke_i32(img,324,16)
+  poke_i32(img,328,5)
+  poke_byte(img,332,71)
+  poke_byte(img,333,78)
+  poke_byte(img,334,85)
+  poke_byte(img,335,0)
+  poke_i32(img,336,3221225474)
+  poke_i32(img,340,4)
+  poke_i32(img,344,3)
   at: 0
-  as long as at < 282
-    wrote: syscall(1,fd,img + at,282 - at,0,0,0)
+  as long as at < 352
+    wrote: syscall(1,fd,img + at,352 - at,0,0,0)
     if wrote <= 0
       return 1
     at: at + wrote

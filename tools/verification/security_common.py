@@ -1,6 +1,7 @@
 """Shared helpers for reproducible binary security gates (stdlib only)."""
 from __future__ import annotations
 import hashlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -53,7 +54,8 @@ def file_at(info, addr):
     raise AssertionError(('unmapped address', hex(addr)))
 
 def receipt(item, rows, output, *, limits=(), **details):
-    result = dict(schema=1, item=item, date='2026-11-28', passed=True,
+    now = datetime.now(timezone.utc)
+    result = dict(schema=1, item=item, date=now.date().isoformat(), measured_utc=now.isoformat(), passed=True,
                   host=dict(system=platform.system(), machine=platform.machine(), release=platform.release()),
                   base_commit=run(['git','rev-parse','HEAD']).stdout.decode().strip(),
                   worktree_diff_sha256=hashlib.sha256(run(['git','diff','--binary','HEAD']).stdout).hexdigest(),

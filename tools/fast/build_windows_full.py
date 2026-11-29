@@ -144,7 +144,7 @@ windows_tls_data:
 
 def source(d):
  assert (ROOT/"compilers/windows/rt.sov").read_text()==runtime_source(),"stale Windows runtime source"
- mintask,minraw=minimal.bridge(d)
+ mintask,minraw=minimal.bridge(d,ROOT/"tools/fast/windows_syscall_minimal.S")
  fulltask,fullraw=full_bridge(d)
  dispatch="""emit_target_bridge:
   if peek_i64(arena,500000) is 1
@@ -171,7 +171,7 @@ def source(d):
  def main(body):
   prefix="""  dummy: hot_endbr()
   poke_i64(arena,500000,0)
-  if need_rt > 0 or pe_has("main ",5) is 1
+  if need_rt > 0 or pe_has("main ",5) is 1 or pe_has("unsafe:",7) is 1
     poke_i64(arena,500000,1)
   dummy: target_hex("4883ec08",8)
   if peek_i64(arena,500000) is 1

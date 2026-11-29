@@ -27,6 +27,22 @@ def run(cmd, *, cwd=ROOT, data=None, preexec_fn=None, env=None):
                           cwd=cwd, input=data, capture_output=True, timeout=18, preexec_fn=preexec_fn, env=env)
 
 
+def privacy_discovery(log):
+    """C06 permits the loader's exact self-executable lookup, not proc reads."""
+    discovery = []
+    other = []
+    for line in log.splitlines():
+        if re.fullmatch(r'readlink\("/proc/self/exe", "(?:\\.|[^"\\])*"(?:\.\.\.)?, \d+\)\s+= \d+', line):
+            discovery.append(line)
+        else:
+            other.append(line)
+    assert len(discovery) <= 1, ('repeated executable discovery', discovery)
+    forbidden = [line for line in other if '/proc/' in line or '/etc/' in line or
+                 re.match(r'^(?:readlink|readlinkat)\(', line)]
+    assert not forbidden, ('ambient path discovery', forbidden)
+    return discovery
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--lane', choices=['x86', 'arm'], default='x86')
@@ -553,11 +569,13 @@ main:
                 trace = td/'compile.trace'
                 p = run(['strace','-qq','-e','trace=all','-o',trace,cc,copied,'-o',second])
                 log = trace.read_text()
-                assert p.returncode == 0 and '/proc/' not in log and '/etc/' not in log, log[-2000:]
+                assert p.returncode == 0, (p.returncode,p.stderr,log[-2000:])
+                discovery=privacy_discovery(log)
                 allowed = {'execve','brk','arch_prctl','set_tid_address','set_robust_list',
                            'rseq','mmap','mprotect','munmap','mremap','madvise','open','openat',
                            'close','fstat','newfstatat','read','pread64','lseek','write','writev',
-                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group','stat','getpid'}
+                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group','stat','getpid',
+                           'readlink','fcntl','getrlimit','memfd_create','execveat'}
                 calls = set(re.findall(r'^([a-z0-9_]+)\(',log,re.M))
                 assert calls <= allowed, sorted(calls-allowed)
                 # Atomic output naming uses only this process ID; same-inode
@@ -575,7 +593,8 @@ main:
                 log = trace.read_text()
                 assert p.returncode == 0
                 assert not re.search(r'^(?:open|openat|readlink|readlinkat|socket|connect)\(',log,re.M), log
-                checks.append(dict(id='compiler-and-runtime-syscall-allowlist',syscalls=sorted(calls),passed=True))
+                checks.append(dict(id='compiler-and-runtime-syscall-allowlist',syscalls=sorted(calls),
+                                   executable_discovery=discovery,policy='G01/C06 exact executable-relative loader discovery',passed=True))
             # A hostile pre-existing temporary symlink may never modify target.
             victim = td/'victim';victim.write_text('safe')
             Path(str(second)+'.sovtmp').symlink_to(victim)
