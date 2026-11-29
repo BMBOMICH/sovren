@@ -1,0 +1,25 @@
+# Inclusive i64 range values. Constructors and fields stay module-private.
+private struct CheckedRange:
+    lower i64
+    upper i64
+    value i64
+
+range_checked value i64 lower i64 upper i64:
+    if lower > upper or value < lower or value > upper
+        raise 1001
+    return CheckedRange(lower,upper,value)
+
+range_value item CheckedRange:
+    return item.value
+
+range_lower item CheckedRange:
+    return item.lower
+
+range_upper item CheckedRange:
+    return item.upper
+
+range_shift item CheckedRange delta i64:
+    return range_checked(item.value + delta,item.lower,item.upper)
+
+range_contains item CheckedRange value i64:
+    return value >= item.lower and value <= item.upper

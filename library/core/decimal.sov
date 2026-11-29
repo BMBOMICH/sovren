@@ -1,0 +1,62 @@
+# Exact signed coefficient * 10^-scale, with scale in 0..18.
+# Scale changes are explicit and exact; no binary floating-point conversion.
+# Coefficient overflow uses the language's mandatory checked integer trap.
+private struct ExactDecimal:
+    coefficient i64
+    scale i64
+
+decimal coefficient i64 scale i64:
+    if scale < 0 or scale > 18
+        raise 1004
+    return ExactDecimal(coefficient,scale)
+
+decimal_units value ExactDecimal:
+    return value.coefficient
+
+decimal_scale value ExactDecimal:
+    return value.scale
+
+private decimal_same_scale left ExactDecimal right ExactDecimal:
+    if left.scale is not right.scale
+        raise 1005
+    return 0
+
+decimal_add left ExactDecimal right ExactDecimal:
+    decimal_same_scale(left,right)
+    return decimal(left.coefficient + right.coefficient,left.scale)
+
+decimal_sub left ExactDecimal right ExactDecimal:
+    decimal_same_scale(left,right)
+    return decimal(left.coefficient - right.coefficient,left.scale)
+
+decimal_mul left ExactDecimal right ExactDecimal:
+    scale: left.scale + right.scale
+    if scale > 18
+        raise 1004
+    return decimal(left.coefficient * right.coefficient,scale)
+
+decimal_rescale_exact value ExactDecimal scale i64:
+    if scale < 0 or scale > 18
+        raise 1004
+    coefficient: value.coefficient
+    current: value.scale
+    as long as current < scale
+        coefficient: coefficient * 10
+        current: current + 1
+    as long as current > scale
+        if coefficient % 10 is not 0
+            raise 1006
+        coefficient: coefficient / 10
+        current: current - 1
+    return decimal(coefficient,scale)
+
+decimal_div_exact value ExactDecimal divisor i64:
+    if divisor is 0
+        raise 1007
+    if value.coefficient % divisor is not 0
+        raise 1006
+    return decimal(value.coefficient / divisor,value.scale)
+
+decimal_equal left ExactDecimal right ExactDecimal:
+    decimal_same_scale(left,right)
+    return left.coefficient is right.coefficient

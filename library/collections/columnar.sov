@@ -1,0 +1,57 @@
+# Nullable, owned i64 columns. A validity byte of zero means missing.
+private struct I64Column:
+    values array[i64]
+    valid array[u8]
+
+column_i64 size i64:
+    return I64Column(array(i64,size),array(u8,size))
+
+column_len column I64Column:
+    return column.values.len
+
+column_valid column I64Column index i64:
+    return column.valid[index] is u8(1)
+
+column_set column I64Column index i64 value i64:
+    column.values[index]: value
+    column.valid[index]: u8(1)
+    return 0
+
+column_clear column I64Column index i64:
+    column.valid[index]: u8(0)
+    column.values[index]: 0
+    return 0
+
+column_get column I64Column index i64:
+    if column.valid[index] is not u8(1)
+        raise 1003
+    return column.values[index]
+
+column_count column I64Column:
+    count: 0
+    index: 0
+    as long as index < column.values.len
+        if column.valid[index] is u8(1)
+            count: count + 1
+        index: index + 1
+    return count
+
+column_sum column I64Column:
+    total: 0
+    index: 0
+    as long as index < column.values.len
+        if column.valid[index] is u8(1)
+            total: total + column.values[index]
+        index: index + 1
+    return total
+
+column_compact column I64Column:
+    result: column_i64(column_count(column))
+    source: 0
+    target: 0
+    as long as source < column.values.len
+        if column.valid[source] is u8(1)
+            column_set(result,target,column.values[source])
+            target: target + 1
+        source: source + 1
+    return result
