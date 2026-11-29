@@ -1,32 +1,33 @@
 # Final verification matrix
 
-Updated November 29, 2026, for the architecture continuation on merged PR #94
-(`d94428463cfe666a2e44f434aec17ded314096aa`). **Architecture qualification remains
-INCOMPLETE.** P2.4 and T1 now pass; compact compiler images and loadable foreign
-driver packs remain unimplemented. The
-[architecture report](docs/audits/2026-11-29-architecture-upgrade.md) and
-[status](tools/fast/evidence/architecture-completion-2026-11-29/architecture-status.json)
-link the exact current receipts.
+Updated November 29, 2026, for the modular driver split on merged PR #95
+(`78f29cdcf28cb37338733db90bc1381a2fd19408`). **Core packaging budgets pass; global qualification remains
+incomplete.** The complete external engines are required. See the
+[packaging report](docs/audits/2026-11-29-modular-driver-packs.md) and
+[status](tools/fast/evidence/driver-split-2026-11-29/driver-split-status.json).
 
 | Check | Candidate result | Evidence / boundary |
 | --- | --- | --- |
-| Full global allocation / P2.4 | **PASS: 14 x86 / 27 ARM64 GPR homes**, ABI/clobber banks, coalescing and spill costs | [Allocation proofs](tools/fast/evidence/architecture-completion-2026-11-29/register-vector-allocation.json); XMM homes and generic YMM SSA pressure spills are exercised |
-| Canonical conformance | **233/233 x86; 233/233 ARM64 QEMU** | Fresh full-master executions; [master commands](tools/fast/evidence/architecture-completion-2026-11-29/master-final.json), [x86 detailed proof](tools/fast/evidence/architecture-completion-2026-11-29/native-pass-conformance.json), [same-image ARM64 detailed proof](tools/fast/evidence/architecture-completion-2026-11-29/conformance-arm64.json) |
-| Bootstrap | **PASS on both architectures** | [Shipped = gen1 = gen2 = gen3](tools/fast/evidence/architecture-completion-2026-11-29/bootstrap-final.json) |
-| Full master gate | **52 PASS / 4 FAIL / 0 UNVERIFIED** | [Full receipt](tools/fast/evidence/architecture-completion-2026-11-29/master-final.json), 164.9 seconds; no failed row waived |
-| Selected compiler component suite | **34/34 PASS** | [Individual results](tools/fast/evidence/architecture-completion-2026-11-29/fast-final.json); this is not the full cold sweep |
-| Default optimized self-build / T1 | **PASS: 36.293532 MB/s; 50.507292 ms** | [11 fresh processes](tools/fast/evidence/T1-2026-11-29.json); 30 MB/s floor, no input drift, all outputs equal shipped |
-| AVX2 array sum / E1 | **PASS: 4.959 ms <=5.15 ms** | [Latest measurement](tools/fast/evidence/architecture-completion-2026-11-29/E1-final.json); [4,240 executed integer-range cases](tools/fast/evidence/architecture-completion-2026-11-29/unsigned-division.json). Earlier failing integrated measurements remain in historical receipts |
-| Exact memory copy / E4 | **FAIL: 35.088 ms >30 ms** | [Integrated measurement](tools/fast/evidence/architecture-completion-2026-11-29/E4-final.json); 540,818 guarded cases passed. [Rejected candidate experiment](tools/fast/evidence/architecture-completion-2026-11-29/copy-stream-experiment.json) does not override it |
-| Linux compiler / Z2 | **FAIL: 1,387,604 B** | 100,000 B ceiling; complete installed ELF; [image/segment inventory](tools/fast/evidence/architecture-completion-2026-11-29/compiler-images.json) |
-| ARM64 compiler / existing Z2 coverage | **FAIL: 940,204 B** | Existing 100,000 B ceiling retained |
-| Windows compiler / Z3 | **FAIL: 1,264,640 B native PE**; 850,996 B ELF cross driver | 100,000 B PE ceiling; [current image hashes](tools/fast/evidence/architecture-completion-2026-11-29/compiler-images.json) |
-| Driver packs and target fleet | **NOT IMPLEMENTED; 2/39 qualified execution lanes** | All 39 registry entries retained; 11 structural facades pass. This does not qualify universal execution |
-| Windows native build | **PASS: hardening, hello, argv, entropy, files and two fixed-point self-generations** | [Windows-kernel receipt](tools/fast/evidence/architecture-completion-2026-11-29/windows-native-guarded.json); PE W^X, DEP/ASLR/high entropy and CFG retained |
-| Minimal executable / Z1 | **282 B, PASS** | Latest full master retains executable-security controls |
-| Crypto/TLS and security | Recorded full-master rows pass on both Linux execution lanes | [Full receipt](tools/fast/evidence/architecture-completion-2026-11-29/master-final.json); includes ARM64 full-system seccomp receipt. No independent certification or physical hardware claim |
-| Exact-byte manifests | Regenerated for the staged candidate inventory | Hash verification establishes inventory identity, not architecture or performance qualification |
-| Acceptance admin merge | **NOT READY** | Size/driver-pack requirement, fleet qualification and integrated E4 remain open |
+| Linux core / Z2 | **PASS: 87,434 B** | Unchanged 100,000 B core ceiling; external full engine required |
+| ARM64 core / Z2 | **PASS: 99,216 B** | Same ceiling; native engine exercised with QEMU |
+| Windows PE core / Z3 | **PASS: 76,288 B** | Same ceiling; native Windows engine required |
+| Packs and target dispatch | **41 packs; 39/39 Linux-x64 target dispatches PASS** | [Pack/CLI/negative controls](tools/fast/evidence/driver-split-2026-11-29/driver-packs.json); total installation exceeds 100 KB; full frontend and emitters are external |
+| Bootstrap | **PASS: separate exact core AND full-backend chains** | Shipped = gen1 = gen2 = gen3 on x64 and ARM64 QEMU; [Windows kernel proves both chains too](tools/fast/evidence/driver-split-2026-11-29/windows-native.json) |
+| P2.4 allocation | **PASS: 14 x86 / 27 ARM64 GPR homes, XMM and 14 YMM homes** | [Allocation/vector proofs](tools/fast/evidence/driver-split-2026-11-29/register-vector-allocation.json); ABI banks, coalescing, spills and extended call chains retained |
+| Canonical conformance | **233/233 x64; 233/233 ARM64 QEMU** | [Detailed proof](tools/fast/evidence/driver-split-2026-11-29/conformance-233.json); 210 executions, 11 traps, 12 rejections per lane |
+| T1 default full self-build | **PASS: 31.773602 MB/s; 57.767200 ms** | [11 live fresh processes](tools/fast/evidence/T1-2026-11-29.json); 30 MB/s floor, full backend equality, default passes, no drift |
+| E1 array sum | **PASS: 4.966400 ms <=5.15 ms** | [Timing](tools/fast/evidence/driver-split-2026-11-29/E1-final.json), [4,240 integer-range cases](tools/fast/evidence/driver-split-2026-11-29/unsigned-division.json); prior failures retained |
+| Z1 minimal executable | **PASS: 282 B** | [Image security proof](tools/fast/evidence/driver-split-2026-11-29/Z1.json) |
+| Loader security | **PASS** | [Ordinary and loader BPF oracles; unprivileged 1 MiB installation; refusal/exit controls](tools/fast/evidence/driver-split-2026-11-29/driver-runtime.json) |
+| ARM64 kernel seccomp | **PASS in full-system QEMU** | [Current kernel receipt](tools/fast/evidence/driver-split-2026-11-29/arm64-seccomp-vm.json); no physical hardware claim |
+| Crypto/TLS closeout | **367/367 PASS; no drift** | [Exact subset](tools/fast/evidence/driver-split-2026-11-29/crypto-367.json); global full-sweep flags stay false because `--only` selected this subset |
+| Compiler components | **34/34 PASS** | [Individual results](tools/fast/evidence/driver-split-2026-11-29/components.json) |
+| Installation and packaging | **19/19 installers PASS; flat packaging PASS** | [Installers](tools/fast/evidence/driver-split-2026-11-29/installers.json), [core/backend flat proof](tools/fast/evidence/driver-split-2026-11-29/flat-packaging.json) |
+| Windows kernel | **PASS: three core/backend generations, argv, Unicode, entropy, files, PE protections** | [Native receipt](tools/fast/evidence/driver-split-2026-11-29/windows-native.json); separate 2 KiB hello goal stays unmet |
+| Full master | **55 PASS / 2 FAIL / 0 UNVERIFIED; exit 1** | [Full execution](tools/fast/evidence/driver-split-2026-11-29/master.json), 190.72 seconds; no row waived |
+| E4 exact copy | **FAIL: 33.609200 ms >30 ms** | [Current execution](tools/fast/evidence/driver-split-2026-11-29/E4-final.json); 540,818 guarded cases pass; pre-existing open budget |
+| Native fleet certification | **FAIL: 2/39 qualified lanes** | All 39 target dispatches do not establish 39 native-kernel certificates |
+| Exact-byte manifests | Regenerated and checked for the staged inventory | Includes cores, engines, sources and current receipts; matching hashes do not close the remaining master failures |
 
 ## Historical PR #91 qualification
 

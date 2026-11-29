@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from driver_packs import backend, CORE_SOURCES
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,7 +99,11 @@ def main() -> int:
         )
         if p.returncode:
             raise AssertionError(("compiler rebuild failed", p.stdout, p.stderr))
-        assert compiler.read_bytes() == seed.read_bytes(), "self-build differs from shipped compiler"
+        assert compiler.read_bytes() == backend().read_bytes(), "self-build differs from shipped backend"
+        rebuilt_core = Path(td) / "core"
+        q = subprocess.run([str(compiler), str(ROOT / CORE_SOURCES["linux-x64"]),
+            "-o", str(rebuilt_core), "--unsafe", "--allow-fs", "--driver-core"], cwd=ROOT, capture_output=True, timeout=15)
+        assert q.returncode == 0 and rebuilt_core.read_bytes() == seed.read_bytes(), "core rebuild differs from shipped core"
         source = Path(td) / "zero-data.sov"
         source.write_text("main:\n    return 0\n", encoding="utf-8")
         candidate = Path(td) / "zero-data"
@@ -158,7 +163,8 @@ def main() -> int:
             p = subprocess.run(["taskset", "-c", str(cpu), str(candidate)], timeout=5)
             assert p.returncode == 0
             samples.append((time.monotonic_ns() - started) / 1e6)
-        compiler_sha256 = sha256(compiler.read_bytes())
+        backend_sha256 = sha256(compiler.read_bytes())
+        compiler_sha256 = sha256(seed.read_bytes())
     source = ROOT / "tools/fast/native_core.sov"
     receipt = dict(
         schema=1,
@@ -166,6 +172,7 @@ def main() -> int:
         command=f"taskset -c 0 python3 -B tools/fast/z1_gate.py --output {args.output.as_posix()}",
         compiler_build_command=["compilers/linux/compiler", "tools/fast/native_core.sov", "-o", "<temporary compiler>", "--unsafe", "--allow-fs"],
         compiler_sha256=compiler_sha256,
+        backend_sha256=backend_sha256,
         seed_compiler_sha256=sha256(seed.read_bytes()),
         source_sha256=sha256(source.read_bytes()),
         host=dict(os=platform.system(), release=platform.release(), machine=platform.machine()),

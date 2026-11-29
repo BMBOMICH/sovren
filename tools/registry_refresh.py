@@ -77,6 +77,18 @@ def main():
                     stale.append((e["id"], f"{group}:{path}"))
                     if not check:
                         e[group][path] = h
+        for group in ("driver_pack", "native_driver_pack"):
+            pack = e.get(group)
+            if not pack:
+                continue
+            path = pack["path"]
+            h = sha(path)
+            if h is None:
+                missing.append((e["id"], path))
+            if pack.get("sha256") != h:
+                stale.append((e["id"], group + ":" + path))
+                if not check:
+                    pack["sha256"] = h
         for native in e.get("native_host_executables", []):
             path = native["path"]
             h = sha(path)

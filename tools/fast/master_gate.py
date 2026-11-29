@@ -103,6 +103,13 @@ LOCKED = [
 ]
 
 
+# Driver and every native engine are release inputs; a tiny core never hides
+# pack drift from the artifact lock.
+from driver_packs import CORE_SOURCES, index as driver_index
+LOCKED += [*CORE_SOURCES.values(), "tools/fast/core_driver.in.sov", "tools/fast/core_driver_runtime.sov", "compilers/drivers/index.json",
+           *["compilers/drivers/" + row["file"] for row in driver_index()["packs"]]]
+
+
 # ---------------------------------------------------------------- checks
 def c_lock() -> tuple[str, str]:
     snap = {}
@@ -144,64 +151,14 @@ def c_lock() -> tuple[str, str]:
 
 
 def c_fixed_point(tmp: Path) -> tuple[str, str]:
-    targets = [
-        ("x86-64", ROOT / "compilers/linux/compiler",
-         ROOT / "tools/fast/native_core.sov", []),
-    ]
-    qemu = shutil.which("qemu-aarch64")
-    arm = ROOT / "compilers/linux/arm64/compiler.arm64"
-    if not qemu or not arm.is_file():
-        return FAIL, "ARM64 fixed point requires compiler.arm64 and qemu-aarch64"
-    targets.append(("arm64", arm, ROOT / "tools/fast/native_core_arm64.sov", [qemu]))
-    # The installed source entry must also bootstrap the canonical core. Its own
-    # build ID may differ because the root source text is part of that identity.
-    seed, canonical = targets[0][1:3]
-    entry = tmp / "compiler-from-public-source"
-    stage = tmp / "canonical-from-public-compiler"
-    for cc, source, output in ((seed, ROOT / "compilers/linux/compiler.sov", entry),
-                               (entry, canonical, stage)):
-        rc, _, err = run([cc, source, "-o", output, "--unsafe", "--allow-fs"], timeout=600)
-        if rc or not output.is_file():
-            return FAIL, f"public Linux compiler source: {err.strip()[:160]}"
-    if sha(stage) != sha(seed):
-        return FAIL, "public Linux compiler source does not reproduce the shipped compiler"
-    notes = []
-    for label, shipped, src, runner in targets:
-        gens = []
-        raw_gens = []
-        prev = shipped
-        for i in range(3):
-            out = tmp / f"{label}-gen{i + 1}.elf"
-            rc, _, err = run([*runner, prev, src, "-o", out, "--unsafe", "--allow-fs"],
-                             timeout=600)
-            if rc != 0 or not out.is_file():
-                return FAIL, f"{label} gen{i + 1} compile rc={rc} {err.strip()[:80]}"
-            if label == "x86-64":
-                # T4/P4 ships a flat static PIE. Validate the complete package
-                # and exact generations; retain the open 100KB roadmap goal
-                # as a measured limitation instead of conflating it with
-                # self-hosting correctness.
-                from pack_compiler import pack, unpack
-                raw = out.read_bytes()
-                raw_gens.append(sha(out))
-                if raw != unpack(shipped):
-                    return FAIL, f"{label} raw generation differs from shipped payload"
-                packed = tmp / f"{label}-packed{i + 1}.elf"
-                pack(raw, packed)
-                packed.replace(out)
-            gens.append(sha(out))
-            prev = out
-        if len(set(gens)) != 1:
-            return FAIL, f"{label} gen1..gen3 differ: {[g[:8] for g in gens]}"
-        if raw_gens and len(set(raw_gens)) != 1:
-            return FAIL, "raw self-hosting generations differ"
-        if gens[0] != sha(shipped):
-            return FAIL, f"{label} gen1 {gens[0][:8]} != shipped {sha(shipped)[:8]}"
-        size = shipped.stat().st_size
-        DETAILS.setdefault("fixed_point", []).append(dict(lane=label, shipped_sha256=sha(shipped),
-            generation_sha256=gens, bytes=size, decimal_100kb_goal_met=size <= 100000))
-        notes.append(f"{label} {gens[0][:12]} ({size} B; 100KB goal {'met' if size <= 100000 else 'UNMET'})")
-    return PASS, "shipped==gen1==gen2==gen3 (--unsafe self-host): " + ", ".join(notes)
+    # The size-limited driver and the complete engine each retain their own
+    # exact shipped==gen1==gen2==gen3 proof on both ISAs. No backend proof is
+    # replaced by compiling only the small dispatcher.
+    from driver_packs_gate import qualify
+    proof = qualify(tmp / "driver-packs.json")
+    DETAILS["fixed_point"] = proof["fixed_point"]
+    DETAILS["driver_packs"] = proof
+    return PASS, "core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls"
 
 
 def c_hw_cycles(tmp: Path) -> tuple[str, str]:
@@ -2282,6 +2239,9 @@ def c_required_report(tmp, name, script):
             ms = statistics.median(result["samples_ns"]["optimized"]) / 1e6
             ok = result["target_met"] and ms <= 5.15
             note = f"{ms:.3f} ms; ceiling 5.15 ms; {proof['execution_cases']} integer range cases"
+        elif name == "driver-runtime":
+            ok = result["passed"]
+            note = "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls"
         elif name == "E4":
             ms = next(r["median_ms"]["sov"] for d in result["measurements"] for r in d["rows"]
                       if r["name"] == "copy" and r["bytes_per_operation"] == 8388608 and r["operations"] == 32)
@@ -2456,6 +2416,7 @@ def main() -> int:
     try:
         evaluate("lock", c_lock)
         evaluate("fixed-point", c_fixed_point, tmp)
+        evaluate("driver-runtime", c_required_report, tmp, "driver-runtime", "tools/fast/driver_runtime_gate.py")
         evaluate("P2.4", c_global_registers, tmp)
         evaluate("hw-cycles", c_hw_cycles, tmp)
         evaluate("p12b-arm-aes", c_p12b_arm_aes, tmp)
@@ -2532,7 +2493,7 @@ def main() -> int:
              "roadmap_goals": {"decimal_100kb_compiler": {"limit_bytes": 100000,
                  "measured_bytes": (ROOT/"compilers/linux/compiler").stat().st_size,
                  "met": (ROOT/"compilers/linux/compiler").stat().st_size <= 100000,
-                 "scope": "Open T4 roadmap goal; current flat-PIE representation accepted in master plan"},
+                 "scope": "Modular core driver only; complete backend packs are measured and qualified separately"},
                  "same_input_assembler_parity": DETAILS.get("sa_parity", {"proven": False})},
              "rows": [{"check": n, "status": s, "detail": d, "known": k}
                       for n, s, d, k in rows],

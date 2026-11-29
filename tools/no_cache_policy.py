@@ -121,6 +121,7 @@ REVIEW = {
 def inventory(root):
     result = {}
     files = [root / 'runtime.sov', root / 'tools/fast/native_core.sov',
+             *sorted((root / 'tools/fast').glob('core_driver*.sov')),
              *sorted((root / 'compilers/shared').glob('*.sov'))]
     for p in files:
         text = p.read_text()

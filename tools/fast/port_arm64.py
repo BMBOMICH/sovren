@@ -75,7 +75,7 @@ def words(blob: bytes, start: int, end: int) -> str:
 
 
 def build_source() -> str:
-    core = CORE.read_text()
+    core = CORE.read_text().replace("CORE_FCNTL: 72", "CORE_FCNTL: 25")
     tasks = parse_tasks(TASKS.read_text())
     blob = PRELUDE.read_bytes()
     # 0x00..0x23 is _start, 0x24..0x73 print_str, 0x74..0xf3 print_int.

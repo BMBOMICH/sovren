@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild both shipped compilers from the canonical cores, in lockstep.
+"""Rebuild both complete backend packs and the small installed cores, in lockstep.
 
 Every sub-batch rebuilds the x86-64 and ARM64 compilers from
 `tools/fast/native_core*.sov` and installs the *second* generation, because
@@ -12,12 +12,15 @@ compiler running under qemu; feeding `native_core_arm64.sov` to the x86-64
 compiler would silently install an x86-64 binary under the ARM64 name (that is
 how a stale ARM64 driver disappears).  The header check here refuses that.
 """
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from driver_packs import backend, build as build_cores, INDEX, sha
 
 ROOT = Path(__file__).resolve().parents[2]
 QEMU = 'qemu-aarch64 '
@@ -66,8 +69,8 @@ def chain(tag, core, shipped, want_machine, prefix):
 
 
 def main():
-    x86 = ROOT / 'compilers' / 'linux' / 'compiler'
-    arm = ROOT / 'compilers' / 'linux' / 'arm64' / 'compiler.arm64'
+    x86 = backend('linux-x64')
+    arm = backend('linux-arm64')
     x86_core = ROOT / 'tools' / 'fast' / 'native_core.sov'
     arm_core = ROOT / 'tools' / 'fast' / 'native_core_arm64.sov'
     if shutil.which('qemu-aarch64') is None:
@@ -75,6 +78,12 @@ def main():
     print('rebuilding shipped compilers (x86-64 + ARM64, lockstep)')
     chain('x86-64', x86_core, x86, 62, '')
     chain('arm64', arm_core, arm, 183, QEMU)
+    data = json.loads(INDEX.read_text())
+    for row in data['packs']:
+        path = INDEX.parent / row['file']
+        row.update(bytes=path.stat().st_size, sha256=sha(path))
+    INDEX.write_text(json.dumps(data, indent=2) + '\n')
+    print(json.dumps(build_cores(install=True), indent=2))
     print('now run: sh bootstrap.sh')
 
 

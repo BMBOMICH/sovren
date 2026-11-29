@@ -26,11 +26,11 @@ chain() {
     if [ "$tag" = x86-64 ]; then
         # The complete build includes the deterministic in-memory envelope.
         # Raw payloads must ALSO remain exact through all three generations.
-        timeout -k 2s 15s "$seed" "$core" -o "$scratch/gen1.raw" --unsafe --allow-fs
+        timeout -k 2s 15s "$seed" "$core" -o "$scratch/gen1.raw" --unsafe --allow-fs --driver-core
         timeout -k 2s 15s python3 -B tools/fast/pack_compiler.py "$scratch/gen1.raw" -o "$scratch/gen1" >/dev/null
-        timeout -k 2s 15s "$scratch/gen1" "$core" -o "$scratch/gen2.raw" --unsafe --allow-fs
+        timeout -k 2s 15s "$scratch/gen1" "$core" -o "$scratch/gen2.raw" --unsafe --allow-fs --driver-core
         timeout -k 2s 15s python3 -B tools/fast/pack_compiler.py "$scratch/gen2.raw" -o "$scratch/gen2" >/dev/null
-        timeout -k 2s 15s "$scratch/gen2" "$core" -o "$scratch/gen3.raw" --unsafe --allow-fs
+        timeout -k 2s 15s "$scratch/gen2" "$core" -o "$scratch/gen3.raw" --unsafe --allow-fs --driver-core
         timeout -k 2s 15s python3 -B tools/fast/pack_compiler.py "$scratch/gen3.raw" -o "$scratch/gen3" >/dev/null
         cmp "$scratch/gen1.raw" "$scratch/gen2.raw"
         cmp "$scratch/gen2.raw" "$scratch/gen3.raw"
@@ -46,12 +46,14 @@ chain() {
     sha256sum "$seed"
 }
 
-chain x86-64 "$CC" tools/fast/native_core.sov
-timeout -k 2s 15s "$CC" tools/fast/native_core.sov -o "$scratch/check" --unsafe --allow-fs
+chain x86-64 "$CC" tools/fast/core_driver.sov
+timeout -k 2s 15s "$CC" tools/fast/core_driver.sov -o "$scratch/check" --unsafe --allow-fs --driver-core
 cmp "$scratch/gen1.raw" "$scratch/check"
-echo 'ok x86-64 determinism (two seed builds identical)'
+echo 'ok x86-64 core determinism (two seed builds identical)'
+chain x86-64-backend compilers/drivers/sovren-backend-linux-x64.pack tools/fast/native_core.sov
 if [ "$x86_only" = 0 ]; then
-    chain arm64 "$ARM" tools/fast/native_core_arm64.sov qemu-aarch64
+    chain arm64-core "$ARM" tools/fast/core_driver_arm64.sov qemu-aarch64
+    chain arm64-backend compilers/drivers/sovren-backend-arm64.pack tools/fast/native_core_arm64.sov qemu-aarch64
 fi
 timeout -k 2s 15s "$CC" launcher.sov -o "$scratch/launcher" --unsafe --allow-fs
 echo 'ok launcher.sov builds'

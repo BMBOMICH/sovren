@@ -1,0 +1,201 @@
+# unsafe-module
+# Maintained process/pack loader. Generated host sources append pinned tables
+# and the compiler's established SHA-256 implementation (SHA-NI or software).
+arena: 0
+pack_name: 0
+pack_hash: 0
+pack_size: 0
+
+length p:
+  n: 0
+  as long as n < 32768
+    if peek_byte(p,n) is 0
+      return n
+    n: n + 1
+  return 0 - 1
+
+equal a b:
+  i: 0
+  as long as i < 32768
+    c: peek_byte(a,i)
+    if c is not peek_byte(b,i)
+      return 0
+    if c is 0
+      return 1
+    i: i + 1
+  return 0
+
+copy dst p:
+  n: length(p)
+  if n < 0
+    return 0 - 1
+  i: 0
+  as long as i <= n
+    poke_byte(dst,i,peek_byte(p,i))
+    i: i + 1
+  return n
+
+parent p n:
+  as long as n > 0
+    n: n - 1
+    c: peek_byte(p,n)
+    if c is 47 or c is 92
+      poke_byte(p,n + 1,0)
+      return n + 1
+  poke_byte(p,0,0)
+  return 0
+
+error message:
+  syscall(S_WRITE,2,"sovren: ",8,0,0,0)
+  syscall(S_WRITE,2,message,length(message),0,0,0)
+  syscall(S_WRITE,2,"\n",1,0,0,0)
+  return 2
+
+# Find one installation, then fail closed within it. A missing selected pack
+# never causes a search of PATH, user configuration, or another installation.
+find_root exe:
+  dir: arena
+  probe: arena + 32768
+  n: copy(dir,exe)
+  if n < 0
+    return 0 - 1
+  n: parent(dir,n)
+  tries: 0
+  as long as tries < 16 and n > 0
+    dummy: copy(probe,dir)
+    dummy: copy(probe + n,"compilers/drivers/index.json")
+    fd: syscall(S_OPEN,0 - 100,probe,OPEN_FLAGS,0,0,0)
+    if fd >= 0
+      syscall(S_CLOSE,fd,0,0,0,0,0)
+      return n
+    if n <= 1
+      leave
+    n: parent(dir,n - 1)
+    tries: tries + 1
+  fd: syscall(S_OPEN,0 - 100,"compilers/drivers/index.json",OPEN_FLAGS,0,0,0)
+  if fd < 0
+    return 0 - 1
+  syscall(S_CLOSE,fd,0,0,0,0,0)
+  n: self_cwd(dir,32767)
+  if n <= 0 or n > 32765
+    return 0 - 1
+  if peek_byte(dir,n - 1) is not 47 and peek_byte(dir,n - 1) is not 92
+    poke_byte(dir,n,47)
+    n: n + 1
+  poke_byte(dir,n,0)
+  return n
+
+hex_digit c:
+  if c >= 48 and c <= 57
+    return c - 48
+  if c >= 97 and c <= 102
+    return c - 87
+  return 0 - 1
+
+shape_pack fd:
+  sb: arena + 100000
+  if syscall(S_STAT,fd,sb,0,0,0,0) is not 0
+    return 0
+  if band(peek_i32(sb,STAT_MODE),61440) is not 32768
+    return 0
+  n: peek_i64(sb,48)
+  if n is not pack_size or n < 64 or n > 67108864
+    return 0
+  return 1
+
+verify_pack fd:
+  if shape_pack(fd) is not 1
+    return 0
+  n: pack_size
+  data: syscall(S_MMAP,0,n,1,2,fd,0)
+  if data < 0 and data > 0 - 4096
+    return 0
+  out: arena + 101000
+  dummy: bid_bytes(data,n,out)
+  i: 0
+  valid: 1
+  as long as i < 32
+    want: hex_digit(peek_byte(pack_hash,i * 2)) * 16 + hex_digit(peek_byte(pack_hash,i * 2 + 1))
+    if peek_byte(out,i) is not want
+      valid: 0
+    i: i + 1
+  syscall(S_MUNMAP,data,n,0,0,0,0)
+  return valid
+
+help:
+  syscall(S_WRITE,1,"usage: sovren [build|run] <file.sov> [-o <out>] [--unsafe]\n       sovren --help | --version\n  -j N    overlap cold task compiles in N isolated memory workers\n  --no-warnings | --warnings-as-errors    control W001 diagnostics\n  build   compile to <out> (default a.out)\n  run     execute the program; use -- before its arguments\n",327,0,0,0)
+  return 0
+
+main argc argv:
+  if argc is 2
+    first: peek_i64(argv,8)
+    if equal(first,"--help") is 1
+      return help()
+    if equal(first,"--version") is 1
+      print "sovren 1.0 (single-pass core)"
+      return 0
+  if argc < 1 or argc > 1048576
+    return error("invalid argument count")
+  arena: syscall(S_MMAP,0,1048576,3,34,0 - 1,0)
+  if arena < 0 and arena > 0 - 4096
+    return error("driver allocation failed")
+  args: syscall(S_MMAP,0,(argc + 4) * 8,3,34,0 - 1,0)
+  if args < 0 and args > 0 - 4096
+    return error("argument allocation failed")
+  target: default_target()
+  count: 1
+  i: 1
+  passthrough: 0
+  as long as i < argc
+    arg: peek_i64(argv,i * 8)
+    if passthrough is 0 and equal(arg,"--target") is 1
+      i: i + 1
+      if i >= argc
+        return error("--target needs a target")
+      target: peek_i64(argv,i * 8)
+    if not
+      poke_i64(args,count * 8,arg)
+      count: count + 1
+      if passthrough is 0 and equal(arg,"--") is 1
+        passthrough: 1
+      if passthrough is 0 and equal(arg,"-o") + equal(arg,"-j") > 0
+        i: i + 1
+        if i < argc
+          poke_i64(args,count * 8,peek_i64(argv,i * 8))
+          count: count + 1
+    i: i + 1
+  if select_target(target) is not 1
+    return error("unknown target or backend unavailable on this host")
+  exe: arena + 131072
+  n: self_exe(exe,32767)
+  if n <= 0 or n >= 32767
+    return error("cannot resolve driver executable")
+  poke_byte(exe,n,0)
+  n: find_root(exe)
+  if n < 0
+    return error("cannot locate compilers/drivers/index.json")
+  path: arena + 65536
+  dummy: copy(path,arena)
+  n: n + copy(path + n,"compilers/drivers/")
+  dummy: copy(path + n,pack_name)
+  fd: syscall(S_OPEN,0 - 100,path,OPEN_FLAGS,0,0,0)
+  if fd < 0
+    return error("backend pack is missing or cannot be opened")
+  if shape_pack(fd) is not 1
+    syscall(S_CLOSE,fd,0,0,0,0,0)
+    return error("backend pack integrity or host check failed")
+  held: snapshot_pack(fd)
+  if held < 0
+    syscall(S_CLOSE,fd,0,0,0,0,0)
+    return error("cannot snapshot backend pack")
+  if held is not fd
+    syscall(S_CLOSE,fd,0,0,0,0,0)
+  fd: held
+  if verify_pack(fd) is not 1
+    syscall(S_CLOSE,fd,0,0,0,0,0)
+    return error("backend pack integrity or host check failed")
+  poke_i64(args,0,path)
+  poke_i64(args,count * 8,0)
+  result: launch_pack(fd,path,args,argv + (argc + 1) * 8,count)
+  syscall(S_CLOSE,fd,0,0,0,0,0)
+  return error("cannot execute backend pack")

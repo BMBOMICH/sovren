@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from driver_packs import backend, CORE_SOURCES
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,7 +92,10 @@ def main():
         baseline_build = [SEED, BASELINE_SOURCE, "-o", baseline]
         optimized_build = [compiler, OPTIMIZED_SOURCE, "-o", optimized]
         build(compiler_build)
-        assert compiler.read_bytes() == SEED.read_bytes(), "rebuilt compiler differs from shipped image"
+        assert compiler.read_bytes() == backend().read_bytes(), "rebuilt backend differs from shipped backend pack"
+        rebuilt_core = t / "core"
+        build([compiler, ROOT / CORE_SOURCES["linux-x64"], "-o", rebuilt_core, "--unsafe", "--allow-fs", "--driver-core"])
+        assert rebuilt_core.read_bytes() == SEED.read_bytes(), "rebuilt core differs from shipped core"
         compiler.chmod(0o755)
         build(baseline_build)
         baseline.chmod(0o755)
@@ -156,6 +160,7 @@ def main():
         "cpu_pin": CPU,
         "sample_count_per_lane": SAMPLES,
         "compiler_sha256": sha(SEED),
+        "backend_sha256": sha(backend()),
         "vectorized_function": "arr_sum",
         "note": "100 source-level reductions of one immutable payload; loop-invariant code may run once.",
         "samples_ns": lanes,

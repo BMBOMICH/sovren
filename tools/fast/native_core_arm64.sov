@@ -620,6 +620,7 @@ libsuffix: ".sov"
 # Syscall numbers the compiler bakes into emitted programs.  Linux defaults;
 # port_target.py rewrites these two definitions per target so every facade
 # shares one PC-relative print/exit layout with only the numbers differing.
+CORE_FCNTL: 25
 SYS_WRITE: 1
 SYS_EXIT: 60
 id_sov: 0
@@ -1691,7 +1692,30 @@ copy_str s n dst:
 # AT_EXECFN is supplied by the kernel at exec, including PATH launches with
 # a bare argv[0]. Walk only the environment pointer terminator; never read
 # an environment name/value. No proc/config/path environment lookup occurs.
+startup_pack_arg value:
+  if path_len(value) < 16
+    return 0
+  if str_eq_n(value,14,"/proc/self/fd/",14) is not 1
+    return 0
+  at: 14
+  fd: 0
+  digits: 0
+  as long as digits < 8
+    c: peek_byte(value,at)
+    if c < 48 or c > 57
+      leave
+    fd: fd * 10 + c - 48
+    at: at + 1
+    digits: digits + 1
+  if digits > 0 and fd > 2 and peek_byte(value,at) is 35 and peek_byte(value,at + 1) is 47
+    syscall(CORE_FCNTL,fd,2,1,0,0,0)
+    return value + at + 1
+  return 0
+
 startup_exec argc argv:
+  driver_path: startup_pack_arg(peek_ptr(argv,0))
+  if driver_path > 0
+    return driver_path
   p: argv + (argc + 1) * 8
   count: 0
   as long as peek_i64(p,0) is not 0
@@ -1708,6 +1732,28 @@ startup_exec argc argv:
     if tag is 31
       value: peek_i64(p,8)
       if value > 0
+        fd_at: 0
+        if path_len(value) >= 8
+          if str_eq_n(value,8,"/dev/fd/",8) is 1
+            fd_at: 8
+        if path_len(value) >= 14
+          if str_eq_n(value,14,"/proc/self/fd/",14) is 1
+            fd_at: 14
+        if fd_at > 0
+          fd_value: 0
+          fd_valid: 1
+          fd_count: 0
+          as long as peek_byte(value,fd_at) is not 0 and fd_count < 8
+            digit: peek_byte(value,fd_at)
+            if digit < 48 or digit > 57
+              fd_valid: 0
+              leave
+            fd_value: fd_value * 10 + digit - 48
+            fd_at: fd_at + 1
+            fd_count: fd_count + 1
+          if fd_valid is 1 and fd_count > 0 and fd_value > 2
+            syscall(CORE_FCNTL,fd_value,2,1,0,0,0)
+          return peek_ptr(argv,0)
         return value
     p: p + 16
     count: count + 1

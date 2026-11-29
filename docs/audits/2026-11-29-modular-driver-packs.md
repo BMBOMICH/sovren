@@ -1,0 +1,131 @@
+# Modular compiler driver packaging qualification
+
+November 29, 2026. Baseline: merged PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`.
+Branch: `compiler/modular-driver-packs`.
+
+## Result and scope
+
+All three core executables meet the unchanged 100,000-byte ceiling. The final
+master is **55 PASS / 2 FAIL / 0 UNVERIFIED**, exit 1, in 190.72 seconds.
+The requested packaging, allocation, conformance, bootstrap, T1, E1, Z1 and
+crypto/TLS conditions pass. Global release qualification remains incomplete:
+E4 and the native target-fleet ledger are still open. No gate or threshold was
+waived or reclassified to obtain this result.
+
+| Core | Bytes | SHA-256 |
+| --- | ---: | --- |
+| linux-x64 | 87,434 | `ac2eee0d66b599f38ec769b4064dcb0167ac548142136cbddb72dec56dd9a58e` |
+| linux-arm64 | 99,216 | `1c313010018e6d714e75943c3c8e880135d6af818fedceb1da9c979006682246` |
+| win-x64 | 76,288 | `1067afa4c02eff629f8ce4ce6cd96819ebdca64c37c74a4c561891b3fa88adc4` |
+
+The **41 native-image-v1 executable packs total
+49,417,326 B**. They contain the **complete frontend,
+optimizers, emitters, OS templates and original runners**, not only foreign OS
+tables. The size budget applies to the cores, not the complete installation.
+Linux x64 dispatches all 39 retained target engines; native ARM64 and Windows
+cores load their matching native engines. This does not certify native kernel
+execution on every target. No C compiler, linker or downloaded engine is needed
+during ordinary compilation, and packs are not cached translations of sources.
+
+## Maintained implementation
+
+`tools/fast/core_driver.in.sov` is the maintained Sovren loader.
+`tools/fast/driver_packs.py` generates the three host sources from it, the pinned
+pack index and maintained SHA-256 functions. The core resolves one installation,
+selects an engine, preserves arguments and loads that engine on demand. Help
+and version work without packs; missing or invalid packs fail closed.
+
+Linux validates the exact opened FD under a read lease and executes the same
+FD. Without a lease, it hashes and executes a sealed memfd snapshot. A normal
+user cannot lease a root-owned pack; when RLIMIT_FSIZE also prevents a snapshot,
+the x64 fallback forks a TRACEME child stopped by the kernel's exec trap before
+its first backend instruction. The parent enables EXITKILL, rehashes the FD
+under executable write-denial, then detaches. The child sets parent-death
+SIGKILL and checks its original parent to close the setup race. Failure kills
+and reaps the child; exit status is propagated. No file-size limit is raised
+and no persisted extraction file is created.
+
+The generated loader-only runtime adds only TRACEME, SETOPTIONS and DETACH.
+ATTACH/PEEK/POKE remain forbidden. The full backend installs ordinary policy
+before processing source, and executed user programs still get EPERM for
+TRACEME. Rebuilding the x64 loader uses the maintenance flag
+`--driver-core --unsafe --allow-fs`, which refuses missing permissions. Normal
+compilation and full-backend bootstrap retain the ordinary runtime and default
+passes. The public source entry and bootstrap script prove both components.
+Ordinary `tools/fast/rt.sov` is unchanged.
+
+ARM64 explicit-QEMU fallback preserves installation discovery outside the repo
+and marks the inherited FD CLOEXEC. Windows holds a share-read-only handle
+through verification and CreateProcessW, denying pack writes/replacement.
+Missing, truncated, modified and wrong-host packs fail closed. Linux also
+checks symlinks, FIFOs, directories and the immutable-snapshot path.
+
+Registry checks refresh and verify driver_pack/native_driver_pack digests;
+negative controls detect stale pins. Release profiles include the selected
+host's engine packs and necessary runtime files. The master lock pins 60 core,
+engine, source and runtime artifacts. The no-cache source tripwire covers the
+new maintained loader sources. No ordinary optimization default was reduced.
+
+## Executed evidence
+
+- [Full master](../../tools/fast/evidence/driver-split-2026-11-29/master.json): 55 PASS / 2 FAIL, including both size
+  gates, P2.4, 233/233 per Linux lane and full-system ARM64 seccomp.
+- [Core and backend proof](../../tools/fast/evidence/driver-split-2026-11-29/driver-packs.json): separate exact
+  shipped = gen1 = gen2 = gen3 on x64 and ARM64 QEMU, 39 target dispatches,
+  CLI behavior and immutable-execution controls. `bootstrap.sh` also passes
+  all four Linux core/backend chains.
+- [Loader runtime](../../tools/fast/evidence/driver-split-2026-11-29/driver-runtime.json): ordinary independent syscall
+  oracle, four exhaustive driver-policy oracles, real UID 65534 with root-owned
+  packs and a 1 MiB limit, refusal before detach, ordinary user-policy refusal
+  and exit-status propagation.
+- [Allocation/vector proof](../../tools/fast/evidence/driver-split-2026-11-29/register-vector-allocation.json): 14 x86 /
+  27 ARM64 GPR homes, ABI/call clobber banks, coalescing, spill costs, XMM and
+  fourteen YMM homes with pressure spills, alias/CPU guards and scalar fallbacks.
+- [Canonical conformance](../../tools/fast/evidence/driver-split-2026-11-29/conformance-233.json): 233/233 x64 and
+  233/233 ARM64 QEMU; 210 executions, 11 traps, 12 rejections per lane.
+- [T1](../../tools/fast/evidence/T1-2026-11-29.json): **31.773602 decimal MB/s**,
+  **57.767200 ms**, 11 fresh processes over 1,835,472 source
+  bytes, all default passes, no drift. Every output equals the shipped full
+  backend. The command compiles `native_core.sov`, not the loader, with only
+  existing `--unsafe --allow-fs` self-host permissions.
+- [E1](../../tools/fast/evidence/driver-split-2026-11-29/E1-final.json): **4.966400 ms <=5.15 ms**, seven samples per
+  lane and 4,240 independent integer-range cases. Earlier noisy failures and
+  the PR #95 identical-output control are retained.
+- [Z1](../../tools/fast/evidence/driver-split-2026-11-29/Z1.json): 282-byte executable with regular security controls.
+- [Crypto/TLS](../../tools/fast/evidence/driver-split-2026-11-29/crypto-367.json): **367/367** exact `crypto-closeout-*`
+  checks, no input drift, runner exit 0. `complete_sweep` and `pass_all` remain
+  false because `--only` selected a subset of the full inventory. This is not
+  a new complete cold release sweep or independent cryptographic audit.
+- [Compiler components](../../tools/fast/evidence/driver-split-2026-11-29/components.json): 34/34, including canonical
+  generators, independent source/native helpers, allocation and edited guards.
+- [Installers](../../tools/fast/evidence/driver-split-2026-11-29/installers.json): 19/19. [Flat packaging](../../tools/fast/evidence/driver-split-2026-11-29/flat-packaging.json)
+  retains separate core/backend generations and W^X/PIE/NX checks.
+- [Windows kernel](../../tools/fast/evidence/driver-split-2026-11-29/windows-native.json): three exact generations of
+  both core and full engine, quoted/Unicode argv, files, entropy, negative
+  controls, W^X, DEP/ASLR/high entropy and CFG. The separate 2 KiB hello goal
+  remains unmet and is not claimed by this qualification.
+
+## Remaining failures and reproducibility
+
+E4 remains **33.609200 ms >30 ms**, although all 540,818 guarded copy cases pass.
+The native fleet ledger remains **2/39** qualified lanes. Both failures predate
+this packaging change and remain FAIL in the master. No allowlist or budget
+was changed to merge this bounded work.
+
+Earlier failing timings, incomplete input-drift master runs, aborted crypto
+receipts and the initial unprivileged SIGXFSZ regression remain in the same
+evidence directory. They do not count as passing final evidence. The final
+367-check subset ran after freezing source, binaries, registry, release pins
+and timing lock. Scope/report and manifest updates do not change those inputs.
+There is no physical ARM64 or universal foreign-kernel certification claim.
+
+Both `FINAL_SHA256_MANIFEST.md` and `security/audit/manifest.json` are regenerated
+for the staged inventory and checked before merge:
+
+```sh
+python3 -B tools/final_manifest.py --check
+python3 -B security/audit/verify.py --profile manifest --output /tmp/manifest-audit.json
+```
+
+The audit output stays outside tracked inventory to avoid a hash cycle.
+Hash matching establishes input identity, not correctness.
