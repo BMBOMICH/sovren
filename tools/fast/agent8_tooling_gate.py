@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bin"))
@@ -361,10 +361,30 @@ def upgrade_tls(d):
     package(two)
     assert one.read_bytes() == two.read_bytes(), "nondeterministic release ZIP"
     stage("second identical archive")
-    cert, key = d / "cert.pem", d / "key.pem"
-    ok(run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
-            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"]))
+    cert, key, request = d / "cert.pem", d / "key.pem", d / "request.pem"
+    ok(run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", key, "-out", request, "-subj", "/CN=localhost"]))
+    # WSL can briefly disagree with the host clock after a pause. Backdate only
+    # this temporary trusted fixture; the real client still validates dates.
+    # Explicit expired/future endpoints below guard that security boundary.
+    (d / "index.txt").write_text("")
+    (d / "serial").write_text("01\n")
+    config = d / "ca.cnf"
+    config.write_text("[ca]\ndefault_ca=local\n[local]\ndatabase=" + str(d / "index.txt")
+        + "\nserial=" + str(d / "serial") + "\nnew_certs_dir=" + str(d)
+        + "\ndefault_md=sha256\npolicy=names\nx509_extensions=server\nunique_subject=no\n"
+        + "[names]\ncommonName=supplied\n[server]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
+        + "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n")
+    now, certificates = datetime.now(timezone.utc), {}
+    for name, start, end in (("valid", now - timedelta(minutes=5), now + timedelta(days=1)),
+                             ("expired", now - timedelta(days=2), now - timedelta(days=1)),
+                             ("future", now + timedelta(days=1), now + timedelta(days=2))):
+        path = cert if name == "valid" else d / (name + ".pem")
+        start, end = start.strftime("%Y%m%d%H%M%SZ"), end.strftime("%Y%m%d%H%M%SZ")
+        ok(run(["openssl", "ca", "-selfsign", "-batch", "-config", config, "-keyfile", key,
+                "-in", request, "-out", path, "-startdate", start, "-enddate", end, "-notext"]))
+        certificates[name] = dict(not_before=start, not_after=end,
+                                   sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     body = one.read_bytes()
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -395,6 +415,15 @@ def upgrade_tls(d):
         untrusted = dict(env, SSL_CERT_FILE=str(d / "not-a-ca"))
         assert run(CLI + args + ["--check"], env=untrusted).returncode != 0
         stage("untrusted certificate refused")
+        for name, message in (("expired", b"certificate has expired"),
+                              ("future", b"certificate is not yet valid")):
+            invalid = d / (name + ".pem")
+            context.load_cert_chain(invalid, key)
+            refused = run(CLI + args + ["--check"], env=dict(env, SSL_CERT_FILE=str(invalid)))
+            assert refused.returncode == 2 and message in refused.stderr.lower(), (
+                name, refused.returncode, refused.stderr)
+            stage(name + " certificate refused")
+        context.load_cert_chain(cert, key)
         ok(run(CLI + args + ["--check"], env=env))
         stage("trusted download checked")
         assert not (d / "installed").exists()
@@ -413,10 +442,12 @@ def upgrade_tls(d):
         server.server_close()
         thread.join(2)
     return {"checks": ["deterministic multi-profile release ZIP", "real HTTPS download",
-                       "certificate validation", "TLS install and native CLI run",
+                       "certificate validation", "expired certificate refused", "future certificate refused",
+                       "TLS install and native CLI run",
                        "live HTTPS downgrade refused", "opt-out"],
             "archive_sha256": report["sha256"], "archive_bytes": report["bytes"],
             "stages": stages,
+            "temporary_certificates": certificates,
             "public_endpoint": "not supplied or published; loopback TLS endpoint only"}
 
 def main():
