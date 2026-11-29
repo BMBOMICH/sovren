@@ -1,0 +1,15 @@
+# Linux Vulkan compute adapter for wgpu-native headers shipped with wgpu 0.19.3.
+# A context owns its instance, adapter, device and queue. Use from one thread;
+# returned name/error addresses remain valid only until sov_wgpu_close.
+# require_hardware=1 refuses CPU/unknown adapters. Zero permits a CPU adapter,
+# whose successful execution must be described as software WebGPU evidence.
+extern "libsovren_webgpu.so" sov_wgpu_open require_hardware i32 returns i64
+extern "libsovren_webgpu.so" sov_wgpu_adapter_kind context i64 returns i32
+extern "libsovren_webgpu.so" sov_wgpu_adapter_name context i64 returns i64
+extern "libsovren_webgpu.so" sov_wgpu_error context i64 returns i64
+extern "libsovren_webgpu.so" sov_wgpu_version returns u32
+# WGSL must declare group 0, binding 0 as a read_write storage array<u32>.
+# groups is an explicit one-dimensional workgroup count. The caller supplies
+# a live count-element u32 buffer; results copy back only after successful map.
+extern "libsovren_webgpu.so" sov_wgpu_apply_u32 context i64 shader i64 values i64 count u32 groups u32 returns i32
+extern "libsovren_webgpu.so" sov_wgpu_close context i64 returns i32
