@@ -2,15 +2,35 @@
  * No substitute GPU implementation or host evaluation of the shader exists.
  * Callers own valid raw addresses and serialize access to each context.
  */
+#define SOVREN_WEBGPU_IMPLEMENTATION
+#include "sovren_webgpu.h"
 #include <wgpu.h>
 #include <stdint.h>
+#if defined(_WIN32)
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+typedef SRWLOCK SovWgpuMutex;
+static int sov_mutex_init(SovWgpuMutex *lock) { InitializeSRWLock(lock); return 0; }
+static void sov_mutex_lock(SovWgpuMutex *lock) { AcquireSRWLockExclusive(lock); }
+static void sov_mutex_unlock(SovWgpuMutex *lock) { ReleaseSRWLockExclusive(lock); }
+static void sov_mutex_destroy(SovWgpuMutex *lock) { (void)lock; }
+#else
 #include <pthread.h>
+typedef pthread_mutex_t SovWgpuMutex;
+static int sov_mutex_init(SovWgpuMutex *lock) { return pthread_mutex_init(lock, NULL); }
+static void sov_mutex_lock(SovWgpuMutex *lock) { pthread_mutex_lock(lock); }
+static void sov_mutex_unlock(SovWgpuMutex *lock) { pthread_mutex_unlock(lock); }
+static void sov_mutex_destroy(SovWgpuMutex *lock) { pthread_mutex_destroy(lock); }
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
+struct SovWgpu {
     WGPUInstance instance;
     WGPUAdapter adapter;
     WGPUDevice device;
@@ -18,26 +38,26 @@ typedef struct {
     WGPUAdapterType kind;
     atomic_int error;
     atomic_int lost;
-    pthread_mutex_t message_lock;
+    SovWgpuMutex message_lock;
     char name[512];
     char message[1024];
     char snapshot[1024];
-} SovWgpu;
+};
 
 static void on_error(WGPUErrorType type, const char *message, void *userdata) {
     SovWgpu *context = userdata;
-    pthread_mutex_lock(&context->message_lock);
+    sov_mutex_lock(&context->message_lock);
     snprintf(context->message, sizeof context->message, "%s", message ? message : "WebGPU error");
-    pthread_mutex_unlock(&context->message_lock);
+    sov_mutex_unlock(&context->message_lock);
     atomic_store(&context->error, (int)type);
 }
 
 static void on_lost(WGPUDeviceLostReason reason, const char *message, void *userdata) {
     SovWgpu *context = userdata;
     if (reason != WGPUDeviceLostReason_Destroyed) {
-        pthread_mutex_lock(&context->message_lock);
+        sov_mutex_lock(&context->message_lock);
         snprintf(context->message, sizeof context->message, "%s", message ? message : "WebGPU device lost");
-        pthread_mutex_unlock(&context->message_lock);
+        sov_mutex_unlock(&context->message_lock);
         atomic_store(&context->lost, 1);
     }
 }
@@ -70,7 +90,7 @@ int32_t sov_wgpu_close(SovWgpu *context) {
     }
     if (context->adapter) wgpuAdapterRelease(context->adapter);
     if (context->instance) wgpuInstanceRelease(context->instance);
-    pthread_mutex_destroy(&context->message_lock);
+    sov_mutex_destroy(&context->message_lock);
     free(context);
     return 0;
 }
@@ -79,14 +99,18 @@ SovWgpu *sov_wgpu_open(int32_t require_hardware) {
     if (require_hardware != 0 && require_hardware != 1) return NULL;
     SovWgpu *context = calloc(1, sizeof *context);
     if (!context) return NULL;
-    if (pthread_mutex_init(&context->message_lock, NULL)) { free(context); return NULL; }
+    if (sov_mutex_init(&context->message_lock)) { free(context); return NULL; }
     atomic_init(&context->error, 0);
     atomic_init(&context->lost, 0);
-    /* This Linux adapter uses Vulkan explicitly; probing GLES may require a
-       display connection and is outside this compute-only ABI's contract. */
+    /* Select the native compute backend explicitly. Neither route accepts
+       software fallback when require_hardware is set. */
     WGPUInstanceExtras extras = {
         .chain.sType = (WGPUSType)WGPUSType_InstanceExtras,
+#if defined(_WIN32)
+        .backends = WGPUInstanceBackend_DX12,
+#else
         .backends = WGPUInstanceBackend_Vulkan,
+#endif
     };
     WGPUInstanceDescriptor instance_descriptor = {.nextInChain = &extras.chain};
     context->instance = wgpuCreateInstance(&instance_descriptor);
@@ -144,9 +168,9 @@ const char *sov_wgpu_adapter_name(SovWgpu *context) {
 
 const char *sov_wgpu_error(SovWgpu *context) {
     if (!context) return "no context";
-    pthread_mutex_lock(&context->message_lock);
+    sov_mutex_lock(&context->message_lock);
     memcpy(context->snapshot, context->message, sizeof context->snapshot);
-    pthread_mutex_unlock(&context->message_lock);
+    sov_mutex_unlock(&context->message_lock);
     return context->snapshot;
 }
 
@@ -164,9 +188,9 @@ int32_t sov_wgpu_apply_u32(SovWgpu *context, const char *shader,
         bytes > limits.limits.maxBufferSize || bytes > limits.limits.maxStorageBufferBindingSize)
         return -2;
     atomic_store(&context->error, 0);
-    pthread_mutex_lock(&context->message_lock);
+    sov_mutex_lock(&context->message_lock);
     context->message[0] = 0;
-    pthread_mutex_unlock(&context->message_lock);
+    sov_mutex_unlock(&context->message_lock);
     WGPUBuffer storage = NULL, readback = NULL;
     WGPUShaderModule module = NULL;
     WGPUComputePipeline pipeline = NULL;

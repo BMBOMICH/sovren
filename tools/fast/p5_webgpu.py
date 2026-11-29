@@ -135,6 +135,7 @@ def main():
                 'platform': platform.platform(), 'build_command': command,
                 'adapter_sha256': digest(adapter), 'vendor_runtime_sha256': digest(native),
                 'native_source_sha256': digest(v.ROOT / 'library/native/webgpu.c'),
+                'native_header_sha256': digest(v.ROOT / 'library/native/sovren_webgpu.h'),
                 'module_sha256': digest(v.ROOT / 'library/ffi/webgpu.sov'),
                 'headers': {n: digest(resources / n) for n in ('webgpu.h', 'wgpu.h')},
                 'explicit_vulkan_drivers': {str(p): digest(p) for p in drivers},
