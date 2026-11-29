@@ -1,0 +1,107 @@
+{
+  "item": "E1",
+  "workload": "array_sum",
+  "command": "python3 -B tools/fast/e1_array_sum_gate.py",
+  "work_units": 100000000,
+  "unit": "i64 elements across 100 x 1,000,000-element reductions",
+  "logical_input_bytes_per_full_workload": 800000000,
+  "scope": "full process wall time including allocation, initialization, reduction, and output",
+  "lane_compiler_sha256": {
+    "baseline": "eefa5642192d369553bdcba4f7153df489b4651c5c38f1fd40eb2f27a1dd9f83",
+    "optimized": "4c1ca3ea22d19bca40e5953b7e3cd9e7d3de35871c765ab2984744f4c79f7ec2"
+  },
+  "source_sha256": {
+    "library/array.sov": "d4d21e6e5e56b6167656183705b84ddfaf0dd38a7d66f8e8ebe2fd8f94815a73",
+    "library/collections/array.sov": "8cf6ffcfccd98da767b0fd357106c1fe3eb0ddf3db30f635c0753af4f1be8024",
+    "tools/fast/kernels_loop.S": "af56b66043bb6afc2ff05179335e52189e057dde4e65512d6df47aca92353829",
+    "tests/exec/array_sum_100m_baseline.sov": "3bb259fd8b793ab201464afc24d53254173c98b96bc24b5ab37b7c65d55239bb",
+    "tests/exec/array_sum_100m.sov": "f8ff42f72c801c9d83374778edca5676d6a8926a1a155e99a9cc05d46915656f",
+    "tools/fast/native_core.sov": "00e20d3fdd87f3cb1059d7f1c3861e271f9f4a495031238fdf46e1c8410a064f"
+  },
+  "host": {
+    "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "uname": [
+      "Linux",
+      "DESKTOP-6L2NOTT",
+      "6.18.54.1-microsoft-standard-WSL2",
+      "#1 SMP PREEMPT_DYNAMIC Tue Oct  6 19:13:07 UTC 2026",
+      "x86_64",
+      "x86_64"
+    ],
+    "cpu_model": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz"
+  },
+  "cpu_pin": 0,
+  "sample_count_per_lane": 7,
+  "compiler_sha256": "eefa5642192d369553bdcba4f7153df489b4651c5c38f1fd40eb2f27a1dd9f83",
+  "backend_sha256": "4c1ca3ea22d19bca40e5953b7e3cd9e7d3de35871c765ab2984744f4c79f7ec2",
+  "vectorized_function": "arr_sum",
+  "note": "100 source-level reductions of one immutable payload; loop-invariant code may run once.",
+  "samples_ns": {
+    "baseline": [
+      9633200,
+      7712000,
+      8712901,
+      7870401,
+      6421400,
+      6489800,
+      8040500
+    ],
+    "optimized": [
+      5597900,
+      6428901,
+      4961900,
+      4922500,
+      7605600,
+      5385401,
+      4974301
+    ]
+  },
+  "median_ns": {
+    "baseline": 7870401,
+    "optimized": 5385401
+  },
+  "median_ms": {
+    "baseline": 7.87,
+    "optimized": 5.385
+  },
+  "commands": {
+    "build_compiler": [
+      "/root/work/sovren-driver-split/compilers/linux/compiler",
+      "/root/work/sovren-driver-split/tools/fast/native_core.sov",
+      "-o",
+      "/tmp/sovren-e1-zgo_wypt/compiler",
+      "--unsafe",
+      "--allow-fs"
+    ],
+    "build_baseline": [
+      "/root/work/sovren-driver-split/compilers/linux/compiler",
+      "/root/work/sovren-driver-split/tests/exec/array_sum_100m_baseline.sov",
+      "-o",
+      "/tmp/sovren-e1-zgo_wypt/array_sum_baseline"
+    ],
+    "build_optimized": [
+      "/tmp/sovren-e1-zgo_wypt/compiler",
+      "/root/work/sovren-driver-split/tests/exec/array_sum_100m.sov",
+      "-o",
+      "/tmp/sovren-e1-zgo_wypt/array_sum_optimized"
+    ],
+    "run": {
+      "baseline": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/sovren-e1-zgo_wypt/array_sum_baseline"
+      ],
+      "optimized": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/sovren-e1-zgo_wypt/array_sum_optimized"
+      ]
+    }
+  },
+  "target_ms": 5.15,
+  "target_met": false,
+  "expected_stdout": "49950000000",
+  "artifact_path": "/root/work/sovren-driver-split-build/E1.json"
+}

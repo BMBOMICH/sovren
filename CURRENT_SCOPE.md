@@ -1,56 +1,49 @@
 # Current verification scope
 
-Updated November 29, 2026 (Asia/Baku), for the architecture continuation on
-PR #94's merged baseline, `d94428463cfe666a2e44f434aec17ded314096aa`.
-**Architecture qualification is INCOMPLETE; the size/driver-pack requirement
-and other failing master checks remain open. This candidate is not ready for
-an acceptance admin merge.** The
-[architecture report](docs/audits/2026-11-29-architecture-upgrade.md) and
-[machine-readable status](tools/fast/evidence/architecture-completion-2026-11-29/architecture-status.json)
-record the implementation and its limits.
+Updated November 29, 2026 (Asia/Baku), for the modular driver split on merged
+PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`. **Core-driver size budgets now pass.**
+The complete master is **55 PASS / 2 FAIL / 0 UNVERIFIED**, exit 1; global
+release qualification remains incomplete. See the
+[packaging report](docs/audits/2026-11-29-modular-driver-packs.md) and
+[machine-readable status](tools/fast/evidence/driver-split-2026-11-29/driver-split-status.json).
 
-The expanded allocation check **P2.4 passes**: 14 x86-64 and 27 ARM64 GPR homes,
-explicit instruction/call clobber constraints, callee-saved handling, final-use
-coalescing and use-density spill eviction. Scalar XMM allocation uses
-`xmm2..xmm15`. The vector SSA path has fourteen YMM homes, two reload temporaries,
-pressure spills, final-use coalescing, alias/CPU guards and scalar tails.
-Both architectures pass **shipped == gen1 == gen2 == gen3** and **233/233
-canonical conformance**, with ARM64 run through QEMU. This establishes the
-recorded execution lanes, not physical ARM hardware performance.
+The self-hosted cores are **87,434 B Linux x64**,
+**99,216 B ARM64**, and
+**76,288 B Windows PE**, each below the unchanged
+100,000 B ceiling. The 41 executable native-image packs contain the complete
+frontend, optimizers, emitters, OS templates and runners. The full installation
+is larger than 100 KB; the budget applies only to the core executables. Linux
+x64 dispatches 39 target engines; native ARM64 and Windows cores load their
+matching native engines. This does not certify native execution on 39 platforms.
 
-Fresh default self-build throughput is **36.293532 MB/s**,
-**50.507292 ms** over eleven fresh processes, so **T1 passes** its
-30 MB/s floor. Every output equals the installed image and input drift is false.
-All default optimizations remain enabled; `--unsafe --allow-fs` are the existing
-self-host permissions. No speed or optimization flag is used. The
-[requested live receipt](tools/fast/evidence/T1-2026-11-29.json) pins the exact
-compiler, core and include inputs. This self-source rate does not establish
-universal speed parity with the assembler.
+The final full master passes **P2.4** (14 x86-64 / 27 ARM64 GPR homes, XMM and
+14 YMM homes), **233/233 x64 and 233/233 ARM64 QEMU conformance**, separate exact
+**shipped == gen1 == gen2 == gen3 core AND full-backend chains**, and the
+**282 B ELF** gate. **T1 passes at 31.773602 MB/s** (57.767200 ms,
+11 fresh default-optimization full-backend builds). **E1 passes at 4.966400 ms**
+against 5.15 ms, with 4,240 independent integer-range cases. T1 compiles the
+full `native_core.sov`, not the small loader; its only self-host permissions
+remain `--unsafe --allow-fs`. No speed flag or default-pass reduction is used.
 
-The latest full `master_gate.py --freeze` run is **52 PASS / 4 FAIL /
-0 UNVERIFIED** in 164.9 seconds. The selected compiler component
-suite is **34/34**. E1 passes at **4.959 ms** against 5.15 ms. The four master
-failures are **Z2**, **Z3**, **language-fleet** and **E4**. Linux is
-**1,387,604 B**, ARM64 **940,204 B**, and Windows native PE **1,264,640 B**,
-against the existing **100,000 B** ceiling for each measured image. The Windows
-ELF cross driver is 850,996 B. **No loadable foreign driver packs have been
-implemented.** E4 remains **35.088 ms >30 ms**, despite passing all 540,818
-page-boundary/forward-overlap cases. Scratch copy variants were not promoted.
+The exact **367/367 crypto/TLS closeout subset passes**, with no input drift.
+This is a selected subset, not a new complete cold release sweep. Compiler
+components pass **34/34**, and installers pass **19/19**. Windows-kernel checks
+verify three exact core and backend generations, Unicode/quoted argv, files,
+entropy and PE protections. Loader checks cover corrupt/missing/wrong-host
+packs, immutable FD execution, explicit QEMU fallback, and a real unprivileged
+installation with root-owned packs under a 1 MiB file-size limit. Ordinary
+user-program seccomp policy remains unchanged.
 
-All **39 registry entries** remain, and their current artifact/source pins and
-release pins were refreshed. The fleet ledger still contains only **two
-qualified Linux execution lanes**; eleven structural cross facades do not
-qualify all 39 targets. Windows-kernel smoke checks, hardening and two native
-self-generations pass for the installed PE. The exact-byte manifests pin this
-candidate; matching hashes do not close the size, fleet or copy failures.
+Two existing failures remain: **language-fleet** has 2/39 native execution lane
+certificates; **E4** is 33.609200 ms >30 ms despite all 540,818 guarded copy cases
+passing. No row or threshold was waived. Earlier failing timings, input-drift
+runs and the initial unprivileged-loader failure remain historical evidence;
+they are not counted as passing qualification.
 
-The selected suite now includes independent source/native scanner, symbol,
-metadata, graph, packed-template, pass-state, scalar/vector allocation and
-unsigned-division checks. Extended call-chain and edited-helper cases exposed
-and repaired native copy/DCE argument truncation, CSE generation state and
-incomplete exact-body guards. There is no claim of a new complete 1,703-entry
-cold sweep or independent cryptographic certification. See
-[the matrix](FINAL_VERIFICATION_MATRIX.md) for current and historical boundaries.
+Registry/release profiles explicitly pin the packs. Both exact-byte manifests
+are regenerated for the delivered tracked inventory and checked before merge.
+Hash identity is not correctness or independent security certification. The
+[verification matrix](FINAL_VERIFICATION_MATRIX.md) links the current receipts.
 
 ## Historical PR #91 scope
 

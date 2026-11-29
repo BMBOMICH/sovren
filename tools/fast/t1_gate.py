@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from source_dependencies import relative_includes
+from driver_packs import backend, tracked_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / "compilers/linux/compiler"
@@ -34,7 +35,7 @@ def measure(output, samples=11):
     cpu = min(os.sched_getaffinity(0))
     previous_affinity = os.sched_getaffinity(0)
     os.sched_setaffinity(0,{cpu})
-    inputs = [CC,CORE,*[dependency for _,dependency in relative_includes(CORE)]]
+    inputs = [*tracked_inputs(),CORE,*[dependency for _,dependency in relative_includes(CORE)]]
     before = {str(path.relative_to(ROOT)):sha(path) for path in inputs}
     source = CORE.read_text()
     defaults = {name:int(value) for name,value in re.findall(
@@ -45,6 +46,7 @@ def measure(output, samples=11):
     report = dict(schema=1,item="T1",measured_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   source_commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
                   host=platform.platform(),cpu_pin=cpu,compiler_sha256=sha(CC),
+                  backend_sha256=sha(backend()),backend_bytes=backend().stat().st_size,
                   source_sha256=sha(CORE),source_bytes=CORE.stat().st_size,inputs=before,
                   optimization_flags=[],self_host_permissions=PERMISSIONS,default_optimizations=defaults,
                   timing="CLOCK_MONOTONIC parent spawn-to-reap wall time; fresh process for every sample",
@@ -66,8 +68,8 @@ def measure(output, samples=11):
                                        stderr=result.stderr.decode(errors="replace")[-2000:]))
                     break
                 digest=sha(image)
-                if digest != report["compiler_sha256"]:
-                    errors.append(dict(sample=sample,error="self-build differs from shipped compiler",sha256=digest))
+                if digest != report["backend_sha256"]:
+                    errors.append(dict(sample=sample,error="self-build differs from shipped backend pack",sha256=digest))
                     break
                 if sample:
                     report["samples_ns"].append(elapsed)

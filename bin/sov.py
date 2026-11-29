@@ -35,6 +35,16 @@ TARGETS = {
     "wasm32": "compilers/webassembly/webassembly-system-interface/compiler",
 }
 
+# The native core pins and dispatches installed Linux-hosted engine packs.
+# This index supplies names only; it cannot override a core's expected digest.
+_PACKS = ROOT / "compilers/drivers/index.json"
+PACK_TARGETS = {}
+if _PACKS.is_file():
+    for _row in json.loads(_PACKS.read_text())["packs"]:
+        if _row["host"] == "linux-x64":
+            PACK_TARGETS[_row["original_entry"]] = _row["target"]
+            TARGETS.setdefault(_row["target"], _row["original_entry"])
+
 RUNNERS = {
     "android-arm64": ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"],
     "linux-arm64": ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"],
@@ -86,6 +96,8 @@ def _compiler(target: str) -> list[str]:
     elif host == "linux-x64" and target == "linux-arm64":
         if (ROOT / "compilers/linux/arm64/compiler.hosted").is_file():
             rel = "compilers/linux/arm64/compiler.hosted"
+    if host == "linux-x64" and target != host and rel in PACK_TARGETS:
+        return [str(ROOT / "compilers/linux/compiler"), "--target", PACK_TARGETS[rel]]
     if sys.platform != "win32":
         exe = ROOT / rel
         if exe.is_file():

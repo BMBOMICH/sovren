@@ -102,7 +102,8 @@ static I openfile(U *api,State *s,const B *path,U flags) {
  U attributes=0x80;
  if(flags&65536)attributes|=0x02000000;
  if(flags&4096)attributes|=0x80000000;
- U h=API(A_OPEN,F7)((U)w,access,7,0,disposition,attributes,0);
+ U share=(flags&0x40000000)?1:7;
+ U h=API(A_OPEN,F7)((U)w,access,share,0,disposition,attributes,0);
  release(api,(U)w);
  if(h==(U)-1) return error(api);
  if(flags&1024) {

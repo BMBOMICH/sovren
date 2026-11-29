@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Unchanged raw fixed point plus reproducible envelope, semantics and protections."""
+"""Exact backend and modular-core generations, semantics and protections."""
 from pathlib import Path
 import argparse,hashlib,json,os,re,resource,shutil,statistics,subprocess,tempfile,time
 import pack_compiler
+from driver_packs import backend, CORE_SOURCES
 from agent8_backend_gate import elf
 ROOT=Path(__file__).resolve().parents[2]
 def run(args,**kw):
@@ -17,16 +18,21 @@ def main():
   d=Path(td);raw=d/'raw';run([compiler,ROOT/'tools/fast/native_core.sov','-o',raw,'--unsafe','--allow-fs'])
   reference=raw.read_bytes();gen=d/'raw2';run([raw,ROOT/'tools/fast/native_core.sov','-o',gen,'--unsafe','--allow-fs']);assert gen.read_bytes()==reference
   previous=compiler.read_bytes()
-  if previous!=reference:assert pack_compiler.unpack(compiler)==reference
-  packed=d/'packed';receipt=pack_compiler.pack(reference,packed)
+  assert backend().read_bytes()==reference
+  assert pack_compiler.unpack(compiler)==previous
+  core_raw=d/'core-raw';run([raw,ROOT/CORE_SOURCES['linux-x64'],'-o',core_raw,'--unsafe','--allow-fs','--driver-core'])
+  assert core_raw.read_bytes()==previous
+  packed=d/'packed';receipt=pack_compiler.pack(previous,packed)
+  receipt.update(backend_bytes=len(reference),backend_sha256=hashlib.sha256(reference).hexdigest())
   assert receipt['format']=='flat-elf' and receipt['runtime_decoder'] is False
-  assert packed.read_bytes()==reference,'flat package must retain every raw byte'
+  assert packed.read_bytes()==previous,'flat core package must retain every raw byte'
   proof=elf(packed,62);assert proof['wx'] and proof['nx_stack'] and proof['pie']
   # Every raw generation stays exact; every complete build stage is reproduced.
   for i in range(3):
    gen=d/('gen'+str(i));run([packed,ROOT/'tools/fast/native_core.sov','-o',gen,'--unsafe','--allow-fs'])
    assert gen.read_bytes()==reference,('raw fixed point changed',i)
-   again=d/('packed'+str(i));pack_compiler.pack(gen.read_bytes(),again)
+   core_gen=d/('core-gen'+str(i));run([gen,ROOT/CORE_SOURCES['linux-x64'],'-o',core_gen,'--unsafe','--allow-fs','--driver-core'])
+   again=d/('packed'+str(i));pack_compiler.pack(core_gen.read_bytes(),again)
    assert again.read_bytes()==packed.read_bytes(),('envelope fixed point changed',i)
   rows=[]
   for name,source,args in (
@@ -45,12 +51,11 @@ def main():
     times.append(dict(compiler=cc.name,fresh_process_ms=samples,median_ms=statistics.median(samples)))
    rows.append(dict(fixture=name,stdout=stdout.decode(),image_sha256=hashlib.sha256(expected).hexdigest(),image_bytes=len(expected),timings=times))
   trace=d/'trace';out=d/'traced-image'
-  run(['strace','-f','-o',trace,'-e','trace=mmap,mprotect,openat,open,creat,execve,memfd_create',packed,ROOT/'tools/fast/fixtures/rollout_hello.sov','-o',out])
+  run(['strace','-f','-o',trace,'-e','trace=mmap,mprotect,openat,open,creat,execve,execveat,memfd_create',packed,ROOT/'tools/fast/fixtures/rollout_hello.sov','-o',out])
   t=trace.read_text();assert not re.search(r'PROT_(?:WRITE\|PROT_EXEC|EXEC\|PROT_WRITE)',t)
-  assert t.count('execve(')==1 and 'memfd_create(' not in t
+  assert t.count('execve(')==1 and t.count('execveat(')==1 and str(backend()) in t and 'memfd_create(' not in t
   writes=[line for line in t.splitlines() if re.search(r'\b(open|openat|creat)\(',line) and re.search(r'O_WRONLY|O_RDWR|O_CREAT',line)]
   assert writes and all(str(out) in line for line in writes),writes
-  receipt.update(schema=1,date='2026-11-27',fixed_point=True,raw_fixed_point_generations=3,envelope_fixed_point_generations=3,fixtures=rows,syscall_trace_sha256=hashlib.sha256(t.encode()).hexdigest(),runtime_write_opens=writes,runtime_wx_violations=0,extra_runtime_execs=0)
-  shutil.copy2(packed,compiler)
- a.output.write_text(json.dumps(receipt,indent=2)+'\n');print('Complete compiler: '+str(receipt['bytes'])+' B; raw and envelope fixed points, semantics, W^X/PIE/NX and no disk intermediates passed')
+  receipt.update(schema=1,date='2026-11-27',fixed_point=True,raw_fixed_point_generations=3,envelope_fixed_point_generations=3,fixtures=rows,syscall_trace_sha256=hashlib.sha256(t.encode()).hexdigest(),runtime_write_opens=writes,runtime_wx_violations=0,backend_runtime_execs=1,unexpected_runtime_execs=0)
+ a.output.write_text(json.dumps(receipt,indent=2)+'\n');print('Modular core: '+str(receipt['bytes'])+' B; raw and envelope fixed points, semantics, W^X/PIE/NX and no disk intermediates passed')
 if __name__=='__main__':main()

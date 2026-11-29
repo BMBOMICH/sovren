@@ -14,7 +14,17 @@ PROFILES = {
                     "compilers/windows/rt.sov", "compilers/windows/windows_runtime_native.sov",
                     "tools/fast/rt.sov"],
 }
-COMMON = ["bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "library/stdlib.lock", "library/registry.json"]
+# Packs are explicit release inputs, not downloaded or regenerated at runtime.
+PACK_INDEX = json.loads((ROOT / "compilers/drivers/index.json").read_text())
+for _profile, _host in (("linux-x64", "linux-x64"), ("linux-arm64", "linux-arm64"), ("windows-x64", "win-x64")):
+    PROFILES[_profile] += ["compilers/drivers/" + row["file"] for row in PACK_INDEX["packs"] if row["host"] == _host]
+PROFILES["linux-x64"] += ["compilers/linux/arm64/compiler.hosted", "tools/fast/rt_arm64.sov", "tools/fast/core_driver_runtime.sov"]
+for _path in sorted((ROOT / "compilers").rglob("rt.sov")):
+    if "drivers" not in _path.parts:
+        _rel = str(_path.relative_to(ROOT))
+        if _rel not in PROFILES["linux-x64"]:
+            PROFILES["linux-x64"].append(_rel)
+COMMON = ["compilers/drivers/index.json", "bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "library/stdlib.lock", "library/registry.json"]
 
 
 def digest(data):
