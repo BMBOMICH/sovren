@@ -16,20 +16,22 @@ CODE_CAP: 67108864
 # are the only users of the arena above the old 192 MiB end.
 CFG_AT: 227000000
 SSA_AT: 235000000
-# IR-1: 16-byte typed rows and the 64-bit constant side table.  The N34 8 MB
-# single-function case records 2,378,773 rows; the old 24-byte row could only
-# hold 1,069,725 of them in the 25 MB window between CODE_CAP and CFG_AT, which
+# IR-1: 24-byte typed rows and the 64-bit constant side table.  The N34 8 MB
+# single-function case records 2,378,773 rows; every semantic record is 24 bytes, so
+# the row stream and its reserved metadata remain self-describing across passes.
 # is why the always-on flip and this schema land together.
 #
 # Window map (every one is disjoint, and none is touched unless a compile
 # reaches it):  code 134,217,728 + CODE_CAP -> 201,326,592 | CFG 227,000,000
 # (uses 7.4 MiB) | SSA 235,000,000 (uses 16,777,220: the phi/version tables at
 # ssa_base+16515072 are indexed by a 24-bit slot) | IR 256,000,000 (4,000,000
-# rows x 16 B) | side table 320,000,000 (520,000 x 8 B) | left-operand stack
+# rows x 24 B) | side table 320,000,000 (520,000 x 8 B) | left-operand stack
 # 324,160,000.  IR had to move *above* the SSA scratch: at 240,000,000 the row
 # stream overlapped ssa_base+4,944,320 and the SSA verifier rewrote rows.
 IR_AT: 256000000
-IR_MAX: 4000000
+IR_ROW_BYTES: 24
+IR_MAX_LIMIT: 2600000
+IR_MAX: 2600000
 IR_SIDE_AT: 320000000
 IR_SIDE_MAX: 520000
 IR_LSTK_AT: 324160000
@@ -1094,7 +1096,7 @@ ir_base: 0
 cfg_base: 0
 ssa_base: 0
 ir_side_base: 0
-#-- P2.1 linear IR: 16-byte typed rows, recorded by every emitting task -------
+#-- P2.1 linear IR: 24-byte typed rows, recorded by every emitting task -------
 # One row is one semantic operation, appended where the parser emits it.  Two
 # little-endian u64 words:
 #
@@ -1158,15 +1160,18 @@ ir_meta_grow need:
 # Row and optimizer scratch descriptors grow together. Splice passes reserve
 # their full output before taking row pointers, so mremap cannot stale them.
 p3_ir_room need:
-  if need > 4294967294 or need < 0
+  if need > IR_MAX_LIMIT or need > 4294967294 or need < 0
     return p3_oom(need)
   if need <= IR_MAX
     return 0
   p3ir_cap: IR_MAX
   as long as p3ir_cap < need
-    p3ir_cap: p3ir_cap * 2
-  ir_base: p3_region(ir_base,IR_MAX * 16,p3ir_cap * 16)
-  p3ir_bytes: p3ir_cap * 16 + 1048576
+    if p3ir_cap > IR_MAX_LIMIT - p3ir_cap
+      p3ir_cap: IR_MAX_LIMIT
+    if p3ir_cap <= IR_MAX_LIMIT - p3ir_cap
+      p3ir_cap: p3ir_cap * 2
+  ir_base: p3_region(ir_base,IR_MAX * IR_ROW_BYTES,p3ir_cap * IR_ROW_BYTES)
+  p3ir_bytes: p3ir_cap * IR_ROW_BYTES + 1048576
   IPS_TMP: p3_region(arena + IPS_TMP,P3_IPSBYTES,p3ir_bytes) - arena
   P3_IPSBYTES: p3ir_bytes
   IR_MAX: p3ir_cap
@@ -1201,13 +1206,16 @@ p3_ir_row op tw fl def u0 u1 blk:
       if ir_meta_grow(irr_v + 1) is 0
         return 0
     poke_i64(arena + IR_KNOWN_AT,(irr_v + 1) * 8,0 - 1)
-  irr_p: ir_base + ir_n * 16
+  irr_p: ir_base + ir_n * IR_ROW_BYTES
   irr_w0: bor(bor(band(op,255),bshl(band(tw,255),8)),bor(bshl(band(fl,255),16),bshl(band(blk,16777215),24)))
   irr_w0: bor(irr_w0,bshl(band(irr_v + 1,65535),48))
   irr_w1: bor(band(bshr(irr_v + 1,16),255),bshl(band(u0 + 1,16777215),8))
   irr_w1: bor(irr_w1,bshl(band(u1 + 1,16777215),32))
   poke_i64(irr_p,0,irr_w0)
   poke_i64(irr_p,8,irr_w1)
+  # The third word is reserved row metadata; initialize it so every semantic
+  # row has a deterministic 24-byte representation across fresh mappings.
+  poke_i64(irr_p,16,0)
   ir_n: ir_n + 1
   return irr_v
 # A 64-bit immediate the 24-bit operand field cannot hold goes here; the row
@@ -1317,7 +1325,7 @@ ir_br_pend fl:
 ir_br_set row tb:
   if row >= 0
     if row < ir_n
-      irr_p: ir_base + row * 16
+      irr_p: ir_base + row * IR_ROW_BYTES
       irr_hi: band(bshr(peek_i64(irr_p,8),32),4294967295)
       irr_w1: bor(bshl(band(ir_lab_base + tb + 1,16777215),8),bshl(irr_hi,32))
       poke_i64(irr_p,8,irr_w1)
@@ -2256,8 +2264,8 @@ core_init:
     DATA_CAP: 65536
     dbuf: p3_initial(DATA_CAP)
     IR_MAX: 16384
-    ir_base: p3_initial(IR_MAX * 16)
-    P3_IPSBYTES: IR_MAX * 16 + 1048576
+    ir_base: p3_initial(IR_MAX * IR_ROW_BYTES)
+    P3_IPSBYTES: IR_MAX * IR_ROW_BYTES + 1048576
     IPS_TMP: p3_initial(P3_IPSBYTES) - arena
     P3_FIELDCAP: 128
     TX_FIELD: p3_initial(P3_FIELDCAP * 24) - arena
@@ -10688,7 +10696,7 @@ cmp_branch:
   # Rewinding the final materialisation would put the new branch before
   # that join and let those predecessors bypass the condition test.
   if ir_n > ir_fn_start
-    if band(peek_i64(ir_base + (ir_n - 1) * 16,0),255) is IROP_PHI
+    if band(peek_i64(ir_base + (ir_n - 1) * IR_ROW_BYTES,0),255) is IROP_PHI
       return 0 - 1
   if clen < 6 
        return 0 - 1
@@ -11585,7 +11593,7 @@ ir_verify c0:
        return 0
   irr_i: ir_fn_start
   as long as irr_i < ir_n
-    irr_p: ir_base + irr_i * 16
+    irr_p: ir_base + irr_i * IR_ROW_BYTES
     irr_w0: peek_i64(irr_p,0)
     irr_w1: peek_i64(irr_p,8)
     irr_op: band(irr_w0,255)
@@ -11675,7 +11683,7 @@ cfg_dump:
     print task_src
     dj_i: ir_fn_start
     as long as dj_i < ir_n
-      dj_p: ir_base + dj_i * 16
+      dj_p: ir_base + dj_i * IR_ROW_BYTES
       dj_w0: peek_i64(dj_p,0)
       dj_w1: peek_i64(dj_p,8)
       print 904
@@ -12272,7 +12280,7 @@ ssa_linear:
     i: i + 1
   i: ir_fn_start
   as long as i < ir_n
-    p: ir_base + i * 16
+    p: ir_base + i * IR_ROW_BYTES
     w0: peek_i64(p,0)
     w1: peek_i64(p,8)
     op: band(w0,255)
@@ -12325,7 +12333,7 @@ ssa_build:
   # bucket DEF/USE rows by block, preserving emission order
   i: ir_fn_start
   as long as i < ir_n
-    p: ir_base + i * 16
+    p: ir_base + i * IR_ROW_BYTES
     w0: peek_i64(p,0)
     w1: peek_i64(p,8)
     op: band(w0,255)
@@ -12395,7 +12403,7 @@ ssa_build:
   p: peek_i32(arena + P3_CFG_868352,0)
   as long as p != 0
     rec: p - 1
-    rp: ir_base + rec * 16
+    rp: ir_base + rec * IR_ROW_BYTES
     w0: peek_i64(rp,0)
     w1: peek_i64(rp,8)
     op: band(w0,255)
@@ -12514,7 +12522,7 @@ ssa_build:
       p: peek_i32(arena + P3_CFG_868352 + b * 4,0)
       as long as p != 0
         rec: p - 1
-        rp: ir_base + rec * 16
+        rp: ir_base + rec * IR_ROW_BYTES
         w0: peek_i64(rp,0)
         wi: peek_i64(rp,8)
         op: band(w0,255)
@@ -12564,7 +12572,7 @@ ssa_build:
   # no def to dominate, so it is counted but not treated as a CFG error.
   i: ir_fn_start
   as long as i < ir_n
-    p: ir_base + i * 16
+    p: ir_base + i * IR_ROW_BYTES
     w0: peek_i64(p,0)
     w1: peek_i64(p,8)
     op: band(w0,255)
@@ -12714,7 +12722,7 @@ lir_x_dce f n:
   ldx_i: n - 1
   ldx_first: n
   as long as ldx_i >= f
-    ldx_p: ir_base + ldx_i * 16
+    ldx_p: ir_base + ldx_i * IR_ROW_BYTES
     ldx_w0: peek_i64(ldx_p,0)
     ldx_w1: peek_i64(ldx_p,8)
     ldx_op: band(ldx_w0,255)
@@ -12754,11 +12762,11 @@ lir_x_dce f n:
   ldx_w: ldx_first
   ldx_i: ldx_first + 1
   as long as ldx_i < n
-    ldx_p: ir_base + ldx_i * 16
+    ldx_p: ir_base + ldx_i * IR_ROW_BYTES
     ldx_w0: peek_i64(ldx_p,0)
     if band(ldx_w0,255) is not 0
-      poke_i64(ir_base + ldx_w * 16,0,ldx_w0)
-      poke_i64(ir_base + ldx_w * 16,8,peek_i64(ldx_p,8))
+      poke_i64(ir_base + ldx_w * IR_ROW_BYTES,0,ldx_w0)
+      poke_i64(ir_base + ldx_w * IR_ROW_BYTES,8,peek_i64(ldx_p,8))
       ldx_w: ldx_w + 1
     ldx_i: ldx_i + 1
   return ldx_w
@@ -12805,7 +12813,7 @@ lir_x_licm_v lic_u lic_h lic_b:
     return 1
   if lic_d >= lic_b
     return 0
-  if band(bshr(peek_i64(ir_base + lic_d * 16,8),56),255) is 1
+  if band(bshr(peek_i64(ir_base + lic_d * IR_ROW_BYTES,8),56),255) is 1
     return 1
   return 0
 # 1 when the row itself may leave the loop body: 3..15 are the comparisons, the
@@ -12857,14 +12865,14 @@ lir_x_licm_one lic_f lic_n lic_be lic_hs:
   lic_j: lic_h
   lic_k: 0
   as long as lic_j < lic_be
-    lic_w0: peek_i64(ir_base + lic_j * 16,0)
-    lic_w1: peek_i64(ir_base + lic_j * 16,8)
+    lic_w0: peek_i64(ir_base + lic_j * IR_ROW_BYTES,0)
+    lic_w1: peek_i64(ir_base + lic_j * IR_ROW_BYTES,8)
     lic_d: band(bshr(lic_w0,48),65535) + band(lic_w1,255) * 65536
     if lic_d > 0
       if lir_x_licm_ok(band(lic_w0,255),band(bshr(lic_w0,16),255)) is 1
         if lir_x_licm_v(band(bshr(lic_w1,8),16777215),lic_h,lic_be) is 1
           if lir_x_licm_v(band(bshr(lic_w1,32),16777215),lic_h,lic_be) is 1
-            poke_i64(ir_base + lic_j * 16,8,lic_w1 + 72057594037927936)
+            poke_i64(ir_base + lic_j * IR_ROW_BYTES,8,lic_w1 + 72057594037927936)
             lic_k: lic_k + 1
     lic_j: lic_j + 1
   if lic_k is 0
@@ -12874,17 +12882,17 @@ lir_x_licm_one lic_f lic_n lic_be lic_hs:
   lic_w: lic_h
   lic_j: lic_h
   as long as lic_j < lic_be
-    lic_w1: peek_i64(ir_base + lic_j * 16,8)
+    lic_w1: peek_i64(ir_base + lic_j * IR_ROW_BYTES,8)
     if band(bshr(lic_w1,56),255) is 1
-      lic_t0: peek_i64(ir_base + lic_j * 16,0)
+      lic_t0: peek_i64(ir_base + lic_j * IR_ROW_BYTES,0)
       lic_t1: lic_w1 - 72057594037927936
       lic_m: lic_j
       as long as lic_m > lic_w
-        poke_i64(ir_base + lic_m * 16,0,peek_i64(ir_base + (lic_m - 1) * 16,0))
-        poke_i64(ir_base + lic_m * 16,8,peek_i64(ir_base + (lic_m - 1) * 16,8))
+        poke_i64(ir_base + lic_m * IR_ROW_BYTES,0,peek_i64(ir_base + (lic_m - 1) * IR_ROW_BYTES,0))
+        poke_i64(ir_base + lic_m * IR_ROW_BYTES,8,peek_i64(ir_base + (lic_m - 1) * IR_ROW_BYTES,8))
         lic_m: lic_m - 1
-      poke_i64(ir_base + lic_w * 16,0,lic_t0)
-      poke_i64(ir_base + lic_w * 16,8,lic_t1)
+      poke_i64(ir_base + lic_w * IR_ROW_BYTES,0,lic_t0)
+      poke_i64(ir_base + lic_w * IR_ROW_BYTES,8,lic_t1)
       lic_w: lic_w + 1
     lic_j: lic_j + 1
   return lic_k
@@ -12911,8 +12919,8 @@ lir_x_licm f n:
   lic_mv: 0
   lic_i: f
   as long as lic_i < n
-    lic_op: band(peek_i64(ir_base + lic_i * 16,0),255)
-    lic_u0: band(bshr(peek_i64(ir_base + lic_i * 16,8),8),16777215)
+    lic_op: band(peek_i64(ir_base + lic_i * IR_ROW_BYTES,0),255)
+    lic_u0: band(bshr(peek_i64(ir_base + lic_i * IR_ROW_BYTES,8),8),16777215)
     if lic_op is IROP_LABEL
       lic_lab: lic_u0
       lic_labr: lic_i
@@ -12948,22 +12956,22 @@ lir_x_hread v outer beg end:
     return 1
   if lhr_row < ir_fn_start or lhr_row >= outer
     return 0
-  lhr_b: band(bshr(peek_i64(ir_base + lhr_row * 16,0),24),16777215)
-  lhr_h: band(bshr(peek_i64(ir_base + outer * 16,0),24),16777215)
+  lhr_b: band(bshr(peek_i64(ir_base + lhr_row * IR_ROW_BYTES,0),24),16777215)
+  lhr_h: band(bshr(peek_i64(ir_base + outer * IR_ROW_BYTES,0),24),16777215)
   return lir_x_dominates(lhr_b,lhr_h)
 lir_x_hregion f n outer back head edge:
   lhr_proof: lir_x_bc_prove(f,n,outer,back,1)
   if lhr_proof is 0
     return 0
   lhr_br: band(lhr_proof,4194303) - 1
-  lhr_cv: band(bshr(peek_i64(ir_base + lhr_br * 16,8),32),16777215)
+  lhr_cv: band(bshr(peek_i64(ir_base + lhr_br * IR_ROW_BYTES,8),32),16777215)
   lhr_cmp: (peek_i32(arena + IR_VDEF_AT,lhr_cv * 4) - 1)
-  lhr_bound: band(bshr(peek_i64(ir_base + lhr_cmp * 16,8),32),16777215)
+  lhr_bound: band(bshr(peek_i64(ir_base + lhr_cmp * IR_ROW_BYTES,8),32),16777215)
   if lir_x_uconst(lhr_bound) <= 0
     return 0
   if edge + 1 >= back
     return 0
-  if band(peek_i64(ir_base + (edge + 1) * 16,0),255) is not IROP_LABEL
+  if band(peek_i64(ir_base + (edge + 1) * IR_ROW_BYTES,0),255) is not IROP_LABEL
     return 0
   lhr_end: edge + 2
   lhr_j: 0
@@ -12973,7 +12981,7 @@ lir_x_hregion f n outer back head edge:
     lhr_j: lhr_j + 1
   lhr_j: head
   as long as lhr_j < edge
-    lhr_p: ir_base + lhr_j * 16
+    lhr_p: ir_base + lhr_j * IR_ROW_BYTES
     lhr_w0: peek_i64(lhr_p,0)
     lhr_w1: peek_i64(lhr_p,8)
     lhr_op: band(lhr_w0,255)
@@ -12986,7 +12994,7 @@ lir_x_hregion f n outer back head edge:
   lhr_beg: head
   lhr_j: head - 1
   as long as lhr_j > lhr_br
-    lhr_p: ir_base + lhr_j * 16
+    lhr_p: ir_base + lhr_j * IR_ROW_BYTES
     lhr_w0: peek_i64(lhr_p,0)
     lhr_w1: peek_i64(lhr_p,8)
     lhr_op: band(lhr_w0,255)
@@ -13003,7 +13011,7 @@ lir_x_hregion f n outer back head edge:
   lhr_j: lhr_beg
   lhr_cond: 0
   as long as lhr_j < lhr_end
-    lhr_p: ir_base + lhr_j * 16
+    lhr_p: ir_base + lhr_j * IR_ROW_BYTES
     lhr_w0: peek_i64(lhr_p,0)
     lhr_w1: peek_i64(lhr_p,8)
     lhr_op: band(lhr_w0,255)
@@ -13046,7 +13054,7 @@ lir_x_hregion f n outer back head edge:
       lhr_cond: lhr_cond + 1
       if lhr_cond > 1 or lhr_j >= edge
         return 0
-      if lhr_a is not band(bshr(peek_i64(ir_base + (edge + 1) * 16,8),8),16777215)
+      if lhr_a is not band(bshr(peek_i64(ir_base + (edge + 1) * IR_ROW_BYTES,8),8),16777215)
         return 0
       lhr_ok: 1
     if lhr_op is IROP_JMP
@@ -13084,7 +13092,7 @@ lir_x_hregion f n outer back head edge:
     lhr_j: lhr_j + 1
   lhr_j: f
   as long as lhr_j < n
-    lhr_p: ir_base + lhr_j * 16
+    lhr_p: ir_base + lhr_j * IR_ROW_BYTES
     lhr_w0: peek_i64(lhr_p,0)
     lhr_w1: peek_i64(lhr_p,8)
     lhr_op: band(lhr_w0,255)
@@ -13114,7 +13122,7 @@ lir_x_hregion f n outer back head edge:
             return 0
           lhr_k: lhr_beg
           as long as lhr_k < lhr_end
-            lhr_q: ir_base + lhr_k * 16
+            lhr_q: ir_base + lhr_k * IR_ROW_BYTES
             if band(peek_i64(lhr_q,0),255) is IROP_LD_LOC
               if band(bshr(peek_i64(lhr_q,8),8),16777215) is lhr_s + 1
                 return 0
@@ -13134,19 +13142,19 @@ lir_x_hregion f n outer back head edge:
   # The splice scratch is separate from the small proof tables above.
   lhr_j: lhr_beg
   as long as lhr_j < lhr_end
-    poke_i64(arena + IPS_TMP,1048576 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * 16,0))
-    poke_i64(arena + IPS_TMP,1048584 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * 16,8))
+    poke_i64(arena + IPS_TMP,1048576 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * IR_ROW_BYTES,0))
+    poke_i64(arena + IPS_TMP,1048584 + (lhr_j - lhr_beg) * 16,peek_i64(ir_base + lhr_j * IR_ROW_BYTES,8))
     lhr_j: lhr_j + 1
   lhr_size: lhr_end - lhr_beg
   lhr_j: lhr_beg - 1
   as long as lhr_j >= outer
-    poke_i64(ir_base + (lhr_j + lhr_size) * 16,0,peek_i64(ir_base + lhr_j * 16,0))
-    poke_i64(ir_base + (lhr_j + lhr_size) * 16,8,peek_i64(ir_base + lhr_j * 16,8))
+    poke_i64(ir_base + (lhr_j + lhr_size) * IR_ROW_BYTES,0,peek_i64(ir_base + lhr_j * IR_ROW_BYTES,0))
+    poke_i64(ir_base + (lhr_j + lhr_size) * IR_ROW_BYTES,8,peek_i64(ir_base + lhr_j * IR_ROW_BYTES,8))
     lhr_j: lhr_j - 1
   lhr_j: 0
   as long as lhr_j < lhr_size
-    poke_i64(ir_base + (outer + lhr_j) * 16,0,peek_i64(arena + IPS_TMP,1048576 + lhr_j * 16))
-    poke_i64(ir_base + (outer + lhr_j) * 16,8,peek_i64(arena + IPS_TMP,1048584 + lhr_j * 16))
+    poke_i64(ir_base + (outer + lhr_j) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,1048576 + lhr_j * 16))
+    poke_i64(ir_base + (outer + lhr_j) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,1048584 + lhr_j * 16))
     lhr_j: lhr_j + 1
   dummy: ips_recfg(f,n)
   return 1
@@ -13161,7 +13169,7 @@ lir_x_hoist f n:
   dummy: lir_x_ivals(f,n)
   lho_i: f
   as long as lho_i < n
-    lho_p: ir_base + lho_i * 16
+    lho_p: ir_base + lho_i * IR_ROW_BYTES
     if band(peek_i64(lho_p,0),255) is IROP_JMP
       lho_t: band(bshr(peek_i64(lho_p,8),8),16777215) - ir_lab_base
       if lho_t >= 1 and lho_t <= cfg_n
@@ -13169,7 +13177,7 @@ lir_x_hoist f n:
         if lho_head >= f and lho_head < lho_i
           lho_j: lho_i + 1
           as long as lho_j < n
-            lho_q: ir_base + lho_j * 16
+            lho_q: ir_base + lho_j * IR_ROW_BYTES
             if band(peek_i64(lho_q,0),255) is IROP_JMP
               lho_ot: band(bshr(peek_i64(lho_q,8),8),16777215) - ir_lab_base
               if lho_ot >= 1 and lho_ot <= cfg_n
@@ -13208,13 +13216,13 @@ lir_x_cnst f n:
   lcn_slots: 1
   lcn_i: f
   as long as lcn_i < n
-    if band(peek_i64(ir_base + lcn_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + lcn_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       lcn_slots: 0
       leave
     lcn_i: lcn_i + 1
   lcn_i: f
   as long as lcn_i < n
-    lcn_p: ir_base + lcn_i * 16
+    lcn_p: ir_base + lcn_i * IR_ROW_BYTES
     lcn_w0: peek_i64(lcn_p,0)
     lcn_w1: peek_i64(lcn_p,8)
     lcn_op: band(lcn_w0,255)
@@ -13429,7 +13437,7 @@ ips_save f n record:
       return 0
     ipss_j: f
     as long as ipss_j < n
-      ipss_q: ir_base + ipss_j * 16
+      ipss_q: ir_base + ipss_j * IR_ROW_BYTES
       ipss_qop: band(peek_i64(ipss_q,0),255)
       ipss_header: 0
       if ipss_qop is IROP_ENTER or ipss_qop is IROP_LABEL
@@ -13472,7 +13480,7 @@ ips_save f n record:
   ipss_ret: 0
   ipss_linear: 1
   as long as ipss_i < n
-    ipss_p: ir_base + ipss_i * 16
+    ipss_p: ir_base + ipss_i * IR_ROW_BYTES
     ipss_w0: peek_i64(ipss_p,0)
     ipss_w1: peek_i64(ipss_p,8)
     ipss_op: band(ipss_w0,255)
@@ -13594,7 +13602,7 @@ ips_save f n record:
   ipss_i: f
   ipss_at: ips_used
   as long as ipss_i < n
-    ipss_p: ir_base + ipss_i * 16
+    ipss_p: ir_base + ipss_i * IR_ROW_BYTES
     ipss_w0: peek_i64(ipss_p,0)
     ipss_w1: peek_i64(ipss_p,8)
     # Store label ids relative to the callee's base, independent of later
@@ -14142,7 +14150,7 @@ ips_recfg f n:
   ipc_fall: 1
   ipc_i: f
   as long as ipc_i < n
-    ipc_p: ir_base + ipc_i * 16
+    ipc_p: ir_base + ipc_i * IR_ROW_BYTES
     ipc_w0: peek_i64(ipc_p,0)
     ipc_w1: peek_i64(ipc_p,8)
     ipc_op: band(ipc_w0,255)
@@ -14221,12 +14229,12 @@ ips_harg v f head call edge depth:
   if iha_row < f or iha_row >= call
     return 0
   if iha_row < head
-    iha_b: band(bshr(peek_i64(ir_base + iha_row * 16,0),24),16777215)
-    iha_h: band(bshr(peek_i64(ir_base + head * 16,0),24),16777215)
+    iha_b: band(bshr(peek_i64(ir_base + iha_row * IR_ROW_BYTES,0),24),16777215)
+    iha_h: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,0),24),16777215)
     return lir_x_dominates(iha_b,iha_h)
   if peek_byte(arena + IPS_TMP,iha_row - f) is 1
     return 1
-  iha_p: ir_base + iha_row * 16
+  iha_p: ir_base + iha_row * IR_ROW_BYTES
   iha_w0: peek_i64(iha_p,0)
   iha_w1: peek_i64(iha_p,8)
   iha_op: band(iha_w0,255)
@@ -14241,8 +14249,8 @@ ips_harg v f head call edge depth:
     iha_slot: band(bshr(iha_w1,8),16777215)
     iha_i: head
     as long as iha_i < edge
-      iha_q0: peek_i64(ir_base + iha_i * 16,0)
-      iha_q1: peek_i64(ir_base + iha_i * 16,8)
+      iha_q0: peek_i64(ir_base + iha_i * IR_ROW_BYTES,0)
+      iha_q1: peek_i64(ir_base + iha_i * IR_ROW_BYTES,8)
       if band(iha_q0,255) is IROP_ST_LOC
         if band(bshr(iha_q0,48),65535) + band(iha_q1,255) * 65536 is iha_slot
           return 0
@@ -14265,15 +14273,15 @@ ips_hloop f n head edge:
   if ihl_proof is 0
     return 0
   ihl_br: band(ihl_proof,4194303) - 1
-  ihl_cv: band(bshr(peek_i64(ir_base + ihl_br * 16,8),32),16777215)
+  ihl_cv: band(bshr(peek_i64(ir_base + ihl_br * IR_ROW_BYTES,8),32),16777215)
   ihl_cmp: (peek_i32(arena + IR_VDEF_AT,ihl_cv * 4) - 1)
-  ihl_bound: band(bshr(peek_i64(ir_base + ihl_cmp * 16,8),32),16777215)
+  ihl_bound: band(bshr(peek_i64(ir_base + ihl_cmp * IR_ROW_BYTES,8),32),16777215)
   if lir_x_uconst(ihl_bound) <= 0
     return 0
   ihl_call: 0 - 1
   ihl_i: head
   as long as ihl_i < edge
-    ihl_p: ir_base + ihl_i * 16
+    ihl_p: ir_base + ihl_i * IR_ROW_BYTES
     ihl_op: band(peek_i64(ihl_p,0),255)
     if ihl_op is IROP_BR
       if ihl_i is not ihl_br
@@ -14295,11 +14303,11 @@ ips_hloop f n head edge:
     return 0
   ihl_i: f
   as long as ihl_i < n
-    if band(peek_i64(ir_base + ihl_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + ihl_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return 0
     poke_byte(arena + IPS_TMP,ihl_i - f,0)
     ihl_i: ihl_i + 1
-  ihl_args: band(bshr(peek_i64(ir_base + ihl_call * 16,8),32),16777215) - 1
+  ihl_args: band(bshr(peek_i64(ir_base + ihl_call * IR_ROW_BYTES,8),32),16777215) - 1
   ihl_count: band(ihl_args,15)
   ihl_tail: bshr(ihl_args,4)
   ihl_j: 0
@@ -14317,7 +14325,7 @@ ips_hloop f n head edge:
   ihl_i: head
   as long as ihl_i < ihl_call
     if peek_byte(arena + IPS_TMP,ihl_i - f) is 0
-      ihl_op: band(peek_i64(ir_base + ihl_i * 16,0),255)
+      ihl_op: band(peek_i64(ir_base + ihl_i * IR_ROW_BYTES,0),255)
       ihl_ok: 0
       if ihl_op is IROP_LABEL or ihl_op is IROP_LD_LOC or ihl_op is IROP_CONST_I or ihl_op is IROP_CONST_F or ihl_op is IROP_MOV
         ihl_ok: 1
@@ -14336,17 +14344,17 @@ ips_hloop f n head edge:
       ihl_j: head
       as long as ihl_j <= ihl_call
         if peek_byte(arena + IPS_TMP,ihl_j - f) is 1
-          ihl_out: ips_put(arena + IPS_TMP + 1048576,ihl_out,peek_i64(ir_base + ihl_j * 16,0),peek_i64(ir_base + ihl_j * 16,8))
+          ihl_out: ips_put(arena + IPS_TMP + 1048576,ihl_out,peek_i64(ir_base + ihl_j * IR_ROW_BYTES,0),peek_i64(ir_base + ihl_j * IR_ROW_BYTES,8))
         ihl_j: ihl_j + 1
     if peek_byte(arena + IPS_TMP,ihl_i - f) is 0
-      ihl_out: ips_put(arena + IPS_TMP + 1048576,ihl_out,peek_i64(ir_base + ihl_i * 16,0),peek_i64(ir_base + ihl_i * 16,8))
+      ihl_out: ips_put(arena + IPS_TMP + 1048576,ihl_out,peek_i64(ir_base + ihl_i * IR_ROW_BYTES,0),peek_i64(ir_base + ihl_i * IR_ROW_BYTES,8))
     ihl_i: ihl_i + 1
   if ihl_out is not n - f
     return 0
   ihl_i: f
   as long as ihl_i < n
-    poke_i64(ir_base + ihl_i * 16,0,peek_i64(arena + IPS_TMP + 1048576,(ihl_i - f) * 16))
-    poke_i64(ir_base + ihl_i * 16,8,peek_i64(arena + IPS_TMP + 1048576,(ihl_i - f) * 16 + 8))
+    poke_i64(ir_base + ihl_i * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP + 1048576,(ihl_i - f) * 16))
+    poke_i64(ir_base + ihl_i * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP + 1048576,(ihl_i - f) * 16 + 8))
     ihl_i: ihl_i + 1
   dummy: ips_recfg(f,n)
   return 1
@@ -14364,7 +14372,7 @@ ips_hoist f n:
   ih_have: 0
   ih_i: f
   as long as ih_i < n
-    ih_p: ir_base + ih_i * 16
+    ih_p: ir_base + ih_i * IR_ROW_BYTES
     if band(peek_i64(ih_p,0),255) is IROP_CALL
       if ips_hpure(band(bshr(peek_i64(ih_p,8),8),16777215) - 1) is 1
         ih_have: 1
@@ -14375,7 +14383,7 @@ ips_hoist f n:
   dummy: lir_x_ivals(f,n)
   ih_i: f
   as long as ih_i < n
-    ih_p: ir_base + ih_i * 16
+    ih_p: ir_base + ih_i * IR_ROW_BYTES
     if band(peek_i64(ih_p,0),255) is IROP_JMP
       ih_t: band(bshr(peek_i64(ih_p,8),8),16777215) - ir_lab_base
       if ih_t >= 1 and ih_t <= cfg_n
@@ -14394,7 +14402,7 @@ ips_run f n:
   ipsr_probe: f
   ipsr_have: 0
   as long as ipsr_probe < n
-    ipsr_q: ir_base + ipsr_probe * 16
+    ipsr_q: ir_base + ipsr_probe * IR_ROW_BYTES
     if band(peek_i64(ipsr_q,0),255) is IROP_CALL
       ipsr_id: band(bshr(peek_i64(ipsr_q,8),8),16777215) - 1
       if ipsr_id > 0
@@ -14416,7 +14424,7 @@ ips_run f n:
   ipsr_credit: 128
   ipsr_cfg: 0
   as long as ipsr_i < n
-    ipsr_p: ir_base + ipsr_i * 16
+    ipsr_p: ir_base + ipsr_i * IR_ROW_BYTES
     ipsr_w0: peek_i64(ipsr_p,0)
     ipsr_w1: peek_i64(ipsr_p,8)
     if band(ipsr_w0,255) is IROP_CALL
@@ -14526,8 +14534,8 @@ ips_run f n:
   ipsr_i: 0
   as long as ipsr_i < ipsr_out
     ipsr_p: arena + IPS_TMP + ipsr_i * 16
-    poke_i64(ir_base + (f + ipsr_i) * 16,0,peek_i64(ipsr_p,0))
-    poke_i64(ir_base + (f + ipsr_i) * 16,8,peek_i64(ipsr_p,8))
+    poke_i64(ir_base + (f + ipsr_i) * IR_ROW_BYTES,0,peek_i64(ipsr_p,0))
+    poke_i64(ir_base + (f + ipsr_i) * IR_ROW_BYTES,8,peek_i64(ipsr_p,8))
     ipsr_i: ipsr_i + 1
   lir_iv_ok: 0
   if ipsr_cfg is 1
@@ -14587,7 +14595,7 @@ p3_ivforward f n top:
   # place a back edge's body.
   lxi_j: f
   as long as lxi_j < n
-    lxi_p: ir_base + lxi_j * 16
+    lxi_p: ir_base + lxi_j * IR_ROW_BYTES
     lxi_op: band(peek_i64(lxi_p,0),255)
     lxi_d: band(bshr(peek_i64(lxi_p,0),48),65535) + band(peek_i64(lxi_p,8),255) * 65536
     lxi_u0: band(bshr(peek_i64(lxi_p,8),8),16777215)
@@ -14666,7 +14674,7 @@ lir_x_ivals f n:
         if lxj_i >= peek_i64(lxj_stack,(lxj_depth - 1) * 16)
           leave
         lxj_depth: lxj_depth - 1
-      lxj_p: ir_base + lxj_i * 16
+      lxj_p: ir_base + lxj_i * IR_ROW_BYTES
       lxj_w0: peek_i64(lxj_p,0)
       lxj_w1: peek_i64(lxj_p,8)
       lxj_op: band(lxj_w0,255)
@@ -14746,7 +14754,7 @@ lir_x_ivstats f n:
   lxi_single: 0
   lxi_j: f
   as long as lxi_j < n
-    lxi_d: band(bshr(peek_i64(ir_base + lxi_j * 16,0),48),65535) + band(peek_i64(ir_base + lxi_j * 16,8),255) * 65536
+    lxi_d: band(bshr(peek_i64(ir_base + lxi_j * IR_ROW_BYTES,0),48),65535) + band(peek_i64(ir_base + lxi_j * IR_ROW_BYTES,8),255) * 65536
     if lxi_d > 0
       if lxi_d <= lxi_top2
         lxi_vs: (peek_i32(arena + IR_VDEF_AT,lxi_d * 4) - 1)
@@ -14766,7 +14774,7 @@ lir_x_ivstats f n:
     lxi_k: f
     lxi_at: 0
     as long as lxi_k < n
-      lxi_d2: band(bshr(peek_i64(ir_base + lxi_k * 16,0),48),65535) + band(peek_i64(ir_base + lxi_k * 16,8),255) * 65536
+      lxi_d2: band(bshr(peek_i64(ir_base + lxi_k * IR_ROW_BYTES,0),48),65535) + band(peek_i64(ir_base + lxi_k * IR_ROW_BYTES,8),255) * 65536
       if lxi_d2 > 0
         if lxi_d2 <= lxi_top2
           lxi_vs2: (peek_i32(arena + IR_VDEF_AT,lxi_d2 * 4) - 1)
@@ -14921,7 +14929,7 @@ lir_x_clobbers op:
 lir_x_regsafe i e h:
   if h < 9
     return 1
-  lrs_def: band(peek_i64(ir_base + i * 16,0),255)
+  lrs_def: band(peek_i64(ir_base + i * IR_ROW_BYTES,0),255)
   if h is 13 and lrs_def >= 3 and lrs_def <= 24
     return 0
   lrs_last: e
@@ -14930,7 +14938,7 @@ lir_x_regsafe i e h:
   lrs_bit: bshl(1,h - 9)
   lrs_j: i + 1
   as long as lrs_j <= lrs_last
-    lrs_op: band(peek_i64(ir_base + lrs_j * 16,0),255)
+    lrs_op: band(peek_i64(ir_base + lrs_j * IR_ROW_BYTES,0),255)
     lrs_mask: lir_x_clobbers(lrs_op)
     if lrs_j is e and h is 13
       if lrs_op is IROP_ST_LOC or lrs_op is IROP_MOV or lrs_op is IROP_NEG or lrs_op is IROP_NOT or lrs_op is IROP_RET
@@ -15002,7 +15010,7 @@ lir_x_take i d e n nc:
         if lir_x_regsafe(i,e,lxt_r) is 1
           lxt_free: lxt_r
     lxt_r: lxt_r + 1
-  lxt_p: ir_base + i * 16
+  lxt_p: ir_base + i * IR_ROW_BYTES
   lxt_op: band(peek_i64(lxt_p,0),255)
   lxt_two: 0
   if lxt_op >= 11
@@ -15107,7 +15115,7 @@ lir_x_lprom f n features:
   lxq_esc: 0
   lxq_i: f
   as long as lxq_i < n
-    lxq_p: ir_base + lxq_i * 16
+    lxq_p: ir_base + lxq_i * IR_ROW_BYTES
     lxq_op: band(peek_i64(lxq_p,0),255)
     lxq_tw: band(bshr(peek_i64(lxq_p,0),8),255)
     if lxq_tw is TW_F64
@@ -15168,7 +15176,7 @@ lir_x_lprom f n features:
   # operand out of a register.
   lxq_i: f
   as long as lxq_i < n
-    lxq_p: ir_base + lxq_i * 16
+    lxq_p: ir_base + lxq_i * IR_ROW_BYTES
     lxq_op: band(peek_i64(lxq_p,0),255)
     lxq_u0: band(bshr(peek_i64(lxq_p,8),8),16777215)
     lxq_u1: band(bshr(peek_i64(lxq_p,8),32),16777215)
@@ -15249,7 +15257,7 @@ lir_x_lprom f n features:
   # one load that some other row consumes its own way vetoes the slot.
   lxq_i: f
   as long as lxq_i < n
-    lxq_p: ir_base + lxq_i * 16
+    lxq_p: ir_base + lxq_i * IR_ROW_BYTES
     if band(peek_i64(lxq_p,0),255) is IROP_LD_LOC
       lxq_xu: peek_byte(arena + IR_XUSE_AT,band(bshr(peek_i64(lxq_p,0),48),65535) + band(peek_i64(lxq_p,8),255) * 65536)
       if lxq_xu > 1
@@ -15266,7 +15274,7 @@ lir_x_lprom f n features:
   # never reused, so two live values can never share a register.
   lxq_i: f
   as long as lxq_i < n
-    lxq_p: ir_base + lxq_i * 16
+    lxq_p: ir_base + lxq_i * IR_ROW_BYTES
     lxq_op: band(peek_i64(lxq_p,0),255)
     lxq_d: band(bshr(peek_i64(lxq_p,0),48),65535) + band(peek_i64(lxq_p,8),255) * 65536
     # A raw eight-byte memory load read exactly once by a float row can land
@@ -15294,7 +15302,7 @@ lir_x_lprom f n features:
               lxq_xg: 1
             if lxq_xg is 1
               if lxq_i + 1 < n
-                lxq_np: ir_base + lxq_i * 16 + 16
+                lxq_np: ir_base + lxq_i * IR_ROW_BYTES + IR_ROW_BYTES
                 lxq_nop: band(peek_i64(lxq_np,0),255)
                 lxq_nd: band(bshr(peek_i64(lxq_np,0),48),65535) + band(peek_i64(lxq_np,8),255) * 65536
                 lxq_nu0: band(bshr(peek_i64(lxq_np,8),8),16777215)
@@ -15338,7 +15346,7 @@ lir_x_lprom f n features:
   # Every load from a slot that joined a register reads that register.
   lxq_i: f
   as long as lxq_i < n
-    lxq_p: ir_base + lxq_i * 16
+    lxq_p: ir_base + lxq_i * IR_ROW_BYTES
     if band(peek_i64(lxq_p,0),255) is IROP_LD_LOC
       lxq_h: lir_x_lhom(band(bshr(peek_i64(lxq_p,8),8),16777215) - 1)
       if lxq_h >= 16
@@ -15364,7 +15372,7 @@ lir_x_fvals f n:
   # retain the established allocator for the entire memory-bearing body.
   lfv_scan: f
   as long as lfv_scan < n
-    lfv_sop: band(peek_i64(ir_base + lfv_scan * 16,0),255)
+    lfv_sop: band(peek_i64(ir_base + lfv_scan * IR_ROW_BYTES,0),255)
     if lfv_sop is IROP_MEM_LD or lfv_sop is IROP_MEM_ST
       return 0
     lfv_scan: lfv_scan + 1
@@ -15375,7 +15383,7 @@ lir_x_fvals f n:
     lfv_k: lfv_k + 1
   lfv_nc: f
   as long as lfv_nc < n
-    lfv_cop: band(peek_i64(ir_base + lfv_nc * 16,0),255)
+    lfv_cop: band(peek_i64(ir_base + lfv_nc * IR_ROW_BYTES,0),255)
     if lir_x_iscall(lfv_cop) is 1 or lfv_cop is IROP_ST_GLOB
       leave
     lfv_nc: lfv_nc + 1
@@ -15385,11 +15393,11 @@ lir_x_fvals f n:
     as long as lfv_nc < lfv_i
       lfv_nc: lfv_nc + 1
       as long as lfv_nc < n
-        lfv_cop: band(peek_i64(ir_base + lfv_nc * 16,0),255)
+        lfv_cop: band(peek_i64(ir_base + lfv_nc * IR_ROW_BYTES,0),255)
         if lir_x_iscall(lfv_cop) is 1 or lfv_cop is IROP_ST_GLOB
           leave
         lfv_nc: lfv_nc + 1
-    lfv_p: ir_base + lfv_i * 16
+    lfv_p: ir_base + lfv_i * IR_ROW_BYTES
     lfv_w0: peek_i64(lfv_p,0)
     lfv_op: band(lfv_w0,255)
     lfv_can: 0
@@ -15601,8 +15609,8 @@ lir_x_ucnt f n:
     lue_i: lue_i + 1
   lue_i: f
   as long as lue_i < n
-    lue_w0: peek_i64(ir_base + lue_i * 16,0)
-    lue_w1: peek_i64(ir_base + lue_i * 16,8)
+    lue_w0: peek_i64(ir_base + lue_i * IR_ROW_BYTES,0)
+    lue_w1: peek_i64(ir_base + lue_i * IR_ROW_BYTES,8)
     lue_op: band(lue_w0,255)
     lue_reads: lir_x_reads(lue_op)
     if band(lue_reads,1) is 1
@@ -15627,13 +15635,13 @@ lir_x_fcdef v:
   lcf_row: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
   if lcf_row < ir_fn_start or lcf_row >= ir_body_n
     return 0 - 1
-  lcf_w0: peek_i64(ir_base + lcf_row * 16,0)
+  lcf_w0: peek_i64(ir_base + lcf_row * IR_ROW_BYTES,0)
   lcf_op: band(lcf_w0,255)
   if lcf_op is IROP_CONST_I or lcf_op is IROP_CONST_F
     # Initial slice: side-table literals only. These are the actual FP
     # coefficients. Skip small inline integer patterns until measured.
     if band(bshr(lcf_w0,16),F_SIDE) is F_SIDE
-      lcf_w1: peek_i64(ir_base + lcf_row * 16,8)
+      lcf_w1: peek_i64(ir_base + lcf_row * IR_ROW_BYTES,8)
       lcf_side: band(bshr(lcf_w1,32),16777215) - 1
       if lcf_side >= 0 and lcf_side < ir_side_n
         return lcf_row
@@ -15647,7 +15655,7 @@ lir_x_fcdata row:
   if dlen + 16 > DATA_CAP
     bad: 55
     return 0
-  lfd_w1: peek_i64(ir_base + row * 16,8)
+  lfd_w1: peek_i64(ir_base + row * IR_ROW_BYTES,8)
   lfd_index: band(bshr(lfd_w1,32),16777215) - 1
   if lfd_index < 0 or lfd_index >= ir_side_n
     bad: 60
@@ -15691,8 +15699,8 @@ lir_x_immprep f n:
   dummy: lir_x_ucnt(f,n)
   lip_i: f
   as long as lip_i < n
-    lip_w0: peek_i64(ir_base + lip_i * 16,0)
-    lip_w1: peek_i64(ir_base + lip_i * 16,8)
+    lip_w0: peek_i64(ir_base + lip_i * IR_ROW_BYTES,0)
+    lip_w1: peek_i64(ir_base + lip_i * IR_ROW_BYTES,8)
     lip_op: band(lip_w0,255)
     if lip_op >= 3
       if lip_op <= 24
@@ -15762,8 +15770,8 @@ lir_x_cse_same row op tw fl u0 u1:
     return 0
   if row >= ir_n
     return 0
-  lcs_w0: peek_i64(ir_base + row * 16,0)
-  lcs_w1: peek_i64(ir_base + row * 16,8)
+  lcs_w0: peek_i64(ir_base + row * IR_ROW_BYTES,0)
+  lcs_w1: peek_i64(ir_base + row * IR_ROW_BYTES,8)
   if band(lcs_w0,255) is not op
     return 0
   if band(bshr(lcs_w0,8),255) is not tw
@@ -15783,7 +15791,7 @@ lir_x_cse f n:
   lcv_ggen: lir_cse_gen
   lcv_i: f
   as long as lcv_i < n
-    lcv_p: ir_base + lcv_i * 16
+    lcv_p: ir_base + lcv_i * IR_ROW_BYTES
     lcv_w0: peek_i64(lcv_p,0)
     lcv_w1: peek_i64(lcv_p,8)
     lcv_op: band(lcv_w0,255)
@@ -15828,8 +15836,8 @@ lir_x_cse f n:
         # second computation.  The table holds a row index (that is what the
         # sampler has to re-read), while the operand field needs the value id
         # that row defines, so the id is fetched from the row it was found at.
-        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * 16,0),48),65535)
-        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * 16,8),255) * 65536
+        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * IR_ROW_BYTES,0),48),65535)
+        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * IR_ROW_BYTES,8),255) * 65536
         lcv_n0: bor(36,bshl(band(lcv_tw,255),8))
         lcv_n0: bor(lcv_n0,bshl(band(bshr(lcv_w0,24),16777215),24))
         lcv_n0: bor(lcv_n0,bshl(band(lcv_d,65535),48))
@@ -15862,8 +15870,8 @@ lir_x_gvn_same row op tw fl u0 u1:
     return 0
   if row >= ir_n
     return 0
-  lcs_w0: peek_i64(ir_base + row * 16,0)
-  lcs_w1: peek_i64(ir_base + row * 16,8)
+  lcs_w0: peek_i64(ir_base + row * IR_ROW_BYTES,0)
+  lcs_w1: peek_i64(ir_base + row * IR_ROW_BYTES,8)
   if band(lcs_w0,255) is not op
     return 0
   if band(bshr(lcs_w0,8),255) is not tw
@@ -15881,7 +15889,7 @@ lir_x_identities f n:
   lbi_i: f
   lbi_count: 0
   as long as lbi_i < n
-    lbi_p: ir_base + lbi_i * 16
+    lbi_p: ir_base + lbi_i * IR_ROW_BYTES
     lbi_w0: peek_i64(lbi_p,0)
     lbi_w1: peek_i64(lbi_p,8)
     lbi_op: band(lbi_w0,255)
@@ -15941,7 +15949,7 @@ lir_x_gvn f n:
   lcv_i: f
   lcv_previous: 0 - 1
   as long as lcv_i < n
-    lcv_p: ir_base + lcv_i * 16
+    lcv_p: ir_base + lcv_i * IR_ROW_BYTES
     lcv_w0: peek_i64(lcv_p,0)
     lcv_w1: peek_i64(lcv_p,8)
     lcv_op: band(lcv_w0,255)
@@ -16000,8 +16008,8 @@ lir_x_gvn f n:
         # second computation.  The table holds a row index (that is what the
         # sampler has to re-read), while the operand field needs the value id
         # that row defines, so the id is fetched from the row it was found at.
-        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * 16,0),48),65535)
-        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * 16,8),255) * 65536
+        lcv_hd: band(bshr(peek_i64(ir_base + lcv_hit * IR_ROW_BYTES,0),48),65535)
+        lcv_hd: lcv_hd + band(peek_i64(ir_base + lcv_hit * IR_ROW_BYTES,8),255) * 65536
         lcv_n0: bor(36,bshl(band(lcv_tw,255),8))
         lcv_n0: bor(lcv_n0,bshl(band(bshr(lcv_w0,24),16777215),24))
         lcv_n0: bor(lcv_n0,bshl(band(lcv_d,65535),48))
@@ -16074,7 +16082,7 @@ lir_x_srslot v:
     lss_dr: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
     if lss_dr < 0
       return 0 - 1
-    lss_p: ir_base + lss_dr * 16
+    lss_p: ir_base + lss_dr * IR_ROW_BYTES
     lss_op: band(peek_i64(lss_p,0),255)
     if lss_op is IROP_LD_LOC
       lir_sr_raw: v
@@ -16106,7 +16114,7 @@ lir_x_sr1 row w1 na:
   lsf_dr: (peek_i32(arena + IR_VDEF_AT,(lsf_q + 1) * 4) - 1)
   if lsf_dr < 0
     return 0
-  lsf_dp: ir_base + lsf_dr * 16
+  lsf_dp: ir_base + lsf_dr * IR_ROW_BYTES
   lsf_dw0: peek_i64(lsf_dp,0)
   lsf_dop: band(lsf_dw0,255)
   if lir_x_sr_mul(lsf_dop,band(bshr(lsf_dw0,16),255)) is 0
@@ -16158,9 +16166,9 @@ lir_x_sr1 row w1 na:
         lir_sr_scale: lsf_k
         lir_sr_guard: lsf_dd
   poke_i32(arena + IR_ARG_AT,lsf_pk * 4,lsf_r)
-  lsf_w: band(peek_i64(ir_base + row * 16,8),72057594037927935)
+  lsf_w: band(peek_i64(ir_base + row * IR_ROW_BYTES,8),72057594037927935)
   lsf_t: 16 + lsf_k
-  poke_i64(ir_base + row * 16,8,lsf_w + bshl(lsf_t,56))
+  poke_i64(ir_base + row * IR_ROW_BYTES,8,lsf_w + bshl(lsf_t,56))
   lir_iv_ok: 0
   return 1
 lir_x_sr f n:
@@ -16172,7 +16180,7 @@ lir_x_sr f n:
   lir_sr_guard: 0
   lsr_i: f
   as long as lsr_i < n
-    lsr_p: ir_base + lsr_i * 16
+    lsr_p: ir_base + lsr_i * IR_ROW_BYTES
     lsr_op: band(peek_i64(lsr_p,0),255)
     if lsr_op is IROP_LABEL
       lir_sr_slot: 0 - 1
@@ -16204,7 +16212,7 @@ lir_x_ipup row:
   lir_ip_slot: 0 - 1
   lir_ip_src: 0
   lir_ip_load: 0
-  liu_p: ir_base + row * 16
+  liu_p: ir_base + row * IR_ROW_BYTES
   liu_w0: peek_i64(liu_p,0)
   if band(liu_w0,255) is not IROP_ST_LOC
     return 0
@@ -16220,7 +16228,7 @@ lir_x_ipup row:
   liu_dr: (peek_i32(arena + IR_VDEF_AT,liu_v * 4) - 1)
   if liu_dr < 0
     return 0
-  liu_dp: ir_base + liu_dr * 16
+  liu_dp: ir_base + liu_dr * IR_ROW_BYTES
   liu_dw0: peek_i64(liu_dp,0)
   liu_op: band(liu_dw0,255)
   if liu_op is not 16
@@ -16252,14 +16260,14 @@ lir_x_ipup row:
 # Positive checked strides retain nonnegativity: an overflowing update
 # traps before another header/access. Unrolling keeps its unit-step proof.
 lir_x_bc_stride row slot head:
-  lbs_p: ir_base + row * 16
+  lbs_p: ir_base + row * IR_ROW_BYTES
   lbs_v: band(bshr(peek_i64(lbs_p,8),8),16777215)
   if lbs_v < 1 or lbs_v > IR_VMAX
     return 0
   lbs_def: lir_x_vdef(lbs_v)
   if lbs_def < 0 or lbs_def >= row
     return 0
-  lbs_d: ir_base + lbs_def * 16
+  lbs_d: ir_base + lbs_def * IR_ROW_BYTES
   lbs_w0: peek_i64(lbs_d,0)
   if band(lbs_w0,255) is not 16
     return 0
@@ -16280,7 +16288,7 @@ lir_x_bc_stride row slot head:
 lir_x_bc_init f head slot zero:
   lbi_i: head - 1
   as long as lbi_i >= f
-    lbi_p: ir_base + lbi_i * 16
+    lbi_p: ir_base + lbi_i * IR_ROW_BYTES
     lbi_w0: peek_i64(lbi_p,0)
     lbi_w1: peek_i64(lbi_p,8)
     lbi_op: band(lbi_w0,255)
@@ -16327,7 +16335,7 @@ lir_x_bc_len v bound:
 # bounds_i64 uses an element index, so the unchecked row also receives scale
 # eight; byte accesses keep scale one.
 lir_x_bc_mem row slot bound:
-  lbm_p: ir_base + row * 16
+  lbm_p: ir_base + row * IR_ROW_BYTES
   lbm_w0: peek_i64(lbm_p,0)
   lbm_w1: peek_i64(lbm_p,8)
   lbm_op: band(lbm_w0,255)
@@ -16423,7 +16431,7 @@ lir_x_rng_loop head edge up slot bound:
     return 0
   lrl_i: head
   as long as lrl_i < edge
-    lrl_p: ir_base + lrl_i * 16
+    lrl_p: ir_base + lrl_i * IR_ROW_BYTES
     lrl_w0: peek_i64(lrl_p,0)
     lrl_w1: peek_i64(lrl_p,8)
     if band(lrl_w0,255) is IROP_LD_LOC
@@ -16439,7 +16447,7 @@ lir_x_rng_fold f n:
   lrf_i: f
   lrf_changed: 0
   as long as lrf_i < n
-    lrf_p: ir_base + lrf_i * 16
+    lrf_p: ir_base + lrf_i * IR_ROW_BYTES
     lrf_w0: peek_i64(lrf_p,0)
     lrf_w1: peek_i64(lrf_p,8)
     lrf_op: band(lrf_w0,255)
@@ -16509,7 +16517,7 @@ lir_x_bc_prove f n head edge invariant:
   lbc_bound: 0
   lbc_i: head + 1
   as long as lbc_i < edge
-    lbc_p: ir_base + lbc_i * 16
+    lbc_p: ir_base + lbc_i * IR_ROW_BYTES
     lbc_w0: peek_i64(lbc_p,0)
     if band(lbc_w0,255) is IROP_BR
       lbc_w1: peek_i64(lbc_p,8)
@@ -16524,7 +16532,7 @@ lir_x_bc_prove f n head edge invariant:
                 lbc_cmp: (peek_i32(arena + IR_VDEF_AT,lbc_cv * 4) - 1)
                 if lbc_cmp >= head
                   if lbc_cmp < lbc_i
-                    lbc_cp: ir_base + lbc_cmp * 16
+                    lbc_cp: ir_base + lbc_cmp * IR_ROW_BYTES
                     lbc_c0: peek_i64(lbc_cp,0)
                     lbc_c1: peek_i64(lbc_cp,8)
                     if band(lbc_c0,255) is 9
@@ -16557,7 +16565,7 @@ lir_x_bc_prove f n head edge invariant:
   lbc_writes: 0
   lbc_i: head
   as long as lbc_i < edge
-    lbc_p: ir_base + lbc_i * 16
+    lbc_p: ir_base + lbc_i * IR_ROW_BYTES
     lbc_w0: peek_i64(lbc_p,0)
     lbc_w1: peek_i64(lbc_p,8)
     if band(lbc_w0,255) is IROP_ST_LOC
@@ -16583,7 +16591,7 @@ lir_x_bc_prove f n head edge invariant:
   lbc_nested: 0
   lbc_i: f
   as long as lbc_i < n
-    lbc_p: ir_base + lbc_i * 16
+    lbc_p: ir_base + lbc_i * IR_ROW_BYTES
     lbc_op: band(peek_i64(lbc_p,0),255)
     if lbc_op is IROP_LEA_LOC
       return 0
@@ -16634,17 +16642,17 @@ lir_x_bc_loop f n head edge:
     return 0
   lbc_br: band(lbc_proof,4294967295) - 1
   lbc_up: bshr(lbc_proof,32) - 1
-  lbc_w1: peek_i64(ir_base + lbc_br * 16,8)
+  lbc_w1: peek_i64(ir_base + lbc_br * IR_ROW_BYTES,8)
   lbc_cv: band(bshr(lbc_w1,32),16777215)
   lbc_cmp: (peek_i32(arena + IR_VDEF_AT,lbc_cv * 4) - 1)
-  lbc_c1: peek_i64(ir_base + lbc_cmp * 16,8)
+  lbc_c1: peek_i64(ir_base + lbc_cmp * IR_ROW_BYTES,8)
   lbc_slot: lir_x_srslot(band(bshr(lbc_c1,8),16777215))
   lbc_bound: band(bshr(lbc_c1,32),16777215)
   dummy: lir_x_rng_loop(head,edge,lbc_up,lbc_slot,lbc_bound)
   lbc_changed: 0
   lbc_i: lbc_br + 1
   as long as lbc_i < lbc_up
-    lbc_op: band(peek_i64(ir_base + lbc_i * 16,0),255)
+    lbc_op: band(peek_i64(ir_base + lbc_i * IR_ROW_BYTES,0),255)
     if lbc_op is IROP_MEM_LD
       lbc_changed: lir_x_bc_mem(lbc_i,lbc_slot,lbc_bound) + lbc_changed
     if lbc_op is IROP_MEM_ST
@@ -16659,7 +16667,7 @@ lir_x_bce f n:
   lbe_changed: 0
   lbe_i: f
   as long as lbe_i < n
-    lbe_p: ir_base + lbe_i * 16
+    lbe_p: ir_base + lbe_i * IR_ROW_BYTES
     lbe_w0: peek_i64(lbe_p,0)
     lbe_w1: peek_i64(lbe_p,8)
     lbe_op: band(lbe_w0,255)
@@ -16689,7 +16697,7 @@ lir_x_uconst v:
     luc_row: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
     if luc_row < 0
       return 0 - 1
-    luc_p: ir_base + luc_row * 16
+    luc_p: ir_base + luc_row * IR_ROW_BYTES
     luc_w0: peek_i64(luc_p,0)
     luc_w1: peek_i64(luc_p,8)
     luc_op: band(luc_w0,255)
@@ -16711,7 +16719,7 @@ lir_x_uread v head beg row:
   if lur_def < 0 or lur_def >= row
     return 0
   if lur_def >= head and lur_def < beg
-    lur_op: band(peek_i64(ir_base + lur_def * 16,0),255)
+    lur_op: band(peek_i64(ir_base + lur_def * IR_ROW_BYTES,0),255)
     if lur_op is not IROP_CONST_I and lur_op is not IROP_CONST_F
       return 0
   return 1
@@ -16746,7 +16754,7 @@ lir_x_uchain packed beg edge:
 lir_x_umark beg end:
   lum_i: beg
   as long as lum_i < end
-    lum_p: ir_base + lum_i * 16
+    lum_p: ir_base + lum_i * IR_ROW_BYTES
     lum_w0: peek_i64(lum_p,0)
     lum_w1: peek_i64(lum_p,8)
     if lir_x_defs(band(lum_w0,255)) is 1
@@ -16760,7 +16768,7 @@ lir_x_umark beg end:
 # Copy one row through the value and label maps. Memory argument chains are
 # private copies; the original scalar tail continues to own its old chains.
 lir_x_ucopy out row head edge delta:
-  luc_p: ir_base + row * 16
+  luc_p: ir_base + row * IR_ROW_BYTES
   luc_w0: peek_i64(luc_p,0)
   luc_w1: peek_i64(luc_p,8)
   luc_op: band(luc_w0,255)
@@ -16802,7 +16810,7 @@ lir_x_unroll_tail f n head edge branch cmp factor:
     return n
   lut_i: head
   as long as lut_i <= branch
-    lut_op: band(peek_i64(ir_base + lut_i * 16,0),255)
+    lut_op: band(peek_i64(ir_base + lut_i * IR_ROW_BYTES,0),255)
     if lut_op is not IROP_LABEL and lut_op is not IROP_BR
       if lir_x_defs(lut_op) is not 1
         return n
@@ -16818,13 +16826,13 @@ lir_x_unroll_tail f n head edge branch cmp factor:
   lut_out: 0
   lut_i: f
   as long as lut_i < head
-    lut_p: ir_base + lut_i * 16
+    lut_p: ir_base + lut_i * IR_ROW_BYTES
     lut_out: ips_put(arena + IPS_TMP,lut_out,peek_i64(lut_p,0),peek_i64(lut_p,8))
     lut_i: lut_i + 1
   lut_i: head
   as long as lut_i <= branch
     if lut_i is cmp
-      lut_p: ir_base + lut_i * 16
+      lut_p: ir_base + lut_i * IR_ROW_BYTES
       lut_w0: peek_i64(lut_p,0)
       lut_w1: peek_i64(lut_p,8)
       lut_block: band(bshr(lut_w0,24),16777215) + lut_delta
@@ -16847,7 +16855,7 @@ lir_x_unroll_tail f n head edge branch cmp factor:
     if lut_i is branch
       lut_pos: arena + IPS_TMP + (lut_out - 1) * 16
       lut_word: peek_i64(lut_pos,8)
-      lut_label: band(bshr(peek_i64(ir_base + head * 16,8),8),16777215)
+      lut_label: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,8),8),16777215)
       # The chunk exit enters the original scalar header.
       lut_word: bor(band(lut_word,0 - 4294967041),bshl(lut_label,8))
       poke_i64(lut_pos,8,lut_word)
@@ -16864,14 +16872,14 @@ lir_x_unroll_tail f n head edge branch cmp factor:
   lut_out: lir_x_ucopy(lut_out,edge,head,edge,lut_delta)
   lut_i: head
   as long as lut_i < n
-    lut_p: ir_base + lut_i * 16
+    lut_p: ir_base + lut_i * IR_ROW_BYTES
     lut_out: ips_put(arena + IPS_TMP,lut_out,peek_i64(lut_p,0),peek_i64(lut_p,8))
     lut_i: lut_i + 1
   lut_i: 0
   as long as lut_i < lut_out
     lut_p: arena + IPS_TMP + lut_i * 16
-    poke_i64(ir_base + (f + lut_i) * 16,0,peek_i64(lut_p,0))
-    poke_i64(ir_base + (f + lut_i) * 16,8,peek_i64(lut_p,8))
+    poke_i64(ir_base + (f + lut_i) * IR_ROW_BYTES,0,peek_i64(lut_p,0))
+    poke_i64(ir_base + (f + lut_i) * IR_ROW_BYTES,8,peek_i64(lut_p,8))
     lut_i: lut_i + 1
   lir_iv_ok: 0
   dummy: ips_recfg(f,f + lut_out)
@@ -16890,9 +16898,9 @@ lir_x_unroll_one f n head edge:
   luo_beg: luo_br + 1
   if edge - luo_beg > 48 or edge <= luo_beg
     return n
-  luo_cv: band(bshr(peek_i64(ir_base + luo_br * 16,8),32),16777215)
+  luo_cv: band(bshr(peek_i64(ir_base + luo_br * IR_ROW_BYTES,8),32),16777215)
   luo_cmp: (peek_i32(arena + IR_VDEF_AT,luo_cv * 4) - 1)
-  luo_bound: band(bshr(peek_i64(ir_base + luo_cmp * 16,8),32),16777215)
+  luo_bound: band(bshr(peek_i64(ir_base + luo_cmp * IR_ROW_BYTES,8),32),16777215)
   luo_count: lir_x_uconst(luo_bound)
   if luo_count is 0 or luo_count is 1
     return n
@@ -16913,7 +16921,7 @@ lir_x_unroll_one f n head edge:
     return n
   luo_i: luo_beg
   as long as luo_i < edge
-    luo_p: ir_base + luo_i * 16
+    luo_p: ir_base + luo_i * IR_ROW_BYTES
     luo_w0: peek_i64(luo_p,0)
     luo_w1: peek_i64(luo_p,8)
     luo_op: band(luo_w0,255)
@@ -16969,14 +16977,14 @@ lir_x_unroll_one f n head edge:
   luo_out: 0
   luo_i: f
   as long as luo_i < luo_beg
-    luo_p: ir_base + luo_i * 16
+    luo_p: ir_base + luo_i * IR_ROW_BYTES
     luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
     luo_i: luo_i + 1
   luo_copy: 1
   as long as luo_copy < luo_factor
     luo_i: luo_beg
     as long as luo_i < edge
-      luo_p: ir_base + luo_i * 16
+      luo_p: ir_base + luo_i * IR_ROW_BYTES
       luo_w0: peek_i64(luo_p,0)
       luo_w1: peek_i64(luo_p,8)
       luo_op: band(luo_w0,255)
@@ -16989,7 +16997,7 @@ lir_x_unroll_one f n head edge:
       luo_i: luo_i + 1
     luo_i: luo_beg
     as long as luo_i < edge
-      luo_p: ir_base + luo_i * 16
+      luo_p: ir_base + luo_i * IR_ROW_BYTES
       luo_w0: peek_i64(luo_p,0)
       luo_w1: peek_i64(luo_p,8)
       luo_op: band(luo_w0,255)
@@ -17015,14 +17023,14 @@ lir_x_unroll_one f n head edge:
     luo_copy: luo_copy + 1
   luo_i: luo_beg
   as long as luo_i < n
-    luo_p: ir_base + luo_i * 16
+    luo_p: ir_base + luo_i * IR_ROW_BYTES
     luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
     luo_i: luo_i + 1
   luo_i: 0
   as long as luo_i < luo_out
     luo_p: arena + IPS_TMP + luo_i * 16
-    poke_i64(ir_base + (f + luo_i) * 16,0,peek_i64(luo_p,0))
-    poke_i64(ir_base + (f + luo_i) * 16,8,peek_i64(luo_p,8))
+    poke_i64(ir_base + (f + luo_i) * IR_ROW_BYTES,0,peek_i64(luo_p,0))
+    poke_i64(ir_base + (f + luo_i) * IR_ROW_BYTES,8,peek_i64(luo_p,8))
     luo_i: luo_i + 1
   lir_iv_ok: 0
   return f + luo_out
@@ -17037,7 +17045,7 @@ lir_x_unroll f n:
   dummy: lir_x_argscan(f,n)
   lup_i: f
   as long as lup_i < n
-    lup_p: ir_base + lup_i * 16
+    lup_p: ir_base + lup_i * IR_ROW_BYTES
     if band(peek_i64(lup_p,0),255) is IROP_JMP
       lup_t: band(bshr(peek_i64(lup_p,8),8),16777215) - ir_lab_base
       if lup_t > 0 and lup_t <= cfg_n
@@ -17059,7 +17067,7 @@ lir_x_ipsafe f n s:
   lis_max: 0 - 1
   lis_i: f
   as long as lis_i < n
-    lis_p: ir_base + lis_i * 16
+    lis_p: ir_base + lis_i * IR_ROW_BYTES
     lis_w0: peek_i64(lis_p,0)
     lis_w1: peek_i64(lis_p,8)
     lis_op: band(lis_w0,255)
@@ -17095,13 +17103,13 @@ lir_x_ipval v s up:
   liv_dr: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
   if liv_dr < 0
     return 0
-  liv_p: ir_base + liv_dr * 16
+  liv_p: ir_base + liv_dr * IR_ROW_BYTES
   if band(peek_i64(liv_p,0),255) is not IROP_CONST_I
     return 0
   liv_lu: (peek_i32(arena + IR_VLU_AT,v * 4) - 1)
   if liv_lu < 0
     return 0
-  liv_q: ir_base + liv_lu * 16
+  liv_q: ir_base + liv_lu * IR_ROW_BYTES
   liv_w0: peek_i64(liv_q,0)
   if band(liv_w0,255) is not IROP_ST_LOC
     return 0
@@ -17139,7 +17147,7 @@ lir_x_ipend f n end:
   lie_end: end
   lie_i: f
   as long as lie_i < n
-    lie_p: ir_base + lie_i * 16
+    lie_p: ir_base + lie_i * IR_ROW_BYTES
     lie_op: band(peek_i64(lie_p,0),255)
     if lie_op is IROP_JMP or lie_op is IROP_BR
       lie_b: band(bshr(peek_i64(lie_p,8),8),16777215) - ir_lab_base
@@ -17156,7 +17164,7 @@ lir_x_iprom f n:
   lir_ip_hold: 0
   lip_alias: f
   as long as lip_alias < n
-    if band(peek_i64(ir_base + lip_alias * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + lip_alias * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return 0
     lip_alias: lip_alias + 1
   lip_count: 0
@@ -17167,7 +17175,7 @@ lir_x_iprom f n:
   lip_load: 0
   lip_i: f
   as long as lip_i < n
-    lip_p: ir_base + lip_i * 16
+    lip_p: ir_base + lip_i * IR_ROW_BYTES
     lip_w0: peek_i64(lip_p,0)
     lip_w1: peek_i64(lip_p,8)
     lip_op: band(lip_w0,255)
@@ -17201,7 +17209,7 @@ lir_x_iprom f n:
                       lip_stn: 0
                       lip_j: lip_head
                       as long as lip_j <= lip_i
-                        lip_q: ir_base + lip_j * 16
+                        lip_q: ir_base + lip_j * IR_ROW_BYTES
                         lip_q0: peek_i64(lip_q,0)
                         lip_q1: peek_i64(lip_q,8)
                         lip_qop: band(lip_q0,255)
@@ -17224,7 +17232,7 @@ lir_x_iprom f n:
                             lip_init: 0
                             lip_j: f
                             as long as lip_j < n
-                              lip_q: ir_base + lip_j * 16
+                              lip_q: ir_base + lip_j * IR_ROW_BYTES
                               lip_q0: peek_i64(lip_q,0)
                               lip_q1: peek_i64(lip_q,8)
                               lip_qop: band(lip_q0,255)
@@ -17302,7 +17310,7 @@ lir_x_copies f n:
   lcp_changed: 0
   lcp_i: f
   as long as lcp_i < n
-    lcp_p: ir_base + lcp_i * 16
+    lcp_p: ir_base + lcp_i * IR_ROW_BYTES
     lcp_w0: peek_i64(lcp_p,0)
     lcp_w1: peek_i64(lcp_p,8)
     lcp_op: band(lcp_w0,255)
@@ -17362,13 +17370,13 @@ lir_x_copies f n:
 lir_x_pprom f n:
   lpp_i: f
   as long as lpp_i < n
-    if band(peek_i64(ir_base + lpp_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + lpp_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return 0
     lpp_i: lpp_i + 1
   lpp_count: 0
   lpp_i: f
   as long as lpp_i < n
-    lpp_p: ir_base + lpp_i * 16
+    lpp_p: ir_base + lpp_i * IR_ROW_BYTES
     lpp_w0: peek_i64(lpp_p,0)
     lpp_w1: peek_i64(lpp_p,8)
     if band(lpp_w0,255) is IROP_PARAM
@@ -17380,7 +17388,7 @@ lir_x_pprom f n:
             lpp_mut: 0
             lpp_j: f
             as long as lpp_j < n
-              lpp_q: ir_base + lpp_j * 16
+              lpp_q: ir_base + lpp_j * IR_ROW_BYTES
               lpp_q0: peek_i64(lpp_q,0)
               lpp_q1: peek_i64(lpp_q,8)
               lpp_op: band(lpp_q0,255)
@@ -17398,7 +17406,7 @@ lir_x_pprom f n:
               lcr_mask: bor(lcr_mask,bshl(1,lpp_h - 5))
               lpp_j: f
               as long as lpp_j < n
-                lpp_q: ir_base + lpp_j * 16
+                lpp_q: ir_base + lpp_j * IR_ROW_BYTES
                 if band(peek_i64(lpp_q,0),255) is IROP_LD_LOC
                   if band(bshr(peek_i64(lpp_q,8),8),16777215) is lpp_s + 1
                     lpp_v: band(bshr(peek_i64(lpp_q,0),48),65535) + band(peek_i64(lpp_q,8),255) * 65536
@@ -17444,17 +17452,17 @@ lir_x_alloc f n features:
   # first call row at or after f; advanced in step with the row walk below
   lxa_nc: f
   as long as lxa_nc < n
-    if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
+    if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * IR_ROW_BYTES,0),255)) is 1
       leave
     lxa_nc: lxa_nc + 1
   lxa_expire: f
   lxa_i: f
   as long as lxa_i < n
-    lxa_p: ir_base + lxa_i * 16
+    lxa_p: ir_base + lxa_i * IR_ROW_BYTES
     as long as lxa_nc < lxa_i
       lxa_nc: lxa_nc + 1
       as long as lxa_nc < n
-        if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
+        if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * IR_ROW_BYTES,0),255)) is 1
           leave
         lxa_nc: lxa_nc + 1
     lxa_op: band(peek_i64(lxa_p,0),255)
@@ -18430,16 +18438,16 @@ lir_x_cmpfold i op d u0 u1:
     return 0
   lcx_j: i + 1
   as long as lcx_j < ir_body_n
-    if band(peek_i64(ir_base + lcx_j * 16,0),255) is IROP_LABEL
+    if band(peek_i64(ir_base + lcx_j * IR_ROW_BYTES,0),255) is IROP_LABEL
       lcx_j: lcx_j + 1
     if not
       leave
   if lcx_j >= ir_body_n
     return 0
-  lcx_n: peek_i64(ir_base + lcx_j * 16,0)
+  lcx_n: peek_i64(ir_base + lcx_j * IR_ROW_BYTES,0)
   if band(lcx_n,255) is not IROP_BR
     return 0
-  lcx_w1: peek_i64(ir_base + lcx_j * 16,8)
+  lcx_w1: peek_i64(ir_base + lcx_j * IR_ROW_BYTES,8)
   if band(bshr(lcx_w1,32),16777215) is not d
     return 0
   if (peek_i32(arena + IR_VLU_AT,d * 4) - 1) is not lcx_j
@@ -18909,7 +18917,7 @@ lir_x_vdef v:
     lvf_r: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
     if lvf_r < 0
       return 0 - 1
-    lvf_p: ir_base + lvf_r * 16
+    lvf_p: ir_base + lvf_r * IR_ROW_BYTES
     if band(peek_i64(lvf_p,0),255) is not IROP_MOV
       return lvf_r
     v: band(bshr(peek_i64(lvf_p,8),8),16777215)
@@ -18935,7 +18943,7 @@ lir_x_vec_base v head edge:
     # and the single-source readonly reduction accepted by the caller.
     if nt_enabled is not 0 or lxb_r >= edge
       return 0 - 1
-    lxb_p: ir_base + lxb_r * 16
+    lxb_p: ir_base + lxb_r * IR_ROW_BYTES
     lxb_w0: peek_i64(lxb_p,0)
     lxb_w1: peek_i64(lxb_p,8)
     if band(lxb_w0,255) is not IROP_CALL
@@ -18962,13 +18970,13 @@ lir_x_vec_base v head edge:
     if lxb_tail is not 0 - 1
       return 0 - 1
     return 33554432 + lxb_r
-  lxb_db: band(bshr(peek_i64(ir_base + lxb_r * 16,0),24),16777215)
-  lxb_hb: band(bshr(peek_i64(ir_base + head * 16,0),24),16777215)
+  lxb_db: band(bshr(peek_i64(ir_base + lxb_r * IR_ROW_BYTES,0),24),16777215)
+  lxb_hb: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,0),24),16777215)
   if lir_x_dominates(lxb_db,lxb_hb) is 0
     return 0 - 1
   # v itself may be a MOV inside the body, whose register has not been
   # initialized when the prefix enters. Read the dominating definition's id.
-  lxb_p: ir_base + lxb_r * 16
+  lxb_p: ir_base + lxb_r * IR_ROW_BYTES
   lxb_v: band(bshr(peek_i64(lxb_p,0),48),65535) + band(peek_i64(lxb_p,8),255) * 65536
   if lxb_v < 1 or lxb_v > IR_VMAX
     return 0 - 1
@@ -18981,7 +18989,7 @@ lir_x_vec_mem v head edge:
     return 0 - 1
   if lvm_r >= edge
     return 0 - 1
-  lvm_p: ir_base + lvm_r * 16
+  lvm_p: ir_base + lvm_r * IR_ROW_BYTES
   lvm_w0: peek_i64(lvm_p,0)
   lvm_w1: peek_i64(lvm_p,8)
   if band(lvm_w0,255) is not IROP_MEM_LD
@@ -19045,12 +19053,12 @@ lir_x_vec_linear head n:
   lir_vec_m0: 0 - 1
   lir_vec_m1: 0 - 1
   lir_vec_scale: 3
-  lvx_lab: band(bshr(peek_i64(ir_base + head * 16,8),8),16777215)
+  lvx_lab: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,8),8),16777215)
   lvx_edge: head + 1
   as long as lvx_edge < n
     if lvx_edge - head > 96
       return 0
-    lvx_p: ir_base + lvx_edge * 16
+    lvx_p: ir_base + lvx_edge * IR_ROW_BYTES
     lvx_op: band(peek_i64(lvx_p,0),255)
     # A comparison may own a CFG label immediately before its branch.  A
     # label is harmless here; nested branches below still fail the proof.
@@ -19071,7 +19079,7 @@ lir_x_vec_linear head n:
   lvx_mstore: 0 - 1
   lvx_j: head + 1
   as long as lvx_j < lvx_edge
-    lvx_p: ir_base + lvx_j * 16
+    lvx_p: ir_base + lvx_j * IR_ROW_BYTES
     lvx_w0: peek_i64(lvx_p,0)
     lvx_w1: peek_i64(lvx_p,8)
     lvx_op: band(lvx_w0,255)
@@ -19093,7 +19101,7 @@ lir_x_vec_linear head n:
         return 0
       if lvx_cmp >= lvx_j
         return 0
-      lvx_cp: ir_base + lvx_cmp * 16
+      lvx_cp: ir_base + lvx_cmp * IR_ROW_BYTES
       if band(peek_i64(lvx_cp,0),255) is not 9
         return 0
       lvx_c1: peek_i64(lvx_cp,8)
@@ -19133,11 +19141,11 @@ lir_x_vec_linear head n:
   if lvx_store >= 0
     if lvx_mstore >= 0
       return 0
-    lvx_rootv: band(bshr(peek_i64(ir_base + lvx_store * 16,8),8),16777215)
+    lvx_rootv: band(bshr(peek_i64(ir_base + lvx_store * IR_ROW_BYTES,8),8),16777215)
     lvx_root: lir_x_vdef(lvx_rootv)
     if lvx_root <= lvx_br
       return 0
-    lvx_rp: ir_base + lvx_root * 16
+    lvx_rp: ir_base + lvx_root * IR_ROW_BYTES
     lvx_rop: band(peek_i64(lvx_rp,0),255)
     lvx_r1: peek_i64(lvx_rp,8)
     lvx_a: band(bshr(lvx_r1,8),16777215)
@@ -19149,7 +19157,7 @@ lir_x_vec_linear head n:
       if lir_x_uconst(lvx_b) is 1099511628211
         lvx_xor: lir_x_vdef(lvx_a)
         if lvx_xor > lvx_br and lvx_xor < lvx_root
-          lvx_xp: ir_base + lvx_xor * 16
+          lvx_xp: ir_base + lvx_xor * IR_ROW_BYTES
           if band(peek_i64(lvx_xp,0),255) is 12
             lvx_x1: peek_i64(lvx_xp,8)
             lvx_xa: band(bshr(lvx_x1,8),16777215)
@@ -19175,19 +19183,19 @@ lir_x_vec_linear head n:
     lvx_bd: lir_x_vdef(lvx_b)
     if lvx_bd < 0
       return 0
-    if band(peek_i64(ir_base + lvx_bd * 16,0),255) is IROP_FMUL
+    if band(peek_i64(ir_base + lvx_bd * IR_ROW_BYTES,0),255) is IROP_FMUL
       if lir_vec_k is not 3
         return 0
       lir_vec_k: 4
       lvx_mul: lvx_bd
-      lvx_mw: peek_i64(ir_base + lvx_mul * 16,8)
+      lvx_mw: peek_i64(ir_base + lvx_mul * IR_ROW_BYTES,8)
       if lir_x_vec_mem(band(bshr(lvx_mw,8),16777215),head,lvx_edge) < 0
         return 0
       lvx_b: band(bshr(lvx_mw,32),16777215)
     if lir_x_vec_mem(lvx_b,head,lvx_edge) < 0
       return 0
   if lvx_mstore >= 0
-    lvx_sp: ir_base + lvx_mstore * 16
+    lvx_sp: ir_base + lvx_mstore * IR_ROW_BYTES
     lvx_sw0: peek_i64(lvx_sp,0)
     lvx_sw1: peek_i64(lvx_sp,8)
     if band(bshr(lvx_sw0,16),F_CHK) is not 0
@@ -19223,7 +19231,7 @@ lir_x_vec_linear head n:
       return 0
     if lir_vec_d is lir_vec_i
       return 0
-    lvx_rp: ir_base + lvx_root * 16
+    lvx_rp: ir_base + lvx_root * IR_ROW_BYTES
     lvx_rop: band(peek_i64(lvx_rp,0),255)
     lvx_r1: peek_i64(lvx_rp,8)
     if lvx_rop is IROP_MEM_LD
@@ -19266,7 +19274,7 @@ lir_x_vec_linear head n:
   # checked operation: its trap is observable even when its result is dead.
   lvx_j: head + 1
   as long as lvx_j < lvx_edge
-    lvx_p: ir_base + lvx_j * 16
+    lvx_p: ir_base + lvx_j * IR_ROW_BYTES
     lvx_w0: peek_i64(lvx_p,0)
     lvx_w1: peek_i64(lvx_p,8)
     lvx_op: band(lvx_w0,255)
@@ -19331,12 +19339,12 @@ lir_x_vec_linear head n:
   # No address-taken or secret local can participate in the vector prefix.
   lvx_j: ir_fn_start
   as long as lvx_j < n
-    lvx_scanop: band(peek_i64(ir_base + lvx_j * 16,0),255)
+    lvx_scanop: band(peek_i64(ir_base + lvx_j * IR_ROW_BYTES,0),255)
     if lvx_scanop is IROP_LEA_LOC
       lir_vec_k: 0
       return 0
     if lvx_scanop is IROP_BR
-      lvx_tgt: band(bshr(peek_i64(ir_base + lvx_j * 16,8),8),16777215) - ir_lab_base
+      lvx_tgt: band(bshr(peek_i64(ir_base + lvx_j * IR_ROW_BYTES,8),8),16777215) - ir_lab_base
       if lvx_tgt >= 1
         if lvx_tgt <= cfg_n
           lvx_trow: peek_i64(arena + IR_LROW_AT,lvx_tgt * 8)
@@ -19346,7 +19354,7 @@ lir_x_vec_linear head n:
               return 0
     if lvx_scanop is IROP_JMP
       if lvx_j is not lvx_edge
-        lvx_tgt: band(bshr(peek_i64(ir_base + lvx_j * 16,8),8),16777215) - ir_lab_base
+        lvx_tgt: band(bshr(peek_i64(ir_base + lvx_j * IR_ROW_BYTES,8),8),16777215) - ir_lab_base
         if lvx_tgt >= 1
           if lvx_tgt <= cfg_n
             lvx_trow: peek_i64(arena + IR_LROW_AT,lvx_tgt * 8)
@@ -19373,14 +19381,14 @@ lir_x_vec_byte head n:
   lir_vec_a: 0 - 1
   lir_vec_b: 0 - 1
   lir_vec_d: 0 - 1
-  lvb_lab: band(bshr(peek_i64(ir_base + head * 16,8),8),16777215)
+  lvb_lab: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,8),8),16777215)
   lvb_edge: head + 1
   as long as lvb_edge < n
-    lvb_op: band(peek_i64(ir_base + lvb_edge * 16,0),255)
+    lvb_op: band(peek_i64(ir_base + lvb_edge * IR_ROW_BYTES,0),255)
     if lvb_edge - head > 64
       return 0
     if lvb_op is IROP_JMP
-      if band(bshr(peek_i64(ir_base + lvb_edge * 16,8),8),16777215) is lvb_lab
+      if band(bshr(peek_i64(ir_base + lvb_edge * IR_ROW_BYTES,8),8),16777215) is lvb_lab
         leave
       return 0
     lvb_edge: lvb_edge + 1
@@ -19395,7 +19403,7 @@ lir_x_vec_byte head n:
   lvb_store: 0 - 1
   lvb_j: head + 1
   as long as lvb_j < lvb_edge
-    lvb_p: ir_base + lvb_j * 16
+    lvb_p: ir_base + lvb_j * IR_ROW_BYTES
     lvb_w0: peek_i64(lvb_p,0)
     lvb_w1: peek_i64(lvb_p,8)
     lvb_op: band(lvb_w0,255)
@@ -19422,8 +19430,8 @@ lir_x_vec_byte head n:
     return 0
   if lir_vec_i is lir_vec_s
     return 0
-  lvb_exit: band(bshr(peek_i64(ir_base + lvb_br * 16,8),8),16777215) - ir_lab_base
-  lvb_skip: band(bshr(peek_i64(ir_base + lvb_if * 16,8),8),16777215) - ir_lab_base
+  lvb_exit: band(bshr(peek_i64(ir_base + lvb_br * IR_ROW_BYTES,8),8),16777215) - ir_lab_base
+  lvb_skip: band(bshr(peek_i64(ir_base + lvb_if * IR_ROW_BYTES,8),8),16777215) - ir_lab_base
   if lvb_exit < 1 or lvb_exit > cfg_n or lvb_skip < 1 or lvb_skip > cfg_n
     return 0
   if peek_i64(arena + IR_LROW_AT,lvb_exit * 8) is not lvb_edge + 1
@@ -19432,10 +19440,10 @@ lir_x_vec_byte head n:
     return 0
   if lvb_store <= lvb_if or lvb_root <= lvb_if
     return 0
-  lvb_cmp: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_br * 16,8),32),16777215))
+  lvb_cmp: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_br * IR_ROW_BYTES,8),32),16777215))
   if lvb_cmp <= head or lvb_cmp >= lvb_br
     return 0
-  lvb_cp: ir_base + lvb_cmp * 16
+  lvb_cp: ir_base + lvb_cmp * IR_ROW_BYTES
   if band(peek_i64(lvb_cp,0),255) is not 9
     return 0
   lvb_cw: peek_i64(lvb_cp,8)
@@ -19448,10 +19456,10 @@ lir_x_vec_byte head n:
       return 0
   if lvb_ns is lir_vec_i or lvb_ns is lir_vec_s
     return 0
-  lvb_pred: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_if * 16,8),32),16777215))
+  lvb_pred: lir_x_vdef(band(bshr(peek_i64(ir_base + lvb_if * IR_ROW_BYTES,8),32),16777215))
   if lvb_pred <= lvb_br or lvb_pred >= lvb_if
     return 0
-  lvb_pp: ir_base + lvb_pred * 16
+  lvb_pp: ir_base + lvb_pred * IR_ROW_BYTES
   lvb_po: band(peek_i64(lvb_pp,0),255)
   if lvb_po < 3 or lvb_po > 6
     return 0
@@ -19467,7 +19475,7 @@ lir_x_vec_byte head n:
   lvb_mem: lir_x_vdef(lvb_mv)
   if lvb_mem <= lvb_br or lvb_mem >= lvb_pred
     return 0
-  lvb_mp: ir_base + lvb_mem * 16
+  lvb_mp: ir_base + lvb_mem * IR_ROW_BYTES
   lvb_mw: peek_i64(lvb_mp,0)
   if band(lvb_mw,255) is not IROP_MEM_LD
     return 0
@@ -19495,7 +19503,7 @@ lir_x_vec_byte head n:
     return 0
   lvb_j: head + 1
   as long as lvb_j < lvb_edge
-    lvb_p: ir_base + lvb_j * 16
+    lvb_p: ir_base + lvb_j * IR_ROW_BYTES
     lvb_w0: peek_i64(lvb_p,0)
     lvb_w1: peek_i64(lvb_p,8)
     lvb_op: band(lvb_w0,255)
@@ -19524,7 +19532,7 @@ lir_x_vec_byte head n:
   # No alternate entry may bypass a prefix or enter a conditional update.
   lvb_j: ir_fn_start
   as long as lvb_j < n
-    lvb_p: ir_base + lvb_j * 16
+    lvb_p: ir_base + lvb_j * IR_ROW_BYTES
     lvb_op: band(peek_i64(lvb_p,0),255)
     if lvb_op is IROP_LEA_LOC
       return 0
@@ -19565,7 +19573,7 @@ lir_x_vdag_base desc:
   lir_vdbn: lir_vdbn + 1
   return lir_vdbn - 1
 lir_x_vdag_mem row argc:
-  ldm_p: ir_base + row * 16
+  ldm_p: ir_base + row * IR_ROW_BYTES
   ldm_w0: peek_i64(ldm_p,0)
   ldm_w1: peek_i64(ldm_p,8)
   if band(bshr(ldm_w0,8),255) is not TW_I64
@@ -19602,7 +19610,7 @@ lir_x_vdag_node v depth:
     if peek_i64(lir_vdag,ldn_i * 64) is ldn_row
       return ldn_i + 1
     ldn_i: ldn_i + 1
-  ldn_p: ir_base + ldn_row * 16
+  ldn_p: ir_base + ldn_row * IR_ROW_BYTES
   ldn_w0: peek_i64(ldn_p,0)
   ldn_w1: peek_i64(ldn_p,8)
   ldn_op: band(ldn_w0,255)
@@ -19715,14 +19723,14 @@ lir_x_vdag_match head n:
     poke_byte(lir_vdag,11264 + ldt_j,0)
     ldt_j: ldt_j + 1
   lir_vec_s: 0 - 1
-  ldt_lab: band(bshr(peek_i64(ir_base + head * 16,8),8),16777215)
+  ldt_lab: band(bshr(peek_i64(ir_base + head * IR_ROW_BYTES,8),8),16777215)
   lir_vdedge: head + 1
   as long as lir_vdedge < n
     if lir_vdedge - head > 512
       return 0
-    ldt_w0: peek_i64(ir_base + lir_vdedge * 16,0)
+    ldt_w0: peek_i64(ir_base + lir_vdedge * IR_ROW_BYTES,0)
     if band(ldt_w0,255) is IROP_JMP
-      if band(bshr(peek_i64(ir_base + lir_vdedge * 16,8),8),16777215) is ldt_lab
+      if band(bshr(peek_i64(ir_base + lir_vdedge * IR_ROW_BYTES,8),8),16777215) is ldt_lab
         leave
       return 0
     lir_vdedge: lir_vdedge + 1
@@ -19737,7 +19745,7 @@ lir_x_vdag_match head n:
   ldt_st: 0 - 1
   ldt_j: head + 1
   as long as ldt_j < lir_vdedge
-    ldt_p: ir_base + ldt_j * 16
+    ldt_p: ir_base + ldt_j * IR_ROW_BYTES
     ldt_w0: peek_i64(ldt_p,0)
     ldt_w1: peek_i64(ldt_p,8)
     ldt_op: band(ldt_w0,255)
@@ -19752,7 +19760,7 @@ lir_x_vdag_match head n:
       ldt_cmp: lir_x_vdef(band(bshr(ldt_w1,32),16777215))
       if ldt_cmp <= head or ldt_cmp >= ldt_j
         return 0
-      ldt_cp: ir_base + ldt_cmp * 16
+      ldt_cp: ir_base + ldt_cmp * IR_ROW_BYTES
       if band(peek_i64(ldt_cp,0),255) is not 9
         return 0
       if lir_x_srslot(band(bshr(peek_i64(ldt_cp,8),8),16777215)) is not lir_vec_i
@@ -19778,7 +19786,7 @@ lir_x_vdag_match head n:
   lir_vddest: lir_x_vdag_mem(ldt_st,3)
   if lir_vddest < 0
     return 0
-  ldt_pk: band(bshr(peek_i64(ir_base + ldt_st * 16,8),32),16777215) - 1
+  ldt_pk: band(bshr(peek_i64(ir_base + ldt_st * IR_ROW_BYTES,8),32),16777215) - 1
   lir_vdroot: lir_x_vdag_node(peek_i32(arena + IR_ARG_AT,bshr(ldt_pk,4) * 4) + 1,0)
   if lir_vdroot is 0
     return 0
@@ -19787,7 +19795,7 @@ lir_x_vdag_match head n:
   poke_i64(ldt_q,48,peek_i64(ldt_q,48) + 1)
   ldt_j: head + 1
   as long as ldt_j < lir_vdedge
-    ldt_p: ir_base + ldt_j * 16
+    ldt_p: ir_base + ldt_j * IR_ROW_BYTES
     ldt_w0: peek_i64(ldt_p,0)
     ldt_w1: peek_i64(ldt_p,8)
     ldt_op: band(ldt_w0,255)
@@ -19815,12 +19823,12 @@ lir_x_vdag_match head n:
     ldt_j: ldt_j + 1
   ldt_j: ir_fn_start
   as long as ldt_j < n
-    ldt_op: band(peek_i64(ir_base + ldt_j * 16,0),255)
+    ldt_op: band(peek_i64(ir_base + ldt_j * IR_ROW_BYTES,0),255)
     if ldt_op is IROP_LEA_LOC
       return 0
     if ldt_op is IROP_BR or ldt_op is IROP_JMP
       if ldt_j is not ldt_br and ldt_j is not lir_vdedge
-        ldt_t: band(bshr(peek_i64(ir_base + ldt_j * 16,8),8),16777215) - ir_lab_base
+        ldt_t: band(bshr(peek_i64(ir_base + ldt_j * IR_ROW_BYTES,8),8),16777215) - ir_lab_base
         if ldt_t >= 1 and ldt_t <= cfg_n
           ldt_r: peek_i64(arena + IR_LROW_AT,ldt_t * 8)
           if ldt_r >= head and ldt_r <= lir_vdedge
@@ -20051,11 +20059,11 @@ lir_x_vec_small f n head edge:
   if lvs_proof is 0
     return 0
   lvs_br: band(lvs_proof,4194303) - 1
-  lvs_cv: band(bshr(peek_i64(ir_base + lvs_br * 16,8),32),16777215)
+  lvs_cv: band(bshr(peek_i64(ir_base + lvs_br * IR_ROW_BYTES,8),32),16777215)
   lvs_cmp: lir_x_vdef(lvs_cv)
   if lvs_cmp < head or lvs_cmp >= edge
     return 0
-  lvs_bound: band(bshr(peek_i64(ir_base + lvs_cmp * 16,8),32),16777215)
+  lvs_bound: band(bshr(peek_i64(ir_base + lvs_cmp * IR_ROW_BYTES,8),32),16777215)
   lvs_count: lir_x_uconst(lvs_bound)
   if lvs_count < 0 or lvs_count > 64
     return 0
@@ -20064,7 +20072,7 @@ lir_x_vec_task f n:
   lvt_seen: 0
   lvt_j: f
   as long as lvt_j < n
-    lvt_p: ir_base + lvt_j * 16
+    lvt_p: ir_base + lvt_j * IR_ROW_BYTES
     if band(peek_i64(lvt_p,0),255) is IROP_JMP
       lvt_t: band(bshr(peek_i64(lvt_p,8),8),16777215) - ir_lab_base
       if lvt_t >= 1
@@ -20086,7 +20094,7 @@ lir_x_vec_slice row:
   lvs_negative: hole()
   dummy: emit_hex("488b442410483b4424080f8d",12)
   lvs_empty: hole()
-  lvs_w1: peek_i64(ir_base + row * 16,8)
+  lvs_w1: peek_i64(ir_base + row * IR_ROW_BYTES,8)
   lvs_pk: band(bshr(lvs_w1,32),16777215) - 1
   lvs_tail: bshr(lvs_pk,4)
   lvs_j: 0
@@ -20573,7 +20581,7 @@ stencil_w: 0
 stencil_a: 0 - 1
 stencil_b: 0 - 1
 lir_x_stencil_def f row:
-  lsd_p: ir_base + (f + row) * 16
+  lsd_p: ir_base + (f + row) * IR_ROW_BYTES
   return band(bshr(peek_i64(lsd_p,0),48),65535) + band(peek_i64(lsd_p,8),255) * 65536
 lir_x_stencil_local role:
   if role is 255
@@ -20588,7 +20596,7 @@ lir_x_stencil_operand f row:
 lir_x_stencil_label f row:
   if row is 250
     row: 49
-  return band(bshr(peek_i64(ir_base + (f + row - 1) * 16,8),8),16777215)
+  return band(bshr(peek_i64(ir_base + (f + row - 1) * IR_ROW_BYTES,8),8),16777215)
 lir_x_stencil_base w1:
   lsb_pk: band(bshr(w1,32),16777215) - 1
   if p3_argc(lsb_pk) is 3
@@ -20605,10 +20613,10 @@ lir_x_stencil_base w1:
 lir_x_stencil_match f n:
   if f + 48 >= n
     return 0
-  if band(peek_i64(ir_base + (f + 48) * 16,0),255) is not IROP_LABEL
+  if band(peek_i64(ir_base + (f + 48) * IR_ROW_BYTES,0),255) is not IROP_LABEL
     return 0
-  stencil_x: band(bshr(peek_i64(ir_base + (f + 1) * 16,8),8),16777215) - 1
-  stencil_y: band(bshr(peek_i64(ir_base + (f + 6) * 16,8),8),16777215) - 1
+  stencil_x: band(bshr(peek_i64(ir_base + (f + 1) * IR_ROW_BYTES,8),8),16777215) - 1
+  stencil_y: band(bshr(peek_i64(ir_base + (f + 6) * IR_ROW_BYTES,8),8),16777215) - 1
   stencil_s: lir_x_stencil_def(f,14) - 1
   if stencil_x < 0 or stencil_x >= loc_n
     return 0
@@ -20630,7 +20638,7 @@ lir_x_stencil_match f n:
   lsm_pattern: "01000001000100001b41000101ff00001f41000101fc0000094100010102030001000005000500002705020500fa04001b41000501fe00001f41000501fc000018410805010708001b41000501ff00001641080501090a001f4100050109000018410805010b0c002e410005010000001a410005fd0e00001b41000501ff00001f410005010100000a41000501101100010000130013000027050213001a12001f4100130109000011410013010d15002e4100130100000010410013010e17001a410013fd1800000100001a001a00001b41001a01ff00001f41001a01fb00000941001a011b1c000100001e001e00002705021e00261d001b41001e01fd00001f41001e010900001641081e010d21002e41001e010000001041001e012023001a41001efd24000001000026002600001b41002601fd00001f4100260104000013410026012728001a410026fd2900002f410026010000001b41002601ff00001f4100260102000016410826012c2d001a410026ff2e00002800002600010000"
   lsm_i: 0
   as long as lsm_i < 48
-    lsm_p: ir_base + (f + lsm_i) * 16
+    lsm_p: ir_base + (f + lsm_i) * IR_ROW_BYTES
     lsm_w0: peek_i64(lsm_p,0)
     lsm_w1: peek_i64(lsm_p,8)
     lsm_off: lsm_i * 16
@@ -20653,7 +20661,7 @@ lir_x_stencil_match f n:
     if lsm_meta is not 0
       return 0
     lsm_brow: lir_x_mbyte(lsm_pattern,lsm_off + 6) - 1
-    lsm_blk: band(bshr(peek_i64(ir_base + (f + lsm_brow) * 16,0),24),16777215)
+    lsm_blk: band(bshr(peek_i64(ir_base + (f + lsm_brow) * IR_ROW_BYTES,0),24),16777215)
     if band(bshr(lsm_w0,24),16777215) is not lsm_blk
       return 0
     lsm_d: lir_x_stencil_def(f,lsm_i)
@@ -20694,8 +20702,8 @@ lir_x_stencil_match f n:
     if lsm_a is not lsm_ea or lsm_b is not lsm_eb
       return 0
     lsm_i: lsm_i + 1
-  lsm_a: lir_x_stencil_base(peek_i64(ir_base + (f + 13) * 16,8))
-  lsm_b: lir_x_stencil_base(peek_i64(ir_base + (f + 42) * 16,8))
+  lsm_a: lir_x_stencil_base(peek_i64(ir_base + (f + 13) * IR_ROW_BYTES,8))
+  lsm_b: lir_x_stencil_base(peek_i64(ir_base + (f + 42) * IR_ROW_BYTES,8))
   if lsm_a < 1 or lsm_b < 1
     return 0
   lsm_i: 0
@@ -20714,7 +20722,7 @@ lir_x_stencil_match f n:
       lsm_row: 42
       lsm_base: lsm_b
       lsm_value: lir_x_stencil_def(f,40)
-    if lir_x_margs(peek_i64(ir_base + (f + lsm_row) * 16,8),lsm_base,lir_x_stencil_def(f,lsm_index),lsm_value) is 0
+    if lir_x_margs(peek_i64(ir_base + (f + lsm_row) * IR_ROW_BYTES,8),lsm_base,lir_x_stencil_def(f,lsm_index),lsm_value) is 0
       return 0
     lsm_i: lsm_i + 1
   stencil_a: lir_x_vec_base(lsm_a,f,f + 47)
@@ -20727,14 +20735,14 @@ lir_x_stencil_match f n:
     return 0
   lsm_i: ir_fn_start
   as long as lsm_i < n
-    if band(peek_i64(ir_base + lsm_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + lsm_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return 0
     lsm_i: lsm_i + 1
   return 1
 lir_x_stencil_task f n:
   lst_i: f
   as long as lst_i + 48 < n
-    if band(peek_i64(ir_base + lst_i * 16,0),255) is IROP_LABEL
+    if band(peek_i64(ir_base + lst_i * IR_ROW_BYTES,0),255) is IROP_LABEL
       if lir_x_stencil_match(lst_i,n) is 1
         return 1
     lst_i: lst_i + 1
@@ -20823,7 +20831,7 @@ lir_x_slp_mem v start end off tw:
     return 0 - 1
   if lsm_r >= end
     return 0 - 1
-  lsm_p: ir_base + lsm_r * 16
+  lsm_p: ir_base + lsm_r * IR_ROW_BYTES
   lsm_w0: peek_i64(lsm_p,0)
   lsm_w1: peek_i64(lsm_p,8)
   if band(lsm_w0,255) is not IROP_MEM_LD
@@ -20862,7 +20870,7 @@ lir_x_slp_match start n:
   as long as lss_j < n
     if lss_j - start >= 128
       return 0
-    lss_p: ir_base + lss_j * 16
+    lss_p: ir_base + lss_j * IR_ROW_BYTES
     lss_w0: peek_i64(lss_p,0)
     lss_w1: peek_i64(lss_p,8)
     lss_op: band(lss_w0,255)
@@ -20936,7 +20944,7 @@ lir_x_slp_match start n:
         return 0
       if lss_r >= lss_j
         return 0
-      lss_rp: ir_base + lss_r * 16
+      lss_rp: ir_base + lss_r * IR_ROW_BYTES
       lss_r0: peek_i64(lss_rp,0)
       lss_r1: peek_i64(lss_rp,8)
       lss_rop: band(lss_r0,255)
@@ -20999,8 +21007,8 @@ lir_x_slp_match start n:
   lir_slp_cur: lss_j
   lss_j: start
   as long as lss_j <= lir_slp_cur
-    lss_w0: peek_i64(ir_base + lss_j * 16,0)
-    lss_w1: peek_i64(ir_base + lss_j * 16,8)
+    lss_w0: peek_i64(ir_base + lss_j * IR_ROW_BYTES,0)
+    lss_w1: peek_i64(ir_base + lss_j * IR_ROW_BYTES,8)
     lss_op: band(lss_w0,255)
     lss_d: band(bshr(lss_w0,48),65535) + band(lss_w1,255) * 65536
     if lss_d > 0
@@ -21171,7 +21179,7 @@ lir_x_matrix f n:
   lmm_i: 0
   as long as lmm_i < 85
     lmm_row: f + lmm_i
-    lmm_p: ir_base + lmm_row * 16
+    lmm_p: ir_base + lmm_row * IR_ROW_BYTES
     lmm_w0: peek_i64(lmm_p,0)
     lmm_w1: peek_i64(lmm_p,8)
     lmm_off: lmm_i * 16
@@ -21209,23 +21217,23 @@ lir_x_matrix f n:
       return 0
     lmm_i: lmm_i + 1
   if lmm_scoped is 1
-    lmm_p: ir_base + (f + 45) * 16
+    lmm_p: ir_base + (f + 45) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),28,27,0) is 0
       return 0
-    lmm_p: ir_base + (f + 49) * 16
+    lmm_p: ir_base + (f + 49) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),33,32,0) is 0
       return 0
-    lmm_p: ir_base + (f + 69) * 16
+    lmm_p: ir_base + (f + 69) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),48,51,52) is 0
       return 0
   if not
-    lmm_p: ir_base + (f + 46) * 16
+    lmm_p: ir_base + (f + 46) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),29,28,0) is 0
       return 0
-    lmm_p: ir_base + (f + 50) * 16
+    lmm_p: ir_base + (f + 50) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),34,33,0) is 0
       return 0
-    lmm_p: ir_base + (f + 69) * 16
+    lmm_p: ir_base + (f + 69) * IR_ROW_BYTES
     if lir_x_margs(peek_i64(lmm_p,8),46,49,50) is 0
       return 0
   return 1
@@ -21359,7 +21367,7 @@ lir_x_callargs count tail:
 lir_x_callstores f n:
   lcs_i: f
   as long as lcs_i + 1 < n
-    lcs_p: ir_base + lcs_i * 16
+    lcs_p: ir_base + lcs_i * IR_ROW_BYTES
     lcs_w0: peek_i64(lcs_p,0)
     lcs_w1: peek_i64(lcs_p,8)
     if band(lcs_w0,255) is IROP_CALL
@@ -21398,7 +21406,7 @@ lir_x_frame_compact f n spills:
     lfc_s: lfc_s + 1
   lfc_i: f
   as long as lfc_i < n
-    lfc_p: ir_base + lfc_i * 16
+    lfc_p: ir_base + lfc_i * IR_ROW_BYTES
     lfc_op: band(peek_i64(lfc_p,0),255)
     lfc_s: 0 - 1
     if lfc_op is IROP_LD_LOC
@@ -21426,7 +21434,7 @@ lir_x_frame_compact f n spills:
     lfc_s: lfc_s + 1
   lfc_i: f
   as long as lfc_i < n
-    lfc_p: ir_base + lfc_i * 16
+    lfc_p: ir_base + lfc_i * IR_ROW_BYTES
     lfc_w0: peek_i64(lfc_p,0)
     lfc_w1: peek_i64(lfc_p,8)
     lfc_op: band(lfc_w0,255)
@@ -21568,7 +21576,7 @@ lir_x_entry_leaf f n arb tid mark:
   lel_mem: 0
   lel_labels: 0
   as long as lel_i < n and lel_i - f < 64
-    lel_p: ir_base + lel_i * 16
+    lel_p: ir_base + lel_i * IR_ROW_BYTES
     lel_w0: peek_i64(lel_p,0)
     lel_w1: peek_i64(lel_p,8)
     lel_op: band(lel_w0,255)
@@ -21845,7 +21853,7 @@ lir_x_path_try f n arb tid mark taken:
   lpt_return: 0
   lpt_effect: 0
   as long as lpt_i < n and lpt_count < 96
-    lpt_p: ir_base + lpt_i * 16
+    lpt_p: ir_base + lpt_i * IR_ROW_BYTES
     lpt_w0: peek_i64(lpt_p,0)
     lpt_w1: peek_i64(lpt_p,8)
     lpt_op: band(lpt_w0,255)
@@ -22069,7 +22077,7 @@ lir_x_path_try f n arb tid mark taken:
   as long as lpt_j < lpt_count
     lpt_dst: arena + IPS_TMP + lpt_j * 64
     lpt_i: peek_i64(lpt_dst,56)
-    lpt_p: ir_base + lpt_i * 16
+    lpt_p: ir_base + lpt_i * IR_ROW_BYTES
     lpt_w0: peek_i64(lpt_p,0)
     lpt_w1: peek_i64(lpt_p,8)
     lpt_op: band(lpt_w0,255)
@@ -22133,9 +22141,9 @@ lir_x_entry_path f n arb tid mark:
     epd: sym_find("_sov_arena_alloc",16)
     epi: f
     as long as epi < n
-      epw0: peek_i64(ir_base,epi * 16)
+      epw0: peek_i64(ir_base,epi * IR_ROW_BYTES)
       if band(epw0,255) is IROP_CALL
-        epcallee: band(bshr(peek_i64(ir_base,epi * 16 + 8),8),16777215) - 1
+        epcallee: band(bshr(peek_i64(ir_base,epi * IR_ROW_BYTES + 8),8),16777215) - 1
         if epcallee is epa or epcallee is epb or epcallee is epc or epcallee is epd
           return 0
       epi: epi + 1
@@ -22193,7 +22201,7 @@ lower_ir_x64:
   lxo_f64: 0
   lxo_i: ir_fn_start
   as long as lxo_i < ir_body_n
-    lxo_p: ir_base + lxo_i * 16
+    lxo_p: ir_base + lxo_i * IR_ROW_BYTES
     lxo_w0: peek_i64(lxo_p,0)
     lxo_w1: peek_i64(lxo_p,8)
     lxo_op: band(lxo_w0,255)
@@ -22338,7 +22346,7 @@ lower_ir_x64:
     # later in the body remains an ordinary CALL row.
     lxo_head: ir_fn_start
     as long as lxo_head < ir_body_n
-      lxo_q: ir_base + lxo_head * 16
+      lxo_q: ir_base + lxo_head * IR_ROW_BYTES
       lxo_qop: band(peek_i64(lxo_q,0),255)
       lxo_hdr: 0
       if lxo_qop is IROP_ENTER or lxo_qop is IROP_LABEL
@@ -22463,7 +22471,7 @@ lower_ir_x64:
         lir_slp_fix: 0 - 1
     if lir_slp_fix < 0
       dummy: lir_x_slp_emit(lxe_i,ir_body_n)
-    lxe_p: ir_base + lxe_i * 16
+    lxe_p: ir_base + lxe_i * IR_ROW_BYTES
     lxe_w0: peek_i64(lxe_p,0)
     lxe_w1: peek_i64(lxe_p,8)
     lxe_op: band(lxe_w0,255)
@@ -22779,8 +22787,8 @@ lower_ir_x64:
               if lxe_ac <= 6
                 if lxe_u0 - 1 is lxo_tid
                   if lxe_i + 1 < ir_body_n
-                    if band(peek_i64(ir_base + (lxe_i + 1) * 16,0),255) is IROP_RET
-                      if band(bshr(peek_i64(ir_base + (lxe_i + 1) * 16,8),8),16777215) is lxe_d
+                    if band(peek_i64(ir_base + (lxe_i + 1) * IR_ROW_BYTES,0),255) is IROP_RET
+                      if band(bshr(peek_i64(ir_base + (lxe_i + 1) * IR_ROW_BYTES,8),8),16777215) is lxe_d
                         lxe_self: 1
               if lxe_self is 1
                 # the argument reload above is exactly the parser's TCO shape; reuse
@@ -23060,7 +23068,7 @@ lir_x_sforward f n:
     lsf_i: lsf_i + 1
   lsf_i: f
   as long as lsf_i < n
-    lsf_p: ir_base + lsf_i * 16
+    lsf_p: ir_base + lsf_i * IR_ROW_BYTES
     lsf_w0: peek_i64(lsf_p,0)
     lsf_w1: peek_i64(lsf_p,8)
     lsf_op: band(lsf_w0,255)
@@ -23081,7 +23089,7 @@ lir_x_sforward f n:
   lsf_count: 0
   lsf_i: f
   as long as lsf_i < n
-    lsf_p: ir_base + lsf_i * 16
+    lsf_p: ir_base + lsf_i * IR_ROW_BYTES
     lsf_w0: peek_i64(lsf_p,0)
     lsf_w1: peek_i64(lsf_p,8)
     if band(lsf_w0,255) is IROP_LD_LOC
@@ -23092,7 +23100,7 @@ lir_x_sforward f n:
             lsf_st: peek_i64(lsf_t,lsf_s * 8) - 1
             if lsf_st >= f
               if lsf_st < lsf_i
-                lsf_q: ir_base + lsf_st * 16
+                lsf_q: ir_base + lsf_st * IR_ROW_BYTES
                 lsf_sb: band(bshr(peek_i64(lsf_q,0),24),16777215)
                 lsf_lb: band(bshr(lsf_w0,24),16777215)
                 if lir_x_dominates(lsf_sb,lsf_lb) is 1
@@ -23123,7 +23131,7 @@ lir_x_bforward f n:
     lbf_i: lbf_i + 1
   lbf_i: f
   as long as lbf_i < n
-    if band(peek_i64(ir_base + lbf_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + lbf_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return 0
     lbf_i: lbf_i + 1
   lbf_gen: 1
@@ -23131,7 +23139,7 @@ lir_x_bforward f n:
   lbf_count: 0
   lbf_i: f
   as long as lbf_i < n
-    lbf_p: ir_base + lbf_i * 16
+    lbf_p: ir_base + lbf_i * IR_ROW_BYTES
     lbf_w0: peek_i64(lbf_p,0)
     lbf_w1: peek_i64(lbf_p,8)
     lbf_op: band(lbf_w0,255)
@@ -23185,7 +23193,7 @@ lir_x_jvalue v s f n:
   ljv_st: 0 - 1
   ljv_i: f
   as long as ljv_i < n
-    ljv_p: ir_base + ljv_i * 16
+    ljv_p: ir_base + ljv_i * IR_ROW_BYTES
     ljv_w0: peek_i64(ljv_p,0)
     ljv_w1: peek_i64(ljv_p,8)
     if band(ljv_w0,255) is IROP_ST_LOC
@@ -23202,7 +23210,7 @@ lir_x_jvalue v s f n:
     return 0
   ljv_i: f
   as long as ljv_i < ljv_st
-    ljv_p: ir_base + ljv_i * 16
+    ljv_p: ir_base + ljv_i * IR_ROW_BYTES
     ljv_w0: peek_i64(ljv_p,0)
     ljv_w1: peek_i64(ljv_p,8)
     if band(ljv_w0,255) is IROP_LD_LOC
@@ -23230,11 +23238,11 @@ lir_x_jcheck f n s first end h:
     ljc_k: ljc_k + 1
   if lir_x_ipsafe(f,n,s) is 0
     return 0
-  ljc_fb: band(bshr(peek_i64(ir_base + first * 16,0),24),16777215)
+  ljc_fb: band(bshr(peek_i64(ir_base + first * IR_ROW_BYTES,0),24),16777215)
   ljc_hot: 0
   ljc_i: f
   as long as ljc_i < n
-    ljc_p: ir_base + ljc_i * 16
+    ljc_p: ir_base + ljc_i * IR_ROW_BYTES
     ljc_w0: peek_i64(ljc_p,0)
     ljc_w1: peek_i64(ljc_p,8)
     ljc_op: band(ljc_w0,255)
@@ -23291,7 +23299,7 @@ lir_x_jhome f n:
   ljh_loop: 0
   ljh_i: f
   as long as ljh_i < n
-    ljh_q: ir_base + ljh_i * 16
+    ljh_q: ir_base + ljh_i * IR_ROW_BYTES
     ljh_op: band(peek_i64(ljh_q,0),255)
     if ljh_op is IROP_LEA_LOC
       return 0
@@ -23319,7 +23327,7 @@ lir_x_jhome f n:
     ljh_s: ljh_s + 1
   ljh_i: f
   as long as ljh_i < n
-    ljh_p: ir_base + ljh_i * 16
+    ljh_p: ir_base + ljh_i * IR_ROW_BYTES
     ljh_w0: peek_i64(ljh_p,0)
     ljh_w1: peek_i64(ljh_p,8)
     ljh_op: band(ljh_w0,255)
@@ -23351,7 +23359,7 @@ lir_x_jhome f n:
   ljh_count: 0
   ljh_i: f
   as long as ljh_i < n
-    ljh_p: ir_base + ljh_i * 16
+    ljh_p: ir_base + ljh_i * IR_ROW_BYTES
     ljh_w0: peek_i64(ljh_p,0)
     ljh_w1: peek_i64(ljh_p,8)
     if band(ljh_w0,255) is IROP_LD_LOC
@@ -23372,7 +23380,7 @@ lir_x_jhome f n:
                     poke_i32(arena + IR_LHOM_AT,ljh_s * 4,ljh_h)
                     ljh_k: f
                     as long as ljh_k < n
-                      ljh_q: ir_base + ljh_k * 16
+                      ljh_q: ir_base + ljh_k * IR_ROW_BYTES
                       if band(peek_i64(ljh_q,0),255) is IROP_LD_LOC
                         if band(bshr(peek_i64(ljh_q,8),8),16777215) - 1 is ljh_s
                           ljh_v: band(bshr(peek_i64(ljh_q,0),48),65535) + band(peek_i64(ljh_q,8),255) * 65536
@@ -23403,7 +23411,7 @@ lir_x_overstores f n:
     los_s: los_s + 1
   los_i: f
   as long as los_i < n
-    if band(peek_i64(ir_base + los_i * 16,0),255) is IROP_LEA_LOC
+    if band(peek_i64(ir_base + los_i * IR_ROW_BYTES,0),255) is IROP_LEA_LOC
       return n
     los_i: los_i + 1
   # Bit 1 records a later overwrite with no intervening local load.
@@ -23411,7 +23419,7 @@ lir_x_overstores f n:
   # the high spare byte is otherwise unused on these local stores.
   los_i: n - 1
   as long as los_i >= f
-    los_p: ir_base + los_i * 16
+    los_p: ir_base + los_i * IR_ROW_BYTES
     los_w0: peek_i64(los_p,0)
     los_w1: peek_i64(los_p,8)
     los_op: band(los_w0,255)
@@ -23436,7 +23444,7 @@ lir_x_overstores f n:
   los_out: f
   los_i: f
   as long as los_i < n
-    los_p: ir_base + los_i * 16
+    los_p: ir_base + los_i * IR_ROW_BYTES
     los_w0: peek_i64(los_p,0)
     los_w1: peek_i64(los_p,8)
     los_keep: 1
@@ -23445,8 +23453,8 @@ lir_x_overstores f n:
         los_keep: 0
     if los_keep is 1
       if los_i is not los_out
-        poke_i64(ir_base + los_out * 16,0,los_w0)
-        poke_i64(ir_base + los_out * 16,8,los_w1)
+        poke_i64(ir_base + los_out * IR_ROW_BYTES,0,los_w0)
+        poke_i64(ir_base + los_out * IR_ROW_BYTES,8,los_w1)
       los_out: los_out + 1
     los_i: los_i + 1
   if los_out is not n
@@ -23463,7 +23471,7 @@ lir_x_deadstores f n:
     lds_s: lds_s + 1
   lds_i: f
   as long as lds_i < n
-    lds_p: ir_base + lds_i * 16
+    lds_p: ir_base + lds_i * IR_ROW_BYTES
     lds_w0: peek_i64(lds_p,0)
     if band(lds_w0,255) is IROP_LEA_LOC
       return n
@@ -23475,7 +23483,7 @@ lir_x_deadstores f n:
   lds_out: f
   lds_i: f
   as long as lds_i < n
-    lds_p: ir_base + lds_i * 16
+    lds_p: ir_base + lds_i * IR_ROW_BYTES
     lds_w0: peek_i64(lds_p,0)
     lds_w1: peek_i64(lds_p,8)
     lds_keep: 1
@@ -23487,8 +23495,8 @@ lir_x_deadstores f n:
             lds_keep: 0
     if lds_keep is 1
       if lds_i is not lds_out
-        poke_i64(ir_base + lds_out * 16,0,lds_w0)
-        poke_i64(ir_base + lds_out * 16,8,lds_w1)
+        poke_i64(ir_base + lds_out * IR_ROW_BYTES,0,lds_w0)
+        poke_i64(ir_base + lds_out * IR_ROW_BYTES,8,lds_w1)
       lds_out: lds_out + 1
     lds_i: lds_i + 1
   if lds_out is not n
@@ -23504,7 +23512,7 @@ lir_x_features f n:
   lft_label: 0 - 1
   lft_i: f
   as long as lft_i < n
-    lft_w0: peek_i64(ir_base + lft_i * 16,0)
+    lft_w0: peek_i64(ir_base + lft_i * IR_ROW_BYTES,0)
     lft_op: band(lft_w0,255)
     lft_bits: bor(lft_bits,bshl(1,lft_op))
     if band(bshr(lft_w0,8),255) is TW_F64
@@ -23515,11 +23523,11 @@ lir_x_features f n:
       if band(bshr(lft_w0,16),F_CHK) is F_CHK
         lft_bits: bor(lft_bits,4611686018427387904)
     if lft_op is IROP_LABEL
-      lft_seen: band(bshr(peek_i64(ir_base + lft_i * 16,8),8),16777215)
+      lft_seen: band(bshr(peek_i64(ir_base + lft_i * IR_ROW_BYTES,8),8),16777215)
       if lft_seen > lft_label
         lft_label: lft_seen
     if lft_op is IROP_JMP or lft_op is IROP_BR
-      lft_target: band(bshr(peek_i64(ir_base + lft_i * 16,8),8),16777215)
+      lft_target: band(bshr(peek_i64(ir_base + lft_i * IR_ROW_BYTES,8),8),16777215)
       if lft_target <= lft_label
         lft_bits: bor(lft_bits,2305843009213693952)
     lft_i: lft_i + 1
@@ -23533,11 +23541,11 @@ lir_x_aconst v f row:
   lac_row: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
   if lac_row < f or lac_row >= row
     return 0 - 1
-  if band(peek_i64(ir_base + lac_row * 16,0),255) is not IROP_CONST_I
+  if band(peek_i64(ir_base + lac_row * IR_ROW_BYTES,0),255) is not IROP_CONST_I
     return 0 - 1
   return lac_row
 lir_x_acvalue row:
-  lac_p: ir_base + row * 16
+  lac_p: ir_base + row * IR_ROW_BYTES
   lac_w1: peek_i64(lac_p,8)
   if band(bshr(peek_i64(lac_p,0),16),F_SIDE) is F_SIDE
     return peek_i64(ir_side_base,(band(bshr(lac_w1,32),16777215) - 1) * 8)
@@ -23556,7 +23564,7 @@ lir_x_affine f n:
   dummy: lir_x_ivals(f,n)
   la_root: n - 1
   as long as la_root >= f
-    la_p: ir_base + la_root * 16
+    la_p: ir_base + la_root * IR_ROW_BYTES
     la_w0: peek_i64(la_p,0)
     la_w1: peek_i64(la_p,8)
     if band(la_w0,255) is 22
@@ -23567,8 +23575,8 @@ lir_x_affine f n:
       la_steps: 0
       la_x: 0
       as long as la_steps < 8
-        la_q0: peek_i64(ir_base + la_row * 16,0)
-        la_q1: peek_i64(ir_base + la_row * 16,8)
+        la_q0: peek_i64(ir_base + la_row * IR_ROW_BYTES,0)
+        la_q1: peek_i64(ir_base + la_row * IR_ROW_BYTES,8)
         if band(la_q0,255) is not 22
           leave
         if band(bshr(la_q0,24),16777215) is not la_block
@@ -23580,8 +23588,8 @@ lir_x_affine f n:
         la_mul: (peek_i32(arena + IR_VDEF_AT,la_v * 4) - 1)
         if la_mul < f or la_mul >= la_row
           leave
-        la_m0: peek_i64(ir_base + la_mul * 16,0)
-        la_m1: peek_i64(ir_base + la_mul * 16,8)
+        la_m0: peek_i64(ir_base + la_mul * IR_ROW_BYTES,0)
+        la_m1: peek_i64(ir_base + la_mul * IR_ROW_BYTES,8)
         if band(la_m0,255) is not 24
           leave
         if band(bshr(la_m0,24),16777215) is not la_block
@@ -23621,12 +23629,12 @@ lir_x_affine f n:
             la_w1: band(la_w1,255) + la_vm * 256 + bshl(la_vb,32)
             la_out: ips_put(arena + IPS_TMP,la_out,la_w0,la_w1)
           if not
-            la_out: ips_put(arena + IPS_TMP,la_out,peek_i64(ir_base + la_i * 16,0),peek_i64(ir_base + la_i * 16,8))
+            la_out: ips_put(arena + IPS_TMP,la_out,peek_i64(ir_base + la_i * IR_ROW_BYTES,0),peek_i64(ir_base + la_i * IR_ROW_BYTES,8))
           la_i: la_i + 1
         la_i: 0
         as long as la_i < la_out
-          poke_i64(ir_base + (f + la_i) * 16,0,peek_i64(arena + IPS_TMP,la_i * 16))
-          poke_i64(ir_base + (f + la_i) * 16,8,peek_i64(arena + IPS_TMP,la_i * 16 + 8))
+          poke_i64(ir_base + (f + la_i) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,la_i * 16))
+          poke_i64(ir_base + (f + la_i) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,la_i * 16 + 8))
           la_i: la_i + 1
         lir_iv_ok: 0
         return f + la_out
@@ -23668,7 +23676,7 @@ lir_x_record_flow f n alloc ptr bytes:
         poke_i64(lrf_in,lrf_b * 8,lrf_mask)
         lrf_i: f
         as long as lrf_i < n
-          lrf_q: ir_base + lrf_i * 16
+          lrf_q: ir_base + lrf_i * IR_ROW_BYTES
           lrf_w0: peek_i64(lrf_q,0)
           if band(bshr(lrf_w0,24),16777215) is lrf_b
             if lrf_i is alloc
@@ -23685,7 +23693,7 @@ lir_x_record_flow f n alloc ptr bytes:
       lrf_b: lrf_b + 1
   lrf_i: f
   as long as lrf_i < n
-    lrf_q: ir_base + lrf_i * 16
+    lrf_q: ir_base + lrf_i * IR_ROW_BYTES
     lrf_w0: peek_i64(lrf_q,0)
     lrf_b: band(bshr(lrf_w0,24),16777215)
     if peek_i32(arena + P3_CFG_843776,lrf_b * 4) is 1
@@ -23714,7 +23722,7 @@ lir_x_record_flow f n alloc ptr bytes:
 # must be written before its first read on this single straight-line path.
 # A positive result is the exact byte size, zero declines the optimization.
 lir_x_record f n row ptr:
-  lre_p: ir_base + row * 16
+  lre_p: ir_base + row * IR_ROW_BYTES
   lre_pk: band(bshr(peek_i64(lre_p,8),32),16777215) - 1
   if band(lre_pk,15) is not 1
     return 0
@@ -23733,7 +23741,7 @@ lir_x_record f n row ptr:
   lre_used: 0
   lre_i: f
   as long as lre_i < n
-    lre_q: ir_base + lre_i * 16
+    lre_q: ir_base + lre_i * IR_ROW_BYTES
     lre_w0: peek_i64(lre_q,0)
     lre_w1: peek_i64(lre_q,8)
     lre_op: band(lre_w0,255)
@@ -23783,7 +23791,7 @@ lir_x_record f n row ptr:
         if lre_base is ptr
           if lre_i <= row
             return 0
-          lre_ab: band(bshr(peek_i64(ir_base + row * 16,0),24),16777215)
+          lre_ab: band(bshr(peek_i64(ir_base + row * IR_ROW_BYTES,0),24),16777215)
           lre_ub: band(bshr(lre_w0,24),16777215)
           if lir_x_dominates(lre_ab,lre_ub) is 0
             return 0
@@ -23823,7 +23831,7 @@ lir_x_record f n row ptr:
       return 0
   return lre_size
 lir_x_record_set row op d a:
-  lrs_p: ir_base + row * 16
+  lrs_p: ir_base + row * IR_ROW_BYTES
   lrs_block: band(bshr(peek_i64(lrs_p,0),24),16777215)
   lrs_w0: op + TW_I64 * 256 + lrs_block * 16777216
   lrs_w0: bor(lrs_w0,bshl(band(d,65535),48))
@@ -23851,7 +23859,7 @@ lir_x_records f n:
   lrp_calls: 0
   lrp_scan: f
   as long as lrp_scan < n
-    lrp_at: ir_base + lrp_scan * 16
+    lrp_at: ir_base + lrp_scan * IR_ROW_BYTES
     if band(peek_i64(lrp_at,0),255) is IROP_CALL
       if band(bshr(peek_i64(lrp_at,8),8),16777215) - 1 is lrp_alloc
         lrp_calls: lrp_calls + 1
@@ -23862,7 +23870,7 @@ lir_x_records f n:
   dummy: lir_x_argscan(f,n)
   lrp_i: f
   as long as lrp_i < n
-    lrp_p: ir_base + lrp_i * 16
+    lrp_p: ir_base + lrp_i * IR_ROW_BYTES
     lrp_w0: peek_i64(lrp_p,0)
     lrp_w1: peek_i64(lrp_p,8)
     if band(lrp_w0,255) is IROP_CALL
@@ -23880,7 +23888,7 @@ lir_x_records f n:
             lrp_j: lrp_j + 1
           lrp_j: lrp_i + 1
           as long as lrp_j < n
-            lrp_q: ir_base + lrp_j * 16
+            lrp_q: ir_base + lrp_j * IR_ROW_BYTES
             lrp_q0: peek_i64(lrp_q,0)
             lrp_q1: peek_i64(lrp_q,8)
             lrp_op: band(lrp_q0,255)
@@ -23918,7 +23926,7 @@ ips_record_entry f n target:
   ire_first: 1
   ire_i: f
   as long as ire_i < n
-    ire_p: ir_base + ire_i * 16
+    ire_p: ir_base + ire_i * IR_ROW_BYTES
     ire_op: band(peek_i64(ire_p,0),255)
     if ire_op is IROP_CALL
       ire_id: band(bshr(peek_i64(ire_p,8),8),16777215) - 1
@@ -23960,7 +23968,7 @@ ips_record_summary f n:
   irs_i: f
   irs_first: 1
   as long as irs_i < n
-    irs_p: ir_base + irs_i * 16
+    irs_p: ir_base + irs_i * IR_ROW_BYTES
     irs_w0: peek_i64(irs_p,0)
     irs_w1: peek_i64(irs_p,8)
     irs_op: band(irs_w0,255)
@@ -23987,10 +23995,10 @@ ips_record_summary f n:
   dummy: lir_x_ivals(f,n)
   dummy: lir_x_argscan(f,n)
   if irs_mark >= 0
-    poke_i64(ir_base + irs_mark * 16,0,irs_markword - IROP_CALL + IROP_ENTER)
+    poke_i64(ir_base + irs_mark * IR_ROW_BYTES,0,irs_markword - IROP_CALL + IROP_ENTER)
   irs_size: lir_x_record(f,n,irs_row,irs_ptr)
   if irs_mark >= 0
-    poke_i64(ir_base + irs_mark * 16,0,irs_markword)
+    poke_i64(ir_base + irs_mark * IR_ROW_BYTES,0,irs_markword)
   if irs_size > 0
     return ips_save(f,n,1)
   return 0
@@ -24004,7 +24012,7 @@ lir_x_deadbranches f n:
   ldb_changed: 0
   ldb_i: f
   as long as ldb_i < n
-    ldb_p: ir_base + ldb_i * 16
+    ldb_p: ir_base + ldb_i * IR_ROW_BYTES
     ldb_w0: peek_i64(ldb_p,0)
     ldb_w1: peek_i64(ldb_p,8)
     ldb_keep: 1
@@ -24058,20 +24066,20 @@ lir_x_deadbranches f n:
   ldb_out: ldb_compact
   ldb_i: 0
   as long as ldb_i < ldb_out
-    poke_i64(ir_base + (f + ldb_i) * 16,0,peek_i64(arena + IPS_TMP,ldb_i * 16))
-    poke_i64(ir_base + (f + ldb_i) * 16,8,peek_i64(arena + IPS_TMP,ldb_i * 16 + 8))
+    poke_i64(ir_base + (f + ldb_i) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,ldb_i * 16))
+    poke_i64(ir_base + (f + ldb_i) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,ldb_i * 16 + 8))
     ldb_i: ldb_i + 1
   n: f + ldb_out
   dummy: ips_recfg(f,n)
   ldb_out: f
   ldb_i: f
   as long as ldb_i < n
-    ldb_p: ir_base + ldb_i * 16
+    ldb_p: ir_base + ldb_i * IR_ROW_BYTES
     ldb_w0: peek_i64(ldb_p,0)
     ldb_b: band(bshr(ldb_w0,24),16777215)
     if peek_i32(arena + P3_CFG_843776 + ldb_b * 4,0) is 1
-      poke_i64(ir_base + ldb_out * 16,0,ldb_w0)
-      poke_i64(ir_base + ldb_out * 16,8,peek_i64(ldb_p,8))
+      poke_i64(ir_base + ldb_out * IR_ROW_BYTES,0,ldb_w0)
+      poke_i64(ir_base + ldb_out * IR_ROW_BYTES,8,peek_i64(ldb_p,8))
       ldb_out: ldb_out + 1
     ldb_i: ldb_i + 1
   dummy: ips_recfg(f,ldb_out)
@@ -24105,7 +24113,7 @@ lir_x_textlife f n:
   ltl_read: 0 - 1
   ltl_i: f
   as long as ltl_i < n
-    ltl_p: ir_base + ltl_i * 16
+    ltl_p: ir_base + ltl_i * IR_ROW_BYTES
     ltl_w0: peek_i64(ltl_p,0)
     ltl_w1: peek_i64(ltl_p,8)
     ltl_op: band(ltl_w0,255)
@@ -24134,7 +24142,7 @@ lir_x_textlife f n:
           ltl_r: lir_x_vdef(ltl_v)
           if ltl_r < f or ltl_r >= ltl_i
             return n
-          if band(peek_i64(ir_base + ltl_r * 16,0),255) is not IROP_LEA_GLOB
+          if band(peek_i64(ir_base + ltl_r * IR_ROW_BYTES,0),255) is not IROP_LEA_GLOB
             return n
           ltl_k: peek_i32(arena + IR_ARG_PV,ltl_k * 4) - 1
           ltl_j: ltl_j + 1
@@ -24147,7 +24155,7 @@ lir_x_textlife f n:
     return n
   ltl_i: f
   as long as ltl_i < n
-    ltl_p: ir_base + ltl_i * 16
+    ltl_p: ir_base + ltl_i * IR_ROW_BYTES
     ltl_w0: peek_i64(ltl_p,0)
     ltl_w1: peek_i64(ltl_p,8)
     ltl_op: band(ltl_w0,255)
@@ -24177,17 +24185,17 @@ lir_x_textlife f n:
             ltl_ar: lir_x_vdef(ltl_av)
             if ltl_ar < f or ltl_ar >= ltl_i
               return n
-            if band(peek_i64(ir_base + ltl_ar * 16,0),255) is not IROP_LEA_GLOB
+            if band(peek_i64(ir_base + ltl_ar * IR_ROW_BYTES,0),255) is not IROP_LEA_GLOB
               return n
         ltl_k: peek_i32(arena + IR_ARG_PV,ltl_k * 4) - 1
         ltl_j: ltl_j - 1
     ltl_i: ltl_i + 1
   if ltl_read < 0
     return n
-  ltl_prev: band(bshr(peek_i64(ir_base + ltl_alloc * 16,0),24),16777215)
+  ltl_prev: band(bshr(peek_i64(ir_base + ltl_alloc * IR_ROW_BYTES,0),24),16777215)
   ltl_i: ltl_alloc + 1
   as long as ltl_i < ltl_read
-    ltl_p: ir_base + ltl_i * 16
+    ltl_p: ir_base + ltl_i * IR_ROW_BYTES
     ltl_w0: peek_i64(ltl_p,0)
     ltl_op: band(ltl_w0,255)
     ltl_blk: band(bshr(ltl_w0,24),16777215)
@@ -24204,9 +24212,9 @@ lir_x_textlife f n:
     if ltl_op is IROP_JMP
       if ltl_i + 1 >= ltl_read
         return n
-      if band(peek_i64(ir_base + (ltl_i + 1) * 16,0),255) is not IROP_LABEL
+      if band(peek_i64(ir_base + (ltl_i + 1) * IR_ROW_BYTES,0),255) is not IROP_LABEL
         return n
-      if band(bshr(peek_i64(ltl_p,8),8),16777215) is not band(bshr(peek_i64(ir_base + (ltl_i + 1) * 16,8),8),16777215)
+      if band(bshr(peek_i64(ltl_p,8),8),16777215) is not band(bshr(peek_i64(ir_base + (ltl_i + 1) * IR_ROW_BYTES,8),8),16777215)
         return n
       ltl_ok: 1
     if ltl_op is IROP_LD_LOC or ltl_op is IROP_CONST_I or ltl_op is IROP_MOV
@@ -24232,8 +24240,8 @@ lir_x_textlife f n:
   ltl_out: 0
   ltl_i: f
   as long as ltl_i < n
-    ltl_w0: peek_i64(ir_base + ltl_i * 16,0)
-    ltl_w1: peek_i64(ir_base + ltl_i * 16,8)
+    ltl_w0: peek_i64(ir_base + ltl_i * IR_ROW_BYTES,0)
+    ltl_w1: peek_i64(ir_base + ltl_i * IR_ROW_BYTES,8)
     ltl_out: ips_put(arena + IPS_TMP,ltl_out,ltl_w0,ltl_w1)
     if ltl_i is ltl_read
       ltl_blk: band(bshr(ltl_w0,24),16777215)
@@ -24244,8 +24252,8 @@ lir_x_textlife f n:
     ltl_i: ltl_i + 1
   ltl_i: 0
   as long as ltl_i < ltl_out
-    poke_i64(ir_base + (f + ltl_i) * 16,0,peek_i64(arena + IPS_TMP,ltl_i * 16))
-    poke_i64(ir_base + (f + ltl_i) * 16,8,peek_i64(arena + IPS_TMP,ltl_i * 16 + 8))
+    poke_i64(ir_base + (f + ltl_i) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,ltl_i * 16))
+    poke_i64(ir_base + (f + ltl_i) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,ltl_i * 16 + 8))
     ltl_i: ltl_i + 1
   lir_iv_ok: 0
   return f + ltl_out
@@ -24266,7 +24274,7 @@ lir_x_localdse f n:
     return n
   ldl_i: f
   as long as ldl_i < n
-    ldl_scanop: band(peek_i64(ir_base + ldl_i * 16,0),255)
+    ldl_scanop: band(peek_i64(ir_base + ldl_i * IR_ROW_BYTES,0),255)
     if ldl_scanop is IROP_LEA_LOC or ldl_scanop is IROP_MEM_ST
       # Memory idioms still use local stores as their canonical anchors.
       return n
@@ -24286,7 +24294,7 @@ lir_x_localdse f n:
     ldl_i: ldl_i + 8
   ldl_i: f
   as long as ldl_i < n
-    ldl_p: ir_base + ldl_i * 16
+    ldl_p: ir_base + ldl_i * IR_ROW_BYTES
     ldl_w0: peek_i64(ldl_p,0)
     ldl_w1: peek_i64(ldl_p,8)
     ldl_op: band(ldl_w0,255)
@@ -24338,7 +24346,7 @@ lir_x_localdse f n:
   ldl_i: n - 1
   ldl_removed: 0
   as long as ldl_i >= f
-    ldl_p: ir_base + ldl_i * 16
+    ldl_p: ir_base + ldl_i * IR_ROW_BYTES
     ldl_w0: peek_i64(ldl_p,0)
     ldl_w1: peek_i64(ldl_p,8)
     ldl_op: band(ldl_w0,255)
@@ -24366,11 +24374,11 @@ lir_x_localdse f n:
   ldl_i: f
   ldl_end: f
   as long as ldl_i < n
-    ldl_p: ir_base + ldl_i * 16
+    ldl_p: ir_base + ldl_i * IR_ROW_BYTES
     ldl_w0: peek_i64(ldl_p,0)
     if band(ldl_w0,255) is not 0
-      poke_i64(ir_base + ldl_end * 16,0,ldl_w0)
-      poke_i64(ir_base + ldl_end * 16,8,peek_i64(ldl_p,8))
+      poke_i64(ir_base + ldl_end * IR_ROW_BYTES,0,ldl_w0)
+      poke_i64(ir_base + ldl_end * IR_ROW_BYTES,8,peek_i64(ldl_p,8))
       ldl_end: ldl_end + 1
     ldl_i: ldl_i + 1
   lir_iv_ok: 0
@@ -24413,11 +24421,11 @@ optimize_prefix:
 lir_x_coldblocks f n:
   if n - f < 24 or n - f > 512 or cfg_n > 64
     return 0
-  if band(peek_i64(ir_base + (n - 1) * 16,0),255) is not IROP_RET
+  if band(peek_i64(ir_base + (n - 1) * IR_ROW_BYTES,0),255) is not IROP_RET
     return 0
   lcb_i: f + 1
   as long as lcb_i < n and lcb_i < f + 32
-    lcb_p: ir_base + lcb_i * 16
+    lcb_p: ir_base + lcb_i * IR_ROW_BYTES
     lcb_w0: peek_i64(lcb_p,0)
     lcb_w1: peek_i64(lcb_p,8)
     if band(lcb_w0,255) is IROP_BR
@@ -24435,10 +24443,10 @@ lir_x_coldblocks f n:
       lcb_j: lcb_i + 1
       lcb_ret: 0
       as long as lcb_j < n and lcb_j <= lcb_i + 12
-        lcb_q0: peek_i64(ir_base + lcb_j * 16,0)
+        lcb_q0: peek_i64(ir_base + lcb_j * IR_ROW_BYTES,0)
         lcb_op: band(lcb_q0,255)
         if lcb_op is IROP_LABEL
-          if band(bshr(peek_i64(ir_base + lcb_j * 16,8),8),16777215) is not lcb_hot
+          if band(bshr(peek_i64(ir_base + lcb_j * IR_ROW_BYTES,8),8),16777215) is not lcb_hot
             return 0
           leave
         if lcb_op is IROP_BR or lcb_op is IROP_JMP
@@ -24455,35 +24463,35 @@ lir_x_coldblocks f n:
       # No independent branch may enter the block being moved.
       lcb_k: f
       as long as lcb_k < n
-        lcb_q0: peek_i64(ir_base + lcb_k * 16,0)
+        lcb_q0: peek_i64(ir_base + lcb_k * IR_ROW_BYTES,0)
         lcb_op: band(lcb_q0,255)
         if lcb_op is IROP_BR or lcb_op is IROP_JMP
-          if band(bshr(peek_i64(ir_base + lcb_k * 16,8),8),16777215) is lcb_cold
+          if band(bshr(peek_i64(ir_base + lcb_k * IR_ROW_BYTES,8),8),16777215) is lcb_cold
             return 0
         lcb_k: lcb_k + 1
       lcb_out: 0
       lcb_k: f
       as long as lcb_k < lcb_i - 1
-        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * IR_ROW_BYTES,0),peek_i64(ir_base + lcb_k * IR_ROW_BYTES,8))
         lcb_k: lcb_k + 1
       lcb_new0: lcb_w0 + (F_IFNZ - F_IFZ) * 65536
       lcb_new1: lcb_w1 - lcb_hot * 256 + lcb_cold * 256
       lcb_out: ips_put(arena + IPS_TMP,lcb_out,lcb_new0,lcb_new1)
       lcb_k: lcb_j
       as long as lcb_k < n
-        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * IR_ROW_BYTES,0),peek_i64(ir_base + lcb_k * IR_ROW_BYTES,8))
         lcb_k: lcb_k + 1
       lcb_out: ips_put(arena + IPS_TMP,lcb_out,lcb_label0,lcb_label1)
       lcb_k: lcb_i + 1
       as long as lcb_k < lcb_j
-        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * 16,0),peek_i64(ir_base + lcb_k * 16,8))
+        lcb_out: ips_put(arena + IPS_TMP,lcb_out,peek_i64(ir_base + lcb_k * IR_ROW_BYTES,0),peek_i64(ir_base + lcb_k * IR_ROW_BYTES,8))
         lcb_k: lcb_k + 1
       if lcb_out is not n - f
         return 0
       lcb_k: 0
       as long as lcb_k < lcb_out
-        poke_i64(ir_base + (f + lcb_k) * 16,0,peek_i64(arena + IPS_TMP,lcb_k * 16))
-        poke_i64(ir_base + (f + lcb_k) * 16,8,peek_i64(arena + IPS_TMP,lcb_k * 16 + 8))
+        poke_i64(ir_base + (f + lcb_k) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,lcb_k * 16))
+        poke_i64(ir_base + (f + lcb_k) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,lcb_k * 16 + 8))
         lcb_k: lcb_k + 1
       dummy: ips_recfg(f,n)
       lir_iv_ok: 0
@@ -24502,7 +24510,7 @@ lir_x_bl_inv value head:
     return 0
   if blv_row < head
     return 1
-  return band(bshr(peek_i64(ir_base + blv_row * 16,8),56),255) is 2
+  return band(bshr(peek_i64(ir_base + blv_row * IR_ROW_BYTES,8),56),255) is 2
 lir_x_breadth_licm f n:
   if n - f < 24 or n - f > 512 or cfg_n > 8
     return 0
@@ -24511,16 +24519,16 @@ lir_x_breadth_licm f n:
   bl_label: 0 - 1
   bl_i: f
   as long as bl_i < n
-    bl_w0: peek_i64(ir_base + bl_i * 16,0)
+    bl_w0: peek_i64(ir_base + bl_i * IR_ROW_BYTES,0)
     bl_op: band(bl_w0,255)
     if bl_op is IROP_LEA_LOC or bl_op is IROP_CALL
       return 0
     if bl_op is IROP_JMP
-      bl_target: band(bshr(peek_i64(ir_base + bl_i * 16,8),8),16777215)
+      bl_target: band(bshr(peek_i64(ir_base + bl_i * IR_ROW_BYTES,8),8),16777215)
       bl_j: f
       as long as bl_j < bl_i
-        if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_LABEL
-          if band(bshr(peek_i64(ir_base + bl_j * 16,8),8),16777215) is bl_target
+        if band(peek_i64(ir_base + bl_j * IR_ROW_BYTES,0),255) is IROP_LABEL
+          if band(bshr(peek_i64(ir_base + bl_j * IR_ROW_BYTES,8),8),16777215) is bl_target
             if bl_back >= 0
               return 0
             bl_head: bl_j
@@ -24534,16 +24542,16 @@ lir_x_breadth_licm f n:
   bl_branches: 0
   bl_i: f
   as long as bl_i < n
-    bl_w0: peek_i64(ir_base + bl_i * 16,0)
+    bl_w0: peek_i64(ir_base + bl_i * IR_ROW_BYTES,0)
     bl_op: band(bl_w0,255)
     if bl_op is IROP_BR or bl_op is IROP_JMP
-      bl_target: band(bshr(peek_i64(ir_base + bl_i * 16,8),8),16777215)
+      bl_target: band(bshr(peek_i64(ir_base + bl_i * IR_ROW_BYTES,8),8),16777215)
       if bl_target is bl_label and bl_i is not bl_back
         return 0
       bl_j: bl_head + 1
       as long as bl_j < bl_back
-        if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_LABEL
-          if band(bshr(peek_i64(ir_base + bl_j * 16,8),8),16777215) is bl_target
+        if band(peek_i64(ir_base + bl_j * IR_ROW_BYTES,0),255) is IROP_LABEL
+          if band(bshr(peek_i64(ir_base + bl_j * IR_ROW_BYTES,8),8),16777215) is bl_target
             return 0
         bl_j: bl_j + 1
       if bl_i >= bl_head and bl_i < bl_back
@@ -24558,7 +24566,7 @@ lir_x_breadth_licm f n:
   bl_count: 0
   bl_work: 0
   as long as bl_i < bl_back
-    bl_p: ir_base + bl_i * 16
+    bl_p: ir_base + bl_i * IR_ROW_BYTES
     bl_w0: peek_i64(bl_p,0)
     bl_w1: peek_i64(bl_p,8)
     bl_op: band(bl_w0,255)
@@ -24576,9 +24584,9 @@ lir_x_breadth_licm f n:
         bl_ok: 1
         bl_j: bl_head
         as long as bl_j <= bl_back
-          if band(peek_i64(ir_base + bl_j * 16,0),255) is IROP_ST_LOC
-            bl_store0: peek_i64(ir_base + bl_j * 16,0)
-            bl_store1: peek_i64(ir_base + bl_j * 16,8)
+          if band(peek_i64(ir_base + bl_j * IR_ROW_BYTES,0),255) is IROP_ST_LOC
+            bl_store0: peek_i64(ir_base + bl_j * IR_ROW_BYTES,0)
+            bl_store1: peek_i64(ir_base + bl_j * IR_ROW_BYTES,8)
             bl_slot: band(bshr(bl_store0,48),65535) + band(bl_store1,255) * 65536
             if bl_slot is bl_a
               bl_ok: 0
@@ -24593,15 +24601,15 @@ lir_x_breadth_licm f n:
   bl_out: 0
   bl_i: f
   as long as bl_i < bl_head
-    bl_out: ips_put(arena + IPS_TMP,bl_out,peek_i64(ir_base + bl_i * 16,0),peek_i64(ir_base + bl_i * 16,8))
+    bl_out: ips_put(arena + IPS_TMP,bl_out,peek_i64(ir_base + bl_i * IR_ROW_BYTES,0),peek_i64(ir_base + bl_i * IR_ROW_BYTES,8))
     bl_i: bl_i + 1
-  bl_pre: band(bshr(peek_i64(ir_base + (bl_head - 1) * 16,0),24),16777215)
+  bl_pre: band(bshr(peek_i64(ir_base + (bl_head - 1) * IR_ROW_BYTES,0),24),16777215)
   bl_phase: 0
   as long as bl_phase < 2
     bl_i: bl_head
     as long as bl_i < n
-      bl_w0: peek_i64(ir_base + bl_i * 16,0)
-      bl_w1: peek_i64(ir_base + bl_i * 16,8)
+      bl_w0: peek_i64(ir_base + bl_i * IR_ROW_BYTES,0)
+      bl_w1: peek_i64(ir_base + bl_i * IR_ROW_BYTES,8)
       bl_mark: 0
       if band(bshr(bl_w1,56),255) is 2
         bl_w1: bl_w1 - 144115188075855872
@@ -24617,8 +24625,8 @@ lir_x_breadth_licm f n:
     return 0
   bl_i: 0
   as long as bl_i < bl_out
-    poke_i64(ir_base + (f + bl_i) * 16,0,peek_i64(arena + IPS_TMP,bl_i * 16))
-    poke_i64(ir_base + (f + bl_i) * 16,8,peek_i64(arena + IPS_TMP,bl_i * 16 + 8))
+    poke_i64(ir_base + (f + bl_i) * IR_ROW_BYTES,0,peek_i64(arena + IPS_TMP,bl_i * 16))
+    poke_i64(ir_base + (f + bl_i) * IR_ROW_BYTES,8,peek_i64(arena + IPS_TMP,bl_i * 16 + 8))
     bl_i: bl_i + 1
   if bl_move is 1
     dummy: ips_recfg(f,n)
@@ -24767,7 +24775,7 @@ definite_assignment:
   da_truth: da_choice + cfg_n * 8
   da_i: ir_fn_start
   as long as da_i < ir_n
-    da_p: ir_base + da_i * 16
+    da_p: ir_base + da_i * IR_ROW_BYTES
     da_w0: peek_i64(da_p,0)
     da_w1: peek_i64(da_p,8)
     da_op: band(da_w0,255)
@@ -24877,7 +24885,7 @@ definite_assignment:
   # IN is now scratch for the per-block, statement-ordered transfer.
   da_i: ir_fn_start
   as long as da_i < ir_n
-    da_p: ir_base + da_i * 16
+    da_p: ir_base + da_i * IR_ROW_BYTES
     da_w0: peek_i64(da_p,0)
     da_w1: peek_i64(da_p,8)
     da_op: band(da_w0,255)
@@ -25219,7 +25227,7 @@ p3_job_begin:
     return 0
   p3jb_i: ir_fn_start
   as long as p3jb_i < ir_body_n
-    p3jb_w: peek_i64(ir_base + p3jb_i * 16,0)
+    p3jb_w: peek_i64(ir_base + p3jb_i * IR_ROW_BYTES,0)
     if band(bshr(p3jb_w,8),255) is TW_F64
       return 0
     if band(p3jb_w,255) >= IROP_FADD and band(p3jb_w,255) <= IROP_FEQ
@@ -32173,7 +32181,7 @@ z1_entry_ir first last:
   returned: 0
   idx: first
   as long as idx < last
-    row: ir_base + idx * 16
+    row: ir_base + idx * IR_ROW_BYTES
     w0: peek_i64(row,0)
     w1: peek_i64(row,8)
     op: band(w0,255)
