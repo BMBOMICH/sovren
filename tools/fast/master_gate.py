@@ -1818,7 +1818,7 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
     cc = ROOT / "compilers/linux/compiler"
     if not cc.is_file():
         return FAIL, "compilers/linux/compiler missing"
-    lines = ["use tls", "main:", "    b: _sov_heap_alloc(512)", "    o: _sov_heap_alloc(64)"]
+    lines = ["use tls", "main:", "    tc: tl_context_new()", "    b: _sov_heap_alloc(512)", "    o: _sov_heap_alloc(64)"]
     share = b"\x00\x1d\x00\x20" + bytes(range(32))
     def sh(ver=b"\x03\x03", ext=None, sentinel=None, keylen=32, trunc=0):
         if ext is None:
@@ -1839,8 +1839,8 @@ def c_wave5_tls_pkix(tmp: Path) -> tuple[str, str]:
         lines.append("    # " + name)
         for j, x in enumerate(hs):
             lines.append(f"    poke_byte(b, {j}, {x})")
-        lines.append(f"    print tl13_sh_parse(b, {len(hs)}, o)")
-    lines.append("    return 0")
+        lines.append(f"    print tl13_sh_parse(tc, b, {len(hs)}, o)")
+    lines.extend(("    tl_context_free(tc)", "    return 0"))
     src = tmp / "wave5-tls-parse.sov"
     img = tmp / "wave5-tls-parse.bin"
     write_fixture(src, "\n".join(lines) + "\n")
