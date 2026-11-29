@@ -2,10 +2,16 @@
 #define RT_BASE gs:[8]
 #define RT_OFF gs:[16]
 #define RT_LAST gs:[40]
+#define RT_OWNED gs:[168]
+#define RT_SECRET gs:[152]
+#define RT_OVER_COUNT gs:[208]
 #else
 #define RT_BASE [rip+rt_base]
 #define RT_OFF [rip+rt_off]
 #define RT_LAST [rip+rt_last]
+#define RT_OWNED [rip+rt_free_span]
+#define RT_SECRET [rip+rt_secret_mode]
+#define RT_OVER_COUNT [rip+rt_over_count]
 #endif
 .intel_syntax noprefix
 .text
@@ -100,38 +106,39 @@ smallfree:
     endbr64
     test rdi,rdi
     jz .Lfzero
-    test dil,15
+    cmp qword ptr RT_SECRET,0
+    jne .Lfslow
+    mov rax,RT_BASE
+    test rax,rax
+    jz .Lfslow
+    # Independent registry provenance precedes any supplied-header read.
+    # Registry relocation/removal invalidates this per-thread cache.
+    mov rdx,RT_OWNED
+    test rdx,rdx
+    jz .Lfslow
+    cmp qword ptr [rdx+16],1
+    jne .Lfslow
+    mov rcx,rdi
+    sub rcx,[rdx]
+    sub rcx,32
+    cmp rcx,65472
+    ja .Lfslow
+    test ecx,63
     jnz .Lfslow
-    mov rax,RT_BASE
-    test rax,rax
-    jz .Lfslow
-    push rdi
-    call _sov_block_owned
-    pop rdi
-    test rax,rax
-    jz .Lfslow
-    mov rax,RT_BASE
     mov r8,[rip+RT_MAGIC]
     cmp [rdi-8],r8
     jne .Lfslow
-    mov rcx,[rdi-24]
-    cmp rcx,1
-    ja .Lfslow
-    mov edx,16
-    shl rdx,cl
-    cmp [rdi-32],rdx
+    cmp qword ptr [rdi-24],1
     jne .Lfslow
-    pxor xmm0,xmm0
-    movdqu [rdi],xmm0
-    test ecx,ecx
-    jz .Lfwiped
-    movdqu [rdi+16],xmm0
-.Lfwiped:
+    cmp qword ptr [rdi-32],32
+    jne .Lfslow
+    # Ordinary payloads are intentionally retained; secret frees use the
+    # checked source path, which wipes and retires registered live ranges.
     mov r8,[rip+RT_MAGIC_DEAD]
     mov [rdi-8],r8
-    mov rdx,[rax+rcx*8]
+    mov rdx,[rax+8]
     mov [rdi-16],rdx
-    mov [rax+rcx*8],rdi
+    mov [rax+8],rdi
     cmp RT_LAST,rdi
     jne .Lfzero
     mov qword ptr RT_LAST,0
@@ -167,6 +174,8 @@ smalllen:
 .global smallalloc
 smallalloc:
     endbr64
+    test rdi,rdi
+    js .Laslow
     cmp rdi,256
     jg .Laslow
     mov rax,RT_BASE
@@ -750,7 +759,7 @@ dictget:
 .global smallkeep
 smallkeep:
     endbr64
-    cmp qword ptr [rip+rt_over_count],0
+    cmp qword ptr RT_OVER_COUNT,0
     jne .Lkeepslow
     cmp rdi,RT_BASE
     jl .Lkeepzero

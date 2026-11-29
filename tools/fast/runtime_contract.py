@@ -173,15 +173,44 @@ main:
                                      ('bad-unmapped', '4096', 72),
                                      ('bad-interior', 'p + 8', 71)]:
                 case(name, 'target: 0\nmain:\n    p: _sov_alloc(32)\n    _sov_free(' + expr + ')\n', code=code, flags=('--unsafe',))
-            case('free-wipes', '''main:
+            case('nonsecret-free-retains-payload-and-reuses', '''main:
     p: _sov_heap_alloc(32)
+    poke_i64(p,0,165)
+    _sov_free(p)
+    q: _sov_heap_alloc(32)
+    print p is q
+    print peek_i64(q,0)
+    return 0
+''', b'1\n165\n', flags=('--unsafe',))
+            case('secret-free-wipes-and-retires', '''main:
+    p: _sov_heap_alloc(32)
+    _sov_secret_lockdown(p,32)
     poke_i64(p,0,165)
     poke_i64(p,8,165)
     _sov_free(p)
     print peek_i64(p,0)
     print peek_i64(p,8)
+    print _sov_secret_active()
     return 0
-''', b'0\n0\n', flags=('--unsafe',))
+''', b'0\n0\n0\n', flags=('--unsafe',))
+            case('nonsecret-scope-retains-payload', '''main:
+    _sov_arena_save()
+    p: _sov_bump_alloc(32)
+    poke_i64(p,0,165)
+    _sov_arena_restore()
+    print peek_i64(p,0)
+    return 0
+''', b'165\n', flags=('--unsafe',))
+            if args.lane == 'x86':
+                case('secret-scope-wipes', '''main:
+    _sov_arena_save()
+    p: _sov_bump_alloc(32)
+    _sov_secret_lockdown(p,32)
+    poke_i64(p,0,165)
+    _sov_arena_restore()
+    print peek_i64(p,0)
+    return 0
+''', b'0\n', flags=('--unsafe',))
             case('clear-active-stack-and-heap', """main:
     value: 165
     p: _sov_bump_alloc(32)
@@ -451,6 +480,12 @@ main:
     _sov_free(p)
     return 0
 """, f'1\n1\n{len(lock)}\n'.encode(), flags=('--unsafe','--allow-fs'))
+            case('wait-error-preserves-negative-syscall', '''use sys
+main:
+    status: sys_wait(0 - 1)
+    print status < 0
+    return 0
+''', b'1\n', flags=('--unsafe',))
             case('fork-cannot-drop-parent-lock', f"""use lock
 main:
     print lock_take("{lock}")
