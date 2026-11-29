@@ -776,6 +776,7 @@ in_buf: 0
 # scratch base pointers, set once in core_init
 ir_base: 0
 cfg_base: 0
+cfg_succ: 0
 ssa_base: 0
 ir_side_base: 0
 #-- byte emitters --
@@ -833,6 +834,12 @@ core_init:
   ir_base: arena + IR_AT
   ir_side_base: arena + IR_SIDE_AT
   cfg_base: arena + CFG_AT
+  # The 2048 four-successor rows occupy 32 KiB. They must not overlap the
+  # count table at CFG_AT+16384 when a match crosses block 1023.
+  cfg_succ: syscall(222,0,CFG_MAX * 16,3,34,0 - 1,0)
+  if cfg_succ < 0
+    return 1
+  dummy: syscall(233,cfg_succ,CFG_MAX * 16,15,0,0,0)
   ssa_base: arena + SSA_AT
   ir_n: 0
   dbuf: arena + DBUF_AT
@@ -1246,8 +1253,11 @@ loc_grow:
   loc_gen: loc_gen + 1
   lg_i: 0
   as long as lg_i < loc_n
-    if loc_bind(peek_i64(loc_ptr,lg_i * 8),peek_i64(loc_len,lg_i * 8),lg_i) is 0
-      return 0
+    # Hidden invocation/ownership slots have no source name. Rehashing them
+    # fills one zero-length probe chain and hides later named locals.
+    if peek_i64(loc_len,lg_i * 8) > 0
+      if loc_bind(peek_i64(loc_ptr,lg_i * 8),peek_i64(loc_len,lg_i * 8),lg_i) is 0
+        return 0
     lg_i: lg_i + 1
   return 0
 loc_new p n:
@@ -2734,7 +2744,7 @@ cfg_edge a b:
   si: 0
   sc0: peek_i32(cfg_base + 16384 + a * 4,0)
   as long as si < sc0
-    if peek_i32(cfg_base + a * 16 + si * 4,0) is b 
+    if peek_i32(cfg_succ + a * 16 + si * 4,0) is b 
          return 0
     si: si + 1
   if cfg_en >= CFG_EMAX
@@ -2746,7 +2756,7 @@ cfg_edge a b:
   poke_i32(cfg_base + 24576 + b * 4,0,cfg_en)
   sc: peek_i32(cfg_base + 16384 + a * 4,0)
   if sc < 4
-    poke_i32(cfg_base + a * 16 + sc * 4,0,b)
+    poke_i32(cfg_succ + a * 16 + sc * 4,0,b)
     poke_i32(cfg_base + 16384 + a * 4,0,sc + 1)
   if not 
        cfg_ok: 0
@@ -2803,7 +2813,7 @@ cfg_rpo:
     sc: peek_i32(cfg_base + 16384 + b * 4,0)
     if si < sc
       poke_i32(cfg_base + 860160 + b * 4,0,si + 1)
-      s: peek_i32(cfg_base + b * 16 + si * 4,0)
+      s: peek_i32(cfg_succ + b * 16 + si * 4,0)
       if peek_i32(cfg_base + 843776 + s * 4,0) is 0
         poke_i32(cfg_base + 843776 + s * 4,0,1)
         poke_i32(cfg_base + 851968 + top * 4,0,s)
@@ -3013,7 +3023,7 @@ cfg_dump:
     print sc
     si: 0
     as long as si < sc
-      print peek_i32(cfg_base + b * 16 + si * 4,0)
+      print peek_i32(cfg_succ + b * 16 + si * 4,0)
       si: si + 1
     b: b + 1
   b: 0
@@ -5712,6 +5722,7 @@ st_match q lim:
     return lim
   mxo_d: mx_depth
   mxo_st: arena + MX_STATE + mxo_d * 160
+  mxo_cap: 64
   mxo_as: arena + MX_ARMS + mxo_d * 4096
   mxo_hs: arena + MX_HOLES + mxo_d * 4096
   mxo_a: skip_space(q + 5,mxo_end - 1)
@@ -5723,6 +5734,20 @@ st_match q lim:
     mxo_box: tx_hidden()
     dummy: st_lod(mxo_box)
     dummy: a64_ldr_x(0,0,0)
+  # Match selectors are integer values or a declared tagged enum. Legacy
+  # text and floating literals have separate kind bits from tx_type. Inspect
+  # the complete selector through balanced parentheses as well as its type.
+  mxo_kind_a: mxo_a
+  mxo_kind_e: mxo_end - 1
+  as long as peek_byte(src,mxo_kind_a) is 40
+    mxo_paren: skip_parens(mxo_kind_a,mxo_kind_e)
+    if skip_space(mxo_paren,mxo_kind_e) is not mxo_kind_e
+      leave
+    mxo_kind_a: skip_space(mxo_kind_a + 1,mxo_paren - 1)
+    mxo_kind_e: mxo_paren - 1
+  if mxo_owner < 1
+    if tx_type >= 8 or band(ex_k,1) is 1 or is_text(mxo_kind_a,mxo_kind_e) is 1
+      return tx_error()
   if skip_space(ep,mxo_end - 1) is not mxo_end - 1
     return tx_error()
   poke_i64(mxo_st,128,mxo_box)
@@ -5754,9 +5779,11 @@ st_match q lim:
               bad: 1
               return lim
           mxo_body: 0
-          if mxo_count >= 64
-            bad: 1
-            return lim
+          if mxo_count >= mxo_cap
+            mxo_as: p3_region(mxo_as,mxo_cap * 48,mxo_cap * 96)
+            if mxo_as is 0
+              return lim
+            mxo_cap: mxo_cap * 2
           mxo_w: word_len(mxo_q,mxo_e)
           mxo_r: skip_space(mxo_q + mxo_w,mxo_e)
           mxo_bind: mxo_r
@@ -5852,6 +5879,18 @@ st_match q lim:
     if mxo_catch is 0
       mxo_lo: 0
       mxo_hi: 0
+  # Each match owns sized metadata, including a full dense table and every
+  # sparse comparison/arm exit; nested matches retain their own pointers.
+  mxo_hcap: mxo_count
+  if mxo_hcap < 256
+    mxo_hcap: 256
+  mxo_hs: p3_region(0,0,mxo_hcap * 8)
+  mxo_js: p3_region(0,0,mxo_count * 8)
+  if mxo_hs is 0 or mxo_js is 0
+    return lim
+  poke_i64(mxo_st,80,mxo_as)
+  poke_i64(mxo_st,88,mxo_hs)
+  poke_i64(mxo_st,120,mxo_js)
   mxo_span: mxo_hi - mxo_lo + 1
   mxo_dense: 1
   mxo_fixn: mxo_span
@@ -9062,7 +9101,7 @@ definite_assignment:
     da_j: 0
     da_pick: peek_i64(da_choice,da_b * 8)
     as long as da_j < da_succ
-      da_next: peek_i32(cfg_base + da_b * 16 + da_j * 4,0)
+      da_next: peek_i32(cfg_succ + da_b * 16 + da_j * 4,0)
       da_allow: 1
       if da_pick > 0 and da_next + 1 is da_pick
         da_allow: 0
@@ -9168,7 +9207,7 @@ definite_assignment:
         da_succ: peek_i32(cfg_base + 16384 + da_b * 4,0)
         da_j: 0
         as long as da_j < da_succ
-          da_next: peek_i32(cfg_base + da_b * 16 + da_j * 4,0)
+          da_next: peek_i32(cfg_succ + da_b * 16 + da_j * 4,0)
           da_pick: peek_i64(da_choice,da_b * 8)
           da_allow: 1
           if da_pick > 0 and da_next + 1 is da_pick
@@ -15155,7 +15194,7 @@ mx_arm q:
     if peek_i64(mxa_st,72) is 0
       bad: 1
     return 0
-  mxa_as: arena + MX_ARMS + mxa_d * 4096
+  mxa_as: peek_i64(mxa_st,80)
   mxa_i: 0
   as long as mxa_i < peek_i64(mxa_st,16)
     if peek_i64(mxa_as,mxa_i * 48) is q
@@ -15165,7 +15204,7 @@ mx_arm q:
         exp_seq: mxa_df
         mxa_j: jmp_f()
         mxa_n: peek_i64(mxa_st,104)
-        mxa_jp: arena + MX_JUMPS + mxa_d * 4096
+        mxa_jp: peek_i64(mxa_st,120)
         poke_i64(mxa_jp,mxa_n * 8,mxa_j)
         poke_i64(mxa_st,104,mxa_n + 1)
         mxa_join: peek_i64(mxa_st,48)
@@ -15184,8 +15223,8 @@ mx_arm q:
 mx_finish bi:
   mxf_d: peek_i64(b_start,bi * 8)
   mxf_st: arena + MX_STATE + mxf_d * 160
-  mxf_as: arena + MX_ARMS + mxf_d * 4096
-  mxf_hs: arena + MX_HOLES + mxf_d * 4096
+  mxf_as: peek_i64(mxf_st,80)
+  mxf_hs: peek_i64(mxf_st,88)
   mxf_join: peek_i64(mxf_st,48)
   mxf_end: jmp_f()
   dummy: ir_row(IROP_JMP,TY_NONE,0,0 - 1,ir_lab_base + mxf_join,0 - 1,cfg_cur)
@@ -15233,7 +15272,7 @@ mx_finish bi:
   # to the surrounding loop and must not be redirected to the match join.
   mxf_i: 0
   as long as mxf_i < peek_i64(mxf_st,104)
-    mxf_jp: arena + MX_JUMPS + mxf_d * 4096
+    mxf_jp: peek_i64(mxf_st,120)
     patch_at(peek_i64(mxf_jp,mxf_i * 8))
     mxf_i: mxf_i + 1
   mx_depth: mxf_d
@@ -17131,7 +17170,7 @@ tx_return_check:
         k: 0
         count: peek_i32(cfg_base + 16384 + i * 4,0)
         as long as k < count
-          to: peek_i32(cfg_base + i * 16 + k * 4,0)
+          to: peek_i32(cfg_succ + i * 16 + k * 4,0)
           if to is not 1 and peek_byte(arena + TR_SEEN,to) is 0
             poke_byte(arena + TR_SEEN,to,1)
             changed: 1

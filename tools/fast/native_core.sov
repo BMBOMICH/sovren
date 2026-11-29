@@ -9656,6 +9656,20 @@ st_match q lim:
     old: ir_cur
     zero: ir_const_i(0)
     dummy: ir_mem2(IROP_MEM_LD,TW_I64,0,old,zero)
+  # Match selectors are integer values or a declared tagged enum. Legacy
+  # text and floating literals have separate kind bits from tx_type. Inspect
+  # the complete selector through balanced parentheses as well as its type.
+  mxo_kind_a: mxo_a
+  mxo_kind_e: mxo_end - 1
+  as long as peek_byte(src,mxo_kind_a) is 40
+    mxo_paren: skip_parens(mxo_kind_a,mxo_kind_e)
+    if skip_space(mxo_paren,mxo_kind_e) is not mxo_kind_e
+      leave
+    mxo_kind_a: skip_space(mxo_kind_a + 1,mxo_paren - 1)
+    mxo_kind_e: mxo_paren - 1
+  if mxo_owner < 1
+    if tx_type >= 8 or band(ex_k,1) is 1 or is_text(mxo_kind_a,mxo_kind_e) is 1
+      return tx_error()
   if skip_space(ep,mxo_end - 1) is not mxo_end - 1
     return tx_error()
   mxo_ai: 0 - 1
