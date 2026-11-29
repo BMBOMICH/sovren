@@ -39,7 +39,9 @@ def answers(text):
         if j > start:
             i = j
     signed = value - (1 << 64) if value >> 63 else value
-    return [signed, integer_end, i if floating else 0, signed, 4096 - len(text) + integer_end]
+    # A numeric mantissa starts with a digit; names and .qualified names
+    # are handled by the identifier recognizer, including exponent-like names.
+    return [signed, integer_end, i if floating and integer_end else 0, signed, 4096 - len(text) + integer_end]
 
 
 def main():

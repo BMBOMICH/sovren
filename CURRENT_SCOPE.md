@@ -1,38 +1,56 @@
 # Current verification scope
 
-Updated November 29, 2026 (Asia/Baku), for the architecture candidate based on
-PR #93, `fc85b41ac1f3edc4ffbd61ee9a8572b5ee96fa86`.
-**The requested architecture upgrade is INCOMPLETE and is not ready to merge.**
-The [architecture report](docs/audits/2026-11-29-architecture-upgrade.md) records
-the actual implementation, passing checks and unmet requirements.
+Updated November 29, 2026 (Asia/Baku), for the architecture continuation on
+PR #94's merged baseline, `d94428463cfe666a2e44f434aec17ded314096aa`.
+**Architecture qualification is INCOMPLETE; the size/driver-pack requirement
+and other failing master checks remain open. This candidate is not ready for
+an acceptance admin merge.** The
+[architecture report](docs/audits/2026-11-29-architecture-upgrade.md) and
+[machine-readable status](tools/fast/evidence/architecture-completion-2026-11-29/architecture-status.json)
+record the implementation and its limits.
 
-Fresh candidate receipts show **233/233 conformance on x86 and ARM64 QEMU**,
-**367/367 crypto/TLS checks**, **282 B Z1**, and both shipped/gen1/gen2/gen3
-bootstrap fixed points. Native scanner feature facts match explicit guarded
-oracles across 5,209 cases. Source/native forwarding and allocation states
-match across 256 cases. The selected compiler suite is **16/27**, against
-**4/26** on untouched PR #93, with no baseline passing check lost. Eleven
-failures remain open; this is not a new full cold sweep.
+The expanded allocation check **P2.4 passes**: 14 x86-64 and 27 ARM64 GPR homes,
+explicit instruction/call clobber constraints, callee-saved handling, final-use
+coalescing and use-density spill eviction. Scalar XMM allocation uses
+`xmm2..xmm15`. The vector SSA path has fourteen YMM homes, two reload temporaries,
+pressure spills, final-use coalescing, alias/CPU guards and scalar tails.
+Both architectures pass **shipped == gen1 == gen2 == gen3** and **233/233
+canonical conformance**, with ARM64 run through QEMU. This establishes the
+recorded execution lanes, not physical ARM hardware performance.
 
-The acceptance budgets still fail: **T1 13.927036 MB/s** versus
-30 MB/s; **E1 5.285 ms** versus 5.15 ms; Linux compiler
-**1,550,532 B** and Windows native PE **1,227,264 B** versus 100,000 B each.
-The ARM64 image remains 996,916 B and the Windows ELF driver 1,177,972 B.
-The allocators remain **9 x86 / 24 ARM64 GPR homes**, below the requested
-14/27, and full vector allocation is not implemented. No driver packs were
-introduced. All 39 registry entries remain; this does not newly qualify the
-full fleet.
+Fresh default self-build throughput is **36.293532 MB/s**,
+**50.507292 ms** over eleven fresh processes, so **T1 passes** its
+30 MB/s floor. Every output equals the installed image and input drift is false.
+All default optimizations remain enabled; `--unsafe --allow-fs` are the existing
+self-host permissions. No speed or optimization flag is used. The
+[requested live receipt](tools/fast/evidence/T1-2026-11-29.json) pins the exact
+compiler, core and include inputs. This self-source rate does not establish
+universal speed parity with the assembler.
 
-The implemented work repairs native generation and scanner feature facts,
-refreshes the Linux compiler, repairs two verification fixtures, and makes T1
-a fresh default-optimization measurement. E1 now enforces the requested
-5.15 ms ceiling. No acceptance threshold was relaxed. Self-host permissions
-remain explicit; optimization defaults remain on.
+The latest full `master_gate.py --freeze` run is **52 PASS / 4 FAIL /
+0 UNVERIFIED** in 164.9 seconds. The selected compiler component
+suite is **34/34**. E1 passes at **4.959 ms** against 5.15 ms. The four master
+failures are **Z2**, **Z3**, **language-fleet** and **E4**. Linux is
+**1,387,604 B**, ARM64 **940,204 B**, and Windows native PE **1,264,640 B**,
+against the existing **100,000 B** ceiling for each measured image. The Windows
+ELF cross driver is 850,996 B. **No loadable foreign driver packs have been
+implemented.** E4 remains **35.088 ms >30 ms**, despite passing all 540,818
+page-boundary/forward-overlap cases. Scratch copy variants were not promoted.
 
-All work was done in `/tmp/sovren-arch-upgrade` on tmpfs without sub-agents.
-The manifests pin delivered files; matching hashes do not close failed gates.
-See [the matrix](FINAL_VERIFICATION_MATRIX.md) and
-[the machine-readable status](tools/fast/evidence/architecture-upgrade-2026-11-29/architecture-status.json).
+All **39 registry entries** remain, and their current artifact/source pins and
+release pins were refreshed. The fleet ledger still contains only **two
+qualified Linux execution lanes**; eleven structural cross facades do not
+qualify all 39 targets. Windows-kernel smoke checks, hardening and two native
+self-generations pass for the installed PE. The exact-byte manifests pin this
+candidate; matching hashes do not close the size, fleet or copy failures.
+
+The selected suite now includes independent source/native scanner, symbol,
+metadata, graph, packed-template, pass-state, scalar/vector allocation and
+unsigned-division checks. Extended call-chain and edited-helper cases exposed
+and repaired native copy/DCE argument truncation, CSE generation state and
+incomplete exact-body guards. There is no claim of a new complete 1,703-entry
+cold sweep or independent cryptographic certification. See
+[the matrix](FINAL_VERIFICATION_MATRIX.md) for current and historical boundaries.
 
 ## Historical PR #91 scope
 

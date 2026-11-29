@@ -97,6 +97,7 @@ LOCKED = [
     "compilers/linux/arm64/compiler.hosted",
     "compilers/linux/arm64/compiler.arm64",
     "compilers/windows/compiler",
+    "compilers/windows/compiler.exe",
     "compilers/windows/compiler.sov",
     "compilers/webassembly/wasm32-part1/compiler",
 ]
@@ -2268,9 +2269,19 @@ def c_required_report(tmp, name, script):
         if result["compiler_sha256"] != sha(ROOT / "compilers/linux/compiler"):
             return FAIL, "measured compiler mismatch"
         if name == "E1":
+            proof_path = tmp / "E1-integer-ranges.json"
+            proof_rc, proof_stdout, proof_stderr = run([
+                sys.executable, "-B", ROOT / "tools/fast/unsigned_division.py",
+                "--output", proof_path], timeout=120)
+            if proof_rc or not proof_path.is_file():
+                return FAIL, "integer range proof: " + (proof_stdout + proof_stderr)[-500:]
+            proof = json.loads(proof_path.read_bytes())
+            DETAILS["E1-integer-ranges"] = proof
+            if not proof.get("passed") or proof.get("compiler_sha256") != result["compiler_sha256"]:
+                return FAIL, "integer range proof failed or compiler identity changed"
             ms = statistics.median(result["samples_ns"]["optimized"]) / 1e6
             ok = result["target_met"] and ms <= 5.15
-            note = f"{ms:.3f} ms; ceiling 5.15 ms"
+            note = f"{ms:.3f} ms; ceiling 5.15 ms; {proof['execution_cases']} integer range cases"
         elif name == "E4":
             ms = next(r["median_ms"]["sov"] for d in result["measurements"] for r in d["rows"]
                       if r["name"] == "copy" and r["bytes_per_operation"] == 8388608 and r["operations"] == 32)
@@ -2280,6 +2291,43 @@ def c_required_report(tmp, name, script):
             ok = result["status"] == "VERIFIED" and result["security"]["bytes"] <= 282
             note = f"{result['security']['bytes']} bytes, exit(0); regular image controls verified"
     return (PASS if rc == 0 and ok else FAIL), note
+
+
+def c_global_registers(tmp):
+    """P2.4: force physical banks and execute source/native allocation proofs."""
+    expected = sha(ROOT / "compilers/linux/compiler")
+    scripts = (("banks", "register_banks.py"),
+               ("coalescing", "register_coalesce.py"),
+               ("vectors", "float_values.py"),
+               ("vector-ssa", "vector_values.py"),
+               ("native-passes", "compiler_passes.py"),
+               ("ymm", "loop_vectors.py"))
+    proofs = {}
+    for name, script in scripts:
+        output = tmp / ("P2.4-" + name + ".json")
+        rc, stdout, stderr = run([sys.executable, "-B", ROOT / "tools/fast" / script,
+                                  "--output", output], timeout=600)
+        if rc or not output.is_file():
+            return FAIL, name + ": " + (stdout + stderr)[-700:]
+        proof = json.loads(output.read_bytes())
+        if not proof.get("passed"):
+            return FAIL, name + ": allocation proof failed"
+        if name == "banks":
+            lanes = {row["architecture"]: row for row in proof["rows"]}
+            for lane, count, path in (("x86-64", 14, "compilers/linux/compiler"),
+                                      ("arm64", 27, "compilers/linux/arm64/compiler.arm64")):
+                row = lanes.get(lane, {})
+                if (row.get("forced_homes") != count or not row.get("passed") or
+                    row.get("compiler_sha256") != sha(ROOT / path)):
+                    return FAIL, lane + ": incomplete or stale physical-bank proof"
+        elif proof.get("compiler_sha256") != expected:
+            return FAIL, name + ": measured compiler mismatch"
+        if name == "ymm" and (len(proof["rows"]) != 39 or
+                               not all(row.get("pass") for row in proof["rows"])):
+            return FAIL, "YMM scalar fallback, tail or alias proof incomplete"
+        proofs[name] = proof
+    DETAILS["P2.4"] = proofs
+    return PASS, "14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases"
 
 
 def c_image_sizes(names):
@@ -2408,6 +2456,7 @@ def main() -> int:
     try:
         evaluate("lock", c_lock)
         evaluate("fixed-point", c_fixed_point, tmp)
+        evaluate("P2.4", c_global_registers, tmp)
         evaluate("hw-cycles", c_hw_cycles, tmp)
         evaluate("p12b-arm-aes", c_p12b_arm_aes, tmp)
         evaluate("p13-dudect", c_p13_dudect, tmp)

@@ -14,7 +14,7 @@ from compiler_rows import support, run
 from compact_emitters import instruction_bytes
 from gen_compiler_native import compile_kernels, NAMES, fingerprint, all_body_bytes
 from gen_compiler_algorithms import generate_with_dependencies
-from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS
+from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS, PASS_HELPER_GUARDS
 from keyword_ids import function
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +39,8 @@ def main():
     bodies = all_body_bytes(core)
     _, dependencies = generate_with_dependencies()
     guards = set().union(*dependencies.values())
+    guards.update(set().union(*PASS_HELPER_GUARDS.values()))
+    assembly_dependencies = {PASS_NAMES[k]: set(v) for k, v in PASS_HELPER_GUARDS.items()}
     at, symbols, pool = 0, [], []
     expected_pool = bytearray()
     for _ in range(nsyms):
@@ -111,7 +113,8 @@ def main():
         assert pos == len(meta)
         expected_own = [] if key == "bodyok" else [(len(bodies[name]), fingerprint(bodies[name]))]
         assert own == expected_own, (name, own, expected_own)
-        assert deps == (dependencies.get(name, set()) if key and key.startswith("auto_") else set()), name
+        expected_deps = dependencies.get(name, set()) if key and key.startswith("auto_") else assembly_dependencies.get(name, set())
+        assert deps == expected_deps, name
         actual = {k: sorted(v) for k, v in groups.items() if k[0] not in ("G", "B")}
         wanted = {}
         if key is None:
@@ -126,7 +129,7 @@ def main():
                 wanted.setdefault((tag, symbol, argc), []).append((off, delta))
             wanted = {k: sorted(v) for k, v in wanted.items()}
         assert actual == wanted, (name, actual, wanted)
-    text = support(core) + "arena: 0\nnative_ready: 0\nnative_count: 0\nTAB_MASK: 16383\n"
+    text = support(core) + "arena: 0\nnative_ready: 0\nnative_count: 0\nnative_rows: 0\nnative_hash: 0\nTAB_MASK: 16383\n"
     text += "".join(function(core, name) for name in
                     ("native_print", "native_b64val", "native_b64", "native_unpack",
                      "native_span_reset", "p3_id_hash", "native_add", "native_init"))
@@ -151,7 +154,7 @@ def main():
     i: i + 1
   i: 0
   as long as i < native_count
-    row: arena + 806912 + i * 48
+    row: native_rows + i * 48
     poke_i64(out,0,peek_i64(row,8))
     poke_i64(out,8,peek_i64(row,24))
     poke_i64(out,16,peek_i64(row,40))
@@ -182,7 +185,7 @@ def main():
                   compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest())
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(nsyms, "interned symbols;", len(entries), "exact initialized descriptors;", reference_sites, "audited relocation sites")
+    print(nsyms, "interned symbols;", len(entries), "exact heap-backed descriptors;", reference_sites, "audited relocation sites")
 
 if __name__ == "__main__":
     main()

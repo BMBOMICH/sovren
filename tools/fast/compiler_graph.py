@@ -7,6 +7,7 @@ result or executable is used as an oracle or a build cache.
 """
 import argparse,hashlib,json,random,re,resource,struct,tempfile
 from pathlib import Path
+from source_dependencies import stage_relative_includes
 from compiler_rows import run
 from compiler_descriptor import main_variant,signature
 from keyword_ids import function
@@ -154,6 +155,7 @@ def main():
                 old=function(probe,"dce_scan")
                 probe=probe.replace(old,old.replace("\n","\n  # exact-body guard mutant\n",1),1)
             path,out=d/"probe.sov",d/"probe";path.write_text(probe)
+            stage_relative_includes(ROOT/"tools/fast/native_core.sov",d,probe)
             run([ROOT/"compilers/linux/compiler",path,"-o",out,"--unsafe","--allow-fs"])
             assert (sig in out.read_bytes())==(lane=="native"),(lane,"native graph selection")
             digest=hashlib.sha256();size=0

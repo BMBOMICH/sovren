@@ -116,6 +116,8 @@ def fixture(core):
         "p3_region old bytes need:\n  if old is 0\n    return _sov_alloc(need)\n  return old") + """task_id: 0
 ir_n: 0
 IR_MAX: 8
+IPS_TMP: 0
+P3_IPSBYTES: 1048576
 ir_vn: 0
 IR_VMAX: 0
 ir_cur: 0
@@ -134,7 +136,7 @@ ir_meta_grow need:
     return 0
   IR_VMAX: need * 2
   return 1
-""" + function(core, "p3_ir_row")
+""" + function(core, "p3_ir_room") + function(core, "p3_ir_row")
     source += f"""main:
   dummy: oracle_init()
   input: _sov_alloc({len(records)})
