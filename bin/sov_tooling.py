@@ -21,6 +21,9 @@ KEYWORDS = {
     "use": "Import a library module at column zero.",
     "include": "Include a source file at column zero.",
     "private": "Keep a module definition private.",
+    "mod": "Bind a file-local module alias; only pub declarations are exported.",
+    "pub": "Export a module task or global cell.",
+    "immutable": "Declare a fresh binding that cannot be reassigned.",
     "unsafe": "Begin an explicit unchecked block.",
     "defer": "Schedule a statement at scope exit.",
     "scoped": "Restore the arena cursor when this block exits.",
@@ -30,6 +33,7 @@ KEYWORDS = {
     "print": "Write the value and a newline.",
 }
 DECL = re.compile(r"^(\s*)(?:(?:private|pub)\s+)?([A-Za-z_]\w*)(?:[ \t]+([^:#]*))?:[ \t]*(?:#.*)?$")
+TOP_DECL = re.compile(r"^(?:(private|pub)\s+)?([A-Za-z_]\w*)(?:[ \t]+([^:#]*))?:[ \t]*(.*)$")
 
 def _code(line):
     quote, escape = None, False
@@ -275,11 +279,11 @@ def _symloc(text, word, position=None):
         start, header = enclosing[-1]
         finish = next((i for i, _ in top if i > start), len(lines))
         if line_no < finish:
-            local = re.compile(r"^([ \t]+)(" + re.escape(word) + r")\s*:")
+            local = re.compile(r"^([ \t]+)(?:(?:secret|immutable)\s+)?(" + re.escape(word) + r")\s*:")
             for i in range(start + 1, min(line_no, finish - 1) + 1):
                 m = local.match(_code(lines[i])[0])
                 if m:
-                    at = len(m[1])
+                    at = m.start(2)
                     return {"uri": "", "range": _range(i, _units(lines[i][:at]), _units(lines[i][:at]) + _units(word))}
             # Parameters are task-local definitions too.
             for m in re.finditer(r"[A-Za-z_]\w*", _code(lines[start])[0]):
@@ -405,6 +409,39 @@ def _workspace_roots(params):
             roots.append(path.resolve())
     return list(dict.fromkeys(roots))
 
+def _source_imports(uri, text, cache=None):
+    path = _file_uri(uri)
+    if path is None:
+        return []
+    cache = {} if cache is None else cache
+    imports = []
+    for line in text.splitlines():
+        match = re.match(r"^(use|mod|include)\s+([^\s#]+)\s*$", _code(line)[0])
+        if not match:
+            continue
+        kind, name = match.groups()
+        module = name[:-4] if name.endswith(".sov") else name
+        if kind == "use":
+            candidates = [ROOT / "library" / (module + ".sov")]
+        elif kind == "mod":
+            candidates = [path.parent / (module + ".sov")]
+        else:
+            candidates = [path.parent / name, ROOT / name, ROOT / "library" / name]
+        target = None
+        for candidate in candidates:
+            key = str(candidate)
+            if key not in cache:
+                try:
+                    cache[key] = candidate.resolve().as_uri() if candidate.is_file() else None
+                except OSError:
+                    cache[key] = None
+            if cache[key]:
+                target = cache[key]
+                break
+        if target:
+            imports.append(dict(kind=kind, alias=PurePosixPath(module).name, uri=target))
+    return imports
+
 def _workspace_texts(roots, docs):
     """Read the bounded .sov workspace view, overlaying open editor buffers."""
     texts = {}
@@ -422,6 +459,27 @@ def _workspace_texts(roots, docs):
     for uri, text in docs.items():
         if _file_uri(uri) is not None:
             texts[uri] = text
+    # Explicit dependencies may be outside the workspace folders, including
+    # the installed library. Do not substitute unrelated workspace names.
+    pending, seen, cache = list(texts), set(), {}
+    while pending:
+        uri = pending.pop()
+        if uri in seen:
+            continue
+        seen.add(uri)
+        for imported in _source_imports(uri, texts[uri], cache):
+            target = imported["uri"]
+            if target not in texts:
+                path = _file_uri(target)
+                try:
+                    if path.stat().st_size > MAX_MESSAGE:
+                        continue
+                    texts[target] = docs[target] if target in docs else path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    continue
+                if len(texts) > 8192:
+                    raise ValueError("workspace dependency graph exceeds 8192 files")
+                pending.append(target)
     return texts
 
 def _function_ranges(text):
@@ -429,15 +487,16 @@ def _function_ranges(text):
     tasks = []
     for i, line in enumerate(lines):
         m = DECL.match(_code(line)[0])
-        if m and not m[1] and m[2] not in ("enum", "unsafe"):
+        if m and not m[1] and m[2] not in ("enum", "struct", "trait", "impl", "unsafe"):
             tasks.append((i, m))
     out = []
     for index, (start, header) in enumerate(tasks):
-        end = tasks[index + 1][0] if index + 1 < len(tasks) else len(lines)
+        end = next((i for i in range(start + 1, len(lines)) if _code(lines[i])[0].strip()
+                    and not lines[i][0].isspace()), len(lines))
         params = set(re.findall(r"[A-Za-z_]\w*", header[3] or ""))
         locals_ = {}
         for line_no in range(start + 1, end):
-            m = re.match(r"^\s+(?:secret\s+)?([A-Za-z_]\w*)\s*:", _code(lines[line_no])[0])
+            m = re.match(r"^\s+(?:(?:secret|immutable)\s+)?([A-Za-z_]\w*)\s*:", _code(lines[line_no])[0])
             if m:
                 locals_.setdefault(m[1], []).append(line_no)
         out.append({"start": start, "end": end, "name": header[2],
@@ -478,26 +537,98 @@ def _global_declarations(texts, word):
     for uri, text in texts.items():
         lines = text.splitlines()
         for line_no, line in enumerate(lines):
-            m = DECL.match(_code(line)[0])
-            if m and not m[1] and m[2] == word and word not in ("enum", "unsafe"):
+            m = TOP_DECL.match(_code(line)[0])
+            if m and m[2] == word and word not in ("enum", "struct", "trait", "impl", "unsafe"):
                 at = m.start(2)
                 col = _units(line[:at])
-                result.append({"uri": uri, "line": line_no,
+                result.append({"uri": uri, "line": line_no, "visibility": m[1] or "",
+                               "declaration_kind": "cell" if m[4].strip() else "task",
                                "range": _range(line_no, col, col + _units(word))})
     return result
 
-def _resolve_workspace_symbol(texts, uri, word, position):
+def _workspace_index(texts):
+    cache, index = {}, {}
+    for uri, text in texts.items():
+        lines, tasks = _function_ranges(text)
+        declarations = {}
+        for line_no, line in enumerate(lines):
+            match = TOP_DECL.match(_code(line)[0])
+            if match and match[2] not in ("enum", "struct", "trait", "impl", "unsafe"):
+                col = _units(line[:match.start(2)])
+                declarations.setdefault(match[2], []).append(dict(uri=uri, line=line_no,
+                    visibility=match[1] or "", declaration_kind="cell" if match[4].strip() else "task",
+                    range=_range(line_no, col, col + _units(match[2]))))
+        index[uri] = dict(text=text, lines=lines, tasks=tasks, imports=_source_imports(uri, text, cache),
+                          declarations=declarations)
+    return index
+
+def _owned_sources(index, uri, seen=None):
+    seen = set() if seen is None else seen
+    if uri in seen or uri not in index:
+        return []
+    seen.add(uri)
+    result = [uri]
+    for imported in index[uri]["imports"]:
+        if imported["kind"] == "include":
+            result += _owned_sources(index, imported["uri"], seen)
+    return result
+
+def _visible_declarations(index, uri, word, export_mode=None, seen=None):
+    seen = set() if seen is None else set(seen)
+    if uri in seen:
+        return []
+    seen.add(uri)
+    owners = _owned_sources(index, uri)
+    own = [d for owner in owners for d in index[owner]["declarations"].get(word, [])]
+    if own:
+        if export_mode == "mod":
+            own = [d for d in own if d["visibility"] == "pub"]
+        elif export_mode == "use":
+            own = [d for d in own if d["visibility"] != "private"]
+        return own
+    return [d for owner in owners for imported in index[owner]["imports"] if imported["kind"] == "use"
+            for d in _visible_declarations(index, imported["uri"], word, "use", seen)]
+
+def _token_context(text, word, position):
+    lines = text.splitlines()
+    line_no = position.get("line", 0)
+    if not isinstance(line_no, int) or not 0 <= line_no < len(lines):
+        return None, None
+    line = lines[line_no]
+    column = _column(line, position["character"]) if "character" in position else None
+    for token, start, end in _identifier_occurrences(line):
+        if token == word and (column is None or start <= column <= end):
+            alias = re.search(r"([A-Za-z_]\w*)\s*\.\s*$", line[:start])
+            return alias[1] if alias else None, line[end:].lstrip().startswith("(")
+    return None, None
+
+def _resolve_workspace_symbol(texts, uri, word, position, index=None):
     if not word:
         return None, "no symbol at the requested position"
+    index = _workspace_index(texts) if index is None else index
     text = texts.get(uri)
-    if text is not None:
+    alias, called = _token_context(text or "", word, position)
+    if called is None:
+        return None, "no source identifier at the requested position"
+    if text is not None and re.match(r"^(use|mod|include)\s", _code(text.splitlines()[position.get("line", 0)])[0]):
+        return None, "module-path rename is not a symbol rename"
+    if alias:
+        declarations = [d for owner in _owned_sources(index, uri) for imported in index[owner]["imports"]
+                        if imported["kind"] in ("mod", "use") and imported["alias"] == alias
+                        for d in _visible_declarations(index, imported["uri"], word, imported["kind"])]
+    else:
+        declarations = _visible_declarations(index, uri, word)
+    declarations = list({(d["uri"], d["line"], d["range"]["start"]["character"]): d for d in declarations}.values())
+    if text is not None and not alias and not called:
         location = _symloc(text, word, position)
         if location:
             line_no = location["range"]["start"]["line"]
-            lines, tasks = _function_ranges(text)
+            lines, tasks = index[uri]["lines"], index[uri]["tasks"]
             task = next((x for x in reversed(tasks) if x["start"] <= line_no < x["end"]), None)
             if task and (line_no > task["start"] or word in task["params"]):
                 starts = task["locals"].get(word, [])
+                if word not in task["params"] and any(d["declaration_kind"] == "cell" for d in declarations):
+                    starts = []
                 if line_no > task["start"] and starts and line_no not in starts:
                     visible = min((n for n in starts if n <= line_no), default=None)
                     if visible is not None:
@@ -509,15 +640,14 @@ def _resolve_workspace_symbol(texts, uri, word, position):
                     return {"kind": "local", "uri": uri, "start": task["start"],
                             "end": task["end"], "visible": visible,
                             "definition": location["range"]}, None
-    declarations = _global_declarations(texts, word)
     if len(declarations) == 1:
         return {"kind": "global", "declarations": declarations}, None
     if len(declarations) > 1:
-        return None, "symbol is ambiguous across workspace"
-    return None, "symbol definition was not found in workspace"
+        return None, "symbol is ambiguous between visible modules"
+    return None, "symbol is not visible from this module"
 
 def _symbol_references(texts, word, scope, include_declaration):
-    out = []
+    out, index = [], _workspace_index(texts)
     for uri, text in texts.items():
         lines, tasks = _function_ranges(text)
         if scope["kind"] == "local" and scope["uri"] != uri:
@@ -532,12 +662,18 @@ def _symbol_references(texts, word, scope, include_declaration):
                 continue
             if local_scope and line_no < scope["visible"]:
                 continue
-            if scope["kind"] == "global" and task and (word in task["params"] or word in task["locals"]):
-                continue
             for token, start, end in _identifier_occurrences(line):
                 if token != word:
                     continue
                 col = _units(line[:start])
+                resolved, _ = _resolve_workspace_symbol(texts, uri, word, {"line": line_no, "character": col}, index)
+                if not resolved or resolved["kind"] != scope["kind"]:
+                    continue
+                if local_scope:
+                    if resolved["uri"] != scope["uri"] or resolved["definition"] != scope["definition"]:
+                        continue
+                elif resolved["declarations"][0]["uri"] != scope["declarations"][0]["uri"] or resolved["declarations"][0]["range"] != scope["declarations"][0]["range"]:
+                    continue
                 loc = {"uri": uri, "range": _range(line_no, col, _units(line[:end]))}
                 is_decl = (uri, line_no, col) in global_decl_ranges
                 if declaration and uri == scope["uri"]:
@@ -649,38 +785,25 @@ def cmd_lsp():
                        "params": {"uri": uri, "diagnostics": []}})
             elif method.startswith("textDocument/"):
                 uri = params["textDocument"]["uri"]
-                text = docs.get(uri, "")
                 pos = params.get("position", {})
+                if not isinstance(uri, str) or not isinstance(pos, dict):
+                    raise ValueError("textDocument.uri must be text and position must be an object")
+                texts = _workspace_texts(roots, docs) if method in (
+                    "textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/rename") else docs
+                text = texts.get(uri, "")
                 word = _word_at(text, pos.get("line", 0), pos.get("character", 0))
                 if method == "textDocument/hover":
                     description = KEYWORDS.get(word)
-                    loc = _symloc(text, word, pos)
+                    loc, _ = _resolve_workspace_symbol(texts, uri, word, pos)
                     if description or loc:
                         result = {"contents": {"kind": "plaintext", "value": description or ("Sovren symbol: " + word)}}
                 elif method == "textDocument/definition":
-                    texts = _workspace_texts(roots, docs)
-                    text = texts.get(uri, "")
-                    word = _word_at(text, pos.get("line", 0), pos.get("character", 0))
                     scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
                     if scope:
                         result = ({"uri": scope["uri"], "range": scope["definition"]}
                                   if scope["kind"] == "local" else
                                   {"uri": scope["declarations"][0]["uri"],
                                    "range": scope["declarations"][0]["range"]})
-                    else:
-                        path = _file_uri(uri)
-                        if path:
-                            for line in text.splitlines():
-                                m = re.match(r"^use\s+([A-Za-z0-9_/]+)\s*(?:#.*)?$", line)
-                                if not m:
-                                    continue
-                                p = ROOT / "library" / (m[1] + ".sov")
-                                if p.is_file():
-                                    hit = _symloc(p.read_text(encoding="utf-8"), word)
-                                    if hit:
-                                        hit["uri"] = p.as_uri()
-                                        result = hit
-                                        break
                 elif method == "textDocument/formatting":
                     formatted = _fmt_text(text)
                     result = [] if formatted == text else [{"range": {"start": {"line": 0, "character": 0},
@@ -688,7 +811,6 @@ def cmd_lsp():
                 elif method == "textDocument/documentSymbol":
                     result = _declarations(text)
                 elif method == "textDocument/references":
-                    texts = _workspace_texts(roots, docs)
                     scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
                     if problem and mid is not None:
                         error = (-32602, problem)
@@ -703,7 +825,6 @@ def cmd_lsp():
                     elif new_name in KEYWORDS or new_name in {"else", "true", "false", "enum", "task"}:
                         error = (-32602, "newName is a reserved keyword")
                     else:
-                        texts = _workspace_texts(roots, docs)
                         scope, problem = _resolve_workspace_symbol(texts, uri, word, pos)
                         if problem:
                             error = (-32602, problem)

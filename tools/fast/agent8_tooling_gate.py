@@ -95,10 +95,10 @@ def lsp(d):
     # Index unopened files, preserve open overlays, and bind task-local names.
     a, b = d / "a.sov", d / "b.sov"
     a.write_text("answer:\n    return 42\n")
-    b.write_text("main:\n    print answer() # answer\n    print 'answer'\n    return 0\n")
+    b.write_text("include a.sov\nmain:\n    print answer() # answer\n    print 'answer'\n    return 0\n")
     docs = {b.as_uri(): b.read_text()}
     texts = tooling._workspace_texts([d], docs)
-    scope, error = tooling._resolve_workspace_symbol(texts, b.as_uri(), "answer", {"line": 1})
+    scope, error = tooling._resolve_workspace_symbol(texts, b.as_uri(), "answer", {"line": 2})
     assert not error
     refs = tooling._symbol_references(texts, "answer", scope, False)
     assert len(refs) == 1 and refs[0]["uri"] == b.as_uri(), refs
@@ -107,7 +107,7 @@ def lsp(d):
     assert not error and scope["kind"] == "local", scope
     refs = tooling._symbol_references({a.as_uri(): local, b.as_uri(): "other q:\n    print q\n"}, "q", scope, True)
     assert len(refs) == 2 and all(x["uri"] == a.as_uri() for x in refs), refs
-    request = {"textDocument": {"uri": b.as_uri()}, "position": {"line": 1, "character": 11}}
+    request = {"textDocument": {"uri": b.as_uri()}, "position": {"line": 2, "character": 11}}
     got = responses(ok(run(CLI + ["lsp"], data=frames([
         {"id": 10, "method": "initialize", "params": {"rootUri": d.as_uri()}},
         {"method": "textDocument/didOpen", "params": {"textDocument": dict(uri=b.as_uri(), version=1, text=b.read_text())}},
