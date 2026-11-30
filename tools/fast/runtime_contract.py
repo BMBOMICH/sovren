@@ -43,9 +43,11 @@ def main():
                    else 'compilers/linux/arm64/compiler.arm64'))).resolve()
     prefix = [] if args.lane == 'x86' else ['qemu-aarch64']
     checks = []
+    temporary_directory_mode = 0
     with tempfile.TemporaryDirectory(prefix='sov-agent4-', dir=os.environ.get('TMPDIR')) as td:
         td = Path(td)
-        assert td.stat().st_mode & 0o777 == 0o700
+        temporary_directory_mode = td.stat().st_mode & 0o777
+        assert temporary_directory_mode == 0o700
 
         def build(name, source, flags=(), reject=False):
             src, out = td / (name + '.sov'), td / name
@@ -56,13 +58,19 @@ def main():
                 checks.append(dict(id=name, rejected=True))
             else:
                 assert p.returncode == 0 and not p.stderr and out.is_file(), (name, p.returncode, p.stderr)
+                mode = out.stat().st_mode & 0o777
+                assert mode == 0o755, (name, oct(mode))
             return out
 
         def case(name, source, want=b'', code=0, flags=()):
             out = build(name, source, flags)
             p = run([*prefix, out])
             assert (p.returncode, p.stdout) == (code, want), (name, p.returncode, p.stdout, p.stderr)
-            checks.append(dict(id=name, exit=code, output_sha256=hashlib.sha256(p.stdout).hexdigest()))
+            checks.append(dict(id=name, exit=code,
+                               image_sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
+                               executable_mode=out.stat().st_mode & 0o777,
+                               output_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                               expected_stdout_sha256=hashlib.sha256(want).hexdigest()))
             return out
 
         if args.section == 'flow':
@@ -416,6 +424,9 @@ main:
             image = case('io-and-lock-ownership', source, b'30003\n1\n0\n1\n0\n1\n0\n0\n', flags=('--unsafe','--allow-fs'))
             assert (td/'output').read_bytes() == data
             assert (td/'output').stat().st_mode & 0o777 == 0o644
+            checks[-1].update(data_file_mode=0o644,
+                              data_file_sha256=hashlib.sha256((td/'output').read_bytes()).hexdigest(),
+                              expected_data_file_sha256=hashlib.sha256(data).hexdigest())
             missing = td / 'does-not-exist'
             empty = td / 'empty'
             empty.write_bytes(b'')
@@ -462,6 +473,39 @@ main:
                 assert short_path.read_bytes()==b'A'*4096
                 assert re.search(r'write\([^\n]+8192\) += 4096',log) and 'EFBIG' in log,log
                 checks.append(dict(id='partial-write-then-EFBIG',passed=True))
+                secret_short_path=td/'secret-short-output'
+                secret_short_source=f'''use file
+main:
+    buffer: _sov_heap_alloc(8192)
+    _sov_mem_set(buffer,83,8192)
+    print file_write_secret_bytes("{secret_short_path}",buffer,8192)
+    return 0
+'''
+                secret_short_image=build('secret-partial-write',secret_short_source,('--unsafe','--allow-fs'))
+                secret_trace=td/'secret-short-write.trace'
+                p=run(['strace','-qq','-e','trace=write','-o',secret_trace,secret_short_image],
+                      preexec_fn=file_size_limit)
+                secret_log=secret_trace.read_text()
+                secret_bytes=secret_short_path.read_bytes()
+                assert (p.returncode,p.stdout)==(0,b'0\n'),(p.returncode,p.stdout,p.stderr)
+                assert secret_bytes==b'S'*4096
+                assert secret_short_path.stat().st_mode & 0o777 == 0o600
+                assert re.search(r'write\([^\n]+8192\) += 4096',secret_log) and 'EFBIG' in secret_log,secret_log
+                checks.append(dict(id='secret-write-partial-then-EFBIG',
+                                   run_command=['timeout','-k','2s','15s','strace','-qq','-e','trace=write',
+                                                '-o',str(secret_trace),str(secret_short_image)],
+                                   resource_limits={'RLIMIT_FSIZE_bytes':4096,'SIGXFSZ':'ignored'},
+                                   exit=p.returncode,
+                                   observed_stdout=p.stdout.decode('utf-8','replace'),
+                                   stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                                   expected_stdout_sha256=hashlib.sha256(b'0\n').hexdigest(),
+                                   source_sha256=hashlib.sha256(secret_short_source.encode()).hexdigest(),
+                                   trace_sha256=hashlib.sha256(secret_log.encode()).hexdigest(),
+                                   output_file_mode=secret_short_path.stat().st_mode & 0o777,
+                                   output_file_size=len(secret_bytes),
+                                   output_file_sha256=hashlib.sha256(secret_bytes).hexdigest(),
+                                   expected_partial_file_sha256=hashlib.sha256(b'S'*4096).hexdigest(),
+                                   passed=True))
                 shred_path=td/'shred-victim';shred_path.write_bytes(b'private')
                 out=build('shred-failure',f'use file\nmain:\n    print file_shred("{shred_path}")\n',('--unsafe','--allow-fs'))
                 trace=td/'shred-failure.trace'
@@ -713,6 +757,7 @@ main:
     result = dict(lane=args.lane, section=args.section,
                   input_sha256={n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in inputs},
                   compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
+                  temporary_directory_mode=temporary_directory_mode,
                   checks=checks, passed=all(c.get('contract_satisfied',True) for c in checks),
                   audit_only=False,
                   limits='ARM is QEMU only. f16/f32 are checked library interchange-width APIs; native scalar lowering remains binary64. SIGKILL, hostile-kernel, external/unsafe copies and transient register erasure are outside the software cleanup guarantee.')
