@@ -26,7 +26,8 @@ QEMU = 'qemu-aarch64'
 PROG = """use mem
 main:
     p: mem_new(64)
-    poke_i64(p, 0, 5)
+    atomic_store(p, 5)
+    atomic_fence()
     print atomic_add(p, 7)
     print peek_i64(p, 0)
     print atomic_swap(p, 11)
@@ -39,9 +40,11 @@ main:
 """
 WANT = ['5', '12', '12', '11', '11', '42', '42', '42', '42']
 
-X86_PATTERNS = [('lock xadd', 'atomic_add'), ('xchg', 'atomic_swap'),
-                ('lock cmpxchg', 'atomic_cas')]
-ARM_PATTERNS = [('ldaxr', 'exclusive load'), ('stlxr', 'exclusive store')]
+X86_PATTERNS = [('lock xadd', 'atomic_add'), ('xchg', 'atomic_swap/store'),
+                ('lock cmpxchg', 'atomic_cas'), ('mfence', 'atomic_fence')]
+ARM_PATTERNS = [('ldaxr', 'exclusive load'), ('stlxr', 'exclusive store'),
+                ('ldar', 'atomic_load acquire'), ('stlr', 'atomic_store release'),
+                ('dmb', 'atomic_fence')]
 
 
 def code_segment(path: Path) -> bytes:
