@@ -3,6 +3,8 @@
 
 Default remains 8 MiB x32. Explicit 64 MiB x1 is a separately named new
 fixture, and cannot establish provenance of a missing historical workload.
+Absolute 8 MiB x32 budgets are independent of the retained glibc ratio:
+copy <=30 ms; original set <=30 ms; later set <=2 ms.
 """
 import argparse,hashlib,json,os,resource,statistics,struct,subprocess,tempfile
 from pathlib import Path
@@ -49,6 +51,23 @@ uint64_t elapsed=now()-start;write(1,&elapsed,8);size_t sent=0;while(sent<838860
 '''
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
+def evaluate_targets(row):
+    """Apply each unchanged budget to its exact workload and observed median."""
+    row['relative_target_met']=row['ratio']<=row['target_ratio']
+    gates=[]
+    if row['bytes_per_operation']==N and row['operations']==REPEAT:
+        ceilings=([('copy-original-8MiB-x32',30000000)] if row['name']=='copy' else
+                  [('set-original-8MiB-x32',30000000),('set-later-8MiB-x32',2000000)])
+        observed=(statistics.median(row['samples_ns']['sov']) if 'samples_ns' in row else
+                  row['median_ms']['sov']*1000000)
+        for gate,ceiling in ceilings:
+            gates.append(dict(id=gate,ceiling_ns=ceiling,observed_ns=observed,
+                              target_met=observed<=ceiling))
+    row['absolute_gates']=gates
+    row['absolute_gates_applicable']=bool(gates)
+    row['target_met']=row['relative_target_met'] and all(gate['target_met'] for gate in gates)
+    return row
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--repeat',type=int,default=7);ap.add_argument('--bytes',type=int,choices=[8*1024*1024,64*1024*1024],default=N);ap.add_argument('--operations',type=int,choices=range(1,65),default=REPEAT);ap.add_argument('--output');a=ap.parse_args()
     size=a.bytes;operations=a.operations
@@ -71,7 +90,13 @@ def main():
                     ns=struct.unpack('<Q',p.stdout[:8])[0];assert ns>0;samples[lane].append(ns)
             med={k:statistics.median(v) for k,v in samples.items()};ratio=med['sov']/med['glibc']
             row=dict(name=name,bytes_per_operation=size,operations=operations,samples_ns=samples,median_ms={k:v/1e6 for k,v in med.items()},ratio=ratio,target_ratio=1.05,target_met=ratio<=1.05,byte_equal=True,stdout_sha256=hashlib.sha256(expected).hexdigest(),source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),twin_sha256=hashlib.sha256(twin.read_bytes()).hexdigest())
-            rows.append(row);print(name,row['median_ms'],'ratio',round(ratio,3),'target',row['target_met'],flush=True)
+            evaluate_targets(row)
+            rows.append(row);print(name,row['median_ms'],'ratio',round(ratio,3),'relative target',row['relative_target_met'],'absolute gates',row['absolute_gates'],'all targets',row['target_met'],flush=True)
     report=dict(fixture='new exact-byte '+str(size)+'-byte x'+str(operations)+' memory kernels; historical source not recovered',compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),scope='in-process clock, allocation/pre-touch/output excluded; serial alternating fresh processes pinned to one CPU',gcc_flags=commands[1][1:5],rows=rows,correct=True,targets_met=all(x['target_met'] for x in rows))
+    report['relative_targets_met']=all(row['relative_target_met'] for row in rows)
+    absolute=[gate for row in rows for gate in row['absolute_gates']]
+    report['absolute_targets_met']=all(gate['target_met'] for gate in absolute) if absolute else None
+    report['absolute_gate_scope']='Only exact 8 MiB x32; original and later memset budgets remain separate'
     if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')
-if __name__=='__main__':main()
+    return 0 if report['targets_met'] else 1
+if __name__=='__main__':raise SystemExit(main())
