@@ -1,9 +1,9 @@
 # Library inventory and historical populations
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
+Source commit: `c9155c06659c9bc253ef3cd52da0d0074a63659d`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
+Source/engine/package identity: `a4528eab79250a886d5093294fbba80d0eefaf78ad002031e494d2acac6add31`.
 
 494 recursive source pins, 230 root modules (204 standard-library roots and 26 provider integrations), and 18 retained facades are different populations.
 Import qualification, materialized public task bodies and actual API execution are separate evidence scopes.

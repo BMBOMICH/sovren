@@ -93,7 +93,7 @@ def capture(specifications, destination):
                    input_sha256=inputs, source_identity_sha256=sha(json.dumps(inputs, sort_keys=True).encode()),
                    gates=gates, release_accepted=False,
                    open_workstreams=["D01/D02 integrated L05/L08 prerequisite qualification",
-                                     "D03 optimized compiler producer and target debug formats",
+                                     "D03 PE/CodeView, Mach-O/dSYM, WebAssembly and foreign target debug formats",
                                      "D02 native supported-host fleet", "D04 historical 13-facade membership and API execution",
                                      "Q02 combined frozen full sweep", "Q03 public compiler release assets after acceptance",
                                      "Q04 final integrated receipt and target matrix"])
@@ -257,7 +257,7 @@ def render(receipt, receipt_path, check):
         "| sov repl | One expression/statement per line; imports persist, values do not |",
         "| sov upgrade --bundle archive.zip --sha256 DIGEST | Verify a pinned update; --check does not install |", "",
         "SOVREN_NO_UPDATE=1 disables upgrade before disk/network access. Unknown and dangling options are refused.",
-        "Debug builds currently provide task-entry DWARF; optimized statement/local and other-format qualification remains open (docs/DEBUGGING.md).", "",
+        "Debug builds emit compiler-owned final-location DWARF. Optimized statement/local data is qualified on ELF64 x86-64; other target formats remain open (docs/DEBUGGING.md).", "",
         "## Libraries", "", *inventory, "", f"Separate repository: {source['repository']}; pinned commit `{source['commit']}`.",
         "library/registry.json and library/stdlib.lock bind SHA-256, byte counts and Git blobs. This source publication is distinct from a compiler release.", "",
         "Root module names: " + ", ".join("`" + p.stem + "`" for p in roots) + ".", "", *gates]

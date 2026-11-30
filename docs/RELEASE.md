@@ -27,8 +27,10 @@ independent deliverables.
 Run the complete native Windows installer verifier, POSIX installer verifier,
 native developer-tools protocol/rollback verifier, full tooling transport
 suite, library roots/public bodies/API tests and actual debugger qualification.
-`tools/verification/debugger.py` intentionally fails if the installed compiler
-lacks optimized local locations, even if the independent encoder oracle passes.
+`tools/verification/debugger.py` checks optimized statement and local locations
+from the installed compiler as well as the independent encoder oracle. The
+current ELF64 x86-64 receipt passes 9/9; other target debug formats remain
+separate qualifications.
 Agent 10 supplies the complete cold sweep; Agent 09 supplies separately pinned
 emission/load/execution/native target receipts.
 

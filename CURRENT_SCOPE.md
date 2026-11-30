@@ -1,9 +1,9 @@
 # Current verification scope
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
+Source commit: `c9155c06659c9bc253ef3cd52da0d0074a63659d`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
+Source/engine/package identity: `a4528eab79250a886d5093294fbba80d0eefaf78ad002031e494d2acac6add31`.
 
 | Gate | Passing controls | Current matching receipt |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Installed payload totals include pinned libraries and profile inputs; archive me
 ## Open acceptance
 
 - D01/D02 integrated L05/L08 prerequisite qualification
-- D03 optimized compiler producer and target debug formats
+- D03 PE/CodeView, Mach-O/dSYM, WebAssembly and foreign target debug formats
 - D02 native supported-host fleet
 - D04 historical 13-facade membership and API execution
 - Q02 combined frozen full sweep
