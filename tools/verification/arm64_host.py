@@ -57,6 +57,20 @@ int main(void) {
 }
 """
 
+def bti_check(directory):
+    source = directory / "bti.c"
+    source.write_text(BTI)
+    binary = directory / "bti"
+    build = run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary])
+    result = run([binary]) if build["rc"] == 0 else None
+    passed = bool(result and result["rc"] == 0 and
+                  result["stdout"].splitlines()[1:] == ["pad=0", "no_pad=-4"])
+    return dict(name="guarded-page-BTI-enforcement", passed=passed,
+                build=build, execute=result, source_sha256=sha(source.read_bytes()),
+                binary_sha256=sha(binary.read_bytes()) if binary.is_file() else None,
+                scope="Independent native CPU/kernel control; not an emitted-image qualification")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--case", choices=("bti", "timing"), required=True)
@@ -71,17 +85,11 @@ def main():
         cc = ROOT / "compilers/linux/arm64/compiler.arm64"
         with tempfile.TemporaryDirectory(prefix="sov-native-arm64-") as td:
             d = Path(td)
-            if args.case == "bti":
-                source = d / "bti.c"
-                source.write_text(BTI)
-                binary = d / "bti"
-                build = run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary])
-                result = run([binary]) if build["rc"] == 0 else None
-                passed = bool(result and result["rc"] == 0 and
-                              result["stdout"].splitlines()[1:] == ["pad=0", "no_pad=-4"])
-                rows.append(dict(name="guarded-page-BTI-enforcement", passed=passed,
-                                 build=build, execute=result, source_sha256=sha(source.read_bytes())))
-            else:
+            # Record the independent CPU/kernel control in every native lane.
+            # A source/artifact failure must not hide available hardware evidence;
+            # its existing failing row and final failure status remain mandatory.
+            rows.append(bti_check(d))
+            if args.case == "timing":
                 cpu = min(os.sched_getaffinity(0))
                 os.sched_setaffinity(0, {cpu})
                 source = ROOT / "tools/verification/fixtures/ci-hello.sov"
