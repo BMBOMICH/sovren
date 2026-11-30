@@ -545,6 +545,10 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | docs/audits/2026-11-29-modular-driver-packs.md | 8250 | 891f6ab382f23a86cd943d999009cc9ce74437f001b177aa39a8cfcdf5ba1975 |
 | docs/audits/2026-11-29-post-pr91-qualification.md | 10448 | b3f05b2281f91c2cf47138c555f5ed8fb67a43d3026e48901c955fdf39116ec1 |
 | evidence/agent-08/debugger-final.json | 7863 | 5eb75e0eb6c6a050dcf6904335177d9172f8701d89d67d42fdc7f58342160bfa |
+| evidence/agent-08/developer-tools-final.json | 44423 | 1caf344a6483ebc774c8ac8f79ce4d11e18ad8eba3b91e1f1194b5802f6742e8 |
+| evidence/agent-08/lsp-modules-final.json | 27788 | fbe2239b2d4ee7e9b5ef412cca4f901087b7e1e465feab4d1a832f4f700250bb |
+| evidence/agent-08/release-metadata-final.json | 18890 | 2fc3c86643c7f63c1b4e9f83be1a25dfa043d64c0e84060acd15b3e096dfe535 |
+| evidence/agent-08/upgrade-tls-final.json | 11764 | 66c5ed5efce76e6839f6b916290efb74f60c7451d877a379dc47ce454fc6eaae |
 | install.ps1 | 5822 | 4ef9fe8f6236cbc2e0be7a28d3cc3936dd06cca256e7bbec799f57e85019ef5a |
 | install.sh | 4954 | a6107fd183a3a074640641d75eb32f5a1bd7e6d93fdda831bdbb2b959f8a745e |
 | launcher.sov | 22386 | b1094eb274c85238384c298ee75d531a261ca1b9b746d542e754f75e2297225f |
