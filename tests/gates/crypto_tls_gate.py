@@ -7,6 +7,7 @@ Each child also has a 15-second timeout. All artifacts use TemporaryDirectory.
 """
 import argparse
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -283,10 +284,37 @@ def tls_bounds():
         text+=val('body',h)+f'    print tl_chain13(tc, body, {len(bytes.fromhex(h))})\n';expected+=b'0\n'
     text+='    key: _sov_alloc(16)\n    iv: _sov_alloc(12)\n    out: _sov_alloc(32)\n    mem_zero(key, 16)\n    mem_zero(iv, 12)\n'
     text+='    print tl13_dec(tc, out, 0, key, iv, 0, out)\n    print tl_rec_dec(tc, out, 23, 23, out, key, iv)\n';expected+=b'0\n0\n'
-    text+='    print tl10_client(0, 0, 0, 0, 0, 1)\n    print tl13_sh_parse(out, 0, out)\n';expected+=b'0\n0\n'
+    text+='    print tl10_client(0, 0, 0, 0, 0, 1)\n    print tl13_sh_parse(tc, out, 0, out)\n';expected+=b'0\n0\n'
+    # ServerHello PSK selection is valid only when this connection offered
+    # its one cached identity; malformed, unsolicited, and non-final
+    # selections must clear any prior selection state.
+    text+='    ticket: _sov_heap_alloc(1)\n    saved_psk: _sov_heap_alloc(32)\n'
+    text+='    poke_i64(tc, 440, ticket)\n    poke_i64(tc, 448, 1)\n    poke_i64(tc, 456, saved_psk)\n'
+    sh_base=bytes.fromhex('002b0002030400330024001d0020')+bytes(range(32))
+    psk_ext=bytes.fromhex('002900020000')
+    def sh_packet(ext):
+        body=(b'\x03\x03'+bytes(32)+b'\x00\x13\x01\x00'+len(ext).to_bytes(2,'big')+ext)
+        return b'\x02'+len(body).to_bytes(3,'big')+body
+    def check_sh(ext,offered,want,selected):
+        nonlocal text,expected
+        packet=sh_packet(ext)
+        text+=val('sh_packet',packet.hex())
+        text+=f'    poke_i64(tc, 592, {offered})\n    print tl13_sh_parse(tc, sh_packet, {len(packet)}, out)\n'
+        text+='    print peek_i64(tc, 584)\n'
+        expected+=f'{want}\n{selected}\n'.encode()
+    check_sh(sh_base,0,1,0)
+    check_sh(sh_base+psk_ext,1,1,1)
+    check_sh(sh_base+psk_ext,0,0,0)
+    check_sh(sh_base+bytes.fromhex('002900020001'),1,0,0)
+    check_sh(sh_base+bytes.fromhex('0029000100'),1,0,0)
+    check_sh(sh_base+psk_ext+bytes.fromhex('002b00020304'),1,0,0)
+    check_sh(sh_base+psk_ext+psk_ext,1,0,0)
+    text+='    poke_i64(tc, 440, 0)\n'
+    check_sh(sh_base+psk_ext,1,0,0)
+    text+='    poke_i64(tc, 440, ticket)\n'
     text+='    tl_context_free(tc)\n    tl_context_free(other)\n    return 0\n'
     out=sov(text);assert out==expected,(out,expected)
-    print('TLS: DER, certificate-list, short-record, ServerHello and disabled legacy boundaries passed')
+    print('TLS: DER, certificate-list, PSK selection, short-record, ServerHello and disabled legacy boundaries passed')
 def interop():
     import socket,time
     if ARM: raise SystemExit('live interop uses the native socket-capability lane')
@@ -311,7 +339,7 @@ def interop():
         out=sov(text);assert out==expected,('PKIX preflight',out,expected)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        server=subprocess.Popen(['timeout','-k','2s','15s','openssl','s_server','-accept',f'127.0.0.1:{port}','-cert',str(td/'leaf.pem'),'-key',str(td/'leaf.key'),'-www','-tls1_3','-groups','X25519','-ciphersuites','TLS_AES_128_GCM_SHA256'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        server=subprocess.Popen(['timeout','-k','2s','15s','openssl','s_server','-accept',f'127.0.0.1:{port}','-cert',str(td/'leaf.pem'),'-key',str(td/'leaf.key'),'-www','-tls1_3','-groups','X25519','-ciphersuites','TLS_AES_128_GCM_SHA256','-num_tickets','2'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
         try:
             time.sleep(.15)
             for host,trusted in [('localhost',True),('wrong.example',True),('localhost',False)]:
@@ -324,11 +352,33 @@ def interop():
                 run([ROOT/'compilers/linux/compiler',src,'-o',exe,'--allow-net'])
                 out=run([exe]);size=int(out.splitlines()[0])
                 assert (size>0)==(host=='localhost' and trusted),(host,trusted,out[:100])
+            # Reuse the same opaque client context so ticket ingestion,
+            # PSK/binder construction, ServerHello selection, and resumed
+            # application traffic all run against a live OpenSSL endpoint.
+            text='use tls\n'+PRE+'main:\n'+val('root',root.hex())+'    tc: tl_context_new()\n'
+            text+=f'    print tl_trust_add(tc, root, {len(root)})\n'
+            text+='    first: sock_connect(127, 0, 0, 1, '+str(port)+')\n    out1: _sov_alloc(65536)\n'
+            text+='    n1: tl13_client_ctx(tc, first, "localhost", "GET / HTTP/1.0\\r\\n\\r\\n", out1, 65536)\n'
+            text+='    print peek_i64(tc, 560)\n    identity: _sov_heap_alloc(16384)\n    session_psk: _sov_heap_alloc(32)\n'
+            text+='    identity_len: tl13_session_export(tc, identity, 16384, session_psk)\n'
+            text+='    sock_close(first)\n    second: sock_connect(127, 0, 0, 1, '+str(port)+')\n    out2: _sov_alloc(65536)\n'
+            text+='    n2: tl13_client_ctx(tc, second, "localhost", "GET / HTTP/1.0\\r\\n\\r\\n", out2, 65536)\n'
+            text+='    print n1\n    print peek_i64(tc, 560)\n    print identity_len\n    print n2\n    print peek_i64(tc, 584)\n'
+            text+='    sock_close(second)\n    tl_context_free(tc)\n    return 0\n'
+            src=td/'resume.sov';exe=td/'resume';src.write_text(unsafe_tasks(text))
+            run([ROOT/'compilers/linux/compiler',src,'-o',exe,'--allow-net'])
+            resumed=run([exe]);numbers=[int(x) for x in resumed.split()]
+            # The probe reports trust setup, the first handshake's resumption
+            # master secret, first response length, the second handshake's
+            # master secret, exported identity length, resumed response length,
+            # and the authenticated ServerHello PSK-selection flag. Keep every
+            # observation covered so a shortened probe cannot hide a failure.
+            assert len(numbers)==7 and numbers[0]==1 and numbers[1]>0 and numbers[2]>0 and numbers[3]>0 and numbers[4]>0 and numbers[5]>0 and numbers[6]==1,('TLS 1.3 PSK resumption',numbers)
         finally:
             server.terminate()
             try:server.communicate(timeout=2)
             except subprocess.TimeoutExpired:server.kill();server.communicate()
-    print('PKIX + live OpenSSL TLS 1.3: valid chain, hostname mismatch and untrusted root passed')
+    print('PKIX + live OpenSSL TLS 1.3: valid/mismatched/untrusted identities and PSK session resumption passed')
 def timing():
     import math,struct
     samples=4000
@@ -488,15 +538,39 @@ def handshake():
     # Authenticated records containing forbidden handshake sequences. Even a
     # syntactically correct Finished cannot skip server authentication.
     text='use tls\n'+PRE+'main:\n'
-    for messages in ['14000020'+'00'*32,'08000002000014000020'+'00'*32,'0f0000040804000014000020'+'00'*32,'0800000200000b00000400000000']:
-        text+=val('msg',messages)
-        n=len(bytes.fromhex(messages))
+    messages=['14000020'+'00'*32,'08000002000014000020'+'00'*32,'0f0000040804000014000020'+'00'*32,'0800000200000b00000400000000']
+    # RFC 9846 forbids CertificateRequest in a PSK main handshake. It cannot
+    # authorize an otherwise certificate-less Finished. Use a valid Finished
+    # MAC so this negative case tests the state transition, not MAC rejection.
+    ee=bytes.fromhex('080000020000')
+    cert_request=bytes.fromhex('0d00000b000008000d000400020804')
+    transcript=ee+cert_request
+    label=b'tls13 finished'
+    info=(32).to_bytes(2,'big')+bytes([len(label)])+label+b'\x00'
+    t=b'';finished_key=b'';counter=1
+    while len(finished_key)<32:
+        t=hmac.new(bytes(32),t+info+bytes([counter]),hashlib.sha256).digest()
+        finished_key+=t;counter+=1
+    valid_finished=hmac.new(finished_key[:32],hashlib.sha256(transcript).digest(),hashlib.sha256).digest()
+    messages.append((transcript+b'\x14\x00\x00\x20'+valid_finished).hex())
+    psk_transcript=ee
+    psk_finished=hmac.new(finished_key[:32],hashlib.sha256(psk_transcript).digest(),hashlib.sha256).digest()
+    messages.append((psk_transcript+b'\x14\x00\x00\x20'+psk_finished).hex())
+    for case_index,message_hex in enumerate(messages):
+        text+=val('msg',message_hex)
+        n=len(bytes.fromhex(message_hex))
         text+='    tc: tl_context_new()\n    pair: _sov_heap_alloc(8)\n    key: _sov_heap_alloc(16)\n    iv: _sov_heap_alloc(12)\n    sts: _sov_heap_alloc(32)\n    wire: _sov_heap_alloc(512)\n    hs: _sov_heap_alloc(20000)\n    mb: _sov_heap_alloc(528)\n    eb: _sov_heap_alloc(8)\n    mem_zero(sts, 32)\n    tl13_key(tc, sts, key)\n    tl13_iv(tc, sts, iv)\n'
+        if case_index>=4:
+            # In the old implementation this meant "offered a PSK". The
+            # test models that state and catches its use as a substitute for
+            # an authenticated server PSK selection.
+            text+='    poke_i64(tc, 584, 1)\n'
         text+='    sn: 53\n    if arch_arm64() is 1\n        sn: 199\n    print syscall(sn, 1, 1, 0, pair, 0, 0)\n    rd: peek_i32(pair, 0)\n    wr: peek_i32(pair, 4)\n'
         text+=f'    wl: tl13_enc(wire, msg, {n}, key, iv, 0, 22)\n'
         text+='    sock_send_raw(wr, wire, wl)\n    sock_close(wr)\n    print tl13_flight(tc, rd, hs, 0, sts, mb, eb)\n    sock_close(rd)\n    tl_context_free(tc)\n'
-    assert sov(text+'    return 0\n',network=True)==b'0\n0\n'*4
-    print('TLS 1.3: authenticated Finished/CV without Certificate and empty certificate list rejected')
+    output=sov(text+'    return 0\n',network=True)
+    assert output==b'0\n0\n'*5+b'0\n1\n'
+    print('TLS 1.3: certificate-authenticated omissions and PSK CertificateRequest bypass rejected; valid PSK Finished accepted')
 def integration():
     import hmac
     text='use crypto/vault\nuse crypto/auth\n'+PRE+'main:\n'

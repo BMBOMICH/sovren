@@ -939,9 +939,9 @@ tl13_step_ch tc fd host hs epriv epub:
         has_psk: 0
         if identity_len > 0
             has_psk: 1
-            poke_i64(tc, 584, 1)
-        if identity_len is 0
-            poke_i64(tc, 584, 0)
+        poke_i64(tc, 592, has_psk)
+        # tc+584 records an authenticated ServerHello PSK selection, never
+        # merely the fact that a ticket was offered in ClientHello.
         rb: _sov_heap_alloc(32)
         defer _sov_free(rb)
         defer _sov_wipe(rb, 32)
@@ -1117,8 +1117,13 @@ tl13_step_ch tc fd host hs epriv epub:
         if tl_send_all(tc, fd, rec, 5 + msglen) is 0
             return 0
         return 1
-tl13_sh_parse rb rlen spub:
+tl13_sh_parse tc rb rlen spub:
     unsafe:
+        if tc is 0
+             return 0
+        # A connection starts in certificate-authenticated mode. Only the
+        # validated selected_identity extension below enables PSK mode.
+        poke_i64(tc, 584, 0)
         if rlen < 9
              return 0
         if peek_byte(rb, 0) is not 2
@@ -1157,6 +1162,7 @@ tl13_sh_parse rb rlen spub:
         pend: ext + elen
         got13: 0
         gotshare: 0
+        gotpsk: 0
         as long as p < pend
             if p + 4 > pend
                  return 0
@@ -1164,7 +1170,7 @@ tl13_sh_parse rb rlen spub:
             el: peek_byte(sh, p + 2) * 256 + peek_byte(sh, p + 3)
             if p + 4 + el > pend
                  return 0
-            if et is not 43 and et is not 51
+            if et is not 43 and et is not 51 and et is not 41
                 return 0
             if et is 43
                 if got13 is 1
@@ -1190,11 +1196,24 @@ tl13_sh_parse rb rlen spub:
                     poke_byte(spub, i, peek_byte(sh, p + 8 + i))
                     i: i + 1
                 gotshare: 1
+            if et is 41
+                # RFC 9846 selected_identity is a uint16 index into the
+                # offered PSKs, and pre_shared_key must be the final ServerHello
+                # extension. This client offers exactly one identity.
+                if gotpsk is 1 or el is not 2 or p + 4 + el is not pend
+                    return 0
+                if peek_i64(tc, 592) is not 1 or peek_i64(tc, 440) is 0 or peek_i64(tc, 456) is 0
+                    return 0
+                if peek_byte(sh, p + 4) is not 0 or peek_byte(sh, p + 5) is not 0
+                    return 0
+                gotpsk: 1
             p: p + 4 + el
         if got13 is 0
              return 0
         if gotshare is 0
              return 0
+        if gotpsk is 1
+            poke_i64(tc, 584, 1)
         return 1
 
 tl13_hrr_parse rb rlen fields:
@@ -1311,7 +1330,7 @@ tl13_step_sh tc fd hs spub:
         defer _sov_wipe(hrr, 4112)
         if tl13_hrr_parse(peek_i64(tc, 360), peek_i64(tc, 368), hrr) is 1
             return 2
-        if tl13_sh_parse(peek_i64(tc, 360), peek_i64(tc, 368), spub) is 0
+        if tl13_sh_parse(tc, peek_i64(tc, 360), peek_i64(tc, 368), spub) is 0
              return 0
         if tl_hs_add(tc, hs, peek_i64(tc, 304), 2, peek_i64(tc, 360) + 4, peek_i64(tc, 368) - 4) is 0
             return 0
@@ -1333,7 +1352,12 @@ tl13_hs_keys tc epriv spub chs shs cts sts:
         early: _sov_heap_alloc(32)
         defer _sov_free(early)
         defer _sov_wipe(early, 32)
-        hkdf_extract(zero, 32, zero, 32, early)
+        psk: zero
+        if peek_i64(tc, 584) is 1
+            psk: peek_i64(tc, 456)
+            if psk is 0
+                return 0
+        hkdf_extract(zero, 32, psk, 32, early)
         h0r: _sov_heap_alloc(64)
         defer _sov_free(h0r)
         defer _sov_wipe(h0r, 64)
@@ -1471,7 +1495,7 @@ tl13_extensions body n:
 
 tl13_cert_request tc body n:
     unsafe:
-        if peek_i64(tc, 568) is 1 or n < 4
+        if peek_i64(tc, 568) is 1 or peek_i64(tc, 584) is 1 or n < 4
             return 0
         ctxlen: peek_byte(body, 0)
         if ctxlen > 255 or n < 1 + ctxlen + 2
@@ -1704,7 +1728,7 @@ tl13_flight tc fd hs hlen sts mb eb:
                             return 0
                         hlen: peek_i64(tc, 304)
                     if mt is 11
-                        if stage is not 1 or ml < 9 or peek_byte(body, 0) is not 0
+                        if stage is not 1 or peek_i64(tc, 584) is 1 or ml < 9 or peek_byte(body, 0) is not 0
                             return 0
                         stage: 2
                         if tl_hs_add(tc, hs, hlen, 11, body, ml) is 0
@@ -1814,7 +1838,7 @@ tl13_flight tc fd hs hlen sts mb eb:
                     i: i + 1
                 have: have - off
         return 1
-tl13_app_keys tc hs_secret hs hfin cap sap:
+tl13_app_keys tc hs_secret hs hfin cap sap master_out:
     unsafe:
         zero: _sov_heap_alloc(32)
         defer _sov_free(zero)
@@ -1876,10 +1900,11 @@ tl13_app_keys tc hs_secret hs hfin cap sap:
             i: i + 1
         poke_byte(lab, 13, 0)
         tl13_derive(tc, master, lab, sap)
+        mem_copy(master_out, master, 32)
         tl_wipe(salt, 32)
         tl_wipe(master, 32)
         return 1
-tl13_step_cfin tc fd hs hfin cts:
+tl13_step_cfin tc fd hs hfin cts master:
     unsafe:
         if tl13_client_auth_append(tc, hs, hfin) is 0
             return 0
@@ -1903,6 +1928,29 @@ tl13_step_cfin tc fd hs hfin cts:
         tl_wipe(fk, 32)
         if tl_hs_add(tc, hs, hlen, 20, vd, 32) is 0
             return 0
+        # RFC 9846 derives resumption_master_secret only after the client
+        # Finished is in the transcript. Preserve the previous secret until
+        # this authenticated handshake has completed, then replace it.
+        if peek_i64(tc, 560) is not 0
+            tl_wipe(peek_i64(tc, 560), 32)
+            _sov_free(peek_i64(tc, 560))
+            poke_i64(tc, 560, 0)
+        rms: _sov_heap_alloc(32)
+        if rms is 0
+            return 0
+        rawhash: _sov_heap_alloc(64)
+        defer _sov_free(rawhash)
+        defer _sov_wipe(rawhash, 64)
+        th2: _sov_heap_alloc(32)
+        defer _sov_free(th2)
+        defer _sov_wipe(th2, 32)
+        sha256_bytes(hs, peek_i64(tc, 304), rawhash)
+        tl13_pack32(rawhash, th2)
+        if tl13_expand_label(tc, master, "res master", th2, 32, 32, rms) is 0
+            tl_wipe(rms, 32)
+            _sov_free(rms)
+            return 0
+        poke_i64(tc, 560, rms)
         payloadlen: peek_i64(tc, 304) - hfin
         if payloadlen < 36 or payloadlen > 16384
             return 0
@@ -2265,8 +2313,17 @@ tl13_step_read_ctx tc fd sap cap out outmax:
                     if ml > have - off - 4
                         leave
                     if mt is 4
-                        if tl13_ticket(pending + off + 4, ml) is 0
-                            return 0
+                        rms: peek_i64(tc, 560)
+                        # A syntactically valid NewSessionTicket can arrive on
+                        # contexts that do not retain the resumption master
+                        # secret (for example, a record parser used only for
+                        # post-handshake traffic).  Consume and validate the
+                        # ticket in that case, but never cache or derive a PSK
+                        # without the authenticated RMS.  When RMS is present,
+                        # cache failure remains fatal and fail-closed.
+                        if rms is not 0
+                            if tl13_ticket_cache(tc, rms, pending + off + 4, ml) is 0
+                                return 0
                     if mt is 24
                         if ml is not 1 or off + 5 is not have or peek_byte(pending, off + 4) > 1 or updates >= 64
                             return 0
@@ -2311,6 +2368,7 @@ tl13_client_ctx tc fd host req out outmax:
         poke_i64(tc, 568, 0)
         poke_i64(tc, 576, 0)
         poke_i64(tc, 584, 0)
+        poke_i64(tc, 592, 0)
         poke_i64(tc, 304, 0)
         poke_i64(tc, 232, 0)
         poke_i64(tc, 320, time_now() + 15)
@@ -2346,6 +2404,9 @@ tl13_client_ctx tc fd host req out outmax:
         cap: _sov_heap_alloc(32)
         defer _sov_free(cap)
         defer _sov_wipe(cap, 32)
+        master: _sov_heap_alloc(32)
+        defer _sov_free(master)
+        defer _sov_wipe(master, 32)
         sap: _sov_heap_alloc(32)
         defer _sov_free(sap)
         defer _sov_wipe(sap, 32)
@@ -2381,12 +2442,12 @@ tl13_client_ctx tc fd host req out outmax:
         defer _sov_wipe(hsec, 32)
         if hsec is 0
             return 0
-        r: tl13_app_keys(tc, hsec, hs, hfin, cap, sap)
+        r: tl13_app_keys(tc, hsec, hs, hfin, cap, sap, master)
         if r is 0
              return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
         tl_wipe(epriv, 32)
         tl_wipe(hsec, 32)
-        r: tl13_step_cfin(tc, fd, hs, hfin, cts)
+        r: tl13_step_cfin(tc, fd, hs, hfin, cts, master)
         if r is 0
              return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
         r: tl13_step_send(tc, fd, req, cap)
@@ -2415,7 +2476,12 @@ tl13_hs_secret tc epriv spub:
         early: _sov_heap_alloc(32)
         defer _sov_free(early)
         defer _sov_wipe(early, 32)
-        hkdf_extract(zero, 32, zero, 32, early)
+        psk: zero
+        if peek_i64(tc, 584) is 1
+            psk: peek_i64(tc, 456)
+            if psk is 0
+                return 0
+        hkdf_extract(zero, 32, psk, 32, early)
         h0r: _sov_heap_alloc(64)
         defer _sov_free(h0r)
         defer _sov_wipe(h0r, 64)
