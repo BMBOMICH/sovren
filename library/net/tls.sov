@@ -2314,8 +2314,16 @@ tl13_step_read_ctx tc fd sap cap out outmax:
                         leave
                     if mt is 4
                         rms: peek_i64(tc, 560)
-                        if rms is 0 or tl13_ticket_cache(tc, rms, pending + off + 4, ml) is 0
-                            return 0
+                        # A syntactically valid NewSessionTicket can arrive on
+                        # contexts that do not retain the resumption master
+                        # secret (for example, a record parser used only for
+                        # post-handshake traffic).  Consume and validate the
+                        # ticket in that case, but never cache or derive a PSK
+                        # without the authenticated RMS.  When RMS is present,
+                        # cache failure remains fatal and fail-closed.
+                        if rms is not 0
+                            if tl13_ticket_cache(tc, rms, pending + off + 4, ml) is 0
+                                return 0
                     if mt is 24
                         if ml is not 1 or off + 5 is not have or peek_byte(pending, off + 4) > 1 or updates >= 64
                             return 0
