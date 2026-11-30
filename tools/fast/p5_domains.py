@@ -7,6 +7,7 @@ It builds only a small correctly typed libpq cleanup adapter, never a stand-in
 for the vendor libraries. All programs, adapters and database files are fresh
 temporary inputs. Missing dependencies fail rather than becoming skipped PASS.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import pwd
 import shlex
 import subprocess
 import sys
+import struct
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,23 +89,43 @@ def controls(dsn):
 
 
 def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--vendor-arch', choices=('x86_64', 'aarch64'), default='x86_64')
+    parser.add_argument('--vendor-libdir', type=Path)
+    parser.add_argument('--cc', default=os.environ.get('CC', 'cc'))
+    args, remaining = parser.parse_known_args()
+    sys.argv = [sys.argv[0], *remaining]
     if '--output' not in sys.argv:
         raise SystemExit('--output is required for dependency provenance')
     report = Path(sys.argv[sys.argv.index('--output') + 1])
-    if '--runner' in sys.argv or '--compiler-runner' in sys.argv:
-        raise SystemExit('this gate requires host-native matching vendor libraries; no cross-lane claim')
+    emulated = args.vendor_arch == 'aarch64'
+    has_runner = '--runner' in sys.argv and '--compiler-runner' in sys.argv
+    if emulated and (not has_runner or not args.vendor_libdir):
+        raise SystemExit('aarch64 requires explicit compiler/target runners and real --vendor-libdir')
+    if not emulated and ('--runner' in sys.argv or '--compiler-runner' in sys.argv):
+        raise SystemExit('x86_64 vendor libraries require native execution')
+    machine = 183 if emulated else 62
+    vendor_dir = args.vendor_libdir.resolve(strict=True) if args.vendor_libdir else None
+    def elf_machine(path):
+        data = Path(path).read_bytes()
+        if data[:6] != b'\x7fELF\x02\x01':
+            raise RuntimeError('expected little-endian ELF64 dependency: ' + str(path))
+        return struct.unpack_from('<H', data, 18)[0]
     with tempfile.TemporaryDirectory(prefix='sov-real-domains-') as directory:
         root = Path(directory)
         root.chmod(0o755)
-        cc = shlex.split(os.environ.get('CC', 'cc'))
+        cc = shlex.split(args.cc)
         flags = shlex.split(checked(['pkg-config', '--cflags', 'libpq']).stdout)
         adapter = root / 'libsovren_pq.so'
+        links = ['-L', str(vendor_dir), '-Wl,-rpath-link,' + str(vendor_dir), '-l:libpq.so.5'] if vendor_dir else ['-lpq']
         command = [*cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC',
-                   *flags, v.ROOT / 'library/native/postgres.c', '-lpq',
+                   *flags, v.ROOT / 'library/native/postgres.c', *links,
                    '-Wl,-z,relro,-z,now', '-o', adapter]
         checked(command)
+        if elf_machine(adapter) != machine:
+            raise RuntimeError('adapter architecture does not match --vendor-arch')
         previous = os.environ.get('LD_LIBRARY_PATH')
-        os.environ['LD_LIBRARY_PATH'] = str(root) + (':' + previous if previous else '')
+        os.environ['LD_LIBRARY_PATH'] = str(root) + (':' + str(vendor_dir) if vendor_dir else '') + (':' + previous if previous else '')
         bindir = Path(checked(['pg_config', '--bindir']).stdout.strip())
         pg = root / 'postgres'
         pg.mkdir(mode=0o700)
@@ -124,13 +146,16 @@ def main():
             dsn = f'host={socket} dbname=postgres user=sovren_gate connect_timeout=5'
             controls(dsn)
             metadata = {
-                'scope': 'host-native Linux x86-64 only; real libraries and temporary PostgreSQL server',
+                'scope': ('ARM64 user-QEMU client and real ARM64 vendor libraries; host-native temporary PostgreSQL server' if emulated else 'host-native Linux x86-64; real libraries and temporary PostgreSQL server'),
+                'vendor_arch': args.vendor_arch, 'expected_elf_machine': machine,
+                'native_arm_hardware': False,
                 'platform': platform.platform(),
                 'uname': list(os.uname()),
                 'cpuinfo_sha256': digest('/proc/cpuinfo'),
                 'cache': 'fresh compiler children, adapter and private database; no persisted build/result cache; no performance claim',
                 'adapter_build_command': list(map(str, command)),
                 'adapter_sha256': digest(adapter),
+                'adapter_elf_machine': elf_machine(adapter),
                 'adapter_source_sha256': digest(v.ROOT / 'library/native/postgres.c'),
                 'cc_version': checked([*cc, '--version']).stdout,
                 'postgres_version': checked([bindir / 'postgres', '--version']).stdout.strip(),
@@ -138,12 +163,19 @@ def main():
             }
             listing = checked(['ldconfig', '-p']).stdout.splitlines()
             for name in ('libblas.so.3', 'liblapacke.so.3', 'liblapack.so.3', 'libpq.so.5', 'libsqlite3.so.0'):
-                matches = [line.split('=>', 1)[1].strip() for line in listing
-                           if line.strip().startswith(name + ' ') and 'x86-64' in line]
+                matches = ([str(vendor_dir / name)] if vendor_dir else
+                           [line.split('=>', 1)[1].strip() for line in listing
+                            if line.strip().startswith(name + ' ') and 'x86-64' in line])
                 if not matches:
-                    raise RuntimeError('missing x86-64 dependency: ' + name)
-                library = Path(matches[0]).resolve()
-                metadata['libraries'][name] = {'path': str(library), 'sha256': digest(library)}
+                    raise RuntimeError('missing target dependency: ' + name)
+                library = Path(matches[0]).resolve(strict=True)
+                actual_machine = elf_machine(library)
+                if actual_machine != machine:
+                    raise RuntimeError('wrong target architecture: ' + str(library))
+                metadata['libraries'][name] = {'path': str(library), 'sha256': digest(library), 'elf_machine': actual_machine}
+            if vendor_dir:
+                metadata['vendor_elf_files'] = {str(p.resolve()): digest(p) for p in vendor_dir.glob('*.so*')
+                                                if p.is_file() and p.read_bytes()[:4] == b'\x7fELF'}
             for module in ('blas', 'lapack', 'sqlite', 'postgres'):
                 metadata['module_sources'][module] = digest(v.ROOT / f'library/ffi/{module}.sov')
             result = v.main()
