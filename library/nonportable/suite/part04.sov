@@ -1,0 +1,541 @@
+tr_suite_part_02:
+    unsafe:
+        gwm: x86_new()
+        if x86_load(gwm, "/tmp/sov-gwm.out") is 1
+            x86_run(gwm)
+            gwm_ok: 1
+            if x86_why(gwm) is not 1
+                 gwm_ok: 0
+            if str_eq(str_trim(x86_out(gwm)), "819000011526679") is 0
+                 gwm_ok: 0
+            lom: peek_i64(gwm, 216)
+            gw_off: 0
+            as long as gw_off < 65536
+                if x86_peek_q(gwm, lom + gw_off) is 819000011526679
+                     gwm_ok: 0
+                gw_off: gw_off + 8
+            if gwm_ok is 1
+                 tr_ok("globals wiped at exit on mac")
+            if not
+                 tr_bad("globals wiped at exit on mac", "the canary survived", "nothing")
+        file_write_all("/tmp/sov-gww.sov", "g: 0\nmain:\n    private\n    g: 12345679 * 66339001\n    print g\n")
+        tr_build_for("/tmp/sov-gww.sov", "/tmp/sov-gww.out", "--windows")
+        gww: x86_new()
+        if x86_load(gww, "/tmp/sov-gww.out") is 1
+            x86_run(gww)
+            gww_ok: 1
+            if x86_why(gww) is not 1
+                 gww_ok: 0
+            if str_eq(str_trim(x86_out(gww)), "819000011526679") is 0
+                 gww_ok: 0
+            low: peek_i64(gww, 216)
+            gw_off: 0
+            as long as gw_off < 65536
+                if x86_peek_q(gww, low + gw_off) is 819000011526679
+                     gww_ok: 0
+                gw_off: gw_off + 8
+            if gww_ok is 1
+                 tr_ok("globals wiped at exit on windows")
+            if not
+                 tr_bad("globals wiped at exit on windows", "the canary survived", "nothing")
+        st_src: "main:\n    private\n    s: \"SVNSNTPRIV\"\n    print s\n"
+        file_write_all("/tmp/sov-st.sov", st_src)
+        tr_build_for("/tmp/sov-st.sov", "/tmp/sov-st.out", "")
+        stm: x86_new()
+        if x86_load(stm, "/tmp/sov-st.out") is 1
+            x86_run(stm)
+            st_ok: 1
+            if x86_why(stm) is not 1
+                 st_ok: 0
+            if str_eq(str_trim(x86_out(stm)), "SVNSNTPRIV") is 0
+                 st_ok: 0
+            lost: 5931333404628768339
+            lo2: peek_i64(stm, 216)
+            st_off: 0
+            as long as st_off < 65536
+                if x86_peek_q(stm, lo2 + st_off) is lost
+                     st_ok: 0
+                st_off: st_off + 1
+            if st_ok is 1
+                 tr_ok("string literals wiped at exit")
+            if not
+                 tr_bad("string literals wiped at exit", "the canary string survived", "nothing")
+        file_write_all("/tmp/sov-stm.sov", st_src)
+        tr_build_for("/tmp/sov-stm.sov", "/tmp/sov-stm.out", "--mac")
+        stm2: x86_new()
+        if x86_load(stm2, "/tmp/sov-stm.out") is 1
+            x86_run(stm2)
+            stm_ok: 1
+            if x86_why(stm2) is not 1
+                 stm_ok: 0
+            if str_eq(str_trim(x86_out(stm2)), "SVNSNTPRIV") is 0
+                 stm_ok: 0
+            lom2: peek_i64(stm2, 216)
+            st_off: 0
+            as long as st_off < 65536
+                if x86_peek_q(stm2, lom2 + st_off) is 5931333404628768339
+                     stm_ok: 0
+                st_off: st_off + 1
+            if stm_ok is 1
+                 tr_ok("string literals wiped at exit on mac")
+            if not
+                 tr_bad("string literals wiped at exit on mac", "the canary string survived", "nothing")
+        file_write_all("/tmp/sov-stw.sov", st_src)
+        tr_build_for("/tmp/sov-stw.sov", "/tmp/sov-stw.out", "--windows")
+        stw: x86_new()
+        if x86_load(stw, "/tmp/sov-stw.out") is 1
+            x86_run(stw)
+            stw_ok: 1
+            if x86_why(stw) is not 1
+                 stw_ok: 0
+            if str_eq(str_trim(x86_out(stw)), "SVNSNTPRIV") is 0
+                 stw_ok: 0
+            low2: peek_i64(stw, 216)
+            st_off: 0
+            as long as st_off < 65536
+                if x86_peek_q(stw, low2 + st_off) is 5931333404628768339
+                     stw_ok: 0
+                st_off: st_off + 1
+            if stw_ok is 1
+                 tr_ok("string literals wiped at exit on windows")
+            if not 
+                 tr_bad("string literals wiped at exit on windows", "the canary string survived", "nothing")
+        file_write_all("/tmp/sov-stc.sov", "main:\n    s: \"SVNSNTPRIV\"\n    print s\n")
+        tr_build_for("/tmp/sov-stc.sov", "/tmp/sov-stc.out", "")
+        stc: x86_new()
+        if x86_load(stc, "/tmp/sov-stc.out") is 1
+            x86_run(stc)
+            if str_eq(str_trim(x86_out(stc)), "SVNSNTPRIV") is 1
+                loc3: peek_i64(stc, 216)
+                found3: 0
+                c_off: 0
+                as long as c_off < 65536
+                    if x86_peek_q(stc, loc3 + c_off) is 5931333404628768339
+                         found3: 1
+                    c_off: c_off + 1
+                if found3 is 1
+                     tr_ok("string canary control: the scanner sees unwiped literals")
+                if not
+                     tr_bad("string canary control", "scanner found nothing", "the literal visible")
+        up_src: "main:\n    private\n    s: \"UPWALKCAN\"\n    print s\n"
+        file_write_all("/tmp/sov-up.sov", up_src)
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.l", "")
+        if count_run("/tmp/sov-up.l", 3, 0, 0, 0, 184, 10) > 0
+             tr_ok("up-walk signature in linux builds")
+        if not
+             tr_bad("up-walk signature in linux builds", "the mprotect probe is gone", "the probe")
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.m", "--mac")
+        if count_run("/tmp/sov-up.m", 3, 0, 0, 0, 184, 74) > 0
+             tr_ok("up-walk signature in mac builds")
+        if not
+             tr_bad("up-walk signature in mac builds", "the mprotect probe is gone", "the probe")
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.w", "--windows")
+        if count_run("/tmp/sov-up.w", 72, 129, 199, 0, 16, 0) > 0
+             tr_ok("up-walk signature in windows builds")
+        if not
+             tr_bad("up-walk signature in windows builds", "the add rdi,4096 probe start is gone", "the step-up")
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.a", "--android")
+        if count_run("/tmp/sov-up.a", 160, 0, 10, 138, 0, 0) > 0
+             tr_ok("up-walk signature in android builds")
+        if not
+             tr_bad("up-walk signature in android builds", "the mprotect chain is gone", "the chain")
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.i", "--ios")
+        if count_run("/tmp/sov-up.i", 160, 0, 10, 138, 0, 0) > 0
+             tr_ok("up-walk signature in ios builds")
+        if not
+             tr_bad("up-walk signature in ios builds", "the mprotect chain is gone", "the chain")
+        thin_src: "main:\n    private\n    print \"T\"\n"
+        file_write_all("/tmp/sov-tup.sov", thin_src)
+        tr_build_for("/tmp/sov-tup.sov", "/tmp/sov-tup.l", "")
+        if count_run("/tmp/sov-tup.l", 3, 0, 0, 0, 184, 10) > 0
+             tr_ok("up-walk signature in thin private builds")
+        if not
+             tr_bad("up-walk signature in thin private builds", "the thin path dropped the walk", "the walk")
+        tr_build_for("/tmp/sov-tup.sov", "/tmp/sov-tup.m", "--mac")
+        if count_run("/tmp/sov-tup.m", 3, 0, 0, 0, 184, 74) > 0
+             tr_ok("up-walk signature in thin private mac builds")
+        if not
+             tr_bad("up-walk signature in thin private mac builds", "the thin path dropped the walk", "the walk")
+        tr_build_for("/tmp/sov-tup.sov", "/tmp/sov-tup.a", "--android")
+        if count_run("/tmp/sov-tup.a", 160, 0, 10, 138, 0, 0) > 0
+             tr_ok("up-walk signature in thin private android builds")
+        if not
+             tr_bad("up-walk signature in thin private android builds", "the thin path dropped the walk", "the walk")
+        hps: "use string\nmain:\n    private\n    s: str_copy(\"HEAPCANARY0123456789\")\n    print s\n    _sov_print_int(s)\n"
+        file_write_all("/tmp/sov-hp.sov", hps)
+        tr_build_for("/tmp/sov-hp.sov", "/tmp/sov-hp.out", "")
+        hpm: x86_new()
+        if x86_load(hpm, "/tmp/sov-hp.out") is 1
+            x86_run(hpm)
+            hp_ok: 1
+            if x86_why(hpm) is not 1
+                 hp_ok: 0
+            ho: x86_out(hpm)
+            hn: 0
+            as long as _sov_byte_at(ho, hn) is not 10
+                hn: hn + 1
+            if str_eq(str_cut(ho, 0, hn), "HEAPCANARY0123456789") is 0
+                 hp_ok: 0
+            hb: str_num(str_trim(str_cut(ho, hn + 1, str_len(ho))))
+            h_off: 0
+            as long as h_off < 65536
+                if x86_peek_q(hpm, hb + h_off) is 4705770418013816136
+                     hp_ok: 0
+                h_off: h_off + 1
+            if hp_ok is 1
+                 tr_ok("heap wiped at exit")
+            if not 
+                 tr_bad("heap wiped at exit", "the heap canary survived", "nothing")
+        hps2: "use string\nmain:\n    s: str_copy(\"HEAPCANARY0123456789\")\n    print s\n    _sov_print_int(s)\n"
+        file_write_all("/tmp/sov-hp2.sov", hps2)
+        tr_build_for("/tmp/sov-hp2.sov", "/tmp/sov-hp2.out", "")
+        hpm2: x86_new()
+        if x86_load(hpm2, "/tmp/sov-hp2.out") is 1
+            x86_run(hpm2)
+            ho2: x86_out(hpm2)
+            hn2: 0
+            as long as _sov_byte_at(ho2, hn2) is not 10
+                hn2: hn2 + 1
+            hb2: str_num(str_trim(str_cut(ho2, hn2 + 1, str_len(ho2))))
+            hfound: 0
+            h_off: 0
+            as long as h_off < 65536
+                if x86_peek_q(hpm2, hb2 + h_off) is 4705770418013816136
+                     hfound: 1
+                h_off: h_off + 1
+            if hfound is 1
+                 tr_ok("heap canary control: the scanner sees unwiped heaps")
+            if not 
+                 tr_bad("heap canary control", "scanner found nothing", "the literal visible")
+        tr_build_for("/tmp/sov-up.sov", "/tmp/sov-up.l", "")
+        if file_mode("/tmp/sov-up.l") is 448
+             tr_ok("private builds land 0700")
+        if not
+             tr_bad("private builds land 0700", "wrong mode on the private binary", "0700")
+        file_write_all("/tmp/sov-pm.sov", "main:\n    print \"p\"\n")
+        tr_build_for("/tmp/sov-pm.sov", "/tmp/sov-pm.out", "")
+        if file_mode("/tmp/sov-pm.out") is 493
+             tr_ok("plain builds stay 0755")
+        if not
+             tr_bad("plain builds stay 0755", "wrong mode on the plain binary", "0755")
+        tr_thread_checks()
+        tr_privacy_checks()
+        tr_strict_checks()
+        tr_every_lib_checks()
+        tr_expect("mem_set returns its destination", "use mem\nmain:\n    b: _sov_alloc(32)\n    print _sov_mem_set(b, 90, 8) is b\n    print mem_zero(mem_new(16), 16) is not 0\n    print mem_copy(_sov_alloc(8), b, 4) is not 0\n", "1\n1\n1")
+        file_write_all("/tmp/sov-sys.sov", "main:\n    print _sov_sysnum(74)\n    print _sov_sysnum(77)\n    print _sov_sysnum(263)\n    print _sov_sysnum(60)\n    print _sov_sysnum(87)\n")
+        tr_build_for("/tmp/sov-sys.sov", "/tmp/sov-sys.bin", "--android")
+        tr_expect("arm64 syscall numbers", "use arm\nmain:\n    m: arm_new()\n    arm_load(m, \"/tmp/sov-sys.bin\")\n    arm_run(m)\n    write_out(arm_out(m))\n", "82\n46\n35\n93\n87")
+        tr_builds_for("xnu syscall table is injected", "main:\n    print _sov_sysnum(74)\n    print _sov_sysnum(263)\n    print _sov_sysnum(60)\n", "--ios")
+        tr_expect("emulator bit helpers are exact", "use x86\nmain:\n    print x_and(0 - 1, 255)\n    print x_or(0 - 1, 0)\n    print x_xor(65535, 255)\n    print x_lo(0 - 1)\n    print x_hiu(0 - 1)\n    print x_and32(12, 10)\n", "255\n-1\n65280\n4294967295\n4294967295\n8")
+        tr_builds_for("spawn and join build for linux", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", blank)
+        tr_builds_for("spawn and join build for windows", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", "--windows")
+        tr_builds_for("spawn and join build for mac", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", "--mac")
+        tr_builds_for("spawn and join build for android", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", "--android")
+        tr_builds_for("spawn and join build for ios", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", "--ios")
+        tr_builds_for("spawn and join build for android-so", "wk n:\n    return n\nmain:\n    h: spawn wk(1)\n    join h\n    print 0\n", "--android-so")
+        tr_builds_for("x86 builds for every target", "use x86\nmain:\n    print 1\n", "--android-so")
+        file_write_all("/tmp/sov-neg.sov", "main:\n    print 0 - 1\n    print 0 - 70000\n    print 0 - 4294967296\n")
+        nmsg: tr_build_for("/tmp/sov-neg.sov", "/tmp/sov-neg.bin", "--android")
+        if str_has(nmsg, "Error") is 1
+             tr_bad("arm negative immediates load exactly", nmsg, "a clean build")
+        if not
+            mn: arm_new()
+            if arm_load(mn, "/tmp/sov-neg.bin") is 1
+                arm_run(mn)
+                no: arm_out(mn)
+                if str_eq(no, "-1\n-70000\n-4294967296\n") is 1
+                     tr_ok("arm negative immediates load exactly")
+                if not
+                     tr_bad("arm negative immediates load exactly", no, "-1 -70000 -4294967296")
+            if not
+                 tr_bad("arm negative immediates load exactly", "the guest did not load", "a run")
+        tr_expect("bit operators are in the grammar", "main:\n    print 12 & 10\n    print 12 | 10\n    print 12 ^ 10\n    print 3 << 4\n    print 0 - 16 >> 2\n    print 0 - 16 >>> 60\n    print 1 + 2 * 3 & 255\n    print 5 & 3 | 8 ^ 1\n    print 255 & 15 << 2\n", "8\n14\n6\n48\n-4\n15\n7\n9\n60")
+        file_write_all("/tmp/sov-bit.sov", "main:\n    print 12 & 10\n    print 3 << 4\n    print 0 - 16 >> 2\n    print 0 - 16 >>> 60\n")
+        bmsg: tr_build_for("/tmp/sov-bit.sov", "/tmp/sov-bit.bin", "--android")
+        if str_has(bmsg, "Error") is 1
+             tr_bad("bit operators work on arm", bmsg, "a clean build")
+        if not
+            mb: arm_new()
+            if arm_load(mb, "/tmp/sov-bit.bin") is 1
+                arm_run(mb)
+                bo: arm_out(mb)
+                if str_eq(bo, "8\n48\n-4\n15\n") is 1
+                     tr_ok("bit operators work on arm")
+                if not
+                     tr_bad("bit operators work on arm", bo, "8 48 -4 15")
+            if not
+                 tr_bad("bit operators work on arm", "the guest did not load", "a run")
+        if file_exists("compilers/android/shared-object/compiler") is 1
+            # the android-so engine is built next to its source, so a binary living there
+            # is fine.  what must not happen is another target's engine left behind under
+            # that name, which is what this check looks for.
+            so_me: "compilers/android/shared-object/compiler"
+            so_sz: file_size(so_me)
+            so_stray: 0
+            if file_size("compilers/android/shared-object/compiler.sov") is 0
+                 so_stray: 1
+            so_n: 0
+            as long as so_n < 5
+                so_other: "compilers/linux/compiler"
+                if so_n is 1
+                     so_other: "compilers/apple/macos/compiler"
+                if so_n is 2
+                     so_other: "compilers/windows/compiler"
+                if so_n is 3
+                     so_other: "compilers/android/compiler"
+                if so_n is 4
+                     so_other: "compilers/apple/ios/compiler"
+                if so_stray is 0
+                    if file_size(so_other) is so_sz
+                        fa: file_open_read(so_me)
+                        fb: file_open_read(so_other)
+                        if fa >= 0
+                            if fb >= 0
+                                ba: _sov_alloc(so_sz + 1)
+                                bb: _sov_alloc(so_sz + 1)
+                                ra: sys_read(fa, ba, so_sz)
+                                rb: sys_read(fb, bb, so_sz)
+                                if ra is so_sz
+                                    if rb is so_sz
+                                        same: 1
+                                        i: 0
+                                        as long as i < so_sz
+                                            if peek_byte(ba, i) is not peek_byte(bb, i)
+                                                same: 0
+                                                i: so_sz
+                                            i: i + 1
+                                        if same is 1
+                                             so_stray: 1
+                                sys_close(fa)
+                                sys_close(fb)
+                so_n: so_n + 1
+            if so_stray is 1
+                 tr_bad("no stray binary in compilers/android/shared-object", "the file is a copy of another engine", "its own build next to its source")
+            if not
+                 tr_ok("no stray binary in compilers/android/shared-object")
+        if not 
+             tr_ok("no stray binary in compilers/android/shared-object")
+        tr_expect("compound assignment updates in place", "main:\n    x: 5\n    x += 3\n    print x\n    x -= 1\n    print x\n    x *= 4\n    print x\n    x /= 2\n    print x\n", "8\n7\n28\n14")
+        tr_expect("compound assignment covers the bit operators", "main:\n    y: 12\n    y &= 10\n    print y\n    y |= 5\n    print y\n    y ^= 3\n    print y\n", "8\n13\n14")
+        tr_expect("compound assignment leaves text alone", "main:\n    s: \"a=b\"\n    print s\n    x: 1\n    x += 1\n    print x\n", "a=b\n2")
+        tr_expect("compound assignment does not eat comparisons", "main:\n    x: 1\n    if x == 1\n        print 10\n    if x <= 2\n        print 20\n    if x != 3\n        print 30\n    if x >= 1\n        print 40\n", "10\n20\n30\n40")
+        tr_builds_for("compound assignment builds for arm", "main:\n    x: 5\n    x += 3\n    print x\n", "--android")
+        tr_builds_for("compound assignment builds for windows", "main:\n    x: 5\n    x += 3\n    print x\n", "--windows")
+        tr_builds_for("compound assignment builds for macos", "main:\n    x: 5\n    x += 3\n    print x\n", "--mac")
+        tr_builds_for("compound assignment builds for ios", "main:\n    x: 5\n    x += 3\n    print x\n", "--ios")
+        tr_builds_for("compound assignment builds for android-so", "main:\n    x: 5\n    x += 3\n    print x\n", "--android-so")
+        tr_expect("utf walks text by letters not bytes", "use utf\nmain:\n    print utf_len(\"abcdef\")\n    print utf_at(\"abcdef\", 2)\n    print utf_enc(66)\n    print utf_off(\"abcdef\", 3)\n    print utf_last(\"abcdef\")\n    print utf_cut(\"abcdef\", 1, 4)\n", "6\n99\nB\n3\n102\nbcd")
+        tr_expect("fmt fills patterns and pads to a column", "use fmt\nmain:\n    print fmt_pad(42, 6)\n    print fmt_hex(255)\n    print fmt_hex(0)\n    print fmt_hex(0 - 255)\n    print fmt_s(\"x={} y={}\", 7, 9)\n    print fmt_col(\"ab\", 5)\n    print fmt_col(\"abcdef\", 3)\n", "000042\nff\n0\n-ff\nx=7 y=9\nab   \nabcdef")
+        file_write_all("/tmp/sov-imin.sov", "main:\n    print 1 << 63\n    print 0 - 9223372036854775807\n    print 0 - 1\n    print 0\n")
+        imsg: tr_build_for("/tmp/sov-imin.sov", "/tmp/sov-imin.bin", "--android")
+        if str_has(imsg, "Error") is 1
+             tr_bad("arm prints the most negative value", imsg, "a clean build")
+        if not
+            mi: arm_new()
+            if arm_load(mi, "/tmp/sov-imin.bin") is 1
+                arm_run(mi)
+                io: arm_out(mi)
+                if str_eq(io, "-9223372036854775808\n-9223372036854775807\n-1\n0\n") is 1
+                     tr_ok("arm prints the most negative value")
+                if not
+                     tr_bad("arm prints the most negative value", io, "-9223372036854775808 -9223372036854775807 -1 0")
+            if not 
+                 tr_bad("arm prints the most negative value", "the guest did not load", "a run")
+        tr_expect("race detector finds two spawns writing one global", "use race\nmain:\n    print race_scan(\"g: 0\\nwa n:\\n    g: 1\\n    return 0\\nwb n:\\n    g: 2\\n    return 0\\nmain:\\n    x: spawn wa(1)\\n    y: spawn wb(2)\\n    join x\\n    join y\\n\")\n", "wa and wb both write g")
+        tr_expect("race detector is quiet when the writes differ", "use race\nmain:\n    print race_scan(\"a: 0\\nb: 0\\nwa n:\\n    a: 1\\n    return 0\\nwb n:\\n    b: 2\\n    return 0\\nmain:\\n    x: spawn wa(1)\\n    y: spawn wb(2)\\n    join x\\n    join y\\n\")\n", "")
+        tr_expect("race detector follows calls into helpers", "use race\nmain:\n    print race_scan(\"g: 0\\nbump n:\\n    g: 1\\n    return 0\\nwa n:\\n    bump(n)\\n    return 0\\nwb n:\\n    g: 2\\n    return 0\\nmain:\\n    x: spawn wa(1)\\n    y: spawn wb(2)\\n    join x\\n    join y\\n\")\n", "wa and wb both write g")
+        tr_expect("race detector skips tasks that take a lock", "use race\nmain:\n    print race_scan(\"g: 0\\nwa n:\\n    lock(1)\\n    g: 1\\n    return 0\\nwb n:\\n    lock(1)\\n    g: 2\\n    return 0\\nmain:\\n    x: spawn wa(1)\\n    y: spawn wb(2)\\n    join x\\n    join y\\n\")\n", "")
+        cxsrc: tr_flat("library/cx86.sov")
+        lfsrc: tr_flat("compilers/linux/compiler.sov")
+        mfsrc: tr_flat("compilers/apple/macos/compiler.sov")
+        wfsrc: tr_flat("compilers/windows/compiler.sov")
+        mgmsg: ""
+        if str_find(cxsrc, "\nprep_main names params bodies:") < 0
+             mgmsg: "cx86.sov does not define prep_main"
+        if str_find(cxsrc, "\nemit_sum_closed acc iv lim:") < 0
+             mgmsg: "cx86.sov does not define emit_sum_closed"
+        if str_find(cxsrc, "\npoke8 p off v:") < 0
+             mgmsg: "cx86.sov does not define poke8"
+        if str_find(lfsrc, "\nprep_main ") > 0 - 1
+             mgmsg: "the linux back end still carries its own prep_main"
+        if str_find(mfsrc, "\nemit_sum_closed ") > 0 - 1
+             mgmsg: "the macos back end still carries its own emit_sum_closed"
+        if str_find(wfsrc, "\nemit_sumsq_closed ") > 0 - 1
+             mgmsg: "the windows back end still carries its own emit_sumsq_closed"
+        if str_find(cxsrc, "\nprolog:") < 0
+             mgmsg: "cx86.sov does not define prolog"
+        if str_find(lfsrc, "\nprolog:") > 0 - 1
+             mgmsg: "the linux back end still carries its own prolog"
+        if str_find(mfsrc, "\nprolog:") > 0 - 1
+             mgmsg: "the macos back end still carries its own prolog"
+        if str_find(wfsrc, "\nprolog:") > 0 - 1
+             mgmsg: "the windows back end still carries its own prolog"
+        if str_find(cxsrc, "\nemit_alloc:") < 0
+             mgmsg: "cx86.sov does not define emit_alloc"
+        if str_find(lfsrc, "\nemit_mmap:") > 0 - 1
+             mgmsg: "the linux back end still carries its own emit_mmap"
+        if str_find(mfsrc, "\nemit_print:") > 0 - 1
+             mgmsg: "the macos back end still carries its own emit_print"
+        if str_find(wfsrc, "\nemit_alloc:") > 0 - 1
+             mgmsg: "the windows back end still carries its own emit_alloc"
+        if str_find(cxsrc, "\nbody ") < 0
+             mgmsg: "cx86.sov does not define body"
+        if str_find(lfsrc, "\nbody ") > 0 - 1
+             mgmsg: "the linux back end still carries its own body"
+        if str_find(mfsrc, "\nbody ") > 0 - 1
+             mgmsg: "the macos back end still carries its own body"
+        if str_find(wfsrc, "\nbody ") > 0 - 1
+             mgmsg: "the windows back end still carries its own body"
+        if str_find(cxsrc, "\nstmt line:") < 0
+             mgmsg: "cx86.sov does not define stmt"
+        if str_find(lfsrc, "\nstmt line:") > 0 - 1
+             mgmsg: "the linux back end still carries its own stmt"
+        if str_find(mfsrc, "\nstmt line:") > 0 - 1
+             mgmsg: "the macos back end still carries its own stmt"
+        if str_find(wfsrc, "\nstmt line:") > 0 - 1
+             mgmsg: "the windows back end still carries its own stmt"
+        if str_find(cxsrc, "\ntry_alloc_imm ") < 0
+             mgmsg: "cx86.sov does not define try_alloc_imm"
+        if str_find(cxsrc, "\nemit_used:") < 0
+             mgmsg: "cx86.sov does not define emit_used"
+        if str_find(lfsrc, "\ntry_alloc_imm ") > 0 - 1
+             mgmsg: "the linux back end still carries its own try_alloc_imm"
+        if str_find(mfsrc, "\nemit_used:") > 0 - 1
+             mgmsg: "the macos back end still carries its own emit_used"
+        if str_find(wfsrc, "\nemit_used:") > 0 - 1
+             mgmsg: "the windows back end still carries its own emit_used"
+        if str_find(cxsrc, "\nleave:") < 0
+             mgmsg: "cx86.sov does not define leave"
+        if str_find(cxsrc, "\nspawn_emit ") < 0
+             mgmsg: "cx86.sov does not define spawn_emit"
+        if str_find(lfsrc, "\nleave:") > 0 - 1
+             mgmsg: "the linux back end still carries its own leave"
+        if str_find(mfsrc, "\nspawn_emit ") > 0 - 1
+             mgmsg: "the macos back end still carries its own spawn_emit"
+        if str_find(wfsrc, "\nemit_trap_stub:") > 0 - 1
+             mgmsg: "the windows back end still carries its own emit_trap_stub"
+        if str_find(cxsrc, "\nload_glob name:") < 0
+             mgmsg: "cx86.sov does not define load_glob"
+        if str_find(lfsrc, "\nload_glob name:") > 0 - 1
+             mgmsg: "the linux back end still carries its own load_glob"
+        if str_find(mfsrc, "\nstore_glob name:") > 0 - 1
+             mgmsg: "the macos back end still carries its own store_glob"
+        if str_find(wfsrc, "\nstore_glob name:") > 0 - 1
+             mgmsg: "the windows back end still carries its own store_glob"
+        if str_find(cxsrc, "\nemit_canary_fail:") < 0
+             mgmsg: "cx86.sov does not define emit_canary_fail"
+        if str_find(lfsrc, "\nemit_canary_fail:") > 0 - 1
+             mgmsg: "the linux back end still carries its own emit_canary_fail"
+        if str_eq(mgmsg, "") is 1
+             tr_ok("the x86 back ends share one copy of the folded tasks")
+        if not
+             tr_bad("the x86 back ends share one copy of the folded tasks", mgmsg, "one definition in cx86.sov")
+        kh_src: "use khandle\nmain:\n    t: _sov_alloc(320)\n    print kh_table_init(t, 8)\n    print kh_first_free(t, 8, 3)\n    print kh_install(t, 8, 3, 99, KH_TYPE_FILE, KH_RIGHT_READ + KH_RIGHT_POLL, KH_FLAG_INHERIT)\n    print kh_install(t, 8, 3, 88, KH_TYPE_FILE, KH_RIGHT_READ, 0)\n    print kh_lookup(t, 8, 3, KH_TYPE_FILE, KH_RIGHT_READ)\n    print kh_lookup(t, 8, 3, KH_TYPE_FILE, KH_RIGHT_WRITE)\n    print kh_lookup(t, 8, 3, KH_TYPE_PIPE_READ, KH_RIGHT_READ)\n    g: kh_generation(t, 8, 3)\n    print kh_close(t, 8, 3)\n    print kh_lookup(t, 8, 3, KH_TYPE_NONE, 0)\n    print kh_install(t, 8, 3, 77, KH_TYPE_CONSOLE, KH_RIGHT_WRITE, 0)\n    print kh_generation(t, 8, 3) - g\n"
+        tr_expect("typed handle table enforces type rights close and generation", kh_src, "1\n3\n1\n0\n99\n0\n0\n99\n0\n1\n1")
+        kfont8_src: "use kfont8\nmain:\n    print KFONT_COUNT\n    print kfont_index(31)\n    print kfont_index(32)\n    print kfont_index(126)\n    print kfont_index(127)\n    print kfont_glyph(0 - 1)\n    print kfont_glyph(95)\n    print kfont_glyph(kfont_index(65))\n    print kfont_glyph(kfont_index(97))\n    print kfont_glyph(kfont_index(48))\n    print kfont_glyph(kfont_index(126))\n    print kfont_glyph(kfont_index(32))\n    acc1: 0\n    acc2: 0\n    i: 0\n    as long as i < 95\n        g: kfont_glyph(i)\n        s: i % 63\n        acc1: bxor(acc1, g)\n        acc2: bxor(acc2, bxor(bshr(g, s), bshl(g, 63 - s)))\n        i: i + 1\n    print acc1\n    print acc2\n    fb: _sov_alloc(8 * 8 * 4)\n    j: 0\n"
+        kfont8_src: str_cat(kfont8_src, "    as long as j < 64\n        poke_raw32(fb + j * 4, 0, 0)\n        j: j + 1\n    print kfont_draw_glyph(fb, 8, 0, 0, 65, 1, 0)\n    back: 0\n    r: 0\n    as long as r < 8\n        c: 0\n        as long as c < 8\n            back: bshr(back, 1)\n            if peek_raw32(fb + (r * 8 + c) * 4, 0) is 1\n                back: bor(back, bshl(1, 63))\n            c: c + 1\n        r: r + 1\n    print back\n    print back is kfont_glyph(kfont_index(65))\n    print kfont_draw_glyph(fb, 8, 0, 0, 65, 1, 0 - 1)\n\n")
+        tr_expect("shared font table matches upstream font8x8 bitmaps and rasterizes rows columns and transparency exactly", kfont8_src, "95\n-1\n0\n94\n-1\n0\n0\n14411570347187724\n31018589626433536\n17565177066251070\n15214\n0\n-7604770739042685583\n6240939741086060905\n8\n14411570347187724\n1\n8")
+        kirq_src: "use kirq\nmain:\n    t: _sov_alloc(KIRQ_HEADER_SIZE + 256 * KIRQ_STRIDE)\n    print kirq_init(t, 256, 48, 223)\n    print kirq_reserve(t, 256, 128, 1)\n    v: kirq_allocate(t, 256, 6, 11)\n    print v\n    g: kirq_generation(t, 256, v)\n    print g\n    print kirq_enter(t, 256, v, g, 6)\n    print kirq_count(t, 256, v)\n"
+        kirq_src: str_cat(kirq_src, "    print kirq_mask(t, 256, v, g, 6)\n    print kirq_enter(t, 256, v, g, 6)\n    print kirq_release(t, 256, v, g, 6)\n    print kirq_leave(t, 256, v, g, 6)\n    print kirq_unmask(t, 256, v, g, 6)\n    print kirq_pending(t, 256, v)\n    print kirq_release(t, 256, v, g, 6)\n    print kirq_drain_pending(t, 256, v, g, 6, 16)\n    print kirq_release(t, 256, v, g, 6)\n    r: kirq_allocate(t, 256, 5, 19)\n    print r\n    print kirq_generation(t, 256, r) is not g\n    print kirq_active_count(t, 256)\n    c: kirq_claim(t, 256, 54, 8, 14)\n    print c\n    print kirq_claim(t, 256, 54, 9, 15)\n    cg: kirq_generation(t, 256, c)\n    print kirq_quiesce_release(t, 256, c, cg, 8, 16, 16)\n")
+        tr_expect("interrupt vectors enforce ownership generation bounded pending drains quiescent teardown exact claims and reuse", kirq_src, "1\n1\n48\n1\n1\n1\n1\n0\n0\n1\n1\n1\n0\n1\n1\n48\n1\n1\n54\n0\n1")
+        kio_src: "use kio\nmain:\n    r: _sov_alloc(KIO_REQ_STRIDE)\n    q: _sov_alloc(KIO_QUEUE_STRIDE)\n    s: _sov_alloc(16)\n    print kio_req_init(r)\n    print kio_req_set_retry_limit(r, 1)\n    print kio_req_prepare(r, 7, 2, 4096, 512, 10)\n    print kio_queue_init(q, s, 2)\n    print kio_queue_push(q, r)\n    print kio_queue_push(q, r)\n    print kio_queue_pop(q) is r\n    print kio_req_activate(r, 7)\n    print kio_req_complete(r, 7, 0, 512)\n    print kio_req_state(r)\n"
+        kio_src: str_cat(kio_src, "    print kio_req_init(r)\n    print kio_req_prepare(r, 7, 2, 4096, 512, 10)\n    print kio_req_activate(r, 7)\n    print kio_req_cancel(r, 7)\n    print kio_req_state(r)\n    print kio_req_cancel_pending(r)\n    print kio_req_cancel_ack(r, 7, 128)\n    print kio_req_state(r)\n    print kio_req_init(r)\n    print kio_req_prepare(r, 7, 2, 4096, 512, 10)\n    print kio_req_activate(r, 7)\n    print kio_req_timeout(r, 7, 10)\n    print kio_req_state(r)\n    print kio_req_timeout_pending(r)\n    print kio_req_timeout_ack(r, 7, 128)\n    print kio_req_state(r)\n")
+        kio_src: str_cat(kio_src, "    print kio_dma_valid(4096, 4096, 4096, 4096, 4294967295)\n    print kio_dma_valid(4097, 4096, 4096, 0, 4294967295)\n    dl: _sov_alloc(KIO_DMA_LIMITS_STRIDE)\n    dm: _sov_alloc(KIO_DMA_MAP_STRIDE)\n    print kio_dma_limits_init(dl, 64, 4096, 4294967295)\n    print kio_dma_map_init(dm)\n    print kio_dma_map(dm, 7, 4096, 512, KIO_DMA_FROM_DEVICE, dl)\n    print kio_dma_device_begin(dm, 7)\n")
+        kio_src: str_cat(kio_src, "    print kio_dma_unmap(dm, 7)\n    print kio_dma_device_reclaim(dm, 7, 64)\n    print kio_dma_map_state(dm)\n    print kio_dma_device_begin(dm, 7)\n    print kio_dma_device_end(dm, 7, 128)\n    print kio_dma_map_transferred(dm)\n    print kio_dma_unmap(dm, 7)\n    print kio_dma_map_state(dm)\n    sg: _sov_alloc(KIO_SG_STRIDE)\n    se: _sov_alloc(KIO_SG_ENTRY_STRIDE * 2)\n    print kio_sg_init(sg, se, 2)\n    print kio_sg_add(sg, 4096, 256, 64, 4096, 4294967295)\n    print kio_sg_add(sg, 8192, 256, 64, 4096, 4294967295)\n    print kio_sg_count(sg)\n    print kio_sg_total(sg)\n    print kio_sg_address(sg, 1)\n    print kio_sg_length(sg, 0)\n    print kio_sg_add(sg, 12288, 1, 1, 0, 4294967295)\n")
+        kio_src: str_cat(kio_src, "    ring: _sov_alloc(KIO_RING_STRIDE)\n    d: _sov_alloc(32)\n    print kio_ring_init(ring, d, 2, 16)\n    print kio_ring_reserve(ring) is d\n    print kio_ring_commit(ring)\n    print kio_ring_consumer(ring) is d\n    print kio_ring_release(ring)\n    ctl: _sov_alloc(KIO_CTL_STRIDE)\n    print kio_ctl_init(ctl, 1)\n    print kio_ctl_quiesce(ctl, 9)\n    print kio_ctl_reset(ctl)\n    print kio_ctl_recover(ctl)\n    print kio_ctl_online(ctl)\n")
+        tr_expect("shared async io queue cancel and timeout acknowledgement scatter/gather dma ring and recovery transitions", kio_src, "1\n1\n1\n1\n1\n0\n1\n1\n1\n3\n1\n1\n1\n1\n2\n1\n1\n4\n1\n1\n1\n1\n2\n1\n1\n5\n1\n0\n1\n1\n1\n1\n0\n1\n1\n1\n1\n128\n1\n0\n1\n1\n1\n2\n512\n8192\n256\n0\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1")
+        kdefer_src: "use kdefer\nmain:\n    q: _sov_alloc(KDEFER_QUEUE_STRIDE)\n    r: _sov_alloc(KDEFER_RECORD_STRIDE)\n    print kdefer_init(q, r, 1)\n    a: kdefer_submit(q, 7, 11, 22, 33, 91)\n    print a\n    print kdefer_claim(q, 70)\n    print kdefer_kind(q, a, 70)\n    print kdefer_arg(q, a, 70, 2)\n    print kdefer_cancel(q, a, 91)\n    print kdefer_finish(q, a, 70, 1234)\n    print kdefer_state(q, a, 91)\n    print kdefer_result(q, a, 91)\n    print kdefer_release(q, a, 91)\n    print kdefer_state(q, a, 91)\n    b: kdefer_submit(q, 8, 0, 0, 0, 92)\n    print b\n    print kdefer_cancel(q, b, 92)\n    print kdefer_release(q, b, 92)\n    print kdefer_drained(q)\n    print kdefer_stop(q)\n    print kdefer_submit(q, 9, 0, 0, 0, 92)\n"
+        tr_expect("generation-safe deferred work claims two-phase cancellation stale rejection drain and stop", kdefer_src, "1\n2\n2\n7\n33\n2\n1\n5\n1234\n1\n-1\n3\n1\n1\n1\n1\n0")
+        kio_translate_src: "use kio\nmain:\n    l: _sov_alloc(KIO_DMA_LIMITS_STRIDE)\n    m: _sov_alloc(KIO_DMA_MAP_STRIDE)\n    print kio_dma_limits_init(l, 64, 4096, 8191)\n    print kio_dma_map_init(m)\n    print kio_dma_map_pair(m, 7, 16384, 4097, 64, KIO_DMA_TO_DEVICE, l)\n    print kio_dma_map_pair(m, 7, 16384, 4096, 64, KIO_DMA_TO_DEVICE, l)\n    print kio_dma_map_address(m)\n    print kio_dma_device_address(m)\n    print kio_dma_map_direction(m)\n    print kio_dma_unmap(m, 7)\n    print kio_dma_device_address(m)\n"
+        tr_expect("translated DMA maps keep CPU and device addresses distinct and clear both on unmap", kio_translate_src, "1\n1\n0\n1\n16384\n4096\n1\n1\n0")
+        kdma_src: "use kdma\nmain:\n    a: _sov_alloc(8)\n    p: _sov_alloc(64)\n    i: 0\n    as long as i < 8\n        poke_byte(a, i, 255)\n        i: i + 1\n    i: 0\n    as long as i < 11\n        kdma_bitmap_set_used(a, i)\n        i: i + 1\n    print kdma_pin_range(p, a, 64, 32768, 8192)\n    print kdma_pin_count(p, 8, 64)\n    print kdma_pin_range(p, a, 64, 36864, 8193)\n    print kdma_pin_count(p, 9, 64)\n    print kdma_unpin_range(p, 64, 32768, 8192)\n    print kdma_unpin_range(p, 64, 32768, 8192)\n    print kdma_find_bounce(a, 8, 64, 8192, 65536, 65536, 262143)\n"
+        tr_expect("shared DMA page pins roll back malformed ranges and find constrained bounce runs", kdma_src, "1\n1\n0\n1\n1\n0\n65536")
+        kacpi_src: "use kacpi\nzero p n:\n    i: 0\n    as long as i < n\n        poke_raw8(p + i, 0, 0)\n        i: i + 1\n    return 0\nsig p a b c d:\n    poke_raw8(p, 0, a)\n    poke_raw8(p + 1, 0, b)\n    poke_raw8(p + 2, 0, c)\n    poke_raw8(p + 3, 0, d)\n    return 0\nfix p n off:\n    poke_raw8(p + off, 0, 0)\n    total: kacpi_sum(p, n)\n    poke_raw8(p + off, 0, band(0 - total, 255))\n    return 0\nmain:\n    r: _sov_alloc(64)\n    x: _sov_alloc(64)\n    d: _sov_alloc(80)\n    zero(r, 64)\n    zero(x, 64)\n    zero(d, 80)\n"
+        kacpi_src: str_cat(kacpi_src, "    sig(d, 68, 77, 65, 82)\n    poke_raw32(d + 4, 0, 72)\n    poke_raw16(d + 48, 0, 0)\n    poke_raw16(d + 50, 0, 24)\n    poke_raw64(d + 56, 0, 4096)\n    poke_raw8(d + 64, 0, 1)\n    poke_raw8(d + 65, 0, 8)\n    poke_raw8(d + 70, 0, 2)\n    poke_raw8(d + 71, 0, 3)\n    fix(d, 72, 9)\n    sig(x, 88, 83, 68, 84)\n    poke_raw32(x + 4, 0, 44)\n    poke_raw64(x + 36, 0, d)\n    fix(x, 44, 9)\n")
+        kacpi_src: str_cat(kacpi_src, "    sig(r, 82, 83, 68, 32)\n    poke_raw8(r + 4, 0, 80)\n    poke_raw8(r + 5, 0, 84)\n    poke_raw8(r + 6, 0, 82)\n    poke_raw8(r + 7, 0, 32)\n    poke_raw8(r + 15, 0, 2)\n    poke_raw32(r + 20, 0, 36)\n    poke_raw64(r + 24, 0, x)\n    fix(r, 20, 8)\n    fix(r, 36, 32)\n    print kacpi_find_table(r, 68, 77, 65, 82, 80) is d\n    poke_raw32(x + 4, 0, 43)\n    fix(x, 43, 9)\n    print kacpi_find_table(r, 68, 77, 65, 82, 80)\n    poke_raw32(x + 4, 0, 44)\n    fix(x, 44, 9)\n")
+        kacpi_src: str_cat(kacpi_src, "    poke_raw8(x + 10, 0, 1)\n    print kacpi_find_table(r, 68, 77, 65, 82, 80)\n    poke_raw8(x + 10, 0, 0)\n    fix(x, 44, 9)\n    poke_raw32(r + 20, 0, 4097)\n    print kacpi_find_table(r, 68, 77, 65, 82, 80)\n    print kacpi_dmar_first_drhd(d, 80)\n    dh: _sov_alloc(KACPI_DRHD_STRIDE)\n    print kacpi_dmar_drhd_count(d, 80)\n    print kacpi_dmar_drhd_at(d, 80, 0, dh)\n    print peek_raw64(dh, 0)\n    ds: _sov_alloc(KACPI_SCOPE_STRIDE)\n    print kacpi_dmar_drhd_scope_count(d, 80, 0)\n    print kacpi_dmar_drhd_scope_at(d, 80, 0, 0, ds)\n    print peek_raw8(ds + 32, 0)\n    poke_raw8(d + 65, 0, 7)\n    fix(d, 72, 9)\n    print kacpi_dmar_first_drhd(d, 80)\n    poke_raw8(d + 65, 0, 8)\n    poke_raw16(d + 50, 0, 25)\n    fix(d, 72, 9)\n    print kacpi_dmar_first_drhd(d, 80)\n")
+        kacpi_src: str_cat(kacpi_src, "    zero(d, 80)\n    sig(d, 68, 77, 65, 82)\n    poke_raw32(d + 4, 0, 80)\n    poke_raw16(d + 48, 0, 1)\n    poke_raw16(d + 50, 0, 32)\n    poke_raw64(d + 56, 0, 4096)\n    poke_raw64(d + 64, 0, 8191)\n    poke_raw8(d + 72, 0, 1)\n    poke_raw8(d + 73, 0, 8)\n    poke_raw8(d + 78, 0, 2)\n    fix(d, 80, 9)\n    rr: _sov_alloc(KACPI_RMRR_STRIDE)\n    print kacpi_dmar_first_rmrr(d, 80, rr)\n    print peek_raw64(rr, 0)\n    print peek_raw64(rr + 8, 0)\n    print kacpi_dmar_rmrr_count(d, 80)\n    print kacpi_dmar_rmrr_at(d, 80, 1, rr)\n    print kacpi_dmar_rmrr_match_direct(d, 80, 0, 16)\n    sr: _sov_alloc(KACPI_SCOPE_STRIDE)\n    print kacpi_dmar_rmrr_scope_count(d, 80, 0)\n    print kacpi_dmar_rmrr_scope_at(d, 80, 0, 0, sr)\n    print peek_raw64(sr + 24, 0)\n    print peek_raw8(sr + 32, 0)\n    poke_raw64(d + 64, 0, 4095)\n    fix(d, 80, 9)\n    print kacpi_dmar_first_rmrr(d, 80, rr)\n")
+        tr_expect("ACPI XSDT RSDP DMAR DRHD and RMRR parsers reject bad checksums lengths entry geometry scopes ranges and overruns", kacpi_src, "1\n0\n0\n0\n4096\n1\n1\n4096\n1\n1\n19\n0\n0\n1\n4096\n8191\n1\n0\n1\n1\n1\n1\n16\n0")
+        mcfg_src: "use kacpi\nfix p n:\n    poke_raw8(p + 9, 0, 0)\n    poke_raw8(p + 9, 0, band(0 - kacpi_sum(p, n), 255))\n    return 0\nmain:\n    m: _sov_alloc(80)\n    i: 0\n    as long as i < 80\n        poke_raw8(m + i, 0, 0)\n        i: i + 1\n    poke_raw8(m, 0, 77)\n    poke_raw8(m + 1, 0, 67)\n    poke_raw8(m + 2, 0, 70)\n    poke_raw8(m + 3, 0, 71)\n    poke_raw32(m + 4, 0, 60)\n    poke_raw64(m + 44, 0, 2952790016)\n    poke_raw8(m + 55, 0, 255)\n    fix(m, 60)\n"
+        mcfg_src: str_cat(mcfg_src, "    r: _sov_alloc(KACPI_MCFG_STRIDE)\n    print kacpi_mcfg_valid(m, 80)\n    print kacpi_mcfg_count(m, 80)\n    print kacpi_mcfg_at(m, 80, 0, r)\n    print peek_raw64(r, 0)\n    print peek_raw64(r + 24, 0)\n    poke_raw64(m + 44, 0, 2952790017)\n    fix(m, 60)\n    print kacpi_mcfg_valid(m, 80)\n")
+        tr_expect("ACPI MCFG validates ECAM alignment bus ranges and allocation records", mcfg_src, "1\n1\n1\n2952790016\n255\n0")
+        kiommu_src: "use kiommu\nap:\n    p: _sov_alloc(8192)\n    return (p + 4095) / 4096 * 4096\nmain:\n    r: ap()\n    c: ap()\n    a: ap()\n    d: ap()\n    p: ap()\n    print kiommu_cap_aw(512)\n    print kiommu_cap_aw(1024)\n    print kiommu_legacy_root_init(r, c, 0)\n    cb: ap()\n    print kiommu_legacy_root_add(r, cb, 1)\n    print peek_raw64(r + 16, 0) is cb + 1\n    print kiommu_context_bind(c, 16, a, 7, 1)\n    print peek_raw64(c + 256, 0) is a + 1\n    a2: ap()\n    print kiommu_context_bind(c, 17, a2, 8, 1)\n    print peek_raw64(c + 272, 0) is a2 + 1\n    print kiommu_context_unbind(c, 17)\n    print kiommu_window_init(a, d, p, 8388608)\n    print kiommu_window_map(p, 8388608, 8388608, 12582912, 3)\n    print peek_raw64(p, 0)\n    print kiommu_window_map(p, 8388608, 10485760, 12582912, 3)\n    print kiommu_window_unmap(p, 8388608, 8388608)\n    print kiommu_context_unbind(c, 16)\n"
+        kiommu_src: str_cat(kiommu_src, "    pr: _sov_alloc(12288)\n    pb: (pr + 4095) / 4096 * 4096\n    pl: _sov_alloc(KIOMMU_POOL_STRIDE)\n    bi: _sov_alloc(1)\n    print kiommu_pool_init(pl, pb, 2, bi, 1)\n    u0: kiommu_pool_alloc(pl)\n    u1: kiommu_pool_alloc(pl)\n    print u0 is pb\n    print u1 is pb + 4096\n    print kiommu_pool_alloc(pl)\n    poke_raw64(u0, 0, 77)\n    print kiommu_pool_free(pl, u0)\n    print kiommu_pool_free(pl, u0)\n    print peek_raw64(u0, 0)\n    print kiommu_pool_alloc(pl) is u0\n    print kiommu_pool_used(pl)\n")
+        kiommu_src: str_cat(kiommu_src, "    g: _sov_alloc(KIOMMU_DOMAIN_STRIDE * 2)\n    print kiommu_domains_init(g, 2)\n    s0: kiommu_domain_alloc(g, 2, 21, a, 1)\n    s1: kiommu_domain_alloc(g, 2, 22, a2, 1)\n    print s0 is 0\n    print s1 is 1\n    v0: kiommu_domain_generation(g, 2, s0)\n    print kiommu_domain_attach(g, 2, s0, v0, cb, 274)\n    print kiommu_domain_release(g, 2, s0, v0)\n    print kiommu_domain_detach(g, 2, s0, v0, cb)\n    print kiommu_domain_release(g, 2, s0, v0)\n    print kiommu_domain_detach(g, 2, s0, v0, c)\n")
+        kiommu_src: str_cat(kiommu_src, "    m: ap()\n    f: _sov_alloc(KIOMMU_FAULT_STRIDE)\n    poke_raw32(m + 52, 0, 2)\n    poke_raw64(m + 544, 0, 11255808)\n    poke_raw64(m + 552, 0, bor(bshl(1, 63), bor(bshl(7, 32), 4660)))\n    print kiommu_fault_read(m, 570425344, f)\n    print kiommu_fault_address(f)\n    print kiommu_fault_source(f)\n    print kiommu_fault_reason(f)\n")
+        tr_expect("VT-d domains publish bounded roots contexts narrow mappings teardown and decoded faults", kiommu_src, "1\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n12582915\n0\n1\n1\n1\n1\n1\n0\n1\n0\n0\n1\n2\n1\n1\n1\n1\n0\n1\n1\n0\n1\n11255808\n4660\n7")
+        kiommu_tree_src: "use kiommu\nmain:\n    raw: _sov_alloc(24576)\n    base: (raw + 4095) / 4096 * 4096\n    pool: _sov_alloc(KIOMMU_POOL_STRIDE)\n    bits: _sov_alloc(1)\n    print kiommu_pool_init(pool, base, 4, bits, 1)\n    root: kiommu_pool_alloc(pool)\n    print kiommu_tree_init(pool, root)\n    print kiommu_tree_map(pool, root, 8388608, 12582912, 3)\n    print kiommu_pool_used(pool)\n"
+        kiommu_tree_src: str_cat(kiommu_tree_src, "    print kiommu_tree_map(pool, root, 8392704, 12587008, 1)\n    print kiommu_pool_used(pool)\n    print kiommu_tree_map(pool, root, 8388608, 12582912, 3)\n    print kiommu_tree_map_identity_range(pool, root, 16777216, 16785407, 3)\n    print kiommu_pool_used(pool)\n    print kiommu_tree_unmap_identity_range(pool, root, 16777216, 16785407)\n    print kiommu_pool_used(pool)\n    print kiommu_tree_map_identity_range(pool, root, 16777216, 16785407, 3)\n    print kiommu_tree_unmap(pool, root, 16781312)\n    print kiommu_tree_unmap_identity_range(pool, root, 16777216, 16785407)\n    print kiommu_tree_lookup(pool, root, 16777216) is not 0\n    print kiommu_tree_unmap(pool, root, 16777216)\n    print kiommu_pool_used(pool)\n    print kiommu_tree_map(pool, root, 1073741824, 12591104, 3)\n    print kiommu_pool_used(pool)\n")
+        kiommu_tree_src: str_cat(kiommu_tree_src, "    print kiommu_tree_unmap(pool, root, 8388608)\n    print kiommu_pool_used(pool)\n    print kiommu_tree_unmap(pool, root, 8392704)\n    print kiommu_pool_used(pool)\n    print kiommu_pool_free(pool, root)\n    print kiommu_pool_used(pool)\n")
+        tr_expect("VT-d demand trees roll back exhaustion and reclaim empty branches", kiommu_tree_src, "1\n1\n1\n3\n1\n3\n0\n1\n4\n1\n3\n1\n1\n0\n1\n1\n3\n0\n3\n1\n3\n1\n1\n1\n0")
+        kiommu_large_src: "use kiommu\nmain:\n    raw: _sov_alloc(24576)\n    base: (raw + 4095) / 4096 * 4096\n    pool: _sov_alloc(KIOMMU_POOL_STRIDE)\n    bits: _sov_alloc(1)\n    print kiommu_pool_init(pool, base, 4, bits, 1)\n    root: kiommu_pool_alloc(pool)\n    print kiommu_tree_init(pool, root)\n    print kiommu_cap_2m(bshl(1, 34))\n    print kiommu_tree_map_identity_2m(pool, root, 0, 4194303, 3)\n    print kiommu_pool_used(pool)\n"
+        kiommu_large_src: str_cat(kiommu_large_src, "    pd_entry: peek_raw64(root, 0)\n    pd: pd_entry - pd_entry % 4096\n    print peek_raw64(pd, 0)\n    print peek_raw64(pd + 8, 0)\n    poke_raw64(pd + 8, 0, 0)\n    print kiommu_tree_unmap_identity_2m(pool, root, 0, 4194303)\n    print peek_raw64(pd, 0)\n    poke_raw64(pd + 8, 0, 2097283)\n    print kiommu_tree_unmap_identity_2m(pool, root, 0, 4194303)\n    print kiommu_pool_used(pool)\n")
+        tr_expect("VT-d capability-gated 2MiB bootstrap domains preflight and reclaim", kiommu_large_src, "1\n1\n1\n1\n2\n131\n2097283\n0\n131\n1\n1")
+        kiommu_ir_src: "use kiommu\nmain:\n    raw: _sov_alloc(8192)\n    table: (raw + 4095) / 4096 * 4096\n    print kiommu_ir_table_init(table, 256)\n    print kiommu_ir_size_code(256)\n    print kiommu_ir_size_code(3)\n    print kiommu_ir_entry_bind(table, 256, 3, 48, 2, 4660, 0)\n    print peek_raw64(table + 48, 0)\n    print peek_raw64(table + 56, 0)\n    print kiommu_ir_msi_address(3)\n    print kiommu_ir_entry_bind(table, 256, 3, 48, 2, 4660, 0)\n    print kiommu_ir_entry_unbind(table, 256, 3)\n    print kiommu_ir_entry_unbind(table, 256, 3)\n"
+        kiommu_ir_src: str_cat(kiommu_ir_src, "    owners: _sov_alloc(KIOMMU_IR_OWNER_STRIDE * 2)\n    print kiommu_ir_owners_init(owners, 2, 3, 256)\n    slot: kiommu_ir_owner_acquire(owners, 2, 11, 4660)\n    generation: kiommu_ir_owner_generation(owners, 2, slot)\n    print slot\n    print kiommu_ir_owner_index(owners, 2, slot, generation)\n    print kiommu_ir_owner_bind(table, owners, 2, slot, generation, 48, 2)\n")
+        kiommu_ir_src: str_cat(kiommu_ir_src, "    print kiommu_ir_owner_retire(table, owners, 2, slot, generation, 22)\n    print kiommu_ir_owner_retire(table, owners, 2, slot, generation, 11)\n    print kiommu_ir_owner_reclaim(owners, 2, slot, generation, 11)\n    print kiommu_ir_owner_reclaim(owners, 2, slot, generation, 11)\n    again: kiommu_ir_owner_acquire(owners, 2, 33, 22136)\n    next: kiommu_ir_owner_generation(owners, 2, again)\n    print again\n    print next\n    print kiommu_ir_owner_cancel(owners, 2, again, next, 33)\n")
+        tr_expect("VT-d interrupt entries and generation-safe owners encode sources handles retirement and reuse", kiommu_ir_src, "1\n7\n-1\n1\n2199026401281\n266804\n4276093040\n0\n1\n0\n1\n0\n3\n1\n0\n1\n1\n0\n0\n2\n1")
+        kiommu_policy_src: "use kiommu\nmain:\n    a: _sov_alloc(KIOMMU_FAULT_ACCOUNT_STRIDE)\n    poke_raw64(a + 8, 0, 38)\n    poke_raw64(a + 32, 0, 77)\n    p: _sov_alloc(KIOMMU_FAULT_POLICY_HEADER + KIOMMU_FAULT_POLICY_STRIDE)\n    print kiommu_fault_policies_init(p, 1)\n    print kiommu_fault_policy_configure(p, 1, 77, 100, 10, 1, 1)\n"
+        kiommu_policy_src: str_cat(kiommu_policy_src, "    print kiommu_fault_policy_note_at(p, 1, a, 10)\n    print kiommu_fault_policy_note_at(p, 1, a, 11)\n    print kiommu_fault_policy_window_count(p, 1, 77)\n    print kiommu_fault_policy_reset(p, 1, 77)\n    print kiommu_fault_policy_recoveries(p, 1, 77)\n    print kiommu_fault_policy_note_at(p, 1, a, 20)\n    print kiommu_fault_policy_note_at(p, 1, a, 21)\n")
+        kiommu_policy_src: str_cat(kiommu_policy_src, "    print kiommu_fault_policy_reset(p, 1, 77)\n    atomic_store(p, 1)\n    print kiommu_fault_policy_note_at(p, 1, a, 22)\n    atomic_store(p, 0)\n    print kiommu_fault_policy_release(p, 1, 77)\n    print kiommu_fault_policy_active(p, 1)\n")
+        tr_expect("VT-d fault policy serializes per-owner window quotas recovery block and teardown", kiommu_policy_src, "1\n1\n1\n2\n2\n1\n1\n1\n3\n0\n-1\n1\n0")
+        kpci_src: "use kpci\nmain:\n    n: _sov_alloc(KPCI_NODE_STRIDE * 6)\n    print kpci_nodes_init(n, 6)\n    print kpci_node_set(n, 6, 0, 16, 0 - 1, 0)\n    print kpci_node_set(n, 6, 1, 24, 0 - 1, KPCI_NODE_BRIDGE)\n    print kpci_node_set(n, 6, 2, 264, 1, 0)\n    print kpci_node_set(n, 6, 3, 265, 1, 0)\n    print kpci_group_key(n, 6, 0)\n    print kpci_group_key(n, 6, 2)\n    print kpci_same_group(n, 6, 2, 3)\n"
+        kpci_src: str_cat(kpci_src, "    print kpci_node_set(n, 6, 4, 32, 0 - 1, KPCI_NODE_BRIDGE + KPCI_NODE_ACS)\n    print kpci_node_set(n, 6, 5, 520, 4, 0)\n    print kpci_group_key(n, 6, 5)\n    print kpci_same_group(n, 6, 2, 5)\n    print kpci_node_set(n, 6, 5, 600, 0 - 1, 0)\n")
+        kpci_src: str_cat(kpci_src, "    s: _sov_alloc(160)\n    poke_raw64(s, 0, 1)\n    poke_raw64(s + 8, 0, 0)\n    poke_raw64(s + 24, 0, 2)\n    poke_raw8(s + 32, 0, 24)\n    poke_raw8(s + 33, 0, 8)\n    print kpci_scope_resolve(n, 6, s)\n    print kpci_scope_matches(n, 6, s, 264)\n    print kpci_scope_matches(n, 6, s, 265)\n    poke_raw64(s, 0, 2)\n    poke_raw64(s + 24, 0, 1)\n    print kpci_scope_matches(n, 6, s, 265)\n")
+        tr_expect("PCI topology groups ACS boundaries and resolves endpoint and sub-hierarchy scopes", kpci_src, "1\n1\n1\n1\n1\n16\n24\n1\n1\n1\n520\n0\n0\n2\n1\n0\n1")
+        ksurf_src: "use ksurface\nmain:\n    s: _sov_alloc(KSURF_STRIDE)\n    p: _sov_alloc(128)\n    t: _sov_alloc(512)\n    print ksurf_init(s, p, 8, 4, 128)\n    print ksurf_fill32(s, 65537, 131074, 99)\n    print ksurf_damage_origin(s)\n    print ksurf_damage_extent(s)\n    print ksurf_present32(s, t, 16, 8, 131075)\n    print peek_raw32(t + (3 * 16 + 4) * 4, 0)\n    print ksurf_damage_valid(s)\n"
+        tr_expect("surface damage presents through bounded framebuffer geometry", ksurf_src, "1\n4\n65537\n131074\n4\n99\n0")
+        kusb_src: "use kusb\nmain:\n    d: _sov_alloc(32)\n    poke_raw8(d, 0, 9)\n    poke_raw8(d + 1, 0, 2)\n    poke_raw16(d + 2, 0, 25)\n    poke_raw8(d + 4, 0, 1)\n    poke_raw8(d + 5, 0, 1)\n    poke_raw8(d + 7, 0, 128)\n    poke_raw8(d + 9, 0, 9)\n    poke_raw8(d + 10, 0, 4)\n    poke_raw8(d + 13, 0, 1)\n    poke_raw8(d + 14, 0, 3)\n    poke_raw8(d + 18, 0, 7)\n    poke_raw8(d + 19, 0, 5)\n    poke_raw8(d + 20, 0, 129)\n    poke_raw8(d + 21, 0, 3)\n    poke_raw16(d + 22, 0, 8)\n    print kusb_configuration_classes(d, 25)\n    print kusb_interface_token(d, 25, 3)\n    poke_raw8(d + 18, 0, 0)\n    print kusb_configuration_classes(d, 25)\n"
+        tr_expect("USB descriptor parser accepts HID interface and rejects malformed chains", kusb_src, "1\n1\n0")
+        kbot_src: "use kusb\nmain:\n    b: _sov_alloc(64)\n    print kusb_bot_cbw(b, 7, 36, 1, 6)\n    print peek_raw32(b, 0)\n    c: b + 32\n    poke_raw32(c, 0, 1396855637)\n    poke_raw32(c + 4, 0, 7)\n    print kusb_bot_csw(c, 7, 36)\n    poke_raw32(c + 8, 0, 36)\n    poke_raw8(c + 12, 0, 1)\n    print kusb_bot_csw(c, 7, 36)\n    s: _sov_alloc(18)\n    poke_raw8(s, 0, 112)\n    poke_raw8(s + 2, 0, 5)\n    poke_raw8(s + 12, 0, 33)\n    print kusb_scsi_sense_matches(s, 18, 5, 33)\n    print kusb_scsi_sense_action(s, 18, 0)\n"
+        tr_expect("USB BOT and SCSI helpers validate failure sense and policy", kbot_src, "1\n1128420181\n1\n2\n1\n0")
+        kblock_src: "use kblock\nmain:\n    r: _sov_alloc(KBLK_STRIDE)\n    b: _sov_alloc(512)\n    print kblk_init(r, 9)\n    print kblk_prepare(r, KBLK_READ, 4, 1, 512, b, 512)\n    print kblk_activate(r)\n    print kblk_complete(r, 0, 1)\n    print kio_req_state(r)\n    print kio_req_transferred(r)\n    print kblk_prepare(r, KBLK_READ, 4, 2, 512, b, 512)\n    print kblk_init(r, 9)\n    print kblk_prepare(r, KBLK_WRITE_ZEROES, 4, 2, 512, 0, 0)\n    print kblk_set_flags(r, KBLK_REQ_FUA)\n"
+        tr_expect("block geometry and zeroing share the asynchronous request lifecycle", kblock_src, "1\n1\n1\n1\n3\n512\n0\n1\n1\n0")
+        kblock_registry_src: "use kblock\nmain:\n    g: _sov_alloc(KBLK_DEVICE_STRIDE * 2)\n    r: _sov_alloc(KBLK_STRIDE)\n    b: _sov_alloc(1024)\n    q: _sov_alloc(KIO_QUEUE_STRIDE)\n    s: _sov_alloc(16)\n    print kblk_registry_init(g, 2)\n    d: kblk_device_register(g, 2, 44, 512, 64, 2, KBLK_DEVICE_REMOVABLE)\n    print d\n    v: kblk_device_generation(g, 2, d)\n    print v\n    print kio_queue_init(q, s, 2)\n    print kblk_device_attach_queue(g, 2, d, 44, q)\n    print kblk_device_online(g, 2, d, 44)\n"
+        kblock_registry_src: str_cat(kblock_registry_src, "    print kblk_init(r, 44)\n    print kblk_prepare(r, KBLK_READ, 63, 1, 512, b, 1024)\n    print kblk_set_deadline(r, 50)\n    print kblk_device_enqueue(g, 2, d, v, r)\n    print kblk_device_pending(g, 2, d)\n    print kblk_device_dispatch(g, 2, d, v) is r\n    print kblk_device_inflight(g, 2, d)\n")
+        kblock_registry_src: str_cat(kblock_registry_src, "    print kblk_device_timeout(g, 2, d, v, r, 49)\n    print kblk_device_timeout(g, 2, d, v, r, 50)\n    print kio_req_timeout_pending(r)\n    print kblk_device_inflight(g, 2, d)\n    print kblk_device_timeout_ack(g, 2, d, v, r, 0)\n    print kio_req_state(r)\n    print kblk_device_inflight(g, 2, d)\n")
+        kblock_registry_src: str_cat(kblock_registry_src, "    print kblk_init(r, 44)\n    print kblk_prepare(r, KBLK_READ, 63, 1, 512, b, 1024)\n    print kblk_device_enqueue(g, 2, d, v, r)\n    print kblk_device_dispatch(g, 2, d, v) is r\n    print kblk_device_quiesce(g, 2, d, 44)\n    print kblk_device_complete(g, 2, d, v, r, 0, 1)\n")
+        kblock_registry_src: str_cat(kblock_registry_src, "    print kblk_device_inflight(g, 2, d)\n    print kblk_device_offline(g, 2, d, 44)\n    print kblk_device_remove(g, 2, d, 44)\n    print kblk_device_state(g, 2, d)\n")
+        tr_expect("persistent block registry keeps active timeouts in flight until recovery acknowledgement", kblock_registry_src, "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n0\n1\n1\n1\n1\n5\n0\n1\n1\n1\n1\n1\n1\n0\n1\n1\n0")
+        kblock_bad_src: "use kblock\nmain:\n    g: _sov_alloc(KBLK_DEVICE_STRIDE * 2)\n    r: _sov_alloc(KBLK_STRIDE)\n    b: _sov_alloc(1024)\n    print kblk_registry_init(g, 2)\n    print kblk_device_register(g, 2, 9, 512, 9223372036854775807, 1, 0)\n    print kblk_device_register(g, 2, 9, 1000, 64, 1, 0)\n    d: kblk_device_register(g, 2, 9, 512, 64, 2, KBLK_DEVICE_READ_ONLY)\n    print d\n    v: kblk_device_generation(g, 2, d)\n    print kblk_device_online(g, 2, d, 9)\n    print kblk_init(r, 9)\n    print kblk_prepare(r, KBLK_WRITE, 0, 1, 512, b, 1024)\n    print kblk_device_submit(g, 2, d, v, r)\n"
+        kblock_bad_src: str_cat(kblock_bad_src, "    print kblk_init(r, 9)\n    print kblk_prepare(r, KBLK_READ, 64, 1, 512, b, 1024)\n    print kblk_device_submit(g, 2, d, v, r)\n    print kblk_device_quiesce(g, 2, d, 9)\n    print kblk_device_offline(g, 2, d, 9)\n    print kblk_device_remove(g, 2, d, 9)\n")
+        tr_expect("block registry rejects overflow readonly and out of range", kblock_bad_src, "1\n0\n0\n1\n1\n1\n1\n0\n1\n1\n0\n1\n1\n1")
+        tr_expect("struct holds named fields", "use struct\nmain:\n    lay: struct_new(\"x,y,label\")\n    print struct_len(lay)\n    print struct_size(lay)\n    print struct_has(lay, \"y\")\n    print struct_has(lay, \"nope\")\n    p: struct_alloc(lay)\n    print struct_set(lay, p, \"x\", 41)\n    print struct_set(lay, p, \"label\", 7)\n    print struct_set(lay, p, \"nope\", 9)\n    print struct_get(lay, p, \"x\")\n    print struct_get(lay, p, \"label\")\n    print struct_name(lay, 2)\n    q: struct_copy(lay, p)\n    print struct_get(lay, q, \"x\")\n    print struct_dump(lay, p)\n", "3\n24\n1\n0\n1\n1\n0\n41\n7\nlabel\n41\nx=41\ny=0\nlabel=7")
+        tr_expect("alloc with a call argument reserves the size", "sz n:\n    return n * 8\nmain:\n    a: _sov_alloc(sz(4))\n    b: _sov_alloc(sz(4))\n    print b - a\n    c: _sov_alloc(32)\n    d: _sov_alloc(32)\n    print d - c\n", "32\n32")
+        tr_expect("bounds checks let a good index through", "use bounds\nuse list\nmain:\n    l: list_new()\n    l: list_add(l, \"aa\")\n    l: list_add(l, \"bb\")\n    print bounds_list(l, 1)\n    print bounds_char(\"hello\", 1)\n    p: _sov_alloc(24)\n    print bounds_poke(p, 2, 3, 99)\n    print bounds_i64(p, 2, 3)\n    print bounds_i64(p, 0, 3)\n", "bb\n101\n1\n99\n0")
+        tr_expect("a bad index names itself and stops the program", "use bounds\nuse list\nmain:\n    l: list_new()\n    l: list_add(l, \"aa\")\n    print bounds_list(l, 5)\n    print 999\n", "bounds: list index 5 of length 1")
+        edv_src: "use ed25519\nuse sha512\nuse mem\nuse string\nhb t:\n    b: _sov_alloc(str_len(t) / 2 + 1)\n    i: 0\n    as long as i < str_len(t) / 2\n        hi: peek_byte(t, i * 2)\n        v: hi - 48\n        if hi >= 97\n            v: hi - 87\n        lo: peek_byte(t, i * 2 + 1)\n        w: lo - 48\n        if lo >= 97\n            w: lo"
+        edv_src: str_cat(edv_src, " - 87\n        poke_byte(b, i, v * 16 + w)\n        i: i + 1\n    return b\nmain:\n    h: _sov_alloc(64)\n    sha512_bytes("abc", 3, h)\n    j: 0\n    as long as j < 64\n        print peek_byte(h, j)\n        j: j + 1\n    s1: hb("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")\n    p1: ed_pub(s1)\n    g1: ed_")
+        edv_src: str_cat(edv_src, "sign(s1, p1, "", 0)\n    print ed_verify(p1, "", 0, g1)\n    poke_byte(g1, 10, peek_byte(g1, 10) ^ 1)\n    print ed_verify(p1, "", 0, g1)\n    s2: hb("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")\n    p2: ed_pub(s2)\n    g2: ed_sign(s2, p2, "r", 1)\n    print ed_verify(p2, "r", 1, g2)\n    print ed_verify(p")
+        edv_src: str_cat(edv_src, "2, "x", 1, g2)\n    s3: hb("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")\n    p3: ed_pub(s3)\n    m3: hb("af82")\n    g3: ed_sign(s3, p3, m3, 2)\n    print ed_verify(p3, m3, 2, g3)\n    print ed_verify(p1, m3, 2, g3)\n    return 0\n")
+        tr_expect("sha512 and ed25519 match the rfc vectors", edv_src, "221\n175\n53\n161\n147\n97\n122\n186\n204\n65\n115\n73\n174\n32\n65\n49\n18\n230\n250\n78\n137\n169\n126\n162\n10\n158\n238\n230\n75\n85\n211\n154\n33\n146\n153\n42\n39\n79\n193\n168\n54\n186\n60\n35\n163\n254\n235\n189\n69\n77\n68\n35\n100\n60\n232\n14\n42\n154\n201\n79\n165\n76\n164\n159\n1\n0\n1\n0\n1\n0")
+        file_write_all("/tmp/sov-edge.sov", "wa n:\n    return n + 1\npoke_byte(n, 0, 5)\n\nmain:\n    print wa(1)\n")
+        msg: tr_build("/tmp/sov-edge.sov", "/tmp/sov-edge.bin")
+        if str_has(msg, "Error") is 1
+            if str_has(msg, "must be indented") is 1
+                 tr_ok("a left-edge statement inside a task is refused")
+            if not
+                 tr_bad("a left-edge statement inside a task is refused", msg, "the indent error")
+        if not
+             tr_bad("a left-edge statement inside a task is refused", "compiled in silence", "a refusal")
+        return tr_report()
+tr_every_lib_checks:
+    unsafe:
+        fs: walk_ext("library", ".sov")
+        i: 0
+        n: list_len(fs)
+        as long as i < n
+            f: as text list_get(fs, i)
+            if str_eq(f, "carm.sov") is 0
+                if str_eq(f, "cx86.sov") is 0
+                    if str_eq(f, "ccore.sov") is 0
+                        nm: str_cat("library builds: ", f)
+                        file_write_all("/tmp/sov-lib.sov", str_cat(str_cat("use ", str_sub(f, 0, str_len(f) - 4)), "\nmain:\n    print 1\n"))
+                        msg: tr_build("/tmp/sov-lib.sov", "/tmp/sov-lib.bin")
+                        if str_has(msg, "Error") is 1
+                             tr_bad(nm, msg, "a clean build")
+                        if not
+                             tr_ok(nm)
+            i: i + 1
+        return 1

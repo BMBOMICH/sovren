@@ -1,0 +1,1249 @@
+zz_probe_mark: "ZZ9PROBEMARK"
+use walk
+use proc
+use nonportable/testrun
+use file
+use bit32
+use sys
+use arm
+use run
+use lz
+use lz2
+use browser
+tr_perm_checks:
+    unsafe:
+        tr_build_for("tests/hello.sov", "/tmp/sov-perm.bin", "")
+        pd: file_read_all("/tmp/sov-perm.bin")
+        if peek_byte(pd, 0) is 127
+            poke_byte(pd, 16, 2)
+            poke_byte(pd, 17, 0)
+            file_write_bytes("/tmp/sov-perm.bin", pd, file_size("/tmp/sov-perm.bin"))
+        m: x86_new()
+        if x86_load(m, "/tmp/sov-perm.bin") is 0
+            tr_bad("emu real memory", "could not load it", "a loaded guest")
+            return 0
+        lo: x86_state_q(m, 216)
+        tx: 0
+        dt: 0
+        p: lo
+        as long as p < lo + 4194304
+            pv: x86_perm_at(m, p)
+            if tx is 0
+                if x_and(pv, 1) is 1
+                     tx: p
+            if dt is 0
+                if x_and(pv, 2) is not 0
+                    if x_and(pv, 1) is 0
+                         dt: p
+            p: p + 4096
+        if tx is 0
+            tr_bad("emu real memory", "no executable page in the image", "one")
+            return 0
+        x_w8(m, tx, 65)
+        if x86_why(m) is 7
+            if x86_bad(m) is tx
+                 tr_ok("emu code page refuses writes")
+            if not
+                 tr_bad("emu code page refuses writes", "wrong fault address", "the page")
+        if not
+             tr_bad("emu code page refuses writes", x86_reason(m), "a write refusal")
+        m2: x86_new()
+        x86_load(m2, "/tmp/sov-perm.bin")
+        x86_state_w(m2, 128, dt)
+        x86_run_for(m2, 64)
+        if x86_why(m2) is 8
+            if x86_bad(m2) is dt
+                 tr_ok("emu data page refuses runs")
+            if not
+                 tr_bad("emu data page refuses runs", "wrong fault address", "the page")
+        if not
+             tr_bad("emu data page refuses runs", x86_reason(m2), "a run refusal")
+        m3: x86_new()
+        x86_load(m3, "/tmp/sov-perm.bin")
+        x_perm_set(m3, tx, 4096, 6)
+        x_w8(m3, tx, 65)
+        if x86_why(m3) is 0
+            if x_and(x86_peek_q(m3, tx), 255) is 65
+                 tr_ok("emu mprotect really moves bits")
+            if not
+                 tr_bad("emu mprotect really moves bits", "the byte did not land", "65")
+        if not
+             tr_bad("emu mprotect really moves bits", x86_reason(m3), "a clean write")
+tr_pie_win_checks:
+    unsafe:
+        file_write_all("/tmp/sov-pw.sov", "twice n:\n    return n * 2\n\nmain:\n    print twice(21)\n    print addr_of twice\n")
+        msg: tr_build_for("/tmp/sov-pw.sov", "/tmp/sov-pw.exe", "--windows")
+        if str_has(msg, "Error") is 1
+            tr_bad("windows PIE build", msg, "a clean build")
+            return 0
+        d: file_read_all("/tmp/sov-pw.exe")
+        if wand(peek_byte(d, 150), 1) is 0
+             tr_ok("windows PIE says relocations travel")
+        if not
+             tr_bad("windows PIE says relocations travel", "RELOCS_STRIPPED set", "clear")
+        if wand(peek_byte(d, 222), 64) is 64
+             tr_ok("windows PIE says DYNAMIC_BASE")
+        if not
+             tr_bad("windows PIE says DYNAMIC_BASE", "flag off", "on")
+        if peek_byte(d, 134) is 3
+             tr_ok("windows PIE carries a .reloc section")
+        if not
+             tr_bad("windows PIE carries a .reloc section", "two sections", "three")
+        rsz: peek_byte(d, 308) + peek_byte(d, 309) * 256
+        rva: peek_byte(d, 304) + peek_byte(d, 305) * 256
+        if rsz > 0
+             tr_ok("windows PIE names its reloc table in dir[5]")
+        if not
+             tr_bad("windows PIE names its reloc table in dir[5]", "empty", "blocks")
+        prd: peek_byte(d, 492) + peek_byte(d, 493) * 256 + peek_byte(d, 494) * 65536
+        posn: 0
+        dir64: 0
+        fill_ok: 1
+        as long as posn + 8 < rsz + 1
+            bsz: peek_byte(d, prd + posn + 4) + peek_byte(d, prd + posn + 5) * 256 + peek_byte(d, prd + posn + 6) * 65536 + peek_byte(d, prd + posn + 7) * 16777216
+            if bsz < 8
+                 fill_ok: 0
+            ej: 0
+            as long as ej < (bsz - 8) / 2
+                ew: peek_byte(d, prd + posn + 8 + ej * 2) + peek_byte(d, prd + posn + 9 + ej * 2) * 256
+                if ew / 4096 is 10
+                     dir64: 1
+                ej: ej + 1
+            posn: posn + bsz
+        if posn is rsz
+            if fill_ok is 1
+                 tr_ok("windows PIE blocks fill the table exactly")
+        if not
+             tr_bad("windows PIE blocks fill the table exactly", "short or long", "exact")
+        if dir64 is 1
+             tr_ok("windows PIE blocks carry DIR64 entries")
+        if not
+             tr_bad("windows PIE blocks carry DIR64 entries", "none", "one per absolute")
+        o1: ""
+        o2: ""
+        o3: ""
+        ran: 0
+        m1: x86_new()
+        if x86_load(m1, "/tmp/sov-pw.exe") is 1
+            x86_run(m1)
+            o1: x86_out(m1)
+        if str_has(o1, "42") is 1
+             ran: ran + 1
+        m2: x86_new()
+        if x86_load(m2, "/tmp/sov-pw.exe") is 1
+            x86_run(m2)
+            o2: x86_out(m2)
+        if str_has(o2, "42") is 1
+             ran: ran + 2
+        m3: x86_new()
+        if x86_load(m3, "/tmp/sov-pw.exe") is 1
+            x86_run(m3)
+            o3: x86_out(m3)
+        if str_has(o3, "42") is 1
+             ran: ran + 4
+        if ran is 7
+             tr_ok("pie windows build runs at slid bases")
+        if not
+             tr_bad("pie windows build runs at slid bases", o1, "42 in all three runs")
+        if str_eq(o1, o2) is 1
+            if str_eq(o2, o3) is 1
+                tr_bad("pie windows loads at a random base", o1, "three different addresses")
+                return 0
+        tr_ok("pie windows loads at a random base")
+tr_win_thread_checks:
+    unsafe:
+        file_write_all("/tmp/sov-ht.sov", "work slot i:\n    poke_i64(slot, 0, i * i)\n    return 0\n\nmain:\n    print 1\n    s: thread_slot(0)\n    h: spawn work(s, 7)\n    print 2\n    if h < 0\n        stop\n    join h\n    print 3\n    print peek_i64(s, 0)\n")
+        msg: tr_build_for("/tmp/sov-ht.sov", "/tmp/sov-ht.exe", "--windows")
+        if str_has(msg, "Error") is 1
+            tr_bad("windows thread build", msg, "a clean build")
+            return 0
+        file_write_all("/tmp/sov-htrun.sov", "use x86\nmain:\n    m: x86_new()\n    if x86_load(m, \"/tmp/sov-ht.exe\") is 1\n        x86_run(m)\n        print x86_out(m)\n")
+        msg: tr_build("/tmp/sov-htrun.sov", "/tmp/sov-htrun")
+        if str_has(msg, "Error") is 1
+            tr_bad("windows thread runner", msg, "a clean build")
+            return 0
+        o1: proc_run_out("/tmp/sov-htrun")
+        o2: proc_run_out("/tmp/sov-htrun")
+        ran: 0
+        if str_has(o1, "1") is 1
+            if str_has(o1, "2") is 1
+                if str_has(o1, "3") is 1
+                    if str_has(o1, "49") is 1
+                         ran: 1
+        if str_has(o2, "3") is 1
+            if str_has(o2, "49") is 1
+                 ran: ran + 1
+        if ran is 2
+             tr_ok("windows guest thread write reaches the joiner")
+        if not
+             tr_bad("windows guest thread write reaches the joiner", o1, "1, 2, 3, 49 in both runs")
+tr_pie_mac_checks:
+    unsafe:
+        file_write_all("/tmp/sov-pmac.sov", "twice n:\n    return n * 2\n\nmain:\n    print twice(21)\n    print addr_of twice\n")
+        msg: tr_build_for("/tmp/sov-pmac.sov", "/tmp/sov-pmac.mac", "--mac")
+        if str_has(msg, "Error") is 1
+            tr_bad("mac build says PIE", msg, "a clean build")
+            return 0
+        d: file_read_all("/tmp/sov-pmac.mac")
+        if d is 0
+            tr_bad("mac build says PIE", "no file", "a macho")
+            return 0
+        if wand(peek_byte(d, 26), 32) is 32
+             tr_bad("mac build leaves MH_PIE off", "flag on", "off")
+        if not
+             tr_ok("mac build leaves MH_PIE off")
+        haswalk: 0
+        i: 0
+        n: file_size("/tmp/sov-pmac.mac")
+        as long as i + 5 < n
+            if peek_byte(d, i) is 184
+                if peek_byte(d, i + 1) is 74
+                    if peek_byte(d, i + 2) is 0
+                        if peek_byte(d, i + 3) is 0
+                            if peek_byte(d, i + 4) is 2
+                                 haswalk: 1
+            i: i + 1
+        if haswalk is 1
+             tr_ok("mac build carries the slide walk")
+        if not
+             tr_bad("mac build carries the slide walk", "no mac mprotect in the start", "the walk")
+        o1: ""
+        o2: ""
+        o3: ""
+        ran: 0
+        m1: x86_new()
+        if x86_load(m1, "/tmp/sov-pmac.mac") is 1
+            x86_run(m1)
+            o1: x86_out(m1)
+        if str_has(o1, "42") is 1
+             ran: ran + 1
+        m2: x86_new()
+        if x86_load(m2, "/tmp/sov-pmac.mac") is 1
+            x86_run(m2)
+            o2: x86_out(m2)
+        if str_has(o2, "42") is 1
+             ran: ran + 1
+        m3: x86_new()
+        if x86_load(m3, "/tmp/sov-pmac.mac") is 1
+            x86_run(m3)
+            o3: x86_out(m3)
+        if str_has(o3, "42") is 1
+             ran: ran + 1
+        if ran is 3
+             tr_ok("fixed mac build runs at its link base")
+        if not
+             tr_bad("fixed mac build runs at its link base", o1, "42 in all three runs")
+        if str_eq(o1, o2) is 1
+            if str_eq(o2, o3) is 1
+                tr_ok("fixed mac build is base-stable")
+                return 0
+        tr_bad("fixed mac build is base-stable", o1, "three matching runs")
+pie_w32 d i:
+    unsafe:
+        return peek_byte(d, i) + peek_byte(d, i + 1) * 256 + peek_byte(d, i + 2) * 65536 + peek_byte(d, i + 3) * 16777216
+pie_top11 w:
+    return (w / 2097152) % 2048
+pie_sh w:
+    return ((w / 2097152) % 4) * 16
+pie_val w:
+    return arm_shl((w / 32) % 65536, pie_sh(w))
+pie_is_movz64 w:
+    if pie_top11(w) is 1684 
+         return 1
+pie_is_movk64 w:
+    t: pie_top11(w)
+    if t is 1941 
+         return 1
+    if t is 1942 
+         return 1
+    if t is 1943 
+         return 1
+pie_reenc w v:
+    im: (v / arm_shl(1, pie_sh(w))) % 65536
+    return pie_top11(w) * 2097152 + arm_shl(im, 5) + wand(w, 31)
+tr_pie_android_checks:
+    unsafe:
+        file_write_all("/tmp/sov-pa.sov", "twice n:\n    return n * 2\n\nmain:\n    print twice(21)\n    print addr_of twice\n")
+        msg: tr_build_for("/tmp/sov-pa.sov", "/tmp/sov-pa.bin", "--android")
+        if str_has(msg, "Error") is 1
+            tr_bad("android pie build", msg, "a clean build")
+            return 0
+        d: file_read_all("/tmp/sov-pa.bin")
+        if d is 0
+            tr_bad("android pie build", "no file", "an elf")
+            return 0
+        et: peek_byte(d, 16) + peek_byte(d, 17) * 256
+        if et is 3
+             tr_ok("android build says ET_DYN")
+        if not
+            tr_bad("android build says ET_DYN", "type is not 3", "3")
+            return 0
+        rn: peek_byte(d, 60) + peek_byte(d, 61) * 256
+        if rn is 0
+             tr_ok("android build carries no reloc table")
+        if not
+            tr_bad("android build carries no reloc table", "entries present", "none")
+            return 0
+        ee: peek_i64(d, 24)
+        phoff: peek_i64(d, 32)
+        gfoff: peek_i64(d, phoff + 32)
+        fsz: file_size("/tmp/sov-pa.bin")
+        ap: 0
+        an: 0
+        fp: 0
+        fv: 0
+        fn: 0
+        i: 232
+        as long as i < gfoff - 4
+            w0: pie_w32(d, i)
+            if pie_is_movz64(w0) is 1
+                rt: wand(w0, 31)
+                v: pie_val(w0)
+                j: i + 4
+                n: 1
+                je: i + 4
+                as long as j < gfoff - 4
+                    wj: pie_w32(d, j)
+                    good: 0
+                    if pie_is_movk64(wj) is 1
+                        if wand(wj, 31) is rt
+                             good: 1
+                    if good is 1
+                        v: v + pie_val(wj)
+                        je: j + 4
+                        j: j + 4
+                        n: n + 1
+                    if not
+                         j: gfoff
+                if v is ee
+                    ap: i
+                    an: n
+                if not
+                    if v > ee
+                        if v < ee + gfoff
+                            fp: i
+                            fv: v
+                            fn: n
+                i: je
+            if not
+                 i: i + 4
+        if ap is 0
+            tr_bad("android pie anchor in code", "no anchor run at the entry", "a movz/movk chain")
+            return 0
+        if fp is 0
+            tr_bad("android pie chain in code", "no fnaddr64 run found", "a movz/movk chain")
+            return 0
+        ran: 0
+        k: 1
+        as long as k <= 3
+            m: arm_new()
+            if arm_load(m, "/tmp/sov-pa.bin") is 1
+                arm_run(m)
+                o: arm_out(m)
+                nl: str_find(o, "\n")
+                ok: 0
+                if nl > 0
+                    l1: str_cut(o, 0, nl)
+                    l2: str_cut(o, nl + 1, str_len(o))
+                    A: str_num(l2)
+                    sl: A - fv
+                    if str_eq(l1, "42") is 1
+                        if sl > 0
+                            if sl % 4096 is 0
+                                if sl <= 2089216
+                                     ok: 1
+                if ok is 1
+                    ran: ran + 1
+                    base: peek_i64(m, 328)
+                    aa: A - (fv - ee)
+                    bad: 0
+                    b: 0
+                    as long as b < fsz
+                        g: arm_r64(m, base + b)
+                        f: peek_i64(d, b)
+                        if g is not f
+                            ov: 0
+                            if b + 8 > fp
+                                if b < fp + fn * 4
+                                     ov: 1
+                            if ov is 0
+                                if b + 8 > ap
+                                    if b < ap + an * 4
+                                         ov: 1
+                            if ov is 0
+                                 bad: 1
+                            if not
+                                p0: b + (4 - b % 4) % 4
+                                p1: p0 + 4
+                                wv: 0
+                                if p0 >= fp
+                                    if p0 < fp + fn * 4
+                                         wv: A
+                                if wv is 0
+                                    if p0 >= ap
+                                        if p0 < ap + an * 4
+                                             wv: aa
+                                if wv is 0
+                                    if arm_r32(m, base + p0) is not pie_w32(d, p0)
+                                         bad: 1
+                                if not
+                                    if arm_r32(m, base + p0) is not pie_reenc(pie_w32(d, p0), wv) % 4294967296
+                                         bad: 1
+                                wv: 0
+                                if p1 >= fp
+                                    if p1 < fp + fn * 4
+                                         wv: A
+                                if wv is 0
+                                    if p1 >= ap
+                                        if p1 < ap + an * 4
+                                             wv: aa
+                                if wv is 0
+                                    if arm_r32(m, base + p1) is not pie_w32(d, p1)
+                                         bad: 1
+                                if not
+                                    if arm_r32(m, base + p1) is not pie_reenc(pie_w32(d, p1), wv) % 4294967296
+                                         bad: 1
+                        b: b + 8
+                    if bad is 1
+                        tr_bad("android pie bytes re-based", "bytes moved outside the chain", "only the fnaddr64 run")
+                        return 0
+                    if not
+                         tr_ok("android pie run re-based cleanly")
+                if not
+                    tr_bad("android pie run under slide", o, "42 and a page-slid address")
+                    return 0
+            if not
+                tr_bad("android pie run under slide", "would not load", "a slid load")
+                return 0
+            k: k + 1
+        if ran is 3
+             tr_ok("android pie is live under three random slides")
+        if not
+             tr_bad("android pie is live under three random slides", "not all three runs", "three good runs")
+tr_pie_ios_checks:
+    unsafe:
+        file_write_all("/tmp/sov-pi.sov", "twice n:\n    return n * 2\n\nmain:\n    print twice(21)\n    print addr_of twice\n")
+        msg: tr_build_for("/tmp/sov-pi.sov", "/tmp/sov-pi.out", "--ios")
+        if str_has(msg, "Error") is 1
+            tr_bad("ios build says MH_PIE", msg, "a clean build")
+            return 0
+        d: file_read_all("/tmp/sov-pi.out")
+        if d is 0
+            tr_bad("ios build says MH_PIE", "no file", "a macho")
+            return 0
+        if wand(peek_byte(d, 26), 32) is 32
+             tr_bad("ios build leaves MH_PIE off", "flag on", "off")
+        if not
+             tr_ok("ios build leaves MH_PIE off")
+        ic: peek_byte(d, 28) + peek_byte(d, 29) * 256
+        if ic is 0
+             tr_ok("ios build carries no reloc table")
+        if not
+             tr_bad("ios build carries no reloc table", "entries present", "none")
+        if peek_byte(d, 0) is not 207
+            tr_bad("ios image header", "magic 0", "0xcf")
+            return 0
+        if peek_byte(d, 1) is not 250
+            tr_bad("ios image header", "magic 1", "0xfa")
+            return 0
+        if peek_byte(d, 2) is not 237
+            tr_bad("ios image header", "magic 2", "0xed")
+            return 0
+        if peek_byte(d, 3) is not 254
+            tr_bad("ios image header", "magic 3", "0xfe")
+            return 0
+        if peek_byte(d, 4) is not 12
+            tr_bad("ios image header", "cputype low", "0x0c")
+            return 0
+        if peek_byte(d, 7) is not 1
+            tr_bad("ios image header", "cputype high", "0x01")
+            return 0
+        if peek_byte(d, 12) is not 2
+            tr_bad("ios image header", "filetype", "MH_EXECUTE")
+            return 0
+        sc: peek_byte(d, 20) + peek_byte(d, 21) * 256 + peek_byte(d, 22) * 65536
+        if sc is 0
+            tr_bad("ios image header", "sizeofcmds", "nonzero")
+            return 0
+        if sc % 8 is not 0
+            tr_bad("ios image header", "sizeofcmds", "8-aligned")
+            return 0
+        if 32 + sc > file_size("/tmp/sov-pi.out")
+            tr_bad("ios image header", "sizeofcmds", "inside the file")
+            return 0
+        tr_ok("ios image header reads as mach-o arm64")
+tr_emu_pe_refuses:
+    unsafe:
+        d: file_read_all("/tmp/sov-pw.exe")
+        fse: file_size("/tmp/sov-pw.exe")
+        if d is 0
+            tr_bad("emu refuses a lying PE", "no fixture exe", "one")
+            return 0
+        d2: file_read_all("/tmp/sov-pw.exe")
+        poke_byte(d2, 150, peek_byte(d2, 150) + 1)
+        file_write_bytes("/tmp/sov-bad1.exe", d2, fse)
+        m1: x86_new()
+        if x86_load(m1, "/tmp/sov-bad1.exe") is 0
+             tr_ok("emu refuses stripped with DYNAMIC_BASE")
+        if not
+             tr_bad("emu refuses stripped with DYNAMIC_BASE", "it loaded", "a refusal")
+        d3: file_read_all("/tmp/sov-pw.exe")
+        pe3: peek_byte(d3, 60) + peek_byte(d3, 61) * 256
+        poke_byte(d3, pe3 + 24 + 240 + 16, 255)
+        poke_byte(d3, pe3 + 24 + 240 + 17, 255)
+        file_write_bytes("/tmp/sov-bad2.exe", d3, fse)
+        m2: x86_new()
+        if x86_load(m2, "/tmp/sov-bad2.exe") is 0
+             tr_ok("emu refuses a section past the file end")
+        if not
+             tr_bad("emu refuses a section past the file end", "it loaded", "a refusal")
+        d4: file_read_all("/tmp/sov-pw.exe")
+        poke_byte(d4, pe3 + 24 + 56, 0)
+        poke_byte(d4, pe3 + 24 + 57, 16)
+        file_write_bytes("/tmp/sov-bad3.exe", d4, fse)
+        m3: x86_new()
+        if x86_load(m3, "/tmp/sov-bad3.exe") is 0
+             tr_ok("emu refuses a section past SizeOfImage")
+        if not
+             tr_bad("emu refuses a section past SizeOfImage", "it loaded", "a refusal")
+tr_emu_macho_refuses:
+    unsafe:
+        d: file_read_all("/tmp/sov-pmac.mac")
+        fsm: file_size("/tmp/sov-pmac.mac")
+        if d is 0
+            tr_bad("emu refuses a lying macho", "no fixture", "one")
+            return 0
+        d2: file_read_all("/tmp/sov-pmac.mac")
+        poke_byte(d2, 26, peek_byte(d2, 26) + 32)
+        file_write_bytes("/tmp/sov-bad1.mac", d2, fsm)
+        m1: x86_new()
+        if x86_load(m1, "/tmp/sov-bad1.mac") is 0
+             tr_ok("emu refuses MH_PIE with no code signature")
+        if not
+             tr_bad("emu refuses MH_PIE with no code signature", "it loaded", "a refusal")
+        d3: file_read_all("/tmp/sov-pmac.mac")
+        poke_byte(d3, 16, peek_byte(d3, 16) + 1)
+        file_write_bytes("/tmp/sov-bad2.mac", d3, fsm)
+        m2: x86_new()
+        if x86_load(m2, "/tmp/sov-bad2.mac") is 0
+             tr_ok("emu refuses a command list that overruns")
+        if not
+             tr_bad("emu refuses a command list that overruns", "it loaded", "a refusal")
+tr_emu_arm_refuses:
+    unsafe:
+        d: file_read_all("/tmp/sov-pa.bin")
+        if d is 0
+            tr_bad("emu refuses a lying arm elf", "no fixture", "one")
+            return 0
+        d2: file_read_all("/tmp/sov-pa.bin")
+        n2: file_size("/tmp/sov-pa.bin")
+        if peek_byte(d2, 0) is not 127
+            n2: peek_i64(d2, 0) % 4294967296
+            d2: lz2h_unpack(d2)
+        poke_byte(d2, 16, 3)
+        poke_byte(d2, 17, 0)
+        sh: n2 - 64
+        b: 0
+        as long as b < 8
+            poke_byte(d2, 40 + b, sh % 256)
+            sh: sh / 256
+            b: b + 1
+        poke_byte(d2, 60, 8)
+        poke_byte(d2, 61, 0)
+        file_write_bytes("/tmp/sov-bad1.bin", d2, n2)
+        m1: arm_new()
+        if arm_load(m1, "/tmp/sov-bad1.bin") is 0
+             tr_ok("emu refuses a fake table past the file end")
+        if not 
+             tr_bad("emu refuses a fake table past the file end", "it loaded", "a refusal")
+        file_write_all("/tmp/sov-ga.sov", "gg: 41\n\nmain:\n    print \"hello\"\n    print gg + 1\n")
+        msg2: tr_build_for("/tmp/sov-ga.sov", "/tmp/sov-ga.bin", "--android")
+        if str_has(msg2, "Error") is 1
+            tr_bad("emu slides ET_DYN and the walk rewrites absolutes", msg2, "a clean build")
+            return 0
+        d3: file_read_all("/tmp/sov-ga.bin")
+        n3: file_size("/tmp/sov-ga.bin")
+        if peek_byte(d3, 0) is not 127
+            n3: peek_i64(d3, 0) % 4294967296
+            d3: lz2h_unpack(d3)
+        poke_byte(d3, 16, 3)
+        poke_byte(d3, 17, 0)
+        file_write_bytes("/tmp/sov-ga2.bin", d3, n3)
+        m2: arm_new()
+        if arm_load(m2, "/tmp/sov-ga2.bin") is 1
+            arm_run(m2)
+            if str_has(arm_out(m2), "42") is 1
+                 tr_ok("emu slides ET_DYN and the walk rewrites absolutes")
+            if not
+                 tr_bad("emu slides ET_DYN and the walk rewrites absolutes", arm_out(m2), "hello and 42")
+        if not
+             tr_bad("emu slides ET_DYN and the walk rewrites absolutes", "would not load", "a slid load")
+tr_win_has d s n:
+    unsafe:
+        i: 0
+        as long as i < n - 4
+            hit: 1
+            j: 0
+            as long as j < str_len(s)
+                if peek_byte(d, i + j) is not _sov_byte_at(s, j)
+                     hit: 0
+                j: j + 1
+            if hit is 1
+                 return 1
+            i: i + 1
+tr_canary_droid_checks:
+    unsafe:
+        file_write_all("/tmp/sov-cd.sov", "hold n:\n    private\n    a: n + 1\n    return a\n\nmain:\n    print hold(1)\n")
+        msg: tr_build_for("/tmp/sov-cd.sov", "/tmp/sov-cd.bin", "--android")
+        if str_has(msg, "Error") is 1
+             return tr_bad("android canary live", msg, "a clean build")
+        dsrc: "use arm\nmain:\n    a: arm_new()\n    if arm_load(a, "/tmp/sov-cd.bin") is 0\n        print "loadfail"\n        return 0\n    arm_run_for(a, 6000)"
+        dsrc: str_cat(dsrc, "\n    print peek_i64(a, 312)\n    write_out(arm_out(a))\n    b: arm_new()\n    if arm_load(b, "/tmp/sov-cd.bin") is 0\n        print "loadfail"\n        return 0\n    base: peek_i64(b, 328)")
+        dsrc: str_cat(dsrc, "\n    sp: base + 268369920\n    cur: _sov_list_new()\n    q: 0\n    as long as q < 256\n        cur: _sov_list_add(cur, arm_r64(b, sp - 2048 + q * 8))\n        q: q + 1")
+        dsrc: str_cat(dsrc, "\n    fa: 0\n    vv: 0\n    s2: 0\n    as long as s2 < 8000\n        r: arm_step(b)\n        if r is 0\n            s2: 8000\n        if r is 1\n            q: 0\n            as long as q < 256\n                w: arm_r64(b, sp - 2048 + q * 8)\n                if w is not _sov_list_get(cur, q)\n                    okw: 0\n                    if w > 4294967296 -> okw: 1\n                    if w < 0 -> okw: 1\n                    if okw is 1\n                        if band(w, 4294967295) is 0\n                            okw: 0")
+        dsrc: str_cat(dsrc, "\n                        if okw is 1\n                            if w > sp - 1048576\n                                if w < sp + 1048576\n                                    okw: 0\n                        if okw is 1\n                            fa: sp - 2048 + q * 8\n                            vv: w\n                            q: 256\n                    cur: _sov_list_set(cur, q, w)\n                q: q + 1\n            if fa is not 0\n                s2: 8000\n        s2: s2 + 1")
+        dsrc: str_cat(dsrc, "\n    if fa is not 0\n        arm_w64(b, fa, vv + 1)\n    arm_run_for(b, 3000)\n    print peek_i64(b, 312)")
+        dsrc: str_cat(dsrc, "\n    write_out(arm_out(b))\n    c: arm_new()\n    if arm_load(c, "/tmp/sov-cd.bin") is 0\n        print "loadfail"\n        return 0\n    cb: peek_i64(c, 328)\n    arm_run_for(c, 6000)\n    dif: 0")
+        dsrc: str_cat(dsrc, "\n    if arm_r64(c, cb + fa - base) is not vv\n        dif: 1\n    print dif")
+        dsrc: str_cat(dsrc, "\n")
+        file_write_all("/tmp/sov-cdd.sov", dsrc)
+        msg2: tr_build("/tmp/sov-cdd.sov", "/tmp/sov-cdd.bin")
+        if str_has(msg2, "Error") is 1
+             return tr_bad("android canary live", msg2, "driver built")
+        got: str_trim(tr_run("/tmp/sov-cdd.bin"))
+        if str_eq(got, "0\n2\n60\nstack\n1") is 1
+             return tr_ok("android canary live")
+        return tr_bad("android canary live", got, "0\n2\n60\nstack\n1")
+tr_word_count_ci d w:
+    unsafe:
+        n: 0
+        o: 0
+        e: file_size("/tmp/sov-ci.out")
+        as long as o < e - 4
+            if peek_byte(d, o) + peek_byte(d, o + 1) * 256 + peek_byte(d, o + 2) * 65536 + peek_byte(d, o + 3) * 16777216 is w
+                 n: n + 1
+            o: o + 4
+        return n
+tr_canary_ios_checks:
+    unsafe:
+        file_write_all("/tmp/sov-ci.sov", "hold n:\n    private\n    a: n + 1\n    return a\n\nmain:\n    print hold(1)\n")
+        msg: tr_build_for("/tmp/sov-ci.sov", "/tmp/sov-ci.out", "--ios")
+        if str_has(msg, "Error") is 1
+             return tr_bad("ios canary words", msg, "a clean build")
+        d: file_read_all("/tmp/sov-ci.out")
+        if d is 0
+             return tr_bad("ios canary words", "no file", "a macho")
+        mg: peek_byte(d, 0) + peek_byte(d, 1) * 256 + peek_byte(d, 2) * 65536 + peek_byte(d, 3) * 16777216
+        if mg is not 4277009103
+             return tr_bad("ios canary words", "wrong magic", "MH")
+        if tr_word_count_ci(d, 3531619976) is not 1
+             return tr_bad("ios canary words", "seed missing", "one getentropy")
+        if tr_word_count_ci(d, 3506570156) is not 3
+             return tr_bad("ios canary words", "frame slots", "store and two checks")
+        if tr_word_count_ci(d, 4177527176) is not 1
+             return tr_bad("ios canary words", "store missing", "one store")
+        if tr_word_count_ci(d, 4181721482) is not 2
+             return tr_bad("ios canary words", "checks missing", "two loads")
+        if tr_word_count_ci(d, 4181721387) is not 2
+             return tr_bad("ios canary words", "globals", "two loads")
+        if tr_word_count_ci(d, 3943367007) is not 2
+             return tr_bad("ios canary words", "compares", "two")
+        if tr_word_count_ci(d, 1409286208) is not 2
+             return tr_bad("ios canary words", "branch form", "two")
+        lit: 0
+        o: 0
+        e: file_size("/tmp/sov-ci.out")
+        as long as o < e - 8
+            if peek_i64(d, o) % 281474976710656 is 11456345109619
+                 lit: 1
+            o: o + 1
+        if lit is not 1
+             return tr_bad("ios canary words", "no refusal literal", "stack")
+        return tr_ok("ios canary words")
+tr_word_count_p d p w:
+    unsafe:
+        n: 0
+        o: 0
+        e: file_size(p)
+        as long as o < e - 4
+            if peek_byte(d, o) + peek_byte(d, o + 1) * 256 + peek_byte(d, o + 2) * 65536 + peek_byte(d, o + 3) * 16777216 is w
+                 n: n + 1
+            o: o + 4
+        return n
+tr_xnu_table_checks:
+    unsafe:
+        file_write_all("/tmp/sov-xnu.sov", "hold n:\n    private\n    a: n + 1\n    return a\n\nmain:\n    print hold(1)\n")
+        msg: tr_build_for("/tmp/sov-xnu.sov", "/tmp/sov-xnu.out", "--ios")
+        if str_has(msg, "Error") is 1
+             return tr_bad("ios speaks the XNU table", msg, "a clean build")
+        d: file_read_all("/tmp/sov-xnu.out")
+        if d is 0
+             return tr_bad("ios speaks the XNU table", "no file", "a macho")
+        if tr_word_count_p(d, "/tmp/sov-xnu.out", 3531606024) is not 0
+             return tr_bad("ios speaks the XNU table", "linux write 64 still emitted", "xnu write 4")
+        if tr_word_count_p(d, "/tmp/sov-xnu.out", 3531606952) is not 0
+             return tr_bad("ios speaks the XNU table", "linux exit 93 still emitted", "xnu exit 1")
+        if tr_word_count_p(d, "/tmp/sov-xnu.out", 3531604104) is not 2
+             return tr_bad("ios speaks the XNU table", "wrong xnu write 4 count", "two writes")
+        if tr_word_count_p(d, "/tmp/sov-xnu.out", 3531604008) is not 2
+             return tr_bad("ios speaks the XNU table", "wrong xnu exit 1 count", "two exits")
+        if tr_word_count_p(d, "/tmp/sov-xnu.out", 3531619976) is not 1
+             return tr_bad("ios speaks the XNU table", "getentropy 500 missing", "one seed")
+        return tr_ok("ios speaks the XNU table")
+bytes_same a b:
+    unsafe:
+        na: file_size(a)
+        nb: file_size(b)
+        if na is not nb
+             return 0
+        da: file_read_all(a)
+        db: file_read_all(b)
+        i: 0
+        as long as i < na
+            if _sov_byte_at(da, i) is not _sov_byte_at(db, i)
+                 return 0
+            i: i + 1
+        return 1
+tr_launcher_byte_checks:
+    unsafe:
+        msg: tr_build("launcher.sov", "/tmp/sov-lc-linux")
+        if str_has(msg, "Error") is 1
+             return tr_bad("launcher binaries are byte-fresh", msg, "a clean build")
+        if bytes_same("sovren", "/tmp/sov-lc-linux") is not 1
+             return tr_bad("launcher binaries are byte-fresh", "sovren is not a fresh launcher build", "byte-exact")
+        msg: tr_build_for("launcher.sov", "/tmp/sov-lc-win.exe", "--windows")
+        if str_has(msg, "Error") is 1
+             return tr_bad("launcher binaries are byte-fresh", msg, "a clean build")
+        if bytes_same("sovren.exe", "/tmp/sov-lc-win.exe") is not 1
+             return tr_bad("launcher binaries are byte-fresh", "sovren.exe is not a fresh launcher build", "byte-exact")
+        return tr_ok("launcher binaries are byte-fresh")
+tr_seed_byte_check:
+    unsafe:
+        msg: tr_build("compilers/linux/compiler.sov", "/tmp/sov-seed")
+        if str_has(msg, "Error") is 1
+             return tr_bad("seed compiler is byte-fresh", msg, "a clean build")
+        if bytes_same("compilers/linux/compiler", "/tmp/sov-seed") is not 1
+             return tr_bad("seed compiler is byte-fresh", "committed seed differs from a fresh build", "identical")
+        return tr_ok("seed compiler is byte-fresh")
+tr_debug_map_check:
+    unsafe:
+        src: "x: 41\nmain argc argv:\n    y: x\n    print y\n"
+        file_write_all("/tmp/sov-dbg.sov", src)
+        msg: tr_shell("./sovren /tmp/sov-dbg.sov -o /tmp/sov-dbg-a 2>&1")
+        if str_has(msg, "Error") is 1
+             return tr_bad("debug map is written", msg, "a clean build")
+        msg: tr_shell("./compilers/linux/compiler /tmp/sov-dbg.sov --debug -o /tmp/sov-dbg-b 2>&1")
+        if str_has(msg, "Error") is 1
+             return tr_bad("debug map is written", msg, "a clean debug build")
+        map: file_read_all("/tmp/sov-dbg-b.map")
+        if map is 0
+             return tr_bad("debug map is written", "no .map file appeared", "a .map file")
+        if str_has(map, "# src_base ") is 1
+            if str_has(map, " 1\n") is 1
+                if str_has(map, " 3\n") is 1
+                    if str_has(map, " 4\n") is 1
+                         return tr_ok("debug map is written")
+                    return tr_bad("debug map is written", map, "an entry for line 4")
+                return tr_bad("debug map is written", map, "an entry for line 3")
+            return tr_bad("debug map is written", map, "an entry for line 1")
+        return tr_bad("debug map is written", map, "the src_base header")
+tr_debug_code_check:
+    unsafe:
+        src: "x: 41\nmain argc argv:\n    y: x\n    print y\n"
+        file_write_all("/tmp/sov-dbg.sov", src)
+        msg: tr_shell("./sovren /tmp/sov-dbg.sov -o /tmp/sov-dbg-c 2>&1")
+        if str_has(msg, "Error") is 1
+             return tr_bad("debug leaves code untouched", msg, "a clean build")
+        msg: tr_shell("./compilers/linux/compiler /tmp/sov-dbg.sov --debug -o /tmp/sov-dbg-d 2>&1")
+        if str_has(msg, "Error") is 1
+             return tr_bad("debug leaves code untouched", msg, "a clean debug build")
+        if bytes_same("/tmp/sov-dbg-c", "/tmp/sov-dbg-d") is 1
+             return tr_ok("debug leaves code untouched")
+        return tr_bad("debug leaves code untouched", "a --debug build differs in bytes", "a byte-identical build")
+tr_debug_trace_check:
+    unsafe:
+        out: as text tr_run("./sovren /tmp/sov-dbg.sov --debug")
+        p2: str_find(out, "L2: ")
+        p3: str_find(out, "L3: ")
+        p4: str_find(out, "L4: ")
+        if p2 > 0 - 1
+            if p3 > p2
+                if p4 > p3
+                    if str_has(out, "L1: ") is 1
+                        if str_has(out, "(stopped: done)") is 1
+                            if str_has(out, "(output)") is 1
+                                if str_has(out, "41") is 1
+                                     return tr_ok("debugger traces lines in order")
+                                return tr_bad("debugger traces lines in order", out, "the program output 41")
+                            return tr_bad("debugger traces lines in order", out, "an (output) section")
+                        return tr_bad("debugger traces lines in order", out, "a stop reason")
+                    return tr_bad("debugger traces lines in order", out, "a stop at L1")
+                return tr_bad("debugger traces lines in order", out, "L4 after L3")
+            return tr_bad("debugger traces lines in order", out, "L3 after L2")
+        return tr_bad("debugger traces lines in order", out, "a stop at L2")
+tr_lz_checks:
+    unsafe:
+        a: ""
+        i: 0
+        as long as i < 100
+            a: str_cat(a, "the quick brown fox ")
+            i: i + 1
+        na: str_len(a)
+        if str_eq(lz_unpack(lz_pack(a, na)), a) is 1
+            if lz_size(a, na) < 300
+                b: ""
+                i: 0
+                as long as i < 40
+                    b: str_cat(b, "line of the corpus with a number ")
+                    b: str_cat(b, num_text(i % 10))
+                    b: str_cat(b, " in it\n")
+                    i: i + 1
+                nb: str_len(b)
+                if str_eq(lz_unpack(lz_pack(b, nb)), b) is 1
+                    if lz_size(b, nb) < nb
+                        al: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                        c: ""
+                        x: 12345
+                        i: 0
+                        as long as i < 400
+                            x: (x * 1103515245 + 12345) % 2147483648
+                            c: str_cat(c, str_cut(al, x % 64, x % 64 + 1))
+                            i: i + 1
+                        nc: str_len(c)
+                        if str_eq(lz_unpack(lz_pack(c, nc)), c) is 1
+                            one: "Q"
+                            if str_eq(lz_unpack(lz_pack(one, 1)), one) is 1
+                                if str_eq(lz_unpack(lz_pack("", 0)), "") is 1
+                                    bad: mem_new(16)
+                                    poke_byte(bad, 0, 3)
+                                    poke_byte(bad, 4, 0)
+                                    poke_byte(bad, 5, 1)
+                                    if str_eq(lz_unpack(bad), "") is 1
+                                        good: mem_new(16)
+                                        poke_byte(good, 0, 1)
+                                        poke_byte(good, 4, 1)
+                                        poke_byte(good, 5, 90)
+                                        if str_eq(lz_unpack(good), "Z") is 1
+                                             return tr_ok("lz roundtrip")
+                                        return tr_bad("lz roundtrip", lz_unpack(good), "Z")
+                                    return tr_bad("lz roundtrip", "accepted", "refusal")
+                                return tr_bad("lz roundtrip", lz_unpack(lz_pack("", 0)), "")
+                            return tr_bad("lz roundtrip", lz_unpack(lz_pack(one, 1)), one)
+                        return tr_bad("lz roundtrip", "random", c)
+                    return tr_bad("lz roundtrip", num_text(lz_size(b, nb)), "< text")
+                return tr_bad("lz roundtrip", "corpus", b)
+            return tr_bad("lz roundtrip", num_text(lz_size(a, na)), "< 300")
+        return tr_bad("lz roundtrip", lz_unpack(lz_pack(a, na)), a)
+tr_repl_checks:
+    unsafe:
+        file_write_all("/tmp/sov-repl.script", "1+2\n2*21\nuse string\nstr_cat(\"a\",\"b\")\n")
+        msg: tr_build("repl.sov", "/tmp/sov-repl.bin")
+        if str_has(msg, "Error") is 1
+             return tr_bad("repl script", msg, "a clean build")
+        got: str_trim(tr_run("/tmp/sov-repl.bin /tmp/sov-repl.script"))
+        want: "3\n42\nok\nab"
+        if str_eq(got, want) is 1
+             return tr_ok("repl script")
+        return tr_bad("repl script", got, want)
+tr_browser_checks:
+    unsafe:
+        h: "<html><head><title>T &amp; E</title><style>x{}</style></head>"
+        h: str_cat(h, "<body><!-- c --><h1>One</h1><p>a &lt;b&gt; c</p>")
+        h: str_cat(h, "<script>bad()</script><br>two&#65;&#66;")
+        h: str_cat(h, "<a href='/u1.html'>u</a><A HREF=\"/u2.html\">v</A></body></html>")
+        t: br_title(h)
+        if str_eq(t, "T & E") is 1
+            x: br_text(h)
+            want: "One\n\na <b> c\n\ntwoABuv"
+            if str_eq(x, want) is 1
+                l: br_links(h)
+                wl: "/u1.html\n/u2.html\n"
+                if str_eq(l, wl) is 1
+                     return tr_ok("browser reads")
+                return tr_bad("browser reads", l, wl)
+            return tr_bad("browser reads", x, want)
+        return tr_bad("browser reads", t, "T & E")
+tr_os_checks:
+tr_lz2_checks:
+    unsafe:
+        big: file_read_all("library/lz2.sov")
+        n: str_len(big)
+        packed: lz2h_pack(big, n)
+        if str_eq(lz2h_unpack(packed), big) is 0
+             return tr_bad("lz2h roundtrip", "differing bytes", "the same text back")
+        lzsz: lz_size(big, n)
+        hsz: lz2h_plen(packed)
+        if hsz >= lzsz
+             return tr_bad("lz2h beats lz", num_text(hsz), str_cat("under ", num_text(lzsz)))
+        tiny: lz2h_pack("aaaaaaaaaaaaaaaaaaaaaa", 22)
+        if peek_byte(tiny, 4) is not 0
+             return tr_bad("lz2h raw fallback", "huffman chosen", "the raw flag")
+        if str_eq(lz2h_unpack(tiny), "aaaaaaaaaaaaaaaaaaaaaa") is 0
+             return tr_bad("lz2h raw roundtrip", "differing bytes", "the same text back")
+        built: ""
+        bi: 0
+        as long as bi < 8
+            built: str_cat(built, str_chr(peek_byte("abcdefgh", bi)))
+            bi: bi + 1
+        if str_eq(built, "abcdefgh") is 0
+             return tr_bad("str_chr builds", built, "abcdefgh")
+        rpacked: lz2r_pack(big, n)
+        if str_eq(lz2r_unpack(rpacked), big) is 0
+             return tr_bad("lz2r roundtrip", "differing bytes", "the same text back")
+        rsz: lz2r_plen(rpacked)
+        if rsz >= n
+             return tr_bad("lz2r beats raw", num_text(rsz), str_cat("under ", num_text(n)))
+        cut: mem_new(64)
+        mem_copy(cut, packed, 64)
+        poke_byte(cut, 8, 200)
+        if str_len(lz2h_unpack(cut)) is not 0
+             return tr_bad("lz2h refusal", "bytes out of a cut stream", "an empty refusal")
+        return tr_ok("lz2h entropy layer")
+tr_ret_checks:
+    unsafe:
+        dummy: file_write_all("/tmp/sov-ret.sov", "main:\n    print \"done\"\n    return 7\n")
+        msg: tr_build("/tmp/sov-ret.sov", "/tmp/sov-ret.bin")
+        if str_has(msg, "Error") is 1
+             return tr_bad("ret build", msg, "a clean build")
+        dummy: file_write_all("/tmp/sov-ret.sh", "/tmp/sov-ret.bin; echo rc=$?\n")
+        got: str_trim(tr_run("/bin/sh /tmp/sov-ret.sh"))
+        if str_has(got, "rc=7") is 0
+             return tr_bad("ret exit code", got, "done rc=7")
+        return tr_ok("return in main exits with the value")
+tr_szv_checks:
+    unsafe:
+        dummy: file_write_all("/tmp/sov-szv.sov", "main:\n    print 41 + 1\n")
+        msg: tr_build_for("/tmp/sov-szv.sov", "/tmp/sov-szv.bin", "--android")
+        if str_has(msg, "Error") is 1
+             return tr_bad("szv guest build", msg, "a clean build")
+        d: file_read_all("/tmp/sov-szv.bin")
+        n: file_size("/tmp/sov-szv.bin")
+        pb: lz2h_packb(d, n)
+        if pb is 0
+             return tr_bad("szv pack", "refused", "a packed stream")
+        q: "/tmp/sov-szv.bin.szv"
+        if file_write_bytes(q, pb, lz2h_plen(pb)) is 0
+             return tr_bad("szv write", "write failed", "the stream on disk")
+        m: arm_new()
+        if arm_load(m, q) is 0
+             return tr_bad("szv load", "refused", "a loaded packed guest")
+        arm_run(m)
+        if str_has(arm_out(m), "42") is 0
+             return tr_bad("szv run", arm_out(m), "42")
+        m2: arm_new()
+        if arm_load(m2, "/tmp/sov-szv.bin") is 0
+             return tr_bad("szv plain load", "refused", "a loaded guest")
+        arm_run(m2)
+        if str_has(arm_out(m2), "42") is 0
+             return tr_bad("szv plain run", arm_out(m2), "42")
+        return tr_ok("packed executables run the same")
+tr_safe_checks:
+    unsafe:
+        q: str_at("ab", 1)
+        if str_len(q) is not 0
+             return tr_bad("str_len guard", num_text(str_len(q)), "0")
+        p: str_cat("x", str_at("ab", 1))
+        if str_eq(p, "x") is 0
+             return tr_bad("str_cat guard", p, "x")
+        return tr_ok("str_cat guard")
+tr_termkit_checks:
+    unsafe:
+        src: "use termkit\nuse string\nmain:\n    t: tk_open()\n    more: 1\n    as long as more is 1\n        ev: tk_event(t, 300)\n        if ev is 0\n            more: 0\n        if not\n            if ev is 0 - 1\n                more: 0\n            if not\n                print tk_name(t)\n"
+        dummy: file_write_all("/tmp/tk-a.sov", src)
+        msg: tr_build("/tmp/tk-a.sov", "/tmp/tk-a.bin")
+        if str_has(msg, "Error") is 1
+             return tr_bad("termkit events", msg, "a clean build")
+        ib: _sov_alloc(64)
+        poke_byte(ib, 0, 113)
+        poke_byte(ib, 1, 27)
+        poke_byte(ib, 2, 91)
+        poke_byte(ib, 3, 65)
+        poke_byte(ib, 4, 27)
+        poke_byte(ib, 5, 91)
+        poke_byte(ib, 6, 60)
+        poke_byte(ib, 7, 48)
+        poke_byte(ib, 8, 59)
+        poke_byte(ib, 9, 53)
+        poke_byte(ib, 10, 59)
+        poke_byte(ib, 11, 51)
+        poke_byte(ib, 12, 77)
+        poke_byte(ib, 13, 27)
+        poke_byte(ib, 14, 91)
+        poke_byte(ib, 15, 60)
+        poke_byte(ib, 16, 54)
+        poke_byte(ib, 17, 52)
+        poke_byte(ib, 18, 59)
+        poke_byte(ib, 19, 49)
+        poke_byte(ib, 20, 59)
+        poke_byte(ib, 21, 49)
+        poke_byte(ib, 22, 77)
+        poke_byte(ib, 23, 27)
+        poke_byte(ib, 24, 91)
+        poke_byte(ib, 25, 60)
+        poke_byte(ib, 26, 51)
+        poke_byte(ib, 27, 50)
+        poke_byte(ib, 28, 59)
+        poke_byte(ib, 29, 54)
+        poke_byte(ib, 30, 59)
+        poke_byte(ib, 31, 52)
+        poke_byte(ib, 32, 77)
+        poke_byte(ib, 33, 27)
+        poke_byte(ib, 34, 91)
+        poke_byte(ib, 35, 60)
+        poke_byte(ib, 36, 48)
+        poke_byte(ib, 37, 59)
+        poke_byte(ib, 38, 53)
+        poke_byte(ib, 39, 59)
+        poke_byte(ib, 40, 51)
+        poke_byte(ib, 41, 109)
+        dummy: file_write_bytes("/tmp/tk-in", ib, 42)
+        got: str_trim(tr_run("cat /tmp/tk-in | /tmp/tk-a.bin"))
+        want: "key 113\narrow 1\nclick 0 4 2\nwheel 0 0 0\ndrag 0 5 3\nrelease 0 4 2"
+        if str_eq(got, want) is 0
+             return tr_bad("termkit events", got, want)
+        src2: "use termkit\nuse file\nmain:\n    t: tk_open()\n    fd: file_open_write(\"/tmp/tk-fr\")\n    tk_to(t, fd)\n    tk_put(t, 1, 1, \"hello\")\n    a: tk_frame(t)\n    tk_put(t, 1, 3, \"X\")\n    b: tk_frame(t)\n    dummy: file_close(fd)\n    print a\n    print b\n"
+        dummy: file_write_all("/tmp/tk-b.sov", src2)
+        msg2: tr_build("/tmp/tk-b.sov", "/tmp/tk-b.bin")
+        if str_has(msg2, "Error") is 1
+             return tr_bad("termkit frames", msg2, "a clean build")
+        out: str_trim(tr_run("/tmp/tk-b.bin"))
+        nl: str_find(out, "\n")
+        a: str_num(str_cut(out, 0, nl))
+        b: str_num(str_cut(out, nl + 1, str_len(out)))
+        if a > 1000
+            if b < 40
+                 return tr_ok("termkit events and one-write frames")
+        return tr_bad("termkit frames", out, "big first paint, tiny diff")
+tr_crash_droid_checks:
+    unsafe:
+        file_write_all("/tmp/sov-cs.sov", "hold n:\n    private\n    a: n + 1\n    return a\n\nmain:\n    print hold(1)\n")
+        msg: tr_build_for("/tmp/sov-cs.sov", "/tmp/sov-cs.bin", "--android")
+        if str_has(msg, "Error") is 1
+             return tr_bad("android crash handlers", msg, "a clean build")
+        file_write_all("/tmp/sov-cs0.sov", "main:\n    print 7\n")
+        tr_build_for("/tmp/sov-cs0.sov", "/tmp/sov-cs0.bin", "--android")
+        dsrc: "use arm\nmain:\n    a: arm_new()\n    if arm_load(a, "/tmp/sov-cs.bin") is 0\n        print "loadfail"\n        return 0\n    st: 0\n    as long as st < 3000\n        arm_run_for(a, 1)\n        if peek_i64(a, 392) > 0\n            st: 3000\n        st: st + 1"
+        dsrc: str_cat(dsrc, "\n    arm_w64(a, peek_i64(a, 256), 4294967295)\n    arm_run_for(a, 600)\n    print peek_i64(a, 312)\n    write_out(arm_out(a))\n    b: arm_new()")
+        dsrc: str_cat(dsrc, "\n    arm_load(b, "/tmp/sov-cs.bin")\n    st: 0\n    as long as st < 3000\n        arm_run_for(b, 1)\n        if peek_i64(b, 392) > 0\n            st: 3000\n        st: st + 1\n    arm_w64(b, peek_i64(b, 328) - 8, 1)\n    arm_run(b)\n    print peek_i64(b, 312)")
+        dsrc: str_cat(dsrc, "\n    c: arm_new()\n    arm_load(c, "/tmp/sov-cs0.bin")\n    arm_run_for(c, 120)\n    arm_w64(c, peek_i64(c, 256), 4294967295)\n    arm_run_for(c, 600)")
+        dsrc: str_cat(dsrc, "\n    print peek_i64(c, 272)\n    print arm_bad(c)")
+        file_write_all("/tmp/sov-csd.sov", dsrc)
+        msg2: tr_build("/tmp/sov-csd.sov", "/tmp/sov-csd.bin")
+        if str_has(msg2, "Error") is 1
+             return tr_bad("android crash handlers", msg2, "driver built")
+        got: str_trim(tr_run("/tmp/sov-csd.bin"))
+        want: "111\ncrash\n111\n2\n4294967295"
+        if str_eq(got, want) is 1
+             return tr_ok("android crash handlers")
+        return tr_bad("android crash handlers", got, want)
+tr_word_count_cs d w:
+    unsafe:
+        n: 0
+        o: 0
+        e: file_size("/tmp/sov-cs.out")
+        as long as o < e - 4
+            if peek_byte(d, o) + peek_byte(d, o + 1) * 256 + peek_byte(d, o + 2) * 65536 + peek_byte(d, o + 3) * 16777216 is w
+                 n: n + 1
+            o: o + 4
+        return n
+tr_crash_ios_checks:
+    unsafe:
+        file_write_all("/tmp/sov-cs.sov", "hold n:\n    private\n    a: n + 1\n    return a\n\nmain:\n    print hold(1)\n")
+        msg: tr_build_for("/tmp/sov-cs.sov", "/tmp/sov-cs.out", "--ios")
+        if str_has(msg, "Error") is 1
+             return tr_bad("ios crash words", msg, "a clean build")
+        d: file_read_all("/tmp/sov-cs.out")
+        if d is 0
+             return tr_bad("ios crash words", "no file", "a macho")
+        if tr_word_count_cs(d, 3531608264) is not 0
+             return tr_bad("ios crash words", "sigaction on an apple image", "none")
+        if tr_word_count_cs(d, 3531608424) is not 0
+             return tr_bad("ios crash words", "sigreturn on an apple image", "none")
+        return tr_ok("ios crash words")
+tr_s56_win_checks:
+    unsafe:
+        file_write_all("/tmp/sov-w5a.sov", "go n:\n    private\n    a: n + 1\n    b: a * 2\n    c: b + 3\n    d: c + 4\n    e: d + 5\n    f: e + 6\n    g: f + 7\n    return g\n\nmain:\n    print go(41)\n")
+        msg: tr_build_for("/tmp/sov-w5a.sov", "/tmp/sov-w5a.exe", "--windows")
+        if str_has(msg, "Error") is 1
+            tr_bad("windows private build carries the canary", msg, "a clean build")
+            return 0
+        d: file_read_all("/tmp/sov-w5a.exe")
+        nd: file_size("/tmp/sov-w5a.exe")
+        if tr_win_has(d, "ADVAPI32.DLL", nd) is 1
+            if tr_win_has(d, "SystemFunction036", nd) is 1
+                 tr_ok("windows private build carries the canary")
+            if not
+                 tr_bad("windows private build carries the canary", "no RNG name", "SystemFunction036")
+        if not
+             tr_bad("windows private build carries the canary", "no advapi32 ask", "the dll by name")
+        m1: x86_new()
+        lb1: 4194304
+        if x86_load(m1, "/tmp/sov-w5a.exe") is 1
+            lb1: x86_state_q(m1, 216)
+            x86_run_for(m1, 60)
+            x86_state_w(m1, 168, 0)
+            cv1: 0
+            p: 0
+            as long as p < 2048
+                fv: peek_i64(d, 2048 + p)
+                lv: x86_peek_q(m1, lb1 + 8192 + p)
+                if lv is not fv
+                    if lv > 1099511627776
+                         cv1: lv
+                    if lv < 0 - 1099511627776
+                         cv1: lv
+                p: p + 8
+            if cv1 is 0
+                 tr_bad("windows canary seed is real entropy", "no seeded value", "a random qword")
+            if not
+                x86_run(m1)
+                if str_has(x86_out(m1), "109") is 1
+                     tr_ok("windows canary seed is real entropy")
+                if not
+                     tr_bad("windows canary seed is real entropy", x86_out(m1), "109")
+        if not
+             tr_bad("windows canary seed is real entropy", "could not load it", "a loaded guest")
+        m2: x86_new()
+        lb2: 4194304
+        x86_load(m2, "/tmp/sov-w5a.exe")
+        lb2: x86_state_q(m2, 216)
+        x86_run_for(m2, 60)
+        x86_state_w(m2, 168, 0)
+        cv2: 0
+        p: 0
+        as long as p < 2048
+            fv: peek_i64(d, 2048 + p)
+            lv: x86_peek_q(m2, lb2 + 8192 + p)
+            if lv is not fv
+                if lv > 1099511627776 
+                     cv2: lv
+                if lv < 0 - 1099511627776 
+                     cv2: lv
+            p: p + 8
+        if cv1 is not cv2
+             tr_ok("windows canary differs every run")
+        if not
+             tr_bad("windows canary differs every run", "the same value twice", "fresh entropy")
+        m3: x86_new()
+        lb3: 4194304
+        x86_load(m3, "/tmp/sov-w5a.exe")
+        lb3: x86_state_q(m3, 216)
+        hit: 0
+        cv3: 0
+        i: 0
+        as long as i < 2500
+            r: x86_run_for(m3, 1)
+            x86_state_w(m3, 168, 0)
+            w: x86_why(m3)
+            if w is 1
+                 i: 2500
+            rip: x86_state_q(m3, 128)
+            if rip >= lb3 + 4096
+                if rip < lb3 + 4300
+                    if cv3 is 0
+                        q3: 0
+                        as long as q3 < 2048
+                            lv: x86_peek_q(m3, lb3 + 8192 + q3)
+                            fv: peek_i64(d, 2048 + q3)
+                            if lv is not fv
+                                if lv > 1099511627776
+                                     cv3: lv
+                                if lv < 0 - 1099511627776
+                                     cv3: lv
+                            q3: q3 + 8
+                    if cv3 is not 0
+                        sp: x_sp(m3)
+                        q: sp
+                        as long as q < sp + 320
+                            if x86_peek_q(m3, q) is cv3
+                                x_w64(m3, q, cv3 + 1)
+                                hit: q
+                            q: q + 8
+            i: i + 1
+        if hit is 0
+             tr_bad("canary trips when smashed on windows", "no live frame copy", "one")
+        if not
+            x86_run(m3)
+            if x86_state_q(m3, 208) is 60
+                if str_has(x86_out(m3), "stack") is 1
+                     tr_ok("canary trips when smashed on windows")
+                if not
+                     tr_bad("canary trips when smashed on windows", "it said nothing", "stack")
+            if not 
+                 tr_bad("canary trips when smashed on windows", "wrong exit", "60")
+        file_write_all("/tmp/sov-w5p.sov", "main:\n    print 1\n")
+        tr_build_for("/tmp/sov-w5p.sov", "/tmp/sov-w5p.exe", "--windows")
+        d2: file_read_all("/tmp/sov-w5p.exe")
+        nd2: file_size("/tmp/sov-w5p.exe")
+        if tr_win_has(d2, "ADVAPI32.DLL", nd2) is 0
+            if tr_win_has(d2, "AddVectoredExceptionHandler", nd2) is 0
+                if tr_win_has(d2, "crash", nd2) is 0
+                     tr_ok("windows plain build stays bare")
+                if not
+                     tr_bad("windows plain build stays bare", "a crash stub is there", "none")
+            if not 
+                 tr_bad("windows plain build stays bare", "a handler is there", "none")
+        if not 
+             tr_bad("windows plain build stays bare", "a seed is there", "none")
+        m: x86_new()
+        if x86_load(m, "/tmp/sov-w5a.exe") is 1
+            lo: x86_state_q(m, 216)
+            lit: 99
+            lit: lit + 114 * 256
+            lit: lit + 97 * 65536
+            lit: lit + 115 * 16777216
+            lit: lit + 104 * 4294967296
+            lit: lit + 10 * 1099511627776
+            lita: 0
+            p: lo + 8192
+            as long as p < lo + 12288
+                if x86_peek_q(m, p) % 281474976710655 is lit
+                     lita: p
+                p: p + 1
+            ent: 0
+            if lita is not 0
+                p: lo + 4096
+                as long as p < lita
+                    b0: x86_peek_q(m, p)
+                    if b0 % 16777216 is 6226282
+                        if b0 / 16777216 % 16777216 is 3509576
+                            d32: x86_peek_q(m, p + 6) % 4294967296
+                            if d32 > 2147483647
+                                 d32: d32 - 4294967296
+                            if p + 10 + d32 is lita
+                                 ent: p
+                    p: p + 1
+            if ent is 0
+                 tr_bad("windows crash stub wipes and exits 111", "stub not found", "one")
+            if not
+                x86_state_w(m, 128, ent)
+                x86_run(m)
+                if x86_state_q(m, 208) is 111
+                    if str_has(x86_out(m), "crash") is 1
+                         tr_ok("windows crash stub wipes and exits 111")
+                    if not
+                         tr_bad("windows crash stub wipes and exits 111", "it said nothing", "crash")
+                if not 
+                     tr_bad("windows crash stub wipes and exits 111", "wrong exit", "111")
+            if ent is not 0
+                m4: x86_new()
+                if x86_load(m4, "/tmp/sov-w5a.exe") is 1
+                    lo4: x86_state_q(m4, 216)
+                    vsz: peek_byte(d, 400) + peek_byte(d, 401) * 256 + peek_byte(d, 402) * 65536 + peek_byte(d, 403) * 16777216
+                    x86_run_for(m4, 45)
+                    at4: lo4 + 4096
+                    poke_i64(x_here(m4, at4), 0, 621054792)
+                    x86_state_w(m4, 168, 0)
+                    x86_state_w(m4, 128, at4)
+                    x86_run(m4)
+                    if x86_state_q(m4, 208) is 111
+                        if str_has(x86_out(m4), "crash") is 1
+                             tr_ok("windows vectored handler answers a real fault")
+                        if not
+                             tr_bad("windows vectored handler answers a real fault", "it said nothing", "crash")
+                    if not 
+                         tr_bad("windows vectored handler answers a real fault", "wrong exit", "111")
+                if not 
+                     tr_bad("windows vectored handler answers a real fault", "could not load it", "a loaded guest")
+        if not
+             tr_bad("windows crash stub wipes and exits 111", "could not load it", "a loaded guest")

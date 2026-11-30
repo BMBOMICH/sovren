@@ -3,14 +3,54 @@
 import argparse
 import ctypes
 import ctypes.util
+import json
 import os
 from pathlib import Path
 import random
+import re
 import struct
+import sys
 import tempfile
 from common import ROOT, constrain, pins, report, run, sha
+sys.path.insert(0, str(ROOT / "tools"))
+from legacy_suite import read_suite
 
 CASES = [
+    ("retained-mmio-owned-memory-widths", '''use nonportable/mmio
+main:
+    unsafe:
+        p: _sov_heap_alloc(24)
+        _sov_mem_set(p,17,24)
+        mmio_w8(p + 1,255)
+        print mmio_r8(p)
+        print mmio_r8(p + 1)
+        print mmio_r8(p + 2)
+        mmio_w64(p + 8,1234567890)
+        print mmio_r64(p + 8)
+        print mmio_r8(p + 7)
+        print mmio_r8(p + 16)
+''', "17\n255\n17\n1234567890\n17\n17\n"),
+    ("retained-testrun-counters-and-lazy-source-list", '''use nonportable/testrun
+main:
+    unsafe:
+        lines: tr_flat_get("tests/hello.sov")
+        print _sov_list_len(lines) > 0
+        print tr_flat_get("tests/hello.sov") is lines
+        print _sov_list_len(tr_flat_names)
+        print _sov_list_len(tr_flat_bodies)
+        tr_ok("first")
+        tr_quiet: 1
+        tr_bad("failure","got","want")
+        print tr_pass
+        print tr_fail
+        print tr_report()
+''', "1\n1\n1\n1\nok first\n1\n1\n\n1 passed, 1 failed\nsome checks failed\n1\n"),
+    ("retained-suite-import-and-harness", '''use nonportable/suite
+main:
+    unsafe:
+        tr_ok("suite import")
+        return tr_report()
+''', "ok suite import\n\n1 passed, 0 failed\nall checks passed\n"),
     ("parameter-substitution", '''use psub
 main:
     unsafe:
@@ -122,7 +162,21 @@ def main():
     args = p.parse_args(); constrain(); before = pins()
     runner = [] if args.lane == "x86" else ["qemu-aarch64"]
     cc = ROOT/("compilers/linux/compiler" if args.lane == "x86" else "compilers/linux/arm64/compiler.arm64")
-    rows = []
+    parts = sorted((ROOT / "library/nonportable/suite").glob("part*.sov"))
+    suite = ROOT / "library/nonportable/suite.sov"
+    rows = [dict(name="retained-suite-files-within-64-KiB", passed=bool(parts) and
+                 all(path.stat().st_size <= 65536 for path in [suite, *parts]),
+                 source_bytes={path.relative_to(ROOT).as_posix(): path.stat().st_size for path in [suite, *parts]},
+                 scope="source-file ceiling and selected harness execution; complete historical suite behavior is separate")]
+    population = json.loads((ROOT / "tools/verification/fixtures/legacy-suite-population.json").read_bytes())
+    pattern = r'(?:tr_expect|tr_thread_expect)\("([^"\n]+)", ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)'
+    controls = [[name, json.loads(source), json.loads(expected)]
+                for name, source, expected in re.findall(pattern, read_suite(ROOT))]
+    digest = sha(json.dumps(controls, ensure_ascii=True, separators=(",", ":")).encode())
+    rows.append(dict(name="retained-suite-literal-population-preserved", passed=bool(controls) and
+                     len(controls) == population["literal_controls"] and digest == population["literal_controls_sha256"],
+                     literal_controls=len(controls), literal_controls_sha256=digest,
+                     baseline_commit=population["source_commit"], scope=population["scope"]))
     with tempfile.TemporaryDirectory(prefix="sov-library-regressions-") as td:
         source = Path(td)/"probe.sov"; binary = Path(td)/"probe"
         for name, text, expected in [*CASES, fma_case()]:

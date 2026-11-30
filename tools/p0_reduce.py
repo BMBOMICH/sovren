@@ -2,11 +2,12 @@
 """Run literal-source legacy test reductions without the legacy harness."""
 import re,json,subprocess,sys,os,signal
 from pathlib import Path
+from legacy_suite import read_suite
 R=Path(__file__).resolve().parents[1];exe=(R/sys.argv[1]).resolve();dest=R/'work/p0/reduced';dest.mkdir(exist_ok=True)
 wanted=set(sys.argv[2:])
 pat=r'(?:tr_expect|tr_thread_expect)\("([^"\n]+)", ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)'
 results=[]
-for name,src,expected in re.findall(pat,(R/'library/nonportable/suite.sov').read_text()):
+for name,src,expected in re.findall(pat,read_suite(R)):
  if wanted and name not in wanted:continue
  src=json.loads(src);expected=json.loads(expected);slug=re.sub('[^a-z0-9]+','-',name.lower());p=dest/(slug+'.sov');p.write_text(src);out=dest/(slug+'.bin');out.unlink(missing_ok=True)
  b=subprocess.run([str(exe),str(p),'-o',str(out)],cwd=R,capture_output=True,timeout=30)

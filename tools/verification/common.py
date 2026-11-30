@@ -83,6 +83,7 @@ def pins(paths=INPUTS):
     for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
         audit.append(workflow.relative_to(ROOT).as_posix() + ":" + sha(workflow.read_bytes()))
     for name in ("bootstrap.sh", "tools/install_local.py", "tools/release_pins.py",
+                 "tools/legacy_suite.py", "tools/p0_gate.py", "tools/p0_reduce.py",
                  "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = source_inventory_sha256(audit)

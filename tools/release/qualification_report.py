@@ -220,7 +220,7 @@ def render(receipt, receipt_path, check):
         "| Current retained facade | Classification |", "| --- | --- |",
         *[f"| `{p.name}` | Explicit non-stdlib/standalone/provider or retired compiler facade |" for p in facades], "",
         "suite is retained as a standalone legacy self-test program, testrun as its legacy harness, and mmio as a privileged per-OS raw-memory facade. They are not counted as qualified standard-library APIs.",
-        "The historical suite <=64 KiB split and the original 13-facade mapping remain visible obligations; current aggregate import counts cannot close them."]
+        "The retained suite is split into complete tasks in source files within 64 KiB. Its complete historical behavior and the original 13-facade mapping remain separate obligations; current import counts cannot close them."]
     facade_results = {}
     for gate in receipt["gates"].values():
         raw = json.loads((ROOT / gate["receipt"]).read_bytes())
@@ -238,7 +238,7 @@ def render(receipt, receipt_path, check):
         "These retained sources are outside the standard-library root population. A reviewed classification is not a successful import or API execution.",
         "The import column reports only the bounded control in the matching library-qualification receipt; it does not certify the source's complete behavior.", "",
         *facade_table, "",
-        "suite.sov retains the legacy self-test driver and embedded fixtures. Its <=64 KiB split remains open; classifying it does not waive that size requirement.",
+        "suite.sov includes complete-task fragments within 64 KiB. Literal fixture extraction follows those includes; selected harness APIs and complete historical-suite execution are separate qualifications.",
         "Historical bytes, failure reasons and the old 222-root claim are preserved under docs/archive/pre-2026-11-30-release-reconciliation/library/nonportable/README.md."]
     docs["README.md"] = ["# Sovren", *heading, "A self-hosting systems compiler with pinned native backend packs and a unified CLI.", "",
         "## Try this checkout", "", "Requires Python 3.10+ and the matching packaged host compiler.", "", "```sh",
