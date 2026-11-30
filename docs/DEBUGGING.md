@@ -2,9 +2,10 @@
 
 `sov build source.sov -g -o program` appends non-loadable DWARF v4 and a native
 ELF symbol table. `sovren-dbg source.sov --interactive` starts GDB with source
-lookup configured. The installed compiler currently emits `SOVDBG1`: final
-task addresses and task declaration locations. Task breakpoints work; this
-producer does not describe optimized statement addresses or local values.
+lookup configured. The installed compiler emits `SOVDBG3`, a final-location
+stream containing task ranges, optimized statement rows and local locations;
+the wrapper validates it before writing DWARF. Task breakpoints, statement
+stepping and optimized locals are qualified on ELF64 x86-64 with real GDB.
 
 The DWARF writer accepts a `SOVDBG2` final-location stream so the compiler
 producer can supply those facts without the writer guessing from source or
@@ -32,7 +33,7 @@ different directories must yield identical debug images.
 Run `python3 -B tools/verification/debugger.py --output receipt.json` on Linux
 x64 with GNU binutils and GDB. It exercises a real statement-stepping/local
 session against an independent assembler oracle and a separate real session
-against the shipped compiler. The oracle qualifies the DWARF encoder only.
-The command fails when actual compiler local-location evidence is missing.
-PE/CodeView, Mach-O/dSYM, WebAssembly source maps and native foreign debugger
-sessions remain separate required target qualifications.
+against the shipped compiler. Both the encoder and the compiler producer are
+checked; the current receipt is 9/9. PE/CodeView, Mach-O/dSYM, WebAssembly
+source maps and native foreign debugger sessions remain separate required
+target qualifications.

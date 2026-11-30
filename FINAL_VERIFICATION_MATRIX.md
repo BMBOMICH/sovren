@@ -1,9 +1,9 @@
 # Current verification matrix
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
+Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
 
 Columns are independent. Emission, loading, execution, full-language certification and native/hardware proof are different claims.
 Unverified rows remain registered targets; no target or required threshold is retired by this table.

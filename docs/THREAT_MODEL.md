@@ -1,9 +1,9 @@
 # Threat model and verification boundary
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
+Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
 
 Untrusted inputs include source/imports, output paths, release archives, TLS peers and concurrent runtime inputs.
 Trusted components include the bootstrap compiler, kernel/loader, Python runtime and separately supplied archive digest.
@@ -19,22 +19,11 @@ No independent end-to-end security proof or universal target certification is cl
 
 | Gate | Passing controls | Current matching receipt |
 | --- | --- | --- |
-| arena-arm64-qemu | 1/1 | PASS |
-| arena-x64 | 1/1 | PASS |
-| debugger | 8/9 | OPEN / FAIL |
-| developer-tools-linux | 73/73 | PASS |
-| developer-tools-windows | 73/73 | PASS |
-| library-apis-arm64-qemu | 7/7 | PASS |
-| library-apis-x64 | 7/7 | PASS |
+| debugger | 9/9 | PASS |
+| developer-tools | 73/73 | PASS |
 | library-publication | 494/494 | PASS |
-| library-roots | 248/248 | PASS |
-| library-surface-x64 | 230/230 | PASS |
-| lsp-modules-linux | 24/24 | PASS |
-| lsp-modules-windows | 24/24 | PASS |
-| native-windows | 6/6 | PASS |
-| posix-installers | 19/19 | PASS |
+| lsp-modules | 24/24 | PASS |
 | release-metadata | 28/28 | PASS |
-| tls | 1/1 | PASS |
-| tooling | 8/8 | PASS |
+| upgrade-tls | 1/1 | PASS |
 
 Receipt: [qualification.json](../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).

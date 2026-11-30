@@ -1,9 +1,9 @@
 # Retained nonportable and legacy sources
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
+Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
 
 494 recursive source pins, 230 root modules (204 standard-library roots and 26 provider integrations), and 18 retained facades are different populations.
 Import qualification, materialized public task bodies and actual API execution are separate evidence scopes.
@@ -14,24 +14,24 @@ The import column reports only the bounded control in the matching library-quali
 
 | Retained source | Working-tree bytes | Current import control | Classification |
 | --- | ---: | --- | --- |
-| `a64run.sov` | 1300 | Qualified | standalone emulator entry point; not an importable library |
-| `bsd_cx86.sov` | 54 | Not qualified | retired compiler backend facade; not standard library |
-| `carm.sov` | 127 | Not qualified | retired compiler backend facade; not standard library |
-| `carm2.sov` | 54 | Not qualified | retired compiler backend facade; not standard library |
-| `carm2_darwin.sov` | 617132 | Not qualified | retired compiler backend facade; not standard library |
-| `ccore.sov` | 128 | Not qualified | retired compiler backend facade; not standard library |
-| `cx86.sov` | 127 | Not qualified | retired compiler backend facade; not standard library |
-| `darwin_cx86.sov` | 57 | Not qualified | retired compiler backend facade; not standard library |
-| `discord.sov` | 5232 | Qualified | retained application integration, not standard library |
-| `game.sov` | 6782 | Not qualified | unavailable winx11 platform provider |
-| `menuet_cx86.sov` | 57 | Not qualified | retired compiler backend facade; not standard library |
-| `mmio.sov` | 258 | Qualified | privileged per-OS raw-memory facade |
-| `sovrenos_cx86.sov` | 59 | Not qualified | retired compiler backend facade; not standard library |
-| `suite.sov` | 216272 | Not qualified | legacy standalone self-test program |
-| `testrun.sov` | 10947 | Qualified | legacy self-test harness with runtime global initialization |
-| `ui.sov` | 6918 | Not qualified | unavailable winx11 platform provider |
-| `windows_cx86.sov` | 58 | Not qualified | retired compiler backend facade; not standard library |
-| `x86run.sov` | 5516 | Qualified | standalone emulator entry point; not an importable library |
+| `a64run.sov` | 1300 | Not present in receipt | See the matching roots/facade receipt |
+| `bsd_cx86.sov` | 54 | Not present in receipt | See the matching roots/facade receipt |
+| `carm.sov` | 127 | Not present in receipt | See the matching roots/facade receipt |
+| `carm2.sov` | 54 | Not present in receipt | See the matching roots/facade receipt |
+| `carm2_darwin.sov` | 617132 | Not present in receipt | See the matching roots/facade receipt |
+| `ccore.sov` | 128 | Not present in receipt | See the matching roots/facade receipt |
+| `cx86.sov` | 127 | Not present in receipt | See the matching roots/facade receipt |
+| `darwin_cx86.sov` | 57 | Not present in receipt | See the matching roots/facade receipt |
+| `discord.sov` | 5232 | Not present in receipt | See the matching roots/facade receipt |
+| `game.sov` | 6782 | Not present in receipt | See the matching roots/facade receipt |
+| `menuet_cx86.sov` | 57 | Not present in receipt | See the matching roots/facade receipt |
+| `mmio.sov` | 258 | Not present in receipt | See the matching roots/facade receipt |
+| `sovrenos_cx86.sov` | 59 | Not present in receipt | See the matching roots/facade receipt |
+| `suite.sov` | 216272 | Not present in receipt | See the matching roots/facade receipt |
+| `testrun.sov` | 10947 | Not present in receipt | See the matching roots/facade receipt |
+| `ui.sov` | 6918 | Not present in receipt | See the matching roots/facade receipt |
+| `windows_cx86.sov` | 58 | Not present in receipt | See the matching roots/facade receipt |
+| `x86run.sov` | 5516 | Not present in receipt | See the matching roots/facade receipt |
 
 suite.sov retains the legacy self-test driver and embedded fixtures. Its <=64 KiB split remains open; classifying it does not waive that size requirement.
 Historical bytes, failure reasons and the old 222-root claim are preserved under docs/archive/pre-2026-11-30-release-reconciliation/library/nonportable/README.md.

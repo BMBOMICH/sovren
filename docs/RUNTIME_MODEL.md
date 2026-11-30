@@ -1,9 +1,9 @@
 # Current runtime and compiler model
 
 Generated from one matching source receipt. **CANDIDATE — release qualification incomplete.**
-Source commit: `4aee8bfe396644d892cee7a6ba6fde29239638c8`.
+Source commit: `1f6f148f8df71660495074a4da37bac74ae9ffbb`.
 Working tree at capture: modified candidate inputs.
-Source/engine/package identity: `b558ce9347b5e06f182611daba9000e6f2cd757cb4216da68daad4151e35702f`.
+Source/engine/package identity: `a5d1004a4911d6ef7009fa38e2f9f1ddc1916d350d6260ec60b37f36c100d7c1`.
 
 There is one automatic production compiler mode. Builds recompile from source; no persisted object, profile or result cache is permitted.
 The installed loader selects a pinned native backend pack. The backend implements the parser, optimizer and emitter; it is part of the complete compiler footprint.
@@ -15,13 +15,13 @@ This document does not promote one target's memory or synchronization evidence t
 
 | Profile | Loader bytes | Native backend bytes | Loader + backend bytes | Pinned installed payload bytes |
 | --- | ---: | ---: | ---: | ---: |
-| linux-x64 | 87434 | 1388916 | 1476350 | 52709877 |
-| linux-arm64 | 99216 | 942236 | 1041452 | 4897513 |
-| windows-x64 | 76288 | 1266688 | 1342976 | 5348109 |
+| linux-x64 | 87434 | 1565460 | 1652894 | 52890821 |
+| linux-arm64 | 99216 | 942236 | 1041452 | 4901913 |
+| windows-x64 | 76288 | 1266688 | 1342976 | 5352509 |
 
 The loader is not the complete compiler: frontend, optimizer and emitter reside in executable backend packs.
 The complete-compiler <=100 KB obligation remains open; a small loader cannot satisfy it.
-All 41 packs total 49417326 bytes.
+All 41 packs total 49593870 bytes.
 Installed payload totals include pinned libraries and profile inputs; archive metadata, documentation and launchers add bytes.
 
 Receipt: [qualification.json](../tools/fast/evidence/developer-tools-2026-11-30/qualification.json).
