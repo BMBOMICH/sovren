@@ -7,6 +7,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import hashlib
+import json
+import platform
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import p5_values as v
@@ -86,15 +89,174 @@ int64_t c_relro(void) {
 }
 '''
 
+def embedded_host_probe(compiler, runner, machine, timeout):
+ """Build a shared image with build_shared.py, then load and call from C."""
+ root = Path(tempfile.mkdtemp(prefix='sov-wt7-embed-'))
+ try:
+  arch = 'arm64' if machine == 183 else 'x64'
+  compiler = Path(compiler).resolve()
+  app = root / 'entry.sov'
+  app.write_text('main:\n    return 42\n')
+  shared_compiler = root / 'embedded-compiler'
+  shared_image = root / 'embedded-app.so'
+  host_source = root / 'host.c'
+  host = root / 'host'
+  host_source.write_text(r'''#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+int main(int argc,char **argv){
+ if(argc!=2)return 7;
+ for(int i=0;i<16;i++){
+  void *h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+  if(!h){fprintf(stderr,"dlopen: %s\n",dlerror());return 8;}
+  int64_t(*entry)(void)=(int64_t(*)(void))dlsym(h,"sovren_main");
+  if(!entry){fprintf(stderr,"dlsym: %s\n",dlerror());return 9;}
+  if(entry()!=42)return 10;
+  if(dlclose(h)!=0){fprintf(stderr,"dlclose: %s\n",dlerror());return 11;}
+ }
+ puts("16");
+ return 0;
+}
+''')
+  def run(command):
+   result = subprocess.run(command, cwd=v.ROOT, capture_output=True, timeout=timeout,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
+   if result.returncode:
+    raise RuntimeError({'command': list(map(str, command)), 'exit': result.returncode,
+                        'stdout': result.stdout.decode(errors='replace'),
+                        'stderr': result.stderr.decode(errors='replace')})
+   return result
+  builder = Path(__file__).with_name('build_shared.py')
+  build_command = [sys.executable, '-B', str(builder), '--arch', arch, '--output', str(shared_compiler)]
+  build = run(build_command)
+  emit_command = [str(shared_compiler), str(app), '-o', str(shared_image)]
+  emit = run(emit_command)
+  image_bytes = shared_image.read_bytes()
+  if image_bytes[:6] != b'\x7fELF\x02\x01':
+   raise RuntimeError('embedded image is not little-endian ELF64')
+  output_machine = struct.unpack_from('<H', image_bytes, 18)[0]
+  if output_machine != machine:
+   raise RuntimeError({'expected_machine': machine, 'actual_machine': output_machine})
+  phoff = struct.unpack_from('<Q', image_bytes, 32)[0]
+  phentsize, phnum = struct.unpack_from('<HH', image_bytes, 54)
+  if phentsize != 56 or phnum > 64:
+   raise RuntimeError({'program_header_size': phentsize, 'program_header_count': phnum})
+  phdrs = [struct.unpack_from('<IIQQQQQQ', image_bytes, phoff+i*phentsize) for i in range(phnum)]
+  loads = [p for p in phdrs if p[0] == 1]
+  dynamics = [p for p in phdrs if p[0] == 2]
+  relros = [p for p in phdrs if p[0] == 0x6474e552]
+  if len(dynamics) != 1 or len(relros) != 1 or any(p[1] & 3 == 3 for p in loads):
+   raise RuntimeError({'dynamic_segments': len(dynamics), 'relro_segments': len(relros),
+                       'writable_executable_load': any(p[1] & 3 == 3 for p in loads)})
+  dynamic_segment, relro_segment = dynamics[0], relros[0]
+  if not (relro_segment[2] <= dynamic_segment[2] and
+          dynamic_segment[2] + dynamic_segment[5] <= relro_segment[2] + relro_segment[5]):
+   raise RuntimeError('dynamic table is not covered by GNU_RELRO')
+  def vaddr_offset(address, length):
+   for segment in loads:
+    if segment[3] <= address and address + length <= segment[3] + segment[5]:
+     return segment[2] + address - segment[3]
+   raise RuntimeError(f'ELF virtual address is outside file-backed PT_LOAD segments: {address:#x}')
+  tags = {}
+  for at in range(dynamic_segment[2], dynamic_segment[2] + dynamic_segment[5], 16):
+   tag, value = struct.unpack_from('<QQ', image_bytes, at)
+   if tag == 0:
+    break
+   tags[tag] = value
+  if any(tag not in tags for tag in (4,5,6,10,11)) or tags[11] != 24:
+   raise RuntimeError('shared ELF is missing bounded SysV hash/symbol metadata')
+  hash_at = vaddr_offset(tags[4], 8)
+  buckets, chains = struct.unpack_from('<II', image_bytes, hash_at)
+  if not (1 <= buckets <= 4096 and 1 < chains <= 4096):
+   raise RuntimeError({'hash_buckets': buckets, 'hash_chains': chains})
+  hash_bytes = 8 + 4 * (buckets + chains)
+  vaddr_offset(tags[4], hash_bytes)
+  vaddr_offset(tags[5], tags[10])
+  vaddr_offset(tags[6], tags[11] * chains)
+  relro_start, relro_end = relro_segment[3], relro_segment[3] + relro_segment[5]
+  if any(not (relro_start <= tags[tag] and tags[tag] + size <= relro_end)
+         for tag, size in ((4,hash_bytes),(5,tags[10]),(6,tags[11]*chains))):
+   raise RuntimeError('dynamic hash/string/symbol tables escape GNU_RELRO')
+  hash_value = 0
+  for byte in b'sovren_main':
+   hash_value = (hash_value << 4) + byte
+   high = hash_value & 0xf0000000
+   if high:
+    hash_value ^= high >> 24
+   hash_value &= ~high
+  symbol_index = struct.unpack_from('<I', image_bytes, hash_at+8+4*(hash_value%buckets))[0]
+  found_entry = None
+  for _ in range(chains):
+   if symbol_index == 0 or symbol_index >= chains:
+    break
+   symbol_at = vaddr_offset(tags[6] + symbol_index * 24, 24)
+   name_offset = struct.unpack_from('<I', image_bytes, symbol_at)[0]
+   info = image_bytes[symbol_at+4]
+   section = struct.unpack_from('<H', image_bytes, symbol_at+6)[0]
+   value = struct.unpack_from('<Q', image_bytes, symbol_at+8)[0]
+   if name_offset < tags[10]:
+    name_at = vaddr_offset(tags[5]+name_offset, tags[10]-name_offset)
+    name = image_bytes[name_at:image_bytes.index(0, name_at, name_at+tags[10]-name_offset)]
+    if name == b'sovren_main' and info >> 4 == 1 and info & 15 == 2 and section != 0:
+     found_entry = value
+     break
+   symbol_index = struct.unpack_from('<I', image_bytes, hash_at+8+4*buckets+4*symbol_index)[0]
+  if found_entry is None or not any(p[1] & 1 and p[3] <= found_entry < p[3]+p[5] for p in loads):
+   raise RuntimeError('SysV hash does not resolve the exported executable sovren_main entry')
+  cc = os.environ.get('CC', 'aarch64-linux-gnu-gcc' if machine == 183 else 'gcc')
+  cc_command = [cc, '-O2', '-Wall', '-Wextra', '-Werror', str(host_source), '-ldl', '-o', str(host)]
+  cbuild = run(cc_command)
+  host_command = [*runner, str(host), str(shared_image)]
+  executed = run(host_command)
+  if executed.stdout != b'16\n':
+   raise RuntimeError({'command': list(map(str, host_command)), 'stdout': executed.stdout.decode(errors='replace')})
+  sha = lambda data: hashlib.sha256(data).hexdigest()
+  return {
+   'scope': 'C host dlopen/dlsym/call/dlclose of a Sovren-produced shared ELF; Linux '+arch+(' via user-QEMU' if runner else ' native'),
+   'platform': platform.platform(), 'target_machine': machine,
+   'compiler_sha256': sha(compiler.read_bytes()),
+   'shared_builder_sha256': sha(builder.read_bytes()),
+   'shared_core_sha256': sha((v.ROOT / ('tools/fast/native_core_arm64.sov' if machine == 183 else 'tools/fast/native_core.sov')).read_bytes()),
+   'shared_builder_engine_sha256': sha(shared_compiler.read_bytes()),
+   'app_source_sha256': sha(app.read_bytes()),
+   'shared_image_sha256': sha(shared_image.read_bytes()),
+   'host_source_sha256': sha(host_source.read_bytes()),
+   'host_binary_sha256': sha(host.read_bytes()),
+   'commands': [list(map(str, build_command)), list(map(str, emit_command)),
+                list(map(str, cc_command)), list(map(str, host_command))],
+   'build_stdout_sha256': sha(build.stdout), 'emit_stdout_sha256': sha(emit.stdout),
+   'host_stdout_sha256': sha(executed.stdout), 'expected_stdout': '16\\n',
+   'dlopen_call_dlclose_cycles': 16, 'each_call_returned': 42,
+   'public_symbol_sovren_main': True,
+   'symbol_resolution_evidence': 'C host resolved sovren_main with dlsym and invoked it successfully on every cycle',
+   'timing_claim': False,
+  }
+ finally:
+  if os.environ.get('SOVREN_KEEP_EMBED') != '1':
+   import shutil
+   shutil.rmtree(root)
+
+def option_value(flag, default=None):
+ for index, argument in enumerate(sys.argv):
+  if argument == flag:
+   if index + 1 >= len(sys.argv):
+    raise ValueError('missing value for '+flag)
+   return sys.argv[index+1]
+  if argument.startswith(flag+'='):
+   return argument[len(flag)+1:]
+ return default
+
 def main():
  compiler=v.ROOT/'compilers/linux/compiler'
- if '--compiler' in sys.argv:
-  compiler=(v.ROOT/sys.argv[sys.argv.index('--compiler')+1]).resolve()
- compiler_runner=shlex.split(sys.argv[sys.argv.index('--compiler-runner')+1]) if '--compiler-runner' in sys.argv else []
+ compiler_arg=option_value('--compiler')
+ if compiler_arg is not None:
+  compiler=(v.ROOT/compiler_arg).resolve()
+ compiler_runner=shlex.split(option_value('--compiler-runner',''))
+ runner=shlex.split(option_value('--runner',''))
  machine=struct.unpack_from('<H',compiler.read_bytes(),18)[0]
  assert machine in (62,183),f'unsupported ELF machine {machine}'
  cc=os.environ.get('CC','aarch64-linux-gnu-gcc' if machine==183 else 'gcc')
- deadline=float(sys.argv[sys.argv.index('--timeout')+1]) if '--timeout' in sys.argv else 4
+ deadline=float(option_value('--timeout','4'))
  assert 0 < deadline <= 60, 'timeout must be in (0,60]'
  with tempfile.TemporaryDirectory(prefix='sov-wt7-ffi-') as directory:
   root=Path(directory); source=root/'interop.c'; lib=root/'interop.so'
@@ -119,6 +281,9 @@ def main():
   v.case('extern-needs-unsafe',decl('c_i64','a i64','i64')+v.main_body('print c_i64(42)'),reject=True)
   v.case('extern-exact-parameter-type',decl('c_i8','a i8','i8')+'main:\n    unsafe:\n        print c_i8(42)\n',reject=True)
   v.case('extern-exact-arity',decl('c_i64','a i64','i64')+'main:\n    unsafe:\n        print c_i64()\n',reject=True)
+  aggregate = 'struct CPair:\n    first i64\n    second i64\n'
+  v.case('extern-by-value-aggregate-parameter-refused',aggregate+decl('c_take','value CPair','i64')+'main:\n    return 0\n',reject=True)
+  v.case('extern-by-value-aggregate-return-refused',aggregate+decl('c_make','','CPair')+'main:\n    return 0\n',reject=True)
   v.case('extern-no-secret',decl('c_i64','a i64','i64')+'main:\n    secret value: 42\n    unsafe:\n        print c_i64(value)\n',reject=True)
   v.case('extern-declaration-in-task','main:\n    '+decl('c_i64','a i64','i64'),reject=True)
   v.case('C-async-call',decl('c_i32','a i32','i32')+'async child:\n    yield\n    unsafe:\n        return c_i32(i32(42))\nmain:\n    f: child()\n    print await(f)\n','42\n')
@@ -149,6 +314,17 @@ def main():
   assert relro[3]<=dyn[3] and dyn[3]+dyn[5]<=relro[3]+relro[6]
   assert all(p[1]&3!=3 for p in ph if p[0]==1),'writable executable LOAD'
   print('ELF PT_INTERP/PT_GNU_RELRO/DF_BIND_NOW structure passed',flush=True)
-  return v.main()
+  embedding = embedded_host_probe(compiler, runner, machine, deadline)
+  print('C host embedded shared image passed: '+embedding['scope'],flush=True)
+  exit_code = v.main()
+  output_arg=option_value('--output')
+  if output_arg is None:
+   output_arg=option_value('-o')
+  output = Path(output_arg) if output_arg is not None else None
+  if output is not None and output.is_file():
+   report = json.loads(output.read_text())
+   report['embedded_host'] = embedding
+   output.write_text(json.dumps(report, indent=2)+'\n')
+  return exit_code
 if __name__=='__main__':
  raise SystemExit(main())
