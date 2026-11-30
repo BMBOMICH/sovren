@@ -13,7 +13,7 @@ typedef struct {B *data;U n,cap;State *s;int execution;} Buf;
 typedef struct {int type,size,reg,shift,base,index,scale;I disp;U imm;} Arg;
 enum {BAD,MOV,MOVSX,LEA,PUSH,POP,RET,CALL,JMP,JCC,SETCC,CMOV,
  ADD,OR,ADC,SBB,AND,SUB,XOR,CMP,TEST,INC,DEC,NEG,NOT,SHL,SHR,SAR,ROL,ROR,
- CQO,CDQE,DIV,IDIV,IMUL,MUL,XCHG,SYSCALL,CPUID,NOP,TRAP,
+ CQO,CDQE,DIV,IDIV,IMUL,MUL,XCHG,SYSCALL,CPUID,NOP,FENCE,TRAP,
  BT,BTS,BTR,BTC,XADD,CMPXCHG,REPMOV,REPSTOS,STD,CLD,
  VMOV,VXOR,VAND,VOR,VANDN,VCMPEQ,VCMPGT,VMASK,VUNPACK,VSHUFFLE,
  FADD,FSUB,FMUL,FDIV,FSQRT,FCVTI,FCVTINT,FCMP,
@@ -85,7 +85,10 @@ static Ins decode(Compiler *c,U pc){
   else if(second==0xa2)in.op=CPUID;
   else if(second==0x0b)in.op=TRAP;
   else if(second==0x1e||second==0x1f){in.a=modrm(p,&at,rex,size,0,&field);in.op=NOP;}
-  else if(second==0xae){in.a=modrm(p,&at,rex,size,0,&field);in.op=NOP;}
+  else if(second==0xae){
+   B encoding=p[at];in.a=modrm(p,&at,rex,size,0,&field);
+   in.op=!prefix&&!p66&&(encoding==0xe8||encoding==0xf0||encoding==0xf8)?FENCE:NOP;
+  }
   else if(second>=0x80&&second<=0x8f){in.op=JCC;in.cond=second&15;I d=sext(rd(p+at,4),4);at+=4;in.a=immarg(pc+at+d,8);}
   else if(second>=0x90&&second<=0x9f){in.op=SETCC;in.cond=second&15;in.d=modrm(p,&at,rex,1,0,&field);}
   else if(second>=0x40&&second<=0x4f){in.op=CMOV;in.cond=second&15;in.a=modrm(p,&at,rex,size,0,&field);in.d=regarg(field,size,rex);}
@@ -248,6 +251,11 @@ static void lower(Compiler *c,Ins *in,Buf *b){
  if(b->s->variant==3&&atomiclower(in,b))return;
  switch(k){
  case NOP:break;
+ case FENCE:
+  /* Shared-memory lowering must retain LFENCE/MFENCE/SFENCE ordering.
+   * Wasm's full sequentially consistent fence is sufficient for all three. */
+  if(b->s->variant==3){op(b,0xfe);leb(b,3);byte(b,0);}
+  break;
  case CLD:case STD:ctx(b,132);icon(b,k==STD);mem(b,0x36,2,0);break;
  case MOV:case MOVSX:get(b,in->a,in,0);if(k==MOVSX)signextend(b,in->a.size);put(b,in->d,in,0);break;
  case LEA:effective(b,in->a,in);put(b,in->d,in,0);break;
