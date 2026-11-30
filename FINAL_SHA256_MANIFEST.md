@@ -544,6 +544,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | docs/audits/2026-11-29-architecture-upgrade.md | 10637 | a156e819ba1a63477d45192d230566602ded3bb2a59da34add8a6da9cbe31887 |
 | docs/audits/2026-11-29-modular-driver-packs.md | 8250 | 891f6ab382f23a86cd943d999009cc9ce74437f001b177aa39a8cfcdf5ba1975 |
 | docs/audits/2026-11-29-post-pr91-qualification.md | 10448 | b3f05b2281f91c2cf47138c555f5ed8fb67a43d3026e48901c955fdf39116ec1 |
+| evidence/agent-08/debugger-final.json | 7863 | 5eb75e0eb6c6a050dcf6904335177d9172f8701d89d67d42fdc7f58342160bfa |
 | install.ps1 | 5822 | 4ef9fe8f6236cbc2e0be7a28d3cc3936dd06cca256e7bbec799f57e85019ef5a |
 | install.sh | 4954 | a6107fd183a3a074640641d75eb32f5a1bd7e6d93fdda831bdbb2b959f8a745e |
 | launcher.sov | 22386 | b1094eb274c85238384c298ee75d531a261ca1b9b746d542e754f75e2297225f |
@@ -1647,6 +1648,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/cross_gate.py | 5341 | 6d230a1977fb033a364022af6d7acb0d6442f68882fbba424961bcabf9f44337 |
 | tools/fast/dead_stores.py | 12662 | 122cd581d8dbfb6df7c9dda7c609441a7405b310089e9a737f9998fe6b667f2a |
 | tools/fast/dead_syms.py | 6084 | 2199c6736cf19d7a02eb07d26cef28e395b5eed05f412e5895bf826e685c6e98 |
+| tools/fast/debug_locations.sov | 10729 | 4f43a74af63be21002992a7a655d6fd495209ce81f14a715e08dcd617dc23922 |
 | tools/fast/diag.py | 4712 | 436b80d365f20e56dd8aa74be400430c04c621554b42f177d449d2715e232468 |
 | tools/fast/diffrun.sov | 5625 | dfe6470dc9fd113659370bb5c92ea612198eaf3c738ff68fba733f0817c83861 |
 | tools/fast/driver_packs.py | 12645 | 890fd0aaba43fcdc0337480374c13d87611804a35f1bc3c93a603d812cbe31ba |
@@ -3147,7 +3149,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/memory_kernels.py | 12429 | 066e14ce4564886d8d6d01f99432114f0e113cef2d1228a37cb888a68b5dba67 |
 | tools/fast/memory_roofline.py | 4964 | 5c7b9bf973787dbc5fc6da45d39066617f6b071aac1fe57976d957dd3ac9192b |
 | tools/fast/mode_policy.py | 2786 | 49b418f8f2f5c11959c35f01bfd171cc9625ad46dd8bccc36016093e54d25d25 |
-| tools/fast/native_core.sov | 1843977 | c288be9c650a049564ec085f52af56a1ada0f914fe0b78e967b93e5d1dbefc28 |
+| tools/fast/native_core.sov | 1843975 | bab5749819cc2b41f4d388f03e3ef3ff5da95418fce7d2af5a9e90da20b2ac74 |
 | tools/fast/native_core_arm64.sov | 563829 | 3521d4a5428bcba0e498df1f71e70bc8aa5b3f1777a6e78b9a81141f9900a9d3 |
 | tools/fast/native_float_negation.py | 14235 | e2723c6b980e0b02654128e073d2ca4e9e6389141c4b52f592c4329ef9b898e3 |
 | tools/fast/native_pack.py | 1293 | ac26387d2fb2139579051db04a7cf27681997fc637c24cc8605242ba45b9b1cc |
