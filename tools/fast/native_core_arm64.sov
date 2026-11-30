@@ -9785,6 +9785,13 @@ dce_scan n:
     if fl is 112
       if kw_at(src,p,"private",7) is 1
         k: skip_space(p + 7,line_end(p,n))
+    # Match the declaration parser's header prefix order. The graph owner is
+    # the task name, not the shared async/pub keyword: otherwise a live async
+    # task can lose its ordinary typed callees before the body is checked.
+    if kw_at(src,k,"async",5) is 1
+      k: skip_space(k + 5,line_end(p,n))
+    if kw_at(src,k,"pub",3) is 1
+      k: skip_space(k + 3,line_end(p,n))
     eol: 0
     as long as k < n
       c: peek_byte(src, k)

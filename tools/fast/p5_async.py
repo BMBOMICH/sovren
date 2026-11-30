@@ -42,5 +42,11 @@ case('async-channel-loop','async consumer c chan[i64]:\n    total: 0\n    repeat
 case('async-secret-result-rejected','get_secret:\n    secret value: 42\n    return value\nasync child:\n    yield\n    return get_secret()\n'+body('f: child()'),reject=True)
 case('async-secret-temporary-rejected','get_secret:\n    secret value: 42\n    return value\nasync child:\n    value: get_secret()\n    yield\n    return 0\n'+body('f: child()'),reject=True)
 
+case('async-ordinary-typed-callee','head value array[u8]:\n    return value[0]\nasync child value array[u8]:\n    yield\n    return head(value)\n'+body('a: array(u8,1)\na[0]: u8(42)\nf: child(a)\nprint await(f)'), '42\n')
+case('async-unreachable-typed-callee','head value array[u8]:\n    return value[0]\nasync child value array[u8]:\n    yield\n    return head(value)\n'+body('print 42'), '42\n')
+v.PRIVATE_MODULE += 'imported_head value array[u8]:\n    return value[0]\nasync imported_child value array[u8]:\n    yield\n    return imported_head(value)\n'
+case('async-imported-typed-callee','use WT7_MODULE\n'+body('a: array(u8,1)\na[0]: u8(42)\nf: imported_child(a)\nprint await(f)'), '42\n')
+case('async-imported-unreachable-callee','use WT7_MODULE\n'+body('print 42'), '42\n')
+
 if __name__=='__main__':
  raise SystemExit(v.main())

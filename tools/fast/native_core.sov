@@ -33154,6 +33154,11 @@ main argc argv:
   if bad is not 0
     return report(bad)
   dummy: dce_scan(nlen)
+  # The graph can discard every exception/async task after the conservative
+  # scan enabled exception handling. A runtime-free image then has no throw
+  # path and must not emit a startup call to the discarded _sov_exdie helper.
+  if need_rt is 0
+    ex_enabled: 0
   dummy: text_prescan(nlen)
   if band(p3_scan_features,4) is not 0
     dummy: sec_analyze(nlen)
