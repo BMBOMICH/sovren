@@ -19,6 +19,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -414,6 +416,24 @@ main:
             image = case('io-and-lock-ownership', source, b'30003\n1\n0\n1\n0\n1\n0\n0\n', flags=('--unsafe','--allow-fs'))
             assert (td/'output').read_bytes() == data
             assert (td/'output').stat().st_mode & 0o777 == 0o644
+            missing = td / 'does-not-exist'
+            empty = td / 'empty'
+            empty.write_bytes(b'')
+            missing_source = f'''use file
+main:
+    print file_size("{missing}") < 0
+    print file_size("{empty}") is 0
+    missing_data: file_read_all("{missing}")
+    print missing_data is 0
+    empty_data: file_read_all("{empty}")
+    print empty_data is 0
+    print _sov_strlen(empty_data)
+    return 0
+'''
+            missing_expected = b'1\n1\n1\n0\n0\n'
+            case('missing-versus-empty-file', missing_source, missing_expected, flags=('--unsafe','--allow-fs'))
+            checks[-1].update(source_sha256=hashlib.sha256(missing_source.encode()).hexdigest(),
+                              expected_stdout_sha256=hashlib.sha256(missing_expected).hexdigest())
             case('negative-size-preserves-existing-output', f'use file\nmain:\n    print file_write_bytes("{path}","bad",0 - 1)\n', b'0\n', flags=('--unsafe','--allow-fs'))
             assert (td/'output').read_bytes() == data
             secret_path=td/'private'
@@ -450,6 +470,59 @@ main:
                 assert shred_path.is_file() and shred_path.stat().st_size==7
                 assert '(INJECTED)' in trace.read_text()
                 checks.append(dict(id='shred-fsync-failure-keeps-inode',passed=True))
+            fifo = td / 'short-read.fifo'
+            os.mkfifo(fifo, 0o600)
+            short_read_source = f'''use file
+main:
+    value: file_read_all("{fifo}")
+    print value
+    return 0
+'''
+            short_read_image = build('read-short-stream', short_read_source, ('--unsafe','--allow-fs'))
+            short_read_trace = td / 'short-read.trace'
+            writer_errors = []
+            def stream_two_short_reads():
+                try:
+                    with open(fifo, 'wb', buffering=0) as stream:
+                        stream.write(b'abc')
+                        deadline = time.monotonic() + 10
+                        first_read_seen = False
+                        while time.monotonic() < deadline:
+                            try:
+                                observed = short_read_trace.read_text()
+                            except FileNotFoundError:
+                                observed = ''
+                            if re.search(r'read\(\d+, "abc", 8191\)\s+=\s+3', observed):
+                                first_read_seen = True
+                                break
+                            time.sleep(0.001)
+                        if not first_read_seen:
+                            raise AssertionError('the first short FIFO read did not complete')
+                        stream.write(b'def')
+                except BaseException as exc:
+                    writer_errors.append(repr(exc))
+            writer = threading.Thread(target=stream_two_short_reads, daemon=True)
+            writer.start()
+            p = run(['strace','-qq','-e','trace=read','-o',short_read_trace,*prefix,short_read_image])
+            writer.join(timeout=2)
+            assert not writer.is_alive(), 'FIFO writer did not finish'
+            assert not writer_errors, writer_errors
+            assert (p.returncode,p.stdout,p.stderr)==(0,b'abcdef\n',b''), p
+            trace_text = short_read_trace.read_text()
+            assert re.search(r'read\(\d+, "abc", 8191\)\s+=\s+3', trace_text), trace_text
+            assert re.search(r'read\(\d+, "def", 8188\)\s+=\s+3', trace_text), trace_text
+            short_expected = b'abcdef\n'
+            partial_reads = [line for line in trace_text.splitlines() if '"abc"' in line or '"def"' in line]
+            checks.append(dict(id='read-short-stream-two-partial-reads',
+                               run_command=['timeout','-k','2s','15s','strace','-qq','-e','trace=read',
+                                            '-o',str(short_read_trace),*prefix,str(short_read_image)],
+                               exit=p.returncode,
+                               observed_stdout=p.stdout.decode('utf-8','replace'),
+                               stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                               expected_stdout_sha256=hashlib.sha256(short_expected).hexdigest(),
+                               source_sha256=hashlib.sha256(short_read_source.encode()).hexdigest(),
+                               trace_sha256=hashlib.sha256(trace_text.encode()).hexdigest(),
+                               observed_partial_reads=partial_reads,passed=True))
             victim = td / 'victim'
             victim.write_text('safe')
             (td/'link').symlink_to(victim)
@@ -632,7 +705,8 @@ main:
             p = run([*prefix,cc,copied,'-o',td/'absent'/'output'])
             assert p.returncode == 2 and not (td/'absent').exists()
             checks.append(dict(id='nofollow-atomic-and-failure-path',passed=True))
-    inputs = ['tools/fast/rt.sov' if args.lane=='x86' else 'tools/fast/rt_arm64.sov',
+    inputs = ['tools/fast/runtime_contract.py',
+              'tools/fast/rt.sov' if args.lane=='x86' else 'tools/fast/rt_arm64.sov',
               'tools/fast/native_core.sov' if args.lane=='x86' else 'tools/fast/native_core_arm64.sov',
               'library/crypto/secret.sov','library/io/file.sov',
               'library/os/sys_linux.sov','library/os/lock.sov']
