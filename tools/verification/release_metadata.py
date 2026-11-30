@@ -35,6 +35,16 @@ def main():
         else:
             check(name, False)
 
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("release_pins_controls", ROOT / "tools/release_pins.py")
+    release_pins = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release_pins)
+    pair = ["library/native/sovren_webgpu.c", "library/native/sovren_webgpu.h"]
+    check("public-native-adapter-and-header-shipped-together", release_pins.native_public_sources(pair) == pair)
+    refuses("public-native-adapter-without-header-refused", lambda: release_pins.native_public_sources(pair[:1]))
+    check("native-source-inventory-is-explicit", release_pins.native_public_sources(
+        [*pair, "library/native/unpinned.dll", "work/private.h"]) == pair)
+
     from common import source_inventory_sha256
     inventory = ["tests/a.sov:lower", "tests/A.sov:upper", "bin/sov.py:entry"]
     windows_order, posix_order = sorted(inventory, key=str.casefold), sorted(inventory)
@@ -55,6 +65,11 @@ def main():
         names = sorted(manifest["files"])
         check("source-only-snapshot-Git-and-SHA256-roundtrip", bool(names) and
               set(names) == {p.relative_to(ROOT).as_posix() for p in (ROOT / "library").rglob("*.sov")})
+        facade_count = len(list((ROOT / "library/nonportable").glob("*.sov")))
+        readme = (destination / "README.md").read_text(encoding="utf-8")
+        check("snapshot-facades-exclude-implementation-fragments", f"and {facade_count} nonportable facades." in readme)
+        check("snapshot-generated-metadata-uses-LF", all(b"\r" not in (destination / name).read_bytes()
+              for name in ("README.md", "LIBRARY_SOURCES.json", ".gitattributes")))
         refuses("nonempty-snapshot-output-refused", lambda: snapshot(destination, commit))
         refuses("unknown-source-commit-refused", lambda: snapshot(directory / "unknown", "0" * 40))
         refuses("snapshot-inside-library-tree-refused", lambda: snapshot(ROOT / "library/.publication", commit))

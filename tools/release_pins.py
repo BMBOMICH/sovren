@@ -27,6 +27,18 @@ for _path in sorted((ROOT / "compilers").rglob("rt.sov")):
 COMMON = ["compilers/drivers/index.json", "bin/sov.py", "bin/sov_tooling.py", "bin/sov_debug.py", "bin/sov_install.py", "library/stdlib.lock", "library/registry.json"]
 
 
+def native_public_sources(names):
+    sources = sorted({name for name in names if name.startswith("library/native/")
+                      and Path(name).suffix in {".c", ".h"}})
+    if "library/native/sovren_webgpu.c" in sources and "library/native/sovren_webgpu.h" not in sources:
+        raise ValueError("the WebGPU adapter source requires its public sovren_webgpu.h header")
+    return sources
+
+
+COMMON += native_public_sources(subprocess.check_output(
+    ["git", "ls-files", "-z", "--", "library/native"], cwd=ROOT).decode().split("\0"))
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -55,7 +67,7 @@ def main():
                                 for n in modules}})
     files = {}
     for n in sorted(set(COMMON) | {n for profile in PROFILES.values() for n in profile}):
-        text = n.endswith((".py", ".sov", ".lock", ".json"))
+        text = n.endswith((".py", ".sov", ".lock", ".json", ".c", ".h"))
         data = library if n == "library/stdlib.lock" else (ROOT / n).read_bytes()
         files[n] = dict(sha256=digest(data.replace(b"\r\n", b"\n") if text else data),
                         text_lf=text)

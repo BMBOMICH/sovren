@@ -63,9 +63,9 @@ def snapshot(destination, commit, check=False):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         (destination / "LICENSE").write_bytes((ROOT / "LICENSE").read_bytes())
-        (destination / "LIBRARY_SOURCES.json").write_text(json.dumps(metadata, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        (destination / "LIBRARY_SOURCES.json").write_text(json.dumps(metadata, sort_keys=True, indent=2) + "\n", encoding="utf-8", newline="\n")
         roots = sum(n.count("/") == 1 for n in files)
-        facades = sum(n.startswith("library/nonportable/") for n in files)
+        facades = sum(n.startswith("library/nonportable/") and n.count("/") == 2 for n in files)
         (destination / "README.md").write_text(
             "# sovren-libraries\n\nSeparate, commit-pinned source publication for Sovren.\n\n"
             + f"This snapshot contains {len(files)} recursive sources, {roots} root modules and {facades} nonportable facades. "
@@ -73,7 +73,8 @@ def snapshot(destination, commit, check=False):
             + "LIBRARY_SOURCES.json binds every path to its SHA-256, byte count, Git blob and original compiler commit. "
             + "Install using the compiler's library/registry.json and library/stdlib.lock.\n\n"
             + "This Git source publication is not a compiler release. Public compiler release artifacts require integrated acceptance.\n",
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
+        (destination / ".gitattributes").write_text("* text=auto eol=lf\n*.sov text eol=lf\n", encoding="utf-8", newline="\n")
     print(f"{len(files)} byte-identical Git/SHA-256 source records at {commit}")
 
 

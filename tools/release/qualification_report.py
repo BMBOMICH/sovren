@@ -98,7 +98,7 @@ def capture(specifications, destination):
                                      "Q02 combined frozen full sweep", "Q03 public compiler release assets after acceptance",
                                      "Q04 final integrated receipt and target matrix"])
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    destination.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8", newline="\n")
     return receipt
 
 
