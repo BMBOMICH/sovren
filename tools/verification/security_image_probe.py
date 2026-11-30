@@ -5,6 +5,7 @@ Every caller must compare its output to the unchanged distributed compiler.
 """
 from pathlib import Path
 import os
+import platform
 import re
 import struct
 from security_common import ROOT, run
@@ -12,7 +13,9 @@ from security_sources import compiler_source
 
 LANES = {
     'x64': ('compilers/linux/compiler', 'tools/fast/native_core.sov', []),
-    'arm64': ('compilers/linux/arm64/compiler.arm64', 'tools/fast/native_core_arm64.sov', ['qemu-aarch64']),
+    'arm64': ('compilers/linux/arm64/compiler.arm64', 'tools/fast/native_core_arm64.sov',
+              [] if platform.system() == 'Linux' and platform.machine().lower() in ('aarch64', 'arm64')
+              else ['qemu-aarch64']),
 }
 
 def x64_cookie_checks(body):
