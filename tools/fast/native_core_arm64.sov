@@ -11533,8 +11533,8 @@ prepare_output:
       if syscall(79,0 - 100,out_path,sb + 256,0,0,0) is 0
         if peek_i64(sb,0) is peek_i64(sb + 256,0) and peek_i64(sb,8) is peek_i64(sb + 256,8)
           return cli_err("output aliases the input source")
-  # A failed build must not leave an old artifact looking freshly generated.
-  dummy: syscall(35,0 - 100,out_path,0,0,0,0)
+  # Preserve any existing artifact until a complete temporary image is ready.
+  # flush_image atomically renames the verified sibling over it on success.
   return 0
 # Default run has no filesystem output. Older Linux kernels do not
 # recognize MFD_EXEC; retry only their EINVAL with CLOEXEC|ALLOW_SEALING.

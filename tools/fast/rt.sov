@@ -2417,6 +2417,7 @@ _sov_scler mark:
 
 # Futures contain code state and a bounded snapshot of native local slots.
 # One GS-owned ready list per OS thread cooperatively resumes ready machines.
+# Future-list head uses TLS+272, after allocator and secret fields through +264.
 _sov_afnew entry count:
     unsafe:
         d: _sov_owned(128 + count * 8)
@@ -2427,8 +2428,8 @@ _sov_afnew entry count:
         poke_i64(d, 0, entry)
         poke_i64(d, 64, count)
         tls: _sov_tls_base()
-        poke_i64(d, 48, peek_i64(tls, 208))
-        poke_i64(tls, 208, d)
+        poke_i64(d, 48, peek_i64(tls, 272))
+        poke_i64(tls, 272, d)
         dummy: _sov_publi(0, d)
         return d
 _sov_afsav d frame count continuation:
@@ -2472,7 +2473,7 @@ _sov_afval d:
 _sov_afturn:
     unsafe:
         tls: _sov_tls_base()
-        d: peek_i64(tls, 208)
+        d: peek_i64(tls, 272)
         pending: peek_i64(tls, 104)
         value: peek_i64(tls, 112)
         kind: peek_i64(tls, 120)

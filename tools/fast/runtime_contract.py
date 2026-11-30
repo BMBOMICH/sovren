@@ -15,6 +15,7 @@ import random
 import re
 import resource
 import signal
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -572,21 +573,31 @@ main:
             other = td/'other';other.mkdir(mode=0o700)
             copied = other/'copy.sov';copied.write_text(source)
             second = td/'second'
-            p = run([*prefix,cc,copied,'-o',second],cwd=other)
+            # Stage the tested compiler beside the runtime it was built against.
+            # This keeps the foreign-CWD check independent of cwd-local libraries.
+            runtime = td/'compiler-runtime';runtime.mkdir(mode=0o700)
+            staged_cc = runtime/cc.name
+            shutil.copy2(cc,staged_cc)
+            (runtime/'library').symlink_to(ROOT/'library',target_is_directory=True)
+            runtime_bits = runtime/'tools'/'fast'
+            runtime_bits.mkdir(parents=True)
+            rt_name = 'rt.sov' if args.lane == 'x86' else 'rt_arm64.sov'
+            shutil.copy2(ROOT/'tools'/'fast'/rt_name,runtime_bits/rt_name)
+            p = run([*prefix,staged_cc,copied,'-o',second],cwd=other)
             assert p.returncode == 0 and image.read_bytes() == second.read_bytes(), (p.returncode,p.stderr)
             assert image.stat().st_mode & 0o777 == 0o755
             checks.append(dict(id='argv-no-layout-leaks-deterministic',passed=True))
             if args.lane == 'x86':
                 via_path=td/'path-image'
-                env=dict(os.environ, PATH=str(cc.parent)+os.pathsep+os.defpath,
+                env=dict(os.environ, PATH=str(runtime)+os.pathsep+os.defpath,
                          HOME='/nonexistent-agent4', SOURCE_DATE_EPOCH='7')
-                p=run([cc.name,copied,'-o',via_path],cwd=other,env=env)
+                p=run([staged_cc.name,copied,'-o',via_path],cwd=other,env=env)
                 assert p.returncode==0 and via_path.read_bytes()==image.read_bytes(), (p.returncode,p.stderr)
                 checks.append(dict(id='bare-PATH-foreign-CWD-AT_EXECFN',passed=True))
 
             if args.lane == 'x86':
                 trace = td/'compile.trace'
-                p = run(['strace','-qq','-e','trace=all','-o',trace,cc,copied,'-o',second])
+                p = run(['strace','-qq','-e','trace=all','-o',trace,staged_cc,copied,'-o',second])
                 log = trace.read_text()
                 assert p.returncode == 0 and '/proc/' not in log and '/etc/' not in log, log[-2000:]
                 allowed = {'execve','brk','arch_prctl','set_tid_address','set_robust_list',

@@ -55,9 +55,9 @@ def main():
 ''',b'77\n1\n1\n77\n')
             case('segmented-explicit-release', '''main:
     unsafe:
-        filler: _sov_bump_alloc(268435000)
+        filler: _sov_bump_alloc(14680064)
         _sov_arena_save()
-        p: _sov_bump_alloc(8192)
+        p: _sov_bump_alloc(4194304)
         _sov_free(p)
         _sov_arena_restore()
         print _sov_arena_overflow_count()

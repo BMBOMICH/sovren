@@ -69,8 +69,9 @@ def main():
             for mode in ['short','eintr','io']:
                 out.write_bytes(gold)
                 p=run([inject,mode,cc,src,'-o',out])
-                assert p.returncode==(2 if mode=='io' else 0),(mode,p.returncode,p.stderr)
-                assert out.read_bytes()==gold and not list(td.glob('image.sovtmp.*'))
+                assert p.returncode==(2 if mode=='io' else 0),(mode,p.returncode,p.stdout,p.stderr)
+                assert out.exists() and out.read_bytes()==gold and not list(td.glob('image.sovtmp.*')), (
+                    mode,p.returncode,p.stdout,p.stderr,sorted(x.name for x in td.iterdir()))
                 rows.append(dict(id='actual-writev-'+mode,passed=True))
             trace=td/'trace'
             p=run(['strace','-qq','-o',trace,'-e','trace=all',*cmd])
