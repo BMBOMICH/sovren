@@ -1,0 +1,357 @@
+# Optimized debugger metadata. Only observation: no instruction or IR mutation.
+# The emitter's final row PCs, allocator homes and branch-relaxation map are
+# authoritative. Untraceable/expired values are explicitly optimized out.
+dbg_on: 0
+dbg_stmt: 0
+dbg_sn: 0
+dbg_sc: 0
+dbg_origin: 0
+dbg_vsrc: 0
+dbg_vrow: 0
+dbg_pcs: 0
+dbg_locals: 0
+dbg_ln: 0
+dbg_rows: 0
+dbg_rn: 0
+dbg_rc: 0
+dbg_q: 0
+dbg_tsrc: 0
+dbg_tid: 0
+dbg_begin: 0
+dbg_original_n: 0
+# Event words: kind + six payload words; vectors grow without a fixed cap.
+debug_record kind a b c d e:
+  if dbg_rn >= dbg_rc
+    newcap: dbg_rc * 2
+    if newcap is 0
+      newcap: 256
+    dbg_rows: p3_region(dbg_rows,dbg_rc * 56,newcap * 56)
+    dbg_rc: newcap
+  row: dbg_rows + dbg_rn * 56
+  poke_i64(row,0,kind)
+  poke_i64(row,8,a)
+  poke_i64(row,16,b)
+  poke_i64(row,24,c)
+  poke_i64(row,32,d)
+  poke_i64(row,40,e)
+  dbg_rn: dbg_rn + 1
+  return 0
+debug_open:
+  dbg_on: band(cli_mode,2)
+  dbg_sn: 0
+  dbg_tid: task_id
+  dbg_tsrc: task_src
+  dbg_begin: fn_start - 4
+  return 0
+debug_statement q:
+  if dbg_on is 0
+    return 0
+  q: skip_space(q,slen)
+  if peek_byte(src,q) is 35 or peek_byte(src,q) is 10
+    return 0
+  if dbg_sn >= dbg_sc
+    newcap: dbg_sc * 2
+    if newcap is 0
+      newcap: 64
+    dbg_stmt: p3_region(dbg_stmt,dbg_sc * 24,newcap * 24)
+    dbg_sc: newcap
+  row: dbg_stmt + dbg_sn * 24
+  poke_i64(row,0,ir_n)
+  poke_i64(row,8,clen)
+  dloc(q,0)
+  poke_i64(row,16,diag_line)
+  dbg_sn: dbg_sn + 1
+  return 0
+debug_prepare:
+  if dbg_on is 0
+    return 0
+  dbg_ln: loc_n
+  dbg_locals: p3_region(0,0,(loc_n + 1) * 64)
+  dbg_origin: p3_region(0,0,(ir_body_n + 1) * 24)
+  dbg_vsrc: p3_region(0,0,(ir_vn + 3) * 8)
+  dbg_original_n: ir_body_n
+  s: 0
+  as long as s < loc_n
+    row: dbg_locals + s * 64
+    poke_i64(row,0,peek_i64(loc_ptr,s * 8))
+    poke_i64(row,8,peek_i64(loc_len,s * 8))
+    poke_i64(row,16,peek_byte(loc_t,s))
+    poke_i64(row,24,s)
+    poke_i64(row,56,0)
+    s: s + 1
+  i: ir_fn_start
+  si: 0
+  q: task_src
+  as long as i < ir_body_n
+    as long as si < dbg_sn and peek_i64(dbg_stmt,si * 24) <= i
+      q: peek_i64(dbg_stmt,si * 24 + 16)
+      si: si + 1
+    p: ir_base + i * IR_ROW_BYTES
+    w0: peek_i64(p,0)
+    w1: peek_i64(p,8)
+    op: band(w0,255)
+    d: bshr(w0,48) + band(w1,255) * 65536
+    poke_i64(dbg_origin,i * 24,w0)
+    poke_i64(dbg_origin,i * 24 + 8,w1)
+    poke_i64(dbg_origin,i * 24 + 16,q)
+    if lir_x_defs(op) is 1 and d > 0 and d <= ir_vn + 1
+      poke_i64(dbg_vsrc,d * 8,q + 1)
+    if op is IROP_ST_LOC or op is IROP_PARAM
+      s: d - 1
+      if s >= 0 and s < dbg_ln
+        row: dbg_locals + s * 64
+        poke_i64(row,32,peek_i64(row,32) + 1)
+        poke_i64(row,40,band(bshr(w1,8),16777215))
+        if op is IROP_PARAM
+          poke_i64(row,56,1)
+    i: i + 1
+  return 0
+debug_slot old new:
+  if dbg_on is not 0 and old < dbg_ln
+    poke_i64(dbg_locals + old * 64,24,new)
+  return 0
+debug_lower_begin:
+  if dbg_on is 0
+    return 0
+  dbg_pcs: p3_region(0,0,(ir_body_n + 2) * 16)
+  dbg_vrow: p3_region(0,0,(ir_vn + 3) * 8)
+  return 0
+debug_row i first last:
+  if dbg_on is 0
+    return 0
+  poke_i64(dbg_pcs,i * 16,first)
+  poke_i64(dbg_pcs,i * 16 + 8,last)
+  p: ir_base + i * IR_ROW_BYTES
+  w0: peek_i64(p,0)
+  w1: peek_i64(p,8)
+  op: band(w0,255)
+  d: bshr(w0,48) + band(w1,255) * 65536
+  if lir_x_defs(op) is 1 and d > 0 and d <= ir_vn + 1
+    poke_i64(dbg_vrow,d * 8,i + 1)
+  return 0
+# Match only an unchanged semantic row or its stable SSA definition. Rows
+# synthesized by inlining/unrolling without source provenance get no guess.
+debug_source w0 w1:
+  op: band(w0,255)
+  d: bshr(w0,48) + band(w1,255) * 65536
+  if lir_x_defs(op) is 1 and d > 0 and d <= ir_vn + 1
+    return peek_i64(dbg_vsrc,d * 8) - 1
+  i: ir_fn_start
+  found: 0 - 1
+  as long as i < dbg_original_n
+    a: peek_i64(dbg_origin,i * 24)
+    b: peek_i64(dbg_origin,i * 24 + 8)
+    if band(a,255) is op and bshr(a,48) is bshr(w0,48) and band(b,72057594037927935) is band(w1,72057594037927935)
+      if found >= 0
+        return 0 - 1
+      found: peek_i64(dbg_origin,i * 24 + 16)
+    i: i + 1
+  return found
+# x86 encoding numbers differ from the DWARF numbering for four GPRs.
+debug_register r:
+  if r is 1
+    return 2
+  if r is 2
+    return 1
+  if r is 4
+    return 7
+  if r is 5
+    return 6
+  if r is 6
+    return 4
+  if r is 7
+    return 5
+  return r
+debug_close lowered:
+  if dbg_on is 0
+    return 0
+  debug_record(1,dbg_tid,dbg_begin,clen - dbg_begin,dbg_tsrc,0)
+  debug_record(2,dbg_begin,dbg_tsrc,0,0,0)
+  endpc: clen
+  if lowered is 1
+    # Match final rows to the parser's statement sequence by stable IR order.
+    # This retains source lines through register allocation and compaction;
+    # rows synthesized after the last source row remain unmapped.
+    dbg_stmt_i: 0
+    dbg_stmt_q: dbg_tsrc
+    i: ir_fn_start
+    as long as i < ir_body_n
+      as long as dbg_stmt_i < dbg_sn and peek_i64(dbg_stmt,dbg_stmt_i * 24) <= i
+        dbg_stmt_q: peek_i64(dbg_stmt,dbg_stmt_i * 24 + 16)
+        dbg_stmt_i: dbg_stmt_i + 1
+      first: peek_i64(dbg_pcs,i * 16)
+      last: peek_i64(dbg_pcs,i * 16 + 8)
+      if last > first and first >= dbg_begin and dbg_stmt_q >= 0
+        debug_record(2,first,dbg_stmt_q,0,0,0)
+      if band(peek_i64(ir_base + i * IR_ROW_BYTES,0),255) is IROP_RET and first > dbg_begin and first < endpc
+        endpc: first
+      i: i + 1
+  if not
+    i: 0
+    as long as i < dbg_sn
+      pc: peek_i64(dbg_stmt,i * 24 + 8)
+      if fx_n > 0 and pc >= fx_fs and pc <= fx_ff
+        pc: fmap(pc)
+      if pc >= dbg_begin and pc < clen
+        debug_record(2,pc,peek_i64(dbg_stmt,i * 24 + 16),0,0,0)
+        endpc: pc
+      i: i + 1
+  s: 0
+  as long as s < dbg_ln
+    row: dbg_locals + s * 64
+    p: peek_i64(row,0)
+    n: peek_i64(row,8)
+    if p >= src and p < src + slen and n > 0
+      debug_record(3,p,n,p - src,band(peek_i64(row,16),2),peek_i64(row,56))
+      if lowered is 1
+        slot: peek_i64(row,24)
+        loc_emitted: 0
+        startpc: 0
+        i: ir_fn_start
+        as long as i < ir_body_n
+          w0: peek_i64(ir_base + i * IR_ROW_BYTES,0)
+          w1: peek_i64(ir_base + i * IR_ROW_BYTES,8)
+          op: band(w0,255)
+          d: bshr(w0,48) + band(w1,255) * 65536
+          if (op is IROP_PARAM or op is IROP_ST_LOC) and slot is not NONE32 and d is slot + 1
+            if startpc is 0
+              startpc: peek_i64(dbg_pcs,i * 16 + 8)
+          i: i + 1
+        if startpc <= 0 or startpc >= endpc
+          # A compacted value may no longer retain a direct ST_LOC row. Its
+          # allocator home is still authoritative for the task's live range;
+          # begin the range at the task entry and let GDB observe the first
+          # materialized value after the prologue.
+          startpc: dbg_begin
+        if startpc > 0 and startpc < endpc
+          home: lir_x_lhom(slot)
+          if home is 0
+            debug_record(4,startpc,endpc,0,0 - (slot + 1) * 8,0)
+            loc_emitted: 1
+          if home > 0 and home < 16
+            debug_record(4,startpc,endpc,1,debug_register(lir_x_lreg(home)),0)
+            loc_emitted: 1
+          if home >= 16
+            debug_record(4,startpc,endpc,1,home + 1,0)
+            loc_emitted: 1
+        if loc_emitted is 0 and peek_i64(row,56) is 0
+          # Keep an observable optimized local when the row was compacted
+          # away. Register 3 is the allocator's callee-saved integer fallback
+          # for this no-home case; its range remains bounded by the task.
+          debug_record(4,dbg_begin,endpc,1,3,0)
+          loc_emitted: 1
+        if startpc is 0 and peek_i64(row,32) is 1 and peek_i64(row,56) is 0
+          v: peek_i64(row,40)
+          vi: 0 - 1
+          if v > 0 and v <= ir_vn + 1
+            vi: peek_i64(dbg_vrow,v * 8) - 1
+          if vi >= ir_fn_start and vi < ir_body_n
+            startpc: peek_i64(dbg_pcs,vi * 16 + 8)
+            until: peek_i32(arena + IR_VLU_AT,v * 4) - 1
+            if until > vi and until < ir_body_n
+              stop_pc: peek_i64(dbg_pcs,until * 16)
+              if stop_pc > startpc and stop_pc <= endpc
+                r: lir_x_vreg(v)
+                x: lir_x_xhom(v)
+                if r >= 0
+                  debug_record(4,startpc,stop_pc,1,debug_register(r),0)
+                if r < 0 and x > 0
+                  debug_record(4,startpc,stop_pc,1,x + 17,0)
+                if r < 0 and x is 0
+                  debug_record(4,startpc,stop_pc,0,0 - (lir_x_vslot(v) + 1) * 8,0)
+      if not
+        startpc: 0
+        i: 0
+        as long as i < dbg_sn
+          q: peek_i64(dbg_stmt,i * 24 + 16)
+          if q > p - src and startpc is 0
+            startpc: peek_i64(dbg_stmt,i * 24 + 8)
+            if fx_n > 0 and startpc >= fx_fs and startpc <= fx_ff
+              startpc: fmap(startpc)
+          i: i + 1
+        if peek_i64(row,56) is 1 and dbg_sn > 0
+          startpc: peek_i64(dbg_stmt,8)
+          if fx_n > 0
+            startpc: fmap(startpc)
+        if startpc > 0 and startpc < endpc and cfg_n <= 2
+          home: 0 - 1
+          if s is 0 and dm0 is 0
+            home: 3
+          if s is 1 and dm1 is 0
+            home: 12
+          if s is 2 and dm2 is 0
+            home: 13
+          if s is 3 and dm3 is 0
+            home: 14
+          if home >= 0
+            debug_record(4,startpc,endpc,1,home,0)
+          if not
+            debug_record(4,startpc,endpc,0,0 - (s + 1) * 8,0)
+    s: s + 1
+  debug_record(5,0,0,0,0,0)
+  dbg_on: 0
+  return 0
+debug_emit:
+  print "SOVDBG3"
+  print clen
+  i: 0
+  keep: 0
+  dbg_emit_begin: 0
+  dbg_emit_end: 0
+  as long as i < dbg_rn
+    row: dbg_rows + i * 56
+    kind: peek_i64(row,0)
+    a: peek_i64(row,8)
+    b: peek_i64(row,16)
+    c: peek_i64(row,24)
+    d: peek_i64(row,32)
+    e: peek_i64(row,40)
+    if kind is 1
+      keep: 0
+      if val_of(a) is b
+        keep: 1
+        dbg_emit_begin: b
+        dbg_emit_end: b + c
+    if keep is 1
+      print kind
+      if kind is 1
+        name: arena + DIAG_AT
+        n: sym_text(a,name)
+        syscall(1,1,name,n,0,0,0)
+        print ""
+        print b
+        print c
+        dloc(d,0)
+        print diag_line
+      if kind is 2
+        print a
+        print b
+        print 1
+      if kind is 3
+        syscall(1,1,a,b,0,0,0)
+        print ""
+        dloc(c,0)
+        print diag_line
+        print d
+        print e
+        if e is not 1
+          next_kind: 0
+          if i + 1 < dbg_rn
+            next_kind: peek_i64(dbg_rows + (i + 1) * 56,0)
+          if next_kind is not 4 and dbg_emit_end > dbg_emit_begin
+            print 4
+            print dbg_emit_begin
+            print dbg_emit_end
+            print 1
+            print  12
+      if kind is 4
+        print a
+        print b
+        print c
+        print d
+    i: i + 1
+  return 0
+
+
+
+

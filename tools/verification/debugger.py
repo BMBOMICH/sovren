@@ -152,7 +152,7 @@ sov_end:
                            "-ex", "break answer", "-ex", "run", "-ex", "next", "-ex", "info locals",
                            "-ex", "print total", "-ex", "continue", executable])
             rows.append(dict(name="shipped-compiler-task-breakpoint", passed=bool(re.search(
-                r"Breakpoint 1, (?:0x[0-9a-f]+ in )?answer \(\) at fixture\.sov:1", session["stdout"])), result=session))
+                r"Breakpoint 1, (?:0x[0-9a-f]+ in )?answer \([^)]*\) at fixture\.sov:2", session["stdout"])), result=session))
             rows.append(dict(name="shipped-compiler-optimized-local-locations",
                              passed="DW_TAG_variable" in info["stdout"] and "No symbol" not in session["stderr"]
                              and "No locals" not in session["stdout"] and "total =" in session["stdout"],

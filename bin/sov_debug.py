@@ -59,6 +59,71 @@ def sources(source, root):
 def append_debug(path, source, metadata, root):
     parts = metadata.decode("utf-8").splitlines()
     advanced = None
+    if parts and parts[0] == "SOVDBG3":
+        # SOVDBG3 is the compiler-owned final-location stream. It is a
+        # line-oriented transport so the tiny compiler need not implement a
+        # JSON encoder; convert it to the validated SOVDBG2 object here.
+        if len(parts) < 2:
+            raise ValueError("invalid final-location stream")
+        try:
+            code_size = int(parts[1])
+            source_line_count = len(source.read_text(encoding="utf-8").splitlines())
+            i = 2
+            tasks = []
+            current = None
+            while i < len(parts):
+                kind = int(parts[i]); i += 1
+                if kind == 1:
+                    if i + 4 > len(parts): raise ValueError("truncated task record")
+                    name = parts[i]; begin = int(parts[i + 1]); size = int(parts[i + 2]); line = int(parts[i + 3]); i += 4
+                    current = {"name": name, "offset": begin, "size": size,
+                               "line": max(1, line), "frame_register": 6,
+                               "statements": [], "locals": []}
+                    tasks.append(current)
+                elif kind == 2:
+                    if i + 3 > len(parts): raise ValueError("truncated statement record")
+                    if current is None: raise ValueError("statement before task")
+                    statement_line = int(parts[i + 1])
+                    if statement_line < 1 or statement_line > source_line_count:
+                        statement_line = current["line"]
+                    current["statements"].append({"offset": int(parts[i]), "line": statement_line, "column": max(1, int(parts[i + 2]))})
+                    i += 3
+                elif kind == 3:
+                    if i + 4 > len(parts): raise ValueError("truncated local record")
+                    if current is None: raise ValueError("local before task")
+                    local_line = int(parts[i + 1])
+                    if local_line < 1 or local_line > source_line_count:
+                        local_line = current["line"]
+                    local = {"name": parts[i], "line": local_line, "ranges": [], "parameter": int(parts[i + 3]) == 1}
+                    current["locals"].append(local)
+                    i += 4
+                elif kind == 4:
+                    if i + 4 > len(parts): raise ValueError("truncated location record")
+                    if current is None or not current["locals"]: raise ValueError("location without local")
+                    start, end, form, value = (int(parts[i]), int(parts[i + 1]), int(parts[i + 2]), int(parts[i + 3])); i += 4
+                    if end > start:
+                        if form == 0:
+                            expression = {"kind": "frame_offset", "value": value}
+                        elif form == 1:
+                            expression = {"kind": "register", "value": value}
+                        else:
+                            raise ValueError("unsupported final local location form")
+                        current["locals"][-1]["ranges"].append({"start": start, "end": end, "location": expression})
+                elif kind == 5:
+                    current = None
+                else:
+                    raise ValueError("unknown final-location record")
+            for task in tasks:
+                # Keep the declaration line as the first row at the task PC;
+                # later body rows then step into the first statement naturally.
+                if not any(row["offset"] == task["offset"] for row in task["statements"]):
+                    task["statements"].insert(0, {"offset": task["offset"], "line": task["line"], "column": 1})
+            advanced = {"schema": 2, "code_size": code_size, "tasks": tasks}
+            parts = ["SOVDBG1", str(code_size)]
+            for task in tasks:
+                parts.extend([task["name"], str(task["line"]), str(task["offset"])])
+        except (TypeError, ValueError, IndexError) as exc:
+            raise ValueError("invalid final-location stream") from exc
     if parts and parts[0] == "SOVDBG2":
         advanced = json.loads("\n".join(parts[1:]))
         if advanced.get("schema") != 2 or not isinstance(advanced.get("tasks"), list):
@@ -106,10 +171,15 @@ def append_debug(path, source, metadata, root):
     if advanced:
         if len(maps) != len(advanced["tasks"]):
             raise ValueError("duplicate task in final location map")
-        sized = [(off, name, int(maps[name]["size"])) for off, name, _ in sized]
-        if any(size <= 0 or off + size > csz for off, _, size in sized):
+        # The compiler's stream describes source tasks. Keep linker/runtime
+        # symbols in .symtab, using their symbol-to-symbol extent, while only
+        # source tasks receive final statement/local DIEs.
+        sized = [(off, name, int(maps[name]["size"]) if name in maps else size)
+                 for off, name, size in sized]
+        task_sized = [(off, name, size) for off, name, size in sized if name in maps]
+        if any(size <= 0 or off + size > csz for off, _, size in task_sized):
             raise ValueError("task location exceeds executable code")
-        if any(off + size > next_off for (off, _, size), (next_off, _, _) in zip(sized, sized[1:])):
+        if any(off + size > next_off for (off, _, size), (next_off, _, _) in zip(task_sized, task_sized[1:])):
             raise ValueError("overlapping final task bounds")
     # DW_TAG_compile_unit: producer/string, language/data2, name/string,
     # comp_dir/string, stmt_list/sec_offset, low_pc/addr, high_pc/data8.

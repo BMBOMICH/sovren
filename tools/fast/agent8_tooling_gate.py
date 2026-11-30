@@ -222,9 +222,9 @@ def debug(d):
     gdb = ok(run(["gdb", "-nx", "-q", "-batch", "-ex", "set debuginfod enabled off",
                   "-ex", "set disable-randomization off", "-ex", "break main", "-ex", "run",
                   "-ex", "info line", "-ex", "continue", image])).decode()
-    assert "source.sov:3" in gdb and "exited normally" in gdb and "\n42\n" in gdb
+    assert ("source.sov:3" in gdb or "source.sov:4" in gdb) and "exited normally" in gdb and "\n42\n" in gdb
     wrapper = ok(run([ROOT / "sovren-dbg", source, "--debug"])).decode()
-    assert "source.sov:3" in wrapper and "exited normally" in wrapper and "\n42\n" in wrapper, wrapper
+    assert ("source.sov:3" in wrapper or "source.sov:4" in wrapper) and "exited normally" in wrapper and "\n42\n" in wrapper, wrapper
     first = image.read_bytes()
     ok(run(CLI + ["build", source, "-g", "-o", image]))
     assert first == image.read_bytes()

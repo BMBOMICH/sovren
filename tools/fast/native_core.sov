@@ -10938,6 +10938,7 @@ st_wipe q lim:
   patch_at(je_h)
   return ep
 stmt_at q lim:
+  debug_statement(q)
   p3_code_room(65536)
   q: skip_space(q, lim)
   if q >= lim 
@@ -11957,6 +11958,7 @@ open_task q wl np_pos colon ln:
   if wl is 11 and sub_at(q,"count_bytes",11) is 1
     if count_bytes_source_ok(q) is 1
       countbytes_native_id: id
+  debug_open()
   dummy: cfg_reset()
   rt_start: rt_n
   pr_pos: clen                 # push rbp / mov rbp,rsp (nop'd when frameless)
@@ -12092,6 +12094,8 @@ open_task q wl np_pos colon ln:
 # Invalid eligible syntax is still parsed normally in the worker and its
 # positioned diagnostic is returned through the same memory result channel.
 p3_source_job:
+  if band(cli_mode,2) is 2
+    return 0
   if p3_childfd < 0 and band(psc,8) is 8
     p3sj_facts: peek_i64(arena + DCE_HASH,task_id * 32 + 16)
     if band(p3sj_facts,1048576) is 0 and band(bshr(p3sj_facts,21),511) >= 256
@@ -21479,6 +21483,7 @@ lir_x_frame_compact f n spills:
   lfc_s: 0
   as long as lfc_s < loc_n
     lfc_new: peek_i32(lfc_map,lfc_s * 16)
+    debug_slot(lfc_s,lfc_new)
     if lfc_new is not NONE32
       poke_i32(arena + IR_LHOM_AT,lfc_new * 4,peek_i32(lfc_map,lfc_s * 16 + 4))
       poke_byte(loc_t,lfc_new,peek_i32(lfc_map,lfc_s * 16 + 8))
@@ -22477,8 +22482,10 @@ lower_ir_x64:
   if lxo_matrix is 1
     dummy: lir_x_gemm_emit(lxo_can)
     dummy: lir_x_memit(lxo_can)
+  debug_lower_begin()
   lxe_i: ir_fn_start
   as long as lxe_i < ir_body_n
+    dbg_before: clen
     p3_code_room(65536)
     if lir_slp_fix >= 0
       if lxe_i > lir_slp_end
@@ -23012,6 +23019,7 @@ lower_ir_x64:
               p3_external(clen + 1,ps_addr)
               poke_i32(code,clen + 1,ps_addr - clen - 5)
               clen: clen + 5
+    debug_row(lxe_i,dbg_before,clen)
     if lxo_skip is 1
       lxe_i: lxe_i + 1
       lxo_skip: 0
@@ -25001,7 +25009,7 @@ p3_batch_begin:
         dummy: canary_data()
         leave
     p3bk_i: p3bk_i + 1
-  if cli_jobs <= 1 or band(psc,8) is 0
+  if cli_jobs <= 1 or band(cli_mode,2) is 2 or band(psc,8) is 0
     return 0
   p3bb_entry: p3_mod_main
   if p3bb_entry is 0
@@ -25231,7 +25239,7 @@ p3_job_wait i:
 p3_job_begin:
   if frame_n >= 0
     dummy: canary_data()
-  if cli_jobs <= 1 or p3_childfd >= 0 or p3_batch is 1
+  if cli_jobs <= 1 or band(cli_mode,2) is 2 or p3_childfd >= 0 or p3_batch is 1
     return 0
   # Small/opaque tasks stay synchronous. Their byte emission cannot overlap
   # useful work; large IR bodies pay the fork cost once. Literal-producing
@@ -25659,6 +25667,7 @@ close_task:
   ir_body_n: ir_n
   if main_addr > 0 and val_of(task_id) is main_addr
     dummy: z1_entry_ir(ir_fn_start,ir_body_n)
+  debug_prepare()
   p3ct_plan: optimize_prefix()
   p3ct_async: 0
   if p3ct_plan is 1
@@ -25687,6 +25696,7 @@ close_task:
       bad: 60
       bad_at: task_src
   if p3ct_async is 0 and lower_ir_x64() is 1
+    debug_close(1)
     if IPS_DUMP is 1
       print 909
       print ips_inline
@@ -25878,6 +25888,7 @@ close_task:
             fx_insr(6,pp_bx,1,0)
             fx_insr(6,po_bx,1,0)
   dummy: fx_relax(fn_start,clen)
+  debug_close(0)
   p3_job_done()
   task_id: 0
   lir_cf_from: 0
@@ -32942,6 +32953,8 @@ cli_flag a argv argc:
 # Bit 1 of cli_mode enables it without adding compiler globals or sidecars.
 # The CLI consumes this stream in memory and appends non-loadable DWARF sections.
 debug_symbols:
+  return debug_emit()
+debug_task_symbols:
   print "SOVDBG1"
   print clen
   k: 0
@@ -37767,3 +37780,5 @@ ff_thread_calls:
 include borrow_check.sov
 
 include float_narrow.sov
+
+include debug_locations.sov
