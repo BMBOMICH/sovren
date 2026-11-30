@@ -1136,6 +1136,23 @@ _sov_free p:
              return 0
         if rt_base is 0
              return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        # A validated 32-byte block in the most recently used slab can be
+        # returned directly. Keep every ownership, slot, header, and live-state
+        # check ahead of the first write; invalid cases use the diagnostic path.
+        if rt_free_span > 0
+            rec: rt_free_span
+            span_base: peek_i64(rec,0)
+            span_size: peek_i64(rec,8)
+            if peek_i64(rec,16) is 1 and p >= span_base + 32 and p < span_base + span_size
+                off: p - span_base - 32
+                if off % 64 is 0 and off + 64 <= span_size
+                    if peek_i64(p,-32) is 32 and peek_i64(p,-24) is 1 and peek_i64(p,-8) is RT_MAGIC and rt_secret_mode is 0
+                        poke_i64(p,-8,RT_MAGIC_DEAD)
+                        poke_i64(p,-16,peek_i64(rt_base,8))
+                        poke_i64(rt_base,8,p)
+                        if p is rt_last
+                            rt_last: 0
+                        return 0
         owned: _sov_block_owned(p)
         if owned is 2
             return _sov_die("sovren: free of a corrupt block header (", 0, ")\n", 74)
