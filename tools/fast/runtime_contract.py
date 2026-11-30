@@ -43,6 +43,7 @@ def main():
                    else 'compilers/linux/arm64/compiler.arm64'))).resolve()
     prefix = [] if args.lane == 'x86' else ['qemu-aarch64']
     checks = []
+    built_artifacts = {}
     temporary_directory_mode = 0
     with tempfile.TemporaryDirectory(prefix='sov-agent4-', dir=os.environ.get('TMPDIR')) as td:
         td = Path(td)
@@ -52,14 +53,19 @@ def main():
         def build(name, source, flags=(), reject=False):
             src, out = td / (name + '.sov'), td / name
             src.write_text(source)
+            source_sha256 = hashlib.sha256(src.read_bytes()).hexdigest()
             p = run([*prefix, cc, src, '-o', out, *flags])
             if reject:
                 assert p.returncode == 2 and b'secret value cannot' in p.stderr and not out.exists(), (name, p)
-                checks.append(dict(id=name, rejected=True))
+                built_artifacts[name] = dict(source_sha256=source_sha256)
+                checks.append(dict(id=name, source_sha256=source_sha256, rejected=True))
             else:
                 assert p.returncode == 0 and not p.stderr and out.is_file(), (name, p.returncode, p.stderr)
                 mode = out.stat().st_mode & 0o777
                 assert mode == 0o755, (name, oct(mode))
+                built_artifacts[name] = dict(source_sha256=source_sha256,
+                                             image_sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
+                                             executable_mode=mode)
             return out
 
         def case(name, source, want=b'', code=0, flags=()):
@@ -67,8 +73,9 @@ def main():
             p = run([*prefix, out])
             assert (p.returncode, p.stdout) == (code, want), (name, p.returncode, p.stdout, p.stderr)
             checks.append(dict(id=name, exit=code,
-                               image_sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
-                               executable_mode=out.stat().st_mode & 0o777,
+                               source_sha256=built_artifacts[name]['source_sha256'],
+                               image_sha256=built_artifacts[name]['image_sha256'],
+                               executable_mode=built_artifacts[name]['executable_mode'],
                                output_sha256=hashlib.sha256(p.stdout).hexdigest(),
                                expected_stdout_sha256=hashlib.sha256(want).hexdigest()))
             return out
@@ -452,17 +459,32 @@ main:
             assert secret_path.stat().st_mode & 0o777 == 0o600
             assert secret_path.read_bytes() == b'private' and not (td/'output').exists()
             if args.lane=='x86':
-                retry_image=build('retry-io', f'use file\nmain:\n    data: file_read_all("{td / "input"}")\n    if _sov_strlen(data) is not 30003\n        return 90\n    if file_write_all("{path}",data) is 0\n        return 91\n    return 0\n', ('--unsafe','--allow-fs'))
+                retry_source=f'use file\nmain:\n    data: file_read_all("{td / "input"}")\n    if _sov_strlen(data) is not 30003\n        return 90\n    if file_write_all("{path}",data) is 0\n        return 91\n    return 0\n'
+                retry_image=build('retry-io', retry_source, ('--unsafe','--allow-fs'))
                 trace=td/'eintr.trace'
                 p=run(['strace','-qq','-e','trace=read,write',
                        '-e','inject=read:error=EINTR:when=1',
                        '-e','inject=write:error=EINTR:when=1','-o',trace,retry_image])
                 assert (p.returncode,p.stdout)==(0,b''), p
                 assert (td/'output').read_bytes()==data
-                assert trace.read_text().count('(INJECTED)')==2
-                checks.append(dict(id='read-write-EINTR-retry',passed=True))
+                eintr_log=trace.read_text()
+                assert eintr_log.count('(INJECTED)')==2
+                checks.append(dict(id='read-write-EINTR-retry',
+                                   run_command=['timeout','-k','2s','15s','strace','-qq','-e','trace=read,write',
+                                                '-e','inject=read:error=EINTR:when=1',
+                                                '-e','inject=write:error=EINTR:when=1','-o',str(trace),str(retry_image)],
+                                   exit=p.returncode,stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                                   expected_stdout_sha256=hashlib.sha256(b'').hexdigest(),
+                                   source_sha256=built_artifacts['retry-io']['source_sha256'],
+                                   image_sha256=built_artifacts['retry-io']['image_sha256'],
+                                   executable_mode=built_artifacts['retry-io']['executable_mode'],
+                                   trace_sha256=hashlib.sha256(eintr_log.encode()).hexdigest(),
+                                   injected_eintr_count=eintr_log.count('(INJECTED)'),
+                                   output_file_sha256=hashlib.sha256((td/'output').read_bytes()).hexdigest(),
+                                   expected_file_sha256=hashlib.sha256(data).hexdigest(),passed=True))
                 short_path=td/'short-output'
-                out=build('short-write', f'use file\nmain:\n    data: _sov_heap_alloc(8192)\n    _sov_mem_set(data,65,8192)\n    print file_write_bytes("{short_path}",data,8192)\n    return 0\n', ('--unsafe','--allow-fs'))
+                short_write_source=f'use file\nmain:\n    data: _sov_heap_alloc(8192)\n    _sov_mem_set(data,65,8192)\n    print file_write_bytes("{short_path}",data,8192)\n    return 0\n'
+                out=build('short-write', short_write_source, ('--unsafe','--allow-fs'))
                 def file_size_limit():
                     resource.setrlimit(resource.RLIMIT_FSIZE,(4096,4096))
                     signal.signal(signal.SIGXFSZ,signal.SIG_IGN)
@@ -472,7 +494,20 @@ main:
                 assert (p.returncode,p.stdout)==(0,b'0\n'),p
                 assert short_path.read_bytes()==b'A'*4096
                 assert re.search(r'write\([^\n]+8192\) += 4096',log) and 'EFBIG' in log,log
-                checks.append(dict(id='partial-write-then-EFBIG',passed=True))
+                checks.append(dict(id='partial-write-then-EFBIG',
+                                   run_command=['timeout','-k','2s','15s','strace','-qq','-e','trace=write',
+                                                '-o',str(trace),str(out)],
+                                   resource_limits={'RLIMIT_FSIZE_bytes':4096,'SIGXFSZ':'ignored'},
+                                   exit=p.returncode,stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                                   expected_stdout_sha256=hashlib.sha256(b'0\n').hexdigest(),
+                                   source_sha256=built_artifacts['short-write']['source_sha256'],
+                                   image_sha256=built_artifacts['short-write']['image_sha256'],
+                                   executable_mode=built_artifacts['short-write']['executable_mode'],
+                                   trace_sha256=hashlib.sha256(log.encode()).hexdigest(),
+                                   output_file_size=len(short_path.read_bytes()),
+                                   output_file_mode=short_path.stat().st_mode & 0o777,
+                                   output_file_sha256=hashlib.sha256(short_path.read_bytes()).hexdigest(),
+                                   expected_partial_file_sha256=hashlib.sha256(b'A'*4096).hexdigest(),passed=True))
                 secret_short_path=td/'secret-short-output'
                 secret_short_source=f'''use file
 main:
@@ -499,7 +534,9 @@ main:
                                    observed_stdout=p.stdout.decode('utf-8','replace'),
                                    stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
                                    expected_stdout_sha256=hashlib.sha256(b'0\n').hexdigest(),
-                                   source_sha256=hashlib.sha256(secret_short_source.encode()).hexdigest(),
+                                   source_sha256=built_artifacts['secret-partial-write']['source_sha256'],
+                                   image_sha256=built_artifacts['secret-partial-write']['image_sha256'],
+                                   executable_mode=built_artifacts['secret-partial-write']['executable_mode'],
                                    trace_sha256=hashlib.sha256(secret_log.encode()).hexdigest(),
                                    output_file_mode=secret_short_path.stat().st_mode & 0o777,
                                    output_file_size=len(secret_bytes),
@@ -507,13 +544,27 @@ main:
                                    expected_partial_file_sha256=hashlib.sha256(b'S'*4096).hexdigest(),
                                    passed=True))
                 shred_path=td/'shred-victim';shred_path.write_bytes(b'private')
-                out=build('shred-failure',f'use file\nmain:\n    print file_shred("{shred_path}")\n',('--unsafe','--allow-fs'))
+                shred_source=f'use file\nmain:\n    print file_shred("{shred_path}")\n'
+                out=build('shred-failure',shred_source,('--unsafe','--allow-fs'))
                 trace=td/'shred-failure.trace'
                 p=run(['strace','-qq','-e','trace=fsync','-e','inject=fsync:error=EIO:when=1','-o',trace,out])
+                shred_log=trace.read_text()
+                shred_bytes=shred_path.read_bytes() if shred_path.exists() else b''
                 assert (p.returncode,p.stdout)==(0,b'0\n'),p
                 assert shred_path.is_file() and shred_path.stat().st_size==7
-                assert '(INJECTED)' in trace.read_text()
-                checks.append(dict(id='shred-fsync-failure-keeps-inode',passed=True))
+                assert '(INJECTED)' in shred_log
+                checks.append(dict(id='shred-fsync-failure-keeps-inode',
+                                   run_command=['timeout','-k','2s','15s','strace','-qq','-e','trace=fsync',
+                                                '-e','inject=fsync:error=EIO:when=1','-o',str(trace),str(out)],
+                                   exit=p.returncode,stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                                   expected_stdout_sha256=hashlib.sha256(b'0\n').hexdigest(),
+                                   source_sha256=built_artifacts['shred-failure']['source_sha256'],
+                                   image_sha256=built_artifacts['shred-failure']['image_sha256'],
+                                   executable_mode=built_artifacts['shred-failure']['executable_mode'],
+                                   trace_sha256=hashlib.sha256(shred_log.encode()).hexdigest(),
+                                   injected_eio_count=shred_log.count('(INJECTED)'),
+                                   path_preserved=shred_path.is_file(),output_file_size=len(shred_bytes),
+                                   output_file_sha256=hashlib.sha256(shred_bytes).hexdigest(),passed=True))
             fifo = td / 'short-read.fifo'
             os.mkfifo(fifo, 0o600)
             short_read_source = f'''use file
@@ -564,14 +615,20 @@ main:
                                observed_stdout=p.stdout.decode('utf-8','replace'),
                                stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
                                expected_stdout_sha256=hashlib.sha256(short_expected).hexdigest(),
-                               source_sha256=hashlib.sha256(short_read_source.encode()).hexdigest(),
+                               source_sha256=built_artifacts['read-short-stream']['source_sha256'],
+                               image_sha256=built_artifacts['read-short-stream']['image_sha256'],
+                               executable_mode=built_artifacts['read-short-stream']['executable_mode'],
                                trace_sha256=hashlib.sha256(trace_text.encode()).hexdigest(),
                                observed_partial_reads=partial_reads,passed=True))
             victim = td / 'victim'
             victim.write_text('safe')
+            victim_hash=hashlib.sha256(victim.read_bytes()).hexdigest()
             (td/'link').symlink_to(victim)
             case('nofollow-output', f'use file\nmain:\n    print file_write_all("{td / "link"}","bad")\n', b'0\n', flags=('--unsafe','--allow-fs'))
             assert victim.read_text() == 'safe'
+            checks[-1].update(victim_sha256=victim_hash,
+                              expected_victim_sha256=hashlib.sha256(b'safe').hexdigest(),
+                              victim_preserved=hashlib.sha256(victim.read_bytes()).hexdigest()==victim_hash)
             case('lock-copies-caller-owned-path', f"""use lock
 main:
     p: _sov_heap_alloc(512)
