@@ -88,10 +88,13 @@ tr_shell line:
         file_write_all(sh, body)
         return as text tool_out("/bin/sh", sh)
     # the same block file is included from many files; read each one once and keep it.
-tr_flat_names: list_new() 
-tr_flat_bodies: list_new()
+tr_flat_names: 0
+tr_flat_bodies: 0
 tr_flat_get name:
     unsafe:
+        if tr_flat_names is 0
+            tr_flat_names: list_new()
+            tr_flat_bodies: list_new()
         i: 0
         as long as i < _sov_list_len(tr_flat_names)
             if str_eq(_sov_list_get(tr_flat_names, i), name) is 1
