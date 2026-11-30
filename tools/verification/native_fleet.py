@@ -45,18 +45,29 @@ def invoke(cmd):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--profile",choices=PROFILES,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
     system,machines,relative=PROFILES[a.profile]
+    memory_bound={"name":"process-memory-bound","passed":False,"requested_bytes":1024**3}
     if os.name=="nt":
         from native_windows import memory_job
         job=memory_job()
+        memory_bound.update(passed=True,mechanism="Windows Job Object process memory limit")
     else:
         import resource
-        resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    host=platform.system();machine=platform.machine().lower();rows=[]
+        try:
+            soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+            limit=min(1024**3,hard) if hard>=0 else 1024**3
+            # Keep the inherited hard limit, as the common conformance helper
+            # does. A host may reject changing it even when the soft cap works.
+            resource.setrlimit(resource.RLIMIT_AS,(limit,hard))
+            resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+            memory_bound.update(passed=True,mechanism="RLIMIT_AS",previous=[soft,hard],effective_bytes=limit)
+        except (AttributeError,OSError,ValueError) as error:
+            memory_bound.update(error=str(error),mechanism="RLIMIT_AS unavailable or rejected")
+    host=platform.system();machine=platform.machine().lower();rows=[memory_bound]
     host_ok=host==system and machine in machines
     rows.append(dict(name="actual-native-host",passed=host_ok,system=host,machine=machine,emulator=False))
     compiler=ROOT/relative;ok,description=native_image(compiler,system,"arm64" in a.profile)
     rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=relative))
-    if host_ok and ok:
+    if host_ok and ok and memory_bound["passed"]:
         compiler.chmod(compiler.stat().st_mode|0o111)
         if system=="Darwin":
             signed=invoke(["codesign","--verify","--strict",compiler])
