@@ -318,6 +318,38 @@ main:
                 assert 'MADV_DONTNEED) = 0' in log and 'MADV_REMOVE' not in log, log
                 assert 'MADV_DONTDUMP) = 0' in log and 'MADV_WIPEONFORK) = 0' in log, log
                 checks.append(dict(id='dynamic-lock-and-cleanup-syscalls', passed=True))
+            if args.lane == 'x86':
+                status_source = '''use secret
+main:
+    print secret_lockdown()
+    print 999
+    return 0
+'''
+                for tag, injection, expected, code, syscall_pattern in [
+                    ('prctl-set-dumpable-EPERM', 'prctl:error=EPERM:when=1', b'', 79,
+                     r'prctl\(PR_SET_DUMPABLE, SUID_DUMP_DISABLE\) = -1 EPERM .*INJECTED'),
+                    ('prctl-get-dumpable-EPERM', 'prctl:error=EPERM:when=5', b'0\n999\n', 0,
+                     r'prctl\(PR_GET_DUMPABLE\).* = -1 EPERM .*INJECTED'),
+                    ('mlock-EPERM', 'mlock:error=EPERM:when=1', b'0\n999\n', 0,
+                     r'mlock\(.* = -1 EPERM .*INJECTED'),
+                ]:
+                    out = build('secret-' + tag, status_source, ('--unsafe',))
+                    trace = td / (tag + '.trace')
+                    command = ['strace', '-qq', '-e', 'trace=prctl,mlock,madvise',
+                               '-e', 'inject=' + injection, '-o', trace, out]
+                    p = run(command)
+                    log = trace.read_text()
+                    assert (p.returncode, p.stdout) == (code, expected), (tag, p.returncode, p.stdout, p.stderr)
+                    assert re.search(syscall_pattern, log), (tag, log)
+                    assert log.count('(INJECTED)') == 1, (tag, log)
+                    checks.append(dict(id=tag, run_command=['timeout', '-k', '2s', '15s', *map(str, command)],
+                                       exit=p.returncode, stdout_sha256=hashlib.sha256(p.stdout).hexdigest(),
+                                       expected_stdout_sha256=hashlib.sha256(expected).hexdigest(),
+                                       source_sha256=built_artifacts['secret-' + tag]['source_sha256'],
+                                       image_sha256=built_artifacts['secret-' + tag]['image_sha256'],
+                                       executable_mode=built_artifacts['secret-' + tag]['executable_mode'],
+                                       trace_sha256=hashlib.sha256(log.encode()).hexdigest(),
+                                       injected_failure_count=log.count('(INJECTED)'), passed=True))
             # Snapshot errors must be reported, never success after a partial lock.
             if args.lane == 'x86':
                 case('future-lock-failure', '''use secret
