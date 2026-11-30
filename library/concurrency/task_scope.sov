@@ -1,0 +1,79 @@
+# Cooperative supervision protocol for i64-result async tasks.
+# Cancellation is a request; each child checks the token at its own safe points.
+# A child publishes exactly once as its final action before returning. Retain
+# and await the native child futures after waiting for the supervisor.
+struct TaskScope:
+    token array[u8]
+    started array[u8]
+    completed array[u8]
+    results array[i64]
+    errors array[i64]
+    finished chan[i64]
+
+task_scope size i64:
+    if size < 0 or size > 1048576
+        raise 1201
+    capacity: size
+    if capacity is 0
+        capacity: 1
+    return TaskScope(array(u8,1),array(u8,1),array(u8,size),array(i64,size),array(i64,size),chan(i64,capacity))
+
+task_scope_token scope TaskScope:
+    return scope.token
+
+task_cancelled token array[u8]:
+    if token.len is not 1
+        raise 1201
+    return token[0] is u8(1)
+
+task_scope_cancel scope TaskScope:
+    scope.token[0]: u8(1)
+    return 0
+
+task_scope_result scope TaskScope index i64:
+    if scope.completed[index] is u8(0)
+        raise 1203
+    if scope.completed[index] is u8(2) or scope.completed[index] is u8(4)
+        raise scope.errors[index]
+    return scope.results[index]
+
+task_scope_publish scope TaskScope index i64 value i64 failed i64:
+    if scope.completed.len is not scope.results.len or scope.completed.len is not scope.errors.len
+        raise 1201
+    if scope.completed[index] is not u8(0)
+        raise 1204
+    if failed
+        scope.errors[index]: value
+        scope.completed[index]: u8(2)
+    if not
+        scope.results[index]: value
+        scope.completed[index]: u8(1)
+    send(scope.finished,index)
+    return 0
+
+async task_scope_wait scope TaskScope:
+    if scope.completed.len is not scope.results.len or scope.completed.len is not scope.errors.len
+        raise 1201
+    if scope.started.len is not 1 or scope.token.len is not 1
+        raise 1201
+    if scope.started[0] is not u8(0)
+        raise 1202
+    scope.started[0]: u8(1)
+    pending: scope.results.len
+    failed: 0
+    first_error: 0
+    as long as pending > 0
+        index: await(scope.finished)
+        status: scope.completed[index]
+        if status is not u8(1) and status is not u8(2)
+            raise 1204
+        if status is u8(2)
+            if failed is 0
+                first_error: scope.errors[index]
+                failed: 1
+            task_scope_cancel(scope)
+        scope.completed[index]: status + u8(2)
+        pending: pending - 1
+    if failed
+        raise first_error
+    return 0
