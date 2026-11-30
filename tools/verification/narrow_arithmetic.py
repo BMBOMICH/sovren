@@ -5,17 +5,23 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import resource
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LANES = {
     'x64': ([], ROOT/'compilers/linux/compiler'),
     'arm64-user-qemu': (['qemu-aarch64'], ROOT/'compilers/linux/arm64/compiler.arm64'),
 }
+for _lane, _env in (('x64', 'SOVREN_SECURITY_X64_COMPILER'),
+                    ('arm64-user-qemu', 'SOVREN_SECURITY_ARM64_COMPILER')):
+    if os.environ.get(_env):
+        _runner, _ = LANES[_lane]
+        LANES[_lane] = (_runner, Path(os.environ[_env]))
 OPS = {
     'add-overflow': ('+', 'max', '1'),
     'sub-overflow': ('-', 'min', '1'),
@@ -117,6 +123,15 @@ def main():
     return 0
 ''','0\n1\n'),
             ]
+            for signed,bits,ty,minimum,maximum in types:
+                for operation,op,left,right,want in [
+                    ('add','+',maximum,1,minimum),
+                    ('sub','-',minimum,1,maximum),
+                    ('mul','*',maximum,2,-2 if signed else maximum - 1),
+                ]:
+                    source=(f'calc a {ty} b {ty}:\n    unsafe:\n        return a {op} b\n'
+                            f'main:\n    unsafe:\n        print calc({ty}({left}), {ty}({right}))\n    return 0\n')
+                    controls.append((f'{ty}-unsafe-{operation}-wrapping-positive',source,str(want)+'\n'))
             for name,source,want in controls:
                 src,out=d/(lane+'-'+name+'.sov'),d/(lane+'-'+name)
                 src.write_text(source);build=execute([*runner,cc,src,'-o',out])
@@ -127,7 +142,7 @@ def main():
     failed=[row for row in rows if not row['passed']]
     result=dict(schema=1,item='S05-narrow-checked-arithmetic',passed=not failed,
         host=dict(system=platform.platform(),kernel=platform.release(),machine=platform.machine()),
-        compilers={name:dict(path=str(cc.relative_to(ROOT)),sha256=sha(cc.read_bytes()),runner=runner)
+        compilers={name:dict(path=os.path.relpath(cc,ROOT),sha256=sha(cc.read_bytes()),runner=runner)
                    for name,(runner,cc) in LANES.items()},cases=len(rows),failed_cases=len(failed),checks=rows,
         limitations=['ARM64 lane uses qemu-aarch64 user emulation; no native ARM hardware claim.',
                      'Compiler widths are tested only where that target frontend accepts them; refusals remain failures.',

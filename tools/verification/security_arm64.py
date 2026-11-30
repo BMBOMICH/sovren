@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 import struct
@@ -73,7 +74,9 @@ def main():
     a=p.parse_args();cpu=pin();native=a.mode=='native'
     if native:assert platform.system()=='Linux' and platform.machine() in ('aarch64','arm64'), 'native Linux ARM64 required'
     runner=[] if native else ['qemu-aarch64']
-    cc=ROOT/'compilers/linux/arm64/compiler.arm64';rows=[];addresses=[]
+    cc=Path(os.environ.get('SOVREN_SECURITY_ARM64_COMPILER',
+                          str(ROOT/'compilers/linux/arm64/compiler.arm64')))
+    rows=[];addresses=[]
     with tempfile.TemporaryDirectory(prefix='sovren-p5-',dir='/tmp') as td:
         d=Path(td);image=d/'runtime'
         for sample in range(1,4):

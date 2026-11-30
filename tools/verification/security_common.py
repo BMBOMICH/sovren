@@ -53,9 +53,9 @@ def file_at(info, addr):
             return s['off']+addr-s['addr']
     raise AssertionError(('unmapped address', hex(addr)))
 
-def receipt(item, rows, output, *, limits=(), **details):
+def receipt(item, rows, output, *, limits=(), passed=True, **details):
     now = datetime.now(timezone.utc)
-    result = dict(schema=1, item=item, date=now.date().isoformat(), measured_utc=now.isoformat(), passed=True,
+    result = dict(schema=1, item=item, date=now.date().isoformat(), measured_utc=now.isoformat(), passed=passed,
                   host=dict(system=platform.system(), machine=platform.machine(), release=platform.release()),
                   base_commit=run(['git','rev-parse','HEAD']).stdout.decode().strip(),
                   worktree_diff_sha256=hashlib.sha256(run(['git','diff','--binary','HEAD']).stdout).hexdigest(),
@@ -64,7 +64,7 @@ def receipt(item, rows, output, *, limits=(), **details):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2, sort_keys=True)+'\n')
-    print(json.dumps(dict(item=item, passed=True, checks=len(rows), output=str(output))), flush=True)
+    print(json.dumps(dict(item=item, passed=result['passed'], checks=len(rows), output=str(output))), flush=True)
     return result
 
 def pin(cpu=None):

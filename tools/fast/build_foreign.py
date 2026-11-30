@@ -40,7 +40,7 @@ def run(args, **kwargs):
 def bridge(target, d):
     flags = ["-Os", "-fPIC", "-fvisibility=hidden", "-ffreestanding", "-fno-builtin",
              "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-             "-fno-jump-tables", "-fno-tree-switch-conversion", "-fcf-protection=none",
+             "-fno-jump-tables", "-fno-tree-switch-conversion", "-fcf-protection=branch",
              "-mno-sse", "-mno-sse2", "-mno-red-zone"]
     run(["gcc", "-c", ROOT / ("tools/native_" + target + "_runtime.c"), "-o", d / "runtime.o", *flags])
     run(["gcc", "-c", ROOT / "tools/native_bsd_entry.S", "-o", d / "entry.o"])
@@ -398,6 +398,17 @@ def conventional_elf(core, target):
         for i,value in enumerate(abi_name):
             tail+=f"  poke_byte(img,{760+i},{value})\n"
         header=header.replace('  return 0\n',tail+'  return 0\n',1)
+    if target != 'serenityos':
+        # Conventional layouts must expose the property through its own PHDR,
+        # in addition to the build-id/property PT_NOTE. Both are read-only.
+        # Serenity's current loader rejects this PHDR; keep that target gate
+        # explicitly failing until a compatible loader can be qualified.
+        header = re.sub(r'  n: (\d+)\n', lambda m: f'  n: {int(m[1])+1}\n', header, count=1)
+        property_header = ('  ph: ph + 56\n'
+                           '  phdr(img,ph,1685382483,4,560,560,32)\n'
+                           '  poke_i64(img,ph + 48,8)\n')
+        assert header.count('  return 0\n') == 1
+        header = header.replace('  return 0\n', property_header+'  return 0\n', 1)
     writer="""write_image_fd fd csz dsz:
   if ff_used > 0
     return 1
@@ -543,7 +554,7 @@ def foreign_runtime(target):
 """)
     return "# Foreign kernel runtime: process-local TLS; Linux BPF is unsupported.\n" + runtime
 
-def build(target, output, source_output=None):
+def build(target, output, source_output=None, host_compiler=None):
     with tempfile.TemporaryDirectory(prefix="sov-foreign-") as td:
         d = Path(td)
         task, receipt = bridge(target, d)
@@ -562,9 +573,12 @@ def build(target, output, source_output=None):
             source_output.write_text(source)
             source_output.with_name("rt.sov").write_text(foreign_runtime(target))
         (d / "compiler.sov").write_text(source)
-        run([ROOT / "compilers/linux/compiler", d / "compiler.sov", "-o", output], cwd=ROOT)
+        host_compiler = Path(host_compiler) if host_compiler else ROOT / "compilers/linux/compiler"
+        run([host_compiler, d / "compiler.sov", "-o", output], cwd=ROOT)
         receipt.update(target=target, compiler_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
                        source_sha256=hashlib.sha256(source.encode()).hexdigest(),
+                       host_compiler=str(host_compiler),
+                       host_compiler_sha256=hashlib.sha256(host_compiler.read_bytes()).hexdigest(),
                        native_verified=False,
                        buffered_print="not legal: template embeds Linux syscalls",
                        sandbox="target OS policy installation not yet implemented")
@@ -575,8 +589,9 @@ def main():
     ap.add_argument("target", choices=OSABI)
     ap.add_argument("-o", "--output", type=Path)
     ap.add_argument("--source-output", type=Path, help="retain the generated compiler source and matching runtime")
+    ap.add_argument("--host-compiler", type=Path, help="use an explicitly selected, hash-recorded bootstrap compiler")
     a = ap.parse_args()
     output = a.output or ROOT / "compilers/operating-systems" / a.target / "compiler"
-    print(json.dumps(build(a.target, output, a.source_output), indent=2))
+    print(json.dumps(build(a.target, output, a.source_output, a.host_compiler), indent=2))
 if __name__ == "__main__":
     main()

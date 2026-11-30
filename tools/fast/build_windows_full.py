@@ -225,16 +225,20 @@ def source(d):
  core+="\n"+writer("minimal",minsize,minreloc,minimal.IAT[0])+"\n"+writer("full",fullsize,fullreloc,fulliat,True)
  core+="\n"+minmeta.replace("pe_metadata p base:","pe_metadata_minimal p base:",1)+"\n"+fullmeta
  return core,dict(minimal_bridge_bytes=len(minraw),full_bridge_bytes=len(fullraw),full_metadata_bytes=fullsize,full_iat=fulliat,argument_support="Windows UTF-16 command line parsed to UTF-8 argc/argv")
-def build(output,source_output=None,native_output=None):
+def build(output,source_output=None,native_output=None,host_compiler=None):
  with tempfile.TemporaryDirectory(prefix="sov8-win-full-") as td:
   d=Path(td);text,receipt=source(d);p=d/"compiler.sov";p.write_text(text)
-  run([ROOT/"compilers/linux/compiler",p,"-o",output,"--unsafe"])
+  host_compiler=Path(host_compiler) if host_compiler else ROOT/"compilers/linux/compiler"
+  run([host_compiler,p,"-o",output,"--unsafe"])
   if source_output:source_output.write_text(text)
   if native_output:run([output,p,"-o",native_output,"--unsafe","--allow-fs"])
- receipt.update(source_sha256=hashlib.sha256(text.encode()).hexdigest(),compiler_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
+ receipt.update(source_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                compiler_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
+                host_compiler=str(host_compiler),
+                host_compiler_sha256=hashlib.sha256(host_compiler.read_bytes()).hexdigest())
  if native_output:receipt.update(native_compiler_sha256=hashlib.sha256(native_output.read_bytes()).hexdigest(),native_compiler_bytes=native_output.stat().st_size)
  return receipt
 def main():
- ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("-o",required=True,type=Path);ap.add_argument("--source-output",type=Path);ap.add_argument("--native-output",type=Path);a=ap.parse_args()
- print(json.dumps(build(a.o,a.source_output,a.native_output),indent=2))
+ ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("-o",required=True,type=Path);ap.add_argument("--source-output",type=Path);ap.add_argument("--native-output",type=Path);ap.add_argument("--host-compiler",type=Path);a=ap.parse_args()
+ print(json.dumps(build(a.o,a.source_output,a.native_output,a.host_compiler),indent=2))
 if __name__=="__main__":main()

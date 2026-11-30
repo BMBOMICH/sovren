@@ -17721,25 +17721,32 @@ canary_data:
   dat_mut: 1
   return canary_off
 # Only r11 and flags are scratch; rax and every ABI/home register survive.
-emit_canary_check slot:
+lir_cold_n: 0
+emit_canary_compare slot:
   ecc_off: 0 - (slot + 1) * 8
   poke_byte(code,clen,76)        # mov r11,[rip+key]
   poke_byte(code,clen + 1,139)
   poke_byte(code,clen + 2,29)
   clen: clen + 3
   dummy: rf_add(canary_data())
-  poke_byte(code,clen,73)        # xor r11,rbp
-  poke_byte(code,clen + 1,49)
-  poke_byte(code,clen + 2,235)
-  poke_byte(code,clen + 3,76)    # cmp [rbp-disp32],r11
-  poke_byte(code,clen + 4,57)
-  poke_byte(code,clen + 5,157)
-  poke_i32(code,clen + 6,ecc_off)
-  poke_byte(code,clen + 10,116)
-  poke_byte(code,clen + 11,2)
-  poke_byte(code,clen + 12,15)
-  poke_byte(code,clen + 13,11)
-  clen: clen + 14
+  # key XOR stored_cookie must equal rbp. The two independent memory loads
+  # precede the final register compare; the full 64-bit invariant is unchanged.
+  poke_byte(code,clen,76)        # xor r11,[rbp-disp32]
+  poke_byte(code,clen + 1,51)
+  poke_byte(code,clen + 2,157)
+  poke_i32(code,clen + 3,ecc_off)
+  poke_byte(code,clen + 7,73)    # cmp r11,rbp
+  poke_byte(code,clen + 8,57)
+  poke_byte(code,clen + 9,235)
+  clen: clen + 10
+  return 0
+emit_canary_check slot:
+  dummy: emit_canary_compare(slot)
+  poke_byte(code,clen,116)
+  poke_byte(code,clen + 1,2)
+  poke_byte(code,clen + 2,15)
+  poke_byte(code,clen + 3,11)
+  clen: clen + 4
   return 0
 lir_x_ret cs:
   dummy: lxs_mask_pop()
@@ -17761,7 +17768,15 @@ lir_x_ret cs:
     if cf_n > 0
       poke_i64(arena + CF_WRAP,(cf_n - 1) * 8,lra_start * 256 + clen - lra_start)
   if cs >= 0
-    dummy: emit_canary_check(cs)
+    if cfg_n + 1 < CFG_MAX
+      # A valid cookie falls through to the unchanged epilogue. Corruption
+      # takes the existing per-function cold UD2 pool, even in unsafe code.
+      # Keep the full-width process key, frame binding and every frame check.
+      dummy: emit_canary_compare(cs)
+      lir_cold_n: lir_cold_n + 1
+      dummy: lir_x_jcc_cc(cfg_n + 1,5)
+    if not
+      dummy: emit_canary_check(cs)
   poke_byte(code,clen,201)
   poke_byte(code,clen + 1,195)
   clen: clen + 2
@@ -18054,7 +18069,6 @@ rr_slo oc v:
 # which is where a spilled destination is stored from anyway.
 # Forward-taken only on overflow: ordinary checked arithmetic falls through.
 # The lowered function owns a single cold ud2 after all normal epilogues.
-lir_cold_n: 0
 lir_x_cold_overflow:
   if safe_checks() is 0
     return 0
@@ -34360,6 +34374,22 @@ apply_op op lvl:
     return tx_error()
   dummy: rhs_rcx()
   return tx_binary(t,op)
+# Arithmetic wraps to its declared width only inside explicit unsafe.
+# Constructors and every checked arithmetic path keep tx_range guards.
+tx_wrap_integer t:
+  if t is 1
+    dummy: emit_hex("0fb6c0",3)
+  if t is 2
+    dummy: emit_hex("0fb7c0",3)
+  if t is 3
+    dummy: emit_hex("89c0",2)
+  if t is 5
+    dummy: emit_hex("480fbec0",4)
+  if t is 6
+    dummy: emit_hex("480fbfc0",4)
+  if t is 7
+    dummy: emit_hex("4863c0",3)
+  return 0
 tx_binary t op:
   if t is 8 or t is 9 or t is 10
     if op is not 16 and op is not 17 and op is not 18 and op is not 19
@@ -34415,11 +34445,13 @@ tx_binary t op:
       if op is 17
         opc: 41
       w3(72,opc,200)
-      dummy: tx_jcc(115)
+      if safe_checks() is 1
+        dummy: tx_jcc(115)
     if op is 18
       w3(72,247,225)
       w3(72,133,210)
-      dummy: tx_jcc(116)
+      if safe_checks() is 1
+        dummy: tx_jcc(116)
     if op is 19 or op is 20
       w3(72,133,201)
       dummy: tx_jcc(117)
@@ -34438,7 +34470,10 @@ tx_binary t op:
     if op >= 3 and op <= 10
       tx_type: 0
       return 0
-  dummy: tx_range(t)
+  if safe_checks() is 0 and (op is 16 or op is 17 or op is 18)
+    dummy: tx_wrap_integer(t)
+  if not
+    dummy: tx_range(t)
   tx_type: t
   ex_k: 0
   return 0

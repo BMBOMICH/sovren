@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import json
+import os
 from pathlib import Path
 import platform
 import random
@@ -13,8 +14,8 @@ import subprocess
 import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-CC = ROOT / 'compilers/linux/compiler'
+ROOT = Path(__file__).resolve().parents[2]
+CC = Path(os.environ.get('SOVREN_SECURITY_X64_COMPILER', str(ROOT / 'compilers/linux/compiler')))
 MACHINE = subprocess.run(['lscpu', '--json'], capture_output=True, text=True, check=True)
 CPU = {row['field'].rstrip(':'): row['data'] for row in json.loads(MACHINE.stdout)['lscpu']}
 INPUTS = [CC, ROOT/'tools/fast/native_core.sov', ROOT/'tools/verification/fuzz.py']
@@ -86,7 +87,7 @@ def main():
                   harness_sha256=digest(Path(__file__).read_bytes()),
                   host=dict(system=platform.platform(), kernel=platform.release(), machine=platform.machine(),
                             cpu=CPU, valgrind=version), memory_limit_bytes=1024**3,
-                  compiler_path='compilers/linux/compiler', compiler_sha256=digest(CC.read_bytes()),
+                  compiler_path=os.path.relpath(CC,ROOT), compiler_sha256=digest(CC.read_bytes()),
                   core_source_sha256=digest(INPUTS[1].read_bytes()),
                   fuzzer_source_sha256=digest(INPUTS[2].read_bytes()),
                   cases=len(rows), positive_cases=sum(row['expected_stdout'] is not None for row in rows),

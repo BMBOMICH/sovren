@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from security_common import ROOT, file_at, floor, receipt, sha
-from security_image_probe import observer, LANES
+from security_image_probe import observer, LANES, x64_cookie_checks
 
 
 def fixture(slots):
@@ -37,8 +37,7 @@ def fixture(slots):
 
 def cookie_offset(body, arch):
     if arch == 'x64':
-        matches = re.findall(bytes.fromhex('4931eb4c399d') + b'(.{4})' +
-                             bytes.fromhex('74020f0b'), body, re.S)
+        matches = x64_cookie_checks(body)
         offsets = {struct.unpack('<i', value)[0] for value in matches}
         assert len(offsets) == 1, ('ambiguous cookie check', offsets)
         offset = -offsets.pop()
@@ -56,8 +55,10 @@ def cookie_offset(body, arch):
 
 def shim(directory, arch, offset, flip):
     if arch == 'x64':
-        # xorq $flip,-offset(%rbp); xor %eax,%eax; ret
-        return bytes.fromhex('f30f1efa4883b5') + struct.pack('<iB', -offset, flip) + bytes.fromhex('31c0c3')
+        # Flip exactly the selected bit, including bits 8..63. An imm8 XOR
+        # would sign extend bit 7 and would not be a one-bit control.
+        return (bytes.fromhex('f30f1efa49ba') + struct.pack('<Q', flip) +
+                bytes.fromhex('4c3195') + struct.pack('<i', -offset) + bytes.fromhex('31c0c3'))
     source = directory/'clobber.S'
     source.write_text(f'.text\n.global clobber\nclobber:\n bti c\n'
                       f' sub x9,x29,#{offset}\n ldr x10,[x9]\n'
@@ -100,7 +101,7 @@ def main():
                 control=execute(prefix,original)
                 assert (control['exit'],control['stdout'])==(0,'42\n'),control
                 outcomes=[]
-                for flip in (0,1,2,4,8,16,32,64,128):
+                for flip in (0, *(1 << bit for bit in range(64))):
                     patch=shim(directory,arch,offset,flip)
                     start=base+symbols['clobber']
                     assert 0 < symbols['clobber'] and start+len(patch)<=base+symbols['victim']
@@ -119,7 +120,7 @@ def main():
                     compiler_sha256=sha(ROOT/binary),source_sha256=sha(source),
                     production_image_sha256=sha(original),symbols=symbols,
                     observer_matches_production=True,victim_and_checker_unchanged=True,
-                    original_control=control,live_cookie_corruptions=8,outcomes=outcomes))
+                    original_control=control,live_cookie_corruptions=64,outcomes=outcomes))
     receipt('S08-live-frame-corruption',rows,args.output,
         limits=['ARM64 uses user QEMU for software checker execution; this does not qualify physical BTI.',
                 'CFI hardware enforcement and the <=3% fib benchmark are separate gates.'])

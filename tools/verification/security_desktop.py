@@ -159,6 +159,7 @@ def macho(path,arch):
     return inspect(Path(path).read_bytes(),TARGETS['macos-arm64' if arch=='arm64' else 'macos'])
 
 CASES={
+ 'secret-protection-failure':'main:\n    secret key: 123\n    print 42\n    return 0\n',
  'hello':'main:\n    print 42\n    return 0\n',
  'mutable':'value: 40\nmain:\n    value: value + 2\n    print value\n    return 0\n',
  'callable':'callee x:\n    return x + 1\nmain:\n    unsafe:\n        p: addr_of callee\n        print cfunc(p,41)\n        return 0\n',
@@ -226,7 +227,7 @@ def cross(d, windows_compiler=None):
     (d/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return rows
 
-def windows(d):
+def windows(d, native_compiler=None, native_source=None):
     assert os.name=='nt' and platform.machine().lower() in ('amd64','x86_64')
     from native_windows import memory_job
     job=memory_job();manifest=json.loads((d/'manifest.json').read_text());rows=[];entropy=[];addresses=[]
@@ -247,6 +248,8 @@ def windows(d):
             out=p.stdout.decode().replace('\r\n','\n')
             if desc['case']=='cfg-invalid':assert rc==0xc0000409, (name,hex(rc),out)
             elif desc['case']=='entropy-failure':assert rc==0xc000001d and not out,(name,hex(rc),out,p.stderr)
+            elif desc['case']=='secret-protection-failure':
+                assert rc==75 and not out and b'secret protection failed' in p.stderr,(name,hex(rc),out,p.stderr)
             else:
                 assert rc==0,(name,hex(rc),p.stderr)
                 if desc['case']=='entropy':
@@ -260,7 +263,9 @@ def windows(d):
                              source_sha256=desc.get('source_sha256'),**proof))
     assert len(set(entropy))==3 and len(set(addresses))>=2
     rows.append(dict(name='native-CSPRNG-and-ASLR',unique_entropy=len(set(entropy)),distinct_addresses=len(set(addresses)),samples=3))
-    source=ROOT/'compilers/windows/compiler.sov';seed=ROOT/'compilers/windows/compiler.exe';expected=sha(seed)
+    source=Path(native_source) if native_source else ROOT/'compilers/windows/compiler.sov'
+    seed=Path(native_compiler) if native_compiler else ROOT/'compilers/windows/compiler.exe'
+    expected=sha(seed)
     with tempfile.TemporaryDirectory(prefix='sovren-p6-bootstrap-') as td:
         for generation in (1,2,3):
             out=Path(td)/f'gen-{generation}.exe'
@@ -299,6 +304,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--mode',choices=['cross','windows','macos'],default='cross')
     p.add_argument('--arch',choices=['x86_64','arm64']);p.add_argument('--artifacts',type=Path);p.add_argument('--output',required=True,type=Path)
     p.add_argument('--windows-compiler',type=Path,help='Use this Linux-hosted Windows-target compiler for cross checks')
+    p.add_argument('--native-compiler',type=Path,help='qualify this exact native Windows compiler through three generations')
+    p.add_argument('--native-source',type=Path,help='use this exact source for the native Windows generations')
     a=p.parse_args()
     if a.mode=='cross':
         from security_common import pin
@@ -308,7 +315,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix='sovren-p6-',dir='/tmp') as td:rows=cross(Path(td),a.windows_compiler)
     else:
         assert a.artifacts and a.artifacts.is_dir()
-        rows=windows(a.artifacts) if a.mode=='windows' else macos(a.artifacts,a.arch);cpu=None
+        rows=windows(a.artifacts,a.native_compiler,a.native_source) if a.mode=='windows' else macos(a.artifacts,a.arch);cpu=None
     result=dict(schema=1,item='P6',date=datetime.now(timezone.utc).date().isoformat(),mode=a.mode,host=platform.platform(),pinned_cpu=cpu,
                 passed=all(row.get('passed',True) for row in rows),native_qualified=a.mode!='cross',checks=rows,
                 inputs={str(f.relative_to(ROOT)):sha(f) for f in [Path(__file__),ROOT/'tools/fast/windows_cfg.py',ROOT/'tools/fast/build_windows_full.py',ROOT/'tools/fast/build_windows_direct.py',ROOT/'tools/fast/windows_syscall.S',ROOT/'tools/fast/windows_syscall_minimal.S',ROOT/'tools/fast/agent8_macho_gate.py']},

@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import json
+import os
 import re
 import resource
 import signal
@@ -12,11 +13,17 @@ from pathlib import Path
 from security_common import ROOT, elf, file_at, floor, pin, receipt, run, sha
 
 from security_sources import compiler_source
+from security_image_probe import x64_cookie_checks
 
 LANES = {
     'x86': ('compilers/linux/compiler', 'tools/fast/native_core.sov', [], 'lower_ir_x64'),
     'arm': ('compilers/linux/arm64/compiler.arm64', 'tools/fast/native_core_arm64.sov', ['qemu-aarch64'], 'lower_ir_arm64'),
 }
+for _lane, _env in (('x86', 'SOVREN_SECURITY_X64_COMPILER'),
+                    ('arm', 'SOVREN_SECURITY_ARM64_COMPILER')):
+    if os.environ.get(_env):
+        _binary, _core, _prefix, _lower = LANES[_lane]
+        LANES[_lane] = (os.environ[_env], _core, _prefix, _lower)
 PROBE = '''  print clen
   print AUDIT_CHECKER
   audit_i: 1
@@ -91,7 +98,7 @@ def inspect(image, offsets, arm, scratch):
             framed = bytes.fromhex('554889e5') in body
             if framed:
                 stores = re.findall(bytes.fromhex('4831e8')+b'\x90?'+bytes.fromhex('488985')+b'(.{4})', body, re.S)
-                checks = re.findall(bytes.fromhex('4c8b1d')+b'.{4}'+bytes.fromhex('4931eb4c399d')+b'(.{4})'+bytes.fromhex('74020f0b'), body, re.S)
+                checks = x64_cookie_checks(body)
                 assert stores and checks and set(stores) <= set(checks), 'missing or mismatched frame cookie check'
         if not framed:
             # A frame-free entry may return early, but may never call another

@@ -27,7 +27,8 @@ def output_sha(text):
 def build(d, arch, runner):
     from security_common import floor, file_at
     from security_image_probe import observer
-    cc = ROOT / ("compilers/linux/compiler" if arch == "x64" else "compilers/linux/arm64/compiler.arm64")
+    default = ROOT / ("compilers/linux/compiler" if arch == "x64" else "compilers/linux/arm64/compiler.arm64")
+    cc = Path(os.environ.get('SOVREN_SECURITY_X64_COMPILER' if arch == 'x64' else 'SOVREN_SECURITY_ARM64_COMPILER', str(default))).resolve()
     prctl, sock, openat = (157, 41, 257) if arch == "x64" else (167, 198, 56)
     src = d / "caps.sov"
     src.write_text(f'''main:
@@ -175,7 +176,7 @@ def main():
                 kernel_name=None,kernel_sha256=None)
         expected={name:f"1\n2\n{int('--allow-net' in flags)}\n{int('--allow-fs' in flags)}\n" for name,flags in MODES}
         expected.update({name+'-raw':value+'-1\n-22\n' for name,value in list(expected.items())})
-        compiler_rel=cc.relative_to(ROOT).as_posix()
+        compiler_rel=os.path.relpath(cc,ROOT)
         core_rel='tools/fast/native_core.sov' if arch=='x64' else 'tools/fast/native_core_arm64.sov'
         input_paths=[compiler_rel,core_rel,'tools/verification/kernel_seccomp.py',
                      'tools/verification/security_common.py','tools/verification/security_image_probe.py',

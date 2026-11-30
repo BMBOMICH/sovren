@@ -16549,6 +16549,22 @@ tx_construct id:
   ex_k: 0
   return 0
 
+# Arithmetic wraps to its declared width only inside explicit unsafe.
+# Constructors and every checked arithmetic path keep tx_range guards.
+tx_wrap_integer t:
+  if t is 1
+    dummy: emit4(1392516096)
+  if t is 2
+    dummy: emit4(1392524288)
+  if t is 3
+    dummy: emit4(704644064)
+  if t is 5
+    dummy: emit4(2470452224)
+  if t is 6
+    dummy: emit4(2470460416)
+  if t is 7
+    dummy: emit4(2470476800)
+  return 0
 tx_binary t op:
   if t is 9 or t is 10
     if op is not 16 and op is not 17 and op is not 18 and op is not 19
@@ -16584,15 +16600,18 @@ tx_binary t op:
       return 0
     if op is 16
       dummy: emit4(2868969472)
-      dummy: tx_jcc(114)
+      if safe_checks() is 1
+        dummy: tx_jcc(114)
     if op is 17
       dummy: emit4(3942711296)
-      dummy: tx_jcc(115)
+      if safe_checks() is 1
+        dummy: tx_jcc(115)
     if op is 18
       dummy: emit4(2613148674)
       dummy: a64_mul_reg(0,0,1)
       dummy: a64_cmp_imm(2,0)
-      dummy: tx_jcc(116)
+      if safe_checks() is 1
+        dummy: tx_jcc(116)
     if op is 19 or op is 20
       dummy: a64_cmp_imm(1,0)
       dummy: tx_jcc(117)
@@ -16609,7 +16628,10 @@ tx_binary t op:
     if op >= 3 and op <= 10
       tx_type: 0
       return 0
-  dummy: tx_range(t)
+  if safe_checks() is 0 and (op is 16 or op is 17 or op is 18)
+    dummy: tx_wrap_integer(t)
+  if not
+    dummy: tx_range(t)
   tx_type: t
   ex_k: 0
   return 0

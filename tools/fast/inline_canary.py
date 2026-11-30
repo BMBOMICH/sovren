@@ -17,6 +17,7 @@ import tempfile
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'verification'))
 from security_sources import compiler_source
+from security_image_probe import x64_cookie_checks
 ROOT = Path('/root/sovren_fast') if Path(__file__).resolve().parent.name != 'fast' else Path(__file__).resolve().parents[2]
 COOKIE = 0xfedcba9876543210
 DATA_REF = 0x123456
@@ -43,7 +44,8 @@ def run(command):
 
 
 def reference(slot):
-    return bytes.fromhex('4c8b1d') + struct.pack('<I', DATA_REF) + bytes.fromhex('4931eb4c399d') + struct.pack('<i', -(slot + 1) * 8) + bytes.fromhex('74020f0b')
+    return (bytes.fromhex('4c8b1d') + struct.pack('<I', DATA_REF) + bytes.fromhex('4c339d') +
+            struct.pack('<i', -(slot + 1) * 8) + bytes.fromhex('4939eb74020f0b'))
 
 
 def emitted(compiler, directory, helper, label):
@@ -82,9 +84,14 @@ def execute(check, slot, flip):
     child = os.fork()
     if child == 0:
         ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
-        region = mmap.mmap(-1, len(code), prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+        region = mmap.mmap(-1, len(code), prot=mmap.PROT_READ | mmap.PROT_WRITE)
         region.write(code)
         address = ctypes.addressof(ctypes.c_char.from_buffer(region))
+        protect = ctypes.CDLL(None).mprotect
+        protect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+        protect.restype = ctypes.c_int
+        if protect(address, len(code), mmap.PROT_READ | mmap.PROT_EXEC):
+            os._exit(18)
         got = ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64)(address)(flip)
         os._exit(0 if got == RETURN else 17)
     expired = False
@@ -105,7 +112,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--compiler', default='compilers/linux/compiler'); ap.add_argument('--source', default='tools/fast/native_core.sov'); ap.add_argument('--output'); args = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3)); resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     cc = ROOT / args.compiler; core = compiler_source(ROOT / args.source)
-    helper = re.search(r'^emit_canary_check slot:\n.*?(?=^lir_x_ret cs:)', core, re.M | re.S).group()
+    helper = re.search(r'^emit_canary_compare slot:\n.*?(?=^lir_x_ret cs:)', core, re.M | re.S).group()
     expected = b''.join(reference(slot) for slot in SLOTS)
     with tempfile.TemporaryDirectory(prefix='sov-canary-', dir=os.environ.get('TMPDIR')) as td:
         directory = Path(td); actual = emitted(cc, directory, helper, 'encodings')
@@ -124,7 +131,7 @@ def main():
             src = directory / ('fixture-' + name + '.sov'); src.write_text(FIXTURE); out = directory / ('fixture-' + name)
             p = run([compiler, src, '-o', out]); assert p.returncode == 0, (name, 'build', p.returncode, p.stderr[-400:])
             image = out.read_bytes()
-            matches = re.findall(bytes.fromhex('4c8b1d') + b'.{4}' + bytes.fromhex('4931eb4c399d') + b'.{4}' + bytes.fromhex('74020f0b'), image, re.S)
+            matches = x64_cookie_checks(image)
             assert matches, (name, 'compiler did not use the inline check')
             p = run([out]); assert p.returncode == 0 and p.stdout == b'45\n', (name, p.returncode, p.stdout)
             lanes.append(dict(lane=name, inline_checks=len(matches), image_sha256=hashlib.sha256(image).hexdigest()))
@@ -132,11 +139,11 @@ def main():
         rejected = []
         for name, old, new in [
             ('wrong-key-ref', 'rf_add(canary_data())', 'rf_add(canary_data() + 8)'),
-            ('wrong-frame-register', 'clen + 2,235', 'clen + 2,227'),
-            ('truncated-compare', 'clen + 3,76', 'clen + 3,68'),
+            ('wrong-frame-register', 'clen + 9,235', 'clen + 9,227'),
+            ('truncated-compare', 'clen + 7,73', 'clen + 7,65'),
             ('wrong-displacement', '(slot + 1) * 8', '(slot + 2) * 8'),
-            ('inverted-branch', 'clen + 10,116', 'clen + 10,117'),
-            ('lost-trap', 'clen + 12,15', 'clen + 12,144')]:
+            ('inverted-branch', 'clen,116', 'clen,117'),
+            ('lost-trap', 'poke_byte(code,clen + 2,15)\n', 'poke_byte(code,clen + 2,144)\n')]:
             assert helper.count(old) == 1, name
             assert emitted(cc, directory, helper.replace(old, new, 1), 'mutant-' + name) != expected, ('mutant survived', name)
             rejected.append(name)

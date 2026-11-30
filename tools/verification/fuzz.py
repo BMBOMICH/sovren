@@ -10,7 +10,13 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--shard", default="1/1")
+    ap.add_argument("--compiler", type=Path, default=ROOT/"compilers/linux/compiler",
+                    help="self-hosted compiler binary to fuzz (default: checked-in x64 compiler)")
+    ap.add_argument('--runner',nargs='+',default=[],help='explicit target runner, for example qemu-aarch64')
     a=ap.parse_args()
+    cc=a.compiler if a.compiler.is_absolute() else ROOT/a.compiler
+    cc=cc.resolve()
+    if not cc.is_file(): ap.error(f"compiler does not exist: {cc}")
     constrain()
     before=pins()
     rng=random.Random(233240)
@@ -38,13 +44,15 @@ def main():
         for name,source,want in cases:
             src=d/"input.sov";src.write_text(source)
             out=d/"program";out.unlink(missing_ok=True)
-            build=run([ROOT/"compilers/linux/compiler",src,"-o",out])
-            execution=run([out]) if build["rc"]==0 and out.is_file() else None
+            build=run([*a.runner,cc,src,"-o",out])
+            execution=run([*a.runner,out]) if build["rc"]==0 and out.is_file() else None
             ok=(bool(execution and (execution["rc"],execution["stdout"],execution["stderr"])==(0,want,""))
                 if want is not None else build["rc"]==2 and bool(build["stderr"]) and not out.exists())
             rows.append(dict(name=name,source_sha256=sha(source.encode()),build=build,
                              execute=execution,passed=ok))
             if not ok:print("FAIL",name,build,execution,flush=True)
     return report("seeded-native-fuzz",rows,a.output,before,seed=233240,shard=a.shard,
+                  compiler=str(cc),compiler_sha256=sha(cc.read_bytes()),
+                  runner=a.runner,
                   scope="96 independent arithmetic oracles and 8 malformed/removed-syntax inputs")
 if __name__=="__main__":raise SystemExit(main())
