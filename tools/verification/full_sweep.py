@@ -41,9 +41,11 @@ def plan():
                 [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
         add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
         add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
-    workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
-    for part in range(1,workload_count+1):
-        add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)
+    # One 82-row corpus, sharded only to stay inside the per-check watchdog.
+    # Each shard proves deterministic images/stdout or a matching refusal.
+    for part in range(1,9):
+        add(f"corpus-82-{part:02}",
+            [PY,"tools/verification/corpus82.py","--check","--shard",f"{part}/8"],json_output=True)
     for part in range(1,5):
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
     for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):

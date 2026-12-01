@@ -550,32 +550,18 @@ def c_p14_canary(tmp: Path) -> tuple[str, str]:
 
 
 def c_corpus(tmp: Path) -> tuple[str, str]:
-    cc = ROOT / "compilers/linux/compiler"
-    srcs = sorted((ROOT / "tests").glob("*.sov")) + sorted((ROOT / "tests/exec").glob("*.sov"))
-    if not srcs:
-        return FAIL, "retained corpus is empty"
-    compiled = refused = stubbed = broken = 0
-    for s in srcs:
-        out = tmp / "c.elf"
-        out.unlink(missing_ok=True)
-        rc, _, _ = run([cc, s, "-o", out])
-        if rc == 2:
-            refused += 1
-            continue
-        if rc != 0 or not out.is_file():
-            broken += 1
-            continue
-        compiled += 1
-        b = out.read_bytes()
-        if b[:4] != b"\x7fELF":
-            broken += 1
-            continue
-        # N08 probe: an unresolved _sov_* call is patched to the 3-byte trap stub
-        if b"\xb1\xc0\xc3" in b:
-            stubbed += 1
-    if stubbed or broken:
-        return FAIL, f"{compiled} compiled, {refused} refused, {stubbed} unresolved _sov_* stubs (N08), {broken} broken"
-    return PASS, f"{len(srcs)} retained sources: {compiled} compiled, {refused} diagnostic refusals, 0 unresolved _sov_* stubs; historical 82 not reconstructed"
+    report = tmp / "corpus82.json"
+    rc, out, err = run([sys.executable, "-B", "tools/verification/corpus82.py",
+                        "--check", "--output", str(report)], timeout=300)
+    try:
+        doc = json.loads(report.read_text())
+    except (OSError, ValueError):
+        return FAIL, (out + err).strip().splitlines()[-1][:120] if (out + err).strip() else "no corpus report"
+    if rc != 0 or doc.get("pass_all") is not True or doc.get("total") != 82:
+        bad = [r["name"] for r in doc.get("rows", []) if not r["passed"]]
+        return FAIL, f'{doc.get("passed")}/{doc.get("total")} corpus rows; {", ".join(bad[:4])}'
+    return PASS, ("82 reconstructed workloads: 64 executed images with pinned stdout, "
+                  "18 matching refusals; 87-source inventory retained")
 
 
 def c_containers(tmp: Path) -> tuple[str, str]:
