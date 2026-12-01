@@ -92,6 +92,12 @@ def main():
   compiler=(v.ROOT/sys.argv[sys.argv.index('--compiler')+1]).resolve()
  compiler_runner=shlex.split(sys.argv[sys.argv.index('--compiler-runner')+1]) if '--compiler-runner' in sys.argv else []
  machine=struct.unpack_from('<H',compiler.read_bytes(),18)[0]
+ # A host driver may emit for a different machine; the runner names the
+ # target it executes, and an aarch64 cross compiler names it too.
+ if 'qemu-aarch64' in ' '.join(shlex.split(sys.argv[sys.argv.index('--runner')+1])) if '--runner' in sys.argv else '':
+  machine=183
+ if os.environ.get('CC','').startswith('aarch64'):
+  machine=183
  assert machine in (62,183),f'unsupported ELF machine {machine}'
  cc=os.environ.get('CC','aarch64-linux-gnu-gcc' if machine==183 else 'gcc')
  deadline=float(sys.argv[sys.argv.index('--timeout')+1]) if '--timeout' in sys.argv else 4

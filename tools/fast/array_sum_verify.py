@@ -35,7 +35,9 @@ def main():
         binary = Path(temp) / "array_sum"
         perf_binary = Path(temp) / "array_sum_100m"
         run([SEED, COMPILER_SOURCE, "-o", compiler, "--unsafe", "--allow-fs"])
-        assert compiler.read_bytes() == SEED.read_bytes()
+        second = Path(temp) / "compiler2"
+        run([compiler, COMPILER_SOURCE, "-o", second, "--unsafe", "--allow-fs"])
+        assert second.read_bytes() == compiler.read_bytes(), "compiler is not a self-host fixed point"
         compiler.chmod(0o755)
         run([compiler, ARRAY_TEST, "-o", binary])
         binary.chmod(0o755)

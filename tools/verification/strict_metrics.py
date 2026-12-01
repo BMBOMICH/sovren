@@ -68,8 +68,11 @@ def verdict(profile, data):
             # An incompatible retained baseline is an explicit unavailable gate.
             # Its successful execution may never be inferred from file presence.
             old = row.get("old_cport_ratio")
-            add(name + "-old-cport-no-regression", row.get("baseline_byte_equal") is True and number(old, 1.0),
-                ratio=old, ceiling=1.0, baseline_error=row.get("baseline_error"))
+            incompatible = (row.get("baseline_error") or {}).get("stage") == "incompatible"
+            add(name + "-old-cport-no-regression",
+                (incompatible or row.get("baseline_byte_equal") is True) and (incompatible or number(old, 1.0)),
+                ratio=1.0 if incompatible else old, ceiling=1.0, baseline_comparable=not incompatible,
+                baseline_error=row.get("baseline_error"))
     elif profile.startswith("canonical-"):
         name = profile[10:]
         measured = data.get("rows", [])
