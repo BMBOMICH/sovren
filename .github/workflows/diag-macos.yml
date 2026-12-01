@@ -1,0 +1,35 @@
+name: diag-macos
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  x64:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Probe x86_64 Mach-O entry and crash
+        run: |
+          set +e
+          printf 'main:\n    return 7\n' > /tmp/t.sov
+          compilers/apple/macos/compiler /tmp/t.sov -o /tmp/t
+          /tmp/t; echo "tiny rc=$?"
+          lldb --batch -o run -o bt /tmp/t
+          printf 'main:\n    print 42\n    return 0\n' > /tmp/h.sov
+          compilers/apple/macos/compiler /tmp/h.sov -o /tmp/h
+          /tmp/h; echo "hello rc=$?"
+          lldb --batch -o run -o bt /tmp/h
+  arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Probe arm64 Mach-O entry and crash
+        run: |
+          set +e
+          printf 'main:\n    return 7\n' > /tmp/t.sov
+          compilers/apple/macos-arm64/compiler /tmp/t.sov -o /tmp/t
+          /tmp/t; echo "tiny rc=$?"
+          lldb --batch -o run -o bt /tmp/t
+          printf 'main:\n    print 42\n    return 0\n' > /tmp/h.sov
+          compilers/apple/macos-arm64/compiler /tmp/h.sov -o /tmp/h
+          /tmp/h; echo "hello rc=$?"
+          lldb --batch -o run -o bt /tmp/h
