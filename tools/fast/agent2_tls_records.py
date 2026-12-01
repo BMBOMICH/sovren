@@ -97,7 +97,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-tls-records-') as td:
         t=Path(td);images={}
         for name,source in [('record',RECORD),('hkdf',HKDF)]:
-            src=t/(name+'.sov');src.write_text(source);out=t/name;p=run([cc,src,'-o',out]);assert p.returncode==0,(name,p.returncode,p.stderr);images[name]=out
+            src=t/(name+'.sov');src.write_text(source);out=t/name;p=run([cc,src,'-o',out,'--unsafe']);assert p.returncode==0,(name,p.returncode,p.stderr);images[name]=out
         def record(name,encoded,plain,seq=0,typ=23,valid=True):
             p=run([images['record']],struct.pack('<qqqq',len(encoded),len(plain),seq,typ)+encoded)
             assert p.returncode==0 and len(p.stdout)==16+len(plain),(name,p.returncode,len(p.stdout),p.stderr)

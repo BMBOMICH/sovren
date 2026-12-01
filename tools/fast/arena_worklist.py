@@ -46,7 +46,9 @@ def fixture(core):
                     if not may[f]:may[f]=1;queue.append(f)
         expected+=may
     offsets=dict(ARL_MAY=0,ARL_XS=8192,ARL_BUF=8300,NAME_AT=8400,ARL_HEAD=12288,ARL_NEXT=45056,ARL_FROM=77824,ARL_QUEUE=110592)
-    source='arena: 0\nnsym: 0\ncf_n: 0\ncf_id: 0\ncf_from: 0\nmask: 0\narl_b: 0\narl_e: 0\n'
+    cap=int(__import__('re').search(r'P3_SYMCAP: (\d+)',core).group(1))
+    source=f'P3_SYMCAP: {cap}\n'
+    source+='arena: 0\nnsym: 0\ncf_n: 0\ncf_id: 0\ncf_from: 0\nmask: 0\narl_b: 0\narl_e: 0\n'
     source+=''.join(f'{k}: {v}\n' for k,v in offsets.items())
     source+=''.join(function(core,name) for name in ('cpyn','str_eq','arl_seed','arl_skip','arl_closure'))
     source+='sym_find p n:\n'
