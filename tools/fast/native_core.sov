@@ -32233,8 +32233,8 @@ z1_write_image fd img:
   poke_byte(img,56,3)
   poke_byte(img,58,64)
   phdr(img,64,1,5,0,0,282)
-  phdr(img,120,4,4,248,248,32)
-  poke_i64(img,168,4)
+  phdr(img,120,1685382483,4,248,248,32)
+  poke_i64(img,168,8)
   phdr(img,176,1685382481,6,0,0,0)
   poke_i64(img,224,16)
   # ENDBR64; exit(0). No writable mapping or executable stack is needed.
@@ -32248,7 +32248,7 @@ z1_write_image fd img:
   poke_byte(img,239,60)
   poke_byte(img,243,15)
   poke_byte(img,244,5)
-  # GNU_PROPERTY_X86_FEATURE_1_AND advertises IBT in a PT_NOTE.
+  # GNU_PROPERTY_X86_FEATURE_1_AND advertises IBT and SHSTK in a PT_GNU_PROPERTY segment.
   poke_i32(img,248,4)
   poke_i32(img,252,16)
   poke_i32(img,256,5)
@@ -32258,7 +32258,7 @@ z1_write_image fd img:
   poke_byte(img,263,0)
   poke_i32(img,264,3221225474)
   poke_i32(img,268,4)
-  poke_i32(img,272,1)
+  poke_i32(img,272,3)
   at: 0
   as long as at < 282
     wrote: syscall(1,fd,img + at,282 - at,0,0,0)
@@ -35952,8 +35952,8 @@ ff_header img csz dsz:
   ph: ph + 56
   dummy: phdr(img,ph,1685382481,6,0,0,0)
   ph: ph + 56
-  dummy: bid_note(img + 512)
-  dummy: gpr_note(img + 512)
+  dummy: bid_note(img + 1024)
+  dummy: gpr_note(img + 1072)
   dummy: phdr(img,ph,4,4,1024,1024,80)
   poke_i64(img,ph + 48,4)
   ph: ph + 56

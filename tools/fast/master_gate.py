@@ -571,8 +571,8 @@ def c_corpus(tmp: Path) -> tuple[str, str]:
         bad = [r["locals"] for r in locals_doc.get("rows", []) if not r["passed"]]
         return FAIL, f"large locals failed: {bad}"
     counts = "/".join(str(r["locals"]) for r in locals_doc["rows"])
-    return PASS, ("82 reconstructed workloads: 64 executed images with pinned stdout, "
-                  "18 matching refusals; locals " + counts + " compiled and executed")
+    return PASS, ("82 historical workloads: 75 executed with pinned image/stdout, "
+                  "7 retained legacy refusals; locals " + counts + " compiled and executed")
 
 
 def c_containers(tmp: Path) -> tuple[str, str]:
