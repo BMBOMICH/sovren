@@ -560,8 +560,19 @@ def c_corpus(tmp: Path) -> tuple[str, str]:
     if rc != 0 or doc.get("pass_all") is not True or doc.get("total") != 82:
         bad = [r["name"] for r in doc.get("rows", []) if not r["passed"]]
         return FAIL, f'{doc.get("passed")}/{doc.get("total")} corpus rows; {", ".join(bad[:4])}'
+    locals_report = tmp / "large-locals.json"
+    rc, out, err = run([sys.executable, "-B", "tools/fast/large_locals.py",
+                        "--output", str(locals_report)], timeout=600)
+    try:
+        locals_doc = json.loads(locals_report.read_text())
+    except (OSError, ValueError):
+        return FAIL, "large-local report missing: " + (out + err).strip().splitlines()[-1][:100]
+    if rc != 0 or locals_doc.get("pass_all") is not True:
+        bad = [r["locals"] for r in locals_doc.get("rows", []) if not r["passed"]]
+        return FAIL, f"large locals failed: {bad}"
+    counts = "/".join(str(r["locals"]) for r in locals_doc["rows"])
     return PASS, ("82 reconstructed workloads: 64 executed images with pinned stdout, "
-                  "18 matching refusals; 87-source inventory retained")
+                  "18 matching refusals; locals " + counts + " compiled and executed")
 
 
 def c_containers(tmp: Path) -> tuple[str, str]:
