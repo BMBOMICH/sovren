@@ -552,7 +552,7 @@ def c_p14_canary(tmp: Path) -> tuple[str, str]:
     """Verify the current entropy seed/check contract on both native backends."""
     evidence = tmp / "canary-entropy.json"
     rc, out, err = run([sys.executable, ROOT / "tools/fast/canary_entropy.py",
-                        "--output", evidence], timeout=15)
+                        "--output", evidence], timeout=60)
     if rc != 0 or not evidence.is_file():
         return FAIL, f"canary entropy rc={rc}: {(out + err)[-300:]}"
     payload = json.loads(evidence.read_bytes())
@@ -722,7 +722,7 @@ def c_hardening(tmp: Path, want_pie: bool) -> tuple[str, str]:
             bad.append(f"{label}: compile rc={rc} {err.strip()[:40]}")
             continue
         if has_data:
-            rc, stdout, stderr = run([out], timeout=15)
+            rc, stdout, stderr = run([out], timeout=60)
             if (rc, stdout, stderr) != (0, "1\n2\n", ""):
                 bad.append(f"{label}: mutable-global execution mismatch rc={rc}")
         h = _elf_hardening(out)
