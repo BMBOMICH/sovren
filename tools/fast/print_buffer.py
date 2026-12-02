@@ -33,8 +33,8 @@ def main():
             assert p.returncode==0 and p.stdout==expected and p.stderr==stderr,(name,p.returncode,len(p.stdout),p.stdout[:100],p.stderr[:100])
             rows.append({'name':name,'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'image_bytes':len(b),'load_flags':load_flags,'stdout_bytes':len(expected),'stdout_sha256':hashlib.sha256(expected).hexdigest(),'pass':True})
             print('ok',name,flush=True)
-        case('straight-line-floor','main:\n    print 42\n',b'42\n',loads=[5])
-        case('dead-loop-floor','unused:\n    as long as 1\n        print 99\nmain:\n    print 42\n',b'42\n',loads=[5])
+        case('straight-line-floor','main:\n    print 42\n',b'42\n',loads=[6,5])
+        case('dead-loop-floor','unused:\n    as long as 1\n        print 99\nmain:\n    print 42\n',b'42\n',loads=[6,5])
         loop='''main:
     i: 0
     as long as i < 200000

@@ -58,9 +58,12 @@ loop{i} x y z:
     payload = b''.join(v.to_bytes(8, 'little', signed=True) for row in triples for v in row)
     source += f'''main:
     data: _sov_alloc({len(payload)})
-    n: syscall(0,0,data,{len(payload)},0,0,0)
-    if n is not {len(payload)}
-        return 9
+    n: 0
+    as long as n < {len(payload)}
+        r: syscall(0,0,data + n,{len(payload)} - n,0,0,0)
+        if r <= 0
+            return 9
+        n: n + r
     i: 0
     as long as i < {len(triples)}
         off: i * 24
