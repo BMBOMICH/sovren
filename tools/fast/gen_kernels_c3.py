@@ -56,9 +56,10 @@ def main():
                 all_syms[p[3]] = (int(p[0], 16), int(p[1], 16))
                 if p[3] in MAP:
                     syms[p[3]] = all_syms[p[3]]
-        text = subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
-                               str(obj), "/dev/stdout"],
-                              capture_output=True, check=True).stdout
+        text_path = Path(td) / "kernels_c3.text"
+        subprocess.run(["objcopy", "-O", "binary", "--only-section=.text",
+        str(obj), str(text_path)], check=True)
+        text = text_path.read_bytes()
     missing = set(MAP) - set(syms)
     if missing:
         sys.exit(f"missing kernels: {sorted(missing)}")

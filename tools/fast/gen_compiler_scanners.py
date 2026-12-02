@@ -30,7 +30,9 @@ def main():
         obj = Path(td) / "scanner.o"
         run("as", "--64", "-o", obj, ROOT / "kernels_compiler_scan.S", ROOT / "kernels_compiler_pass.S", ROOT / "kernels_compiler_keywords.S", ROOT / "kernels_compiler_numbers.S", ROOT / "kernels_compiler_reachability.S")
         assert b"There are no relocations" in run("readelf", "-r", obj)
-        blob = run("objcopy", "-O", "binary", "--only-section=.text", obj, "/dev/stdout")
+        blob_path = Path(td) / "scanner.text"
+        run("objcopy", "-O", "binary", "--only-section=.text", obj, blob_path)
+        blob = blob_path.read_bytes()
         emitters = []
         pass_blobs = {}
         for line in run("nm", "-S", "--defined-only", obj).decode().splitlines():

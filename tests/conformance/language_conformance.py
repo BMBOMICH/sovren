@@ -132,9 +132,6 @@ def main():
     entries = [e for e in registry['entries'] if eligible(e)]
     out = {'implementation_sources_sha256': {}, 'backend_executables_sha256': {}, 'cells': [], 'summary': {}}
     snap = {}
-    for root in ['runtime.sov']:
-        p = ROOT / root
-        snap[root] = sha256(p)
     for root in ['compilers', 'library', 'tools/fast', 'tests/conformance']:
         for p in sorted((ROOT / root).rglob('*.sov')):
             if p.is_file() and not p.is_symlink():

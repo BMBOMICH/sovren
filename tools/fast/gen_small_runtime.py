@@ -40,7 +40,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-small-runtime-') as td:
         obj=Path(td)/'a.o';run('gcc','-c','-x','assembler-with-cpp','-DSOV_TLS_RUNTIME','-o',obj,ROOT/'kernels_small_runtime.S')
         for name,section,target,slow,argc in [('cat','.text','_sov_strcat','_sov_strcat_slow',2),('free','.text.smallfree','_sov_free','_sov_free_slow',1),('len','.text.smalllen','_sov_strlen','_sov_strlen_slow',1),('alloc','.text.smallalloc','_sov_class_alloc','_sov_class_alloc_slow',1),('dictprobe','.text.dictprobe','_sov_dict_probe','_sov_dict_probe_slow',3),('dictslot','.text.dictslot','_sov_dict_slot','_sov_dict_slot_slow',3),('num','.text.smallnum','_sov_num_text','_sov_num_text_slow',1),('dictset','.text.dictset','_sov_dict_set_fast','_sov_dict_set_fast_slow',3),('dictdispatch','.text.dictdispatch','_sov_dict_set','_sov_dict_set_slow',3),('dictget','.text.dictget','_sov_dict_get','_sov_dict_get_slow',2),('keep','.text.smallkeep','_sov_keep_if_heap','_sov_keep_if_heap_slow',1),('dictreindex','.text.dictreindex','_sov_dict_reindex','_sov_dict_reindex_slow',2),('bufappend','.text.bufappend','buf_add_n','buf_add_n',3),('numinto','.text.numinto','num_text_into','num_text_into',3),('countbytes','.text.countbytes','count_bytes','count_bytes',3)]:
-            blob=run('objcopy','-O','binary','--only-section='+section,obj,'/dev/stdout')
+            blob_path=Path(td)/('small'+section+'.text')
+            run('objcopy','-O','binary','--only-section='+section,obj,blob_path)
+            blob=Path(blob_path).read_bytes()
             relocs=[];active=False
             for line in run('readelf','-Wr',obj).decode().splitlines():
                 if line.startswith('Relocation section '):active=("'.rela"+section+"'") in line

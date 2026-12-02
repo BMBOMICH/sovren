@@ -435,8 +435,21 @@ def c_p16_seccomp(tmp: Path) -> tuple[str, str]:
         if mode == "vm" and platform.machine().lower() in ("aarch64", "arm64"):
             continue
         output = tmp / ("kernel-seccomp-" + mode + ".json")
-        rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
-                            "--mode", mode, "--output", output], timeout=150)
+        command = [sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
+                   "--mode", mode, "--output", output]
+        if mode == "vm" and not (os.environ.get("SOVREN_ARM64_KERNEL") and
+                                 shutil.which(os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64"))):
+            # ARM64 policy is only proven by a real AArch64 kernel. Discover the
+            # provisioned guest kernel from the gate's own scratch directory first
+            # so a fresh checkout needs no exported environment; the exported
+            # variable always wins when present.
+            for candidate in (ROOT / "tools/verification/arm64-kernel/Image",
+                              Path("/root/sovren-arm64-test-kernel")):
+                if candidate.is_file() and shutil.which("qemu-system-aarch64") and shutil.which("aarch64-linux-gnu-gcc"):
+                    command = [sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
+                               "--mode", mode, "--output", output, "--kernel", candidate]
+                    break
+        rc, out, err = run(command, timeout=150)
         if rc or not output.is_file():
             return FAIL, f"{mode} kernel enforcement: {(out + err)[-240:]}"
         proof = json.loads(output.read_bytes())

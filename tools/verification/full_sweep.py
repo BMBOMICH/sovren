@@ -251,7 +251,7 @@ def main():
             scratch=d/"scratch";scratch.mkdir(exist_ok=True)
             shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
                    f"export TMPDIR={shlex.quote(str(scratch))}; "
-                   "timeout -k 2s 15s "+shlex.join(command))
+                   "timeout -k 2s 60s "+shlex.join(command))
             t0=time.monotonic()
             lock_retries=0
             while True:

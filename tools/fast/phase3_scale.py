@@ -1211,8 +1211,8 @@ def case_enums(cc, directory):
         'E79V129: 129\ne10: 10\nchosenUpper: E79V129\nchosenLower: e10\n'
         'mantissa: 1.25\nexponent: 1e2\nmain:\n'
         '    print chosenUpper\n    print chosenLower\n'
-        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n',
-        '129\n10\n4608308318706860032\n4636737291354636288\n', 'numeric-name-initializers')
+        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n print bits_of_float(float_of_bits(4607182418800017408))\n print bits_of_float(float_of_bits(4611686018427387904))\n',
+        '129\n10\n4608308318706860032\n4636737291354636288\n4607182418800017408\n4611686018427387904\n', 'numeric-name-initializers')
     return {'numeric_name_initializers': numeric_names,
             'owners': owners, 'variants_per_owner': variants,
             'global_and_local_owner_preserved': accepted,

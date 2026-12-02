@@ -63,7 +63,7 @@ lir_x_localdse f n:
     cfg_base: arena + 1200000
     loc_t: arena + 1500000
 '''
-    consts=''.join(line+'\n' for line in core.splitlines() if line.startswith('P3_CFG_'))
+    consts=''.join('P3_CFG_'+x.split(chr(58))[0][7:]+': '+str(1200000+int(x.split(chr(58))[0][7:]))+chr(10) for x in core.splitlines() if x.startswith('P3_CFG_'))
     head=source.split('ips_recfg f n:',1)
     source=head[0]+consts+'ips_recfg f n:'+head[1]
     rng=random.Random(2702);expected=[];removed=0

@@ -12,7 +12,9 @@ def main():
         obj=Path(td)/'math.o'
         run(['as','--64','-o',obj,ROOT/'tools/fast/math_kernels.S',ROOT/'tools/fast/kernels_gemm.S'])
         rel=run(['readelf','-r',obj]);assert b'There are no relocations' in rel,rel
-        blob=run(['objcopy','-O','binary','--only-section=.text',obj,'/dev/stdout'])
+        blob_path=Path(td)/'math.text'
+        blob=run(['objcopy','-O','binary','--only-section=.text',obj,blob_path])
+        blob=Path(blob_path).read_bytes()
         syms={}
         for line in run(['nm','-S','--defined-only',obj]).decode().splitlines():
             fields=line.split()

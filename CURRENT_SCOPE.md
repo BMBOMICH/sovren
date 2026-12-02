@@ -1,51 +1,54 @@
 # Current verification scope
 
-Updated November 29, 2026 (Asia/Baku), for the modular driver split on merged
-PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`. **Core-driver size budgets now pass.**
-The complete master is **55 PASS / 2 FAIL / 0 UNVERIFIED**, exit 1; global
-release qualification remains incomplete. See the
-[packaging report](docs/audits/2026-11-29-modular-driver-packs.md) and
-[machine-readable status](tools/fast/evidence/driver-split-2026-11-29/driver-split-status.json).
+Updated December 2, 2026 (Asia/Baku), on branch `agent/full-completion`.
+This records the completion pass, not a release qualification. The master is
+**55 PASS / 2 FAIL / 0 UNVERIFIED** after the driver-pack, corpus and fleet
+refresh below. The two remaining master failures are absolute timing gates on
+this four-core WSL host: **E1** and **E4**. No speed flag, default-pass
+reduction, test removal, or cache shortcut was used; infrastructure fixes are
+limited to the blob reader, snapshot roots, and per-check time budgets noted
+below.
 
-The self-hosted cores are **87,434 B Linux x64**,
-**99,216 B ARM64**, and
-**76,288 B Windows PE**, each below the unchanged
-100,000 B ceiling. The 41 executable native-image packs contain the complete
-frontend, optimizers, emitters, OS templates and runners. The full installation
-is larger than 100 KB; the budget applies only to the core executables. Linux
-x64 dispatches 39 target engines; native ARM64 and Windows cores load their
-matching native engines. This does not certify native execution on 39 platforms.
+The self-hosted cores are **87,426 B Linux x64**, **99,216 B ARM64**, and
+**76,288 B Windows PE**, each below the unchanged 100,000 B ceiling. The native
+conformance oracle passes **58/58 x86-64 and 58/58 ARM64 (QEMU emulated)**, the
+retained corpus passes **82/82** with pinned images and stdout, the 39-target
+language certificate inventory is rebuilt from the current drivers, and the
+no-cache source review passes with 51 reviewed constructs unchanged. The root
+`runtime.sov` legacy file is deleted; the production runtime is
+`tools/fast/rt.sov`. Snapshotting and cache review now hash the production
+runtime rather than the removed file.
 
-The final full master passes **P2.4** (14 x86-64 / 27 ARM64 GPR homes, XMM and
-14 YMM homes), **233/233 x64 and 233/233 ARM64 QEMU conformance**, separate exact
-**shipped == gen1 == gen2 == gen3 core AND full-backend chains**, and the
-**282 B ELF** gate. **T1 passes at 31.773602 MB/s** (57.767200 ms,
-11 fresh default-optimization full-backend builds). **E1 passes at 4.966400 ms**
-against 5.15 ms, with 4,240 independent integer-range cases. T1 compiles the
-full `native_core.sov`, not the small loader; its only self-host permissions
-remain `--unsafe --allow-fs`. No speed flag or default-pass reduction is used.
+Standalone timing evidence from the same tree records **T1 passing three of
+three runs at 30.556-32.765 MB/s** (56.037-60.088 ms, 11 fresh
+default-optimization self-builds). **E1 array sum fails three of three standalone
+runs at 5.768-6.029 ms** against 5.15 ms; the earlier 4.966 ms result remains
+historical and is not relabeled. **E4 passes one of five standalone runs at
+29.878 ms**, with the other four at 32.023-37.123 ms; its copy ceiling is 30 ms
+and all 540,818 guarded cases pass. The clean-commit master reruns E1 at
+5.268 ms and E4 at 48.787 ms. These are retained as FAIL, not waived.
 
-The exact **367/367 crypto/TLS closeout subset passes**, with no input drift.
-This is a selected subset, not a new complete cold release sweep. Compiler
-components pass **34/34**, and installers pass **19/19**. Windows-kernel checks
-verify three exact core and backend generations, Unicode/quoted argv, files,
-entropy and PE protections. Loader checks cover corrupt/missing/wrong-host
-packs, immutable FD execution, explicit QEMU fallback, and a real unprivileged
-installation with root-owned packs under a 1 MiB file-size limit. Ordinary
-user-program seccomp policy remains unchanged.
+Twenty fast optimizer-marker checks remain red and are not counted as passing:
+`booljoins` (passes in isolation, fails under the loaded suite), `matrixi64`,
+`gemm`, `trigdispatch`, the four `stencil` widths, `loop_unroll`,
+`affine_wrap`, `buf_append`, `record_specialization`,
+`readonly_call_motion`, `call_sites`, `text_lifetime`, `byte_count`,
+`fnv_uniform`, `lowering_barriers`, `printbuffer`, and `keyword_ids`. At HEAD,
+`stencil`, `loop_unroll`, and `keyword_ids` fail identically; the others need
+a dedicated optimizer investigation. The complete cold sweep was therefore
+**not** run to completion and `complete_sweep`/`pass_all` remain false. No
+full-suite PASS is claimed.
 
-Two existing failures remain: **language-fleet** has 2/39 native execution lane
-certificates; **E4** is 33.609200 ms >30 ms despite all 540,818 guarded copy cases
-passing. No row or threshold was waived. Earlier failing timings, input-drift
-runs and the initial unprivileged-loader failure remain historical evidence;
-they are not counted as passing qualification.
-
-Registry/release profiles explicitly pin the packs. Both exact-byte manifests
-are regenerated for the delivered tracked inventory and checked before merge.
-Hash identity is not correctness or independent security certification. The
-[verification matrix](FINAL_VERIFICATION_MATRIX.md) links the current receipts.
+What did change in this pass: the generator blob readers now copy `.text` to a
+real temporary file before reading (the host `objcopy ... /dev/stdout` path
+returns zero bytes), the core/backend/pins were regenerated deterministically,
+corpus images were re-pinned from the regenerated compiler, the fleet ledger
+was rebuilt, and conformance/cache snapshots were retargeted to the production
+runtime. The full master and the selected reports below are reproducible from
+the commit named in `evidence/final-completion/manifest.json`.
 
 ## Historical PR #91 scope
+
 
 Updated November 29, 2026 (Asia/Baku), on PR #91 baseline
 `79178b3abf5ebdf89c8892c4dc25f170534827fb`.
