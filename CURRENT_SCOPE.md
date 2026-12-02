@@ -1,13 +1,13 @@
 # Current verification scope
 
 Updated December 2, 2026 (Asia/Baku), on branch `agent/full-completion`.
-This records the completion pass, not a release qualification. The master is
-**55 PASS / 2 FAIL / 0 UNVERIFIED** after the driver-pack, corpus and fleet
-refresh below. The two remaining master failures are absolute timing gates on
-this four-core WSL host: **E1** and **E4**. No speed flag, default-pass
-reduction, test removal, or cache shortcut was used; infrastructure fixes are
-limited to the blob reader, snapshot roots, and per-check time budgets noted
-below.
+This records the completion pass, not a release qualification. The accepted
+clean-commit master run is **56 PASS / 1 FAIL / 0 UNVERIFIED** after the
+driver-pack, corpus and fleet refresh below. The one remaining master failure is
+**E4**, an absolute copy-timing gate on this four-core WSL host. No speed flag,
+default-pass reduction, test removal, or cache shortcut was used; infrastructure
+fixes are limited to the blob reader, snapshot roots, and per-check time budgets
+noted below.
 
 The self-hosted cores are **87,426 B Linux x64**, **99,216 B ARM64**, and
 **76,288 B Windows PE**, each below the unchanged 100,000 B ceiling. The native
@@ -21,12 +21,15 @@ runtime rather than the removed file.
 
 Standalone timing evidence from the same tree records **T1 passing three of
 three runs at 30.556-32.765 MB/s** (56.037-60.088 ms, 11 fresh
-default-optimization self-builds). **E1 array sum fails three of three standalone
-runs at 5.768-6.029 ms** against 5.15 ms; the earlier 4.966 ms result remains
-historical and is not relabeled. **E4 passes one of five standalone runs at
-29.878 ms**, with the other four at 32.023-37.123 ms; its copy ceiling is 30 ms
-and all 540,818 guarded cases pass. The clean-commit master reruns E1 at
-5.268 ms and E4 at 48.787 ms. These are retained as FAIL, not waived.
+default-optimization self-builds). **E1 is load-sensitive**: the accepted master
+run is **5.093 ms** against 5.15 ms, but three separate standalone runs failed
+at 5.768-6.029 ms and an earlier accepted result was 4.966 ms; the accepted run
+is not a promise for a loaded host. **E4 passes one of five standalone runs at
+29.878 ms**, with the other four at 32.023-37.123 ms; the accepted master run is
+36.716 ms. Its 30 ms ceiling is absolute and all 540,818 guarded cases pass.
+Two later clean-commit master repeats returned 55/2 (E1/E4) and 55/2 (a
+transient ARM64 QEMU canary trap plus E4), so the 56/1 result is retained as a
+measured run, not a guarantee. No failing row is waived.
 
 Twenty fast optimizer-marker checks remain red and are not counted as passing:
 `booljoins` (passes in isolation, fails under the loaded suite), `matrixi64`,

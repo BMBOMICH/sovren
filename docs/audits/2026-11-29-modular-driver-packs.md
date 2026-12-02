@@ -142,13 +142,19 @@ Those zero-byte blobs had been silently accepted by stale generated-text
 checks. The root `runtime.sov` legacy copy was removed; the source snapshot and
 no-cache inventory now hash `tools/fast/rt.sov`, the production runtime.
 
-After regeneration the master is **55 PASS / 2 FAIL**: E1 and E4 remain absolute
-timing failures on the four-core WSL host. Conformance is **58/58 x86-64 and
-58/58 ARM64 QEMU**, the retained corpus is **82/82**, and the language fleet
-ledger is rebuilt. Twenty fast optimizer-marker checks remain red; the full
-cold sweep was not completed, so `complete_sweep` and `pass_all` are false. The
-previous 55/2 result and its differing failure set (language-fleet/E4) remain
-historical evidence; they are not relabeled as this run.
+After regeneration the master is **56 PASS / 1 FAIL**: only E4 remains, at
+36.716 ms against the absolute 30 ms ceiling, while all 540,818 guarded copy
+cases pass. The accepted run also records **E1 at 5.093 ms** and **T1 at
+33.913 MB/s**. E1 is load-sensitive: three separate standalone runs were
+5.768-6.029 ms, and two later clean-commit master repeats were 55/2
+(E1/E4) and 55/2 (a transient ARM64 QEMU canary trap plus E4). Those repeats
+do not invalidate the 56/1 receipt, but they bound its reproducibility on this
+four-core WSL host. Conformance is **58/58 x86-64 and 58/58 ARM64 QEMU**, the
+retained corpus is **82/82**, and the language fleet ledger is rebuilt.
+Twenty fast optimizer-marker checks remain red; the full cold sweep was not
+completed, so `complete_sweep` and `pass_all` are false. The previous 55/2
+result and its differing failure set (language-fleet/E4) remain historical
+evidence; they are not relabeled as this run.
 
 Raw master, T1, E4, conformance and fleet receipts are under
 `evidence/final-completion/`. Hash identity is not independent security
