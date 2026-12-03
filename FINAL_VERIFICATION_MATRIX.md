@@ -1,22 +1,23 @@
 # Final verification matrix
 
-Updated November 29, 2026, for the modular driver split on merged PR #95
-(`78f29cdcf28cb37338733db90bc1381a2fd19408`). **Core packaging budgets pass; global qualification remains
-incomplete.** The complete external engines are required. See the
-[packaging report](docs/audits/2026-11-29-modular-driver-packs.md) and
-[status](tools/fast/evidence/driver-split-2026-11-29/driver-split-status.json).
+Updated December 3, 2026, for the recorded completion pass on branch
+`agent/full-completion` at revision `cdb59c5a020e7b6e3e88e66eb44f940c14385924`
+(`dirty=[]`). **Core packaging budgets pass; global qualification remains
+incomplete.** The 56/1 master, timings and boundaries below are current for that
+revision. See the [final receipt](evidence/final-completion/master-final.json) and
+[summary](evidence/final-completion/README.md).
 
 | Check | Candidate result | Evidence / boundary |
 | --- | --- | --- |
-| Linux core / Z2 | **PASS: 87,434 B** | Unchanged 100,000 B core ceiling; external full engine required |
+| Linux core / Z2 | **PASS: 87,426 B** | Unchanged 100,000 B core ceiling; external full engine required |
 | ARM64 core / Z2 | **PASS: 99,216 B** | Same ceiling; native engine exercised with QEMU |
 | Windows PE core / Z3 | **PASS: 76,288 B** | Same ceiling; native Windows engine required |
 | Packs and target dispatch | **41 packs; 39/39 Linux-x64 target dispatches PASS** | [Pack/CLI/negative controls](tools/fast/evidence/driver-split-2026-11-29/driver-packs.json); total installation exceeds 100 KB; full frontend and emitters are external |
 | Bootstrap | **PASS: separate exact core AND full-backend chains** | Shipped = gen1 = gen2 = gen3 on x64 and ARM64 QEMU; [Windows kernel proves both chains too](tools/fast/evidence/driver-split-2026-11-29/windows-native.json) |
 | P2.4 allocation | **PASS: 14 x86 / 27 ARM64 GPR homes, XMM and 14 YMM homes** | [Allocation/vector proofs](tools/fast/evidence/driver-split-2026-11-29/register-vector-allocation.json); ABI banks, coalescing, spills and extended call chains retained |
 | Canonical conformance | **233/233 x64; 233/233 ARM64 QEMU** | [Detailed proof](tools/fast/evidence/driver-split-2026-11-29/conformance-233.json); 210 executions, 11 traps, 12 rejections per lane |
-| T1 default full self-build | **PASS: 31.773602 MB/s; 57.767200 ms** | [11 live fresh processes](tools/fast/evidence/T1-2026-11-29.json); 30 MB/s floor, full backend equality, default passes, no drift |
-| E1 array sum | **PASS: 4.966400 ms <=5.15 ms** | [Timing](tools/fast/evidence/driver-split-2026-11-29/E1-final.json), [4,240 integer-range cases](tools/fast/evidence/driver-split-2026-11-29/unsigned-division.json); prior failures retained |
+| T1 default full self-build | **PASS: 34.048 MB/s; 54.108 ms** | [11 live fresh processes](tools/fast/evidence/T1-2026-11-29.json) and [recorded master](evidence/final-completion/master-final.json); 30 MB/s floor, full backend equality, default passes, no drift |
+| E1 array sum | **PASS: 4.189 ms <=5.15 ms** | [Recorded master](evidence/final-completion/master-final.json), [4,240 integer-range cases](tools/fast/evidence/driver-split-2026-11-29/unsigned-division.json); prior failures retained |
 | Z1 minimal executable | **PASS: 282 B** | [Image security proof](tools/fast/evidence/driver-split-2026-11-29/Z1.json) |
 | Loader security | **PASS** | [Ordinary and loader BPF oracles; unprivileged 1 MiB installation; refusal/exit controls](tools/fast/evidence/driver-split-2026-11-29/driver-runtime.json) |
 | ARM64 kernel seccomp | **PASS in full-system QEMU** | [Current kernel receipt](tools/fast/evidence/driver-split-2026-11-29/arm64-seccomp-vm.json); no physical hardware claim |
@@ -24,12 +25,16 @@ incomplete.** The complete external engines are required. See the
 | Compiler components | **34/34 PASS** | [Individual results](tools/fast/evidence/driver-split-2026-11-29/components.json) |
 | Installation and packaging | **19/19 installers PASS; flat packaging PASS** | [Installers](tools/fast/evidence/driver-split-2026-11-29/installers.json), [core/backend flat proof](tools/fast/evidence/driver-split-2026-11-29/flat-packaging.json) |
 | Windows kernel | **PASS: three core/backend generations, argv, Unicode, entropy, files, PE protections** | [Native receipt](tools/fast/evidence/driver-split-2026-11-29/windows-native.json); separate 2 KiB hello goal stays unmet |
-| Full master | **55 PASS / 2 FAIL / 0 UNVERIFIED; exit 1** | [Full execution](tools/fast/evidence/driver-split-2026-11-29/master.json), 190.72 seconds; no row waived |
-| E4 exact copy | **FAIL: 33.609200 ms >30 ms** | [Current execution](tools/fast/evidence/driver-split-2026-11-29/E4-final.json); 540,818 guarded cases pass; pre-existing open budget |
+| Full master | **56 PASS / 1 FAIL / 0 UNVERIFIED; exit 1** | [Full execution](evidence/final-completion/master-final.json), 201.06 seconds at `cdb59c5`; no row waived |
+| E4 exact copy | **FAIL: 30.478 ms >30 ms** | [Current execution](evidence/final-completion/master-final.json); 540,818 guarded cases pass; standalone passes at 29.878/29.886 ms; pre-existing open budget |
 | Native fleet certification | **FAIL: 2/39 qualified lanes** | All 39 target dispatches do not establish 39 native-kernel certificates |
 | Exact-byte manifests | Regenerated and checked for the staged inventory | Includes cores, engines, sources and current receipts; matching hashes do not close the remaining master failures |
 
 ## Historical PR #91 qualification
+
+Everything from this heading down retains the earlier PR #91/#95 baseline. Its
+fresh receipts and failures stay as measured; they are not reused as current
+results for `cdb59c5`.
 
 Updated November 29, 2026, on `79178b3abf5ebdf89c8892c4dc25f170534827fb` (PR #91).
 Release qualification remains **UNVERIFIED**. The full inventory has now been

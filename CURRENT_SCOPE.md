@@ -1,57 +1,57 @@
 # Current verification scope
 
-Updated December 2, 2026 (Asia/Baku), on branch `agent/full-completion`.
-This records the completion pass, not a release qualification. The accepted
-clean-commit master run is **56 PASS / 1 FAIL / 0 UNVERIFIED** after the
-driver-pack, corpus and fleet refresh below. The one remaining master failure is
-**E4**, an absolute copy-timing gate on this four-core WSL host. No speed flag,
-default-pass reduction, test removal, or cache shortcut was used; infrastructure
-fixes are limited to the blob reader, snapshot roots, and per-check time budgets
-noted below.
+Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at
+revision `cdb59c5a020e7b6e3e88e66eb44f940c14385924`, provenance `dirty=[]`.
+This records the completion pass, not a release qualification. The recorded
+clean-commit master is **56 PASS / 1 FAIL / 0 UNVERIFIED** in **201.06 s**. The
+only failure is **E4**, the absolute 8 MiB x32 copy-timing gate:
+**30.478 ms against 30 ms**, with all **540,818** page-boundary and
+forward-overlap cases passing. No speed flag, default-pass reduction, test
+removal, waiver, or cache shortcut was used.
 
-The self-hosted cores are **87,426 B Linux x64**, **99,216 B ARM64**, and
+E4 is at this four-core WSL host's memory-bandwidth limit. Standalone runs
+passed twice at **29.878/29.886 ms**; fresh clean-commit full runs measured
+**30.478-31.082 ms**, and earlier accepted repeats measured 30.736-36.716 ms.
+A 1 KiB-block variant of the same AVX2 kernel (four 256-byte groups per
+iteration) was built from the maintained `.S` source, regenerated through the
+exact-byte emitter, rebuilt through both self-host chains, and measured:
+**8.954 ms on the 64 MiB x1 lane** (down from 9.863 ms) but **30.30-30.98 ms on
+the 8 MiB x32 lane**, so it was reverted. No artifact, lock identity, or
+evidence input changed. The shipped tree remains the measured
+`cdb59c5` compiler.
+
+The self-hosted cores are **87,426 B Linux x64**, **99,216 B Linux ARM64**, and
 **76,288 B Windows PE**, each below the unchanged 100,000 B ceiling. The native
-conformance oracle passes **58/58 x86-64 and 58/58 ARM64 (QEMU emulated)**, the
-retained corpus passes **82/82** with pinned images and stdout, the 39-target
-language certificate inventory is rebuilt from the current drivers, and the
-no-cache source review passes with 51 reviewed constructs unchanged. The root
-`runtime.sov` legacy file is deleted; the production runtime is
-`tools/fast/rt.sov`. Snapshotting and cache review now hash the production
-runtime rather than the removed file.
-
-Standalone timing evidence from the same tree records **T1 passing three of
-three runs at 30.556-32.765 MB/s** (56.037-60.088 ms, 11 fresh
-default-optimization self-builds). **E1 is load-sensitive**: the accepted master
-run is **5.093 ms** against 5.15 ms, but three separate standalone runs failed
-at 5.768-6.029 ms and an earlier accepted result was 4.966 ms; the accepted run
-is not a promise for a loaded host. **E4 passes one of five standalone runs at
-29.878 ms**, with the other four at 32.023-37.123 ms; the accepted master run is
-36.716 ms. Its 30 ms ceiling is absolute and all 540,818 guarded cases pass.
-Two later clean-commit master repeats returned 55/2 (E1/E4) and 55/2 (a
-transient ARM64 QEMU canary trap plus E4), so the 56/1 result is retained as a
-measured run, not a guarantee. No failing row is waived.
+conformance oracle passes **233/233 x86-64 and 233/233 ARM64 (QEMU emulated)**,
+the retained corpus passes **82/82** (75 executed with pinned image/stdout, 7
+retained legacy refusals), the 39-target language certificate inventory passes
+**39/39 dispatches** with **41 packs**, the lock passes with **60 artifacts**,
+the no-cache source review passes with **51 reviewed constructs unchanged**,
+and both exact core AND full-backend bootstrap chains pass on x86-64 and ARM64
+QEMU. **E1 passes at 4.189 ms** (ceiling 5.15 ms; 4,240 integer-range cases) and
+**T1 passes at 34.048 MB/s / 54.108 ms** (floor 30 MB/s). The root legacy
+`runtime.sov` is deleted; the production runtime is `tools/fast/rt.sov`.
 
 Twenty fast optimizer-marker checks remain red and are not counted as passing:
 `booljoins` (passes in isolation, fails under the loaded suite), `matrixi64`,
 `gemm`, `trigdispatch`, the four `stencil` widths, `loop_unroll`,
 `affine_wrap`, `buf_append`, `record_specialization`,
 `readonly_call_motion`, `call_sites`, `text_lifetime`, `byte_count`,
-`fnv_uniform`, `lowering_barriers`, `printbuffer`, and `keyword_ids`. At HEAD,
-`stencil`, `loop_unroll`, and `keyword_ids` fail identically; the others need
-a dedicated optimizer investigation. The complete cold sweep was therefore
-**not** run to completion and `complete_sweep`/`pass_all` remain false. No
-full-suite PASS is claimed.
+`fnv_uniform`, `lowering_barriers`, `printbuffer`, and `keyword_ids`. They
+need a dedicated optimizer investigation. The complete cold sweep was therefore
+**not** run to completion and `complete_sweep`/`pass_all` remain false. The
+historical full sweep remains 1,703/1,703 attempted with 1,548 PASS / 155 FAIL
+at the earlier baseline. No full-suite PASS is claimed.
 
-What did change in this pass: the generator blob readers now copy `.text` to a
-real temporary file before reading (the host `objcopy ... /dev/stdout` path
-returns zero bytes), the core/backend/pins were regenerated deterministically,
-corpus images were re-pinned from the regenerated compiler, the fleet ledger
-was rebuilt, and conformance/cache snapshots were retargeted to the production
-runtime. The full master and the selected reports below are reproducible from
-the commit named in `evidence/final-completion/manifest.json`.
+The exact receipt is `evidence/final-completion/master-final.json` with
+`master-final.log`. All standalone timing, corpus, conformance, crypto/TLS,
+installer, fleet, Wasm and security receipts remain under
+`evidence/final-completion/` and `tools/fast/evidence/`; the deterministic
+byte inventory is `python3 -B tools/final_manifest.py --check`. Hashes do not
+certify correctness, and no Git tag, GitHub Release, signing, attestation or
+publication was performed.
 
 ## Historical PR #91 scope
-
 
 Updated November 29, 2026 (Asia/Baku), on PR #91 baseline
 `79178b3abf5ebdf89c8892c4dc25f170534827fb`.
