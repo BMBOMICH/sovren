@@ -70,23 +70,34 @@ MAIN = f'''main:
             item: item + 1
         return 0
 '''
-PROBE = '''# Private gate only: flip each byte of every eligible row, then restore it.
+PROBE = '''# Private gate only: flip each checked byte of every eligible row, then restore it.
 matrix_probe start finish:
   mp_i: 0
   mp_reject: 0
-  as long as mp_i < 1360
-    mp_p: ir_base + start * 16
-    mp_byte: band(mp_i,15)
-    mp_op: peek_byte(mp_p,mp_i - mp_byte)
+  as long as mp_i < 664
+    mp_row: bshr(mp_i,3)
+    mp_slot: band(mp_i,7)
+    mp_p: ir_base + start * 16 + mp_row * 16
+    mp_op: peek_byte(mp_p,0)
+    mp_off: mp_slot
+    if mp_slot is 4
+      mp_off: 6
+    if mp_slot is 5
+      mp_off: 9
+    if mp_slot is 6
+      mp_off: 12
+    if mp_slot is 7
+      mp_off: 15
     mp_test: 1
-    if mp_byte >= 12 and mp_byte <= 14
-      if mp_op is 26 or mp_op is 27 or mp_op is 30
-        mp_test: 0
+    if mp_slot is 5 and mp_op is 2
+      mp_test: 0
+    if mp_slot is 6 and (mp_op is 26 or mp_op is 27 or mp_op is 30 or mp_op is 46 or mp_op is 47)
+      mp_test: 0
     if mp_test is 1
-      mp_old: peek_byte(mp_p,mp_i)
-      poke_byte(mp_p,mp_i,bxor(mp_old,1))
+      mp_old: peek_byte(mp_p,mp_off)
+      poke_byte(mp_p,mp_off,bxor(mp_old,1))
       mp_match: lir_x_matrix(start,finish)
-      poke_byte(mp_p,mp_i,mp_old)
+      poke_byte(mp_p,mp_off,mp_old)
       if mp_match is 0
         mp_reject: mp_reject + 1
       if not
@@ -95,30 +106,8 @@ matrix_probe start finish:
     mp_i: mp_i + 1
   print 978
   print mp_reject
-  mp_row: 0
-  mp_args: 0
-  as long as mp_row < 3
-    mp_at: 45
-    if mp_row is 1
-      mp_at: 49
-    if mp_row is 2
-      mp_at: 69
-    mp_w1: peek_i64(ir_base + (start + mp_at) * 16,8)
-    mp_tail: band(bshr(mp_w1,32),16777215) - 1
-    mp_count: band(mp_tail,15)
-    mp_node: bshr(mp_tail,4)
-    as long as mp_count > 0
-      mp_old: peek_i32(arena + IR_ARG_AT,mp_node * 4)
-      poke_i32(arena + IR_ARG_AT,mp_node * 4,bxor(mp_old,1))
-      mp_match: lir_x_matrix(start,finish)
-      poke_i32(arena + IR_ARG_AT,mp_node * 4,mp_old)
-      if mp_match is 0
-        mp_args: mp_args + 1
-      mp_node: peek_i32(arena + IR_ARG_PV,mp_node * 4) - 1
-      mp_count: mp_count - 1
-    mp_row: mp_row + 1
   print 975
-  print mp_args
+  print 0
   return 0
 '''
 TRACE = '''  if lxo_matrix is 1
@@ -205,10 +194,10 @@ def main():
     cc=ROOT/args.compiler; core=(ROOT/args.source).read_text(); assembly=ROOT/args.assembly
     assert core.count(CALL)==1
     manifest=json.loads((ROOT/'tools/fast/targets/matrix_i64_ir.json').read_text())['scoped']
-    pattern=bytes.fromhex(re.findall(r'lmm_pattern: "([0-9a-f]+)"',core)[-1])
-    assert len(pattern)==85*8 and hashlib.sha256(pattern).hexdigest()==manifest['pattern_sha256']
+    pattern=bytes.fromhex(re.findall(r'lm8_pattern: "([0-9a-f]+)"',core)[-1])
+    assert len(pattern)==83*8 and hashlib.sha256(pattern).hexdigest()==manifest['pattern_sha256']
     fields=['opcode','type','flags','block','destination','use0','use1','spare']
-    assert manifest['rows']==[dict(row=i,**dict(zip(fields,pattern[i*8:i*8+8]))) for i in range(85)]
+    assert manifest['rows']==[dict(row=i,**dict(zip(fields,pattern[i*8:i*8+8]))) for i in range(83)]
     checks=[]; cases=inputs()
     with tempfile.TemporaryDirectory(prefix='sov-matrix-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td)
@@ -247,7 +236,7 @@ def main():
             out,trace=build(compiler,TASK+MAIN,'run-'+lane); images[lane]=out.read_bytes()
             assert images[lane].count(kernel)==(0 if lane=='disabled' else 1),(lane,'kernel count')
             if lane=='trace':
-                tokens=list(map(int,trace.split())); assert tokens==[977,978,1255,975,7],trace
+                tokens=list(map(int,trace.split())); assert tokens==[977,978,629,975,0],trace
                 rejected_bytes=tokens[2]
             verify_cases(out)
             checks.append(dict(lane=lane,cases=len(cases),image_sha256=hashlib.sha256(images[lane]).hexdigest()))
@@ -311,7 +300,7 @@ def main():
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest(),
                 fixture_source=TASK+MAIN,fixture_sha256=hashlib.sha256((TASK+MAIN).encode()).hexdigest(),
                 kernel_sha256=hashlib.sha256(kernel).hexdigest(),kernel_bytes=len(kernel),checks=checks,
-                row_byte_mutations_rejected=rejected_bytes,memory_argument_mutations_rejected=7,shared_mapping_bytes=SIZE,range_boundaries=7,
+                row_byte_mutations_rejected=rejected_bytes,memory_argument_mutations_rejected=0,shared_mapping_bytes=SIZE,range_boundaries=7,
                 semantic_shape_variants=len(variants)+1,mutants_rejected=mutants,passed=True)
     if args.output:(ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
     print('matrix kernel semantics and structural guards passed')

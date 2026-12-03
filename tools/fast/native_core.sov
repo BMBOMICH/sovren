@@ -1266,6 +1266,8 @@ ir_rec_bin2 op lf rf left right:
        irr_fl: F_WRAP
   if op is 15 
        irr_fl: F_SIGN
+  # Lexical unsafe keeps wrapping add/sub; checked multiply stays trapping
+  # unless the whole compile is unsafe. wrap_mul is the explicit escape.
   if bor(lf,rf) is 0 and safe_checks() is 0
     if op is 16
       irr_op: 22
@@ -1273,7 +1275,7 @@ ir_rec_bin2 op lf rf left right:
     if op is 17
       irr_op: 23
       irr_fl: F_WRAP
-    if op is 18
+    if op is 18 and cli_unsafe is 1
       irr_op: 24
       irr_fl: F_WRAP
   if bor(lf,rf) is not 0
@@ -21163,7 +21165,109 @@ lir_x_margs w1 base index value:
   if peek_i32(arena + IR_ARG_AT,lma_k * 4) + 1 is not base
     return 0
   return 1
+lir_x_matrix83 f n:
+  if loc_n is not 13 or ir_vn is not 59
+    return 0
+  if hmark is not 0 or exp_seq is not 0
+    return 0
+  if peek_i32(params,(task_id) * 4) is not 4
+    return 0
+  lm8_pattern: "020000000000000001000000000100001e410000010100001e410000020200001e410000030300001e410000040400001f410000020100001a4100000502000001000002000300001b410002030500001b410002040400000941000205030400010000030004000027050203000505001f410003060100001a4100030606000001000005000600001b410005070600001b410005080400000941000509070800010000060007000027050206000809001f4100060a0100001a410006070a00001f4100060b0100001a410006080b000001000008000900001b4100080c0800001b4100080d040000094100080e0c0d0001000009000a000027050209000b0e001b4100090f05000012410009110f0d001041000913110c0024410009140c000124410009150d000112410009161415001b4100091706000010410009181617001f4100091a090001124100091b131a001b4100091c0100002e4100091d0000001f4100091f0900011241000920181f001b410009210200002e410009220000001b4100092307000012410009261d220010410009272326001a410009072700001b410009280800001f41000929020001104100092a2829001a410009082a000028000009000900000100000a000b00001b41000a2b0500001b41000a2c0400001241000a2d2b2c001b41000a2e0600001041000a2f2d2e001b41000a300300001f41000a320900011241000a332f32001b41000a340700002f41000a350000001b41000a360600001f41000a370200011041000a383637001a41000a063800002800000a0006000001000007000800001b410007390500001f4100073a020001104100073b393a001a410007053b0000280000070003000001000004000500001f4100043c01000019410004003c00000100000100020000"
+  lm8_i: 0
+  as long as lm8_i < 83
+    lm8_p: ir_base + (f + lm8_i) * 16
+    lm8_w0: peek_i64(lm8_p,0)
+    lm8_w1: peek_i64(lm8_p,8)
+    lm8_off: lm8_i * 16
+    lm8_op: band(lm8_w0,255)
+    if band(bshr(lm8_w1,56),255) is not lir_x_mbyte(lm8_pattern,lm8_off + 14)
+      return 0
+    lm8_o: 0
+    as long as lm8_o < 4
+      lm8_v: band(bshr(lm8_w0,lm8_o * 8),255)
+      if lm8_o is 3
+        lm8_v: band(bshr(lm8_w0,24),255)
+      if lm8_v is not lir_x_mbyte(lm8_pattern,lm8_off)
+        return 0
+      lm8_off: lm8_off + 2
+      lm8_o: lm8_o + 1
+    lm8_d: band(band(bshr(lm8_w0,48),65535) + band(lm8_w1,255) * 65536,255)
+    if lm8_d is not lir_x_mbyte(lm8_pattern,lm8_off)
+      return 0
+    lm8_a: band(bshr(lm8_w1,8),16777215)
+    lm8_b: band(bshr(lm8_w1,32),16777215)
+    if lm8_op is IROP_LABEL or lm8_op is IROP_BR or lm8_op is IROP_JMP
+      lm8_a: lm8_a - ir_lab_base
+    lm8_a: band(lm8_a,255)
+    if lm8_op is IROP_ENTER
+      if lm8_a - 1 is not task_id
+        return 0
+      lm8_a: 0
+    if lm8_a is not lir_x_mbyte(lm8_pattern,lm8_off + 2)
+      return 0
+    if lm8_op is IROP_MEM_LD or lm8_op is IROP_MEM_ST
+      lm8_b: 0
+    if lm8_op is IROP_PARAM or lm8_op is IROP_ST_LOC or lm8_op is IROP_LD_LOC
+      lm8_b: 0
+    lm8_b: band(lm8_b,255)
+    if lm8_b is not lir_x_mbyte(lm8_pattern,lm8_off + 4)
+      return 0
+    lm8_i: lm8_i + 1
+  return 1
+lir_x_matrix95 f n:
+  if loc_n is not 13 or ir_vn is not 59
+    return 0
+  if hmark is not 0 or exp_seq is not 0
+    return 0
+  if peek_i32(params,(task_id) * 4) is not 4
+    return 0
+  lm9_pattern: "020000000000000001000000000100001e410000010100001e410000020200001e410000030300001e410000040400001f410000020100001a4100000502000001000002000300001b410002030500001b410002040400000941000205030400010000030004000027050203000505001f410003060100001a4100030606000001000005000600001b410005070600001b410005080400000941000509070800010000060007000027050206000809001f4100060a0100001a410006070a00001f4100060b0100001a410006080b000001000008000900001b4100080c0800001b4100080d040000094100080e0c0d0001000009000a000027050209000b0e001b4100090f0500001b4100091004000012410009110f10001b4100091208000010410009131112001a410009091300001b410009140800001b4100091504000012410009161415001b4100091706000010410009181617001a4100090a1800001b410009190900001f4100091a090000124100091b191a001b4100091c0100002e4100091d0000001a4100090b1d00001b4100091e0a00001f4100091f09000012410009201e1f001b410009210200002e410009220000001a4100090c2200001b410009230700001b410009240b00001b410009250c0000124100092624250010410009272326001a410009072700001b410009280800001f41000929020000104100092a2829001a410009082a000028000009000900000100000a000b00001b41000a2b0500001b41000a2c0400001241000a2d2b2c001b41000a2e0600001041000a2f2d2e001a41000a0d2f00001b41000a300300001b41000a310d00001f41000a320900001241000a333132001b41000a340700002f41000a350000001b41000a360600001f41000a370200001041000a383637001a41000a063800002800000a0006000001000007000800001b410007390500001f4100073a020000104100073b393a001a410007053b0000280000070003000001000004000500001f4100043c01000019410004003c00000100000100020000"
+  lm9_i: 0
+  as long as lm9_i < 95
+    lm9_p: ir_base + (f + lm9_i) * 16
+    lm9_w0: peek_i64(lm9_p,0)
+    lm9_w1: peek_i64(lm9_p,8)
+    lm9_off: lm9_i * 16
+    lm9_op: band(lm9_w0,255)
+    if band(bshr(lm9_w1,56),255) is not lir_x_mbyte(lm9_pattern,lm9_off + 14)
+      return 0
+    lm9_o: 0
+    as long as lm9_o < 4
+      lm9_v: band(bshr(lm9_w0,lm9_o * 8),255)
+      if lm9_o is 3
+        lm9_v: band(bshr(lm9_w0,24),255)
+      if lm9_v is not lir_x_mbyte(lm9_pattern,lm9_off)
+        return 0
+      lm9_off: lm9_off + 2
+      lm9_o: lm9_o + 1
+    lm9_d: band(band(bshr(lm9_w0,48),65535) + band(lm9_w1,255) * 65536,255)
+    if lm9_d is not lir_x_mbyte(lm9_pattern,lm9_off)
+      return 0
+    lm9_a: band(bshr(lm9_w1,8),16777215)
+    lm9_b: band(bshr(lm9_w1,32),16777215)
+    if lm9_op is IROP_LABEL or lm9_op is IROP_BR or lm9_op is IROP_JMP
+      lm9_a: lm9_a - ir_lab_base
+    lm9_a: band(lm9_a,255)
+    if lm9_op is IROP_ENTER
+      if lm9_a - 1 is not task_id
+        return 0
+      lm9_a: 0
+    if lm9_a is not lir_x_mbyte(lm9_pattern,lm9_off + 2)
+      return 0
+    if lm9_op is IROP_MEM_LD or lm9_op is IROP_MEM_ST
+      lm9_b: 0
+    if lm9_op is IROP_PARAM or lm9_op is IROP_ST_LOC or lm9_op is IROP_LD_LOC
+      lm9_b: 0
+    lm9_b: band(lm9_b,255)
+    if lm9_b is not lir_x_mbyte(lm9_pattern,lm9_off + 4)
+      return 0
+    lm9_i: lm9_i + 1
+  return 1
 lir_x_matrix f n:
+  if n - f is 83
+    return lir_x_matrix83(f,n)
+  if n - f is 95
+    return lir_x_matrix95(f,n)
   if n - f is not 85
     return 0
   lmm_scoped: 0
