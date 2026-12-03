@@ -13,7 +13,8 @@ int main(int argc,char **argv){
  if(argc<3)return 2;
  pid_t pid=fork();if(pid<0)return 2;
  if(!pid){if(ptrace(PTRACE_TRACEME,0,0,0)<0)_exit(126);raise(SIGSTOP);execv(argv[2],argv+2);_exit(127);}
- int status,entering=1,injected=0,override=0;
+ int status,entering=1,injected=0,override=0,restore=0;
+ struct user_regs_struct saved;
  if(waitpid(pid,&status,0)<0)return 2;
  if(ptrace(PTRACE_SETOPTIONS,pid,0,PTRACE_O_TRACESYSGOOD|PTRACE_O_EXITKILL)<0){kill(pid,SIGKILL);waitpid(pid,0,0);return 125;}
  if(ptrace(PTRACE_SYSCALL,pid,0,0)<0)return 125;
@@ -27,7 +28,11 @@ int main(int argc,char **argv){
    struct user_regs_struct r;
    if(ptrace(PTRACE_GETREGS,pid,0,&r)<0)return 125;
    if(entering&&!injected&&(r.orig_rax==1||r.orig_rax==20)&&r.rdi>2){
-    injected=1;
+    /* A raw syscall preserves every register except rax, rcx and r11. The
+     * substituted call below changes rsi/rdx (and, for injected errors,
+     * orig_rax), so the pre-entry register set is restored at the exit stop:
+     * the tracee must observe only the result of the requested syscall. */
+    saved=r;restore=1;injected=1;
     if(!strcmp(argv[1],"kill")){kill(pid,SIGKILL);waitpid(pid,&status,0);return 137;}
     if(!strcmp(argv[1],"short")){
      if(r.orig_rax==20){
@@ -48,7 +53,13 @@ int main(int argc,char **argv){
     }
     else {override=!strcmp(argv[1],"eintr")?EINTR:EIO;r.orig_rax=(unsigned long)-1;}
     if(ptrace(PTRACE_SETREGS,pid,0,&r)<0)return 125;
-   }else if(!entering&&override){r.rax=(unsigned long)-override;override=0;if(ptrace(PTRACE_SETREGS,pid,0,&r)<0)return 125;}
+   }else if(!entering&&restore){
+    unsigned long long rax=r.rax;
+    r=saved;
+    r.rax=override?(unsigned long long)(0-override):rax;
+    override=0;restore=0;
+    if(ptrace(PTRACE_SETREGS,pid,0,&r)<0)return 125;
+   }
    entering=!entering;
   }else if(sig!=SIGTRAP&&sig!=SIGSTOP)deliver=sig;
   if(ptrace(PTRACE_SYSCALL,pid,0,deliver)<0)return 125;

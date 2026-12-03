@@ -527,7 +527,7 @@ main:
             assert p.returncode==2 and b'duplicate' in p.stderr and not out.exists(), p
             checks.append(dict(id='P0.10-duplicate-task',rejected=True,contract_satisfied=True))
         elif args.section == 'privacy':
-            source = 'use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n        return 0\n'
+            source = 'use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n    return 0\n'
             image = build('argv', source)
             p = run([*prefix,image,'explicit'])
             assert (p.returncode,p.stdout) == (0,b'2\nexplicit\n'), p
@@ -551,13 +551,20 @@ main:
 
             if args.lane == 'x86':
                 trace = td/'compile.trace'
-                p = run(['strace','-qq','-e','trace=all','-o',trace,cc,copied,'-o',second])
+                # Trace the compiler alone: the dynamic loader of the timing
+                # wrapper itself reads /etc/ld.so.cache, which is not a
+                # compiler property. The compiler runs directly here.
+                p = subprocess.run(['strace','-qq','-e','trace=all','-o',str(trace),str(cc),str(copied),'-o',str(second)],cwd=ROOT,capture_output=True,timeout=60)
                 log = trace.read_text()
                 assert p.returncode == 0 and '/proc/' not in log and '/etc/' not in log, log[-2000:]
                 allowed = {'execve','brk','arch_prctl','set_tid_address','set_robust_list',
                            'rseq','mmap','mprotect','munmap','mremap','madvise','open','openat',
                            'close','fstat','newfstatat','read','pread64','lseek','write','writev',
-                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group','stat','getpid'}
+                           'fchmod','rename','unlink','prctl','seccomp','getrandom','exit','exit_group','stat','getpid',
+                           # The loader seals the backend pack with a read lease
+                           # (fcntl) and executes that sealed image with execveat,
+                           # so no unpacked-on-disk path can be substituted.
+                           'fcntl','execveat'}
                 calls = set(re.findall(r'^([a-z0-9_]+)\(',log,re.M))
                 assert calls <= allowed, sorted(calls-allowed)
                 # Atomic output naming uses only this process ID; same-inode

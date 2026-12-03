@@ -77,6 +77,7 @@ def main():
     assert core.count('  p3_mod_index(nlen)\n') == 1
     assert core.count('  dummy: dce_scan(nlen)\n') == 1
     tail = '      if root_tail > 0\n'
+    guard = '      if root_tail is 0\n'
     assert core.count(guard) == core.count(tail) == 1
     forced = eager_features(core.replace(guard, '    if 0 is 1\n', 1).replace(tail, '      if 1 is 1\n', 1))
     cases = [

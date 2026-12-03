@@ -1052,6 +1052,14 @@ def parallel_jobs(cc, directory, worker_counts=(1, 2, 4), target_workers=4, affi
                 or absolute == str((ROOT / "tools/fast/rt.sov").resolve())
                 or absolute.startswith(str((ROOT / "library").resolve()) + "/")
                 or ("= -1 " in line and absolute.endswith("/tools/fast/rt.sov"))
+                # A shipped installation is a small launcher plus its sealed
+                # backend pack. Reading that pair is the compiler's own code,
+                # not a compilation cache: no source translation is reused.
+                or absolute == str((ROOT / "compilers/drivers/index.json").resolve())
+                # Ancestor probing opens the installation marker; a failed
+                # probe reads nothing and is how the launcher finds its root.
+                or ("= -1 " in line and absolute.endswith("/compilers/drivers/index.json"))
+                or absolute.startswith(str((ROOT / "compilers/drivers").resolve()) + "/")
                 or absolute.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))
                 or absolute in ("/etc/ld.so.cache", "/etc/ld.so.preload", "/dev/null")
             )

@@ -56,7 +56,10 @@ shared_dynamic dsz:
 
 def shared_source(core):
     # The Linux process-exit stub is not a target ABI or a shared object.
-    core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
+    # The canonical ARM64 source predates the Linux exit stub and
+    # therefore has no such task to neutralise.
+    if re.search(r"^z1_zero_return(?:[ \t]+[^:\n]+)?:", core, re.M):
+        core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
     def header(body):
         body = re.sub(r"(?m)^([ \t]*)n: (\d+)$",
                       lambda m: m[1] + "n: " + str(int(m[2]) + 1), body)

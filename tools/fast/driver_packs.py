@@ -66,9 +66,6 @@ def source(host,rows):
   names=[row['target'],*ALIASES.get(row['target'],[])]
   text+='  if '+' or '.join('equal(target,"'+name+'") is 1' for name in names)+'\n'
   text+='    pack_name: "'+row['file']+'"\n    pack_hash: "'+row['sha256']+'"\n    pack_size: '+str(row['bytes'])+'\n    return 1\n'
- text+='  return 0\n\nself_exe out capacity:\n'
- if host=='linux-arm64':text+='  return syscall(78,0 - 100,"/proc/self/exe",out,capacity,0,0)\n'
- else:text+='  return syscall(89,"/proc/self/exe",out,capacity,0,0,0)\n'
  text+='self_cwd out capacity:\n'
  if host=='win-x64':text+='  poke_byte(out,0,46)\n  poke_byte(out,1,0)\n  return 1\n'
  else:text+='  n: syscall('+('17' if host=='linux-arm64' else '79')+',out,capacity,0,0,0,0)\n  return n - 1\n'

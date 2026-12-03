@@ -61,6 +61,37 @@ error message:
   syscall(S_WRITE,2,"\n",1,0,0,0)
   return 2
 
+# The kernel-supplied AT_EXECFN names the resolved executable for both an
+# absolute launch and a PATH launch. Reading it from the initial stack keeps
+# the loader free of /proc, /etc and environment reads.
+exec_path out capacity argc argv:
+  p: argv + (argc + 1) * 8
+  count: 0
+  as long as peek_i64(p,0) is not 0
+    if count >= 1048576
+      return 0 - 1
+    p: p + 8
+    count: count + 1
+  p: p + 8
+  count: 0
+  as long as count < 128
+    tag: peek_i64(p,0)
+    if tag is 0
+      return 0 - 1
+    if tag is 31
+      value: peek_i64(p,8)
+      n: length(value)
+      if n <= 0 or n >= capacity
+        return 0 - 1
+      i: 0
+      as long as i <= n
+        poke_byte(out,i,peek_byte(value,i))
+        i: i + 1
+      return n
+    p: p + 16
+    count: count + 1
+  return 0 - 1
+
 # Find one installation, then fail closed within it. A missing selected pack
 # never causes a search of PATH, user configuration, or another installation.
 find_root exe:
@@ -177,7 +208,7 @@ main argc argv:
   if select_target(target) is not 1
     return error("unknown target or backend unavailable on this host")
   exe: arena + 131072
-  n: self_exe(exe,32767)
+  n: exec_path(exe,32767,argc,argv)
   if n <= 0 or n >= 32767
     return error("cannot resolve driver executable")
   poke_byte(exe,n,0)
@@ -297,8 +328,8 @@ select_target target:
     return 1
   if equal(target,"linux") is 1 or equal(target,"linux-x64") is 1 or equal(target,"linux-x86_64") is 1
     pack_name: "sovren-backend-linux-x64.pack"
-    pack_hash: "ab5b891491ef364ec769c5850ffc057778c747b955f7a743f5f79b1b63129a96"
-    pack_size: 1395204
+    pack_hash: "41c44cc8b45978261259e949fa11abe72449c1e80fe96ddb17f9ad07b91dc4ae"
+    pack_size: 1396308
     return 1
   if equal(target,"operating-systems/dragonfly") is 1 or equal(target,"dragonfly-x64") is 1
     pack_name: "sovren-backend-operating-systems-dragonfly-linux-x64.pack"
@@ -410,10 +441,6 @@ select_target target:
     pack_hash: "fc1b0bbd7f91c72d5c1c50b48d36f64154c87a145e2074c940ed4a702c4f18fd"
     pack_size: 1425952
     return 1
-  return 0
-
-self_exe out capacity:
-  return syscall(89,"/proc/self/exe",out,capacity,0,0,0)
 self_cwd out capacity:
   n: syscall(79,out,capacity,0,0,0,0)
   return n - 1
