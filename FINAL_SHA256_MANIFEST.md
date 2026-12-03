@@ -22,7 +22,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | FINAL_VERIFICATION_MATRIX.md | 8470 | 5db18a5f46506a7157b8568aa4e034f04141b3dddff55e15c65d68efe86eaf7b |
 | LICENSE | 61762 | 96ddab9c057af8f677d8ad1111fae9607d4bd690ee7569c67226252f1858f2f3 |
 | README.md | 6634 | 05956fe230db68ff3aacadcbbc63501ffe1dbe55f32afdd3711d6ea724dd0254 |
-| RELEASE_NOTES.md | 1664 | 9f4f52f0dda4af9ec10b9a7b83e91f1411d6a8056981e7776018d7bcc9a9ff11 |
+| RELEASE_NOTES.md | 2772 | d2b4b5a524313a7c5eb0b4ffa07a010bd22f179570a168e4290afa22c2c833a9 |
 | bin/sov | 149 | 50daca274e2097f53d0ef4797684a28bb7cd9c7b1050161313ccc98ea08e6676 |
 | bin/sov.arm64 | 15235 | ec0ca61154025e8ed42a8644ac6d11a3dbbab33e8917f40cc1cde0cccb1fae2d |
 | bin/sov.py | 15980 | 98950c6fff425536cf9c59db8470e9cac68d8175f2e25d677cac390495fc3115 |
