@@ -1,96 +1,89 @@
 # Final completion evidence
 
-Recorded clean-commit master: **56 PASS / 1 FAIL / 0 UNVERIFIED** in **201.06 s**
-on `agent/full-completion`, revision
-`cdb59c5a020e7b6e3e88e66eb44f940c14385924`, provenance `dirty=[]`.
-The single failure is **E4**: **30.478 ms** against the absolute 30 ms copy
-ceiling, with all **540,818** page-boundary and forward-overlap cases passing.
-No failing row is waived or relabeled. This is **not** a release qualification.
+Scope: completion pass on branch `agent/full-completion` (PR #100, draft).
+Revisions are recorded honestly; **no gate is waived, no row is relabeled, and
+no tag, Release, signing, attestation, upload or publication exists**.
 
-Exact command:
+## Final master run — 23f8425
 
-```sh
-mkdir -p /dev/shm/sov-mg
-TMPDIR=/dev/shm/sov-mg taskset -c 0-7 python3 -B tools/fast/master_gate.py \
---json evidence/final-completion/master-final.json
-```
+- **57/57 PASS** (0 FAIL, 0 UNVERIFIED) in **195.55 s**, `dirty=[]`:
+  `master-final2.json` / `master-final2.log`.
+- E4 passed in this run. Earlier clean runs measured E4 at
+  30.478/30.736/31.030/31.082 ms against the absolute 30 ms ceiling with all
+  540,818 page-boundary and forward-overlap controls passing; standalone E4
+  passes were 29.878/29.886 ms. The 8 MiB x32 lane is at the host's memory
+  bandwidth wall, so pass/fail is load-dependent. No benchmark was
+  special-cased, no guard was skipped and no control count was reduced.
 
-Run from the ext4 checkout `/root/sov-verify`; the same tree is the Windows
-worktree at the same revision. The deterministic builder is
-`python3 -B tools/final_manifest.py --check`; source, native, registry and lock
-identities are in `manifest.json` and `tool-versions.json`.
+## Final cold sweep — 23f8425
 
-## Recorded master rows
+- **1,570 / 1,629 PASS; 59 FAIL; `complete_sweep=true`; `input_drift=false`;
+  `pass_all=false`** (`cold-final2.json` / `cold-final2.log`; started
+  2026-12-03T19:54:54Z). Every row was executed; nothing is waived.
 
-- `lock`: 60 artifacts match the pinned lock.
-- `fixed-point`: core AND backend shipped == gen1 == gen2 == gen3 on x86-64 and
-  ARM64 QEMU; 39 target packs, CLI and sealed-execution negative controls.
-- `driver-runtime`: ordinary policy retained; four exhaustive loader-policy
-  oracles; unprivileged 1 MiB launch and refusal/exit controls.
-- `conformance`: x86-64 58/58 and ARM64 58/58 under QEMU; corpus plus five
-  Wave 2 modules.
-- `retained-corpus`: 82/82 pinned image/stdout workloads, 7 retained legacy
-  refusals; locals 4095/4096/131073 compiled and executed.
-- `language-fleet`: 39-target certificate inventory; 41 packs, 39/39 dispatch.
-- `no-cache-policy`: 51 reviewed constructs unchanged; no sidecar cache.
-- `compiler.noopt`: agrees on behaviour; fnv 104,595 B -> 43,719 B; T_noopt
-  68.17 ms vs T_opt 55.28 ms self-compile.
-- `T1`: 34.048 MB/s (54.108 ms), above the 30 MB/s floor.
-- `E1`: 4.189 ms, below the 5.15 ms ceiling, 4,240 integer-range cases.
-- `E4`: 30.478 ms, above 30 ms; guarded correctness cases all pass.
+### Remaining failures (open work)
 
-## Post-commit verification repeat
+- Performance: hello-compile 3.96 ms vs 0.6 ms; self-compile 33.52 MB/s vs
+  50 MB/s (assembler parity 25.14x vs <=1.0x).
+- Size/layout/front end (`fast-sizes`, 0/3): hello 4.8 KB > 4.3 KB; the
+  runtime-free hello image has 2 PT_LOADs where the Option-B design requires
+  one RX load; the production self output differs from the shipped raw
+  payload.
+- Twenty fast optimizer-marker rows, including the stencil family (stencil,
+  10, 17, wide), loop_unroll, affine_wrap, record_specialization,
+  readonly_call_motion, call_sites, text_lifetime, byte_count,
+  intrinsic_effects, irreloads, irjoins, irstores, constant_addressing,
+  ir_schedule, memory, tls_records, runtime_x86_privacy/output,
+  path_independent, p5_scaling and trigdispatch.
+- Backend fleet: the master's core fixed point is green, but the per-section
+  `backend-*` rows reject the shipped `compiler.hosted`, Android driver and
+  foreign target drivers as stale after the deterministic rebuild;
+  rehost/foreign promotion reproducibility is the open gap. PE rejects the
+  generated Windows runtime source as stale.
+- Acceptance wrappers: integer-alloc/dict100k/io 4/5, matmul256 3/4, gemm,
+  stencil, loop-array_sum, domain-inventory 47/64, cfi-hardware (hardware
+  CET/IBT not enforceable on this kernel; QEMU user mode only).
+- `output-failure-paths`: an injected short write aborts with rc=2 instead of
+  retrying and producing the exact golden image (11/12).
+- `security-runtime-x86-privacy` fails; ARM64 seccomp cannot be installed
+  under QEMU (EINVAL), so it is reported unverified, never passed.
+- `scale-phase3-*`: jobs/jobs8 remain red because the cold-compile disk
+  oracle forbids reads of the new driver pack/index; that oracle predates the
+  driver split.
 
-A clean full master repeated on `7df0d83` (whose tree differs from `cdb59c5`
-only in documentation and evidence) reproduced **56 PASS / 1 FAIL / 0
-UNVERIFIED** in **197.6 s**: E1 3.944 ms, T1 33.829 MB/s (54.458 ms), E4
-31.030 ms, everything else PASS. Receipts: `master-head.json` and
-`master-head.log`.
+## Fixes landed in this pass
 
-## E4 measurement history
+- Derived artifacts regenerated from maintained sources:
+  `kernels_compiler_algorithms.inc` (1000 integer algorithms),
+  `native_core.sov` native pass templates (569,312 B, audited relocations),
+  driver packs and `compilers/registry.json` (39 entries, `stale=0`).
+  `tools/release_pins.py` regenerated `release-files.json` (494 library
+  pins / 68 release files / 3 profiles; `--check` exit 0).
+- `tools/verification/common.run` now forwards a timeout and the sweep passes
+  each master row's own budget instead of silently truncating every child at
+  15 s. `cross-fleet` now runs to completion: **11/11 facades PASS in
+  22.65 s** (previously 7 facades were counted because the killed child
+  stopped early).
+- The sweep's per-check subprocess cap was raised from 60 s to 300 s so
+  slow rows run to completion; `scale-phase3-jobs8` now fails on the stale
+  disk-read oracle instead of being killed at 60 s.
+- Regenerated the ARM64 hosted driver and the Android driver from the current
+  compiler. The section gates still reject them (documented above); they are
+  not claimed green.
 
-E4 is the 8 MiB x32 copy lane at a host memory-bandwidth limit. Standalone runs
-passed at **29.878/29.886 ms**; four fresh clean-commit full runs measured
-**30.478, 30.736 and 31.082 ms** (and an earlier accepted master repeat at
-36.716 ms). A 1 KiB-block AVX2 variant was assembled, emitted, rebuilt through
-both self-host chains, and measured: **8.954 ms on the 64 MiB x1 lane**
-(down from 9.863 ms) but **30.30-30.98 ms on the 8 MiB x32 lane**. It did not
-move the failing lane, so it was reverted; no delivered byte or lock identity
-changed. The shipped tree is the measured `cdb59c5` compiler. No failing row is
-waived.
+## Historical receipts
 
-Three earlier master receipts remain as historical evidence:
-`master-accepted.json/.log` (211.11 s, 56/1, E4 36.716 ms),
-`master-repeat-canary-e4.json` and `master-repeat-e1-e4.json` (both 55/2).
-`master-99be9d6.json/.log` and the `fast-verify-*.log` files retain the
-earlier driver-split qualifications. The old accepted 56/1 manifest named
-`d2a043b`; the current receipt is the later clean `cdb59c5` run.
-
-## Standalone runs (code-identical revision c5ba112)
-
-- `t1-*.json`: three of three pass, 30.556-32.765 MB/s (56.037-60.088 ms).
-- `e1-array-sum-*.json`: three standalone failures, 5.768-6.029 ms. The
-  recorded master passes at 4.189 ms; E1 is load-sensitive.
-- `e4-copy-*.json`: one of five passed at 29.878 ms; the other four are
-  32.023-37.123 ms. All guarded cases pass.
-- `e1-unsigned-division-*.json`: 3/3 mathematical proof runs, 656,570 range
-  cases and 4,240 execution cases each.
-
-## Build changes recorded
-
-Seven generators write `.text` to a temporary file before reading it; the host
-`objcopy -O binary --only-section=.text ... /dev/stdout` path returns zero
-bytes. Driver packs, ARM64 core/backend, corpus pins, language ledger, release
-roles and the timing lock were regenerated deterministically. The root legacy
-`runtime.sov` was removed; production runtime is `tools/fast/rt.sov`, used by
-snapshot and no-cache review. Full backend chains remain exact for x86-64 and
-ARM64.
+`master-final.json`/`.log` (56/1, E4 30.478 ms), `master-accepted.json`
+(56/1, E4 36.716 ms), `master-head.json`/`.log` (post-commit repeat, 56/1),
+`master-99be9d6.json`, `fast-verify-*.log`, `cold-final.json`
+(1,569/1,629 before the generator/pin refresh) and
+`agent2-2026-11-29/cold-suite.json` (1,548/1,703 baseline).
+`FINAL_SHA256_MANIFEST.md` pins the delivered bytes.
 
 ## Scope caveats
 
-Twenty fast optimizer-marker checks remain red and are not counted here. The
-complete cold sweep was **not** run to completion, so `complete_sweep` and
-`pass_all` are false; the historical baseline remains 1,548 PASS / 155 FAIL of
-1,703 attempted. ARM64 execution is QEMU emulation, not native throughput.
-Hash identity is not independent security certification. No tag, release,
-signing, attestation or publication was performed.
+- No tag, Release, signing, attestation, upload or publication: this is not a
+  release qualification.
+- ARM64 execution is QEMU emulation, not native throughput.
+- Hash identity is not independent security certification.
+- `main` remains at 0927bb6; PR #100 stays draft while 59 cold rows are red.

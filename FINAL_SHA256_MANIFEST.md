@@ -12,17 +12,16 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | .github/actionlint.yaml | 81 | 7e922afd686022afbbbcce265aa00949eb2172d15a8c7052ea7ce0b195121ab8 |
 | .github/workflows/ci.yml | 10676 | 6019643dffb1fd8a4803d6d92b9628bcb0f6f27c5ea1d20962e85c1a594310cc |
 | .github/workflows/crypto-tls.yml | 2777 | 56ee76ddbce13b671491a2d5e0b273bf5581b5cd913fccde6151a7dc9f529680 |
-| .github/workflows/diag-macos.yml | 1439 | 55ad17bad58a8daf8627169915dbab9f81b74a7d48448f1064fb9abc8b49890e |
 | .github/workflows/qualification.yml | 1351 | 199fca2a97283f22ea06348dbe0ed145cb59bcd16b62d553606af3d2f41e0777 |
 | .github/workflows/verify-fleet.yml | 7921 | cc09afe849484ff0e1b1b5ee47e9656a79f518ff54f485c2026725497e9e6a4d |
 | .github/workflows/verify-guest-os.yml | 8785 | e47b29436aaa08b74622f569fce7aaaefa13c60d7c1790011dbe1ba70e71bd4d |
 | .github/workflows/verify-hardware.yml | 4266 | 5783163fe08b9b76cef84572ffb877aefacb83dfb073d57e5226a0c872fd7097 |
 | .gitignore | 735 | 9e52fd08202deb2c6be9880cc2355de13d7ea6ef39493755b297b4ceff9eaf92 |
-| CURRENT_SCOPE.md | 6165 | 30b308bfeccc0414e24b0822bdd08bcb9477f8fe4ea2aefaa609f89d2f30ec21 |
-| FINAL_VERIFICATION_MATRIX.md | 8470 | 5db18a5f46506a7157b8568aa4e034f04141b3dddff55e15c65d68efe86eaf7b |
+| CURRENT_SCOPE.md | 6238 | b15c55a64e93458fc9f614b7752e4ee4c71bb44aeffb31a91ee8cde960fa2839 |
+| FINAL_VERIFICATION_MATRIX.md | 8556 | d976ed844a256ad303e47a43a150ce9bc0c9a6f92f94d054c3d71a1d835ffe97 |
 | LICENSE | 61762 | 96ddab9c057af8f677d8ad1111fae9607d4bd690ee7569c67226252f1858f2f3 |
 | README.md | 6634 | 05956fe230db68ff3aacadcbbc63501ffe1dbe55f32afdd3711d6ea724dd0254 |
-| RELEASE_NOTES.md | 2772 | d2b4b5a524313a7c5eb0b4ffa07a010bd22f179570a168e4290afa22c2c833a9 |
+| RELEASE_NOTES.md | 3849 | 63c25d2e32a1d22490bbed2754ebb14baa278bbac9070e321a920a476eb7613a |
 | bin/sov | 149 | 50daca274e2097f53d0ef4797684a28bb7cd9c7b1050161313ccc98ea08e6676 |
 | bin/sov.arm64 | 15235 | ec0ca61154025e8ed42a8644ac6d11a3dbbab33e8917f40cc1cde0cccb1fae2d |
 | bin/sov.py | 15980 | 98950c6fff425536cf9c59db8470e9cac68d8175f2e25d677cac390495fc3115 |
@@ -430,7 +429,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/operating-systems/sovrenos/syntax.sov | 31358 | fbd04f914659d456cf2083e9fc4a2467dd273751c641db1076bcb94b644c0cda |
 | compilers/operating-systems/sovrenos/syntax_native.sov | 15975 | 035d3f6399791d93d7230de6fbf639ebd3121a2303661ea3346fee1575e8313f |
 | compilers/operating-systems/sovrenos/uscan_native.sov | 5269 | 38693e3b5adfb00a999c90280111b4048800b41cbef6a89b151ab4f5d852b9f3 |
-| compilers/registry.json | 166483 | a4f19f5f868ecea6eae553099bbf9dcca09c5327bd82820fc4e6e7c92cebf359 |
+| compilers/registry.json | 166483 | d7f44f67959dbd72901ad44503753ad267b11627a072fb147319d78bb2b08ba0 |
 | compilers/required-matrix.json | 1758 | 475286f4536a93b20d539332e6c4603c25ee914caecbc8c11e33c8cc41eb4f7a |
 | compilers/shared/body_facts.sov | 4735 | 51441d37457309cc5f2d78c0aff026d1e14fb31b95c0abe1604827dfcd488d60 |
 | compilers/shared/bodyfacts_native.sov | 2934 | ed40e40e4abe591304e371c65f6e369d88960a9f4ed889985712259e7b8abb7d |
@@ -531,7 +530,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | docs/audits/2026-11-29-architecture-upgrade.md | 10637 | a156e819ba1a63477d45192d230566602ded3bb2a59da34add8a6da9cbe31887 |
 | docs/audits/2026-11-29-modular-driver-packs.md | 10032 | 04142486e93246f08583d3dc20bba6fc81593c5d07d2ee6a74bba373f4d4a32d |
 | docs/audits/2026-11-29-post-pr91-qualification.md | 10448 | b3f05b2281f91c2cf47138c555f5ed8fb67a43d3026e48901c955fdf39116ec1 |
-| evidence/final-completion/README.md | 4820 | e40874aabab706c4338264536b1aea386b44b69ce3cab98d0ffcacb71361e59d |
+| evidence/final-completion/README.md | 4688 | da5354684619e260563128126e0823b6f7b84e7b3aa404eb64a51c85243b45bf |
 | evidence/final-completion/e1-array-sum-0.json | 3447 | 8c0d79c45cb86e506dcecf91c507fce2cbc3b960d6fff2da4c87fd690f5d520b |
 | evidence/final-completion/e1-array-sum-1.json | 3446 | 05e6eac3aa7a5131800b55e56863b124f4fe013ae38c5a4faff7790e977fdd10 |
 | evidence/final-completion/e1-array-sum-2.json | 3452 | bf716f2c03ce2516dc7ab91227a6161f4ccccb19dd8dfa3691cec07091843bd1 |
@@ -586,7 +585,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | evidence/final-completion/fleet/windows.bin | 2560 | 51795198c8abbf00a40a6509b962c93dd0eea01340380d01824503d29a645c1d |
 | evidence/final-completion/fleet/windows__store.bin | 20480 | be04aad5fa6ca5596ddbe681c78f8deee419a9a92b966589e277fbf70e93c001 |
 | evidence/final-completion/git-status.txt | 152 | aa8abd18897bc5ddfa077658e5bb775900d838517bd51a9f3e8cc73b69bdcd64 |
-| evidence/final-completion/manifest.json | 30385 | b7f3c1ad19fe13acb30378075080e6785687726049bd5a76fb9bb039f50bd0e8 |
+| evidence/final-completion/manifest.json | 28341 | e791a28e4e316f76c9574123622973efe6ae6dc139e0b03ea07b4a724e8e4595 |
 | evidence/final-completion/master-99be9d6.json | 844064 | 55ceaebc1d33db21ed3f596655398ff0e6977a656626094e24f217dcc71847cd |
 | evidence/final-completion/master-99be9d6.log | 8759 | 4b358b0e08a46acdeab646170083b626f5ee2e567a27451ef59d63b8689c31ea |
 | evidence/final-completion/master-accepted.json | 847724 | 3e2596f7f42dc01ec904cb4d05c861ea7823725f260febc425c92a32be98e998 |
@@ -3580,7 +3579,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/verification/arm64_host.py | 6435 | aae1e7f668dd5e8d9343698aec2b76b30ef9938c455f7573a38fa68b5eefec9c |
 | tools/verification/bounded_python.py | 585 | 0736119721eee33006be77d58637fbf348cbdc4f15b80fa487fa72b2b30103e7 |
 | tools/verification/ci_inputs.py | 3463 | 3cf2595ef6014b4b33ebde56d290adff09f39f9b1809104aa50577922b3b5e6d |
-| tools/verification/common.py | 6924 | 81b5af35c58e0adfffdd869289b4cc03cf7277d4258b6b6dc75e566de6f78690 |
+| tools/verification/common.py | 6956 | c5c4b33a4f5ae79ef01a0de1bb0902807eea6bdb5ba04bc6e6c3975cc2f848c9 |
 | tools/verification/conformance.py | 9181 | d7edb700df808fcd21a6e019bf7bd3920b570da5195785709294d374c44b9ee8 |
 | tools/verification/coordinator.py | 6002 | aa7f12020c7be2b3a4d5445616e4441de90e8443799e36e83d61d8638924c75e |
 | tools/verification/corpus82.py | 10499 | 64fa9d2b7f5975355fe8cd1c515b7d11f9189ddedaeb82be1bddbef2a42bc2bf |
@@ -3598,7 +3597,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/verification/fixtures/sovrenos/protected.sov | 129 | 74c1cd8fe9a90a817fa09a351a8e226e271e12c695f5c1c199966d80528d888a |
 | tools/verification/fixtures/sovrenos/smoke.sov | 91 | 58e380a4e05acbb171007b12d616d466eae6b5a3925a875728318d87131fe4d3 |
 | tools/verification/foreign_guest.py | 13384 | 8811053e551f3313c2d2770467e305451fc6e05c3ec37626a192f50e35515b78 |
-| tools/verification/full_sweep.py | 20106 | 604510b4fbc886ad5560ecac78dadad5fabcedf2b0d5d4cdb8e04b2f99f4980a |
+| tools/verification/full_sweep.py | 20107 | 176b198d6d2d86c8cc9d6a4c96fabf6e90713ae63e9ab03df0b5fa0607fd42c2 |
 | tools/verification/fuzz.py | 2458 | 2b2e75c517bc94fae07470215344fa697397c60ed170522f8c87a2ec6ac7c33c |
 | tools/verification/goose_arm64.py | 1722 | 7b7dd75c374a612045052b8a2d1b9219f55da099b89ce3216f861e1a86cd397c |
 | tools/verification/goose_population.py | 3083 | 44aac2c8a4662c1504e360b65a76b118b0808a1612ff1b223e2b40cc23e0abaa |
@@ -3614,7 +3613,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/verification/library_regressions.py | 5142 | b021d914e24b1df4feb6750d1913325e3d80f26eeaf2a6391921cfc4fe5186ed |
 | tools/verification/library_surface.py | 5912 | 6437ed37a8b62625714ae091cf3bdda3ef2aaa248ed9f42154c241edaf7ed58a |
 | tools/verification/macos_guest.py | 3260 | d7186c8b9189948abaf25bbec0db9c8bca3c044ff43dad460d3c1ffdb9e1617b |
-| tools/verification/master_check.py | 2234 | bfedb82ff87dd8626f18b69db5a7e8893c844f17086104d23906823ae90d0325 |
+| tools/verification/master_check.py | 2250 | 7aa181d2e2faccba73dd4327279b9fde9116a3ce4bb7b67fbf5c0b3a1d8f1675 |
 | tools/verification/menuet_boot.py | 4854 | a33e5b317bc72ec6fbd2f99a638e853636c0acb0fefb02d6c8e2f5d83ac85e3b |
 | tools/verification/native_fleet.py | 10909 | dd97210bf2b05ffcddc0427291df7a9c4b8255314721bc1d7d80f684aa5cd35a |
 | tools/verification/native_loops.py | 3529 | 3f0dfbc04d3ab69b85a4bb77a938ce87a193ec4554ebf7ea6b2a2a016cce0874 |

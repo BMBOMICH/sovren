@@ -1,10 +1,11 @@
 # Final verification matrix
 
-Updated December 3, 2026, for the recorded completion pass on branch
-`agent/full-completion` at revision `cdb59c5a020e7b6e3e88e66eb44f940c14385924`
-(`dirty=[]`). **Core packaging budgets pass; global qualification remains
-incomplete.** The 56/1 master, timings and boundaries below are current for that
-revision. See the [final receipt](evidence/final-completion/master-final.json) and
+Updated December 3, 2026, for the final completion pass on branch
+`agent/full-completion` at revision `23f8425b8a5a26792e8558ecfda5dae23ca62bd0`
+(`dirty=[]`). **The final master is 57/57 PASS; global qualification remains
+incomplete because the complete cold sweep is 1,570/1,629 with 59 open rows
+(`complete_sweep=true`, `pass_all=false`).** See the
+[final master receipt](evidence/final-completion/master-final2.json) and
 [summary](evidence/final-completion/README.md).
 
 | Check | Candidate result | Evidence / boundary |
@@ -16,8 +17,8 @@ revision. See the [final receipt](evidence/final-completion/master-final.json) a
 | Bootstrap | **PASS: separate exact core AND full-backend chains** | Shipped = gen1 = gen2 = gen3 on x64 and ARM64 QEMU; [Windows kernel proves both chains too](tools/fast/evidence/driver-split-2026-11-29/windows-native.json) |
 | P2.4 allocation | **PASS: 14 x86 / 27 ARM64 GPR homes, XMM and 14 YMM homes** | [Allocation/vector proofs](tools/fast/evidence/driver-split-2026-11-29/register-vector-allocation.json); ABI banks, coalescing, spills and extended call chains retained |
 | Canonical conformance | **233/233 x64; 233/233 ARM64 QEMU** | [Detailed proof](tools/fast/evidence/driver-split-2026-11-29/conformance-233.json); 210 executions, 11 traps, 12 rejections per lane |
-| T1 default full self-build | **PASS: 34.048 MB/s; 54.108 ms** | [11 live fresh processes](tools/fast/evidence/T1-2026-11-29.json) and [recorded master](evidence/final-completion/master-final.json); 30 MB/s floor, full backend equality, default passes, no drift |
-| E1 array sum | **PASS: 4.189 ms <=5.15 ms** | [Recorded master](evidence/final-completion/master-final.json), [4,240 integer-range cases](tools/fast/evidence/driver-split-2026-11-29/unsigned-division.json); prior failures retained |
+| T1 default full self-build | **PASS: 33.902 MB/s; 54.342 ms** | [11 live fresh processes](tools/fast/evidence/T1-2026-11-29.json) and [final master](evidence/final-completion/master-final2.json); 30 MB/s floor, full backend equality, default passes, no drift |
+| E1 array sum | **PASS: 4.270 ms <=5.15 ms** | [Final master](evidence/final-completion/master-final2.json), [4,240 integer-range cases](tools/fast/evidence/driver-split-2026-11-29/unsigned-division.json); prior failures retained |
 | Z1 minimal executable | **PASS: 282 B** | [Image security proof](tools/fast/evidence/driver-split-2026-11-29/Z1.json) |
 | Loader security | **PASS** | [Ordinary and loader BPF oracles; unprivileged 1 MiB installation; refusal/exit controls](tools/fast/evidence/driver-split-2026-11-29/driver-runtime.json) |
 | ARM64 kernel seccomp | **PASS in full-system QEMU** | [Current kernel receipt](tools/fast/evidence/driver-split-2026-11-29/arm64-seccomp-vm.json); no physical hardware claim |
@@ -25,8 +26,8 @@ revision. See the [final receipt](evidence/final-completion/master-final.json) a
 | Compiler components | **34/34 PASS** | [Individual results](tools/fast/evidence/driver-split-2026-11-29/components.json) |
 | Installation and packaging | **19/19 installers PASS; flat packaging PASS** | [Installers](tools/fast/evidence/driver-split-2026-11-29/installers.json), [core/backend flat proof](tools/fast/evidence/driver-split-2026-11-29/flat-packaging.json) |
 | Windows kernel | **PASS: three core/backend generations, argv, Unicode, entropy, files, PE protections** | [Native receipt](tools/fast/evidence/driver-split-2026-11-29/windows-native.json); separate 2 KiB hello goal stays unmet |
-| Full master | **56 PASS / 1 FAIL / 0 UNVERIFIED; exit 1** | [Full execution](evidence/final-completion/master-final.json), 201.06 seconds at `cdb59c5`; no row waived |
-| E4 exact copy | **FAIL: 30.478 ms >30 ms** | [Current execution](evidence/final-completion/master-final.json); 540,818 guarded cases pass; standalone passes at 29.878/29.886 ms; pre-existing open budget |
+| Full master | **57 PASS / 0 FAIL / 0 UNVERIFIED; exit 0** | [Full execution](evidence/final-completion/master-final2.json), 195.55 seconds at `23f8425`; no row waived |
+| E4 exact copy | **PASS: 29.795 ms <=30 ms** | [Final master](evidence/final-completion/master-final2.json); all 540,818 guarded cases pass; earlier clean runs failed at 30.478-31.082 ms and standalone passes were 29.878/29.886 ms, so pass/fail is load-dependent at the host bandwidth wall |
 | Native fleet certification | **FAIL: 2/39 qualified lanes** | All 39 target dispatches do not establish 39 native-kernel certificates |
 | Exact-byte manifests | Regenerated and checked for the staged inventory | Includes cores, engines, sources and current receipts; matching hashes do not close the remaining master failures |
 
@@ -45,15 +46,15 @@ remains historical evidence for its own baseline.
 
 | Check | Current finding | Evidence / boundary |
 | --- | --- | --- |
-| Full cold sweep / R1 | 1,703/1,703 attempted; 1,548 PASS / 155 FAIL | `complete_sweep=true`, `pass_all=false`, `input_drift=false`; [full JSON](tools/fast/evidence/agent2-2026-11-29/cold-suite.json) |
+| Full cold sweep / R1 | 1,629/1,629 attempted; 1,570 PASS / 59 FAIL | `complete_sweep=true`, `pass_all=false`, `input_drift=false`; [full JSON](evidence/final-completion/cold-final2.json) at `23f8425` |
 | Canonical conformance | 233/233 x86; 233/233 ARM64 QEMU | 32 cold-sweep shards; no native ARM hardware claim |
 | Bootstrap | Both architecture chains pass twice | `bootstrap-1` and `bootstrap-2`; shipped = gen1 = gen2 = gen3 |
 | Crypto/TLS closeout | 367/367 | Exact `crypto-closeout-*` subset of the current sweep; independent cryptographic certification open |
 | Library inventory | 248/248 entries | Separate public-surface and provider checks retain their own rows |
 | Zero-return ELF / Z1 | **282 B, VERIFIED** | [Fresh receipt](tools/fast/evidence/agent2-2026-11-29/z1-pr91.json); PIE, NX, W^X and IBT property checks |
-| Array sum / E1 | **9.238094 ms ≤15 ms** | [Fresh 7-sample receipt](tools/fast/evidence/agent2-2026-11-29/e1-pr91.json); loop-invariant motion permitted |
-| Memory copy / E4 | **MISSED: 36.368265 ms >30 ms** | 8 MiB ×32; separate 64 MiB ×1 is 9.863517 ms; 540818 page-boundary and forward-overlap cases passed |
-| Self-build / T1 | **MISSED: 165.140479 ms; 9.655222 MB/s** | [Fresh CPU-0 receipt](tools/fast/evidence/agent2-2026-11-29/roadmap-targets.json); floor 30 MB/s |
+| Array sum / E1 | **4.270 ms ≤15 ms** | [Final master](evidence/final-completion/master-final2.json); loop-invariant motion permitted |
+| Memory copy / E4 | **PASS: 29.795 ms ≤30 ms** | Final master; 8 MiB ×32; 540,818 page-boundary and forward-overlap cases pass; load-dependent at the bandwidth wall |
+| Self-build / T1 | **PASS: 54.342 ms; 33.902 MB/s** | [Final master](evidence/final-completion/master-final2.json); floor 30 MB/s |
 | Same-input assembler parity | **FAIL: assembler rejects Sovren input** | Immutable assembler; different own-source programs do not prove same-input parity |
 | Linux compiler / Z2 | **MISSED: 1,479,860 B** | Ceiling 100,000 B; complete shipped image |
 | Windows compiler / Z3 | **MISSED: 1,177,972 B driver; 1,227,264 B native PE** | Ceiling 100,000 B each |

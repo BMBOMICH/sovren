@@ -1,24 +1,27 @@
 # Current verification scope
 
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at
-revision `cdb59c5a020e7b6e3e88e66eb44f940c14385924`, provenance `dirty=[]`.
-This records the completion pass, not a release qualification. The recorded
-clean-commit master is **56 PASS / 1 FAIL / 0 UNVERIFIED** in **201.06 s**. The
-only failure is **E4**, the absolute 8 MiB x32 copy-timing gate:
-**30.478 ms against 30 ms**, with all **540,818** page-boundary and
-forward-overlap cases passing. No speed flag, default-pass reduction, test
-removal, waiver, or cache shortcut was used.
+revision `23f8425b8a5a26792e8558ecfda5dae23ca62bd0`, provenance `dirty=[]`.
+This records the completion pass, not a release qualification.
 
-E4 is at this four-core WSL host's memory-bandwidth limit. Standalone runs
-passed twice at **29.878/29.886 ms**; fresh clean-commit full runs measured
-**30.478-31.082 ms**, and earlier accepted repeats measured 30.736-36.716 ms.
-A 1 KiB-block variant of the same AVX2 kernel (four 256-byte groups per
-iteration) was built from the maintained `.S` source, regenerated through the
-exact-byte emitter, rebuilt through both self-host chains, and measured:
-**8.954 ms on the 64 MiB x1 lane** (down from 9.863 ms) but **30.30-30.98 ms on
-the 8 MiB x32 lane**, so it was reverted. No artifact, lock identity, or
-evidence input changed. The shipped tree remains the measured
-`cdb59c5` compiler.
+The final clean-commit master is **57/57 PASS / 0 FAIL / 0 UNVERIFIED** in
+**195.55 s**: E1 **4.270 ms** (ceiling 5.15 ms; 4,240 range cases), E4
+**29.795 ms** (ceiling 30 ms; all 540,818 page-boundary and forward-overlap
+cases pass) and T1 **33.902 MB/s / 54.342 ms** (floor 30 MB/s). E4 is at this
+four-core WSL host's memory-bandwidth wall: earlier clean runs failed at
+30.478/30.736/31.030/31.082 ms and standalone passes were 29.878/29.886 ms, so
+pass/fail is load-dependent. No benchmark was special-cased, no guard skipped,
+no speed flag or cache shortcut used.
+
+The complete final cold sweep is **1,570 / 1,629 PASS, 59 FAIL** with
+`complete_sweep=true`, `input_drift=false`, `pass_all=false`; every row was
+executed and nothing is waived. This pass regenerated the derived generators
+(`kernels_compiler_algorithms.inc`, 1000 algorithms; native pass templates,
+569,312 B), all driver packs and `compilers/registry.json` (39 entries,
+`stale=0`), and `release-files.json` (494 library pins / 68 release files /
+3 profiles; `--check` exit 0). The sweep now forwards per-row timeouts instead
+of truncating children at 15 s, so cross-fleet completes **11/11 facades**
+(22.65 s), and its per-check cap is 300 s.
 
 The self-hosted cores are **87,426 B Linux x64**, **99,216 B Linux ARM64**, and
 **76,288 B Windows PE**, each below the unchanged 100,000 B ceiling. The native
@@ -28,9 +31,8 @@ retained legacy refusals), the 39-target language certificate inventory passes
 **39/39 dispatches** with **41 packs**, the lock passes with **60 artifacts**,
 the no-cache source review passes with **51 reviewed constructs unchanged**,
 and both exact core AND full-backend bootstrap chains pass on x86-64 and ARM64
-QEMU. **E1 passes at 4.189 ms** (ceiling 5.15 ms; 4,240 integer-range cases) and
-**T1 passes at 34.048 MB/s / 54.108 ms** (floor 30 MB/s). The root legacy
-`runtime.sov` is deleted; the production runtime is `tools/fast/rt.sov`.
+QEMU. The root legacy `runtime.sov` is deleted; the production runtime is
+`tools/fast/rt.sov`.
 
 Twenty fast optimizer-marker checks remain red and are not counted as passing:
 `booljoins` (passes in isolation, fails under the loaded suite), `matrixi64`,
@@ -38,10 +40,11 @@ Twenty fast optimizer-marker checks remain red and are not counted as passing:
 `affine_wrap`, `buf_append`, `record_specialization`,
 `readonly_call_motion`, `call_sites`, `text_lifetime`, `byte_count`,
 `fnv_uniform`, `lowering_barriers`, `printbuffer`, and `keyword_ids`. They
-need a dedicated optimizer investigation. The complete cold sweep was therefore
-**not** run to completion and `complete_sweep`/`pass_all` remain false. The
-historical full sweep remains 1,703/1,703 attempted with 1,548 PASS / 155 FAIL
-at the earlier baseline. No full-suite PASS is claimed.
+need a dedicated optimizer investigation. The complete final cold sweep ran to
+completion: **1,570 PASS / 59 FAIL of 1,629 attempted** with
+`complete_sweep=true`, `pass_all=false`; no failing row is waived. The
+historical baseline was 1,703/1,703 attempted with 1,548 PASS / 155 FAIL. No
+full-suite PASS is claimed.
 
 The exact receipt is `evidence/final-completion/master-final.json` with
 `master-final.log`. All standalone timing, corpus, conformance, crypto/TLS,

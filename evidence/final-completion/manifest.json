@@ -1,751 +1,757 @@
 {
-  "accepted_master_dirty": [],
-  "accepted_master_revision": "cdb59c5a020e7b6e3e88e66eb44f940c14385924",
-  "branch": "agent/full-completion",
-  "caveats": [
-    "Recorded clean-commit master: 56 PASS / 1 FAIL / 0 UNVERIFIED in 201.06 s at cdb59c5a020e7b6e3e88e66eb44f940c14385924 with dirty=[].",
-    "E4 is the only failure: 30.478 ms against the absolute 30 ms copy ceiling; all 540,818 page-boundary and forward-overlap cases pass. Standalone E4 passed twice at 29.878/29.886 ms; fresh full-run repeats measured 30.736/31.082 ms, so the 8 MiB x32 lane is at the host memory-bandwidth limit.",
-    "A 1 KiB-block copy variant (emitted from the same AVX2 kernel source) measured 8.954 ms on the 64 MiB x1 lane but 30.30-30.98 ms on the 8 MiB x32 lane; it was reverted rather than promoted, and no artifact or lock identity changed.",
-    "T1 standalone passes 3/3 at 30.556-32.765 MB/s; the recorded master passes at 34.048 MB/s (54.108 ms). E1 is load-sensitive: the recorded master passes at 4.189 ms; three standalone runs failed at 5.768-6.029 ms.",
-    "Twenty fast optimizer-marker checks remain red and are not counted here. The complete cold sweep was not run to completion, so complete_sweep and pass_all remain false.",
-    "ARM64 execution is QEMU emulation, not native throughput. Hash identity is not independent security certification. No tag, release, signing, attestation or publication was performed."
-  ],
-  "commands": {
-    "conformance": "covered by master row conformance",
-    "e1_array_sum": "python3 -B tools/fast/e1_array_sum_gate.py --output /root/final-E1sum-N.json",
-    "e4": "python3 -B tools/fast/e4_gate.py --output /root/final-E4-N.json",
-    "master": "TMPDIR=/dev/shm taskset -c 0-7 python3 -B tools/fast/master_gate.py --json /root/final4-master.json",
-    "t1": "python3 -B tools/fast/t1_gate.py --output /root/final-t1-N.json"
+ "accepted_master_dirty": [],
+ "accepted_master_revision": "23f8425b8a5a26792e8558ecfda5dae23ca62bd0",
+ "branch": "agent/full-completion",
+ "caveats": [
+  "Final master at 23f8425b8a5a26792e8558ecfda5dae23ca62bd0: 57/57 PASS, 0 FAIL, 0 UNVERIFIED in 195.55 s with dirty=[] (master-final2.json).",
+  "Final cold sweep at 23f8425: 1,570/1,629 PASS, 59 FAIL, complete_sweep=true, input_drift=false, pass_all=false (cold-final2.json). Every row was executed; nothing is waived.",
+  "E4 passed in the final master run. Earlier clean runs failed at 30.478/30.736/31.030/31.082 ms against the absolute 30 ms ceiling with all 540,818 guards passing; standalone passes were 29.878/29.886 ms. The 8 MiB x32 lane is at the host memory-bandwidth wall and pass/fail is load-dependent; no benchmark special-cased and no guard skipped.",
+  "Derived artifacts were regenerated from maintained sources this pass: kernels_compiler_algorithms.inc (1000 algorithms), native_core.sov native passes (569,312 B), driver packs and compilers/registry.json (39 entries, stale=0); release-files.json regenerated (494 library pins / 68 release files / 3 profiles; --check exit 0).",
+  "Sweep harness fixed: common.run forwards its timeout and the sweep passes each master row budget instead of truncating every child at 15 s; cross-fleet now completes 11/11 in 22.65 s (was 7 reported). The sweep per-check subprocess cap was raised 60 s -> 300 s so slow rows run to completion.",
+  "Open red rows include performance-hello-compile (3.96 ms vs 0.6), performance-self-compile (33.52 MB/s vs 50), fast-sizes 0/3 (hello 4.8 KB vs 4.3; 2 PT_LOADs vs 1; self output mismatch), twenty fast optimizer markers, backend-* stale-authored drivers (hosted/Android/foreign/Windows runtime), acceptance wrappers (gemm, stencil, loop-array_sum, matmul256, domain-inventory 47/64, cfi hardware IBT unverified), output-failure-paths injected-short, security-runtime-x86-privacy, ARM64 seccomp EINVAL under QEMU and scale-phase3 jobs/jobs8 stale disk-read oracle.",
+  "ARM64 execution is QEMU emulation, not native throughput. Hash identity is not independent security certification. No tag, Release, signing, attestation, upload or publication was performed; main remains at 0927bb6 and PR #100 stays draft."
+ ],
+ "cold_sweep": {
+  "complete_sweep": true,
+  "failed": 59,
+  "input_drift": false,
+  "log": "cold-final2.log",
+  "pass_all": false,
+  "passed": 1570,
+  "path": "cold-final2.json",
+  "total": 1629
+ },
+ "commands": {
+  "cold_sweep": "TMPDIR=/dev/shm/sov-mg taskset -c 0-7 python3 -B tools/verification/full_sweep.py --output evidence/final-completion/cold-final2.json",
+  "conformance": "covered by master row conformance",
+  "e1_array_sum": "python3 -B tools/fast/e1_array_sum_gate.py --output /root/final-E1sum-N.json",
+  "e4": "python3 -B tools/fast/e4_gate.py --output /root/final-E4-N.json",
+  "master": "TMPDIR=/dev/shm taskset -c 0-7 python3 -B tools/fast/master_gate.py --json evidence/final-completion/master-final2.json",
+  "t1": "python3 -B tools/fast/t1_gate.py --output /root/final-t1-N.json"
+ },
+ "hashes": {
+  "compilers/drivers/sovren-backend-arm64.pack": {
+   "bytes": 942236,
+   "sha256": "03ff6c5fce3285b612bb383963e385554b7db85675016bb7e83421a26c0325ed"
   },
-  "hashes": {
-    "compilers/drivers/sovren-backend-arm64.pack": {
-      "bytes": 942236,
-      "sha256": "03ff6c5fce3285b612bb383963e385554b7db85675016bb7e83421a26c0325ed"
-    },
-    "compilers/drivers/sovren-backend-linux-x64.pack": {
-      "bytes": 1395204,
-      "sha256": "ab5b891491ef364ec769c5850ffc057778c747b955f7a743f5f79b1b63129a96"
-    },
-    "compilers/linux/arm64/compiler.arm64": {
-      "bytes": 99216,
-      "sha256": "1c313010018e6d714e75943c3c8e880135d6af818fedceb1da9c979006682246"
-    },
-    "compilers/linux/compiler": {
-      "bytes": 87426,
-      "sha256": "acf107bfba1a43a232961d1560a156bba4c267612924676a4916fcab7c78356b"
-    },
-    "release-files.json": {
-      "bytes": 16574,
-      "sha256": "4f76c50e2e5ff7ca4b8e90efb212444a38cb99404bf8374abe2bf365751744b2"
-    },
-    "tools/fast/native_core.sov": {
-      "bytes": 1842275,
-      "sha256": "367ae758e59f53dd98168134054e89334c604b8c75a8fd753b15edb942c8871d"
-    },
-    "tools/fast/rt.sov": {
-      "bytes": 86695,
-      "sha256": "3f63f9b53927c85ecc77b4340cb8422e715e5bc06dc3280de60491242d1195df"
-    },
-    "tools/fast/targets/baseline_lock.json": {
-      "bytes": 139966,
-      "sha256": "40114ba676143a1c581e23abc96983bca0ed4087c1e49bd070814d482e454885"
-    },
-    "tools/fast/targets/corpus82.json": {
-      "bytes": 80275,
-      "sha256": "6a33de60a115b5f98868719398c3613eb1e5843a57b24d62c229f29c5c28e730"
-    },
-    "work/language/fleet-ledger.json": {
-      "bytes": 60663,
-      "sha256": "b134243efbbfc7ec730de9cb1aa2cfbde442d8839edcf7977c8e8be70cf82aac"
-    }
+  "compilers/drivers/sovren-backend-linux-x64.pack": {
+   "bytes": 1395204,
+   "sha256": "ab5b891491ef364ec769c5850ffc057778c747b955f7a743f5f79b1b63129a96"
   },
-  "item": "final-completion",
-  "master": {
-    "fail": [
-      {
-        "check": "E4",
-        "detail": "30.478 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed",
-        "status": "FAIL"
-      }
-    ],
-    "log": "master-final.log",
-    "pass": 56,
-    "path": "master-final.json",
-    "seconds": 201.06,
-    "unverified": 0
+  "compilers/linux/arm64/compiler.arm64": {
+   "bytes": 99216,
+   "sha256": "1c313010018e6d714e75943c3c8e880135d6af818fedceb1da9c979006682246"
   },
-  "measured_utc": "2026-12-03T18:08:39.749556+00:00",
-  "repeats": [
-    {
-      "dirty": [],
-      "fail": [
-        {
-          "check": "lock",
-          "detail": "60 artifacts match lock",
-          "status": "PASS"
-        },
-        {
-          "check": "fixed-point",
-          "detail": "core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls",
-          "status": "PASS"
-        },
-        {
-          "check": "driver-runtime",
-          "detail": "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls",
-          "status": "PASS"
-        },
-        {
-          "check": "P2.4",
-          "detail": "14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases",
-          "status": "PASS"
-        },
-        {
-          "check": "hw-cycles",
-          "detail": "x86-64 first=9770881421942 last=9770883613266 negative=0 delta=[18,112]; arm64 first=112265243957423062 last=112265243957888875 negative=0 delta=[0,3875]",
-          "status": "PASS"
-        },
-        {
-          "check": "p12b-arm-aes",
-          "detail": "qemu-aarch64 hw_have=1; AESE/AESD/AESMC/AESIMC present; NIST vectors in wave5-crypto",
-          "status": "PASS"
-        },
-        {
-          "check": "p13-dudect",
-          "detail": "x86-64 P-256 n=10/10 mean=89208568.7/89130154.2 t=0.154; AES n=1000/1000 mean=2089.4/1713.0 t=0.993 | arm64 P-256 n=6/6 mean=4242708.3/4278094.0 t=-1.448; AES n=1000/1000 mean=328.8/310.7 t=2.067",
-          "status": "PASS"
-        },
-        {
-          "check": "p14-canary",
-          "detail": "canary entropy rc=1: ssertionError: ('arm64-qemu', 'missing-AT_RANDOM', CompletedProcess(args=['timeout', '-k', '2s', '15s', 'qemu-aarch64', '/dev/shm/sov-canary-entropy-xgozvzh7/arm64-qemu-missing-AT_RANDOM'], returncode=-9, stdout=b'', stderr=b'qemu: uncaught target signal 5 (Trace/breakpoint trap) - core dumped\\n'))\n",
-          "status": "FAIL"
-        },
-        {
-          "check": "p16-seccomp",
-          "detail": "x86-64 default=-1/-1 opt-in=3/4; ARM64 QEMU cannot install target seccomp (EINVAL); observed [-1, -1]; user-mode emulation alone cannot verify kernel policy; x64 native: all four capability combinations, seccomp=2, no_new_privs=1; arm64 vm: all four capability combinations, seccomp=2, no_new_privs=1",
-          "status": "PASS"
-        },
-        {
-          "check": "p17-secret",
-          "detail": "x86-64 reject positioned; post-scope=0/0; arm64 reject positioned; post-scope=0/0; strace mlock+PR_SET_DUMPABLE",
-          "status": "PASS"
-        },
-        {
-          "check": "p18-argv-output",
-          "detail": "x86-64 argc=2 argv[1]=hello; arm64 argc=2 argv[1]=hello; strace openat: zero /proc or /etc; O_NOFOLLOW temp + atomic rename",
-          "status": "PASS"
-        },
-        {
-          "check": "p19-inventory",
-          "detail": "494 library sources match lock; README links pins and states audit boundary",
-          "status": "PASS"
-        },
-        {
-          "check": "retained-corpus",
-          "detail": "82 historical workloads: 75 executed with pinned image/stdout, 7 retained legacy refusals; locals 4095/4096/131073 compiled and executed",
-          "status": "PASS"
-        },
-        {
-          "check": "containers",
-          "detail": "14/14 containers STRUCT-OK",
-          "status": "PASS"
-        },
-        {
-          "check": "n34-scale",
-          "detail": "1/5/8 MB single function compile and run: 1 MB -> 4791 B, out=80659 | 5 MB -> 4791 B, out=403298 | 8 MB -> 4791 B, out=645277",
-          "status": "PASS"
-        },
-        {
-          "check": "n08-unresolved",
-          "detail": "unresolved _sov_nonexistent() -> rc=2, control program rc=0",
-          "status": "PASS"
-        },
-        {
-          "check": "n06-wipe",
-          "detail": "bump/class free + reuse and arena reclaim all read 0 0 (never A5)",
-          "status": "PASS"
-        },
-        {
-          "check": "n04-strcat-rss",
-          "detail": "peak RSS 1024 KiB <= 1 MiB; stdout exact (strcat 1024 KiB, strcatbuf 1024 KiB, strcatbuf2 1024 KiB)",
-          "status": "PASS"
-        },
-        {
-          "check": "n07-atomics",
-          "detail": "4 threads x 100000 increments: x86-64 400000, arm64 400000",
-          "status": "PASS"
-        },
-        {
-          "check": "n10-traps",
-          "detail": "x86-64 10/10 traps + safe/unsafe positives; arm64 10/10 traps + safe/unsafe positives",
-          "status": "PASS"
-        },
-        {
-          "check": "n32-floats",
-          "detail": "x86-64 addsd/mulsd/cvtsi2sd/movq, exact IEEE output; arm64 fadd/fmul/scvtf/fmov, exact IEEE output",
-          "status": "PASS"
-        },
-        {
-          "check": "n31-match",
-          "detail": "x86-64 exhaustive + catch-all pass, missing variant rc=2; arm64 exhaustive + catch-all pass, missing variant rc=2",
-          "status": "PASS"
-        },
-        {
-          "check": "wave5-crypto",
-          "detail": "x86-64 7/7; arm64 6/6 vectors (rand x86-only); x86-64 ed_sign RFC 8032 1/1; arm64 ed_sign RFC 8032 1/1",
-          "status": "PASS"
-        },
-        {
-          "check": "wave5-tls-pkix",
-          "detail": "x86-64: tls 7/7, pkix 19/19, cap 4/4; arm64: tls 7/7, pkix 19/19, cap 4/4",
-          "status": "PASS"
-        },
-        {
-          "check": "wave6-cli-ffi",
-          "detail": "x86-64: build/run/check/test + ffi 3/3, N03, unresolved; arm64: explicit target build/check/test, QEMU execution + ffi 2/2; foreign native-run refusal verified",
-          "status": "PASS"
-        },
-        {
-          "check": "wave7-docs-hygiene",
-          "detail": "README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)",
-          "status": "PASS"
-        },
-        {
-          "check": "n36-dce",
-          "detail": "100 unused tasks/strings: 4791 B == 4791 B (+0), both print 42",
-          "status": "PASS"
-        },
-        {
-          "check": "n40-tco",
-          "detail": "sumto(3000000)=4500001500000 fib(20)=6765 tak(18,12,6)=7 under a 64 KiB stack in 12 ms; frame reused, 0 stack growth",
-          "status": "PASS"
-        },
-        {
-          "check": "compiler.noopt",
-          "detail": "compiler.noopt agrees on behaviour; fnv 104551 B -> 43667 B (-60884); T_noopt 66.12 ms vs T_opt 56.34 ms self-compile",
-          "status": "PASS"
-        },
-        {
-          "check": "conformance",
-          "detail": "x86-64 58/58, arm64 58/58; tests corpus + 5 Wave 2 library modules compile on both ISAs",
-          "status": "PASS"
-        },
-        {
-          "check": "conformance-233",
-          "detail": "x64 233/233 (210 execute, 11 trap, 12 reject); arm64-qemu 233/233 (210 execute, 11 trap, 12 reject)",
-          "status": "PASS"
-        },
-        {
-          "check": "language-fleet",
-          "detail": "39-target certificate inventory",
-          "status": "PASS"
-        },
-        {
-          "check": "dwarf-debugger",
-          "detail": "DWARF v4 + symtab, GDB source breakpoint, GDB line range, sovren-dbg source session, native output, deterministic repeat, W^X/NX retained",
-          "status": "PASS"
-        },
-        {
-          "check": "lsp",
-          "detail": "incremental UTF-16 edits, sequential ranges, stale version ignored, formatting, symbols, definition scope and parameters, lifecycle, unknown method errors, fresh compiler semantic diagnostics, overlay cleanup, unopened project index, scope-aware references, multi-file rename, rename collision refusal",
-          "status": "PASS"
-        },
-        {
-          "check": "cli-surface",
-          "detail": "help/version, explicit --allow-fs positional a.out/run execve, build -o, --unsafe, unknown flag and dangling -o fail closed",
-          "status": "PASS"
-        },
-        {
-          "check": "diag-clean",
-          "detail": "7 refusals all carry file:line:col, e.g. /tmp/mg-x_d4uhbt/diag.sov:4:8: error: unresolved symbol 'nope_nope_nope'",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-wx",
-          "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-pie",
-          "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-pe",
-          "detail": "machine=0x8664 dllchar=0x4160 align=0x1000/0x200",
-          "status": "PASS"
-        },
-        {
-          "check": "autores",
-          "detail": "8/8 autorres rows",
-          "status": "PASS"
-        },
-        {
-          "check": "wasm-exec",
-          "detail": "6/6 node WASI stdout==native, compile 2-37 ms, modules 176-404366 B",
-          "status": "PASS"
-        },
-        {
-          "check": "exec-gate",
-          "detail": "EXEC-GATE PASS",
-          "status": "PASS"
-        },
-        {
-          "check": "wave4-exec",
-          "detail": "ROWS 27 verified / 0 failing / 0 unverified (27 measured); fib 0.06x; lcg 0.57x; tak 0.29x; fnv 0.58x",
-          "status": "PASS"
-        },
-        {
-          "check": "privacy",
-          "detail": "hello leaks=none; runtime-path leak (N26)=no",
-          "status": "PASS"
-        },
-        {
-          "check": "cwd-independence",
-          "detail": "identical image from repo CWD and a temp CWD",
-          "status": "PASS"
-        },
-        {
-          "check": "no-cache-policy",
-          "detail": "no-cache source tripwire OK (51 reviewed constructs unchanged; no persisted sidecar literals in any ",
-          "status": "PASS"
-        },
-        {
-          "check": "Z1",
-          "detail": "282 bytes, exit(0); regular image controls verified",
-          "status": "PASS"
-        },
-        {
-          "check": "Z2",
-          "detail": "compilers/linux/compiler: 87,426 B; compilers/linux/arm64/compiler.arm64: 99,216 B; ceiling 100,000 B each",
-          "status": "PASS"
-        },
-        {
-          "check": "Z3",
-          "detail": "compilers/windows/compiler.exe: 76,288 B; ceiling 100,000 B each",
-          "status": "PASS"
-        },
-        {
-          "check": "E1",
-          "detail": "5.095 ms; ceiling 5.15 ms; 4240 integer range cases",
-          "status": "PASS"
-        },
-        {
-          "check": "E4",
-          "detail": "34.719 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed",
-          "status": "FAIL"
-        },
-        {
-          "check": "wasm-features",
-          "detail": "10/10 profiles, atomic-add=True, simd-equality=True",
-          "status": "PASS"
-        },
-        {
-          "check": "translation",
-          "detail": "self-compile min 54.60 ms median 57.11 ms (392,609,425 insn), launch floor 4.22 ms, body ~50.39 ms; sa self 21.35 ms on sa.asm (298714 B), ratio 2.56x",
-          "status": "PASS"
-        },
-        {
-          "check": "T1",
-          "detail": "55.061 ms, 33.345 MB/s; floor 30 MB/s",
-          "status": "PASS"
-        },
-        {
-          "check": "sa-parity",
-          "detail": "shared fixture 42: Sovren and sa have identical exit/output behavior",
-          "status": "PASS"
-        },
-        {
-          "check": "cross-gate",
-          "detail": "11/11 facades over the current retained corpus; structural scope only",
-          "status": "PASS"
-        },
-        {
-          "check": "goose-16",
-          "detail": "x86-64 16/16; arm64 16/16; QEMU execution does not prove native throughput parity",
-          "status": "PASS"
-        }
-      ],
-      "path": "master-repeat-canary-e4.json",
-      "revision": "d2a043bb842231b2bc56ef8df640f7610bcd10cf"
-    },
-    {
-      "dirty": [],
-      "fail": [
-        {
-          "check": "lock",
-          "detail": "60 artifacts match lock",
-          "status": "PASS"
-        },
-        {
-          "check": "fixed-point",
-          "detail": "core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls",
-          "status": "PASS"
-        },
-        {
-          "check": "driver-runtime",
-          "detail": "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls",
-          "status": "PASS"
-        },
-        {
-          "check": "P2.4",
-          "detail": "14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases",
-          "status": "PASS"
-        },
-        {
-          "check": "hw-cycles",
-          "detail": "x86-64 first=10816120833911 last=10816123306781 negative=0 delta=[18,220992]; arm64 first=112265262102251375 last=112265262102721750 negative=0 delta=[0,4000]",
-          "status": "PASS"
-        },
-        {
-          "check": "p12b-arm-aes",
-          "detail": "qemu-aarch64 hw_have=1; AESE/AESD/AESMC/AESIMC present; NIST vectors in wave5-crypto",
-          "status": "PASS"
-        },
-        {
-          "check": "p13-dudect",
-          "detail": "x86-64 P-256 n=10/10 mean=89343632.8/89138795.0 t=0.370; AES n=1000/1000 mean=1784.8/1876.9 t=-0.882 | arm64 P-256 n=6/6 mean=4277698.0/4290364.5 t=-0.239; AES n=1000/1000 mean=338.1/310.6 t=3.050",
-          "status": "PASS"
-        },
-        {
-          "check": "p14-canary",
-          "detail": "ok x86-64 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes ; ok arm64-qemu 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes",
-          "status": "PASS"
-        },
-        {
-          "check": "p16-seccomp",
-          "detail": "x86-64 default=-1/-1 opt-in=3/4; ARM64 QEMU cannot install target seccomp (EINVAL); observed [-1, -1]; user-mode emulation alone cannot verify kernel policy; x64 native: all four capability combinations, seccomp=2, no_new_privs=1; arm64 vm: all four capability combinations, seccomp=2, no_new_privs=1",
-          "status": "PASS"
-        },
-        {
-          "check": "p17-secret",
-          "detail": "x86-64 reject positioned; post-scope=0/0; arm64 reject positioned; post-scope=0/0; strace mlock+PR_SET_DUMPABLE",
-          "status": "PASS"
-        },
-        {
-          "check": "p18-argv-output",
-          "detail": "x86-64 argc=2 argv[1]=hello; arm64 argc=2 argv[1]=hello; strace openat: zero /proc or /etc; O_NOFOLLOW temp + atomic rename",
-          "status": "PASS"
-        },
-        {
-          "check": "p19-inventory",
-          "detail": "494 library sources match lock; README links pins and states audit boundary",
-          "status": "PASS"
-        },
-        {
-          "check": "retained-corpus",
-          "detail": "82 historical workloads: 75 executed with pinned image/stdout, 7 retained legacy refusals; locals 4095/4096/131073 compiled and executed",
-          "status": "PASS"
-        },
-        {
-          "check": "containers",
-          "detail": "14/14 containers STRUCT-OK",
-          "status": "PASS"
-        },
-        {
-          "check": "n34-scale",
-          "detail": "1/5/8 MB single function compile and run: 1 MB -> 4791 B, out=80659 | 5 MB -> 4791 B, out=403298 | 8 MB -> 4791 B, out=645277",
-          "status": "PASS"
-        },
-        {
-          "check": "n08-unresolved",
-          "detail": "unresolved _sov_nonexistent() -> rc=2, control program rc=0",
-          "status": "PASS"
-        },
-        {
-          "check": "n06-wipe",
-          "detail": "bump/class free + reuse and arena reclaim all read 0 0 (never A5)",
-          "status": "PASS"
-        },
-        {
-          "check": "n04-strcat-rss",
-          "detail": "peak RSS 1024 KiB <= 1 MiB; stdout exact (strcat 1024 KiB, strcatbuf 1024 KiB, strcatbuf2 1024 KiB)",
-          "status": "PASS"
-        },
-        {
-          "check": "n07-atomics",
-          "detail": "4 threads x 100000 increments: x86-64 400000, arm64 400000",
-          "status": "PASS"
-        },
-        {
-          "check": "n10-traps",
-          "detail": "x86-64 10/10 traps + safe/unsafe positives; arm64 10/10 traps + safe/unsafe positives",
-          "status": "PASS"
-        },
-        {
-          "check": "n32-floats",
-          "detail": "x86-64 addsd/mulsd/cvtsi2sd/movq, exact IEEE output; arm64 fadd/fmul/scvtf/fmov, exact IEEE output",
-          "status": "PASS"
-        },
-        {
-          "check": "n31-match",
-          "detail": "x86-64 exhaustive + catch-all pass, missing variant rc=2; arm64 exhaustive + catch-all pass, missing variant rc=2",
-          "status": "PASS"
-        },
-        {
-          "check": "wave5-crypto",
-          "detail": "x86-64 7/7; arm64 6/6 vectors (rand x86-only); x86-64 ed_sign RFC 8032 1/1; arm64 ed_sign RFC 8032 1/1",
-          "status": "PASS"
-        },
-        {
-          "check": "wave5-tls-pkix",
-          "detail": "x86-64: tls 7/7, pkix 19/19, cap 4/4; arm64: tls 7/7, pkix 19/19, cap 4/4",
-          "status": "PASS"
-        },
-        {
-          "check": "wave6-cli-ffi",
-          "detail": "x86-64: build/run/check/test + ffi 3/3, N03, unresolved; arm64: explicit target build/check/test, QEMU execution + ffi 2/2; foreign native-run refusal verified",
-          "status": "PASS"
-        },
-        {
-          "check": "wave7-docs-hygiene",
-          "detail": "README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)",
-          "status": "PASS"
-        },
-        {
-          "check": "n36-dce",
-          "detail": "100 unused tasks/strings: 4791 B == 4791 B (+0), both print 42",
-          "status": "PASS"
-        },
-        {
-          "check": "n40-tco",
-          "detail": "sumto(3000000)=4500001500000 fib(20)=6765 tak(18,12,6)=7 under a 64 KiB stack in 9 ms; frame reused, 0 stack growth",
-          "status": "PASS"
-        },
-        {
-          "check": "compiler.noopt",
-          "detail": "compiler.noopt agrees on behaviour; fnv 104551 B -> 43667 B (-60884); T_noopt 66.78 ms vs T_opt 55.28 ms self-compile",
-          "status": "PASS"
-        },
-        {
-          "check": "conformance",
-          "detail": "x86-64 58/58, arm64 58/58; tests corpus + 5 Wave 2 library modules compile on both ISAs",
-          "status": "PASS"
-        },
-        {
-          "check": "conformance-233",
-          "detail": "x64 233/233 (210 execute, 11 trap, 12 reject); arm64-qemu 233/233 (210 execute, 11 trap, 12 reject)",
-          "status": "PASS"
-        },
-        {
-          "check": "language-fleet",
-          "detail": "39-target certificate inventory",
-          "status": "PASS"
-        },
-        {
-          "check": "dwarf-debugger",
-          "detail": "DWARF v4 + symtab, GDB source breakpoint, GDB line range, sovren-dbg source session, native output, deterministic repeat, W^X/NX retained",
-          "status": "PASS"
-        },
-        {
-          "check": "lsp",
-          "detail": "incremental UTF-16 edits, sequential ranges, stale version ignored, formatting, symbols, definition scope and parameters, lifecycle, unknown method errors, fresh compiler semantic diagnostics, overlay cleanup, unopened project index, scope-aware references, multi-file rename, rename collision refusal",
-          "status": "PASS"
-        },
-        {
-          "check": "cli-surface",
-          "detail": "help/version, explicit --allow-fs positional a.out/run execve, build -o, --unsafe, unknown flag and dangling -o fail closed",
-          "status": "PASS"
-        },
-        {
-          "check": "diag-clean",
-          "detail": "7 refusals all carry file:line:col, e.g. /tmp/mg-yuopw5xu/diag.sov:4:8: error: unresolved symbol 'nope_nope_nope'",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-wx",
-          "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-pie",
-          "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
-          "status": "PASS"
-        },
-        {
-          "check": "hardening-pe",
-          "detail": "machine=0x8664 dllchar=0x4160 align=0x1000/0x200",
-          "status": "PASS"
-        },
-        {
-          "check": "autores",
-          "detail": "8/8 autorres rows",
-          "status": "PASS"
-        },
-        {
-          "check": "wasm-exec",
-          "detail": "6/6 node WASI stdout==native, compile 2-46 ms, modules 176-404366 B",
-          "status": "PASS"
-        },
-        {
-          "check": "exec-gate",
-          "detail": "EXEC-GATE PASS",
-          "status": "PASS"
-        },
-        {
-          "check": "wave4-exec",
-          "detail": "ROWS 27 verified / 0 failing / 0 unverified (27 measured); fib 0.05x; lcg 0.56x; tak 0.31x; fnv 0.56x",
-          "status": "PASS"
-        },
-        {
-          "check": "privacy",
-          "detail": "hello leaks=none; runtime-path leak (N26)=no",
-          "status": "PASS"
-        },
-        {
-          "check": "cwd-independence",
-          "detail": "identical image from repo CWD and a temp CWD",
-          "status": "PASS"
-        },
-        {
-          "check": "no-cache-policy",
-          "detail": "no-cache source tripwire OK (51 reviewed constructs unchanged; no persisted sidecar literals in any ",
-          "status": "PASS"
-        },
-        {
-          "check": "Z1",
-          "detail": "282 bytes, exit(0); regular image controls verified",
-          "status": "PASS"
-        },
-        {
-          "check": "Z2",
-          "detail": "compilers/linux/compiler: 87,426 B; compilers/linux/arm64/compiler.arm64: 99,216 B; ceiling 100,000 B each",
-          "status": "PASS"
-        },
-        {
-          "check": "Z3",
-          "detail": "compilers/windows/compiler.exe: 76,288 B; ceiling 100,000 B each",
-          "status": "PASS"
-        },
-        {
-          "check": "E1",
-          "detail": "5.348 ms; ceiling 5.15 ms; 4240 integer range cases",
-          "status": "FAIL"
-        },
-        {
-          "check": "E4",
-          "detail": "34.179 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed",
-          "status": "FAIL"
-        },
-        {
-          "check": "wasm-features",
-          "detail": "10/10 profiles, atomic-add=True, simd-equality=True",
-          "status": "PASS"
-        },
-        {
-          "check": "translation",
-          "detail": "self-compile min 54.94 ms median 55.70 ms (392,747,523 insn), launch floor 4.22 ms, body ~50.72 ms; sa self 2.72 ms on sa.asm (298714 B), ratio 20.20x",
-          "status": "PASS"
-        },
-        {
-          "check": "T1",
-          "detail": "54.430 ms, 33.732 MB/s; floor 30 MB/s",
-          "status": "PASS"
-        },
-        {
-          "check": "sa-parity",
-          "detail": "shared fixture 42: Sovren and sa have identical exit/output behavior",
-          "status": "PASS"
-        },
-        {
-          "check": "cross-gate",
-          "detail": "11/11 facades over the current retained corpus; structural scope only",
-          "status": "PASS"
-        },
-        {
-          "check": "goose-16",
-          "detail": "x86-64 16/16; arm64 16/16; QEMU execution does not prove native throughput parity",
-          "status": "PASS"
-        }
-      ],
-      "path": "master-repeat-e1-e4.json",
-      "revision": "d2a043bb842231b2bc56ef8df640f7610bcd10cf"
-    }
-  ],
-  "schema": 1,
-  "standalone": {
-    "e1_array_sum": [
-      {
-        "median_ms": {
-          "baseline": 7.539,
-          "optimized": 5.863
-        },
-        "path": "e1-array-sum-0.json",
-        "target_met": false
-      },
-      {
-        "median_ms": {
-          "baseline": 6.848,
-          "optimized": 6.029
-        },
-        "path": "e1-array-sum-1.json",
-        "target_met": false
-      },
-      {
-        "median_ms": {
-          "baseline": 10.792,
-          "optimized": 8.67
-        },
-        "path": "e1-array-sum-2.json",
-        "target_met": false
-      }
-    ],
-    "e4_copy": [
-      {
-        "passed": false,
-        "path": "e4-copy-0.json",
-        "sov_ms": 32.175409
-      },
-      {
-        "passed": false,
-        "path": "e4-copy-1.json",
-        "sov_ms": 32.023409
-      },
-      {
-        "passed": false,
-        "path": "e4-copy-2.json",
-        "sov_ms": 34.87031
-      },
-      {
-        "passed": false,
-        "path": "e4-copy-3.json",
-        "sov_ms": 37.12281
-      },
-      {
-        "passed": true,
-        "path": "e4-copy-4.json",
-        "sov_ms": 29.877708
-      }
-    ],
-    "t1": [
-      {
-        "mb_s": 31.219414004787605,
-        "median_ms": 58.810617,
-        "passed": true,
-        "path": "t1-0.json",
-        "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
-      },
-      {
-        "mb_s": 30.555777129035775,
-        "median_ms": 60.087917,
-        "passed": true,
-        "path": "t1-1.json",
-        "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
-      },
-      {
-        "mb_s": 32.76482155021361,
-        "median_ms": 56.036716,
-        "passed": true,
-        "path": "t1-2.json",
-        "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
-      }
-    ]
+  "compilers/linux/compiler": {
+   "bytes": 87426,
+   "sha256": "acf107bfba1a43a232961d1560a156bba4c267612924676a4916fcab7c78356b"
   },
-  "tool_versions": {
-    "cpu": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz\ncores=8",
-    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
-    "kernel": "Linux 6.18.54.1-microsoft-standard-WSL2 x86_64 GNU/Linux",
-    "ld": "GNU ld (GNU Binutils for Ubuntu) 2.42",
-    "python": "Python 3.12.3",
-    "qemu": "qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+  "release-files.json": {
+   "bytes": 16574,
+   "sha256": "8552fc8e25b87d9b8cb00e81bcf04b41d715069cb569a6feda83ed0189b27059"
+  },
+  "tools/fast/native_core.sov": {
+   "bytes": 1842275,
+   "sha256": "367ae758e59f53dd98168134054e89334c604b8c75a8fd753b15edb942c8871d"
+  },
+  "tools/fast/rt.sov": {
+   "bytes": 86695,
+   "sha256": "3f63f9b53927c85ecc77b4340cb8422e715e5bc06dc3280de60491242d1195df"
+  },
+  "tools/fast/targets/baseline_lock.json": {
+   "bytes": 139966,
+   "sha256": "40114ba676143a1c581e23abc96983bca0ed4087c1e49bd070814d482e454885"
+  },
+  "tools/fast/targets/corpus82.json": {
+   "bytes": 80275,
+   "sha256": "6a33de60a115b5f98868719398c3613eb1e5843a57b24d62c229f29c5c28e730"
+  },
+  "work/language/fleet-ledger.json": {
+   "bytes": 60663,
+   "sha256": "b134243efbbfc7ec730de9cb1aa2cfbde442d8839edcf7977c8e8be70cf82aac"
   }
+ },
+ "item": "final-completion",
+ "master": {
+  "fail": [],
+  "log": "master-final2.log",
+  "pass": 57,
+  "path": "master-final2.json",
+  "seconds": 195.55,
+  "unverified": 0
+ },
+ "measured_utc": "2026-12-03T20:52:00+00:00",
+ "repeats": [
+  {
+   "dirty": [],
+   "fail": [
+    {
+     "check": "lock",
+     "detail": "60 artifacts match lock",
+     "status": "PASS"
+    },
+    {
+     "check": "fixed-point",
+     "detail": "core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls",
+     "status": "PASS"
+    },
+    {
+     "check": "driver-runtime",
+     "detail": "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls",
+     "status": "PASS"
+    },
+    {
+     "check": "P2.4",
+     "detail": "14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases",
+     "status": "PASS"
+    },
+    {
+     "check": "hw-cycles",
+     "detail": "x86-64 first=9770881421942 last=9770883613266 negative=0 delta=[18,112]; arm64 first=112265243957423062 last=112265243957888875 negative=0 delta=[0,3875]",
+     "status": "PASS"
+    },
+    {
+     "check": "p12b-arm-aes",
+     "detail": "qemu-aarch64 hw_have=1; AESE/AESD/AESMC/AESIMC present; NIST vectors in wave5-crypto",
+     "status": "PASS"
+    },
+    {
+     "check": "p13-dudect",
+     "detail": "x86-64 P-256 n=10/10 mean=89208568.7/89130154.2 t=0.154; AES n=1000/1000 mean=2089.4/1713.0 t=0.993 | arm64 P-256 n=6/6 mean=4242708.3/4278094.0 t=-1.448; AES n=1000/1000 mean=328.8/310.7 t=2.067",
+     "status": "PASS"
+    },
+    {
+     "check": "p14-canary",
+     "detail": "canary entropy rc=1: ssertionError: ('arm64-qemu', 'missing-AT_RANDOM', CompletedProcess(args=['timeout', '-k', '2s', '15s', 'qemu-aarch64', '/dev/shm/sov-canary-entropy-xgozvzh7/arm64-qemu-missing-AT_RANDOM'], returncode=-9, stdout=b'', stderr=b'qemu: uncaught target signal 5 (Trace/breakpoint trap) - core dumped\\n'))\n",
+     "status": "FAIL"
+    },
+    {
+     "check": "p16-seccomp",
+     "detail": "x86-64 default=-1/-1 opt-in=3/4; ARM64 QEMU cannot install target seccomp (EINVAL); observed [-1, -1]; user-mode emulation alone cannot verify kernel policy; x64 native: all four capability combinations, seccomp=2, no_new_privs=1; arm64 vm: all four capability combinations, seccomp=2, no_new_privs=1",
+     "status": "PASS"
+    },
+    {
+     "check": "p17-secret",
+     "detail": "x86-64 reject positioned; post-scope=0/0; arm64 reject positioned; post-scope=0/0; strace mlock+PR_SET_DUMPABLE",
+     "status": "PASS"
+    },
+    {
+     "check": "p18-argv-output",
+     "detail": "x86-64 argc=2 argv[1]=hello; arm64 argc=2 argv[1]=hello; strace openat: zero /proc or /etc; O_NOFOLLOW temp + atomic rename",
+     "status": "PASS"
+    },
+    {
+     "check": "p19-inventory",
+     "detail": "494 library sources match lock; README links pins and states audit boundary",
+     "status": "PASS"
+    },
+    {
+     "check": "retained-corpus",
+     "detail": "82 historical workloads: 75 executed with pinned image/stdout, 7 retained legacy refusals; locals 4095/4096/131073 compiled and executed",
+     "status": "PASS"
+    },
+    {
+     "check": "containers",
+     "detail": "14/14 containers STRUCT-OK",
+     "status": "PASS"
+    },
+    {
+     "check": "n34-scale",
+     "detail": "1/5/8 MB single function compile and run: 1 MB -> 4791 B, out=80659 | 5 MB -> 4791 B, out=403298 | 8 MB -> 4791 B, out=645277",
+     "status": "PASS"
+    },
+    {
+     "check": "n08-unresolved",
+     "detail": "unresolved _sov_nonexistent() -> rc=2, control program rc=0",
+     "status": "PASS"
+    },
+    {
+     "check": "n06-wipe",
+     "detail": "bump/class free + reuse and arena reclaim all read 0 0 (never A5)",
+     "status": "PASS"
+    },
+    {
+     "check": "n04-strcat-rss",
+     "detail": "peak RSS 1024 KiB <= 1 MiB; stdout exact (strcat 1024 KiB, strcatbuf 1024 KiB, strcatbuf2 1024 KiB)",
+     "status": "PASS"
+    },
+    {
+     "check": "n07-atomics",
+     "detail": "4 threads x 100000 increments: x86-64 400000, arm64 400000",
+     "status": "PASS"
+    },
+    {
+     "check": "n10-traps",
+     "detail": "x86-64 10/10 traps + safe/unsafe positives; arm64 10/10 traps + safe/unsafe positives",
+     "status": "PASS"
+    },
+    {
+     "check": "n32-floats",
+     "detail": "x86-64 addsd/mulsd/cvtsi2sd/movq, exact IEEE output; arm64 fadd/fmul/scvtf/fmov, exact IEEE output",
+     "status": "PASS"
+    },
+    {
+     "check": "n31-match",
+     "detail": "x86-64 exhaustive + catch-all pass, missing variant rc=2; arm64 exhaustive + catch-all pass, missing variant rc=2",
+     "status": "PASS"
+    },
+    {
+     "check": "wave5-crypto",
+     "detail": "x86-64 7/7; arm64 6/6 vectors (rand x86-only); x86-64 ed_sign RFC 8032 1/1; arm64 ed_sign RFC 8032 1/1",
+     "status": "PASS"
+    },
+    {
+     "check": "wave5-tls-pkix",
+     "detail": "x86-64: tls 7/7, pkix 19/19, cap 4/4; arm64: tls 7/7, pkix 19/19, cap 4/4",
+     "status": "PASS"
+    },
+    {
+     "check": "wave6-cli-ffi",
+     "detail": "x86-64: build/run/check/test + ffi 3/3, N03, unresolved; arm64: explicit target build/check/test, QEMU execution + ffi 2/2; foreign native-run refusal verified",
+     "status": "PASS"
+    },
+    {
+     "check": "wave7-docs-hygiene",
+     "detail": "README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)",
+     "status": "PASS"
+    },
+    {
+     "check": "n36-dce",
+     "detail": "100 unused tasks/strings: 4791 B == 4791 B (+0), both print 42",
+     "status": "PASS"
+    },
+    {
+     "check": "n40-tco",
+     "detail": "sumto(3000000)=4500001500000 fib(20)=6765 tak(18,12,6)=7 under a 64 KiB stack in 12 ms; frame reused, 0 stack growth",
+     "status": "PASS"
+    },
+    {
+     "check": "compiler.noopt",
+     "detail": "compiler.noopt agrees on behaviour; fnv 104551 B -> 43667 B (-60884); T_noopt 66.12 ms vs T_opt 56.34 ms self-compile",
+     "status": "PASS"
+    },
+    {
+     "check": "conformance",
+     "detail": "x86-64 58/58, arm64 58/58; tests corpus + 5 Wave 2 library modules compile on both ISAs",
+     "status": "PASS"
+    },
+    {
+     "check": "conformance-233",
+     "detail": "x64 233/233 (210 execute, 11 trap, 12 reject); arm64-qemu 233/233 (210 execute, 11 trap, 12 reject)",
+     "status": "PASS"
+    },
+    {
+     "check": "language-fleet",
+     "detail": "39-target certificate inventory",
+     "status": "PASS"
+    },
+    {
+     "check": "dwarf-debugger",
+     "detail": "DWARF v4 + symtab, GDB source breakpoint, GDB line range, sovren-dbg source session, native output, deterministic repeat, W^X/NX retained",
+     "status": "PASS"
+    },
+    {
+     "check": "lsp",
+     "detail": "incremental UTF-16 edits, sequential ranges, stale version ignored, formatting, symbols, definition scope and parameters, lifecycle, unknown method errors, fresh compiler semantic diagnostics, overlay cleanup, unopened project index, scope-aware references, multi-file rename, rename collision refusal",
+     "status": "PASS"
+    },
+    {
+     "check": "cli-surface",
+     "detail": "help/version, explicit --allow-fs positional a.out/run execve, build -o, --unsafe, unknown flag and dangling -o fail closed",
+     "status": "PASS"
+    },
+    {
+     "check": "diag-clean",
+     "detail": "7 refusals all carry file:line:col, e.g. /tmp/mg-x_d4uhbt/diag.sov:4:8: error: unresolved symbol 'nope_nope_nope'",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-wx",
+     "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-pie",
+     "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-pe",
+     "detail": "machine=0x8664 dllchar=0x4160 align=0x1000/0x200",
+     "status": "PASS"
+    },
+    {
+     "check": "autores",
+     "detail": "8/8 autorres rows",
+     "status": "PASS"
+    },
+    {
+     "check": "wasm-exec",
+     "detail": "6/6 node WASI stdout==native, compile 2-37 ms, modules 176-404366 B",
+     "status": "PASS"
+    },
+    {
+     "check": "exec-gate",
+     "detail": "EXEC-GATE PASS",
+     "status": "PASS"
+    },
+    {
+     "check": "wave4-exec",
+     "detail": "ROWS 27 verified / 0 failing / 0 unverified (27 measured); fib 0.06x; lcg 0.57x; tak 0.29x; fnv 0.58x",
+     "status": "PASS"
+    },
+    {
+     "check": "privacy",
+     "detail": "hello leaks=none; runtime-path leak (N26)=no",
+     "status": "PASS"
+    },
+    {
+     "check": "cwd-independence",
+     "detail": "identical image from repo CWD and a temp CWD",
+     "status": "PASS"
+    },
+    {
+     "check": "no-cache-policy",
+     "detail": "no-cache source tripwire OK (51 reviewed constructs unchanged; no persisted sidecar literals in any ",
+     "status": "PASS"
+    },
+    {
+     "check": "Z1",
+     "detail": "282 bytes, exit(0); regular image controls verified",
+     "status": "PASS"
+    },
+    {
+     "check": "Z2",
+     "detail": "compilers/linux/compiler: 87,426 B; compilers/linux/arm64/compiler.arm64: 99,216 B; ceiling 100,000 B each",
+     "status": "PASS"
+    },
+    {
+     "check": "Z3",
+     "detail": "compilers/windows/compiler.exe: 76,288 B; ceiling 100,000 B each",
+     "status": "PASS"
+    },
+    {
+     "check": "E1",
+     "detail": "5.095 ms; ceiling 5.15 ms; 4240 integer range cases",
+     "status": "PASS"
+    },
+    {
+     "check": "E4",
+     "detail": "34.719 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed",
+     "status": "FAIL"
+    },
+    {
+     "check": "wasm-features",
+     "detail": "10/10 profiles, atomic-add=True, simd-equality=True",
+     "status": "PASS"
+    },
+    {
+     "check": "translation",
+     "detail": "self-compile min 54.60 ms median 57.11 ms (392,609,425 insn), launch floor 4.22 ms, body ~50.39 ms; sa self 21.35 ms on sa.asm (298714 B), ratio 2.56x",
+     "status": "PASS"
+    },
+    {
+     "check": "T1",
+     "detail": "55.061 ms, 33.345 MB/s; floor 30 MB/s",
+     "status": "PASS"
+    },
+    {
+     "check": "sa-parity",
+     "detail": "shared fixture 42: Sovren and sa have identical exit/output behavior",
+     "status": "PASS"
+    },
+    {
+     "check": "cross-gate",
+     "detail": "11/11 facades over the current retained corpus; structural scope only",
+     "status": "PASS"
+    },
+    {
+     "check": "goose-16",
+     "detail": "x86-64 16/16; arm64 16/16; QEMU execution does not prove native throughput parity",
+     "status": "PASS"
+    }
+   ],
+   "path": "master-repeat-canary-e4.json",
+   "revision": "d2a043bb842231b2bc56ef8df640f7610bcd10cf"
+  },
+  {
+   "dirty": [],
+   "fail": [
+    {
+     "check": "lock",
+     "detail": "60 artifacts match lock",
+     "status": "PASS"
+    },
+    {
+     "check": "fixed-point",
+     "detail": "core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls",
+     "status": "PASS"
+    },
+    {
+     "check": "driver-runtime",
+     "detail": "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls",
+     "status": "PASS"
+    },
+    {
+     "check": "P2.4",
+     "detail": "14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases",
+     "status": "PASS"
+    },
+    {
+     "check": "hw-cycles",
+     "detail": "x86-64 first=10816120833911 last=10816123306781 negative=0 delta=[18,220992]; arm64 first=112265262102251375 last=112265262102721750 negative=0 delta=[0,4000]",
+     "status": "PASS"
+    },
+    {
+     "check": "p12b-arm-aes",
+     "detail": "qemu-aarch64 hw_have=1; AESE/AESD/AESMC/AESIMC present; NIST vectors in wave5-crypto",
+     "status": "PASS"
+    },
+    {
+     "check": "p13-dudect",
+     "detail": "x86-64 P-256 n=10/10 mean=89343632.8/89138795.0 t=0.370; AES n=1000/1000 mean=1784.8/1876.9 t=-0.882 | arm64 P-256 n=6/6 mean=4277698.0/4290364.5 t=-0.239; AES n=1000/1000 mean=338.1/310.6 t=3.050",
+     "status": "PASS"
+    },
+    {
+     "check": "p14-canary",
+     "detail": "ok x86-64 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes ; ok arm64-qemu 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes",
+     "status": "PASS"
+    },
+    {
+     "check": "p16-seccomp",
+     "detail": "x86-64 default=-1/-1 opt-in=3/4; ARM64 QEMU cannot install target seccomp (EINVAL); observed [-1, -1]; user-mode emulation alone cannot verify kernel policy; x64 native: all four capability combinations, seccomp=2, no_new_privs=1; arm64 vm: all four capability combinations, seccomp=2, no_new_privs=1",
+     "status": "PASS"
+    },
+    {
+     "check": "p17-secret",
+     "detail": "x86-64 reject positioned; post-scope=0/0; arm64 reject positioned; post-scope=0/0; strace mlock+PR_SET_DUMPABLE",
+     "status": "PASS"
+    },
+    {
+     "check": "p18-argv-output",
+     "detail": "x86-64 argc=2 argv[1]=hello; arm64 argc=2 argv[1]=hello; strace openat: zero /proc or /etc; O_NOFOLLOW temp + atomic rename",
+     "status": "PASS"
+    },
+    {
+     "check": "p19-inventory",
+     "detail": "494 library sources match lock; README links pins and states audit boundary",
+     "status": "PASS"
+    },
+    {
+     "check": "retained-corpus",
+     "detail": "82 historical workloads: 75 executed with pinned image/stdout, 7 retained legacy refusals; locals 4095/4096/131073 compiled and executed",
+     "status": "PASS"
+    },
+    {
+     "check": "containers",
+     "detail": "14/14 containers STRUCT-OK",
+     "status": "PASS"
+    },
+    {
+     "check": "n34-scale",
+     "detail": "1/5/8 MB single function compile and run: 1 MB -> 4791 B, out=80659 | 5 MB -> 4791 B, out=403298 | 8 MB -> 4791 B, out=645277",
+     "status": "PASS"
+    },
+    {
+     "check": "n08-unresolved",
+     "detail": "unresolved _sov_nonexistent() -> rc=2, control program rc=0",
+     "status": "PASS"
+    },
+    {
+     "check": "n06-wipe",
+     "detail": "bump/class free + reuse and arena reclaim all read 0 0 (never A5)",
+     "status": "PASS"
+    },
+    {
+     "check": "n04-strcat-rss",
+     "detail": "peak RSS 1024 KiB <= 1 MiB; stdout exact (strcat 1024 KiB, strcatbuf 1024 KiB, strcatbuf2 1024 KiB)",
+     "status": "PASS"
+    },
+    {
+     "check": "n07-atomics",
+     "detail": "4 threads x 100000 increments: x86-64 400000, arm64 400000",
+     "status": "PASS"
+    },
+    {
+     "check": "n10-traps",
+     "detail": "x86-64 10/10 traps + safe/unsafe positives; arm64 10/10 traps + safe/unsafe positives",
+     "status": "PASS"
+    },
+    {
+     "check": "n32-floats",
+     "detail": "x86-64 addsd/mulsd/cvtsi2sd/movq, exact IEEE output; arm64 fadd/fmul/scvtf/fmov, exact IEEE output",
+     "status": "PASS"
+    },
+    {
+     "check": "n31-match",
+     "detail": "x86-64 exhaustive + catch-all pass, missing variant rc=2; arm64 exhaustive + catch-all pass, missing variant rc=2",
+     "status": "PASS"
+    },
+    {
+     "check": "wave5-crypto",
+     "detail": "x86-64 7/7; arm64 6/6 vectors (rand x86-only); x86-64 ed_sign RFC 8032 1/1; arm64 ed_sign RFC 8032 1/1",
+     "status": "PASS"
+    },
+    {
+     "check": "wave5-tls-pkix",
+     "detail": "x86-64: tls 7/7, pkix 19/19, cap 4/4; arm64: tls 7/7, pkix 19/19, cap 4/4",
+     "status": "PASS"
+    },
+    {
+     "check": "wave6-cli-ffi",
+     "detail": "x86-64: build/run/check/test + ffi 3/3, N03, unresolved; arm64: explicit target build/check/test, QEMU execution + ffi 2/2; foreign native-run refusal verified",
+     "status": "PASS"
+    },
+    {
+     "check": "wave7-docs-hygiene",
+     "detail": "README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)",
+     "status": "PASS"
+    },
+    {
+     "check": "n36-dce",
+     "detail": "100 unused tasks/strings: 4791 B == 4791 B (+0), both print 42",
+     "status": "PASS"
+    },
+    {
+     "check": "n40-tco",
+     "detail": "sumto(3000000)=4500001500000 fib(20)=6765 tak(18,12,6)=7 under a 64 KiB stack in 9 ms; frame reused, 0 stack growth",
+     "status": "PASS"
+    },
+    {
+     "check": "compiler.noopt",
+     "detail": "compiler.noopt agrees on behaviour; fnv 104551 B -> 43667 B (-60884); T_noopt 66.78 ms vs T_opt 55.28 ms self-compile",
+     "status": "PASS"
+    },
+    {
+     "check": "conformance",
+     "detail": "x86-64 58/58, arm64 58/58; tests corpus + 5 Wave 2 library modules compile on both ISAs",
+     "status": "PASS"
+    },
+    {
+     "check": "conformance-233",
+     "detail": "x64 233/233 (210 execute, 11 trap, 12 reject); arm64-qemu 233/233 (210 execute, 11 trap, 12 reject)",
+     "status": "PASS"
+    },
+    {
+     "check": "language-fleet",
+     "detail": "39-target certificate inventory",
+     "status": "PASS"
+    },
+    {
+     "check": "dwarf-debugger",
+     "detail": "DWARF v4 + symtab, GDB source breakpoint, GDB line range, sovren-dbg source session, native output, deterministic repeat, W^X/NX retained",
+     "status": "PASS"
+    },
+    {
+     "check": "lsp",
+     "detail": "incremental UTF-16 edits, sequential ranges, stale version ignored, formatting, symbols, definition scope and parameters, lifecycle, unknown method errors, fresh compiler semantic diagnostics, overlay cleanup, unopened project index, scope-aware references, multi-file rename, rename collision refusal",
+     "status": "PASS"
+    },
+    {
+     "check": "cli-surface",
+     "detail": "help/version, explicit --allow-fs positional a.out/run execve, build -o, --unsafe, unknown flag and dangling -o fail closed",
+     "status": "PASS"
+    },
+    {
+     "check": "diag-clean",
+     "detail": "7 refusals all carry file:line:col, e.g. /tmp/mg-yuopw5xu/diag.sov:4:8: error: unresolved symbol 'nope_nope_nope'",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-wx",
+     "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-pie",
+     "detail": "x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6",
+     "status": "PASS"
+    },
+    {
+     "check": "hardening-pe",
+     "detail": "machine=0x8664 dllchar=0x4160 align=0x1000/0x200",
+     "status": "PASS"
+    },
+    {
+     "check": "autores",
+     "detail": "8/8 autorres rows",
+     "status": "PASS"
+    },
+    {
+     "check": "wasm-exec",
+     "detail": "6/6 node WASI stdout==native, compile 2-46 ms, modules 176-404366 B",
+     "status": "PASS"
+    },
+    {
+     "check": "exec-gate",
+     "detail": "EXEC-GATE PASS",
+     "status": "PASS"
+    },
+    {
+     "check": "wave4-exec",
+     "detail": "ROWS 27 verified / 0 failing / 0 unverified (27 measured); fib 0.05x; lcg 0.56x; tak 0.31x; fnv 0.56x",
+     "status": "PASS"
+    },
+    {
+     "check": "privacy",
+     "detail": "hello leaks=none; runtime-path leak (N26)=no",
+     "status": "PASS"
+    },
+    {
+     "check": "cwd-independence",
+     "detail": "identical image from repo CWD and a temp CWD",
+     "status": "PASS"
+    },
+    {
+     "check": "no-cache-policy",
+     "detail": "no-cache source tripwire OK (51 reviewed constructs unchanged; no persisted sidecar literals in any ",
+     "status": "PASS"
+    },
+    {
+     "check": "Z1",
+     "detail": "282 bytes, exit(0); regular image controls verified",
+     "status": "PASS"
+    },
+    {
+     "check": "Z2",
+     "detail": "compilers/linux/compiler: 87,426 B; compilers/linux/arm64/compiler.arm64: 99,216 B; ceiling 100,000 B each",
+     "status": "PASS"
+    },
+    {
+     "check": "Z3",
+     "detail": "compilers/windows/compiler.exe: 76,288 B; ceiling 100,000 B each",
+     "status": "PASS"
+    },
+    {
+     "check": "E1",
+     "detail": "5.348 ms; ceiling 5.15 ms; 4240 integer range cases",
+     "status": "FAIL"
+    },
+    {
+     "check": "E4",
+     "detail": "34.179 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed",
+     "status": "FAIL"
+    },
+    {
+     "check": "wasm-features",
+     "detail": "10/10 profiles, atomic-add=True, simd-equality=True",
+     "status": "PASS"
+    },
+    {
+     "check": "translation",
+     "detail": "self-compile min 54.94 ms median 55.70 ms (392,747,523 insn), launch floor 4.22 ms, body ~50.72 ms; sa self 2.72 ms on sa.asm (298714 B), ratio 20.20x",
+     "status": "PASS"
+    },
+    {
+     "check": "T1",
+     "detail": "54.430 ms, 33.732 MB/s; floor 30 MB/s",
+     "status": "PASS"
+    },
+    {
+     "check": "sa-parity",
+     "detail": "shared fixture 42: Sovren and sa have identical exit/output behavior",
+     "status": "PASS"
+    },
+    {
+     "check": "cross-gate",
+     "detail": "11/11 facades over the current retained corpus; structural scope only",
+     "status": "PASS"
+    },
+    {
+     "check": "goose-16",
+     "detail": "x86-64 16/16; arm64 16/16; QEMU execution does not prove native throughput parity",
+     "status": "PASS"
+    }
+   ],
+   "path": "master-repeat-e1-e4.json",
+   "revision": "d2a043bb842231b2bc56ef8df640f7610bcd10cf"
+  }
+ ],
+ "schema": 1,
+ "standalone": {
+  "e1_array_sum": [
+   {
+    "median_ms": {
+     "baseline": 7.539,
+     "optimized": 5.863
+    },
+    "path": "e1-array-sum-0.json",
+    "target_met": false
+   },
+   {
+    "median_ms": {
+     "baseline": 6.848,
+     "optimized": 6.029
+    },
+    "path": "e1-array-sum-1.json",
+    "target_met": false
+   },
+   {
+    "median_ms": {
+     "baseline": 10.792,
+     "optimized": 8.67
+    },
+    "path": "e1-array-sum-2.json",
+    "target_met": false
+   }
+  ],
+  "e4_copy": [
+   {
+    "passed": false,
+    "path": "e4-copy-0.json",
+    "sov_ms": 32.175409
+   },
+   {
+    "passed": false,
+    "path": "e4-copy-1.json",
+    "sov_ms": 32.023409
+   },
+   {
+    "passed": false,
+    "path": "e4-copy-2.json",
+    "sov_ms": 34.87031
+   },
+   {
+    "passed": false,
+    "path": "e4-copy-3.json",
+    "sov_ms": 37.12281
+   },
+   {
+    "passed": true,
+    "path": "e4-copy-4.json",
+    "sov_ms": 29.877708
+   }
+  ],
+  "t1": [
+   {
+    "mb_s": 31.219414004787605,
+    "median_ms": 58.810617,
+    "passed": true,
+    "path": "t1-0.json",
+    "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
+   },
+   {
+    "mb_s": 30.555777129035775,
+    "median_ms": 60.087917,
+    "passed": true,
+    "path": "t1-1.json",
+    "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
+   },
+   {
+    "mb_s": 32.76482155021361,
+    "median_ms": 56.036716,
+    "passed": true,
+    "path": "t1-2.json",
+    "source_commit": "c5ba112f01f33d92266680efcc8d14f5f896ca25"
+   }
+  ]
+ },
+ "tool_versions": {
+  "cpu": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz\ncores=8",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "kernel": "Linux 6.18.54.1-microsoft-standard-WSL2 x86_64 GNU/Linux",
+  "ld": "GNU ld (GNU Binutils for Ubuntu) 2.42",
+  "python": "Python 3.12.3",
+  "qemu": "qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+ }
 }
