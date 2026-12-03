@@ -15,11 +15,22 @@ no tag, Release, signing, attestation, upload or publication exists**.
   bandwidth wall, so pass/fail is load-dependent. No benchmark was
   special-cased, no guard was skipped and no control count was reduced.
 
-## Final cold sweep — 23f8425
+The delivered revision `509efef` differs from `23f8425` only in evidence/docs
+plus regenerated registry and release pins (no core, compiler or runtime bytes
+changed), so this 57/57 receipt remains valid for the delivered tree.
 
-- **1,570 / 1,629 PASS; 59 FAIL; `complete_sweep=true`; `input_drift=false`;
-  `pass_all=false`** (`cold-final2.json` / `cold-final2.log`; started
-  2026-12-03T19:54:54Z). Every row was executed; nothing is waived.
+## Final cold sweep — delivered revision 509efef
+
+- **1,571 / 1,629 PASS; 58 FAIL; `complete_sweep=true`; `input_drift=false`;
+  `pass_all=false`** (`cold-final3.json` / `cold-final3.log`; started
+  2026-12-03T20:50:15Z). Every row was executed; nothing is waived.
+- The post-delivery release subset at `509efef` passes **5/5**
+  (`release-installers`, `release-policy`, `workflow-policy`, `release-pins`,
+  `compiler-registry-pins`; `postfinal-subset.json`, `input_drift=false`;
+  `complete_sweep=false` because it is a `--only` selection).
+- The 23f8425 cold sweep remains historical (`cold-final2.json`, 1,570/1,629):
+  its only extra red row was `compiler-registry-pins`, fixed by the regenerated
+  `compilers/registry.json` (`stale=0`) committed in the delivered revision.
 
 ### Remaining failures (open work)
 
@@ -75,8 +86,8 @@ no tag, Release, signing, attestation, upload or publication exists**.
 
 `master-final.json`/`.log` (56/1, E4 30.478 ms), `master-accepted.json`
 (56/1, E4 36.716 ms), `master-head.json`/`.log` (post-commit repeat, 56/1),
-`master-99be9d6.json`, `fast-verify-*.log`, `cold-final.json`
-(1,569/1,629 before the generator/pin refresh) and
+`master-99be9d6.json`, `fast-verify-*.log`, `cold-final2.json` (1,570/1,629 at 23f8425, registry row red),
+`cold-final.json` (1,569/1,629 before the generator/pin refresh) and
 `agent2-2026-11-29/cold-suite.json` (1,548/1,703 baseline).
 `FINAL_SHA256_MANIFEST.md` pins the delivered bytes.
 
@@ -86,4 +97,4 @@ no tag, Release, signing, attestation, upload or publication exists**.
   release qualification.
 - ARM64 execution is QEMU emulation, not native throughput.
 - Hash identity is not independent security certification.
-- `main` remains at 0927bb6; PR #100 stays draft while 59 cold rows are red.
+- `main` remains at 0927bb6; PR #100 stays draft while 58 cold rows are red.

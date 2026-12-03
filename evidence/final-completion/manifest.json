@@ -3,22 +3,23 @@
  "accepted_master_revision": "23f8425b8a5a26792e8558ecfda5dae23ca62bd0",
  "branch": "agent/full-completion",
  "caveats": [
-  "Final master at 23f8425b8a5a26792e8558ecfda5dae23ca62bd0: 57/57 PASS, 0 FAIL, 0 UNVERIFIED in 195.55 s with dirty=[] (master-final2.json).",
-  "Final cold sweep at 23f8425: 1,570/1,629 PASS, 59 FAIL, complete_sweep=true, input_drift=false, pass_all=false (cold-final2.json). Every row was executed; nothing is waived.",
-  "E4 passed in the final master run. Earlier clean runs failed at 30.478/30.736/31.030/31.082 ms against the absolute 30 ms ceiling with all 540,818 guards passing; standalone passes were 29.878/29.886 ms. The 8 MiB x32 lane is at the host memory-bandwidth wall and pass/fail is load-dependent; no benchmark special-cased and no guard skipped.",
-  "Derived artifacts were regenerated from maintained sources this pass: kernels_compiler_algorithms.inc (1000 algorithms), native_core.sov native passes (569,312 B), driver packs and compilers/registry.json (39 entries, stale=0); release-files.json regenerated (494 library pins / 68 release files / 3 profiles; --check exit 0).",
-  "Sweep harness fixed: common.run forwards its timeout and the sweep passes each master row budget instead of truncating every child at 15 s; cross-fleet now completes 11/11 in 22.65 s (was 7 reported). The sweep per-check subprocess cap was raised 60 s -> 300 s so slow rows run to completion.",
-  "Open red rows include performance-hello-compile (3.96 ms vs 0.6), performance-self-compile (33.52 MB/s vs 50), fast-sizes 0/3 (hello 4.8 KB vs 4.3; 2 PT_LOADs vs 1; self output mismatch), twenty fast optimizer markers, backend-* stale-authored drivers (hosted/Android/foreign/Windows runtime), acceptance wrappers (gemm, stencil, loop-array_sum, matmul256, domain-inventory 47/64, cfi hardware IBT unverified), output-failure-paths injected-short, security-runtime-x86-privacy, ARM64 seccomp EINVAL under QEMU and scale-phase3 jobs/jobs8 stale disk-read oracle.",
+  "Final master measured at 23f8425: 57/57 PASS, 0 FAIL, 0 UNVERIFIED in 195.55 s with dirty=[] (master-final2.json). The delivered revision 509efef differs only in evidence/docs plus regenerated registry and release pins (no core, compiler or runtime bytes changed), so the master receipt remains valid for the delivered tree.",
+  "Final cold sweep at delivered revision 509efef: 1,571/1,629 PASS, 58 FAIL of 1,629 with complete_sweep=true, input_drift=false and pass_all=false (cold-final3.json). Every row was executed; nothing is waived.",
+  "E4 passed in the final master at 29.795 ms against the absolute 30 ms ceiling with all 540,818 page-boundary and forward-overlap guards; earlier clean runs failed at 30.478/30.736/31.030/31.082 ms and standalone passes were 29.878/29.886 ms, so pass/fail is load-dependent at this host's memory-bandwidth wall. No benchmark special-cased and no guard skipped.",
+  "Derived artifacts were regenerated this pass: kernels_compiler_algorithms.inc (1000 algorithms), native_core.sov native passes (569,312 B), driver packs and compilers/registry.json (39 entries, stale=0); release-files.json regenerated (494 library pins / 68 release files / 3 profiles; --check exit 0).",
+  "Sweep harness fixed: common.run forwards its timeout and the sweep passes each master row budget instead of truncating every child at 15 s; cross-fleet completes 11/11 in 22.65 s; the per-check subprocess cap is 300 s so slow rows run to completion.",
+  "The post-delivery release subset at 509efef passes 5/5 (release-installers, release-policy, workflow-policy, release-pins, compiler-registry-pins) with input_drift=false; complete_sweep stays false because it is an --only selection. The historical 23f8425 cold sweep was 1,570/1,629 with compiler-registry-pins red before the regenerated registry was committed.",
+  "The 58 open cold rows are: performance-hello-compile (3.96 ms vs 0.6), performance-self-compile (33.52 MB/s vs 50), fast-p5_scaling, fast-sizes 0/3 (hello 4.8 KB vs 4.3, 2 PT_LOADs vs 1, self output mismatch), twenty fast optimizer markers (compiler_metadata, compileralgorithmsgen, compilernativegen, trigdispatch, four stencil widths, loop_unroll, affine_wrap, record_specialization, readonly_call_motion, call_sites, text_lifetime, byte_count, intrinsic_effects, irreloads, irjoins, irstores, constant_addressing, ir_schedule, memory, tls_records, runtime_x86_privacy/output, path_independent), acceptance wrappers (dict100k/alloc/io 4/5, matmul256 3/4, gemm, stencil, loop-array_sum, domain-inventory 47/64, cfi hardware IBT unverified), backend-* stale-authored drivers including Windows PE rt and the foreign targets, security-seccomp/ARM64 seccomp EINVAL, security-runtime-x86-privacy, output-failure-paths injected-short (11/12) and scale-phase3 jobs/jobs8 stale disk-read oracle.",
   "ARM64 execution is QEMU emulation, not native throughput. Hash identity is not independent security certification. No tag, Release, signing, attestation, upload or publication was performed; main remains at 0927bb6 and PR #100 stays draft."
  ],
  "cold_sweep": {
   "complete_sweep": true,
-  "failed": 59,
+  "failed": 58,
   "input_drift": false,
-  "log": "cold-final2.log",
+  "log": "cold-final3.log",
   "pass_all": false,
-  "passed": 1570,
-  "path": "cold-final2.json",
+  "passed": 1571,
+  "path": "cold-final3.json",
   "total": 1629
  },
  "commands": {
@@ -29,6 +30,7 @@
   "master": "TMPDIR=/dev/shm taskset -c 0-7 python3 -B tools/fast/master_gate.py --json evidence/final-completion/master-final2.json",
   "t1": "python3 -B tools/fast/t1_gate.py --output /root/final-t1-N.json"
  },
+ "delivery_revision": "509efefb9d5bbb3d0a5ae426828b26955ca1aed8",
  "hashes": {
   "compilers/drivers/sovren-backend-arm64.pack": {
    "bytes": 942236,
@@ -80,7 +82,15 @@
   "seconds": 195.55,
   "unverified": 0
  },
- "measured_utc": "2026-12-03T20:52:00+00:00",
+ "master_measured_revision": "23f8425b8a5a26792e8558ecfda5dae23ca62bd0",
+ "measured_utc": "2026-12-03T21:55:00+00:00",
+ "post_delivery_release_subset": {
+  "complete_sweep": false,
+  "input_drift": false,
+  "passed": 5,
+  "path": "postfinal-subset.json",
+  "total": 5
+ },
  "repeats": [
   {
    "dirty": [],
