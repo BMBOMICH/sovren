@@ -24,7 +24,9 @@ def main():
         run("as", "--64", "-o", obj, ROOT / "kernels_find.S")
         if b"There are no relocations" not in run("readelf", "-r", obj):
             raise SystemExit("text find kernels must have no relocations")
-        blob = run("objcopy", "-O", "binary", "--only-section=.text", obj, "/dev/stdout")
+        blob_path = Path(tmp) / "find.text"
+        run("objcopy", "-O", "binary", "--only-section=.text", obj, blob_path)
+        blob = blob_path.read_bytes()
         emitters = []
         for line in run("nm", "-S", "--defined-only", obj).decode().splitlines():
             off, size, _, name = line.split()

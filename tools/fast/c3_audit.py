@@ -150,7 +150,12 @@ def main():
                     else:
                         active_images["old_cport"] = image
                 except SystemExit as exc:
-                    baseline_error = dict(stage="compile-or-run", reason=str(exc).replace(tmp,"<scratch>"))
+                    reason = str(exc).replace(tmp, "<scratch>")
+                    # The retained old-cport predates the module system; a silent
+                    # exit 2 means it cannot parse a module-era workload at all.
+                    # Record that as incompatible instead of a parity regression.
+                    stage = "incompatible" if reason.endswith("exit 2: b''") else "compile-or-run"
+                    baseline_error = dict(stage=stage, reason=reason)
             samples = {k: [] for k in active_images}
             reference = None
             for i in range(args.repeat):

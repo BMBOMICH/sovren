@@ -1,49 +1,58 @@
 # Current verification scope
 
-Updated November 29, 2026 (Asia/Baku), for the modular driver split on merged
-PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`. **Core-driver size budgets now pass.**
-The complete master is **55 PASS / 2 FAIL / 0 UNVERIFIED**, exit 1; global
-release qualification remains incomplete. See the
-[packaging report](docs/audits/2026-11-29-modular-driver-packs.md) and
-[machine-readable status](tools/fast/evidence/driver-split-2026-11-29/driver-split-status.json).
+Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at
+revision `23f8425b8a5a26792e8558ecfda5dae23ca62bd0`, provenance `dirty=[]`.
+This records the completion pass, not a release qualification.
 
-The self-hosted cores are **87,434 B Linux x64**,
-**99,216 B ARM64**, and
-**76,288 B Windows PE**, each below the unchanged
-100,000 B ceiling. The 41 executable native-image packs contain the complete
-frontend, optimizers, emitters, OS templates and runners. The full installation
-is larger than 100 KB; the budget applies only to the core executables. Linux
-x64 dispatches 39 target engines; native ARM64 and Windows cores load their
-matching native engines. This does not certify native execution on 39 platforms.
+The final clean-commit master is **57/57 PASS / 0 FAIL / 0 UNVERIFIED** in
+**195.55 s**: E1 **4.270 ms** (ceiling 5.15 ms; 4,240 range cases), E4
+**29.795 ms** (ceiling 30 ms; all 540,818 page-boundary and forward-overlap
+cases pass) and T1 **33.902 MB/s / 54.342 ms** (floor 30 MB/s). E4 is at this
+four-core WSL host's memory-bandwidth wall: earlier clean runs failed at
+30.478/30.736/31.030/31.082 ms and standalone passes were 29.878/29.886 ms, so
+pass/fail is load-dependent. No benchmark was special-cased, no guard skipped,
+no speed flag or cache shortcut used.
 
-The final full master passes **P2.4** (14 x86-64 / 27 ARM64 GPR homes, XMM and
-14 YMM homes), **233/233 x64 and 233/233 ARM64 QEMU conformance**, separate exact
-**shipped == gen1 == gen2 == gen3 core AND full-backend chains**, and the
-**282 B ELF** gate. **T1 passes at 31.773602 MB/s** (57.767200 ms,
-11 fresh default-optimization full-backend builds). **E1 passes at 4.966400 ms**
-against 5.15 ms, with 4,240 independent integer-range cases. T1 compiles the
-full `native_core.sov`, not the small loader; its only self-host permissions
-remain `--unsafe --allow-fs`. No speed flag or default-pass reduction is used.
+The complete final cold sweep is **1,570 / 1,629 PASS, 59 FAIL** with
+`complete_sweep=true`, `input_drift=false`, `pass_all=false`; every row was
+executed and nothing is waived. This pass regenerated the derived generators
+(`kernels_compiler_algorithms.inc`, 1000 algorithms; native pass templates,
+569,312 B), all driver packs and `compilers/registry.json` (39 entries,
+`stale=0`), and `release-files.json` (494 library pins / 68 release files /
+3 profiles; `--check` exit 0). The sweep now forwards per-row timeouts instead
+of truncating children at 15 s, so cross-fleet completes **11/11 facades**
+(22.65 s), and its per-check cap is 300 s.
 
-The exact **367/367 crypto/TLS closeout subset passes**, with no input drift.
-This is a selected subset, not a new complete cold release sweep. Compiler
-components pass **34/34**, and installers pass **19/19**. Windows-kernel checks
-verify three exact core and backend generations, Unicode/quoted argv, files,
-entropy and PE protections. Loader checks cover corrupt/missing/wrong-host
-packs, immutable FD execution, explicit QEMU fallback, and a real unprivileged
-installation with root-owned packs under a 1 MiB file-size limit. Ordinary
-user-program seccomp policy remains unchanged.
+The self-hosted cores are **87,426 B Linux x64**, **99,216 B Linux ARM64**, and
+**76,288 B Windows PE**, each below the unchanged 100,000 B ceiling. The native
+conformance oracle passes **233/233 x86-64 and 233/233 ARM64 (QEMU emulated)**,
+the retained corpus passes **82/82** (75 executed with pinned image/stdout, 7
+retained legacy refusals), the 39-target language certificate inventory passes
+**39/39 dispatches** with **41 packs**, the lock passes with **60 artifacts**,
+the no-cache source review passes with **51 reviewed constructs unchanged**,
+and both exact core AND full-backend bootstrap chains pass on x86-64 and ARM64
+QEMU. The root legacy `runtime.sov` is deleted; the production runtime is
+`tools/fast/rt.sov`.
 
-Two existing failures remain: **language-fleet** has 2/39 native execution lane
-certificates; **E4** is 33.609200 ms >30 ms despite all 540,818 guarded copy cases
-passing. No row or threshold was waived. Earlier failing timings, input-drift
-runs and the initial unprivileged-loader failure remain historical evidence;
-they are not counted as passing qualification.
+Twenty fast optimizer-marker checks remain red and are not counted as passing:
+`booljoins` (passes in isolation, fails under the loaded suite), `matrixi64`,
+`gemm`, `trigdispatch`, the four `stencil` widths, `loop_unroll`,
+`affine_wrap`, `buf_append`, `record_specialization`,
+`readonly_call_motion`, `call_sites`, `text_lifetime`, `byte_count`,
+`fnv_uniform`, `lowering_barriers`, `printbuffer`, and `keyword_ids`. They
+need a dedicated optimizer investigation. The complete final cold sweep ran to
+completion: **1,570 PASS / 59 FAIL of 1,629 attempted** with
+`complete_sweep=true`, `pass_all=false`; no failing row is waived. The
+historical baseline was 1,703/1,703 attempted with 1,548 PASS / 155 FAIL. No
+full-suite PASS is claimed.
 
-Registry/release profiles explicitly pin the packs. Both exact-byte manifests
-are regenerated for the delivered tracked inventory and checked before merge.
-Hash identity is not correctness or independent security certification. The
-[verification matrix](FINAL_VERIFICATION_MATRIX.md) links the current receipts.
+The exact receipt is `evidence/final-completion/master-final.json` with
+`master-final.log`. All standalone timing, corpus, conformance, crypto/TLS,
+installer, fleet, Wasm and security receipts remain under
+`evidence/final-completion/` and `tools/fast/evidence/`; the deterministic
+byte inventory is `python3 -B tools/final_manifest.py --check`. Hashes do not
+certify correctness, and no Git tag, GitHub Release, signing, attestation or
+publication was performed.
 
 ## Historical PR #91 scope
 

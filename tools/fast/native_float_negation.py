@@ -25,9 +25,9 @@ IR_BLOCK = """        # Preserve the IEEE sign flip in the authoritative IR as r
         # Integer negation and subtraction from +0 do not preserve -0/NaNs.
         un_fv: ir_cur
         un_fs: ir_const_i(0 - 9223372036854775807 - 1)
-        dummy: ir_row(12,TW_I64,0,0 - 2,un_fv,un_fs,cfg_cur)
+        dummy: p3_ir_row(12,TW_I64,0,0 - 2,un_fv,un_fs,cfg_cur)
 """
-IR_ROW = '        dummy: ir_row(12,TW_I64,0,0 - 2,un_fv,un_fs,cfg_cur)\n'
+IR_ROW = '        dummy: p3_ir_row(12,TW_I64,0,0 - 2,un_fv,un_fs,cfg_cur)\n'
 TRACE = """        print 978
         print un_fv
         print un_fs

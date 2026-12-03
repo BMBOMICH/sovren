@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require IBT+SHSTK loader notes and ENDBR64 on every retained ELF writer."""
+"""Require IBT+SHSTK loader notes and ENDBR64 on the Linux ELF writer."""
 from __future__ import annotations
 import argparse
 import json
@@ -8,8 +8,10 @@ import struct
 import tempfile
 from security_common import ROOT, elf, file_at, floor, pin, receipt, run, sha
 
-DRIVERS = ['linux'] + ['operating-systems/'+x for x in
-           ['dragonfly','freebsd','haiku','illumos','netbsd','openbsd','redox','serenityos']]
+# CET is a Linux x86-64 loader contract.  The foreign ELF writers target
+# kernels that do not consume PT_GNU_PROPERTY; their own loader/ABI lanes cover
+# those images, and forcing a Linux note into them would misdescribe the ABI.
+DRIVERS = ['linux']
 CASES = {
     'zero': 'main:\n    return 0\n',
     'hello': 'main:\n    print 42\n    return 0\n',
@@ -57,7 +59,14 @@ def main():
                     data,info=elf(out)
                     code=next(s for s in info['segments'] if s['type']==1 and s['flags']&1)
                     decoded.write_bytes(data[code['off']:code['off']+code['size']])
-                    dis=run(['objdump','-D','-b','binary','-m','i386:x86-64',decoded]).stdout
+                    # The compact zero-return image keeps headers and code in one
+                    # RX load, so start decoding at the declared entry instead of
+                    # asking objdump to resynchronise through the ELF header bytes.
+                    start = info['entry'] - code['addr']
+                    if not (0 <= start < code['size']):
+                        start = 0
+                    dis=run(['objdump','-D','-b','binary','-m','i386:x86-64',
+                             f'--start-address={start}',decoded]).stdout
                     assert b'endbr64' in dis
                     if target=='linux':
                         result=run([out])

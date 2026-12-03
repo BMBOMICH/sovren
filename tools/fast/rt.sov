@@ -560,6 +560,10 @@ _sov_new_slab k:
         base: syscall(9, 0, sl, 3, 16418, 0 - 1, 0)
         if base < 0
              return _sov_oom(sl)
+        # Large slabs are long-lived contiguous arrays; asking for transparent
+        # huge pages cuts TLB and fault cost without changing object layout.
+        if k >= 21
+             dummy: _sov_madvise(base, sl, 14)
         if _sov_span_add(base, sl) is 0
             syscall(11, base, sl, 0, 0, 0, 0)
             return _sov_oom(sl)

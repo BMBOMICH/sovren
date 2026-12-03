@@ -44,25 +44,25 @@ def inspect(blob: bytes) -> dict:
     phoff = struct.unpack_from("<Q", blob, 32)[0]
     phentsize, phnum = struct.unpack_from("<HH", blob, 54)
     assert (phoff, phentsize, phnum) == (64, 56, 3)
-    loads, notes, stacks = [], [], []
+    loads, properties, stacks = [], [], []
     for i in range(phnum):
         p = struct.unpack_from("<IIQQQQQQ", blob, phoff + i * phentsize)
         kind, flags, off, vaddr, _, filesz, memsz, align = p
         assert off + filesz <= len(blob)
         if kind == 1:
             loads.append(dict(flags=flags, offset=off, vaddr=vaddr, filesz=filesz, memsz=memsz, align=align))
-        elif kind == 4:
-            notes.append(dict(offset=off, filesz=filesz, align=align))
+        elif kind == 0x6474E553:
+            properties.append(dict(flags=flags, offset=off, filesz=filesz, align=align))
         elif kind == 0x6474E551:
             stacks.append(dict(flags=flags, align=align))
-    assert len(loads) == len(notes) == len(stacks) == 1
-    load, note, stack = loads[0], notes[0], stacks[0]
+    assert len(loads) == len(properties) == len(stacks) == 1
+    load, note, stack = loads[0], properties[0], stacks[0]
     assert load == dict(flags=5, offset=0, vaddr=0, filesz=TARGET_BYTES, memsz=TARGET_BYTES, align=PAGE)
     assert stack["flags"] == 6 and stack["flags"] & 1 == 0
-    assert note == dict(offset=248, filesz=32, align=4)
+    assert note == dict(flags=4, offset=248, filesz=32, align=8)
     assert struct.unpack_from("<III", blob, 248) == (4, 16, 5)
     assert blob[260:264] == b"GNU\0"
-    assert struct.unpack_from("<III", blob, 264) == (0xC0000002, 4, 1)
+    assert struct.unpack_from("<III", blob, 264) == (0xC0000002, 4, 3)
     assert blob[276:] == bytes(6)
     assert blob[232:245] == bytes.fromhex("f30f1efa31ffb83c0000000f05")
     # There is no section table, dynamic loader, writable load, or RWX page.
@@ -74,6 +74,7 @@ def inspect(blob: bytes) -> dict:
         nx_stack=True,
         wx=True,
         ibt_note=True,
+        shstk_note=True,
         rx_segment_page_aligned=True,
         mutable_loads=0,
         dynamic_loader=False,

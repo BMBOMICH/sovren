@@ -11,7 +11,9 @@ def blob():
         subprocess.run(['timeout','-k','2s','15s','as','--64','-o',str(obj),str(ROOT/'kernels_aes_parallel.S')],check=True)
         rel=subprocess.check_output(['timeout','-k','2s','15s','readelf','-Wr',str(obj)])
         assert b'There are no relocations' in rel,rel
-        return subprocess.check_output(['timeout','-k','2s','15s','objcopy','-O','binary','--only-section=.text',str(obj),'/dev/stdout'])
+        out=Path(td)/'aes.text'
+        subprocess.check_output(['timeout','-k','2s','15s','objcopy','-O','binary','--only-section=.text',str(obj),str(out)])
+        return out.read_bytes()
 def emit(data):
     out=[]
     for i in range(0,len(data),8):

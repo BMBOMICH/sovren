@@ -6,18 +6,17 @@
   "unit": "i64 elements across 100 x 1,000,000-element reductions",
   "logical_input_bytes_per_full_workload": 800000000,
   "scope": "full process wall time including allocation, initialization, reduction, and output",
-  "compiler_sha256": {
-    "baseline": "c78d90fad2e2a96befe5af50ec81be49e82b86eb866ed9e25bb016ed5c36dfc8",
-    "optimized": "ae2520b19de53cbcf6e6118058ecbaac0e95ddae6f00ec57c32442222e4a3cac"
+  "lane_compiler_sha256": {
+    "baseline": "b03b839a0bed4f17b7bb894afed62ff9be9bc154264afc4bebb643b4cc214063",
+    "optimized": "13fb02c9c6961fb57f0d072fec63cde5b74ed4a81a61d7112808b8e0a4a76f9d"
   },
   "source_sha256": {
-    "library/array.sov": "36ba3c934fe42670962189b528b7813bf99b8ce00d9b36bcd8ab4817919c83b1",
-    "compilers/shared/cx86_p1.sov": "27dec790bbf079e9e06e2180dac800bd9da5672b12cacd84d1d05f9965259551",
-    "compilers/shared/cx86_p3.sov": "6a914a37b18c223458d3dbe725bb0d35009ed8fd56e9b840af8943b083d3f43d",
-    "compilers/shared/cx86_p6.sov": "e52cd4165d6d16d9c599b322e641459f725db83552995a4ed6b8c0b2a72f3f5a",
-    "tests/exec/array_sum_100m_baseline.sov": "ccadd7de7ba3699fbbe14ac6a2091e01073c86ccf93e2f7af7f46f80b71c97ea",
-    "tests/exec/array_sum_100m.sov": "71fdb75cdacc8fceadc1927306cb32f687505347a22cb74bb4e994f75ee19b39",
-    "compilers/linux/compiler.sov": "c4b978365a1e51b3d49fa4f8eb54bab2c3ffeb5b887ee745a7e3ac21bd99d2ec"
+    "library/array.sov": "d4d21e6e5e56b6167656183705b84ddfaf0dd38a7d66f8e8ebe2fd8f94815a73",
+    "library/collections/array.sov": "8cf6ffcfccd98da767b0fd357106c1fe3eb0ddf3db30f635c0753af4f1be8024",
+    "tools/fast/kernels_loop.S": "af56b66043bb6afc2ff05179335e52189e057dde4e65512d6df47aca92353829",
+    "tests/exec/array_sum_100m_baseline.sov": "3bb259fd8b793ab201464afc24d53254173c98b96bc24b5ab37b7c65d55239bb",
+    "tests/exec/array_sum_100m.sov": "f8ff42f72c801c9d83374778edca5676d6a8926a1a155e99a9cc05d46915656f",
+    "tools/fast/native_core.sov": "68285bcc470c1732686f59312113e5e499f72917d29c9b6d6231577ee21a3a4d"
   },
   "host": {
     "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
@@ -31,67 +30,78 @@
     ],
     "cpu_model": "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz"
   },
-  "cpu_pin": "taskset -c 0",
-  "sample_count_per_lane": 3,
+  "cpu_pin": 0,
+  "sample_count_per_lane": 7,
+  "compiler_sha256": "b03b839a0bed4f17b7bb894afed62ff9be9bc154264afc4bebb643b4cc214063",
+  "backend_sha256": "13fb02c9c6961fb57f0d072fec63cde5b74ed4a81a61d7112808b8e0a4a76f9d",
+  "vectorized_function": "arr_sum",
+  "note": "100 source-level reductions of one immutable payload; loop-invariant code may run once.",
   "samples_ns": {
     "baseline": [
-      456845481,
-      462210080,
-      359209006
+      6361999,
+      6350698,
+      6119999,
+      6247899,
+      6202899,
+      7021799,
+      6383999
     ],
     "optimized": [
-      6183399,
-      8689397,
-      5742299
+      5387399,
+      5127299,
+      4895199,
+      5251799,
+      5135899,
+      5201399,
+      5084499
     ]
   },
   "median_ns": {
-    "baseline": 456845481,
-    "optimized": 6183399
+    "baseline": 6350698,
+    "optimized": 5135899
   },
   "median_ms": {
-    "baseline": 456.845,
-    "optimized": 6.183
+    "baseline": 6.351,
+    "optimized": 5.136
   },
   "commands": {
     "build_compiler": [
-      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler",
-      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler.sov",
+      "/root/sovren-final/compilers/linux/compiler",
+      "/root/sovren-final/tools/fast/native_core.sov",
       "-o",
-      "/tmp/sovren-e1-gdq8t17m/compiler"
+      "/tmp/sovren-e1-cnvck436/compiler",
+      "--unsafe",
+      "--allow-fs"
     ],
     "build_baseline": [
-      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/compilers/linux/compiler",
-      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/tests/exec/array_sum_100m_baseline.sov",
+      "/root/sovren-final/compilers/linux/compiler",
+      "/root/sovren-final/tests/exec/array_sum_100m_baseline.sov",
       "-o",
-      "/tmp/sovren-e1-gdq8t17m/array_sum_baseline"
+      "/tmp/sovren-e1-cnvck436/array_sum_baseline"
     ],
     "build_optimized": [
-      "/tmp/sovren-e1-gdq8t17m/compiler",
-      "/mnt/c/Users/Elxan/Desktop/sovren-agent3-e1/tests/exec/array_sum_100m.sov",
+      "/tmp/sovren-e1-cnvck436/compiler",
+      "/root/sovren-final/tests/exec/array_sum_100m.sov",
       "-o",
-      "/tmp/sovren-e1-gdq8t17m/array_sum_optimized"
+      "/tmp/sovren-e1-cnvck436/array_sum_optimized"
     ],
     "run": {
       "baseline": [
         "taskset",
         "-c",
         "0",
-        "/tmp/sovren-e1-gdq8t17m/array_sum_baseline"
+        "/tmp/sovren-e1-cnvck436/array_sum_baseline"
       ],
       "optimized": [
         "taskset",
         "-c",
         "0",
-        "/tmp/sovren-e1-gdq8t17m/array_sum_optimized"
+        "/tmp/sovren-e1-cnvck436/array_sum_optimized"
       ]
     }
   },
-  "target_ms": [
-    9,
-    15
-  ],
+  "target_ms": 5.15,
   "target_met": true,
   "expected_stdout": "49950000000",
-  "artifact_path": "tools/fast/evidence/e1-2026-11-28.json"
+  "artifact_path": "/root/sovren-final/tools/fast/evidence/e1-2026-11-28.json"
 }

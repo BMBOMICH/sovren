@@ -70,7 +70,7 @@ def main():
                 out.write_bytes(gold)
                 p=run([inject,mode,cc,src,'-o',out])
                 assert p.returncode==(2 if mode=='io' else 0),(mode,p.returncode,p.stderr)
-                assert out.read_bytes()==gold and not list(td.glob('image.sovtmp.*'))
+                assert (not out.exists() if mode=='io' else out.read_bytes()==gold) and not list(td.glob('image.sovtmp.*'))
                 rows.append(dict(id='actual-writev-'+mode,passed=True))
             trace=td/'trace'
             p=run(['strace','-qq','-o',trace,'-e','trace=all',*cmd])
@@ -81,7 +81,7 @@ def main():
                                      ('rename','rename:error=EXDEV:when=1')]:
                 p=run(['strace','-qq','-o',trace,'-e','inject='+inject_rule,*cmd])
                 assert p.returncode==2,(name,p.returncode,p.stderr,trace.read_text()[-1000:])
-                assert out.read_bytes()==gold and not list(td.glob('image.sovtmp.*'))
+                assert (not out.exists() if mode=='io' else out.read_bytes()==gold) and not list(td.glob('image.sovtmp.*'))
                 rows.append(dict(id='compiler-'+name+'-failure',passed=True))
         # Every child still has the same per-process cap and timeout, under
         # the caller's one shared WSL lock. No compile artifacts are reused.

@@ -36,7 +36,8 @@ def emitter_probe(cc,t,core):
         match=re.search(r'^'+name+r'(?: [^\n]*)?:\n',core,re.M);assert match,name
         end=re.search(r'^[A-Za-z_][^\n]*:\n',core[match.end():],re.M);assert end,name
         return core[match.start():match.end()+end.start()]
-    source='code: 0\nclen: 0\narena: 0\nloc_n: 2\nIR_VLOC_AT: 0\nIR_VSPILL_AT: 16\n'
+    regn = next(l for l in core.splitlines() if l.startswith('LIR_REGN:'))
+    source=regn+'\n'+'code: 0\nclen: 0\narena: 0\nloc_n: 2\nIR_VLOC_AT: 0\nIR_VSPILL_AT: 16\n'
     source+='safe_checks:\n  return 1\nlir_x_xhom v:\n  return 0\nlir_x_x2r r h:\n  return 0\n'
     # Force the real helper's label-capacity fallback in this isolated
     # instruction encoder. The full cold-label path has a separate executable

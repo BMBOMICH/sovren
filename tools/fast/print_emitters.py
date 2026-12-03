@@ -17,7 +17,9 @@ def main():
             obj=td/(lane+'.o')
             run([assembler,'-o',obj,ROOT/'tools/fast'/source])
             assert b'There are no relocations' in run(['readelf','-r',obj])
-            blob=run([copy,'-O','binary','--only-section=.text',obj,'/dev/stdout'])
+            blob_path=td/(lane+'.text')
+            run([copy,'-O','binary','--only-section=.text',obj,blob_path])
+            blob=blob_path.read_bytes()
             symbols={}
             for line in run(['nm','--defined-only',obj]).decode().splitlines():
                 f=line.split()

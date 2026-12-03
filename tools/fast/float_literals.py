@@ -92,7 +92,7 @@ def trace_rows(output):
     for i in range(0, len(words), 4):
         tag, opcode, register, offset = words[i:i + 4]
         assert tag == 976 and opcode in (88, 92, 89, 94)
-        assert 0 <= register < 14 and offset >= 0 and offset % 8 == 0
+        assert 0 <= register < 16 and offset >= 0 and offset % 8 == 0
         rows.append(dict(opcode=opcode, xmm=register, data_offset=offset))
     return rows
 

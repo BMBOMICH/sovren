@@ -18,7 +18,14 @@ def main():
     args=ap.parse_args()
     with tempfile.TemporaryDirectory() as td:
         d=Path(td); package=d/"kernel.deb"
-        with urllib.request.urlopen(URL,timeout=60) as response, package.open("wb") as f:
+        # ports.ubuntu.com rejects the default Python user agent from some
+        # hosted runners; send the same browser-shaped request a person gets.
+        request = urllib.request.Request(URL, headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+            "Accept": "*/*",
+        })
+        with urllib.request.urlopen(request,timeout=60) as response, package.open("wb") as f:
             shutil.copyfileobj(response,f)
         if hashlib.sha256(package.read_bytes()).hexdigest()!=SHA256:
             raise SystemExit("Ubuntu kernel package digest mismatch")

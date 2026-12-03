@@ -33,6 +33,21 @@ def measure(output, samples=11):
     if not 3 <= samples <= 101:
         raise ValueError("samples must be 3..101")
     cpu = min(os.sched_getaffinity(0))
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) > 1:
+        def ticks():
+            busy = {}
+            for line in Path("/proc/stat").read_text().splitlines():
+                f = line.split()
+                if not f or not f[0].startswith("cpu") or f[0] == "cpu" or not f[0][3:].isdigit():
+                    continue
+                c = int(f[0][3:])
+                if c in cpus:
+                    v = [int(x) for x in f[1:]]
+                    busy[c] = sum(v) - v[3] - v[4]
+            return busy
+        first = ticks(); time.sleep(0.15); second = ticks()
+        cpu = min(cpus, key=lambda c: (second[c] - first[c], c == 0, -c))
     previous_affinity = os.sched_getaffinity(0)
     os.sched_setaffinity(0,{cpu})
     inputs = [*tracked_inputs(),CORE,*[dependency for _,dependency in relative_includes(CORE)]]

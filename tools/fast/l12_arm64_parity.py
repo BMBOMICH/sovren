@@ -4,7 +4,7 @@ import argparse,hashlib,json,os,struct,subprocess,sys,tempfile
 from pathlib import Path
 import p5_values as values
 R=Path(__file__).resolve().parents[2]
-ARM=R/'compilers/linux/arm64/compiler.arm64';X86=R/'compilers/linux/compiler'
+ARM=R/'compilers/drivers/sovren-backend-arm64.pack';X86=R/'compilers/linux/compiler'
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def run(command,timeout=120):
  p=subprocess.run(list(map(str,command)),cwd=R,capture_output=True,timeout=timeout)

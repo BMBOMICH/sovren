@@ -82,7 +82,7 @@ def pins(paths=INPUTS):
     result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result
 
-def run(command, cwd=ROOT, env=None):
+def run(command, cwd=ROOT, env=None, timeout=15):
     start = time.monotonic()
     try:
         if os.name == "nt":
@@ -91,14 +91,14 @@ def run(command, cwd=ROOT, env=None):
             return dict(result, seconds=round(time.monotonic() - start, 6))
         import shutil
         if shutil.which("timeout"):
-            p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
-                               cwd=cwd, env=env, capture_output=True, timeout=18)
+            p = subprocess.run(["timeout", "-k", "2s", f"{timeout}s", *map(str, command)],
+                               cwd=cwd, env=env, capture_output=True, timeout=timeout+3)
         else:
             # BSD/macOS do not ship GNU timeout. Kill the fresh process group.
             process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             try:
-                stdout, stderr = process.communicate(timeout=15)
+                stdout, stderr = process.communicate(timeout=timeout)
                 p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)

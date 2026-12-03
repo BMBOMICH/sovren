@@ -1,0 +1,93 @@
+lock                     PASS        60 artifacts match lock
+fixed-point              PASS        core AND backend shipped==gen1==gen2==gen3 on x86-64/ARM64; 39 target packs, CLI and sealed-execution negative controls
+driver-runtime           PASS        ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls
+P2.4                     PASS        14 x86 / 27 ARM64 homes, ABI banks, spill costs, coalescing, XMM, vector SSA spills, extended call chains and 39 YMM cases
+hw-cycles                PASS        x86-64 first=9162503006250 last=9162505372444 negative=0 delta=[18,174856]; arm64 first=112270112252720625 last=112270112253217187 negative=0 delta=[0,7188]
+p12b-arm-aes             PASS        qemu-aarch64 hw_have=1; AESE/AESD/AESMC/AESIMC present; NIST vectors in wave5-crypto
+p13-dudect               PASS        x86-64 P-256 n=10/10 mean=90437800.4/91316763.3 t=-0.900; AES n=1000/1000 mean=1793.9/1795.7 t=-0.019 | arm64 P-256 n=6/6 dropped=1 mean=4356176.8/4428479.3 t=-1.577; AES n=1000/1000 mean=323.5/314.0 t=1.361
+p14-canary               PASS        ok x86-64 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes ; ok arm64-qemu 16 exact AT_RANDOM matches, 2 seed traps, 0 actual checker fault probes
+p16-seccomp              PASS        x86-64 default=-1/-1 opt-in=3/4; ARM64 QEMU cannot install target seccomp (EINVAL); observed [-1, -1]; user-mode emulation alone cannot verify kernel policy; x64 native: all four capability combinations, seccomp=2, no_new_privs=1; arm64 vm: all four capability combinations, seccomp=2, no_new_privs=1
+p17-secret               PASS        x86-64 reject positioned; post-scope=0/0; arm64 reject positioned; post-scope=0/0; strace mlock+PR_SET_DUMPABLE
+p18-argv-output          PASS        x86-64 argc=2 argv[1]=hello; arm64 argc=2 argv[1]=hello; strace openat: zero /proc or /etc; O_NOFOLLOW temp + atomic rename
+p19-inventory            PASS        494 library sources match lock; README links pins and states audit boundary
+retained-corpus          PASS        82 historical workloads: 75 executed with pinned image/stdout, 7 retained legacy refusals; locals 4095/4096/131073 compiled and executed
+containers               PASS        14/14 containers STRUCT-OK
+n34-scale                PASS        1/5/8 MB single function compile and run: 1 MB -> 4791 B, out=80659 | 5 MB -> 4791 B, out=403298 | 8 MB -> 4791 B, out=645277
+n08-unresolved           PASS        unresolved _sov_nonexistent() -> rc=2, control program rc=0
+n06-wipe                 PASS        bump/class free + reuse and arena reclaim all read 0 0 (never A5)
+n04-strcat-rss           PASS        peak RSS 1024 KiB <= 1 MiB; stdout exact (strcat 1024 KiB, strcatbuf 1024 KiB, strcatbuf2 1024 KiB)
+n07-atomics              PASS        4 threads x 100000 increments: x86-64 400000, arm64 400000
+n10-traps                PASS        x86-64 10/10 traps + safe/unsafe positives; arm64 10/10 traps + safe/unsafe positives
+n32-floats               PASS        x86-64 addsd/mulsd/cvtsi2sd/movq, exact IEEE output; arm64 fadd/fmul/scvtf/fmov, exact IEEE output
+n31-match                PASS        x86-64 exhaustive + catch-all pass, missing variant rc=2; arm64 exhaustive + catch-all pass, missing variant rc=2
+wave5-crypto             PASS        x86-64 7/7; arm64 6/6 vectors (rand x86-only); x86-64 ed_sign RFC 8032 1/1; arm64 ed_sign RFC 8032 1/1
+wave5-tls-pkix           PASS        x86-64: tls 7/7, pkix 19/19, cap 4/4; arm64: tls 7/7, pkix 19/19, cap 4/4
+wave6-cli-ffi            PASS        x86-64: build/run/check/test + ffi 3/3, N03, unresolved; arm64: explicit target build/check/test, QEMU execution + ffi 2/2; foreign native-run refusal verified
+wave7-docs-hygiene       PASS        README evaluation scope, SECURITY alpha/audit boundary, LICENSE/notices, CLI version/help; no developer paths in public docs or compiler/library sources (historical evidence and verifier negative controls excluded)
+n36-dce                  PASS        100 unused tasks/strings: 4791 B == 4791 B (+0), both print 42
+n40-tco                  PASS        sumto(3000000)=4500001500000 fib(20)=6765 tak(18,12,6)=7 under a 64 KiB stack in 8 ms; frame reused, 0 stack growth
+compiler.noopt           PASS        compiler.noopt agrees on behaviour; fnv 104595 B -> 43719 B (-60876); T_noopt 65.22 ms vs T_opt 54.33 ms self-compile
+conformance              PASS        x86-64 58/58, arm64 58/58; tests corpus + 5 Wave 2 library modules compile on both ISAs
+conformance-233          PASS        x64 233/233 (210 execute, 11 trap, 12 reject); arm64-qemu 233/233 (210 execute, 11 trap, 12 reject)
+language-fleet           PASS        39-target certificate inventory
+dwarf-debugger           PASS        DWARF v4 + symtab, GDB source breakpoint, GDB line range, sovren-dbg source session, native output, deterministic repeat, W^X/NX retained
+lsp                      PASS        incremental UTF-16 edits, sequential ranges, stale version ignored, formatting, symbols, definition scope and parameters, lifecycle, unknown method errors, fresh compiler semantic diagnostics, overlay cleanup, unopened project index, scope-aware references, multi-file rename, rename collision refusal
+cli-surface              PASS        help/version, explicit --allow-fs positional a.out/run execve, build -o, --unsafe, unknown flag and dangling -o fail closed
+diag-clean               PASS        7 refusals all carry file:line:col, e.g. /tmp/mg-t1_aqolu/diag.sov:4:8: error: unresolved symbol 'nope_nope_nope'
+hardening-wx             PASS        x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6
+hardening-pie            PASS        x86-64 mutable PIE loads=['6', '5'] stack=6; x86-64 hello PIE loads=['6', '5'] stack=6; x86-64 fib PIE loads=['6', '5'] stack=6; arm64 mutable PIE loads=['4', '6', '5'] stack=6; arm64 hello PIE loads=['4', '6', '5'] stack=6; arm64 fib PIE loads=['4', '6', '5'] stack=6
+hardening-pe             PASS        machine=0x8664 dllchar=0x4160 align=0x1000/0x200
+autores                  PASS        8/8 autorres rows
+wasm-exec                PASS        6/6 node WASI stdout==native, compile 2-38 ms, modules 176-405061 B
+exec-gate                PASS        EXEC-GATE PASS
+wave4-exec               PASS        ROWS 27 verified / 0 failing / 0 unverified (27 measured); fib 0.05x; lcg 0.56x; tak 0.28x; fnv 0.59x
+privacy                  PASS        hello leaks=none; runtime-path leak (N26)=no
+cwd-independence         PASS        identical image from repo CWD and a temp CWD
+no-cache-policy          PASS        no-cache source tripwire OK (51 reviewed constructs unchanged; no persisted sidecar literals in any 
+Z1                       PASS        282 bytes, exit(0); regular image controls verified
+Z2                       PASS        compilers/linux/compiler: 87,426 B; compilers/linux/arm64/compiler.arm64: 99,216 B; ceiling 100,000 B each
+Z3                       PASS        compilers/windows/compiler.exe: 76,288 B; ceiling 100,000 B each
+E1                       PASS        3.944 ms; ceiling 5.15 ms; 4240 integer range cases
+E4                       FAIL        31.030 ms; ceiling 30 ms; 540818 page-boundary and forward-overlap cases passed
+wasm-features            PASS        10/10 profiles, atomic-add=True, simd-equality=True
+translation              PASS        self-compile min 55.91 ms median 56.69 ms (401,671,522 insn), launch floor 4.35 ms, body ~51.56 ms; sa self 2.77 ms on sa.asm (298714 B), ratio 20.16x
+T1                       PASS        54.458 ms, 33.829 MB/s; floor 30 MB/s
+sa-parity                PASS        shared fixture 42: Sovren and sa have identical exit/output behavior
+cross-gate               PASS        11/11 facades over the current retained corpus; structural scope only
+1/16 PASS sum
+2/16 PASS push
+3/16 PASS strlist
+4/16 PASS records
+5/16 PASS tree
+6/16 PASS interp
+7/16 PASS graph
+8/16 PASS words
+9/16 PASS particles
+10/16 PASS sexp
+11/16 PASS lru
+12/16 PASS scene
+13/16 PASS calc
+14/16 PASS bintrees
+15/16 PASS respond
+16/16 PASS blur
+1/16 PASS sum
+2/16 PASS push
+3/16 PASS strlist
+4/16 PASS records
+5/16 PASS tree
+6/16 PASS interp
+7/16 PASS graph
+8/16 PASS words
+9/16 PASS particles
+10/16 PASS sexp
+11/16 PASS lru
+12/16 PASS scene
+13/16 PASS calc
+14/16 PASS bintrees
+15/16 PASS respond
+16/16 PASS blur
+goose-16                 PASS        x86-64 16/16; arm64 16/16; QEMU execution does not prove native throughput parity
+
+WAVE2 56 PASS / 1 NEW FAIL / 0 KNOWN OPEN / 0 UNVERIFIED in 197.6s
+REGRESSIONS: E4
+EXIT:1

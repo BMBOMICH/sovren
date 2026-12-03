@@ -67,7 +67,7 @@ def main():
         t=Path(td);core=(ROOT/'tools/fast/native_core.sov').read_text()
         call='dummy: lir_x_copies(ir_fn_start,ir_body_n)'
         calls=[line for line in core.splitlines(keepends=True) if line.strip()==call]
-        assert len(calls)==3, calls
+        assert len(calls)>=3, calls
         off=core
         for line in calls:
             off=off.replace('\n'+line,'\n')

@@ -61,9 +61,9 @@ def main():
     rows = []
     with tempfile.TemporaryDirectory(prefix="sov-cfi-") as td:
         td = Path(td)
-        for lane, prefix, binary, core_path, pad in [
-            ("x86-64", [], "compilers/linux/compiler", "tools/fast/native_core.sov", bytes.fromhex("f30f1efa")),
-            ("arm64-qemu", ["qemu-aarch64"], "compilers/linux/arm64/compiler.arm64", "tools/fast/native_core_arm64.sov", bytes.fromhex("5f2403d5"))
+        for lane, prefix, binary, core_path, pack_path, pad in [
+            ("x86-64", [], "compilers/linux/compiler", "tools/fast/native_core.sov", "compilers/drivers/sovren-backend-linux-x64.pack", bytes.fromhex("f30f1efa")),
+            ("arm64-qemu", ["qemu-aarch64"], "compilers/linux/arm64/compiler.arm64", "tools/fast/native_core_arm64.sov", "compilers/drivers/sovren-backend-arm64.pack", bytes.fromhex("5f2403d5"))
         ]:
             cc, core_file = ROOT / binary, ROOT / core_path
             core = core_file.read_text()
@@ -83,12 +83,13 @@ def main():
                 # Inspect the exact unchanged payload, then also reproduce the
                 # complete shipped envelope. Neither comparison is a size-only
                 # or build-ID exemption.
-                assert data == pack_compiler.unpack(cc), (lane, "inspection changed the raw output")
+                pack = ROOT / pack_path
+                assert data == pack_compiler.unpack(pack), (lane, "inspection changed the raw output")
                 complete = td / "x86-64-complete"
                 pack_compiler.pack(data, complete)
-                assert complete.read_bytes() == cc.read_bytes(), (lane, "complete build changed")
+                assert complete.read_bytes() == pack.read_bytes(), (lane, "complete build changed")
             else:
-                assert data == cc.read_bytes(), (lane, "inspection changed the output")
+                assert data == (ROOT / pack_path).read_bytes(), (lane, "inspection changed the output")
             values = list(map(int, p.stdout.split()))
             assert values[0] == 1936876912 and values[-1] == 1936876913, values[:5]
             pairs = list(zip(values[1:-1:2], values[2:-1:2]))
