@@ -531,7 +531,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | docs/audits/2026-11-29-architecture-upgrade.md | 10637 | a156e819ba1a63477d45192d230566602ded3bb2a59da34add8a6da9cbe31887 |
 | docs/audits/2026-11-29-modular-driver-packs.md | 10032 | 04142486e93246f08583d3dc20bba6fc81593c5d07d2ee6a74bba373f4d4a32d |
 | docs/audits/2026-11-29-post-pr91-qualification.md | 10448 | b3f05b2281f91c2cf47138c555f5ed8fb67a43d3026e48901c955fdf39116ec1 |
-| evidence/final-completion/README.md | 4478 | 0f4ece28bd768179c7c820d3a047a754a258256fb38d9d0311df43a9641e8242 |
+| evidence/final-completion/README.md | 4820 | e40874aabab706c4338264536b1aea386b44b69ce3cab98d0ffcacb71361e59d |
 | evidence/final-completion/e1-array-sum-0.json | 3447 | 8c0d79c45cb86e506dcecf91c507fce2cbc3b960d6fff2da4c87fd690f5d520b |
 | evidence/final-completion/e1-array-sum-1.json | 3446 | 05e6eac3aa7a5131800b55e56863b124f4fe013ae38c5a4faff7790e977fdd10 |
 | evidence/final-completion/e1-array-sum-2.json | 3452 | bf716f2c03ce2516dc7ab91227a6161f4ccccb19dd8dfa3691cec07091843bd1 |
@@ -602,6 +602,8 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | evidence/final-completion/master-gate-fleet.log | 8962 | e088e627078d83384ca89b53660472a4c75b42d6b52984400ae57687aecb1e14 |
 | evidence/final-completion/master-gate-freeze.json | 867754 | c8fd639d59dea7e20eca635858aae71db05af03e5c7d297e9300c9571834c1b5 |
 | evidence/final-completion/master-gate-freeze.log | 8835 | 74b3a6df7d7e38909c0f1bc247d6a221829d94ec93be4118a98afc77c2ed95d8 |
+| evidence/final-completion/master-head.json | 845453 | cd10d045eb138812cd24c4cdee668c0dd2a1f37ee70d21ab66da357a655d83e0 |
+| evidence/final-completion/master-head.log | 8773 | 957372a87dadddc76a3e2306eb8edfc9aab26e2969a09807ef021af3a4c18cc0 |
 | evidence/final-completion/master-repeat-canary-e4.json | 847824 | 6a305a7297c8830fb364df36e829c0fb6efa52462d8598fce4c01cf24418020e |
 | evidence/final-completion/master-repeat-e1-e4.json | 852686 | a514a6494de3ad6666ce10cb9fd119eac08993ad1b2f61da2221fc4dab4e1940 |
 | evidence/final-completion/t1-0.json | 3253 | a2992f94ca5a770df60a893b9515fb2b36624d3802b82d026abc2fd2f6aa3c13 |

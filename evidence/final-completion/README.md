@@ -39,6 +39,14 @@ identities are in `manifest.json` and `tool-versions.json`.
 - `E1`: 4.189 ms, below the 5.15 ms ceiling, 4,240 integer-range cases.
 - `E4`: 30.478 ms, above 30 ms; guarded correctness cases all pass.
 
+## Post-commit verification repeat
+
+A clean full master repeated on `7df0d83` (whose tree differs from `cdb59c5`
+only in documentation and evidence) reproduced **56 PASS / 1 FAIL / 0
+UNVERIFIED** in **197.6 s**: E1 3.944 ms, T1 33.829 MB/s (54.458 ms), E4
+31.030 ms, everything else PASS. Receipts: `master-head.json` and
+`master-head.log`.
+
 ## E4 measurement history
 
 E4 is the 8 MiB x32 copy lane at a host memory-bandwidth limit. Standalone runs
