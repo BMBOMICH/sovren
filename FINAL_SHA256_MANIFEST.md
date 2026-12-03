@@ -1116,7 +1116,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | library/x86.sov | 13 | b11d06f158fba4d02eeeb2cac604a4b7ca6c6843d2796fa715200af0a4d8f5b7 |
 | library/x86os.sov | 13 | fc3817b3f3e7a9ac34a52b9aa5dc5235bdef3634b60dea04bdb58cd12f3a99a5 |
 | library/zzprobe.sov | 17 | 557eb40112f9dc10e11e9f7ba5d398fe3e17c27eebf743568343623969465756 |
-| release-files.json | 16574 | 4f76c50e2e5ff7ca4b8e90efb212444a38cb99404bf8374abe2bf365751744b2 |
+| release-files.json | 16574 | 8552fc8e25b87d9b8cb00e81bcf04b41d715069cb569a6feda83ed0189b27059 |
 | repl.sov | 3795 | b481200b0478848543cf4c9088cc99f0d8f025f24009595de68c1828013633ac |
 | security/audit/README.md | 1558 | 8a5f30a821f151f80003cdbc66735c27e19a9ef1c561311dcb79d05a42b23c31 |
 | security/audit/REPRODUCE.md | 4042 | 1f388d1a217349b6019bcece614d7b19992d55d9c1a35122af8881a9d8600649 |
