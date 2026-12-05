@@ -66,12 +66,12 @@ def parse_dump(text):
             n = int(toks[i + 1])
             i += 2 + n * 3
         elif toks[i] == '903':
-            first, end = int(toks[i + 2]), int(toks[i + 3])
             i += 7                      # 903 + six header numbers
-            i += max(0, end - first) * 8  # 904 + seven operands per row
-        elif toks[i] == '900':
+            while i + 8 <= len(toks) and toks[i] == '904':
+                i += 8                  # 904 + seven operands per row
+        elif toks[i] == '900' and i + 2 < len(toks) and toks[i + 2] == '777':
             n = int(toks[i + 1])
-            i += 2
+            i += 3
             succ = {}
             for _ in range(n):
                 assert toks[i] == '901', f'expected 901 at {i}, got {toks[i]!r}'
