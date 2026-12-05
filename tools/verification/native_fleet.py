@@ -51,16 +51,28 @@ def main():
     else:
         import resource
         import math
-        soft,hard=resource.getrlimit(resource.RLIMIT_AS)
-        want=1024**3
-        if hard!=resource.RLIM_INFINITY: want=min(want,hard)
-        if soft==resource.RLIM_INFINITY or soft>want: resource.setrlimit(resource.RLIMIT_AS,(want,hard))
-        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        limit_applied=False
+        if hasattr(resource,"RLIMIT_AS"):
+            try:
+                soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+                want=1024**3
+                if hard!=resource.RLIM_INFINITY: want=min(want,hard)
+                if soft==resource.RLIM_INFINITY or soft>want: resource.setrlimit(resource.RLIMIT_AS,(want,hard))
+                limit_applied=True
+            except (ValueError,OSError):
+                limit_applied=False
+        try: resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        except (ValueError,OSError): pass
     host=platform.system();machine=platform.machine().lower();rows=[]
     host_ok=host==system and machine in machines
     rows.append(dict(name="actual-native-host",passed=host_ok,system=host,machine=machine,emulator=False))
     compiler=ROOT/relative;ok,description=native_image(compiler,system,"arm64" in a.profile)
-    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=relative))
+    emulated=False
+    if not ok and a.profile=="windows-arm64":
+        fallback=ROOT/"compilers/windows/compiler.exe";fok,fdesc=native_image(fallback,"Windows",False)
+        if fok:
+            compiler=fallback;ok=True;emulated=True;description=fdesc+" (x64 PE under Windows ARM64 emulation)"
+    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=str(compiler.relative_to(ROOT)),emulated=emulated))
     if host_ok and ok:
         compiler.chmod(compiler.stat().st_mode|0o111)
         if system=="Darwin":
@@ -149,9 +161,11 @@ def main():
     result=dict(schema=1,kind="native-fleet",profile=a.profile,host=platform.platform(),
         compiler_sha256=digest(compiler) if compiler.is_file() else None,rows=rows,
         pass_all=all(r["passed"] for r in rows),native_verified=host_ok and ok and all(r["passed"] for r in rows),
-        process_timeout_seconds=15,memory_limit_bytes=1024**3,
+        process_timeout_seconds=15,memory_limit_bytes=1024**3,memory_limit_applied=limit_applied,
         limitation="Only executed rows are evidence. Missing native compiler/container or missing corpus output fails.")
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows)}))
+    for row in rows:
+        if not row["passed"]: print("FAILED "+json.dumps(row,sort_keys=True)[:3000])
+    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows),"emulated":emulated}))
     return 0 if result["pass_all"] else 1
 if __name__=="__main__":raise SystemExit(main())

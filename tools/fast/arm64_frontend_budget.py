@@ -23,7 +23,7 @@ def main():
     assert str(ROOT).startswith('/tmp/') and os.sched_getaffinity(0)=={0}, 'run in /tmp with taskset -c 0'
     native=platform.machine().lower() in ('aarch64','arm64')
     runner=[] if native else ['qemu-aarch64']
-    cc=ROOT/'compilers/linux/arm64/compiler.arm64'
+    cc=ROOT/'compilers/drivers/sovren-backend-arm64.pack'
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-t5-') as td:
         d=Path(td)
