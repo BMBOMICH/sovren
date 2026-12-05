@@ -40,6 +40,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers' / 'linux' / 'compiler'
+BACKEND = ROOT / 'compilers' / 'drivers' / 'sovren-backend-linux-x64.pack'
 CORE = ROOT / 'tools' / 'fast' / 'native_core.sov'
 
 # tools/fast/native_core.sov: DAT_AT.  The bytes before it in the first load are
@@ -186,16 +187,16 @@ def case_speed(tmp):
         rows[name]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
         if name == 'self':
             # Compare the complete deterministic envelope and its raw payload.
-            # Packing remains a measured build stage; do not compare a raw ELF
-            # directly to the shipped compressed in-memory ELF envelope.
+            # The shipped launcher is a separate core; the production compiler
+            # payload is the backend pack built from native_core.sov.
             from pack_compiler import unpack, pack
-            if out.read_bytes() != unpack(CC):
+            if out.read_bytes() != unpack(BACKEND):
                 return 'production self output differs from the shipped raw payload'
             packed = tmp / 'perf-self-packed'
             start = __import__('time').perf_counter_ns()
             receipt = pack(out.read_bytes(), packed)
             packaging_ms = (__import__('time').perf_counter_ns() - start) / 1e6
-            if packed.read_bytes() != CC.read_bytes():
+            if packed.read_bytes() != BACKEND.read_bytes():
                 return 'production deterministic envelope differs from the shipped compiler'
             rows[name]['packaging_ms'] = packaging_ms
             rows[name]['packaged_bytes'] = receipt['bytes']

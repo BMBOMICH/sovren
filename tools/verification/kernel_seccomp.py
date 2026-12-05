@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import shutil
 import stat
+import resource
 import subprocess
 import tempfile
 
@@ -56,10 +57,17 @@ def guest(d, kernel, qemu):
     for name in ("init", *(n for n,_ in MODES)):
         entries.append((name,stat.S_IFREG|0o755,(d/name).read_bytes(),0,0))
     rd=d/"initrd";rd.write_bytes(newc(entries))
+    # QEMU TCG reserves its translation cache and guest mappings in the same
+    # address space as the harness.  Keep a finite 2 GiB ceiling so the guest
+    # can start under the 1 GiB RSS contract without turning the probe into an
+    # unbounded process.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    ceiling = 2 * 1024 ** 3 if hard < 0 else min(2 * 1024 ** 3, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (ceiling, hard))
     boot=kernel
     if kernel.read_bytes()[:2]==b"\x1f\x8b":
         boot=d/"Image";boot.write_bytes(gzip.decompress(kernel.read_bytes()))
-    run=subprocess.run([qemu,"-machine","virt","-cpu","cortex-a57","-accel","tcg","-m","512","-smp","1",
+    run=subprocess.run([qemu,"-machine","virt","-cpu","cortex-a57","-accel","tcg","-m","256","-smp","1",
         "-nographic","-no-reboot","-nic","none","-kernel",boot,"-initrd",rd,"-append",
         "console=ttyAMA0 rdinit=/init panic=-1 quiet"],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,timeout=90)

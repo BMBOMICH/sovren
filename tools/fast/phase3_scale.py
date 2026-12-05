@@ -1392,6 +1392,7 @@ def case_library(cc, directory):
     (mirror / 'compilers/linux').mkdir(parents=True)
     (mirror / 'tools/fast').mkdir(parents=True)
     (mirror / 'library').mkdir()
+    (mirror / 'compilers/drivers').symlink_to(ROOT / 'compilers/drivers', target_is_directory=True)
     mirrored_cc = mirror / 'compilers/linux/compiler'
     shutil.copyfile(cc, mirrored_cc)
     mirrored_cc.chmod(0o755)
