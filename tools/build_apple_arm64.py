@@ -22,7 +22,7 @@ def blob():
 def darwin_runtime():
     # Large allocations and their guards must use the OS page size.
     # Medium allocation slabs retain their independent 4 KB block size.
-    runtime=(R/'runtime.sov').read_text()
+    runtime=(R/'tools/fast/rt.sov').read_text()
     for name in ('_sov_guard_none','_sov_alloc_large','_sov_try_grow_large'):
         lo,hi=task_span(runtime,name);body=runtime[lo:hi]
         for old,new in ((4095,16383),(4096,16384),(8192,32768)):

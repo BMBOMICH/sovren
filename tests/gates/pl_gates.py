@@ -120,7 +120,7 @@ def treesize(path):
     for dp, dn, fn in os.walk(path):
         for f in fn: t += os.path.getsize(os.path.join(dp, f))
     return t
-tc = os.path.getsize(COMP) + os.path.getsize(os.path.join(ROOT, 'runtime.sov')) + treesize(os.path.join(ROOT, 'library'))
+tc = os.path.getsize(COMP) + os.path.getsize(os.path.join(ROOT, 'tools/fast/rt.sov')) + treesize(os.path.join(ROOT, 'library'))
 gate('PL-10 toolchain <= 3MB', tc <= 3145728, f'{tc}B')
 
 # ---- PL-18 spew gate ---------------------------------------------------

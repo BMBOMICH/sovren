@@ -14,7 +14,7 @@ for name in ('s','m','l'):
     if os.path.exists('/tmp/sov_nopar'): os.remove('/tmp/sov_nopar')
     sm=bench([SOV,f'tests/tccbench/{name}.sov','-o',f'/tmp/b_{name}_s'])
     print(f"{name+' (c '+str(cb)+'B)':24} {sb:>9} {tm:>9.2f} {sm:>9.2f} {sm/tm:>6.1f}x")
-sov_in=sum(os.path.getsize(f) for f in ['compilers/linux/compiler.sov','compilers/shared/cx86.sov','runtime.sov']+glob.glob('compilers/shared/cx86_p*.sov'))
+sov_in=sum(os.path.getsize(f) for f in ['compilers/linux/compiler.sov','compilers/shared/cx86.sov','tools/fast/rt.sov']+glob.glob('compilers/shared/cx86_p*.sov'))
 if os.path.exists('/tmp/sov_nopar'): os.remove('/tmp/sov_nopar')
 sm=bench([SOV,'compilers/linux/compiler.sov','-o','/tmp/b_self'], n=5)
 print(f"{'SOVREN self':24} {sov_in:>9} {'':>9} {sm:>9.2f}  ({sov_in/1024/sm*1000:.0f} KB/s)")

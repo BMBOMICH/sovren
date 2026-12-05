@@ -106,7 +106,7 @@ def main():
   envdir=d/'repl-environment';(envdir/'compilers/linux').mkdir(parents=True)
   (envdir/'compilers/linux/compiler').symlink_to(compiler)
   (envdir/'library').symlink_to(R/'library',target_is_directory=True)
-  (envdir/'runtime.sov').symlink_to(R/'runtime.sov')
+  (envdir/'runtime.sov').symlink_to(R/'tools/fast/rt.sov')
   script=d/'repl.script';script.write_text('1+2\n2*21\nuse string\nstr_cat("a","b")\n')
   e=run([repl,script],20,cwd=envdir) if rok else None
   record('repl-fresh-script',rok and e.returncode==0 and e.stdout.decode().strip()=='3\n42\nok\nab',actual=e.stdout.decode(errors='replace') if e else rb.stdout.decode(errors='replace')[-300:])

@@ -50,7 +50,12 @@ def main():
         job=memory_job()
     else:
         import resource
-        resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        import math
+        soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+        want=1024**3
+        if hard!=resource.RLIM_INFINITY: want=min(want,hard)
+        if soft==resource.RLIM_INFINITY or soft>want: resource.setrlimit(resource.RLIMIT_AS,(want,hard))
+        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     host=platform.system();machine=platform.machine().lower();rows=[]
     host_ok=host==system and machine in machines
     rows.append(dict(name="actual-native-host",passed=host_ok,system=host,machine=machine,emulator=False))
@@ -73,14 +78,14 @@ def main():
                     rows.append(dict(name="verify-original-native-program-signature",passed=signed["rc"]==0,result=signed))
                 result=invoke([image]);rows.append(dict(name="native-execution",passed=(result["rc"],result["stdout"],result["stderr"])==(0,"42\n",""),result=result,sha256=digest(image)))
             if system == "Linux":
-                core=ROOT/("tools/fast/native_core_arm64.sov" if "arm64" in a.profile else "tools/fast/native_core.sov")
+                core=ROOT/("tools/fast/core_driver_arm64.sov" if "arm64" in a.profile else "tools/fast/core_driver.sov")
                 for repetition in (1,2):
                     seed=compiler
                     generations=[]
                     for generation in (1,2,3):
                         raw=d/f"bootstrap-{repetition}-{generation}.raw"
                         target=d/f"bootstrap-{repetition}-{generation}"
-                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs"])
+                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs",*([] if "arm64" in a.profile else ["--driver-core"])])
                         good=r["rc"]==0 and raw.is_file()
                         if good and "arm64" not in a.profile:
                             packed=invoke([sys.executable,"-B",ROOT/"tools/fast/pack_compiler.py",raw,"-o",target])

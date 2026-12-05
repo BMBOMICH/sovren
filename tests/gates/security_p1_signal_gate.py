@@ -55,7 +55,7 @@ def main() -> int:
         )[0]
         if 'calln("_sov_heap_wipe")' not in stack_wipe:
             raise SystemExit("fatal cleanup is not wired to heap wiping")
-        runtime_text = (ROOT / "runtime.sov").read_text(encoding="utf-8")
+        runtime_text = (ROOT / "tools/fast/rt.sov").read_text(encoding="utf-8")
         heap_wipe = runtime_text.split("_sov_heap_wipe:\n", 1)[1].split("_sov_alloc:", 1)[0]
         if "_sov_bzero" not in heap_wipe:
             raise SystemExit("fatal cleanup does not clear runtime heap extents")

@@ -334,7 +334,7 @@ def generate(root,blob_info):
  # the allocator's entire 16x headroom exhausts Windows' commit budget.
  old_alloc='    map: syscall(9, 0, res, 3, 16418, 0 - 1, 0)'
  new_alloc='    map: syscall(9, 0, res, 0, 16418, 0 - 1, 0)\n    dummy: syscall(10, map, total, 3, 0, 0, 0)'
- runtime=one((root/'runtime.sov').read_text(),old_alloc,new_alloc)
+ runtime=one((root/'tools/fast/rt.sov').read_text(),old_alloc,new_alloc)
  (root/'compilers/windows/runtime.sov').write_text(runtime)
  driver=one(driver,'        rt: load_file("runtime.sov")',
   '        rt: load_file("compilers/windows/runtime.sov")')
