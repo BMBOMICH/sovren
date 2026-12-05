@@ -308,7 +308,7 @@ def build(target, output):
             # eax carries the Linux syscall number; Darwin reports errno in CF.
             core=replace_task(core,"emit_target_bridge",lambda body:
                 body.replace("emit_target_bridge:\n",
-                    'emit_target_bridge:\n  if mp_has("syscall",7) is 0\n    sec_at: clen\n    dummy: target_hex("83f801741083f83c741283f8e7740db8daffffffc3b804000002eb05b8010000020f05730348f7d8c3",82)\n    return 0\n',1))
+                    'emit_target_bridge:\n  if mp_has("syscall",7) is 0\n    sec_at: clen\n    dummy: target_hex("83f801741083f83c74123ce7740d90b8daffffffc3b804000002eb05b8010000020f05730348f7d8c3",82)\n    return 0\n',1))
             core+="\n"+'mp_has word n:\n  i: 0\n  as long as i + n <= slen\n    j: 0\n    as long as j < n and peek_byte(src,i + j) is peek_byte(word,j)\n      j: j + 1\n    if j is n\n      return 1\n    i: i + 1\n  return 0\n'
             # LC_MAIN is called with argc/argv in SysV registers.
             def lcmain(body):
