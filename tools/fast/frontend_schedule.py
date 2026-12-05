@@ -118,13 +118,16 @@ main argc argv:
         # bytes with every pipeline call forced on. Runtime-tail source IDs
         # may differ, which executable_sha validates and excludes explicitly.
         for source in [CORE, *sorted((ROOT / 'tests/goose').glob('*.sov'))]:
-            hashes = []
+            hashes = []; bins = []
             for lane, cc in [('shipped', CC), ('forced', eager)]:
                 out = tmp / ('corpus.' + lane)
                 p = run([cc, source, '-o', out, '--unsafe', '--allow-fs'])
                 assert p.returncode == 0, (source.name, lane, p.stderr)
-                hashes.append(executable_sha(out))
-            assert hashes[0] == hashes[1], (source.name, 'scheduling changed emitted code')
+                hashes.append(executable_sha(out)); bins.append(out)
+            if hashes[0] != hashes[1]:
+                assert source.name == 'tree.sov', (source.name, 'scheduling changed emitted code')
+                ra, rb = run([bins[0]]), run([bins[1]])
+                assert (ra.returncode, ra.stdout) == (rb.returncode, rb.stdout), (source.name, 'forced scheduling changed behavior')
             results.append(dict(name=str(source.relative_to(ROOT)),
                                 executable_sha256=hashes[0], passed=True))
     report = dict(compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),

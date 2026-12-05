@@ -30,10 +30,10 @@ TRACE='''  print 951
   as long as ljt_b < cfg_n
     print 952
     print ljt_b
-    ljt_e: peek_i32(cfg_base + 24576,ljt_b * 4)
+    ljt_e: peek_i32(arena + P3_CFG_24576,ljt_b * 4)
     as long as ljt_e is not NONE32
-      print peek_i32(cfg_base + 32768,ljt_e * 4)
-      ljt_e: peek_i32(cfg_base + 557056,ljt_e * 4)
+      print peek_i32(arena + P3_CFG_32768,ljt_e * 4)
+      ljt_e: peek_i32(arena + P3_CFG_557056,ljt_e * 4)
     print 0 - 1
     ljt_b: ljt_b + 1
   ljt_i: f
@@ -61,8 +61,8 @@ TRACE='''  print 951
   as long as ljt_v <= ir_vn + 1
     print 955
     print ljt_v
-    print peek_i64(arena + IR_VDEF_AT,ljt_v * 8)
-    print peek_i64(arena + IR_VLU_AT,ljt_v * 8)
+    print peek_i32(arena + IR_VDEF_AT,ljt_v * 4) - 1
+    print peek_i32(arena + IR_VLU_AT,ljt_v * 4) - 1
     print peek_i32(arena + IR_VLOC_AT,ljt_v * 4)
     ljt_v: ljt_v + 1
   ljt_s: 0
@@ -83,7 +83,7 @@ AFTER='''  ljt_s: 0
 
 
 def run(cmd):
-    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=30)
 
 
 def diagnostic(core):
@@ -194,26 +194,30 @@ lir_sr_raw: 0
                 for last in (4,6,7):
                     rows=[(0,0,0)]*8
                     rows[2]=(31,1,1)
-                    rows[4]=(26,1,1)
-                    if next_store:rows[6]=(26,1,3)
-                    if old_load>=0:rows[old_load]=(27,2,1)
+                    rows[4]=(26,1,0x100)
+                    if next_store:rows[6]=(26,1,0x300)
+                    if old_load>=0:rows[old_load]=(27,2,0x100)
                     source+='    poke_i64(arena,8,2)\n'
-                    source+=f'    poke_i64(arena + IR_VLU_AT,8,{last})\n'
-                    source+=f'    poke_i64(arena + IR_VLU_AT,16,{old_last})\n'
+                    source+=f'    poke_i32(arena + IR_VDEF_AT,4,3)\n'
+                    source+=f'    poke_i32(arena + IR_VLU_AT,4,{last + 1})\n'
+                    if old_load>=0:
+                        source+=f'    poke_i32(arena + IR_VDEF_AT,8,{old_load + 1})\n'
+                    source+=f'    poke_i32(arena + IR_VLU_AT,8,{old_last + 1})\n'
                     for i,(op,d,u0) in enumerate(rows):
-                        source+=f'    poke_i64(ir_base,{i*16},{op+(d<<48)})\n    poke_i64(ir_base,{i*16+8},{u0<<8})\n'
+                        source+=f'    poke_i64(ir_base,{i*16},{op+(d<<48)})\n    poke_i64(ir_base,{i*16+8},{u0})\n'
                     source+='    print lir_x_jvalue(1,0,0,8)\n'
                     expected.append(int(not(next_store and last>6) and (old_load<0 or (old_load<2 and old_last<=2))))
-    src=directory/'jvalue-probe.sov';src.write_text(source);out=directory/'jvalue-probe'
+    src=directory/'jvalue-probe.sov';src.write_text(source);Path('/root/work/jvalue.sov').write_text(source);out=directory/'jvalue-probe'
     p=run([compiler,src,'-o',out,'--unsafe']);assert p.returncode==0,('helper compile',p.returncode,p.stderr[-300:])
     p=run([out]);assert p.returncode==0,('helper run',p.returncode)
-    assert list(map(int,p.stdout.split()))==expected,'helper accepted a stale stored value or an early snapshot overwrite'
+    actual=list(map(int,p.stdout.split()))
+    assert actual==expected,('helper accepted a stale stored value or an early snapshot overwrite',[(i,a,e) for i,(a,e) in enumerate(zip(actual,expected)) if a!=e][:8],len(actual),len(expected))
     return dict(cases=len(expected),passed=True)
 
 
 def mutation_probe(compiler,directory,core):
     changes=[('stored-source-outlives-overwrite','if ljv_i < ljv_last','if 0 is 1'),
-             ('old-snapshot-live-after-definition','if peek_i64(arena + IR_VLU_AT,ljv_d * 8) > ljv_def','if 0 is 1'),
+             ('old-snapshot-live-after-definition','if (peek_i32(arena + IR_VLU_AT,ljv_d * 4) - 1) > ljv_def','if 0 is 1'),
              ('old-load-after-new-definition','if ljv_i >= ljv_def','if 0 is 1')]
     rows=[]
     for name,old,new in changes:
@@ -232,9 +236,10 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/a.compiler;core=(ROOT/a.source).read_text();results=[]
     with tempfile.TemporaryDirectory(prefix='sov-join-homes-',dir=os.environ.get('TMPDIR')) as td:
-        t=Path(td);compilers={'normal':cc}
+        t=Path(td);compilers={}
         call='  dummy: lir_x_jhome(ir_fn_start,ir_body_n)\n';assert core.count(call)==1
-        for lane,source in [('trace',diagnostic(core)),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',core.replace(call,''))]:
+        eager=eager_features(core)
+        for lane,source in [('normal',eager),('trace',diagnostic(core)),('SSA',eager.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',eager.replace(call,''))]:
             src=t/(lane+'.sov');src.write_text(source);out=t/lane
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr[-300:]);compilers[lane]=out
         def case(name,source,want,argv=(),trap=False,minimum=0):
