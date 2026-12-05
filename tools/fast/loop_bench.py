@@ -117,12 +117,12 @@ def main():
             cflags=['-O3','-march=native']
             twin=SUM_C
             expected=b'49950000000\n'
-        sov_flags=[]
+        sov_flags=['--unsafe']
         if a.only=='blur':
             src=ROOT/'tests/goose/blur.sov'
             twin=(ROOT/'tools/fast/twins/goose/blur.c').read_text()
             cflags=['-O2']
-            sov_flags=[]
+            sov_flags=['--unsafe']
             expected=None
         csrc=tmp/'twin.c'; csrc.write_text(twin)
         sov=tmp/'sov'; gcc=tmp/'gcc'

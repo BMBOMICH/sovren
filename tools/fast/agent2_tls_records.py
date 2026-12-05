@@ -43,10 +43,12 @@ RECORD='use tls\n'+IO+'''main:
         i: i + 1
     out: _sov_alloc(cap + 1)
     _sov_mem_set(out,165,cap)
-    tl_seq_s: seq
-    ok: tl_rec_dec(p,n,typ,out,key,iv)
+    tc: _sov_alloc(264)
+    _sov_mem_set(tc,0,264)
+    poke_i64(tc,256,seq)
+    ok: tl_rec_dec(tc,p,n,typ,out,key,iv)
     poke_i64(h,0,ok)
-    poke_i64(h,8,tl_seq_s)
+    poke_i64(h,8,peek_i64(tc,256))
     send(h,16)
     send(out,cap)
 '''

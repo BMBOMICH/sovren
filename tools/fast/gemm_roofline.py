@@ -69,7 +69,7 @@ def main():
     samples={k:[] for k in ['sov','gcc_naive','gcc_blocked']}
     with tempfile.TemporaryDirectory(prefix='sov-gemm-roof-') as td:
         t=Path(td);ss=t/'gemm.sov';cs=t/'gemm.c';ss.write_text(SOV);cs.write_text(C);images={k:t/k for k in samples}
-        commands=[[cc,ss,'-o',images['sov']],['gcc','-O3','-march=native','-flto',cs,'-o',images['gcc_naive'],'-lm'],['gcc','-O3','-march=native','-flto','-DBLOCKED',cs,'-o',images['gcc_blocked'],'-lm']]
+        commands=[[cc,ss,'-o',images['sov'],'--unsafe'],['gcc','-O3','-march=native','-flto',cs,'-o',images['gcc_naive'],'-lm'],['gcc','-O3','-march=native','-flto','-DBLOCKED',cs,'-o',images['gcc_blocked'],'-lm']]
         for cmd in commands:
             p=run(cmd);assert p.returncode==0,(cmd,p.returncode,p.stderr)
         for i in range(args.repeat):

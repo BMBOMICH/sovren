@@ -41,7 +41,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-stencil-roof-') as td:
         t=Path(td);ss=t/'blur.sov';cs=t/'blur.c';ss.write_text(sovtimed);cs.write_text(ctimed)
         images={k:t/k for k in samples}
-        for lane,command in [('sov',[cc,ss,'-o',images['sov']]),('gcc_O2',['gcc','-O2',cs,'-o',images['gcc_O2']]),('gcc_O3_native',['gcc','-O3','-march=native',cs,'-o',images['gcc_O3_native']])]:
+        for lane,command in [('sov',[cc,ss,'-o',images['sov'],'--unsafe']),('gcc_O2',['gcc','-O2',cs,'-o',images['gcc_O2']]),('gcc_O3_native',['gcc','-O3','-march=native',cs,'-o',images['gcc_O3_native']])]:
             p=run(command);assert p.returncode==0,(lane,p.returncode,p.stderr)
         for i in range(args.repeat):
             for lane in list(images) if i%2==0 else list(images)[::-1]:
