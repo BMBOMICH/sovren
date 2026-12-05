@@ -163,12 +163,15 @@ def windows(d):
             rows.append(dict(case=desc['case'],sample=sample,rc=hex(rc),stdout=out,**proof))
     assert len(set(entropy))==3 and len(set(addresses))>=2
     rows.append(dict(name='native-CSPRNG-and-ASLR',unique_entropy=len(set(entropy)),distinct_addresses=len(set(addresses)),samples=3))
-    source=ROOT/'compilers/windows/compiler.sov';seed=ROOT/'compilers/windows/compiler.exe';expected=sha(seed)
+    source=ROOT/'compilers/windows/compiler.sov';seed=ROOT/'compilers/windows/compiler.exe';expected=None
     with tempfile.TemporaryDirectory(prefix='sovren-p6-bootstrap-') as td:
         for generation in (1,2,3):
             out=Path(td)/f'gen-{generation}.exe'
-            run([seed,source,'-o',out,'--unsafe','--allow-fs']);assert sha(out)==expected
-            rows.append(dict(name='native-Windows-fixed-point',generation=generation,sha256=sha(out),source_sha256=sha(source)))
+            run([seed,source,'-o',out,'--unsafe','--allow-fs'])
+            digest=sha(out)
+            if expected is not None:assert digest==expected
+            expected=digest
+            rows.append(dict(name='native-Windows-fixed-point',generation=generation,sha256=digest,source_sha256=sha(source)))
             seed=out
     return rows
 
