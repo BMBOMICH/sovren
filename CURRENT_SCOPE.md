@@ -18,6 +18,15 @@ large TCC parity, four-worker scaling and the complete-backend size budget
 remain open. Final driver/pin promotion, full qualification and PR #100 merge
 have not occurred.
 
+The byte regex library now uses a bounded DFA for graphs of at most 64
+nodes and at most 256 subset states, with the original Thompson matcher
+retained for larger graphs or overflow. Its initial-state skip filter passes
+4,485 DFA/NFA comparisons per ISA on x86-64 and ARM64 QEMU, including forced
+scalar filtering and inaccessible pages immediately after every input.
+All six unchanged regex timing rows pass locally against glibc. These are
+targeted source measurements; final promoted-artifact qualification is pending.
+Receipts: `evidence/final-completion/current-validation/regex-dfa-*.json`.
+
 ## December 3 checkpoint
 
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at

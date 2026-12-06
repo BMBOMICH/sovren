@@ -176,3 +176,19 @@ The selected sweep receipt is
 `evidence/final-completion/current-validation/cet-emulated-selected.json`.
 Standard Ubuntu CI provisions the emulator for the dedicated CET check and
 the complete cold suite. The hardware lanes remain opt-in.
+
+
+## December 7 bounded regex qualification
+
+The maintained regex library uses a bounded subset DFA with Thompson fallback
+above 64 NFA nodes or 256 subsets. A candidate filter skips only bytes proven
+to leave the exact initial subset unchanged and unaccepted. Existing x86 byte
+find is guarded by its CPU/OS probe; foreign targets and forced-scalar controls
+use integer filtering. The existing feature-probe fallback is shared in mem,
+including crypto imports without duplicate library definitions.
+
+The two ISAs each pass 4,485 differential comparisons with guard pages,
+absolute anchors, binary bytes, node-boundary and subset-overflow controls.
+All six retained glibc timing predicates pass in the local targeted run.
+Selected sweep and exact raw measurements are in current-validation under
+regex-dfa-*.json. No driver/pin promotion or final-suite qualification is claimed.
