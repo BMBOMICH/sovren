@@ -69,6 +69,9 @@ def plan():
         elif cid == "compiler_graph":
             for shard in range(1,5):
                 add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/4"],description=desc)
+        elif cid == "path_independent":
+            add("fast-"+cid,cmd,description=desc,json_output=True,
+                json_argument="--evidence",artifact_parent=True)
         elif cid == "p5_scaling":
             # Preserve every sample and threshold in coordinator-owned evidence.
             # A previous side report may never stand in for the current run.
@@ -233,6 +236,11 @@ def main():
         for i,check in enumerate(checks):
             evidence=d/"result.json";evidence.unlink(missing_ok=True)
             command=check["command"][:]
+            # The owner may retain executable probes until its result is read.
+            # Keep them inside this check's already-bounded scratch directory.
+            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
+            if check.get("artifact_parent"):
+                command.extend(["--artifact-parent", str(scratch)])
             if check.get("aggregate_timing"):
                 samples=d/"current-timing-samples.json"
                 samples.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
@@ -243,13 +251,13 @@ def main():
                 current.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
                     checks={r["id"]:r for r in rows if r["id"].startswith("domain-measure-")})))
                 command.extend(["--aggregate", str(current)])
-            if check.get("json_output"):command.extend(["--output",str(evidence)])
+            if check.get("json_output"):
+                command.extend([check.get("json_argument", "--output"), str(evidence)])
             # Legacy owner gates may create scoped fixture modules outside TMPDIR.
             # Unwind their finally blocks on the standard watchdog's SIGTERM.
             if command[0] == PY and len(command) > 1 and command[1].endswith(".py"):
                 command = [PY, "-B", "tools/verification/bounded_python.py", *command[1:]]
             # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
-            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
             shell=("ulimit -Sv 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
                    f"export TMPDIR={shlex.quote(str(scratch))}; "
                    "timeout -k 2s 300s "+shlex.join(command))

@@ -59,7 +59,7 @@ def compile_one(compiler, cwd, output_name):
 def run(evidence_path, artifact_parent):
     # Output bytes must not depend on the scheduler; isolate the gate on one CPU.
     if hasattr(os, 'sched_setaffinity'):
-        os.sched_setaffinity(0, {0})
+        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else []
     if len(affinity) != 1:
         raise SystemExit(f'pin this gate to one CPU; current affinity={affinity}')
