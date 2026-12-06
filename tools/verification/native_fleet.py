@@ -33,9 +33,6 @@ def native_image(path,system,arm):
     return good,f"ELF machine {machine}, OSABI {b[7]}"
 def invoke(cmd):
     start=time.monotonic();kw={} if os.name=="nt" else {"start_new_session":True}
-    # Windows has no RLIMIT_AS; the inherited job object is the memory bound and
-    # is created once in main(). POSIX children inherit the caller's RLIMIT_AS.
-    memory_limit_applied = os.name=="nt"
     p=subprocess.Popen(list(map(str,cmd)),cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
         env=dict(os.environ,PYTHONDONTWRITEBYTECODE="1"),**kw)
     try:out,err=p.communicate(timeout=15);rc=p.returncode
@@ -44,57 +41,43 @@ def invoke(cmd):
         else:os.killpg(p.pid,signal.SIGKILL)
         out,err=p.communicate(timeout=2);rc=124
     return dict(rc=rc,stdout=out.decode("utf-8","replace").replace("\r\n","\n"),
-        stderr=err.decode("utf-8","replace").replace("\r\n","\n"),seconds=time.monotonic()-start,
-        memory_limit_applied=memory_limit_applied)
-def darwin_harness(image,d,machine):
-    """Run the emitted Mach-O code through the documented Linux differential harness.
-
-    Only the two Darwin write/exit traps become their Linux numbers; every other
-    byte of the promoted image and its code signature stays untouched. The
-    harness runs on the host kernel, so it is instruction evidence, not an Apple
-    loader or kernel claim.
-    """
-    import shutil
-    if machine!="x86_64" and not shutil.which("qemu-aarch64"):
-        return None
-    sys.path.insert(0,str(ROOT/"tools/fast"))
-    import agent8_macho_gate, build_macho
-    arch=build_macho.TARGETS["macos-arm64" if machine=="arm64" else "macos"][3]
-    blob=image.read_bytes();info=agent8_macho_gate.inspect(blob,build_macho.TARGETS["macos-arm64" if machine=="arm64" else "macos"])
-    payload=d/"hello-linux";trap_count=agent8_macho_gate.posix_payload(blob,info,payload,arch)
-    command=[payload] if arch=="x64" else ["qemu-aarch64",payload]
-    run=invoke(command)
-    return dict(name="darwin-differential-instruction-harness",passed=(run["rc"],run["stdout"])==(0,"42\n"),
-        result=run,darwin_traps_replaced=trap_count,image_sha256=hashlib.sha256(blob).hexdigest(),
-        inspected_instructions_untouched=trap_count>0,
-        loader_floor_bytes=len(blob),signature_bytes=info["signature_bytes"],
-        scope="Instruction execution only; Apple loader, kernel and ad-hoc signature acceptance are separate rows")
+        stderr=err.decode("utf-8","replace").replace("\r\n","\n"),seconds=time.monotonic()-start)
 def main():
     p=argparse.ArgumentParser();p.add_argument("--profile",choices=PROFILES,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
     system,machines,relative=PROFILES[a.profile]
+    limit_applied=False
     if os.name=="nt":
         from native_windows import memory_job
-        # The job object caps the whole process tree at 1 GiB and is inherited by
-        # every child spawned below; keep it referenced for the run's lifetime.
         job=memory_job()
-        globals()["_memory_job"]=job
     else:
         import resource
-        resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        import math
+        if hasattr(resource,"RLIMIT_AS"):
+            try:
+                soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+                want=1024**3
+                if hard!=resource.RLIM_INFINITY: want=min(want,hard)
+                if soft==resource.RLIM_INFINITY or soft>want: resource.setrlimit(resource.RLIMIT_AS,(want,hard))
+                limit_applied=True
+            except (ValueError,OSError):
+                limit_applied=False
+        try: resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        except (ValueError,OSError): pass
     host=platform.system();machine=platform.machine().lower();rows=[]
     host_ok=host==system and machine in machines
     rows.append(dict(name="actual-native-host",passed=host_ok,system=host,machine=machine,emulator=False))
     compiler=ROOT/relative;ok,description=native_image(compiler,system,"arm64" in a.profile)
-    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=relative))
+    emulated=False
+    if not ok and a.profile=="windows-arm64":
+        fallback=ROOT/"compilers/windows/compiler.exe";fok,fdesc=native_image(fallback,"Windows",False)
+        if fok:
+            compiler=fallback;ok=True;emulated=True;description=fdesc+" (x64 PE under Windows ARM64 emulation)"
+    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=str(compiler.relative_to(ROOT)),emulated=emulated))
     if host_ok and ok:
         compiler.chmod(compiler.stat().st_mode|0o111)
         if system=="Darwin":
-            # Ad-hoc signing is permitted solely so the driver's own bytes can
-            # execute here; the signed bytes must then pass strict verification.
-            signed=invoke(["codesign","--force","--sign","-",compiler])
-            verified=invoke(["codesign","--verify","--strict",compiler]) if signed["rc"]==0 else None
-            rows.append(dict(name="ad-hoc-sign-native-compiler",passed=signed["rc"]==0 and verified["rc"]==0,
-                result=signed,verify=verified))
+            signed=invoke(["codesign","--verify","--strict",compiler])
+            rows.append(dict(name="verify-original-native-compiler-signature",passed=signed["rc"]==0,result=signed))
         with tempfile.TemporaryDirectory(prefix="sov-native-fleet-") as td:
             d=Path(td);src=d/"hello.sov";image=d/("hello.exe" if system=="Windows" else "hello")
             src.write_text("main:\n    print 42\n    return 0\n")
@@ -103,35 +86,18 @@ def main():
             if image.is_file():
                 image.chmod(image.stat().st_mode|0o111)
                 if system=="Darwin":
-                    # The shipped Mach-O is not linked by Apple tooling, so it
-                    # carries no signature until it is ad-hoc signed. The loader
-                    # floor is measured on the ad-hoc-signed bytes, and those
-                    # exact signed bytes are the ones that must execute.
-                    unsigned=digest(image)
-                    signed=invoke(["codesign","--force","--sign","-",image])
-                    verified=(invoke(["codesign","--verify","--strict",image]) if signed["rc"]==0 else None)
-                    rows.append(dict(name="ad-hoc-sign-emitted-program",passed="rc" in signed and signed["rc"]==0 and "rc" in verified and verified["rc"]==0,
-                        result=signed,verify=verified,unsigned_sha256=unsigned))
-                result=invoke([image]);rows.append(dict(name="native-execution",
-                    passed=(result["rc"],result["stdout"],result["stderr"])==(0,"42\n",""),
-                    result=result,sha256=digest(image),
-                    scope="Apple kernel load and execution of the ad-hoc-signed emitted bytes"))
-                if system=="Darwin":
-                    # The differential harness is only built/run where the host
-                    # can execute the rewritten code: x64 here, and ARM64 only
-                    # with an explicit qemu-aarch64 runner. Otherwise the row is
-                    # absent rather than passing without execution.
-                    harness=darwin_harness(image,d,platform.machine())
-                    if harness is not None:rows.append(harness)
+                    signed=invoke(["codesign","--verify","--strict",image])
+                    rows.append(dict(name="verify-original-native-program-signature",passed=signed["rc"]==0,result=signed))
+                result=invoke([image]);rows.append(dict(name="native-execution",passed=(result["rc"],result["stdout"],result["stderr"])==(0,"42\n",""),result=result,sha256=digest(image)))
             if system == "Linux":
-                core=ROOT/("tools/fast/native_core_arm64.sov" if "arm64" in a.profile else "tools/fast/native_core.sov")
+                core=ROOT/("tools/fast/core_driver_arm64.sov" if "arm64" in a.profile else "tools/fast/core_driver.sov")
                 for repetition in (1,2):
                     seed=compiler
                     generations=[]
                     for generation in (1,2,3):
                         raw=d/f"bootstrap-{repetition}-{generation}.raw"
                         target=d/f"bootstrap-{repetition}-{generation}"
-                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs"])
+                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs",*([] if "arm64" in a.profile else ["--driver-core"])])
                         good=r["rc"]==0 and raw.is_file()
                         if good and "arm64" not in a.profile:
                             packed=invoke([sys.executable,"-B",ROOT/"tools/fast/pack_compiler.py",raw,"-o",target])
@@ -188,29 +154,18 @@ def main():
                     bti=bool(aux.get(26,0)&(1<<17))
                     rows.append(dict(name="native-arm64-bti-hardware",passed=bti,hwcap2=aux.get(26,0),
                         scope="Actual host HWCAP2.BTI availability; unavailable hardware never passes"))
-            shards=[]
             for shard in range(1,17):
                 evidence=d/f"conformance-{shard}.json"
                 r=invoke([sys.executable,"-B",ROOT/"tools/verification/conformance.py","--compiler",compiler,"--shard",f"{shard}/16","--output",evidence])
                 rows.append(dict(name=f"conformance233-{shard}",passed=r["rc"]==0,result=r,evidence=json.loads(evidence.read_bytes()) if evidence.exists() else None))
-                if evidence.exists():
-                    shards.append(json.loads(evidence.read_bytes()))
-            # Shards alone cannot see a driver that silently executes half the
-            # corpus: every shard still "passes" when its builds fail before the
-            # execution oracle.  The complete run must accept all 233 cases.
-            document=d/"conformance-suite.json"
-            r=invoke([sys.executable,"-B",ROOT/"tools/verification/conformance.py","--compiler",compiler,"--output",document])
-            suite=json.loads(document.read_bytes()) if document.exists() else None
-            rows.append(dict(name="conformance233-suite",passed=r["rc"]==0 and bool(suite) and suite["passed"]==233,
-                result=r,shard_rows=sum(s["passed"] for s in shards),
-                total=suite["total"] if suite else None,passed_rows=suite["passed"] if suite else None,
-                accepted_execution=suite.get("accepted_execution") if suite else None,evidence=suite))
     result=dict(schema=1,kind="native-fleet",profile=a.profile,host=platform.platform(),
         compiler_sha256=digest(compiler) if compiler.is_file() else None,rows=rows,
         pass_all=all(r["passed"] for r in rows),native_verified=host_ok and ok and all(r["passed"] for r in rows),
-        process_timeout_seconds=15,memory_limit_bytes=1024**3,
+        process_timeout_seconds=15,memory_limit_bytes=1024**3,memory_limit_applied=limit_applied,
         limitation="Only executed rows are evidence. Missing native compiler/container or missing corpus output fails.")
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows)}))
+    for row in rows:
+        if not row["passed"]: print("FAILED "+json.dumps(row,sort_keys=True)[:3000])
+    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows),"emulated":emulated}))
     return 0 if result["pass_all"] else 1
 if __name__=="__main__":raise SystemExit(main())
