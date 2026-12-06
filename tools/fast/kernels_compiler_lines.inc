@@ -76,7 +76,7 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
       if(bad==0&&(c!=35||paren_state!=0))paren_state=sov_source_parens(p,f,le,st,paren_state);
       if(sug_n==0&&c!=35&&sugar)sov_source_sugar(p,f,le,st);
     }
-    sov_p3_line_room();
+    compiler_inline_p3_line_room();
     if(lno<LINE_MAX){
       I indent=f-lo;if(indent>255)indent=255;
       w32(arena+LINE_AT,lno*4,st+le);
@@ -84,7 +84,7 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
       ++lno;
     }
     lo=le+1;
-    if(p3_source_n>0&&p==src)sov_p3_source_discard(lo);
+    if(p3_source_n>0&&p==src)compiler_inline_p3_source_discard(lo);
   }
   return st+n+1;
 }
