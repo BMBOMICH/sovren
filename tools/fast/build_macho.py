@@ -361,7 +361,14 @@ def arm_source(d, spec, native_host=False):
         text+="  # P1.4b: shared checker;"+check
         return text
     core=replace_task(core,"emit_prelude",prelude)
-    core=replace_task(core,"write_image_fd",lambda _:writer(spec))
+    image_writer=writer(spec)
+    if native_host:
+        # The compiler process uses Linux ARM64 service numbers before the
+        # Darwin bridge. The cross compiler process uses x86-64 numbers.
+        services={9:222,1:64,11:215}
+        image_writer=re.sub(r"\bsyscall\((9|1|11),",
+                            lambda m:"syscall("+str(services[int(m.group(1))])+",",image_writer)
+    core=replace_task(core,"write_image_fd",lambda _:image_writer)
     return core+"\n"+blob+"""
 mp_has word n:
   i: 0
