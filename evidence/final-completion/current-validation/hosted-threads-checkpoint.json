@@ -1,0 +1,32 @@
+{
+  "base_commit": "9370df41621b9732750bd86730f8ebfaa4c358ba",
+  "compiler_sha256": "e742521bb9945b8b8a811c2dbda3d8689a9e43a39de3721347f4b53eebb157f4",
+  "compiler": "work/tmp/fronto2-3",
+  "compiler_promotion": false,
+  "new_compiler_flags": false,
+  "physical_cores": 4,
+  "logical_cpus": 8,
+  "affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "scaling_speedup": 6.873481908100664,
+  "changes": [
+    "Run all 1/2/4/8-thread contention rows even when logical CPUs are fewer than threads; map explicitly and record topology.",
+    "Return a failing process status when contention qualification fails.",
+    "Add standard ubuntu-24.04 CI coverage with a fresh source-built compiler, retaining dedicated hardware as opt-in."
+  ],
+  "commands": [
+    "taskset -c 0-7 python3 -B tools/fast/agent2_contention.py --compiler work/tmp/fronto2-3 --repeat 3 --output work/completion-20261207/contention-cpus0-7.json",
+    "taskset -c 0-3 python3 -B tools/fast/agent2_contention.py --compiler work/tmp/fronto2-3 --repeat 3 --output work/completion-20261207/contention-cpus0-3.json",
+    "taskset -c 0-7 python3 -B tools/fast/p5_scaling.py --compiler work/tmp/fronto2-3 --pin --output work/completion-20261207/scaling-cpus0-7.json",
+    "python3 -B tools/verification/workflow_policy.py --output work/completion-20261207/workflow-policy.json"
+  ],
+  "scope": "Local runtime concurrency checks. No final-commit promotion, complete sweep or hardware CET qualification claimed."
+}

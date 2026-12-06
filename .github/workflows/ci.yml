@@ -167,6 +167,38 @@ jobs:
       serenity: true
       sovrenos: ${{ vars.SOVRENOS_CI_INPUTS_URL != '' && vars.SOVRENOS_CI_INPUTS_SHA256 != '' }}
 
+  hosted-thread-load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install native thread verification tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc binutils util-linux
+      - name: Build the current compiler without promoting installed artifacts
+        run: |
+          set -euo pipefail
+          compilers/linux/compiler tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-1" --unsafe --allow-fs
+          "$RUNNER_TEMP/thread-compiler-1" tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-2" --unsafe --allow-fs
+          "$RUNNER_TEMP/thread-compiler-2" tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-3" --unsafe --allow-fs
+          cmp "$RUNNER_TEMP/thread-compiler-2" "$RUNNER_TEMP/thread-compiler-3"
+      - name: Exercise eight threads on the available hosted CPUs
+        run: |
+          set -euo pipefail
+          lscpu --json > hosted-thread-topology.json
+          python3 -B tools/fast/p5_scaling.py --compiler "$RUNNER_TEMP/thread-compiler-3" --pin --output hosted-thread-scaling.json
+          python3 -B tools/fast/agent2_contention.py --compiler "$RUNNER_TEMP/thread-compiler-3" --repeat 3 --output hosted-thread-contention.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hosted-eight-thread-evidence
+          path: |
+            hosted-thread-topology.json
+            hosted-thread-scaling.json
+            hosted-thread-contention.json
+          if-no-files-found: error
+
   hardware:
     uses: ./.github/workflows/verify-hardware.yml
     with:
