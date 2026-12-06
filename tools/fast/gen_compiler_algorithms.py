@@ -159,6 +159,7 @@ EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
 # retained source/dependency guards still qualify the complete generated body.
 EXTRA_INLINE += ("str_eq_n", "native_ref", "native_gslot", "p3_line_room",
                  "p3_source_discard", "p3_ir_room", "p3_ir_row")
+EXTRA_INLINE += ("lir_x_stimm",)
 SPECIAL_INLINE = {
     "str_eq_n": ("str_eq",),
     "raw_safe": ("str_eq_n",),
@@ -192,6 +193,8 @@ SPECIAL_INLINE = {
 # Fuse the checked row builder into its compact constructors. The complete
 # retained row-builder/growth bodies remain transitive source guards.
 NAMES += ["definite_assignment_fast"]
+SPECIAL_INLINE["lower_ir_x64"] = (*SPECIAL_INLINE.get("lower_ir_x64", ()), "lir_x_stimm")
+
 for _constructor in ("ir_const_i", "ir_const_f", "ir_rec_bin2", "ir_rec_un",
                      "ir_br_pend", "ld_lod", "st_lod", "st_abs", "ld_abs",
                      "ir_mem2", "ir_mem3", "ir_mem4", "ir_call_rec"):
