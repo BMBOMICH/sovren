@@ -683,6 +683,7 @@ cf_n: 0
 task_id: 0
 # Wave 4F fixup table state
 fx_n: 0
+fx_sorted: 1
 fx_k: 0
 fx_s: 0
 fx_z: 0
@@ -955,6 +956,8 @@ need_rt: 0
 # so the image must carry a writable PT_LOAD.  A stream that never writes keeps
 # every byte - the headers, the literals and the code - in one RX load.
 dat_mut: 0
+# Writes after startup prohibit sealing the data load.
+dat_writes: 0
 # P4.1: address of the prelude's core-filter installer (0 when the image uses
 # the runtime's _sov_startup instead) and its call site in the entry stub.
 sec_at: 0
@@ -1460,6 +1463,9 @@ fx_site k st sz tg:
        return 0
   if fx_n >= FX_MAX
     p3_fx_room()
+  if fx_n > 0
+    if peek_i64(fx_s,(fx_n - 1) * 8) > st
+      fx_sorted: 0
   poke_i64(fx_k,fx_n * 8,k)
   poke_i64(fx_s,fx_n * 8,st)
   poke_i64(fx_z,fx_n * 8,sz)
@@ -1506,12 +1512,29 @@ fx_ist i:
   if k is 3 
        return st - 1
   return st
+# Monotone emission and sorted insertions permit an exact lower-bound lookup.
+# A nonmonotone append retains the original full scan, including duplicates.
 fx_set pos tg:
-  i: 0
-  as long as i < fx_n
-    if peek_i64(fx_s,i * 8) is pos 
-         poke_i64(fx_t,i * 8,tg)
-    i: i + 1
+  if fx_sorted is 0
+    i: 0
+    as long as i < fx_n
+      if peek_i64(fx_s,i * 8) is pos
+        poke_i64(fx_t,i * 8,tg)
+      i: i + 1
+    return 0
+  fxs_lo: 0
+  fxs_hi: fx_n
+  as long as fxs_lo < fxs_hi
+    fxs_mid: (fxs_lo + fxs_hi) / 2
+    if peek_i64(fx_s,fxs_mid * 8) < pos
+      fxs_lo: fxs_mid + 1
+    if not
+      fxs_hi: fxs_mid
+  as long as fxs_lo < fx_n
+    if peek_i64(fx_s,fxs_lo * 8) is not pos
+      leave
+    poke_i64(fx_t,fxs_lo * 8,tg)
+    fxs_lo: fxs_lo + 1
   return 0
 # a conditional branch emitted as an opcode pair plus a hole; the hole is the
 # patch site, so record it as kind 5 (rel32 field, no opcode shortening)
@@ -3113,6 +3136,7 @@ st_abs off:
   # to require the writable PT_LOAD, so the flag is raised here, before the
   # layout is chosen.
   dat_mut: 1
+  dat_writes: 1
   # A heap pointer stored into the data section escapes the task: raise the
   # owning arena mark before the store (no static analysis needed).
   if task_id > 0
@@ -7434,6 +7458,7 @@ addr_name wp wl:
       return tx_error()
     if kind_of(id) is 3
       dat_mut: 1
+      dat_writes: 1
       dummy: nt_global(id)
       tls: peek_i32(arena + TX_TLS,id * 4)
       if tls > 0
@@ -11560,12 +11585,10 @@ cfg_dom a b:
   if peek_i32(arena + P3_CFG_7275776 + b * 4,0) > peek_i32(arena + P3_CFG_7275776 + a * 4,0)
        return 0
   return 1
-# C2b-2: an exact dominance test that needs no interval numbering.  cfg_dom
-# compares two interval numbers, which only exist once cfg_intervals has run --
-# and that pass has one other reader, the CFG_DUMP report.  Walking the
-# dominator chain from the use to the definition answers the same question for
-# any number of edges, without the ordering assumption, so the verification
-# below no longer depends on the loop analysis at all.
+# The predecessor-edge verifier accepts either the named ancestor or the
+# root. Cache only paths proved to reach that root; named-ancestor matches,
+# missing parents and exhausted/cyclic chains retain their original result.
+# This scratch lane is reset after optional interval construction.
 cfg_dom_walk a b:
   if a is 0
     return 1
@@ -11575,15 +11598,25 @@ cfg_dom_walk a b:
     return 0
   dw_k: b
   dw_n: 0
+  dw_root: 0
   as long as dw_n <= cfg_n
     dw_n: dw_n + 1
     if dw_k is a
       return 1
     if dw_k is NONE32
       return 0
-    if dw_k is 0
-      return 1
+    if dw_k is 0 or peek_i32(arena + P3_CFG_7372032 + dw_k * 4,0) is 1
+      dw_root: 1
+      leave
     dw_k: peek_i32(arena + P3_CFG_819200 + dw_k * 4,0)
+  if dw_root is 1
+    dw_k: b
+    as long as dw_k is not 0
+      if peek_i32(arena + P3_CFG_7372032 + dw_k * 4,0) is 1
+        leave
+      poke_i32(arena + P3_CFG_7372032 + dw_k * 4,0,1)
+      dw_k: peek_i32(arena + P3_CFG_819200 + dw_k * 4,0)
+    return 1
   return 0
 cfg_intervals:
   b: 0
@@ -11818,6 +11851,10 @@ cfg_dominators:
     if peek_i32(arena + P3_CFG_819200 + b * 4,0) is NONE32
       cfg_fail: cfg_fail + 1
     i: i + 1
+  i: 0
+  as long as i < cfg_n
+    poke_i32(arena + P3_CFG_7372032 + i * 4,0,0)
+    i: i + 1
   e: 0
   as long as e < cfg_en
     p: peek_i32(arena + P3_CFG_32768 + e * 4,0)
@@ -11920,6 +11957,7 @@ open_task q wl np_pos colon ln:
   fx_rf0: rf_n
   tco_body: 0
   fx_n: 0
+  fx_sorted: 1
   fx_over: 0
   if first_task is 0 
        first_task: clen - 4
@@ -20705,7 +20743,8 @@ lir_x_stencil_match f n:
   stencil_w: lir_x_imv(lir_x_stencil_def(f,2))
   if stencil_w < 10 or stencil_w > 134217728
     return 0
-  lsm_pattern: "01000001000100001b41000101ff00001f41000101fc00000941000101020300010000050005000027050205003004001b41000501fe00001f41000501fc0000184108050107080016410805010209001f4100050109000018410805010a0b002e410005010000001a410005090d00001b41000501ff00001f410005010100000a410005010f1000010000120012000027050212001911001f4100120109000011410012010c14002e4100120100000010410012010d16001a4100120917000001000019001900001b41001901ff00001f41001901fb000009410019011a1b000100001d001d00002705021d00251c001b41001d010900001f41001d010900001641081d010c20002e41001d010000001041001d011f22001a41001d0923000001000025002500001b410025010900001f4100250104000013410025012627001a410025092800002f410025010000001b41002501ff00001f4100250102000016410825012b2c001a410025ff2d000028000025000100000100003000300000"
+  # Conditional branches retain the comparison block across a following label.
+  lsm_pattern: "01000001000100001b41000101ff00001f41000101fc00000941000101020300010000050005000027050204003004001b41000501fe00001f41000501fc0000184108050107080016410805010209001f4100050109000018410805010a0b002e410005010000001a410005090d00001b41000501ff00001f410005010100000a410005010f1000010000120012000027050211001911001f4100120109000011410012010c14002e4100120100000010410012010d16001a4100120917000001000019001900001b41001901ff00001f41001901fb000009410019011a1b000100001d001d00002705021c00251c001b41001d010900001f41001d010900001641081d010c20002e41001d010000001041001d011f22001a41001d0923000001000025002500001b410025010900001f4100250104000013410025012627001a410025092800002f410025010000001b41002501ff00001f4100250102000016410825012b2c001a410025ff2d000028000025000100000100003000300000"
   lsm_i: 0
   as long as lsm_i < 48
     lsm_p: ir_base + (f + lsm_i) * 16
@@ -27452,6 +27491,7 @@ hot_st_rax off:
   if tls >= 0
     return nt_hot_tls(tls,0,1)
   dat_mut: 1
+  dat_writes: 1
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
   poke_byte(code,clen + 2,5)
@@ -27473,6 +27513,7 @@ hot_st_rcx off:
   if tls >= 0
     return nt_hot_tls(tls,1,1)
   dat_mut: 1
+  dat_writes: 1
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,137)
   poke_byte(code,clen + 2,13)
@@ -31828,11 +31869,25 @@ emit_gemm_f64_kernel:
   dummy: emit_hex("7d19143fc4c2adb8d0c4c2adb8d9c4227d19147fc4c2adb8e0c4c2adb8e9c4227d191407c4c2adb8f0c4c2adb8f94883c7084c01fe49ffc975acc5fe7f02c5fe7f4a20c4a17e7f143ac4a17e7f5c3a20c4a17e7f247ac4a17e7f6c7a20c4a17e7f3402c4a17e7f7c0220488344242008488b442420483b4424300f8ccdfeffff488344241804488b442418483b4424280f8cadfeffff488b44243848894424104c39f00f8c7cfeffff488b44243048894424084c39f00f8c4bfeffff488b442428488904244c39f00f8c1cfeffffc5f877b801000000eb0231c04883c450595a5e5f415f415e415d415c5bc30f1f4000",240)
   return 0
 # END generated math kernels
+elf_seal_data:
+  return ff_used is 0 and canary_off >= 0 and dat_writes is 0
+elf_ro_prefix:
+  if elf_seal_data() is 1
+    return canary_off
+  return 0
 # BEGIN generated canary seed
 emit_canary_seed:
   seed_at: clen
-  dummy: emit_hex("f30f1efa488b442408488d4cc418488b014883c1084885c075f4488b014885c074204883f81974064883c110ebec488b41084885c0740b488b0048890500000000c30f0b",68)
+  dummy: emit_hex("f30f1efa488b442408488d4cc418488b014883c1084885c075f4488b014885c074254883f81974064883c110ebec488b41084885c07410488b0048890500000000e803000000c30f0bc3",74)
   dummy: rf_at(seed_at + 61,canary_data())
+  if elf_seal_data() is 1
+    clen: clen - 1
+    dummy: emit_hex("488d3d00000000",7)
+    dummy: rf_at(clen - 4,canary_data())
+    poke_byte(code,clen,190)
+    poke_i32(code,clen + 1,band(dlen - elf_ro_prefix() + 4095,0 - 4096))
+    clen: clen + 5
+    dummy: emit_hex("ba01000000b80a0000000f054885c079020f0bc3",20)
   return 0
 # END generated canary seed
 emit_print_direct:
@@ -32369,22 +32424,21 @@ bid_note img:
 elf_header img csz dsz ro:
   if ff_used > 0
     return ff_header(img,csz,dsz)
-  # N02/P4.2: never RWX, and no dedicated header page.  Two shapes:
-  #   ro = 1: ONE read-only+x PT_LOAD [0, DAT_AT + dsz + csz) holding the
-  #           headers, the notes, the literals and the code.  A stream that
-  #           never writes a data cell needs no writable page at all, so the
-  #           whole image is one mapping and the file has no page padding.
-  #   ro = 0: [0, DAT_AT + dsz) RW  ehdr + phdrs + notes + data, then
-  #           [co, +csz) R+X code one page past the data page.
-  # plus PT_GNU_STACK (RW, non-executable) on every image.
+  # Compact W^X layout: headers and code first, then a separate data page.
+  # Mutable globals keep RW data; a canary-only page is sealed after seeding.
   co: DAT_AT
+  db: DAT_AT
+  rp: 0
   n: 4
   if dsz > 0
     if ro is 1
       co: DAT_AT + dsz
     if ro is 0
-      co: band(DAT_AT + dsz + 4095,0 - 4096)
+      rp: elf_ro_prefix()
+      db: band(DAT_AT + csz + rp + 4095,0 - 4096)
       n: 5
+      if elf_seal_data() is 1
+        n: 6
   poke_byte(img,0,127)
   poke_byte(img,1,69)
   poke_byte(img,2,76)
@@ -32412,9 +32466,11 @@ elf_header img csz dsz ro:
     if ro is 1
       phdr(img,ph,1,5,0,0,DAT_AT + dsz + csz)
     if ro is 0
-      phdr(img,ph,1,6,0,0,DAT_AT + dsz)
+      phdr(img,ph,1,5,0,0,DAT_AT + csz + rp)
       ph: ph + 56
-      phdr(img,ph,1,5,co,co,csz)
+      phdr(img,ph,1,6,db,db,dsz - rp)
+      if elf_seal_data() is 1
+        poke_i64(img,ph + 40,band(dsz - rp + 4095,0 - 4096))
   if dsz is 0
     phdr(img,ph,1,5,0,0,DAT_AT + csz)
   ph: ph + 56
@@ -32430,6 +32486,11 @@ elf_header img csz dsz ro:
   ph: ph + 56
   phdr(img,ph,1685382483,4,560,560,32)
   poke_i64(img,ph + 48,8)
+  if dsz > 0 and ro is 0 and elf_seal_data() is 1
+    ph: ph + 56
+    phdr(img,ph,1685382482,4,db,db,dsz - rp)
+    poke_i64(img,ph + 40,band(dsz - rp + 4095,0 - 4096))
+    poke_i64(img,ph + 48,1)
   return 0
 # This header writer uses identical file/memory sizes and derives alignment
 # from segment kind (the stack marker is not mapped from a file).
@@ -32568,11 +32629,14 @@ write_image_fd fd csz dsz:
       ro: 1
   elf_header(hdr, csz, dd, ro)
   co: db
+  rp: 0
   if dd > 0
     if ro is 1
       co: db + dd
-    if ro is 0
-      co: band(db + dd + 4095,0 - 4096)
+    if ro is 0 and ff_used is 0
+      rp: elf_ro_prefix()
+      db: band(DAT_AT + csz + rp + 4095,0 - 4096)
+      co: DAT_AT
   if ff_used > 0
     co: db + dd
   # N02: disp = data_va - next_insn_va, both relative to the same load base.
@@ -32583,7 +32647,10 @@ write_image_fd fd csz dsz:
     if roff < 0
       record: arena + FF_DECL + (0 - roff - 1) * 96
       roff: ff_got + (peek_i32(record,36) - 1) * 8
-    poke_i32(code,rpos,db + roff - co - rpos - 4)
+    rv: db + roff - rp
+    if roff < rp
+      rv: DAT_AT + csz + roff
+    poke_i32(code,rpos,rv - co - rpos - 4)
     k: k + 1
   iov: arena + SCRATCH_AT + 2048
   poke_i64(iov,0,hdr)
@@ -32594,8 +32661,19 @@ write_image_fd fd csz dsz:
   poke_i64(iov,40,co - db - dd)
   poke_i64(iov,48,code)
   poke_i64(iov,56,csz)
-  current: iov
   count: 4
+  if ff_used is 0 and dd > 0 and ro is 0
+    poke_i64(iov,8,co)
+    poke_i64(iov,16,code)
+    poke_i64(iov,24,csz)
+    poke_i64(iov,32,dbuf)
+    poke_i64(iov,40,rp)
+    poke_i64(iov,48,arena + ZPAD_AT)
+    poke_i64(iov,56,db - co - csz - rp)
+    poke_i64(iov,64,dbuf + rp)
+    poke_i64(iov,72,dd - rp)
+    count: 5
+  current: iov
   as long as count > 0
     as long as count > 0 and peek_i64(current,8) is 0
       current: current + 16
@@ -33431,6 +33509,7 @@ main argc argv:
   if buf_on is 1
     pbuf_off: dcell()
     dat_mut: 1
+    dat_writes: 1
   # The ELF entry is a landing pad as well as every callable task.
   dummy: hot_endbr()
   # Reserve one call before startup; it stays a canonical NOP when no

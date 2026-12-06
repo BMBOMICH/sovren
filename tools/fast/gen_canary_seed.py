@@ -39,6 +39,17 @@ def generate(isa):
                 for byte in chunk:
                     lines.extend([f"  poke_byte(code,clen,{byte})", "  clen: clen + 1"])
         lines.append(f"  dummy: rf_at(seed_at + {slot},canary_data())")
+        # Foreign writers replace this whole seed task with their OS entropy ABI.
+        seal = int(re.search(r"^([0-9a-f]+) T sov_canary_seal$", table, re.M)[1], 16)
+        assert seal == len(data) - 1 and data[seal] == 0xc3
+        lines += ["  if elf_seal_data() is 1",
+                  "    clen: clen - 1",
+                  '    dummy: emit_hex("488d3d00000000",7)',
+                  "    dummy: rf_at(clen - 4,canary_data())",
+                  "    poke_byte(code,clen,190)",
+                  "    poke_i32(code,clen + 1,band(dlen - elf_ro_prefix() + 4095,0 - 4096))",
+                  "    clen: clen + 5",
+                  '    dummy: emit_hex("ba01000000b80a0000000f054885c079020f0bc3",20)']
     lines += ["  return 0", "# END generated canary seed"]
     return "\n".join(lines) + "\n" if arm else compact("\n".join(lines) + "\n")
 

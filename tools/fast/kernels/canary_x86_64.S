@@ -29,6 +29,11 @@ sov_canary_seed:
     .byte 0x48, 0x89, 0x05
 sov_canary_slot:
     .long 0
+    call .Lseal
     ret
 .Lfail:
     ud2
+.global sov_canary_seal
+sov_canary_seal:
+.Lseal:
+    ret
