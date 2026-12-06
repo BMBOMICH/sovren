@@ -1613,32 +1613,44 @@ _sov_strcat a b:
     unsafe:
         return _sov_strcat_slow(a,b)
 
-# A consumed last-allocation self append may grow its owned large mapping.
-# The former slow path releases this exact left operand after copying; moving
-# the mapping therefore has the same ownership lifetime. Preserve the registry
-# slot, block header and secret policy; any declined remap keeps the old path.
+# A consumed last-allocation self append may grow its whole owned mapping.
+# At 64 KiB and above, class slabs contain one block; require the registry's
+# exact extent before promoting one to a large block. No free-list slot then
+# remains inside it. Decline secret storage and shrinking: discarded bytes
+# must never bypass the release wipe. A failed remap preserves the old path.
 _sov_strcat_grow_self a la need:
     unsafe:
         if a is not rt_last or rt_secret_mode is not 0
             return 0
-        if need <= 8388608 or need > 9223372036854775775
+        if need > 9223372036854775775
             return 0
-        if peek_i64(a, -24) is not 0 - 2 or peek_i64(a, -8) is not RT_MAGIC
-            return 0
-        if rt_sr is 0
+        if peek_i64(a, -8) is not RT_MAGIC or rt_sr is 0
             return 0
         cap: peek_i64(a, -32)
+        if cap < 65536 or need <= cap
+            return 0
+        k: peek_i64(a, -24)
+        if k is not 0 - 2
+            if k < 12 or k > 19
+                return 0
+            if cap is not bshl(16, k)
+                return 0
         i: 0
         as long as i < peek_i64(rt_sr, 0)
             if peek_i64(rt_sr, 16 + i * 16) is a - 32
                 if peek_i64(rt_sr, 24 + i * 16) is not cap + 32
                     return 0
-                base: syscall(25, a - 32, cap + 32, need + 32, 1, 0, 0)
-                if base < 0
-                    return 0
+                base: a - 32
+                # mmap already owns its final partial page. Reusing only that
+                # slack neither releases storage nor needs a remap syscall.
+                if bshr(cap + 31, 12) is not bshr(need + 31, 12)
+                    base: syscall(25, base, cap + 32, need + 32, 1, 0, 0)
+                    if base < 0
+                        return 0
                 poke_i64(rt_sr, 16 + i * 16, base)
                 poke_i64(rt_sr, 24 + i * 16, need + 32)
                 poke_i64(base, 0, need)
+                poke_i64(base, 8, 0 - 2)
                 out: base + 32
                 rt_last: out
                 _sov_mem_copy(out + la, out, la)
