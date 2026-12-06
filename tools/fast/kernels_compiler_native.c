@@ -28,7 +28,7 @@ G(P3_CFG_557056);
 G(P3_CFG_819200);
 G(P3_CFG_843776);
 G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
-G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
+G(IR_LROW_AT); G(IR_SFORWARD_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
 G(cfg_base); G(cfg_n); G(NONE32); G(task_id); G(ir_fn_start); G(ir_n);
 G(ir_fail); G(IROP_MAX); G(ir_lab_base); G(ir_side_n); G(ir_fn_clen); G(ir_over);
 G(IR_VDEF_AT); G(IR_VLU_AT); G(IR_ARG_AT); G(IR_ARG_PV); G(CFG_MAX);
@@ -66,7 +66,7 @@ static inline __attribute__((always_inline)) int dominates(I a,I b){
   return 0;
 }
 I k_compiler_sforward(I f,I n){
-  I table=arena+IR_LROW_AT+131072,top=minimum(loc_n,4096);
+  I table=arena+IR_SFORWARD_AT,top=minimum(loc_n,4096);
   for(I i=0;i<top;++i)w64(table,i*8,0);
   for(I i=f;i<n;++i){
     I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;

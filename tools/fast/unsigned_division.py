@@ -19,6 +19,57 @@ def run(command,timeout=30):
     return p
 
 
+def signed_magic_oracle(compiler, directory, source):
+    """Qualify retained and generated reciprocal words against unbounded integers."""
+    import ctypes
+    import re
+    from gen_compiler_algorithms import Lower
+    def task(name):
+        match = re.search(r"^" + name + r"(?: [A-Za-z_0-9 ]+)?:\n", source, re.M)
+        assert match, name
+        end = re.search(r"^[A-Za-z_]", source[match.end():], re.M)
+        return source[match.start():match.end() + end.start()] if end else source[match.start():]
+    helpers = task('dmg_l') + task('dmg_m')
+    lower = Lower(set(), {'dmg_l': 1, 'dmg_m': 1})
+    lower.function_sources = {name: task(name) for name in ('dmg_l', 'dmg_m')}
+    native = ('typedef long I; typedef unsigned long U;\n' +
+              lower.task(helpers, 'dmg_l').replace('k_compiler_auto_dmg_l', 'sov_dmg_l') +
+              lower.task(helpers, 'dmg_m'))
+    cfile, library = directory / 'magic.c', directory / 'magic.so'
+    cfile.write_text(native)
+    run(['cc', '-O2', '-fwrapv', '-shared', '-fPIC', cfile, '-o', library])
+    loaded = ctypes.CDLL(str(library))
+    magic = loaded.k_compiler_auto_dmg_m
+    magic.argtypes, magic.restype = [ctypes.c_long], ctypes.c_ulong
+    cases = list(range(2, 65536))
+    state = 884
+    for _ in range(4096):
+        state = (state * 1664525 + 1013904223) & 4294967295
+        cases.append(2 + state % 4294967294)
+    edges = sorted({n + delta for bit in range(1, 33) for n in (1 << bit,)
+                    for delta in (-1, 0, 1) if 1 <= n + delta <= 4294967295})
+    cases.extend(edges)
+    expected = [(1 << (64 + value.bit_length() - 1)) // value & ((1 << 64) - 1)
+                for value in cases]
+    for value, want in zip(cases, expected):
+        assert magic(value) == want, ('native reciprocal', value, magic(value), want)
+    sov, image = directory / 'magic.sov', directory / 'magic'
+    main = ("main:\n    d: 2\n    as long as d < 65536\n"
+            "        print dmg_m(d)\n        d: d + 1\n"
+            "    state: 884\n    i: 0\n    as long as i < 4096\n"
+            "        state: band(wrap_add(wrap_mul(state,1664525),1013904223),4294967295)\n"
+            "        print dmg_m(2 + state % 4294967294)\n        i: i + 1\n")
+    main += ''.join('    print dmg_m(' + str(value) + ')\n' for value in edges)
+    sov.write_text(helpers + main)
+    run([compiler, sov, '-o', image])
+    result = run([image])
+    actual = [int(value) & ((1 << 64) - 1) for value in result.stdout.split()]
+    assert actual == expected, 'retained reciprocal differs from integer oracle'
+    return dict(cases=len(cases), retained_and_native_equal=True,
+                oracle='floor(2 ** (64 + floor(log2(d))) / d) mod 2 ** 64',
+                divisor_maximum=max(cases), output_sha256=hashlib.sha256(result.stdout).hexdigest())
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--compiler',type=Path,default=ROOT/'compilers/linux/compiler')
@@ -50,6 +101,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-unsigned-div-') as td:
         t=Path(td)
         core=(ROOT/'tools/fast/native_core.sov').read_text()
+        signed_magic=signed_magic_oracle(args.compiler,t,core)
         old='''  dummy: lir_x_getr(0,u0)
   if op is 20
     dummy: lir_x_movrr(1,0)
@@ -96,6 +148,7 @@ def main():
         assert list(map(int,result.split()))==expected,'signed or positive division result differs'
         report=dict(passed=True,compiler_sha256=hashlib.sha256(args.compiler.read_bytes()).hexdigest(),
                     mathematical_cases=math_cases,execution_cases=len(expected),
+                    signed_magic=signed_magic,
                     reciprocals=bounds,retained_native_identical=True,checked_ssa=True,
                     observed_lowerings=len(chosen),output_sha256=hashlib.sha256(result).hexdigest())
     if args.output:

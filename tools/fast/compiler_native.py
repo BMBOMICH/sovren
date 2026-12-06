@@ -71,7 +71,7 @@ def fixture(core):
                     rng.randrange(8),rng.randrange(8),rng.randrange(8),rng.randrange(8))
             records+=struct.pack("<12Q",*header)+low
     fields=set(re.findall(r"\bG\((\w+)\)",(ROOT/"tools/fast/kernels_compiler_native.c").read_text()))-{"name"}
-    values=dict(IR_VMAX=63,IR_LROW_AT=720000,P3_LROW_SLOTS=851072,IPS_TMP=16384,IPS_FACT=24576,
+    values=dict(IR_VMAX=63,IR_LROW_AT=716800,IR_SFORWARD_AT=901120,P3_LROW_SLOTS=901120,IPS_TMP=16384,IPS_FACT=24576,
                 IR_KNOWN_AT=65024,IR_VDEF_AT=65536,IR_VLU_AT=66048,
                 IR_VLOC_AT=66560,IR_ROCC_AT=67072,LIR_REGN=9,NONE32=0xffffffff,
                 CONST_PASS=1,CFG_MAX=2048,
@@ -124,13 +124,17 @@ lir_x_sr1 i word kind:
 """
     text+="""main:
   dummy: oracle_init()
-  # The maintained native sforward uses IR_LROW_AT plus 131072.
-  # Keep that descriptor live when the retained body uses P3_LROW_SLOTS.
-  if IR_LROW_AT + 131072 is not P3_LROW_SLOTS
+  # Source and native forwarding share their own exact slot region. A moved
+  # label descriptor must not redirect that scratch into another allocation.
+  if IR_SFORWARD_AT is not P3_LROW_SLOTS
     return 6
   arena: syscall(9,0,1048576,3,34,0 - 1,0)
   if arena < 0
     return 3
+  # The obsolete label-relative address is a guard page: native templates
+  # that still derive scratch from IR_LROW_AT fail before comparison.
+  if syscall(10,arena + IR_LROW_AT + 131072,4096,0,0,0,0) is not 0
+    return 7
   ir_base: arena + 4096
   loc_t: arena + 67584
   cfg_base: arena + 131072
