@@ -137,6 +137,8 @@ CHECKS = [
      [PY, 'tools/fast/compiler_graph.py'], 15),
     ('compiler_body_spans', 'exact body-span verdicts, collisions, EOF, reset and source fallback',
      [PY, 'tools/fast/compiler_body_spans.py'], 120),
+    ('compiler_relocations', 'all packed relocation records, ordered callbacks and validation-only skips',
+     [PY, 'tools/fast/compiler_relocations.py'], 120),
     ('compiler_metadata', 'interned name/body pool, exact descriptors and audited relocation references',
      [PY, 'tools/fast/compiler_metadata.py'], 120),
     ('compiler_pack', 'bounded native-template decompression, malformed inputs and source mutation',

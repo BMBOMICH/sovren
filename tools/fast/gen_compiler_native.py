@@ -434,6 +434,14 @@ native_reloc m n start owner dry:
         nr_ref: canary_data()
     nr_count: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
     nr_i: nr_i + 2
+    # Dry runs validate group dependencies and symbol kinds. Location records
+    # have no effects until application, so advance over their fixed width.
+    if dry is not 0
+      nr_width: 2
+      if nr_tag is 68 or nr_tag is 75
+        nr_width: 3
+      nr_i: nr_i + nr_count * nr_width
+      nr_count: 0
     as long as nr_count > 0
       nr_at: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
       nr_i: nr_i + 2
