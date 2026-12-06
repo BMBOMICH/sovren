@@ -58,6 +58,7 @@ static inline __attribute__((always_inline)) int dominates(I a,I b){
   /* Same bounded immediate-dominator walk as lir_x_dominates. */
   if(a<0||a>=cfg_n||b<0||b>=cfg_n)return 0;
   if(r32(arena+P3_CFG_843776,a*4)!=1||r32(arena+P3_CFG_843776,b*4)!=1)return 0;
+  if(a==0||a==b)return 1;
   for(I guard=0;guard<cfg_n;++guard){
     if(a==b)return 1;
     if(b==0||b==NONE32)return 0;

@@ -167,6 +167,8 @@ CHECKS = [
      [PY, 'tools/fast/compiler_numbers.py'], 15),
     ('compiler_native', 'full source/native forwarding and allocation state with ordered callbacks',
      [PY, 'tools/fast/compiler_native.py'], 120),
+    ('parameter_homes', 'independent retained/native parameter homes, aliases and bounded slots',
+     [PY, 'tools/fast/compiler_param_homes.py'], 120),
     ('compiler_inline_guards', 'inlined helpers retain exact body guards and edited-source fallback',
      [PY, 'tools/fast/compiler_inline_guards.py'], 120),
     ('compileralgorithmsgen', 'sequenced retained integer algorithm lowering matches implementation C',
