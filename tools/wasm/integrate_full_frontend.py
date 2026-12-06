@@ -10,7 +10,7 @@ host=(HERE/'sovren-runtime.mjs').read_text().split('\nif(node&&process.argv[1]',
 encoded_host=base64.b64encode(host.encode()).decode()
 host_baked='# Embedded host source, generated from sovren-runtime.mjs.\nwasm_host_cat:\n    t: ""\n'
 host_baked+=''.join('    t: join(t, "'+encoded_host[i:i+800]+'")\n' for i in range(0,len(encoded_host),800))
-host_baked+='    return t\nwasm_host_text:'+(ROOT/'library/rt_baked.sov').read_text().split('rt_baked_text:',1)[1].replace('rt_b64_cat()','wasm_host_cat()',1)
+host_baked+='    return t\nwasm_host_text:'+(ROOT/'library/core/rt_baked.sov').read_text().split('rt_baked_text:',1)[1].replace('rt_b64_cat()','wasm_host_cat()',1)
 (ROOT/'compilers/webassembly/shared/host_baked.sov').write_text(host_baked)
 packager=[]
 for line in (HERE/'wasm_packager.sov').read_text().splitlines():
@@ -50,14 +50,13 @@ source=source.replace('    ntk__sov_emit_tw: intern_kid("_sov_emit_tw")','    nt
 source=source.replace('    if wtid is ntk__sov_emit_tw -> return 1','    if wtid is ntk__sov_emit_tw -> return 1\n    if wtid is ntk__sov_wasm_emit -> return 1',1)
 source=source.replace('    if tid is ntk__sov_emit_tw -> return emit_nt_syntax_emit_tw()','    if tid is ntk__sov_emit_tw -> return emit_nt_syntax_emit_tw()\n    if tid is ntk__sov_wasm_emit -> return emit_nt_wasm_backend()',1)
 assert 'if tid is ntk__sov_wasm_emit' in source
-runtime=(ROOT/'runtime.sov').read_text()
-assert runtime.count('    res: res * 16\n')==1
-runtime=runtime.replace('    res: res * 16\n','    # Linear memory has a finite address space; grow by allocate/copy.\n    res: total\n',1)
-(ROOT/'compilers/webassembly/shared/runtime.sov').write_text(runtime)
+# The Wasm runtime owns its linear-memory allocation policy. Reuse that
+# maintained target source instead of regenerating it from a native runtime.
+runtime=(ROOT/'compilers/webassembly/shared/runtime.sov').read_text()
 encoded=base64.b64encode(runtime.encode()).decode()
 baked='# Generated from compilers/webassembly/shared/runtime.sov.\nrt_b64_cat:\n    t: ""\n'
 baked+=''.join('    t: join(t, "'+encoded[i:i+800]+'")\n' for i in range(0,len(encoded),800))
-baked+='    return t\nrt_b64_val '+(ROOT/'library/rt_baked.sov').read_text().split('\nrt_b64_val ',1)[1]
+baked+='    return t\nrt_b64_val '+(ROOT/'library/core/rt_baked.sov').read_text().split('\nrt_b64_val ',1)[1]
 (ROOT/'compilers/webassembly/shared/rt_baked.sov').write_text(baked)
 source=source.replace('use rt_baked','include compilers/webassembly/shared/rt_baked.sov',1)
 source=re.sub(r'        rt: load_file\("runtime.sov"\).*?            rt: rt_baked_text\(\)',

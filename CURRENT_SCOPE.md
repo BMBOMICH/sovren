@@ -48,6 +48,15 @@ public modular-power controls and all 197 applicable GCM Wycheproof cases.
 The emitted GCM secret-taint and throughput checks pass. HTTP parity has a
 narrow margin and remains subject to final-artifact requalification.
 
+The coalesced TLS1.2 finish helper now reads its stage-owned transcript
+length from the existing context, keeping its ordinary ABI within ARM64's
+seven-parameter limit. Fresh live OpenSSL TLS1.2 checks pass on x86-64 and
+ARM64 QEMU, including 512-byte fragmentation and hostname/trust rejection.
+Receipt: current-validation/tls12-finish-abi.json. The atomic CALL-IR and
+general accumulator-promotion trial was discarded after its contention
+measurements showed no stable gain; its receipts and source identities are
+preserved in current-validation/atomic-ir-rejected.json.
+
 ## December 3 checkpoint
 
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at

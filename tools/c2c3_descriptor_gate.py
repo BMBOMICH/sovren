@@ -181,7 +181,7 @@ def same(a, b):
 # ------------------------------------------------------------------- corpus
 def corpus():
     docs = []
-    for pat in ('tests/*.sov', 'library/*.sov', 'runtime.sov',
+    for pat in ('tests/*.sov', 'library/*.sov', 'tools/fast/rt.sov',
                 'compilers/linux/compiler.sov', 'sc/bench.sh'):
         for p in sorted(R.glob(pat))[:80]:
             if p.is_file() and p.stat().st_size < 3_000_000:

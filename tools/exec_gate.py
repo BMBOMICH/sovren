@@ -140,7 +140,7 @@ def main():
             for base in ("compilers", "library"):
                 for dp, _, fns in os.walk(os.path.join(ROOT, base)):
                     files += [os.path.join(dp, f) for f in fns if f.endswith(".sov")]
-            files.append(os.path.join(ROOT, "runtime.sov"))
+            files.append(os.path.join(ROOT, "tools", "fast", "rt.sov"))
         ok_old, ok_new = set(), set()
         out = os.path.join(tmp, "swp")
         for src in files:

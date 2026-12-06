@@ -263,7 +263,7 @@ tl_client_ctx tc fd host req out outmax:
         tl_wipe(ep, 32)
         tl_wipe(pm, 48)
         poke_i64(tc, 248, 0)
-        r: tl_step_finish(tc, fd, sk, civ, ms, hs, hlen, flight)
+        r: tl_step_finish(tc, fd, sk, civ, ms, hs, flight)
         if r is 0
              return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
         hlen: peek_i64(tc, 304)
@@ -680,8 +680,10 @@ tl12_keyblock rcrs ms sk civ rk riv:
             j: j + 1
         return 1
         tl_wipe(kb, 40)
-tl_step_finish tc fd sk civ ms hs hlen flight:
+tl_step_finish tc fd sk civ ms hs flight:
     unsafe:
+        # The preceding handshake stage owns the transcript length.
+        hlen: peek_i64(tc, 304)
         hs2: _sov_heap_alloc(64)
         defer _sov_free(hs2)
         defer _sov_wipe(hs2, 64)
