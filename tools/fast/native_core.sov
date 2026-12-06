@@ -632,6 +632,10 @@ p3_sym_scope: 0
 p3_ptrtab: 0
 p3_ptrmask: 0
 p3_ptrn: 0
+p3_ptr_dense_base: 0
+p3_ptr_dense_last: 0
+p3_ptr_dense_first: 0
+p3_ptr_dense_scope: 0
 p3_decl_pos: 0
 p3_decl_kind: 0
 p3_aliases: 0
@@ -2285,6 +2289,10 @@ core_init:
   p3_ptrtab: 0
   p3_ptrmask: 0
   p3_ptrn: 0
+  p3_ptr_dense_base: 0
+  p3_ptr_dense_last: 0
+  p3_ptr_dense_first: 0
+  p3_ptr_dense_scope: 0
   p3_sym_scope: p3_initial(P3_SYMCAP * 4)
   p3_decl_pos: p3_initial(P3_SYMCAP * 4)
   p3_decl_kind: p3_initial(P3_SYMCAP)
@@ -2470,6 +2478,13 @@ p3_ptr_find p n:
     p3pf_slot: band(p3pf_slot + 1,p3_ptrmask)
   return 0
 p3_ptr_add p n id:
+  # Consecutive aligned identifiers may use an arithmetic index, but never
+  # inspect bytes beyond an identifier to infer allocator or fixture metadata.
+  if p3_ptr_dense_first is 0 or p3_scope_key is not p3_ptr_dense_scope or p is not p3_ptr_dense_last + 16 or id is not p3_ptr_dense_first + bshr(p - p3_ptr_dense_base,4)
+    p3_ptr_dense_base: p
+    p3_ptr_dense_first: id
+    p3_ptr_dense_scope: p3_scope_key
+  p3_ptr_dense_last: p
   if p3_ptrtab is 0 or (p3_ptrn + 1) * 10 > (p3_ptrmask + 1) * 7
     p3_ptr_rehash(p3_ptrtab)
   p3pa_slot: band(p3_ptr_hash(p,n,p3_scope_key),p3_ptrmask)
@@ -2542,6 +2557,14 @@ p3_sym_probe p n add:
 sym_intern p n:
   return p3_resolve(p,n,1)
 sym_find p n:
+  # A dense 16-byte pointer run gets an exact O(1) mapping. The pointer,
+  # length and scope are still verified against the stable symbol tables, so
+  # arbitrary source pointers and allocator aliases cannot borrow this path.
+  if p3_ptr_dense_first > 0 and p3_scope_key is p3_ptr_dense_scope and p >= p3_ptr_dense_base and p <= p3_ptr_dense_last
+    if band(p - p3_ptr_dense_base,15) is 0
+      p3df_id: p3_ptr_dense_first + bshr(p - p3_ptr_dense_base,4)
+      if peek_i64(p3_symnames,p3df_id * 16) is p and peek_i32(p3_symnames,p3df_id * 16 + 8) is n and peek_i32(p3_sym_scope,p3df_id * 4) is p3_scope_key
+        return p3df_id
   return p3_resolve(p,n,0)
 p3_mod_explicit rank:
   if rank < 0 or rank >= exp_nf

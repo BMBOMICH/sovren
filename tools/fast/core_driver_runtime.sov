@@ -1117,11 +1117,16 @@ _sov_free p:
              return 0
         if rt_base is 0
              return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
-        if _sov_block_owned(p) is 0
-            if band(p, 15) is not 0
-                if _sov_address_owned(p) is 1
-                    return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
-            return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
+        # The allocator publishes every successful allocation in rt_last before
+        # returning it. That exact pointer is already proven owned, avoiding a
+        # full span scan on the dominant allocate/free churn path. Every other
+        # pointer still takes the complete ownership and alignment checks.
+        if p is not rt_last
+            if _sov_block_owned(p) is 0
+                if band(p, 15) is not 0
+                    if _sov_address_owned(p) is 1
+                        return _sov_die("sovren: free of a misaligned pointer (", 0, ")\n", 71)
+                return _sov_die("sovren: free of an unowned pointer (", 0, ")\n", 72)
         if band(p, 15) != 0
              return _sov_free_slow(p)
         mg: peek_i64(p, -8)
