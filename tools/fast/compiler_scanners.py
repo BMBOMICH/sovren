@@ -112,6 +112,14 @@ def main():
             source += f"  pos: {q}\n  as long as pos < 4096\n    poke_byte(src,pos,46)\n    print p3_name_len({q},4096)\n    print p3_value_len({q},4096)\n    poke_byte(src,pos,65)\n    pos: pos + 1\n"
             for pos in range(length):
                 expected += [pos, length if local < 0 and alias >= 0 else pos]
+    # Exercise short-prefix exits at every bounded length, with the last
+    # readable byte immediately before the protected page. These cases also
+    # distinguish every ASCII class from all high-byte values.
+    source += "  length: 0\n  as long as length <= 32\n    q: 4096 - length\n    value: 0\n    as long as value < 256\n      pos: q\n      as long as pos < 4096\n        poke_byte(src,pos,65)\n        pos: pos + 1\n      print word_len(q,4096)\n      pos: q\n      as long as pos < 4096\n        poke_byte(src,pos,value)\n        print word_len(q,4096)\n        poke_byte(src,pos,65)\n        pos: pos + 1\n      value: value + 1\n    length: length + 1\n"
+    for length in range(33):
+        for value in range(256):
+            expected.append(length)
+            expected += [length if value in wordbytes else pos for pos in range(length)]
     source += "  probe_local: 0 - 1\n  probe_alias: 0 - 1\n"
     # Hash input ends at the guard, including empty and high-byte strings.
     for data in [bytes(range(n)) for n in range(128)] + [b"abcdefgh" * 16, bytes([255]) * 127]:
