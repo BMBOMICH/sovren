@@ -4,6 +4,7 @@
 All samples must match both the independent C twin and the expected stdout
 hash. The historical external fixtures and these pinned workloads are kept
 distinct. Wall time includes setup, output, and the timeout wrapper.
+Exit nonzero if any selected workload misses the original 1.0x GCC limit.
 """
 import argparse
 import hashlib
@@ -172,10 +173,13 @@ def main():
                 metric=metric, commands=commands, baseline_error=baseline_error, baseline_byte_equal=("old_cport" in active_images) if baseline else None, old_cport_ratio=(ms["sov"]/ms["old_cport"]) if "old_cport" in ms else None, source_sha256=sha((ROOT / source).read_bytes()),
                 twin_sha256=sha((ROOT / twin).read_bytes()), stdout_sha256=output_hash,
                 samples_ns=samples, median_ms=ms, ratio=ratio, byte_equal=True,
+                parity_limit=1.0, passed=ratio <= 1.0,
                 units_per_second={k: units * 1000 / t for k, t in ms.items()} if units else None))
+    report["passed"] = all(row["passed"] for row in report["rows"])
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n")
+    return 0 if report["passed"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
