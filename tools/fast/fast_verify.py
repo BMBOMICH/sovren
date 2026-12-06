@@ -353,6 +353,8 @@ CHECKS = [
      [PY, 'tools/fast/ir_strength.py'], 15),
     ('iralu', 'direct integer ALU homes, every overlap, spills and overflow flags',
      [PY, 'tools/fast/register_alu.py'], 15),
+    ('shift_immediates', 'constant and variable signed shifts; logical bshr uses op 21',
+     [PY, 'tools/fast/shift_immediates.py'], 15),
     ('vector_values', 'vector SSA intervals, pressure spills, XMM aliases and CPU fallback',
      [PY, 'tools/fast/vector_values.py'], 120),
     ('unsigned_division', 'proved reciprocal error bounds and preserved signed i64 fallbacks',

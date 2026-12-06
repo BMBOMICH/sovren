@@ -984,8 +984,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     # target is the assembler.  Both only exist when the binary is present.
     sa = os.environ.get("SA_BIN") or ""
     if not sa:
-        for cand in (ROOT / "sovren-assembler/sa", ROOT / "sovren-assembler/sa/sa",
-                     Path("/" + "root/sa/sa")):
+        for cand in (ROOT / "sovren-assembler/sa", ROOT / "sovren-assembler/sa/sa"):
             if cand.is_file() and os.access(cand, os.X_OK):
                 sa = str(cand)
                 break
@@ -993,7 +992,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     if sa:
         # sa is an x86 assembler: its self-build input is sa.asm, not a .sov
         # file.  Measure the reference workload it actually accepts.
-        sa_src = Path("/" + "root/sa/sa.asm")
+        sa_src = Path(sa).parent / "sa.asm"
         if not sa_src.is_file():
             sa_src = ROOT / "sovren-assembler/sa.asm"
         if sa_src.is_file():
