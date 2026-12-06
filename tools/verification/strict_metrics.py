@@ -53,8 +53,19 @@ def verdict(profile, data):
     def add(name, passed, **details):
         rows.append(dict(name=name, passed=bool(passed), **details))
     if profile == "cfi-hardware":
-        add("hardware-IBT-enforcement", data.get("hardware_ibt_enforced") is True,
-            observation=data, scope="host hardware observation; landing pads alone do not qualify enforcement")
+        emulated = data.get("emulated") or {}
+        checks = emulated.get("checks") or []
+        inventory = {(name, enabled) for name in ("ibt-valid", "ibt-missing-pad", "shstk-valid", "shstk-corrupt-return")
+                     for enabled in (False, True)}
+        qualified = (emulated.get("mode") == "emulated" and emulated.get("passed") is True
+                     and emulated.get("emulated_ibt_enforced") is True
+                     and emulated.get("emulated_shstk_enforced") is True
+                     and len(checks) == 8
+                     and {(row.get("name"), row.get("enforcement_enabled")) for row in checks} == inventory
+                     and all(row.get("passed") is True for row in checks))
+        add("IBT-enforcement", data.get("hardware_ibt_enforced") is True or qualified,
+            observation=data,
+            scope="native host observation or explicitly emulated architectural CET faults with disabled controls")
         return rows
     add("current-compiler-identity", data.get("compiler_sha256") == sha((ROOT / "compilers/linux/compiler").read_bytes()))
     if profile.startswith("integer-"):

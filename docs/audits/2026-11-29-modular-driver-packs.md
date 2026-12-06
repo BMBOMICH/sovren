@@ -159,3 +159,20 @@ evidence; they are not relabeled as this run.
 Raw master, T1, E4, conformance and fleet receipts are under
 `evidence/final-completion/`. Hash identity is not independent security
 certification, and QEMU execution is not a native ARM64 throughput claim.
+
+## December 7 targeted CET enforcement
+
+The host observation remains negative for hardware IBT and SHSTK. The
+acceptance gate now permits the explicitly requested emulation scope using a
+pinned CET-enabled Bochs build. Its full-system monitor sets CR4.CET and
+IA32_S_CET, creates a read-only dirty shadow-stack page, and verifies actual
+#CP vector/error delivery for a missing ENDBR64 and a corrupted near return.
+The same violations execute with CET disabled; valid calls and returns pass
+in both modes. All eight executions pass. This is architectural enforcement
+at CPL0 under CPU emulation; native Linux user-mode enforcement is not claimed.
+The x86 probe and ARM64 BTI qualification retain separate execution scopes.
+
+The selected sweep receipt is
+`evidence/final-completion/current-validation/cet-emulated-selected.json`.
+Standard Ubuntu CI provisions the emulator for the dedicated CET check and
+the complete cold suite. The hardware lanes remain opt-in.

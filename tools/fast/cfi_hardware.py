@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Qualify actual x86 IBT separately from emitted ENDBR/BTI landing pads.
+"""Observe native x86 IBT and qualify CET under explicit CPU emulation.
 
-Run under the shared WSL flock, with the same 15-second / 1-GiB limits as the
-runtime gate. QEMU AArch64 is explicitly not a native BTI qualification.
+The native observation is retained even when the host has no CET support.
+The permitted fallback checks architectural IBT and SHSTK faults in Bochs,
+with matching enforcement-disabled controls. Native and emulated evidence
+remain distinct.
 """
 import argparse
 import json
@@ -81,9 +83,15 @@ def main():
                         probe_exit=p.returncode,hardware_ibt_enforced=enforced,
                         qualification=('control-protection fault on an indirect call to a non-pad target'
                                        if enforced else 'landing pads only; actual hardware IBT enforcement not observed'),
-                        arm64='QEMU user mode only; native BTI hardware enforcement UNVERIFIED')
+                        arm64='qualified separately by tools/verification/arm64_host.py')
+    from cfi_emulated import qualify
+    emulated = qualify()
+    result.update(mode="emulated" if emulated["passed"] else "native",
+                  emulated=emulated,
+                  passed=result.get("hardware_ibt_enforced") is True or emulated["passed"])
     if args.output:args.output.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result),flush=True)
+    return 0 if result['passed'] else 1
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':raise SystemExit(main())

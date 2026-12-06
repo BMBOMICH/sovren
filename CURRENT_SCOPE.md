@@ -1,5 +1,25 @@
 # Current verification scope
 
+## December 7 completion work in progress
+
+The targeted `acceptance-cfi-hardware` sweep now passes with explicitly
+emulated x86-64 architectural CET enforcement in Bochs. Eight executions
+cover valid and invalid IBT and SHSTK control flow with enforcement enabled
+and disabled. Invalid enabled flows raise #CP vector 21 with error codes 3
+(IBT) and 1 (near return); disabled controls return normally. The native
+i3-10100/WSL observation still reports no hardware IBT/SHSTK. This qualifies
+the permitted emulation scope, not native Linux user-mode enforcement.
+The emulator source is pinned; hosted CI builds it before running the gate.
+
+Receipt: `evidence/final-completion/current-validation/cet-emulated-selected.json`.
+The unfinished value-length inlining trial was completed privately, measured,
+and rejected without promoting compiler or driver bytes. Startup, self-build,
+large TCC parity, four-worker scaling and the complete-backend size budget
+remain open. Final driver/pin promotion, full qualification and PR #100 merge
+have not occurred.
+
+## December 3 checkpoint
+
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at
 revision `23f8425b8a5a26792e8558ecfda5dae23ca62bd0`, provenance `dirty=[]`.
 This records the completion pass, not a release qualification.
