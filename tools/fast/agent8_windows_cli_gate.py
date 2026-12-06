@@ -36,7 +36,9 @@ def main():
         d = Path(td)
         prefix = d / "package with spaces"
         bindir, count, profile = sov_install.install(prefix, ROOT)
-        assert profile == "windows-x64" and count == 477
+        expected_count, expected_profile = sov_install.validate(ROOT)
+        assert profile == expected_profile == "windows-x64"
+        assert count == expected_count and count >= 494
         releases = list((prefix / "lib/sovren").iterdir())
         assert len(releases) == 1
         release = releases[0]
