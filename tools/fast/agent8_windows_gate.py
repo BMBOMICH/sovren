@@ -23,7 +23,7 @@ def main():
    assert struct.unpack_from('<H',b,h+70)[0]==0x4160
    assert all(r['rc']==0 for r in item['native'])
    images[name]=dict(bytes=len(b),sha256=sha(out),dll_characteristics='0x4160')
-  assert images['hello']['bytes']<=2560
+  assert images['hello']['bytes']<=2048
   shutil.copy2(driver,ROOT/'compilers/windows/compiler');shutil.copy2(exe,ROOT/'compilers/windows/compiler.exe')
  receipt.update(schema=2,date='2026-11-27',images=images,entropy='ADVAPI32!SystemFunction036',dll_characteristics='0x4160',native_verified=True)
  evidence=ROOT/'tools/fast/evidence'

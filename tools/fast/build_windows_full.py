@@ -145,6 +145,7 @@ windows_tls_data:
 def source(d):
  assert (ROOT/"compilers/windows/rt.sov").read_text()==runtime_source(),"stale Windows runtime source"
  mintask,minraw=minimal.bridge(d)
+ outputtask,outputraw=minimal.bridge(d,memory_services=False)
  fulltask,fullraw=full_bridge(d)
  dispatch="""emit_target_bridge:
   if peek_i64(arena,500000) is 1
@@ -221,10 +222,17 @@ def source(d):
   return write_image_minimal(fd,csz,dsz)
 """
  core=replace_task(core,"write_image_fd",lambda _:entry)
- core+="\n"+mintask.replace("emit_target_bridge:","emit_windows_minimal:",1)+"\n"+fulltask+"\n"+SCANNER
+ # Without runtime or an explicit syscall token, generated code only needs
+ # output, termination and the mandatory canary entropy service. The lexical
+ # test is conservative (comments/strings can only retain extra services).
+ # The outer bridge still supplies TLS isolation and the ordinary CFG stubs.
+ core+="\n"+mintask.replace("emit_target_bridge:","emit_windows_services:",1)
+ core+="\n"+outputtask.replace("emit_target_bridge:","emit_windows_output:",1)
+ core+='\nemit_windows_minimal:\n  if pe_has("syscall",7) is 1\n    return emit_windows_services()\n  return emit_windows_output()\n'
+ core+="\n"+fulltask+"\n"+SCANNER
  core+="\n"+writer("minimal",minsize,minreloc,minimal.IAT[0])+"\n"+writer("full",fullsize,fullreloc,fulliat,True)
  core+="\n"+minmeta.replace("pe_metadata p base:","pe_metadata_minimal p base:",1)+"\n"+fullmeta
- return core,dict(minimal_bridge_bytes=len(minraw),full_bridge_bytes=len(fullraw),full_metadata_bytes=fullsize,full_iat=fulliat,argument_support="Windows UTF-16 command line parsed to UTF-8 argc/argv")
+ return core,dict(minimal_bridge_bytes=len(minraw),output_bridge_bytes=len(outputraw),full_bridge_bytes=len(fullraw),full_metadata_bytes=fullsize,full_iat=fulliat,argument_support="Windows UTF-16 command line parsed to UTF-8 argc/argv")
 def build(output,source_output=None,native_output=None):
  with tempfile.TemporaryDirectory(prefix="sov8-win-full-") as td:
   d=Path(td);text,receipt=source(d);p=d/"compiler.sov";p.write_text(text)

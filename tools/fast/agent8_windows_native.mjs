@@ -17,11 +17,31 @@ function run(exe,args=[]){
 function pe(exe){
  const b=fs.readFileSync(exe),h=b.readUInt32LE(60),o=h+24;
  if(b.toString('ascii',0,2)!=='MZ'||b.readUInt32LE(h)!==0x4550||b.readUInt16LE(h+4)!==0x8664||b.readUInt16LE(o)!==0x20b)throw Error('PE32+ required');
- if(b.readUInt16LE(o+70)!==0x160)throw Error('DllCharacteristics');
+ if(b.readUInt16LE(o+70)!==0x4160)throw Error('DllCharacteristics');
  const n=b.readUInt16LE(h+6),s=o+b.readUInt16LE(h+20);
  for(let i=0;i<n;i++){const f=b.readUInt32LE(s+i*40+36);if(((f>>>29)&5)===5)throw Error('W+X');}
  if(!b.readUInt32LE(o+152)||!b.readUInt32LE(o+156))throw Error('relocation directory missing');
- return {image_bytes:b.length,image_sha256:sha(exe),dll_characteristics:'0x160',wx:true};
+ const rva=(address,size)=>{
+  for(let i=0;i<n;i++){
+   const at=s+i*40,va=b.readUInt32LE(at+12),raw=b.readUInt32LE(at+20),bytes=b.readUInt32LE(at+16);
+   if(address>=va&&address+size<=va+bytes)return raw+address-va;
+  }
+  throw Error('unmapped PE metadata RVA');
+ };
+ const configRva=b.readUInt32LE(o+192),configSize=b.readUInt32LE(o+196);
+ if(!configRva||configSize<148)throw Error('CFG load configuration missing');
+ const config=rva(configRva,148),base=b.readBigUInt64LE(o+24);
+ const flags=b.readUInt32LE(config+144),count=Number(b.readBigUInt64LE(config+136));
+ if((flags&0x500)!==0x500||count<1||count>b.length/4)throw Error('CFG target table missing');
+ for(const offset of [112,120])rva(Number(b.readBigUInt64LE(config+offset)-base),8);
+ const targets=rva(Number(b.readBigUInt64LE(config+128)-base),count*4);
+ let last=-1;
+ for(let i=0;i<count;i++){
+  const target=b.readUInt32LE(targets+i*4);
+  if(target<=last)throw Error('CFG targets not sorted and unique');
+  rva(target,1);last=target;
+ }
+ return {image_bytes:b.length,image_sha256:sha(exe),dll_characteristics:'0x4160',wx:true,cfg_targets:count,cfg_load_configuration:true};
 }
 const fixtures={
  hello:{source:fs.readFileSync(path.join(root,'tools/fast/fixtures/rollout_hello.sov'),'utf8'),args:[],expected:'42\n'},
@@ -51,10 +71,30 @@ const fixtures={
     return 0
 `,args:[path.join(stage,'file-before.txt'),path.join(stage,'file-after.txt')],expected:''}
 };
+fixtures.syscalls={source:`main:
+    unsafe:
+        print syscall(999,0,0,0,0,0,0)
+        print syscall(1,3,0,0,0,0,0)
+        p: syscall(9,0,4096,3,34,0 - 1,0)
+        if p < 0
+            return 31
+        poke_i64(p,0,12345)
+        print syscall(318,p,0,4,0,0,0)
+        print syscall(10,p,4096,0,0,0,0)
+        print syscall(10,p,4096,3,0,0,0)
+        print peek_i64(p,0)
+        print syscall(11,p,4096,0,0,0,0)
+    return 0
+`,args:[],expected:'-38\n-9\n-22\n0\n0\n12345\n0\n'};
 const rows=[];
 for(const [name,f]of Object.entries(fixtures)){
  const source=path.join(stage,name+'.sov'),exe=path.join(stage,name+'.exe');
- fs.writeFileSync(source,f.source);
+ let text=f.source;
+ if(name==='argv'||name==='files'){
+  const lines=text.trimEnd().split('\n');
+  text=lines[0]+'\n    unsafe:\n'+lines.slice(1).map(line=>'    '+line).join('\n')+'\n';
+ }
+ fs.writeFileSync(source,text);
  const hashes=[],compile_ms=[];
  for(let i=0;i<3;i++){const r=run(compiler,[source,'-o',exe]);if(r.stdout||r.stderr)throw Error('unexpected compiler output: '+JSON.stringify(r));hashes.push(sha(exe));compile_ms.push(r.ms);}
  if(new Set(hashes).size!==1)throw Error('nondeterministic '+name);
@@ -79,6 +119,6 @@ for(let i=0;i<2;i++){
  previous=exe;
 }
 if(generations.some(r=>r.image_sha256!==sha(compiler)))throw Error('native fixed point mismatch');
-const result={schema:2,date:'2026-11-27',host:process.platform+' '+process.arch,execution:'Windows kernel',node:process.version,deadline_seconds:15,virtual_address_limit:'Windows native process; POSIX RLIMIT_AS does not apply',compiler_sha256:sha(compiler),source_sha256:sha(derived),fixed_point:true,generations,rows};
+const result={schema:2,date:new Date().toISOString().slice(0,10),host:process.platform+' '+process.arch,execution:'Windows kernel',node:process.version,deadline_seconds:15,virtual_address_limit:'Windows native process; POSIX RLIMIT_AS does not apply',compiler_sha256:sha(compiler),source_sha256:sha(derived),fixed_point:true,generations,rows};
 fs.writeFileSync(path.join(stage,'evidence.json'),JSON.stringify(result,null,2)+'\n');
 process.stdout.write(JSON.stringify(result,null,2)+'\n');
