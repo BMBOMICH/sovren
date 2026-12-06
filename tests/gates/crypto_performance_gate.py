@@ -82,7 +82,12 @@ def gcm_sources():
     return s,c,AESGCM(bytes(16)).encrypt(bytes(12),bytes(65536),b'')
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('profile',choices=['sha256','aes128ecb','chacha20','x25519','gcm']);a=p.parse_args()
+    p=argparse.ArgumentParser()
+    p.add_argument('profile',choices=['sha256','aes128ecb','chacha20','x25519','gcm'])
+    p.add_argument('--compiler',type=Path,default=ROOT/'compilers/linux/compiler',
+                   help='compiler under qualification (defaults to the shipped Linux driver)')
+    a=p.parse_args()
+    compiler=a.compiler.resolve()
     os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
     for mode in ([16] if a.profile=='gcm' else [0,8]):
         if a.profile=='gcm':s,c,expected=gcm_sources()
@@ -91,12 +96,12 @@ def main():
         with tempfile.TemporaryDirectory(prefix='sovren-wt5-speed-') as temp:
             s=unsafe_tasks(s)
             td=Path(temp);ss=td/'case.sov';cs=td/'case.c';sb=td/'sov';cb=td/'c';ss.write_text(s);cs.write_text(c)
-            sov_command=[ROOT/'compilers/linux/compiler',ss,'-o',sb]
+            sov_command=[compiler,ss,'-o',sb]
             c_command=['gcc','-O3','-march=native',cs,'-o',cb,'-l:libcrypto.so.3']
             run(sov_command);run(c_command)
             print('provenance',json.dumps({
                 'profile':a.profile,'mode':'repeated' if mode else 'cold',
-                'compiler_sha256':hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
+                'compiler_sha256':hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 'sov_source_sha256':hashlib.sha256(s.encode()).hexdigest(),
                 'c_source_sha256':hashlib.sha256(c.encode()).hexdigest(),
                 'sov_image_sha256':hashlib.sha256(sb.read_bytes()).hexdigest(),
