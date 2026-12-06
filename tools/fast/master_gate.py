@@ -1356,7 +1356,7 @@ def c_n10(tmp: Path) -> tuple[str, str]:
         "    poke_i64(p, 16, 99)\n"
         "    unsafe:\n"
         "        print peek_i64(p, 16)\n"
-        "        print 9223372036854775807 + 1\n"
+        "        print wrap_add(9223372036854775807, 1)\n"
         "        print 7\n")
     notes, bad = [], []
     for label, cc, runner, trap_sig, trap_bytes in targets:

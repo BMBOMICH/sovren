@@ -41,7 +41,7 @@ kio_req_init request:
     unsafe:
         if request is 0
              return 0
-        generation: peek_raw64(request, 0) + 1
+        generation: wrap_add(peek_raw64(request, 0), 1)
         if generation is 0
              generation: 1
         poke_raw64(request, 0, generation)
@@ -479,7 +479,7 @@ kio_dma_map_pair mapping owner cpu_address device_address length direction limit
              return 0
         if cpu_address < 1
              return 0
-        if cpu_address + length < cpu_address
+        if wrap_add(cpu_address, length) < cpu_address
              return 0
         if direction is not KIO_DMA_TO_DEVICE
             if direction is not KIO_DMA_FROM_DEVICE
