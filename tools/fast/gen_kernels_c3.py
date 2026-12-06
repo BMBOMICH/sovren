@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "tools" / "fast" / "kernels_c3.S"
 # assembly symbol -> (sov function, address field)
 MAP = {
+    "k_strlen": ("emit_strlen", "vsl_addr"),
     "k_find": ("emit_find", "vfd_addr"),
     "k_mcopy": ("emit_copy", "vcp_addr"),
     "k_mset": ("emit_vset", "vset_addr"),
@@ -114,7 +115,11 @@ def main():
         end = re.search(r"(?m)^  return 0$", core[start:]).end()
         off, size = syms["k_mcopy"]
         assert instruction_bytes(core[start:start+end]) == text[off:off+size], "copy emitter is stale"
-        print("3/3 ChaCha20, CPU-state and bulk-copy emitters verified")
+        start = core.index("\nemit_strlen:\n")
+        end = re.search(r"(?m)^  return 0$", core[start:]).end()
+        off, size = syms["k_strlen"]
+        assert instruction_bytes(core[start:start+end]) == text[off:off+size], "strlen emitter is stale"
+        print("4/4 ChaCha20, CPU-state, bulk-copy and strlen emitters verified")
     else:
         sys.stdout.write(compact("\n".join(lines)))
 

@@ -1,4 +1,85 @@
     .text
+    /* Page-safe AVX2 strlen. The 128-byte loop starts on a 128-byte
+       boundary, so all four loads stay in one readable 4 KiB page. */
+    .globl k_strlen
+    .type k_strlen,@function
+k_strlen:
+    movq %rdi, %r8
+    vpxor %ymm7, %ymm7, %ymm7
+    movl %edi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    ja .Lstrlen_byte
+.Lstrlen_first:
+    vpcmpeqb (%rdi), %ymm7, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    /* The initial 32 bytes are nonzero. Rounding the next cursor down to
+       32 bytes may revisit them, and cannot move before the input. */
+    addq $32, %rdi
+    andq $-32, %rdi
+.Lstrlen_align:
+    testq $127, %rdi
+    jz .Lstrlen_bulk
+    vpcmpeqb (%rdi), %ymm7, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    jmp .Lstrlen_align
+.Lstrlen_bulk:
+    vmovdqa (%rdi), %ymm0
+    vmovdqa 32(%rdi), %ymm1
+    vmovdqa 64(%rdi), %ymm2
+    vmovdqa 96(%rdi), %ymm3
+    vpminub %ymm1, %ymm0, %ymm4
+    vpminub %ymm3, %ymm2, %ymm5
+    vpminub %ymm5, %ymm4, %ymm4
+    vpcmpeqb %ymm7, %ymm4, %ymm4
+    vpmovmskb %ymm4, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_block_found
+    addq $128, %rdi
+    jmp .Lstrlen_bulk
+.Lstrlen_block_found:
+    vpcmpeqb %ymm7, %ymm0, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm1, %ymm1
+    vpmovmskb %ymm1, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm2, %ymm2
+    vpmovmskb %ymm2, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm3, %ymm3
+    vpmovmskb %ymm3, %edx
+.Lstrlen_found:
+    bsfl %edx, %edx
+    subq %r8, %rdi
+    leaq (%rdi,%rdx), %rax
+    vzeroupper
+    ret
+.Lstrlen_byte:
+    cmpb $0, (%rdi)
+    je .Lstrlen_byte_found
+    incq %rdi
+    testq $4095, %rdi
+    jnz .Lstrlen_byte
+    jmp .Lstrlen_bulk
+.Lstrlen_byte_found:
+    movq %rdi, %rax
+    subq %r8, %rax
+    vzeroupper
+    ret
+    .size k_strlen,.-k_strlen
+
     .globl k_mset
     .type k_mset,@function
 k_mset:

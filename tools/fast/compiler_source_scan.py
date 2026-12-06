@@ -73,6 +73,23 @@ int main(void){
    check(bytes,n,mapping+8192);
   }
  }
+ /* Every byte at either boundary and long cross-block words extend the
+  * original retained state comparisons without changing their controls. */
+ for(unsigned code=0;code<256;++code){
+  for(unsigned w=0;w<sizeof(words)/sizeof(*words);++w){
+   I length=strlen(words[w]);
+   for(I offset=112;offset<145;offset+=16){
+    memset(bytes,' ',sizeof bytes);memcpy(bytes+offset,words[w],length);
+    bytes[offset-1]=(B)code;bytes[offset+length]=(B)code;
+    check(bytes,offset+length+1,mapping+8192);
+   }
+  }
+ }
+ for(I length=0;length<=4096;length+=31){
+  memset(bytes,'q',length);
+  if(length>40)memcpy(bytes+length-36,"bounds_poke_byte",16);
+  check(bytes,length,mapping+8192);
+ }
  printf("%lu bounded root/delimiter state comparisons; zero native guard-page overreads\n",cases);
  return 0;
 }
@@ -98,9 +115,11 @@ def main():
         source,image=Path(td)/'probe.c',Path(td)/'probe'
         source.write_text(PRELUDE+declarations+bodies+helpers+native+HARNESS)
         subprocess.run(['gcc','-Os','-fno-strict-aliasing','-fwrapv',source,'-o',image],check=True)
-        result=subprocess.run([image],text=True,capture_output=True,timeout=30,check=True)
+        result=subprocess.run([image],text=True,capture_output=True,timeout=30)
+        if result.returncode:
+            raise RuntimeError((result.returncode,result.stdout,result.stderr))
     print(result.stdout,end='')
-    report={'passed':True,'comparisons':int(result.stdout.split()[0]),'reference':'Generated exact retained Sovren bodies, independent state for each call','bounds':'Leading/trailing PROT_NONE pages; native root and delimiter scans end at trailing guard','source_sha256':hashlib.sha256(core.encode()).hexdigest()}
+    report={'passed':True,'comparisons':int(result.stdout.split()[0]),'reference':'Generated exact retained Sovren bodies, independent state for each call','bounds':'Leading/trailing PROT_NONE pages; native root and delimiter scans end at trailing guard','source_sha256':hashlib.sha256(core.encode()).hexdigest(),'all_256_root_boundary_bytes':True,'long_cross_block_words':True}
     if args.output:args.output.write_text(json.dumps(report,indent=2)+'\n')
 
 if __name__=='__main__':main()
