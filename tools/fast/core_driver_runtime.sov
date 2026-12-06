@@ -2198,7 +2198,16 @@ _sov_ntfree:
         return 0
 _sov_entry d:
     unsafe:
-        tls: _sov_tls_start(33554432)
+        # The retained descriptor owns a separate 256-byte TLS record.
+        # Clone workers do not use the pthread attribute area at d + 256.
+        # All currently assigned GS fields fit through byte 215.
+        tls: d + 256
+        poke_i64(tls, 0, tls)
+        poke_i64(tls, 96, 33554432)
+        poke_i64(tls, 128, 0 - 1)
+        poke_i64(tls, 136, 0 - 1)
+        if syscall(158, 4097, tls, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
         unsafe:
             value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
         poke_i64(d, 16, value)
@@ -2207,7 +2216,9 @@ _sov_entry d:
         poke_i64(d, 96, peek_i64(tls, 120))
         poke_i64(tls, 104, 0)
         dummy: _sov_ntfree()
-        dummy: syscall(11, tls, 4096, 0, 0, 0, 0)
+        # Clear every TLS byte before CHILD_CLEARTID publishes completion.
+        # The descriptor page remains mapped for deterministic double joins.
+        dummy: _sov_wipe(tls, 256)
         # clone's CHILD_CLEARTID performs the release and futex wake only after
         # the last user instruction. The parent cannot unmap a live child stack.
         syscall(60, 0, 0, 0, 0, 0, 0)
