@@ -155,7 +155,14 @@ EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
                 "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
                 "p3_dce_slot", "p3_dce_findat", "p3_dce_putat", "p3_dce_word", "dce_add", "is_sp",
                 "intrinsic_id", "p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "loc_hash", "p3_prelude_word")
+# Keep these short raw-safety predicates within their native caller. Their
+# retained source/dependency guards still qualify the complete generated body.
+EXTRA_INLINE += ("str_eq_n",)
 SPECIAL_INLINE = {
+    "str_eq_n": ("str_eq",),
+    "raw_safe": ("str_eq_n",),
+    "raw_builtin": ("str_eq_n", "str_eq"),
+    "raw_node": ("p3_dce_slot", "str_eq"),
     "p3_mod_refs": ("p3_prelude_word",),
     "p3_sym_probe": ("p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "str_eq"),
     "p3_loc_find": ("loc_hash", "str_eq"),
