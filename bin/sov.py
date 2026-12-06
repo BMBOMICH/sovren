@@ -205,7 +205,7 @@ def cmd_build(src: str, out: str | None, target: str, flags: list[str], debug: b
         # failure cannot replace a previous good executable with a partial file.
         with tempfile.TemporaryDirectory(prefix=".sov-debug-", dir=output.parent) as d:
             stage = Path(d) / "image"
-            p = subprocess.run(_compiler(target) + [str(source), "-o", str(stage), *flags, *worker_flags, "--debug-symbols"],
+            p = subprocess.run(_compiler(target) + [str(source), "-o", str(stage), *flags, *worker_flags, "--debug-symbols", "--debug-locations"],
                                cwd=ROOT, capture_output=True)
             if p.returncode:
                 sys.stderr.buffer.write(p.stderr)
