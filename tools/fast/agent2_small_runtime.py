@@ -121,6 +121,19 @@ int main(void){
    CHECK(dictset(d,key,1000+i)==d&&vs[i+2]==(uint64_t)1000+i);
  }
  CHECK(dictprobe(idx,ks,"absent")==-1);
+ /* Check the independently detected NUL extent for every short length,
+    alignment and high-byte input; bytes after NUL deliberately differ. */
+ for(int len=0;len<16;len++)for(int off=0;off<32;off++){
+   char *key=(char*)a+4096+off,*query=(char*)b+4096+off;
+   memset(key,0xa5,16);memset(query,0x5a,16);
+   for(int j=0;j<len;j++)key[j]=query[j]=(char)(1+(len*37+j*53)%255);
+   key[len]=query[len]=0;
+   memset(idx+2,0,64*sizeof(*idx));ks[1]=vs[1]=0;
+   CHECK(dictset(d,key,77)==d&&ks[1]==1&&vs[1]==1);
+   CHECK(dictprobe(idx,ks,query)==0);
+   CHECK(dictslot(idx,ks,query)==(long)(hash(key)&63));
+   CHECK(dictset(d,query,88)==d&&ks[1]==1&&vs[1]==1&&vs[2]==88);
+ }
  uint64_t old_n=ks[1];ks[0]=ks[1];
  CHECK(dictset(d,"new",777)==0&&ks[1]==old_n);ks[0]=64;
  rejected=0;CHECK(dictprobe(idx,ks,"abcdefghijklmnop")==-777&&rejected==1);
@@ -146,7 +159,7 @@ def main():
     cc=ROOT/a.compiler;asm=(ROOT/'tools/fast/kernels_small_runtime.S').read_text();rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-small-') as td:
         t=Path(td);c=t/'check.c';c.write_text(HARNESS)
-        for name,src in [('native',asm),('missing-block-ownership',asm.replace('    call _sov_block_owned','    mov eax,1',1)),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-overflow-ownership',asm.replace('    jne .Lkeepslow\n','    nop\n',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
+        for name,src in [('native',asm),('wrong-short-hash-seed',asm.replace('movabs r8,1469598103934665603','movabs r8,1469598103934665604',1)),('missing-block-ownership',asm.replace('    call _sov_block_owned','    mov eax,1',1)),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-overflow-ownership',asm.replace('    jne .Lkeepslow\n','    nop\n',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
             path=t/(name+'.S');path.write_text(src.replace('call _sov_dict_probe','call dictprobe')+'\n.section .text.smallkeep,\"ax\",@progbits\njmp smallkeep_slow\n.section .text.dictdispatch,"ax",@progbits\nxor eax,eax\nret\n.section .text.dictget,"ax",@progbits\nxor eax,eax\nret\n.text\njmp smallcat_slow\n.section .text.smallfree,"ax",@progbits\njmp smallfree_slow\n.section .text.smalllen,"ax",@progbits\njmp smalllen_slow\n.section .text.smallalloc,"ax",@progbits\njmp smallalloc_slow\n.section .text.smallnum,"ax",@progbits\njmp smallnum_slow\n.section .text.dictprobe,"ax",@progbits\njmp dictprobe_slow\n.section .text.dictslot,"ax",@progbits\njmp dictslot_slow\n.section .note.GNU-stack,"",@progbits\n')
             out=t/name;p=run(['gcc','-O2','-no-pie',c,path,'-o',out]);assert p.returncode==0,(name,p.stderr)
             p=run([out]);assert (p.returncode==0)==(name=='native'),(name,p.returncode,p.stdout,p.stderr)
