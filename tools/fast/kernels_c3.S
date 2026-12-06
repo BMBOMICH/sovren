@@ -116,18 +116,19 @@ k_mcopy:
     cmpq %rdx,%rcx
     jb 5f
 .Ldisjoint:
-    # P0.7/E4: four 32-byte loads precede one contiguous 128-byte
-    # non-temporal store group. This reduces live vectors and write-buffer
-    # pressure while preserving exact interval, disjointness and tail bounds.
+    # Disjoint streams interleave two complete pages. Each 128-byte group
+    # stays inside its page; the final partial pair uses bounded REP MOVSB.
+    # Forward-overlapping ranges retain the original ordered path above.
     movl %edi,%ecx
     negl %ecx
     andl $63,%ecx
     subq %rcx,%rdx
     rep movsb
     movq %rdx,%r8
-    andq $-128,%r8
-    jz .Ltail
-.Lbatch:
+    andq $-8192,%r8
+.Lpageouter:
+    movl $4096,%ecx
+.Lpageinner:
     vmovdqu 0(%rsi),%ymm0
     vmovdqu 32(%rsi),%ymm1
     vmovdqu 64(%rsi),%ymm2
@@ -136,13 +137,24 @@ k_mcopy:
     vmovntdq %ymm1,32(%rdi)
     vmovntdq %ymm2,64(%rdi)
     vmovntdq %ymm3,96(%rdi)
+    vmovdqu 4096(%rsi),%ymm0
+    vmovdqu 4128(%rsi),%ymm1
+    vmovdqu 4160(%rsi),%ymm2
+    vmovdqu 4192(%rsi),%ymm3
+    vmovntdq %ymm0,4096(%rdi)
+    vmovntdq %ymm1,4128(%rdi)
+    vmovntdq %ymm2,4160(%rdi)
+    vmovntdq %ymm3,4192(%rdi)
     addq $128,%rsi
     addq $128,%rdi
-    subq $128,%r8
-    jnz .Lbatch
+    subl $128,%ecx
+    jnz .Lpageinner
+    addq $4096,%rsi
+    addq $4096,%rdi
+    subq $8192,%r8
+    jnz .Lpageouter
     sfence
-    andq $127,%rdx
-.Ltail:
+    andq $8191,%rdx
     movq %rdx,%rcx
     rep movsb
     vzeroupper
