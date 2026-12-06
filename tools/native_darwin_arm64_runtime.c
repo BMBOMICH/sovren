@@ -173,6 +173,8 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==149)return call(203,a,b,0,0,0,0);
  if(n==150)return call(204,a,b,0,0,0,0);
  if(n==228)return clock_get(a,b);
+ /* Linux renameat retains both directory descriptors and both paths. */
+ if(n==264)return call(465,a==(U)-100?(U)-2:a,b,c==(U)-100?(U)-2:c,d,0,0);
  if(n==257)return call(463,a==(U)-100?(U)-2:a,b,openflags(c),d,0,0);
  if(n==263) {if(c&~0x200ULL)return -22;return call(472,a==(U)-100?(U)-2:a,b,c&0x200?0x80:0,0,0,0);}
  if(n==318) {

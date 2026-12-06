@@ -70,7 +70,9 @@ H I bp_dispatch(U n,U a,U b,U c,U d,U e,U f) {
  if(n==3)return call(6,a,b,c,d,e,f);
  if(n==7)return call(252,a,b,c,d,e,f);
  if(n==8)return call(166,a,b,c,d,e,f);
- if(n==9) {U flags=d&0x13;if(d&32)flags|=0x1000;return raw(49,a,b,c,flags,e,0,f);}
+ /* Current sys_mmap(49) has six arguments; only obsolete pad_mmap(197)
+  * inserted a padding word. Preserve nonzero file offsets in argument six. */
+ if(n==9) {U flags=d&0x13;if(d&32)flags|=0x1000;return call(49,a,b,c,flags,e,f);}
  if(n==10)return call(74,a,b,c,d,e,f);
  if(n==11)return call(73,a,b,c,d,e,f);
  if(n==13)return call(46,a,b,c,d,e,f);
