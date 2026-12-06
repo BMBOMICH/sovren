@@ -43,12 +43,13 @@ def oracle(row,q,st,state,features):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--compiler',type=Path,default=ROOT/'compilers/linux/compiler')
     ap.add_argument('--output',type=Path)
     args=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     core=(ROOT/'tools/fast/native_core.sov').read_text()
-    cc=ROOT/'compilers/linux/compiler'
+    cc=args.compiler.resolve()
     rows=[b'',b'(',b')',b'()#)',b'spawn',b'chan',b'spawner',b'xspawn',b'chan_',
           b'"spawn ()" chan',b"'escape\\' ()'",b'"\\',b'#spawn )',b'("x")']
     for n in range(97):
@@ -59,6 +60,11 @@ def main():
     rng=random.Random(0x50415245)
     pieces=[b'normal',b' ',b'\0',b'\n',b'\t',b'(',b')',b'"',b"'",b'\\',b'#',b'spawn',b'chan',b'_chan',b'chan_']
     rows.extend(b''.join(rng.choice(pieces) for _ in range(rng.randrange(1,70))) for _ in range(1024))
+    # Cover every byte in every AVX2 lane; later exact tokens expose any
+    # false comment, quote, escape, delimiter or thread-candidate transition.
+    for byte in range(256):
+        for offset in range(32):
+            rows.append(b' '*offset+bytes([byte])+b' chan() "x#()" spawn '+b' '*33)
     cases=[]
     for row in rows:
         for depth,quote,escape in ((0,0,0),(2,0,0),(0,34,0),(1,39,1)):

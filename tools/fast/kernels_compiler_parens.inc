@@ -7,6 +7,33 @@ int compiler_parens_word(I p,I q,I z,const char *word,I length){
   for(I i=0;i<length;++i)if(r8(p,q+i)!=(B)word[i])return 0;
   return q+length==z||!compiler_inline_is_wordc(r8(p,q+length));
 }
+/* Nibble tables classify all delimiter bytes in one bounded AVX2 load.
+ * Each high-nibble class intersects only its exact low-nibble members. */
+static const V16 compiler_parens_low={0,0,1,5,0,0,0,1,1,1,0,0,2,0,0,0};
+static const V16 compiler_parens_high={0,0,1,0,0,2,4,4,0,0,0,0,0,0,0,0};
+static const V16 compiler_parens_high_done={0,0,1,0,0,2,0,0,0,0,0,0,0,0,0,0};
+static inline __attribute__((always_inline))
+unsigned compiler_parens_events32(I p){
+  unsigned bits;
+  I high=(I)((p3_scan_features&8)?&compiler_parens_high_done:&compiler_parens_high);
+  __asm__ volatile(
+    ".intel_syntax noprefix\n\t"
+    "vmovdqu ymm0,[%[p]]\n\t"
+    "vbroadcasti128 ymm1,[%[low]]\n\t"
+    "vpshufb ymm1,ymm1,ymm0\n\t"
+    "vpsrlw ymm0,ymm0,4\n\t"
+    "mov %k[bits],15\n\tvmovd xmm2,%k[bits]\n\tvpbroadcastb ymm2,xmm2\n\t"
+    "vpand ymm0,ymm0,ymm2\n\t"
+    "vbroadcasti128 ymm2,[%[high]]\n\t"
+    "vpshufb ymm0,ymm2,ymm0\n\tvpand ymm0,ymm0,ymm1\n\t"
+    "vpxor ymm1,ymm1,ymm1\n\tvpcmpeqb ymm0,ymm0,ymm1\n\t"
+    "vpmovmskb %k[bits],ymm0\n\tnot %k[bits]\n\tvzeroupper\n\t"
+    ".att_syntax prefix\n\t"
+    : [bits]"=&r"(bits)
+    : [p]"r"(p),[low]"r"(&compiler_parens_low),[high]"r"(high)
+    : "cc","memory","ymm0","ymm1","ymm2");
+  return bits;
+}
 I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
   I depth=(U)state>>16,quote=((U)state>>8)&255,esc=state&1;
   const V16 hash={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
@@ -38,20 +65,25 @@ I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
       if(q>=z)break;
     }
     if(q+16<=z && !esc){
-      V16 v=*(const V16*)(p+q);
-      V16 hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp)|(v==slash);
-      if(!(p3_scan_features&8))hit|=(v==ss)|(v==cc);
-      unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
-      I block=q;q+=16;
+      unsigned bits;I width=16;
+      if(source_avx==1&&z-q>=32){
+        width=32;bits=compiler_parens_events32(p+q);
+      }else{
+        V16 v=*(const V16*)(p+q);
+        V16 hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp)|(v==slash);
+        if(!(p3_scan_features&8))hit|=(v==ss)|(v==cc);
+        bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
+      }
+      I block=q;q+=width;
       /* Consume every event in the loaded block. Quote transitions select
        * its meaning; an escaped byte is removed even when it is an event.
-       * No byte beyond the validated 16-byte span is loaded here. */
+       * No byte beyond the validated block span is loaded here. */
       while(bits){
         unsigned at=__builtin_ctz(bits);bits&=bits-1;
         I pos=block+at;B c=r8(p,pos);
         if(quote){
           if(c==92){
-            if(at==15)esc=1;
+            if(at==(unsigned)width-1)esc=1;
             else bits&=~(1U<<(at+1));
           }else if(c==quote)quote=0;
         }else{
