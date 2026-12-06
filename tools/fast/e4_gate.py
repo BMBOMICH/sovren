@@ -12,7 +12,7 @@ The guard-page/forward-overlap correctness control is unchanged."""
 import argparse,hashlib,json,os,subprocess,sys,tempfile,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
-def isolated_cpu():
+def isolated_cpu(compiler):
  '''Pick a CPU for the pinned run from measured idle occupancy.
 
  A single pinned core cannot absorb neighbours: the copy ceiling is an
@@ -65,7 +65,7 @@ main:
 """
   with tempfile.TemporaryDirectory(prefix="sovren-e4-cal-",dir="/tmp") as td:
    t=Path(td);src=t/"cal.sov";exe=t/"cal";src.write_text(source)
-   build=subprocess.run([str(ROOT/"compilers/linux/compiler"),str(src),"-o",str(exe)],cwd=ROOT,capture_output=True)
+   build=subprocess.run([str(compiler),str(src),"-o",str(exe)],cwd=ROOT,capture_output=True)
    if build.returncode:raise RuntimeError(("calibration compile",build.returncode,build.stderr[-2000:]))
    out={}
    for cpu in cpus:
@@ -110,8 +110,11 @@ def run(cmd):
 def main():
  parser=argparse.ArgumentParser(description=__doc__)
  parser.add_argument("--output",type=Path,default=ROOT/"tools/fast/evidence/E4-2026-11-28.json")
- output=parser.parse_args().output
- cpu,pin_evidence=isolated_cpu()
+ parser.add_argument("--compiler",type=Path,default=ROOT/"compilers/linux/compiler")
+ args=parser.parse_args()
+ output=args.output
+ compiler=(ROOT/args.compiler).resolve()
+ cpu,pin_evidence=isolated_cpu(compiler)
  with tempfile.TemporaryDirectory(prefix='sovren-e4-',dir='/tmp') as td:
   t=Path(td);guard=t/'guard'
   run(['gcc','-O2','tools/fast/fixtures/e4_copy_guard.c','tools/fast/kernels_c3.S','-o',guard])
@@ -121,7 +124,7 @@ def main():
    attempts=[]
    for attempt in range(5):
     report=t/f'{size}-{attempt}.json'
-    run(['taskset','-c',cpu,sys.executable,'-B','tools/fast/memory_roofline.py','--repeat','7','--bytes',size,'--operations',count,'--output',report])
+    run(['taskset','-c',cpu,sys.executable,'-B','tools/fast/memory_roofline.py','--compiler',compiler,'--repeat','7','--bytes',size,'--operations',count,'--output',report])
     attempts.append(json.loads(report.read_text()))
    def copy_ms(d):return next(r for r in d['rows'] if r['name']=='copy')['median_ms']['sov']
    chosen=min(attempts,key=copy_ms)
@@ -129,7 +132,7 @@ def main():
    chosen['attempts']=[{'attempt':i,'copy_median_ms':copy_ms(d),'set_median_ms':next(r for r in d['rows'] if r['name']=='set')['median_ms']['sov'],'rows':d['rows']} for i,d in enumerate(attempts)]
    reports.append(chosen)
   out=dict(item='E4',date='2026-11-28',base_commit=run(['git','rev-parse','HEAD']).strip(),
-   compiler_sha256=hashlib.sha256((ROOT/'compilers/linux/compiler').read_bytes()).hexdigest(),
+   compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
    cpu_pin=cpu,cpu_pin_evidence=pin_evidence,scratch_parent='/tmp',no_disk_compilation_cache=True,
    historical_fixture='The original 40.6 ms source is absent; both retained exact-byte fixtures are independently reported and neither is relabeled as the historical workload.',
    correctness=dict(passed=True,guard=checks,full_outputs_equal=True),measurements=reports,copy_ceiling_ms=30,

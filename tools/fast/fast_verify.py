@@ -237,6 +237,8 @@ CHECKS = [
      [PY, 'tools/fast/stencil.py', '--widths', '257'], 15),
     ('loop_unroll', 'counted x2/x4 loops, ordered memory, checked traps and SSA',
      [PY, 'tools/fast/loop_unroll.py'], 15),
+    ('loop_invariants', 'wide literal motion, persistent homes, snapshots and 2304 shift bit oracles',
+     [PY, 'tools/fast/loop_invariants.py'], 15),
     ('affine_wrap', 'wrapping affine chains, signed-input oracles, shared values and checked traps',
      [PY, 'tools/fast/agent2_affine.py'], 15),
     ('buf_append', 'exact buffer-body authorization, append/store order, guards and source fallback',
