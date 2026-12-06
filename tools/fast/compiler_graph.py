@@ -138,7 +138,8 @@ def fixture(core):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output",type=Path);ap.add_argument("--shard",default="1/1")
-    a=ap.parse_args();part,total=map(int,a.shard.split("/"));assert 1<=part<=total
+    ap.add_argument("--compiler",type=Path,default=ROOT/"compilers/linux/compiler")
+    a=ap.parse_args();cc=a.compiler.resolve();part,total=map(int,a.shard.split("/"));assert 1<=part<=total
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     core=CORE.read_text();rows=[(r,0) for r in cases()]
     rows += [(b"A_B: 1\nnode_one:\n  return A_B + node_two()\nnode_two:\n  return 2\nmain:\n  return node_one()\n",1),
@@ -156,7 +157,7 @@ def main():
                 probe=probe.replace(old,old.replace("\n","\n  # exact-body guard mutant\n",1),1)
             path,out=d/"probe.sov",d/"probe";path.write_text(probe)
             stage_relative_includes(ROOT/"tools/fast/native_core.sov",d,probe)
-            run([ROOT/"compilers/linux/compiler",path,"-o",out,"--unsafe","--allow-fs"])
+            run([cc,path,"-o",out,"--unsafe","--allow-fs"])
             assert (sig in out.read_bytes())==(lane=="native"),(lane,"native graph selection")
             digest=hashlib.sha256();size=0
             for index,(i,row,shape,cap) in enumerate(work):
@@ -171,7 +172,7 @@ def main():
             lanes[lane]=dict(graphs=len(work),state_bytes=size,sha256=digest.hexdigest())
     report=dict(passed=True,corpus_cases=len(rows),shard=a.shard,
         initial_line_capacities=[3,16,131072],state="all flags, every stable-ID record, every live edge byte",
-        lanes=lanes,compiler_sha256=hashlib.sha256((ROOT/"compilers/linux/compiler").read_bytes()).hexdigest(),
+        lanes=lanes,compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
         source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+"\n")
     print(len(work),"complete ID-indexed graph states in source/native/body-mutant lanes")
