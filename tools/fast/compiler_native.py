@@ -215,27 +215,32 @@ def main():
     kernels=compile_kernels();outputs={};lanes={}
     with tempfile.TemporaryDirectory(prefix="sov-native-state-") as td:
         t=Path(td)
-        for lane in ("source","native"):
+        for lane in ("source","native","bootstrap"):
             src,out=t/(lane+".sov"),t/lane
-            src.write_text(source if lane=="native" else source.replace("compile_src","probe_compile"))
-            run([a.compiler,src,"-o",out,"--unsafe","--allow-fs"])
-            for key in ("sforward","bforward","sr","alloc"):
-                data,relocs=kernels[key]
-                assert (longest_signature(data,relocs) in out.read_bytes())==(lane=="native"),(lane,key,"missing native body")
+            src.write_text(source.replace("compile_src","probe_compile") if lane=="source" else source)
+            # A retained seed may select an older native body. The protected
+            # label-relative scratch page must also hold for that first build.
+            cc=ROOT/"compilers/linux/compiler" if lane=="bootstrap" else a.compiler
+            run([cc,src,"-o",out,"--unsafe","--allow-fs"])
+            if lane!="bootstrap":
+                for key in ("sforward","bforward","sr","alloc"):
+                    data,relocs=kernels[key]
+                    assert (longest_signature(data,relocs) in out.read_bytes())==(lane=="native"),(lane,key,"missing native body")
             result=run([out],payload)
             outputs[lane]=result.stdout
             assert len(result.stdout)==256*LOW,(lane,len(result.stdout))
             lanes[lane]=dict(bytes=len(result.stdout),sha256=hashlib.sha256(result.stdout).hexdigest())
-        if outputs["source"]!=outputs["native"]:
-            for i,(x,y) in enumerate(zip(outputs["source"],outputs["native"])):
-                if x!=y:
-                    case,offset=divmod(i,LOW)
-                    raise AssertionError(("native state mismatch","kind",case//64,"case",case%64,"offset",offset,"source",x,"native",y))
+        for lane in ("native","bootstrap"):
+            if outputs["source"]!=outputs[lane]:
+                for i,(x,y) in enumerate(zip(outputs["source"],outputs[lane])):
+                    if x!=y:
+                        case,offset=divmod(i,LOW)
+                        raise AssertionError(("native state mismatch",lane,"kind",case//64,"case",case%64,"offset",offset,"source",x,"actual",y))
     result=dict(passed=True,cases=256,lanes=lanes,callbacks="ordered ABI arguments and observable state",
                 source_sha256=hashlib.sha256(core.encode()).hexdigest(),
                 compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest())
     if a.output:a.output.write_text(json.dumps(result,indent=2)+"\n")
-    print("256 complete-state source/native pass cases; 18 MiB compared in each lane")
+    print("256 complete-state source/native/bootstrap pass cases; 18 MiB compared in each lane")
 
 if __name__=="__main__":
     main()

@@ -9,7 +9,7 @@
 #   sovren/compilers/linux/compiler      -> sovrenos/toolchain/compiler
 #   sovren/compilers/linux/compiler2     -> sovrenos/toolchain/compiler2
 #   sovren/sovren                        -> sovrenos/toolchain/sovren
-#   sovren/runtime.sov                   -> sovrenos/toolchain/runtime.sov
+#   sovren/tools/fast/rt.sov             -> sovrenos/toolchain/runtime.sov
 #   sovren/library/<f>.sov               -> sovrenos/selfhost/library/<f>.sov
 #
 # NOT mirrors (real per-platform variants; never synced over):
@@ -18,8 +18,8 @@
 #
 # usage: tools/sync_kits.sh [--check]   (--check = verify only, exit 1 on drift)
 set -e
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-S="$ROOT/sovren"
+S="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(dirname "$S")"
 O="$ROOT/sovrenos"
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
@@ -39,7 +39,7 @@ sync() { # sync <src> <dst>
 # toolchain binary + runtime mirrors
 sync "$S/compilers/linux/compiler"  "$O/toolchain/compiler"
 sync "$S/sovren"                    "$O/toolchain/sovren"
-sync "$S/runtime.sov"               "$O/toolchain/runtime.sov"
+sync "$S/tools/fast/rt.sov"          "$O/toolchain/runtime.sov"
 
 # selfhost library mirrors (intersection only; OS-only libs untouched)
 for f in "$O"/selfhost/library/*.sov; do
