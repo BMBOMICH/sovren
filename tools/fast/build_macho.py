@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from build_shared import replace_task
 from rehost_arm64 import rehost
-from build_foreign import source_for, bridge as foreign_bridge
+from build_foreign import source_for, bridge as foreign_bridge, foreign_seed, process_tls_source
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {"macos": (1, 0, 0x000B0000, "x64"),
            "macos-arm64": (1, 0, 0x000B0000, "arm64"),
@@ -231,16 +231,23 @@ def arm_bridge(d, short):
             "  emit4(2483027968 + band(bshr(pos - clen,2),67108863))","  return 0"]
     return "\n".join(lines)+"\n",raw
 
-def arm_source(d, spec):
-    core=rehost((ROOT/"tools/fast/native_core_arm64.sov").read_text())
+def arm_source(d, spec, native_host=False):
+    maintained=(ROOT/"tools/fast/native_core_arm64.sov").read_text()
+    # Native ARM64 compiler processes use ARM64 Linux syscall numbers, which
+    # the Darwin bridge translates. Its stat buffer uses the bridge's x64 ABI.
+    core=maintained.replace("peek_i32(sb,16)","peek_i32(sb,24)") if native_host else rehost(maintained)
     blob,raw=arm_bridge(d,spec[3]=="arm64_32")
     start="""emit_start auto_rt:
   emit4(3573752927)
   a64_sub_imm(31,31,32)
   a64_str_x(0,31,0)
   a64_str_x(1,31,16)
+  can_seed_fix: clen
+  emit4(2483027968)
   if auto_rt > 0
     call_name(arena + NAME_AT + 256,12,2)
+  a64_ldr_x(0,31,0)
+  a64_ldr_x(1,31,16)
   pos: clen
   emit4(2483027968)
   a64_add_imm(31,31,32)
@@ -260,6 +267,36 @@ def arm_source(d, spec):
         words="".join("  emit4("+str(int.from_bytes(adapter[i:i+4],"little"))+")\n" for i in range(0,len(adapter),4))
         start=start.replace("  emit4(3573752927)\n","  emit4(3573752927)\n"+words,1)
     core=replace_task(core,"emit_start",lambda _:start)
+    # LC_MAIN has no Linux auxiliary vector. Seed canaries with Darwin's
+    # getentropy syscall and retain fail-closed behavior on either error ABI.
+    seed="""emit_canary_seed:
+  seed_at: clen
+  emit4(3573752927)
+  a64_sub_imm(31,31,32)
+  a64_str_x(0,31,16)
+  a64_str_x(1,31,24)
+  a64_add_imm(0,31,0)
+  a64_num_x(1,8)
+  a64_num_x(16,500)
+  emit4(3556773889)
+  bad_cf: clen
+  emit4(1409286146)
+  a64_cmp_imm(0,0)
+  bad_rc: clen
+  emit4(1409286145)
+  a64_ldr_x(9,31,0)
+  dummy: rf_emit(10,canary_data())
+  a64_str_x(9,10,0)
+  a64_ldr_x(0,31,16)
+  a64_ldr_x(1,31,24)
+  a64_add_imm(31,31,32)
+  emit4(3596551104)
+  a64_patch19(bad_cf,clen)
+  a64_patch19(bad_rc,clen)
+  emit4(3558866944)
+  return 0
+"""
+    core=replace_task(core,"emit_canary_seed",lambda _:seed)
     core=core.replace("main_fix: emit_start()","main_fix: emit_start(auto_rt)",1)
     for name in ("intr_syscall","st_stop"):
         core=replace_task(core,name,lambda body:body.replace("emit4(3556769793)","mp_syscall()"))
@@ -295,20 +332,24 @@ mp_has word n:
   return 0
 """,raw
 
-def build(target, output):
+def build(target, output, source_output=None, native_source_output=None):
     spec=TARGETS[target]
     with tempfile.TemporaryDirectory(prefix="sov8-macho-") as temporary:
         d=Path(temporary)
         if spec[3]=="x64":
             task,receipt=foreign_bridge("darwin",d)
-            core=source_for("sovrenos",task)
+            core=process_tls_source(source_for("sovrenos",task))
+            core=replace_task(core,"emit_canary_seed",lambda _:foreign_seed(d))
             core=replace_task(core,"write_image_fd",lambda _:writer(spec))
             # Fast write/exit bridge; all other syscalls retain the complete
             # maintained Darwin dispatch when the source/runtime can reach it.
             # eax carries the Linux syscall number; Darwin reports errno in CF.
+            run(["gcc","-c",ROOT/"tools/fast/macho_fast_bridge.S","-o",d/"fast.o"],capture_output=True)
+            run(["objcopy","-O","binary","-j",".text",d/"fast.o",d/"fast.bin"],capture_output=True)
+            fast=(d/"fast.bin").read_bytes().hex()
             core=replace_task(core,"emit_target_bridge",lambda body:
                 body.replace("emit_target_bridge:\n",
-                    'emit_target_bridge:\n  if mp_has("syscall",7) is 0\n    sec_at: clen\n    dummy: target_hex("83f801741083f83c74123ce7740e90b8daffffffc3b804000002eb05b8010000020f05730348f7d8c3",82)\n    return 0\n',1))
+                    'emit_target_bridge:\n  if mp_has("syscall",7) is 0\n    sec_at: clen\n    dummy: target_hex("'+fast+'",'+str(len(fast))+')\n    return 0\n',1))
             core+="\n"+'mp_has word n:\n  i: 0\n  as long as i + n <= slen\n    j: 0\n    as long as j < n and peek_byte(src,i + j) is peek_byte(word,j)\n      j: j + 1\n    if j is n\n      return 1\n    i: i + 1\n  return 0\n'
             # LC_MAIN is called with argc/argv in SysV registers.
             def lcmain(body):
@@ -321,6 +362,11 @@ def build(target, output):
             raw=b""
         else:
             core,raw=arm_source(d,spec)
+        if source_output is not None:
+            source_output.write_text(core)
+        if native_source_output is not None:
+            native=core if spec[3]=="x64" else arm_source(d,spec,native_host=True)[0]
+            native_source_output.write_text(native)
         source=d/"compiler.sov";source.write_text(core)
         run([ROOT/"compilers/linux/compiler",source,"-o",output,"--unsafe"],capture_output=True)
     return {"target":"apple/"+target,"driver_sha256":hashlib.sha256(output.read_bytes()).hexdigest(),
@@ -333,7 +379,9 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("target",choices=TARGETS)
     ap.add_argument("-o","--output",required=True,type=Path)
+    ap.add_argument("--source-output",type=Path)
+    ap.add_argument("--native-source-output",type=Path)
     a=ap.parse_args()
-    print(json.dumps(build(a.target,a.output),indent=2))
+    print(json.dumps(build(a.target,a.output,a.source_output,a.native_source_output),indent=2))
 if __name__=="__main__":
     main()

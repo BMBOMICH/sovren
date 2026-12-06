@@ -83,16 +83,21 @@ def posix_payload(blob,info,out,arch):
     # Only this differential harness changes Darwin write/exit traps to Linux.
     # The promoted Mach-O bytes and their signature remain untouched.
     if arch=="x64":
-        for darwin,linux in ((0x2000004,1),(0x2000001,60)):
+        for darwin,linux in ((0x2000004,1),(0x2000001,60),(0x20001f4,318)):
             before=b"\xb8"+struct.pack("<I",darwin)
             after=b"\xb8"+struct.pack("<I",linux)
             count+=data.count(before)
             data=data.replace(before,after)
     else:
+        entropy_sites=[]
         for at in range(info["entry_offset"],next(s["file_bytes"] for s in info["segments"] if s["name"]=="__TEXT")-4,4):
             word,nextword=struct.unpack_from("<II",data,at)
             if nextword==0xd4001001 and word&0xffe0001f==0xd2800010:
                 number=(word>>5)&65535
+                if number==500:
+                    entropy_sites.append(at)
+                    count+=1
+                    continue
                 mapped={1:93,4:64}.get(number)
                 if mapped is None:raise ValueError(("unexpected inline Darwin trap",number))
                 struct.pack_into("<II",data,at,0xd2800008+(mapped<<5),0xd4000001)
@@ -102,6 +107,19 @@ def posix_payload(blob,info,out,arch):
     data[:16]=b"\x7fELF\x02\x01\x01"+bytes(9)
     mapped=[s for s in info["segments"] if s["name"] not in ("__PAGEZERO","__LINKEDIT")]
     stub=(info["material_text_end"]+31)//16*16
+    if arch!="x64":
+        for site in entropy_sites:
+            # Branch without link: a syscall must preserve the seed's x30.
+            # Linux returns a byte count/negative errno; Darwin getentropy
+            # returns zero/positive errno and reports errors in carry.
+            struct.pack_into("<II",data,site,0x14000000|(((stub-site)//4)&0x3ffffff),0xd503201f)
+            words=[0xd2800008+(278<<5),0xd2800002,0xd4000001,0xf100001f,
+                   0x5400008b,0xd2800000,0xb100001f,
+                   0x14000000|(((site+8-(stub+28))//4)&0x3ffffff),
+                   0xcb0003e0,0xeb1f03ff,
+                   0x14000000|(((site+8-(stub+40))//4)&0x3ffffff)]
+            struct.pack_into("<"+"I"*len(words),data,stub,*words)
+            stub=(stub+len(words)*4+15)//16*16
     lowbase=65536 if arch=="arm64_32" else 0
     extra=None
     if arch=="x64":

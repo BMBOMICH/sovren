@@ -118,6 +118,9 @@ def cross(d):
             rows.append(dict(target='windows-x64',case=name,sample=sample,compiler_sha256=sha(cc),**proof))
         manifest[image.name]=dict(kind='pe',case=name,sha256=sha(image))
     rows.append(dict(target='windows-native-compiler',**pe(ROOT/'compilers/windows/compiler.exe')))
+    backend_source=ROOT/'compilers/windows/native_backend.sov'
+    shutil.copyfile(backend_source,d/'windows-backend.sov')
+    manifest['windows-backend.sov']=dict(kind='source',sha256=sha(backend_source))
     # Mutations fail the same production inspectors.
     image=d/'windows-callable.exe';good=image.read_bytes();h=struct.unpack_from('<I',good,60)[0]+24
     for name,at,value in [('DEP-cleared',h+70,0x4060),('CFG-cleared',h+70,0x160)]:
@@ -163,7 +166,11 @@ def windows(d):
             rows.append(dict(case=desc['case'],sample=sample,rc=hex(rc),stdout=out,**proof))
     assert len(set(entropy))==3 and len(set(addresses))>=2
     rows.append(dict(name='native-CSPRNG-and-ASLR',unique_entropy=len(set(entropy)),distinct_addresses=len(set(addresses)),samples=3))
-    source=ROOT/'compilers/windows/compiler.sov';seed=ROOT/'compilers/windows/compiler.exe';expected=None
+    source=d/'windows-backend.sov'
+    assert sha(source)==manifest['windows-backend.sov']['sha256']
+    # Bootstrap the maintained engine actually shipped inside the modular
+    # driver, rather than the retired per-target compiler.sov frontend.
+    seed=ROOT/'compilers/drivers/sovren-backend-win-x64.pack';expected=sha(seed)
     with tempfile.TemporaryDirectory(prefix='sovren-p6-bootstrap-') as td:
         for generation in (1,2,3):
             out=Path(td)/f'gen-{generation}.exe'

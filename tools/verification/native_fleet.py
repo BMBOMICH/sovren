@@ -175,7 +175,14 @@ def main():
         limitation="Only executed rows are evidence. Missing native compiler/container or missing corpus output fails.")
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+"\n")
     for row in rows:
-        if not row["passed"]: print("FAILED "+json.dumps(row,sort_keys=True)[:3000])
+        if not row["passed"]:
+            # Put the actual failure before provenance; job logs truncate long
+            # JSON lines and previously lost every BSD conformance diagnosis.
+            concise={k:v for k,v in row.items() if k!="evidence"}
+            proof=row.get("evidence") or {}
+            concise["failed_cases"]=[{k:v for k,v in item.items() if k not in ("input_sha256","source_migration")}
+                for item in proof.get("rows",[]) if not item.get("passed",True)]
+            print("FAILED "+json.dumps(concise,sort_keys=True))
     print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows),"emulated":emulated}))
     return 0 if result["pass_all"] else 1
 if __name__=="__main__":raise SystemExit(main())
