@@ -116,45 +116,32 @@ k_mcopy:
     cmpq %rdx,%rcx
     jb 5f
 .Ldisjoint:
-    # P0.7/E4: batch eight 32-byte loads against eight non-temporal stores
-    # per contiguous 256-byte block.  The old 4 KiB two-page interleave
-    # split one write-combining stream across two pages that alias in L1
-    # (4 KiB apart = the same set), and its 32-line inner counter added a
-    # branch per 128 bytes.  One contiguous 256-byte stream keeps both
-    # write-combining buffers full and lets the L2 prefetcher track a
-    # single ascending address.  Only forward-safe disjoint ranges reach
-    # here, so no overlap semantics change.
+    # P0.7/E4: four 32-byte loads precede one contiguous 128-byte
+    # non-temporal store group. This reduces live vectors and write-buffer
+    # pressure while preserving exact interval, disjointness and tail bounds.
     movl %edi,%ecx
     negl %ecx
     andl $63,%ecx
     subq %rcx,%rdx
     rep movsb
     movq %rdx,%r8
-    andq $-256,%r8
+    andq $-128,%r8
     jz .Ltail
 .Lbatch:
     vmovdqu 0(%rsi),%ymm0
     vmovdqu 32(%rsi),%ymm1
     vmovdqu 64(%rsi),%ymm2
     vmovdqu 96(%rsi),%ymm3
-    vmovdqu 128(%rsi),%ymm4
-    vmovdqu 160(%rsi),%ymm5
-    vmovdqu 192(%rsi),%ymm6
-    vmovdqu 224(%rsi),%ymm7
     vmovntdq %ymm0,0(%rdi)
     vmovntdq %ymm1,32(%rdi)
     vmovntdq %ymm2,64(%rdi)
     vmovntdq %ymm3,96(%rdi)
-    vmovntdq %ymm4,128(%rdi)
-    vmovntdq %ymm5,160(%rdi)
-    vmovntdq %ymm6,192(%rdi)
-    vmovntdq %ymm7,224(%rdi)
-    addq $256,%rsi
-    addq $256,%rdi
-    subq $256,%r8
+    addq $128,%rsi
+    addq $128,%rdi
+    subq $128,%r8
     jnz .Lbatch
     sfence
-    andq $255,%rdx
+    andq $127,%rdx
 .Ltail:
     movq %rdx,%rcx
     rep movsb
