@@ -1293,11 +1293,25 @@ SYMBOL_KEYS_MAIN = """main argc argv:
     poke_i32(sk_p,508,sk_n)
     if sym_intern(sk_p,sk_n) is not sk_i + 1
       return 11
+    sk_types: arena + IPS_TYPES + (sk_i + 1) * IPS_LMAX
+    poke_i64(sk_types,0,sk_i + 11)
+    poke_i64(sk_types,8,sk_i * 3 + 13)
+    poke_i64(sk_types,16,sk_i * 5 + 17)
+    poke_i64(sk_types,24,sk_i * 7 + 19)
     sk_i: sk_i + 1
   sk_i: 0
   as long as sk_i < sk_count
     sk_p: sk_names + sk_i * 512
     sk_n: peek_i32(sk_p,508)
+    sk_types: arena + IPS_TYPES + (sk_i + 1) * IPS_LMAX
+    if peek_i64(sk_types,0) is not sk_i + 11
+      return 25
+    if peek_i64(sk_types,8) is not sk_i * 3 + 13
+      return 26
+    if peek_i64(sk_types,16) is not sk_i * 5 + 17
+      return 27
+    if peek_i64(sk_types,24) is not sk_i * 7 + 19
+      return 28
     copy_str(sk_p,sk_n,sk_copy)
     if sym_find(sk_copy,sk_n) is not sk_i + 1
       return 12
@@ -1350,9 +1364,27 @@ def case_symbolkeys(cc, directory):
     measured = run([executable])
     if measured['stdout'] != '35003\n':
         raise CheckFailed(f'symbol key integrity: {measured!r}')
+    # The historical half-width copy loses upper summary type rows at the
+    # first grow. Its retained body must fail the independent byte patterns.
+    correct = 'IPS_TYPES: p3_region(arena + IPS_TYPES,P3_SYMCAP * IPS_LMAX,p3s_cap * IPS_LMAX) - arena'
+    mutant = 'IPS_TYPES: p3_region(arena + IPS_TYPES,P3_SYMCAP * 16,p3s_cap * 16) - arena'
+    text = source.read_text()
+    if text.count(correct) != 1:
+        raise CheckFailed('summary type growth descriptor is not unique')
+    mutant_source, mutant_image = directory / 'half_width.sov', directory / 'half_width'
+    mutant_source.write_text(text.replace(correct, mutant))
+    mutant_compiled = compile_source(cc, mutant_source, mutant_image)
+    mutant_execution = run([mutant_image], allow_error=True)
+    if mutant_execution['returncode'] == 0:
+        raise CheckFailed('half-width summary type copy mutant survived')
     return {'same_prefix_names': 30000, 'maximum_name_bytes': 410,
             'copied_and_original_pointer_lookups': True, 'separate_scopes': 5000,
             'empty_and_one_two_three_byte_names_checked': True,
+            'summary_type_rows': 30000, 'summary_type_bytes_per_row': 32,
+            'all_four_summary_type_words_preserved': True,
+            'half_width_mutant_rejected': True,
+            'half_width_mutant_compile': mutant_compiled,
+            'half_width_mutant_execution': mutant_execution,
             'compile': compiled, 'execution': measured}
 
 
