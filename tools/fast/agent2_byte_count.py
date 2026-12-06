@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Byte predicate reduction: scalar oracle, checked tails and rejected effects."""
-import argparse,hashlib,json,resource,subprocess,tempfile
+import argparse,hashlib,json,resource,subprocess,sys,tempfile
 from pathlib import Path
 from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
@@ -100,7 +100,12 @@ def main():
         case('dense-large-lane-sums-and-all-alignments',unsafe_tasks(dense),''.join(str(1048576-i)+'\n' for i in range(32)),True)
         case('dense-large-negative-initial-accumulator',unsafe_tasks(dense).replace('c: 0','c: 0 - 9223372036854775807'),''.join(str(-9223372036854775807+1048576-i)+'\n' for i in range(32)),True)
         case('dense-large-ne-and-runtime-start',unsafe_tasks(dense).replace(' is 10',' is not 10'),'0\n'*32,True)
-    result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,passed=True)
+        runtime_report=t/'runtime-byte-count.json'
+        subprocess.run([sys.executable,'-B',ROOT/'tools/fast/runtime_byte_count.py',
+                        '--compiler',cc,'--output',runtime_report],
+                       cwd=ROOT,check=True,timeout=90)
+        runtime=json.loads(runtime_report.read_text())
+    result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,runtime=runtime,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(result,indent=2)+'\n')
     print(len(rows),'byte-count cases x four lanes')
 if __name__=='__main__':main()
