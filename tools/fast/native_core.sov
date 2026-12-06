@@ -13537,6 +13537,11 @@ ips_save f n record:
           ipss_fixed: 0
           if record is 1 and ipss_target is sym_find("_sov_alloc",10)
             ipss_fixed: 1
+          # A raw wrapper owns no arena entry. Clone its ordered heap service
+          # call with the original arguments; the callee retains every check.
+          if hmark is 0 and ipss_mark < 0
+            if ipss_target is sym_find("_sov_alloc",10) or ipss_target is sym_find("_sov_free",9)
+              ipss_fixed: 1
           if ipss_target is sym_find("_sov_strcat",11)
             ipss_fixed: 1
           if ipss_target is sym_find("_sov_strlen",11)
@@ -27648,9 +27653,42 @@ emit_rt_hot:
   hot_patch(ha3)
   hot_patch(ha4)
   hot_jmp_task(has,ha,1)
-  # _sov_free: validated 32-byte body. Failures tail to the full checker.
+  # Exact-last entry: the source publishes this owned pointer on allocation
+  # and clears it on free/rewind. All header checks precede every wipe/store.
   hot_endbr()
   set_val(hf,clen - 4)
+  w3(72,133,255)
+  hplzero: hot_jcc(132)
+  hot_ld_rcx(o_last)
+  w3(72,57,249)
+  hplother: hot_jcc(133)
+  hot_ld_rax(o_base)
+  w3(72,133,192)
+  hplbase: hot_jcc(132)
+  dummy: emit_hex("48f7c70f000000",7)
+  hplalign: hot_jcc(133)
+  hot_ld_rdx(o_magic)
+  dummy: emit_hex("483957f8",4)
+  hplmagic: hot_jcc(133)
+  dummy: emit_hex("48837fe801",5)
+  hplclass: hot_jcc(133)
+  dummy: emit_hex("48837fe020",5)
+  hplcap: hot_jcc(133)
+  dummy: emit_hex("660fefc0f30f7f07f30f7f4710",13)
+  hot_ld_rdx(o_dead)
+  dummy: emit_hex("488957f8488b480848894ff04889780831c9",18)
+  hot_st_rcx(o_last)
+  dummy: emit_hex("31c0c3",3)
+  hot_patch(hplbase)
+  hot_patch(hplalign)
+  hot_patch(hplmagic)
+  hot_patch(hplclass)
+  hot_patch(hplcap)
+  hot_jmp_task(hfs,hf,1)
+  hot_patch(hplzero)
+  dummy: emit_hex("31c0c3",3)
+  hot_patch(hplother)
+  # Non-last pointers retain the validated cached-slab entry.
   poke_byte(code,clen,72)
   poke_byte(code,clen + 1,133)
   poke_byte(code,clen + 2,255)
@@ -30640,8 +30678,8 @@ compile_src n:
   close_all()
   # Final name-based linker hooks resolve the root import environment.
   cur_mod: p3_mod_root
-  dummy: emit_rt_hot()
   dummy: emit_rt_small()
+  dummy: emit_rt_hot()
   dummy: emit_comp_hot()
   p3_emit_sym_hot()
   p3_emit_front_hot()

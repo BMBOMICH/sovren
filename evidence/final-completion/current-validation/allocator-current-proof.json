@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "compiler_sha256": "7eada247551aed72bf6feea7890098ea7ddb4f6b290e92883664d3465b4b5808",
+  "source": "tools/fast/native_core.sov",
+  "fixed_point_generations_2_and_3": true,
+  "conformance_passed": 233,
+  "conformance_total": 233,
+  "unroll_cases": 40,
+  "unroll_lanes": 3,
+  "text_lifetime_cases": 16,
+  "text_lifetime_lanes": 4,
+  "memory_gate": "5/5; 5.3 ms churn; 264 KiB peak RSS; 8.0 ms / 1024 KiB limits unchanged",
+  "candidate_repeated_churn_ms": [
+    5.1,
+    5.0,
+    5.1,
+    4.9
+  ],
+  "security_and_runtime_checks": [
+    {
+      "name": "memory",
+      "rc": 0
+    },
+    {
+      "name": "secret-memory",
+      "rc": 0
+    },
+    {
+      "name": "runtime-memory",
+      "rc": 0
+    }
+  ],
+  "causes": [
+    "later emit_rt_small replaced the validated free symbol; emit it before emit_rt_hot",
+    "mirror the source allocator exact-live-rt_last ownership proof before the checked 32-byte release",
+    "compose raw wrapper parameter moves while preserving each ordered allocation/free call"
+  ],
+  "security_preserved": [
+    "magic/class/capacity checks before stores",
+    "full 32-byte wipe",
+    "rt_last cleared after free",
+    "non-last pointer ownership checks and complete slow diagnostics"
+  ],
+  "corpus": "82/82; 75 execution and 7 positioned refusals; zero behavior-oracle changes"
+}
