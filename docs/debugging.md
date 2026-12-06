@@ -1,6 +1,6 @@
 # Linux source debugging
 
-Build a Linux x64 ELF with `python3 bin/sov.py build app.sov --debug -o app`,
+Build a Linux x64 ELF with `python3 bin/sov.py build app.sov -g -o app`,
 then open `app` in GDB. The output contains DWARF v4 task, parameter, local,
 and statement records in non-allocated ELF sections. The existing program
 headers and code/data bytes are preserved when the debug sections are added.
@@ -23,8 +23,9 @@ needs host ptrace permission to inspect it. CI grants `CAP_SYS_PTRACE` to its
 GDB executable, as it does for the syscall tracer.
 
 The internal `--debug-symbols` mode remains the optimized SOVDBG1 symbol stream.
-Full debug builds use `--debug-locations` and the versioned SOVDBG2 location
-stream, which is consumed in memory without a metadata sidecar.
+The existing `-g` flag selects full debug builds and the versioned SOVDBG2
+location stream, which is consumed in memory without a metadata sidecar.
+No additional debug CLI flag is required.
 
 Run `python3 tools/verification/dwarf.py --output /tmp/dwarf.json` to verify
 GDB values and stepping across straight-line statements, relaxed branches,

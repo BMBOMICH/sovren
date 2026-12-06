@@ -54,7 +54,7 @@ int main(void){
   unsigned char *in=p+16384-n-off;for(int j=0;j<n;j++)in[j]=rnd();memset(a,165,sizeof a);memset(b,165,sizeof b);
   oracle(st,in,a,n);k_chacha20(st,in,b,n,0);CK(!memcmp(a,b,sizeof a));cases++;
  }
- munmap(p,20480);printf("%u\n",cases);return 0;
+ munmap(p,20480);printf("%u %u\n",cases,!!(__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512vl")));return 0;
 }
 '''
 def run(cmd):
@@ -69,7 +69,7 @@ def main():
     def select(s):return s[s.index('    .macro C_ROTL'):s.index('    .size k_chacha20,.-k_chacha20')+len('    .size k_chacha20,.-k_chacha20')]
     with tempfile.TemporaryDirectory(prefix='sov-cha8-') as td:
         t=Path(td);c=t/'check.c';c.write_text(HARNESS);cur=t/'new.S';cur.write_text(select(asm));prev=t/'old.S';prev.write_text(select(old).replace('k_chacha20','k_chacha20_old'));out=t/'check'
-        run(['gcc','-O2','-no-pie',c,cur,prev,'-o',out]);count=int(run([out]).stdout)
+        run(['gcc','-O2','-no-pie',c,cur,prev,'-o',out]);count,evex_lane=map(int,run([out]).stdout.split())
         mutants=[('counter',select(asm).replace('    addl $8,624(%rsp)','    addl $4,624(%rsp)',1)),('overlap',select(asm).replace('    cmp %rsi,%r8\n    ja .Lcha_base','    cmp %rsi,%r8\n    nop',1))]
         for name,source in mutants:
             assert source!=select(asm),name
@@ -77,7 +77,7 @@ def main():
             p=subprocess.run(['timeout','-k','2s','15s',out],cwd=ROOT,capture_output=True,timeout=18)
             assert p.returncode!=0,(name,'mutation survived')
 
-    report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),kernel_sha256=hashlib.sha256(asm.encode()).hexdigest(),original_commit=BASE,cases=count,rejected_mutants=2,oracle='independent scalar arbitrary-state ChaCha rounds; original four-block overlap/store order',passed=True)
+    report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),kernel_sha256=hashlib.sha256(asm.encode()).hexdigest(),original_commit=BASE,cases=count,native_evex_rotate_lane_executed=bool(evex_lane),rejected_mutants=2,oracle='independent scalar arbitrary-state ChaCha rounds; original four-block overlap/store order',passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')
     print(count,'independent state, counter, bounds, alignment and original overlap cases')
 if __name__=='__main__':main()

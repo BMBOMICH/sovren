@@ -230,7 +230,8 @@ jobs:
           # Targets set PR_SET_DUMPABLE=0. The tracer needs this capability
           # to read syscall arguments without weakening target privacy.
           sudo apt-get install -y --no-install-recommends libcap2-bin
-          sudo setcap cap_sys_ptrace=ep /usr/bin/strace /usr/bin/gdb
+          sudo setcap cap_sys_ptrace=ep "$(readlink -f /usr/bin/strace)"
+          sudo setcap cap_sys_ptrace=ep "$(readlink -f /usr/bin/gdb)"
           getcap /usr/bin/strace /usr/bin/gdb
       - name: Provision ARM64 kernel enforcement probe
         run: |

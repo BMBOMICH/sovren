@@ -103,7 +103,7 @@ def main():
                 assert default.read_bytes() == symbolic.read_bytes()
                 append_debug(symbolic, source, legacy, ROOT)
                 assert run([symbolic]).stdout == b"21\n21\n"
-            metadata = run([args.compiler, source, "-o", image, "--debug-locations", "-j", "4"]).stdout
+            metadata = run([args.compiler, source, "-o", image, "-g", "-j", "4"]).stdout
             csz, symbols, statements, variables = parse_metadata(metadata)
             original = image.read_bytes()
             append_debug(image, source, metadata, ROOT)
