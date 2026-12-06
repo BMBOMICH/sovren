@@ -18,7 +18,10 @@ write_call:
 exit_call:
     mov $0x2000001, %eax
 kernel_call:
+    # Darwin may return a second result in RDX; Linux write preserves it.
+    push %rdx
     syscall
+    pop %rdx
     jnc done
     neg %rax
 done:
@@ -28,13 +31,16 @@ entropy_call:
     ja unsupported
     test $-4, %edx
     jnz unsupported
+    push %rdx
     push %rsi
     mov $0x20001f4, %eax
     syscall
     jc entropy_error
     pop %rax
+    pop %rdx
     ret
 entropy_error:
     pop %rsi
+    pop %rdx
     neg %rax
     ret

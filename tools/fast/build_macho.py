@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from build_shared import replace_task
 from rehost_arm64 import rehost
-from build_foreign import source_for, bridge as foreign_bridge, foreign_seed, process_tls_source
+from build_foreign import source_for, bridge as foreign_bridge, foreign_seed, process_tls_source, foreign_runtime
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {"macos": (1, 0, 0x000B0000, "x64"),
            "macos-arm64": (1, 0, 0x000B0000, "arm64"),
@@ -362,10 +362,17 @@ def build(target, output, source_output=None, native_source_output=None):
             raw=b""
         else:
             core,raw=arm_source(d,spec)
+        # Both cross and native compiler processes select the actual foreign
+        # runtime. A Linux prctl/seccomp startup cannot initialize Darwin.
+        runtime_path="compilers/apple/"+target+"/rt.sov"
+        def target_runtime(text):
+            return text.replace('"tools/fast/rt.sov"','"'+runtime_path+'"').replace('"tools/fast/rt_arm64.sov"','"'+runtime_path+'"')
+        core=target_runtime(core)
+        (ROOT/runtime_path).write_text(foreign_runtime("darwin",arm64=spec[3]!="x64"))
         if source_output is not None:
             source_output.write_text(core)
         if native_source_output is not None:
-            native=core if spec[3]=="x64" else arm_source(d,spec,native_host=True)[0]
+            native=core if spec[3]=="x64" else target_runtime(arm_source(d,spec,native_host=True)[0])
             native_source_output.write_text(native)
         source=d/"compiler.sov";source.write_text(core)
         run([ROOT/"compilers/linux/compiler",source,"-o",output,"--unsafe"],capture_output=True)
