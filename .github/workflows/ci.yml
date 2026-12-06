@@ -197,18 +197,21 @@ jobs:
       - name: Install native thread verification tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc binutils util-linux
       - name: Build the current compiler without promoting installed artifacts
+        id: thread-compiler
         run: |
           set -euo pipefail
           compilers/linux/compiler tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-1" --unsafe --allow-fs
           "$RUNNER_TEMP/thread-compiler-1" tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-2" --unsafe --allow-fs
           "$RUNNER_TEMP/thread-compiler-2" tools/fast/native_core.sov -o "$RUNNER_TEMP/thread-compiler-3" --unsafe --allow-fs
           cmp "$RUNNER_TEMP/thread-compiler-2" "$RUNNER_TEMP/thread-compiler-3"
-      - name: Exercise eight threads on the available hosted CPUs
-        run: |
-          set -euo pipefail
-          lscpu --json > hosted-thread-topology.json
-          python3 -B tools/fast/p5_scaling.py --compiler "$RUNNER_TEMP/thread-compiler-3" --pin --output hosted-thread-scaling.json
-          python3 -B tools/fast/agent2_contention.py --compiler "$RUNNER_TEMP/thread-compiler-3" --repeat 3 --output hosted-thread-contention.json
+      - name: Record the hosted CPU topology
+        run: lscpu --json > hosted-thread-topology.json
+      - name: Exercise eight-thread scaling on the available hosted CPUs
+        if: ${{ !cancelled() && steps.thread-compiler.outcome == 'success' }}
+        run: python3 -B tools/fast/p5_scaling.py --compiler "$RUNNER_TEMP/thread-compiler-3" --pin --output hosted-thread-scaling.json
+      - name: Exercise eight-thread contention on the available hosted CPUs
+        if: ${{ !cancelled() && steps.thread-compiler.outcome == 'success' }}
+        run: python3 -B tools/fast/agent2_contention.py --compiler "$RUNNER_TEMP/thread-compiler-3" --repeat 3 --output hosted-thread-contention.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
