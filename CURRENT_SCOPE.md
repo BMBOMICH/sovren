@@ -38,6 +38,16 @@ The new arithmetic-composition controls pass on both ISAs. Exact receipts
 are in current-validation/lz4-*.json and arm-bitcount-composition.json.
 Final promoted-driver qualification remains pending.
 
+TLS1.2 stages ClientKeyExchange with CCS/Finished in one client flight,
+removing a measured delayed-ACK gap. GCM authentication and decryption share
+one operation-owned context, and plaintext remains unpublished on tag failure.
+Public RSA setup uses the exact R-n shortcut only for full-width moduli and
+skips leading zero exponent bits. All six local transport timing rows pass;
+1 MiB TLS1.2/TLS1.3 ratios are 1.80x/1.92x. Both ISAs pass 324 independent
+public modular-power controls and all 197 applicable GCM Wycheproof cases.
+The emitted GCM secret-taint and throughput checks pass. HTTP parity has a
+narrow margin and remains subject to final-artifact requalification.
+
 ## December 3 checkpoint
 
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at

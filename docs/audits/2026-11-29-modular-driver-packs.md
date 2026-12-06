@@ -209,3 +209,21 @@ now mark the emitted result opaque, as the x86 path already does. Separate
 ctz/clz/popcount arithmetic controls pass on both ISAs. The exact targeted
 receipts are current-validation/lz4-*.json and arm-bitcount-composition.json.
 Driver promotion and full qualification have not occurred.
+
+
+## December 7 transport qualification
+
+The TLS1.2 client now sends its complete client handshake flight together,
+avoiding the observed delayed-ACK gap between ClientKeyExchange and Finished.
+GCM keeps one context through authentication and decryption, writes plaintext
+only after a successful tag check, and releases the operation's native pages.
+Public Montgomery setup computes R mod n directly as R-n only when n>=R/2;
+leading zero exponent bits require no squaring. All temporary limb arrays
+are released. No private RSA operations are supported.
+
+The targeted security sweep passes 10/10; both ISAs pass all 197 applicable
+GCM Wycheproof cases and 324 Python modular-power differentials. Executed
+GCM secret-taint is clear and throughput is 1.322x OpenSSL. All six retained
+HTTP/TLS timing rows pass locally (large TLS1.2 1.80x, TLS1.3 1.92x).
+HTTP parity has a narrow margin. Raw current-validation/transport-* receipts
+are targeted source evidence; final promoted-driver qualification is pending.

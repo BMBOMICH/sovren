@@ -248,7 +248,10 @@ tl_client_ctx tc fd host req out outmax:
         if r is 0
              return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
         hlen: peek_i64(tc, 304)
-        r: tl_step_cke(tc, fd, epu, hs, hlen)
+        flight: _sov_heap_alloc(42)
+        defer _sov_free(flight)
+        defer _sov_wipe(flight, 42)
+        r: tl_step_cke(tc, flight, epu, hs, hlen)
         if r is 0
              return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
         hlen: peek_i64(tc, 304)
@@ -260,7 +263,7 @@ tl_client_ctx tc fd host req out outmax:
         tl_wipe(ep, 32)
         tl_wipe(pm, 48)
         poke_i64(tc, 248, 0)
-        r: tl_step_finish(tc, fd, sk, civ, ms, hs, hlen)
+        r: tl_step_finish(tc, fd, sk, civ, ms, hs, hlen, flight)
         if r is 0
              return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
         hlen: peek_i64(tc, 304)
@@ -595,7 +598,7 @@ tl_step_ske tc fd rcrs mb eb spub hs:
         k: peek_i64(mb, 512)
         sl: peek_byte(prm, 38) * 256 + peek_byte(prm, 39)
         return rsa_pkcs1_sha256(mb, k, eb, peek_i64(mb, 520), prm + 40, sl, fseed)
-tl_step_cke tc fd epu hs hlen:
+tl_step_cke tc flight epu hs hlen:
     unsafe:
         cke: _sov_heap_alloc(40)
         defer _sov_free(cke)
@@ -607,9 +610,8 @@ tl_step_cke tc fd epu hs hlen:
             j: j + 1
         if tl_hs_add(tc, hs, hlen, 16, cke, 33) is 0
             return 0
-        rec: _sov_heap_alloc(45)
-        defer _sov_free(rec)
-        defer _sov_wipe(rec, 45)
+        # Stage ClientKeyExchange with the following CCS/Finished flight.
+        rec: flight
         poke_byte(rec, 0, 22)
         poke_byte(rec, 1, 3)
         poke_byte(rec, 2, 3)
@@ -624,8 +626,6 @@ tl_step_cke tc fd epu hs hlen:
         as long as j < 33
             poke_byte(rec, 9 + j, peek_byte(cke, j))
             j: j + 1
-        if tl_send_all(tc, fd, rec, 9 + 33) is 0
-            return 0
         return 1
 tl_step_keys rcrs pm ms sk civ rk riv:
     unsafe:
@@ -680,7 +680,7 @@ tl12_keyblock rcrs ms sk civ rk riv:
             j: j + 1
         return 1
         tl_wipe(kb, 40)
-tl_step_finish tc fd sk civ ms hs hlen:
+tl_step_finish tc fd sk civ ms hs hlen flight:
     unsafe:
         hs2: _sov_heap_alloc(64)
         defer _sov_free(hs2)
@@ -712,20 +712,21 @@ tl_step_finish tc fd sk civ ms hs hlen:
         poke_i64(tc, 248, 0)
         tl_rec_enc(tc, en, 22, fm, 16, sk, civ)
         rl: peek_i64(tc, 8)
-        both: _sov_heap_alloc(80)
+        both: _sov_heap_alloc(128)
         defer _sov_free(both)
-        defer _sov_wipe(both, 80)
-        poke_byte(both, 0, 20)
-        poke_byte(both, 1, 3)
-        poke_byte(both, 2, 3)
-        poke_byte(both, 3, 0)
-        poke_byte(both, 4, 1)
-        poke_byte(both, 5, 1)
+        defer _sov_wipe(both, 128)
+        mem_copy(both, flight, 42)
+        poke_byte(both, 42, 20)
+        poke_byte(both, 43, 3)
+        poke_byte(both, 44, 3)
+        poke_byte(both, 45, 0)
+        poke_byte(both, 46, 1)
+        poke_byte(both, 47, 1)
         i: 0
         as long as i < rl
-            poke_byte(both, 6 + i, peek_byte(en, i))
+            poke_byte(both, 48 + i, peek_byte(en, i))
             i: i + 1
-        if tl_send_all(tc, fd, both, 6 + rl) is 0
+        if tl_send_all(tc, fd, both, 48 + rl) is 0
             return 0
         if tl_hs_add(tc, hs, hlen, 20, fv, 12) is 0
             return 0

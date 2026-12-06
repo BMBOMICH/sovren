@@ -272,19 +272,18 @@ ml_cmp a b nl:
                  return 0 - 1
             i: i - 1
         return 0
+# These limb paths operate on public RSA representatives only.
 ml_sub a b out nl:
     unsafe:
         borrow: 0
-        i: 0
-        as long as i < nl
-            d: peek_i64(a, i * 8) - peek_i64(b, i * 8) - borrow
-            if d < 0
-                d: d + 4294967296
-                borrow: 1
-            if not
-                 borrow: 0
-            poke_i64(out, i * 8, d)
-            i: i + 1
+        end: a + nl * 8
+        as long as a < end
+            d: peek_i64(a,0) - peek_i64(b,0) - borrow
+            borrow: band(bshr(d,63),1)
+            poke_i64(out,0,band(d,ML_MASK))
+            a: wrap_add(a,8)
+            b: wrap_add(b,8)
+            out: wrap_add(out,8)
 ml_addmod a b out n nl:
     unsafe:
         carry: 0
@@ -302,12 +301,14 @@ ml_addmod a b out n nl:
 ml_dblmod a out n nl:
     unsafe:
         carry: 0
-        i: 0
-        as long as i < nl
-            v: wrap_add(bshl(peek_i64(a, i * 8), 1), carry)
-            poke_i64(out, i * 8, band(v, ML_MASK))
-            carry: bshr(v, 32)
-            i: i + 1
+        dst: out
+        end: a + nl * 8
+        as long as a < end
+            v: bor(bshl(peek_i64(a,0),1),carry)
+            poke_i64(dst,0,band(v,ML_MASK))
+            carry: bshr(v,32)
+            a: wrap_add(a,8)
+            dst: wrap_add(dst,8)
         if carry is not 0
              ml_sub(out, n, out, nl)
         if not
@@ -323,51 +324,65 @@ ml_n0inv n:
         return band(0 - inv, ML_MASK)
 ml_mont a b n n0inv nl out t:
     unsafe:
-        ml_zero(t, nl + 2)
-        i: 0
-        as long as i < nl
+        ml_zero(t,nl + 2)
+        end: t + nl * 8
+        bend: b + nl * 8
+        as long as b < bend
             c: 0
-            j: 0
-            as long as j < nl
-                uv: wrap_add(wrap_add(peek_i64(t, j * 8), wrap_mul(peek_i64(a, j * 8), peek_i64(b, i * 8))), c)
-                poke_i64(t, j * 8, band(uv, ML_MASK))
-                c: bshr(uv, 32)
-                j: j + 1
-            uv: wrap_add(peek_i64(t, nl * 8), c)
-            poke_i64(t, nl * 8, band(uv, ML_MASK))
-            poke_i64(t, (nl + 1) * 8, bshr(uv, 32))
-            m: band(wrap_mul(peek_i64(t, 0), n0inv), ML_MASK)
+            dst: t
+            src: a
+            factor: peek_i64(b,0)
+            as long as dst < end
+                uv: wrap_add(wrap_add(peek_i64(dst,0),wrap_mul(peek_i64(src,0),factor)),c)
+                poke_i64(dst,0,band(uv,ML_MASK))
+                c: bshr(uv,32)
+                dst: wrap_add(dst,8)
+                src: wrap_add(src,8)
+            uv: wrap_add(peek_i64(end,0),c)
+            poke_i64(end,0,band(uv,ML_MASK))
+            poke_i64(end,8,bshr(uv,32))
+            m: band(wrap_mul(peek_i64(t,0),n0inv),ML_MASK)
             c: 0
-            j: 0
-            as long as j < nl
-                uv: wrap_add(wrap_add(peek_i64(t, j * 8), wrap_mul(m, peek_i64(n, j * 8))), c)
-                if j > 0
-                     poke_i64(t, (j - 1) * 8, band(uv, ML_MASK))
-                c: bshr(uv, 32)
-                j: j + 1
-            uv: wrap_add(peek_i64(t, nl * 8), c)
-            poke_i64(t, (nl - 1) * 8, band(uv, ML_MASK))
-            poke_i64(t, nl * 8, wrap_add(peek_i64(t, (nl + 1) * 8), bshr(uv, 32)))
-            poke_i64(t, (nl + 1) * 8, 0)
-            i: i + 1
-        if peek_i64(t, nl * 8) is not 0
-             ml_sub(t, n, out, nl)
+            src: n
+            dst: t
+            as long as dst < end
+                uv: wrap_add(wrap_add(peek_i64(dst,0),wrap_mul(m,peek_i64(src,0))),c)
+                if dst > t
+                    poke_i64(dst,0 - 8,band(uv,ML_MASK))
+                c: bshr(uv,32)
+                dst: wrap_add(dst,8)
+                src: wrap_add(src,8)
+            uv: wrap_add(peek_i64(end,0),c)
+            poke_i64(end,0 - 8,band(uv,ML_MASK))
+            poke_i64(end,0,wrap_add(peek_i64(end,8),bshr(uv,32)))
+            poke_i64(end,8,0)
+            b: wrap_add(b,8)
+        if peek_i64(end,0) is not 0
+             ml_sub(t,n,out,nl)
         if not
-            if ml_cmp(t, n, nl) >= 0
-                 ml_sub(t, n, out, nl)
+            if ml_cmp(t,n,nl) >= 0
+                 ml_sub(t,n,out,nl)
             if not
-                 ml_copy(t, out, nl)
+                 ml_copy(t,out,nl)
 bi_mont_pow m mlen out mod modlen exp explen:
     unsafe:
         nl: (modlen + 3) / 4
         n: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(n)
         r2: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(r2)
         x: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(x)
         xr: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(xr)
         rr: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(rr)
         one: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(one)
         t: _sov_heap_alloc((nl + 4) * 8)
+        defer _sov_free(t)
         res: _sov_heap_alloc((nl + 2) * 8)
+        defer _sov_free(res)
         ml_zero(n, nl)
         ml_zero(r2, nl)
         ml_zero(x, nl)
@@ -377,6 +392,12 @@ bi_mont_pow m mlen out mod modlen exp explen:
         poke_i64(one, 0, 1)
         poke_i64(r2, 0, 1)
         k: 0
+        # A full-width public modulus lies above R/2. Then R-n is already
+        # R mod n, so the first nl*32 doublings have an exact direct form.
+        if peek_i64(n,(nl - 1) * 8) >= 2147483648
+            poke_i64(r2,0,0)
+            ml_sub(r2,n,r2,nl)
+            k: nl * 32
         as long as k < nl * 64
             ml_dblmod(r2, r2, n, nl)
             k: k + 1
@@ -384,14 +405,17 @@ bi_mont_pow m mlen out mod modlen exp explen:
         ml_mont(one, r2, n, nv, nl, xr, t)
         ml_mont(x, r2, n, nv, nl, rr, t)
         i: 0
+        started: 0
         as long as i < explen
             bit: 7
+            word: peek_byte(exp,i)
             as long as bit >= 0
-                ml_mont(xr, xr, n, nv, nl, res, t)
-                ml_copy(res, xr, nl)
-                if band(bshr(peek_byte(exp, i), bit), 1) is 1
-                    ml_mont(xr, rr, n, nv, nl, res, t)
-                    ml_copy(res, xr, nl)
+                set: band(bshr(word,bit),1)
+                if started is 1
+                    ml_mont(xr,xr,n,nv,nl,xr,t)
+                if set is 1
+                    ml_mont(xr,rr,n,nv,nl,xr,t)
+                    started: 1
                 bit: bit - 1
             i: i + 1
         ml_mont(xr, one, n, nv, nl, res, t)
