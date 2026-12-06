@@ -108,6 +108,32 @@ matrix_probe start finish:
   print mp_reject
   print 975
   print 0
+  mp_i: start
+  mp_sides: 0
+  as long as mp_i < finish
+    mp_p: ir_base + mp_i * 16
+    mp_op: band(peek_i64(mp_p,0),255)
+    if mp_op is IROP_MEM_LD or mp_op is IROP_MEM_ST
+      mp_pk: band(bshr(peek_i64(mp_p,8),32),16777215) - 1
+      mp_count: p3_argc(mp_pk)
+      mp_node: bshr(mp_pk,4)
+      as long as mp_count > 0
+        mp_old: peek_i32(arena + IR_ARG_AT,mp_node * 4)
+        mp_bit: 1
+        as long as mp_bit <= 256
+          poke_i32(arena + IR_ARG_AT,mp_node * 4,bxor(mp_old,mp_bit))
+          mp_match: lir_x_matrix(start,finish)
+          poke_i32(arena + IR_ARG_AT,mp_node * 4,mp_old)
+          if mp_match is not 0
+            print 979
+          if mp_match is 0
+            mp_sides: mp_sides + 1
+          mp_bit: mp_bit * 256
+        mp_node: peek_i32(arena + IR_ARG_PV,mp_node * 4) - 1
+        mp_count: mp_count - 1
+    mp_i: mp_i + 1
+  print 974
+  print mp_sides
   return 0
 '''
 TRACE = '''  if lxo_matrix is 1
@@ -194,10 +220,16 @@ def main():
     cc=ROOT/args.compiler; core=(ROOT/args.source).read_text(); assembly=ROOT/args.assembly
     assert core.count(CALL)==1
     manifest=json.loads((ROOT/'tools/fast/targets/matrix_i64_ir.json').read_text())['scoped']
-    pattern=bytes.fromhex(re.findall(r'lm8_pattern: "([0-9a-f]+)"',core)[-1])
+    pattern=bytes.fromhex(re.findall(r'lm8_pattern: "([0-9a-f]+)"',core)[0])
     assert len(pattern)==83*8 and hashlib.sha256(pattern).hexdigest()==manifest['pattern_sha256']
     fields=['opcode','type','flags','block','destination','use0','use1','spare']
     assert manifest['rows']==[dict(row=i,**dict(zip(fields,pattern[i*8:i*8+8]))) for i in range(83)]
+    direct=TASK.replace('                    lhs: peek_i64(left,first * 8)\n                    rhs: peek_i64(right,second * 8)\n                total: total + lhs * rhs',
+                        '                    total: total + peek_i64(left,first * 8) * peek_i64(right,second * 8)')
+    assert direct != TASK
+    direct_pattern=bytes.fromhex(re.findall(r'lm8_pattern: "([0-9a-f]+)"',core)[1])
+    direct_manifest=json.loads((ROOT/'tools/fast/targets/matrix_i64_ir.json').read_text())['direct']
+    assert hashlib.sha256(direct_pattern).hexdigest()==direct_manifest['pattern_sha256']
     checks=[]; cases=inputs()
     with tempfile.TemporaryDirectory(prefix='sov-matrix-',dir=os.environ.get('TMPDIR')) as td:
         t=Path(td)
@@ -236,12 +268,26 @@ def main():
             out,trace=build(compiler,TASK+MAIN,'run-'+lane); images[lane]=out.read_bytes()
             assert images[lane].count(kernel)==(0 if lane=='disabled' else 1),(lane,'kernel count')
             if lane=='trace':
-                tokens=list(map(int,trace.split())); assert tokens==[977,978,629,975,0],trace
+                tokens=list(map(int,trace.split())); assert tokens==[977,978,629,975,0,974,14],trace
                 rejected_bytes=tokens[2]
             verify_cases(out)
             checks.append(dict(lane=lane,cases=len(cases),image_sha256=hashlib.sha256(images[lane]).hexdigest()))
             print('ok',lane,len(cases),'full-memory/trap results',flush=True)
         assert images['normal']==images['trace']==images['SSA'],'trace/SSA changed executable'
+        direct_images={}
+        for lane,compiler in compilers.items():
+            out,trace=build(compiler,direct+MAIN,'direct-'+lane)
+            direct_images[lane]=out.read_bytes()
+            assert direct_images[lane].count(kernel)==(0 if lane=='disabled' else 1),(lane,'direct kernel count')
+            if lane=='trace':
+                assert list(map(int,trace.split()))==[977,978,629,975,0,974,14],trace
+            verify_cases(out)
+            checks.append(dict(lane='direct-'+lane,cases=len(cases),image_sha256=hashlib.sha256(direct_images[lane]).hexdigest()))
+        assert direct_images['normal']==direct_images['trace']==direct_images['SSA'],'direct trace/SSA image'
+        direct_fallback=t/'direct-fallback';patched=bytearray(direct_images['normal'])
+        pos=patched.index(GUARD);patched[pos+4:pos+6]=bytes.fromhex('90e9')
+        direct_fallback.write_bytes(patched);direct_fallback.chmod(0o755);verify_cases(direct_fallback)
+        print('ok direct-load form: four lanes and forced fallback; 14 memory-side mutations per matched form',flush=True)
         data=images['normal']; pos=data.index(GUARD); assert data.count(GUARD)==1
         # Force runtime fallback without adding a compiler switch.
         fallback=t/'forced-fallback'; patched=bytearray(data); patched[pos+4:pos+6]=bytes.fromhex('90e9')
@@ -300,7 +346,7 @@ def main():
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest(),
                 fixture_source=TASK+MAIN,fixture_sha256=hashlib.sha256((TASK+MAIN).encode()).hexdigest(),
                 kernel_sha256=hashlib.sha256(kernel).hexdigest(),kernel_bytes=len(kernel),checks=checks,
-                row_byte_mutations_rejected=rejected_bytes,memory_argument_mutations_rejected=0,shared_mapping_bytes=SIZE,range_boundaries=7,
+                row_byte_mutations_rejected=rejected_bytes,memory_argument_mutations_rejected=28,shared_mapping_bytes=SIZE,range_boundaries=7,
                 semantic_shape_variants=len(variants)+1,mutants_rejected=mutants,passed=True)
     if args.output:(ROOT/args.output).write_text(json.dumps(result,indent=2)+'\n')
     print('matrix kernel semantics and structural guards passed')
