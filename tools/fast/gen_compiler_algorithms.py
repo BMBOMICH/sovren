@@ -159,13 +159,13 @@ EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
 # retained source/dependency guards still qualify the complete generated body.
 EXTRA_INLINE += ("str_eq_n", "native_ref", "native_gslot", "p3_line_room",
                  "p3_source_discard", "p3_ir_room", "p3_ir_row")
-EXTRA_INLINE += ("lir_x_stimm",)
+EXTRA_INLINE += ("lir_x_stimm", "p3_worker_word")
 SPECIAL_INLINE = {
     "str_eq_n": ("str_eq",),
     "raw_safe": ("str_eq_n",),
     "raw_builtin": ("str_eq_n", "str_eq"),
     "raw_node": ("p3_dce_slot", "str_eq"),
-    "p3_mod_refs": ("p3_prelude_word",),
+    "p3_mod_refs": ("p3_prelude_word", "p3_worker_word"),
     "p3_sym_probe": ("p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "str_eq"),
     "p3_loc_find": ("loc_hash", "str_eq"),
     "p3_scope_hash": ("p3_id_hash",),

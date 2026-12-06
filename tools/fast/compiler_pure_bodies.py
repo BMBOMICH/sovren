@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Exercise production DCE pure-body skips, raw effects and text-result scans.
+
+The probes retain the real file loader, declaration graph, module context,
+text/raw analysis and code generator. Private tracing is inserted only between
+existing analysis passes; no production flags or measurement paths are added.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import resource
+import subprocess
+import tempfile
+
+from compiler_descriptor import signature
+from source_dependencies import stage_relative_includes
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def cases():
+    # Each entry asserts the DCE opaque bit, the actual skip result and the
+    # later text-result bit. Execution has an independent scalar/text oracle.
+    binary = {
+        'bor': 7, 'band': 2, 'bxor': 5, 'bshl': 48, 'bshr': 0,
+        'bsar': 0, 'wrap_add': 9, 'wrap_sub': 3, 'wrap_mul': 18,
+    }
+    unary = {
+        'bnot': -7, 'bswap64': 432345564227567616, 'clz': 61,
+        'ctz': 1, 'lzcnt': 61, 'tzcnt': 1, 'popcnt': 2,
+        'popcount': 2, 'iabs': 6,
+    }
+    rows = []
+    def add(name, body, *, opaque=1, text=0, out=None, reject=False, before='', after=''):
+        source = (before + 'probe a b:\n' + ''.join('  ' + line + '\n' for line in body.splitlines())
+                  + after + 'main:\n  print probe(6,3)\n  return 0\n')
+        rows.append(dict(name=name, source=source, opaque=opaque, text=text,
+                         stdout=out, reject=reject))
+    for name, answer in binary.items():
+        add(name, 'return ' + name + '(a,b)', opaque=0, out=f'{answer}\n')
+    for name, answer in unary.items():
+        add(name, 'return ' + name + '(a)', opaque=int(name in ('lzcnt', 'tzcnt')), out=f'{answer}\n', reject=name in ('lzcnt', 'tzcnt'))
+    add('nested-scalars', 'x: wrap_add(a,4)\nreturn band(x,b)', opaque=0, out='2\n')
+    add('local-update', 'x: a\nas long as x < 8\n  x: x + 1\nreturn bxor(x,b)',
+        opaque=0, out='11\n')
+    add('line-comment', 'return bxor(a,b) # syscall() "text" unsafe', opaque=0, out='5\n')
+    add('nested-raw', 'return bxor(a,peek_i64(0,0))', reject=True)
+    add('nested-syscall', 'return band(syscall(39,0,0,0,0,0,0),b)', reject=True)
+    add('nested-address', 'return bxor(a,addr_of probe)', reject=True)
+    add('raw-cast', 'return as text bxor(a,b)', text=1, reject=True)
+    add('local-string', 's: "not pure"\nreturn bxor(a,b)', out='5\n')
+    add('quoted-string-return', 'return "quoted"', text=1, out='quoted\n')
+    add('forward-text-call', 'return later(a)', text=1, out='forward\n',
+        after='later a:\n  return "forward"\n')
+    add('global-scalar', 'return bxor(shared,b)', out='6\n', before='shared: 5\n')
+    add('ordinary-call', 'return ordinary(a,b)', out='9\n',
+        after='ordinary a b:\n  return a + b\n')
+    add('transitive-raw', 'return bxor(a,later(b))', reject=True,
+        after='later b:\n  return syscall(39,0,0,0,0,0,0)\n')
+    add('cyclic-raw', 'return bxor(a,later(b))', reject=True,
+        after='later b:\n  if b < 0\n    return probe(b,0)\n  return syscall(39,0,0,0,0,0,0)\n')
+    # Declaration resolution precedes builtin classification. The conservative
+    # scanner must keep this body opaque even for an exact builtin spelling.
+    for name, answer in binary.items():
+        if name.startswith('wrap_'):
+            # A raw syscall would pull in the runtime's own wrap definitions,
+            # which correctly fails duplicate-declaration checks before DCE.
+            add('declared-shadow-' + name, 'return ' + name + '(a,b)', out=f'{answer}\n',
+                after=name + ' a b:\n  return a + b\n')
+        else:
+            add('declared-shadow-' + name, 'return ' + name + '(a,b)', reject=True,
+                after=name + ' a b:\n  return syscall(39,0,0,0,0,0,0)\n')
+    add('bare-builtin-is-not-keyword', 'x: bxor\nreturn a + b', out='9\n')
+    add('local-callable-shadow', 'bxor: fn(sum_pair)\nreturn bxor(a,b)', out='9\n',
+        before='sum_pair a b:\n  return a + b\n')
+    add('local-capture-shadow', 'bxor: closure(add_three,1)\nreturn bxor(a,b)', out='10\n',
+        before='add_three prefix a b:\n  return prefix + a + b\n')
+    add('qualified-shadow', 'return peer.bxor(a,b)', out='9\n', before='mod peer\n')
+    rows[-1]['files'] = {'peer.sov': 'pub bxor a b:\n  return a + b\n'}
+    add('qualified-nested-raw', 'return peer.bxor(a,peek_i64(0,0))', reject=True,
+        before='mod peer\n')
+    rows[-1]['files'] = {'peer.sov': 'pub bxor a b:\n  return a + b\n'}
+    return rows
+
+
+def trace_source(core):
+    before = '''  dummy: dce_scan(nlen)
+  dummy: text_prescan(nlen)
+'''
+    after = '''  dummy: dce_scan(nlen)
+  pv_id: sym_find("probe",5)
+  print band(psc,8)
+  print bshr(band(peek_i64(arena + DCE_HASH,pv_id * 32 + 16),1048576),20)
+  pv_q: peek_i64(p3_symnames,pv_id * 16) - src
+  print p3_pure_end(pv_q,line_end(pv_q,nlen)) > 0
+  dummy: text_prescan(nlen)
+  print band(peek_byte(id_t,pv_id),1)
+'''
+    assert core.count(before) == 1
+    return core.replace(before, after)
+
+
+def run(command):
+    return subprocess.run([str(x) for x in command], cwd=ROOT,
+                          capture_output=True, timeout=30)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--compiler', type=Path, default=ROOT / 'compilers/linux/compiler')
+    ap.add_argument('--baseline', type=Path)
+    ap.add_argument('--output', type=Path)
+    a = ap.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    core_path = ROOT / 'tools/fast/native_core.sov'
+    core = core_path.read_text()
+    rows = cases()
+    results = []
+    with tempfile.TemporaryDirectory(prefix='sov-pure-bodies-') as tmp:
+        tmp = Path(tmp)
+        compilers = {'production': a.compiler.resolve()}
+        sig = signature(core, 'p3_mod_refs')
+        for lane in ('native-trace', 'source-trace'):
+            source = trace_source(core)
+            if lane == 'source-trace':
+                for name in ('p3_mod_refs', 'p3_worker_word', 'p3_pure_end'):
+                    source = source.replace(name, 'reference_' + name)
+            source_path, image = tmp / (lane + '.sov'), tmp / lane
+            source_path.write_text(source)
+            stage_relative_includes(core_path, tmp, source)
+            built = run([a.compiler.resolve(), source_path, '-o', image, '--unsafe', '--allow-fs'])
+            assert built.returncode == 0, (lane, built.returncode, built.stderr[-2000:])
+            selected = sig in image.read_bytes()
+            assert selected == (lane == 'native-trace'), (lane, 'native selection', selected)
+            compilers[lane] = image
+        if a.baseline:
+            compilers['baseline'] = a.baseline.resolve()
+        for row in rows:
+            src = tmp / 'input.sov'
+            src.write_text(row['source'])
+            for name, text in row.get('files', {}).items():
+                (tmp / name).write_text(text)
+            outcomes = {}
+            images = {}
+            for lane, compiler in compilers.items():
+                image = tmp / (lane + '-out')
+                image.unlink(missing_ok=True)
+                result = run([compiler, src, '-o', image])
+                trace = b''
+                if lane.endswith('-trace'):
+                    expected = (8, row['opaque'], 1 - row['opaque'], row['text'])
+                    trace = b''.join(f'{x}\n'.encode() for x in expected)
+                    assert result.stdout == trace, (row['name'], lane, result.returncode,
+                                                     result.stdout, expected, result.stderr[-1000:])
+                else:
+                    assert not result.stdout, (row['name'], lane, result.stdout)
+                if row['reject']:
+                    assert result.returncode == 2 and not image.exists(), (
+                        row['name'], lane, result.returncode, result.stderr[-1000:])
+                    assert b'error:' in result.stderr
+                else:
+                    assert result.returncode == 0 and image.exists(), (
+                        row['name'], lane, result.returncode, result.stderr[-1000:])
+                    executed = run([image])
+                    assert (executed.returncode, executed.stdout, executed.stderr) == (
+                        0, row['stdout'].encode(), b''), (row['name'], lane, executed)
+                    images[lane] = hashlib.sha256(image.read_bytes()).hexdigest()
+                outcomes[lane] = dict(returncode=result.returncode,
+                                     source_sha256=hashlib.sha256(row['source'].encode()).hexdigest(),
+                                     trace=trace.decode().splitlines())
+            assert len(set(images.values())) <= 1, (row['name'], 'target images differ', images)
+            results.append(dict(name=row['name'], outcomes=outcomes, image_sha256=images))
+    report = dict(passed=True, cases=len(rows), compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
+                  source_sha256=hashlib.sha256(core.encode()).hexdigest(), rows=results,
+                  policy='Real analysis pipeline in production/native-trace/source-trace lanes; independent outcomes and byte-identical emitted targets')
+    if a.output:
+        a.output.write_text(json.dumps(report, indent=2) + '\n')
+    print(len(rows), 'full-compiler pure-body/raw/text cases in', len(compilers), 'lanes')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

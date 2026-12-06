@@ -98,10 +98,13 @@ def fixture(core, data):
 RAW_SAFE = (b'wrap_add', b'wrap_sub', b'wrap_mul', b'_sov_slice_new', b'_sov_slice_len', b'_sov_slice_sub', b'_sov_slice_free', b'_sov_secret_active', b'_sov_secret_last_word', b'_sov_secret_last_byte', b'_sov_secret_wipe_failures')
 RAW_BUILTIN = (b'rt_fault_exit', b'peek_byte', b'peek_i64', b'peek_i32', b'peek_ptr', b'poke_byte', b'poke_i64', b'poke_i32', b'cfunc', b'syscall', b'addr_of', b'arena_alloc', b'atomic_add', b'atomic_load', b'atomic_store', b'atomic_swap', b'atomic_cas', b'array_sum', b'array_sum_i64', b'array_sum_f64', b'dot_product', b'dot_product_i64', b'dot_product_f64', b'simd_strlen', b'simd_copy', b'simd_find', b'simd_memmem', b'simd_set', b'simd_eq', b'sw_sha256', b'hw_crc32', b'hw_sha256', b'hw_ecb_enc', b'hw_ecb_dec', b'hw_aesctr', b'hw_chacha20', b'hw_matmul_f64', b'hw_sin_fma')
 PRELUDE = tuple(x.encode() for x in ('try','utf8','iter','chan','poll','array','slice','raise','spawn','async','await','struct','closure','print','as','keep','match','mem_set','mem_copy','scoped','secret','str_eq','syscall','str_find','sw_sha256','wipe','write_out'))
+WORKER_KEYWORDS = tuple(x.encode() for x in ('if','as','is','or','not','and','long','leave','return'))
+SCALAR_CALLS = tuple(x.encode() for x in ('bor','band','bxor','bnot','bshl','bshr','bsar','bswap64','clz','ctz','popcnt','popcount','iabs','wrap_add','wrap_sub','wrap_mul'))
+
 
 
 def classifier_cases():
-    names = set(RAW_SAFE + RAW_BUILTIN + PRELUDE + (b'_sov_', b'hw_', b'array_sum', b'dot_product', b'simd_', b'ordinary'))
+    names = set(RAW_SAFE + RAW_BUILTIN + PRELUDE + WORKER_KEYWORDS + SCALAR_CALLS + (b'_sov_', b'hw_', b'array_sum', b'dot_product', b'simd_', b'ordinary'))
     rows = {b''}
     for name in names:
         rows.update(name[:n] for n in range(len(name) + 1))
@@ -120,7 +123,7 @@ def classifier_cases():
                    or 9 <= len(row) <= 13 and row.startswith(b'array_sum')
                    or 11 <= len(row) <= 15 and row.startswith(b'dot_product')
                    or 6 <= len(row) <= 13 and row.startswith(b'hw_'))
-        return safe, raw, prelude
+        return safe, raw, prelude, 1 if row in WORKER_KEYWORDS else 2 if row in SCALAR_CALLS else 0
     return [(row, answer(row)) for row in sorted(rows)]
 
 
@@ -140,7 +143,7 @@ def classifier_fixture(core, data):
   guard: syscall(9,0,8192,3,34,0 - 1,0)
   if syscall(10,guard + 4096,4096,0,0,0,0) is not 0
     return 5
-  out: _sov_alloc(24)
+  out: _sov_alloc(32)
   at: 0
   as long as at < {len(data)}
     size: peek_i32(input,at)
@@ -152,7 +155,8 @@ def classifier_fixture(core, data):
     poke_i64(out,0,raw_safe(key,size))
     poke_i64(out,8,raw_builtin(key,size))
     poke_i64(out,16,p3_prelude_word(key,size))
-    syscall(1,1,out,24,0,0,0)
+    poke_i64(out,24,p3_worker_word(key,size))
+    syscall(1,1,out,32,0,0,0)
     at: at + size + 4
   return 0
 """)
@@ -161,9 +165,9 @@ def classifier_fixture(core, data):
 def check_classifiers(core, compiler, directory):
     rows = classifier_cases()
     data = b''.join(struct.pack('<I', len(row)) + row for row, _ in rows)
-    expected = b''.join(struct.pack('<3Q', *answer) for _, answer in rows)
+    expected = b''.join(struct.pack('<4Q', *answer) for _, answer in rows)
     source = classifier_fixture(core, data)
-    names = ('raw_safe', 'raw_builtin', 'p3_prelude_word')
+    names = ('raw_safe', 'raw_builtin', 'p3_prelude_word', 'p3_worker_word')
     signatures = [signature(core, name) for name in names]
     lanes = {}
     for lane in ('source', 'native'):
@@ -178,12 +182,12 @@ def check_classifiers(core, compiler, directory):
                                 '--unsafe', '--allow-fs'], cwd=ROOT, capture_output=True, timeout=30)
         assert built.returncode == 0, (lane, built.returncode, built.stderr[-2000:])
         selected = [sig in image.read_bytes() for sig in signatures]
-        assert selected == [lane == 'native'] * 3, (lane, 'classifier selection', selected)
+        assert selected == [lane == 'native'] * 4, (lane, 'classifier selection', selected)
         result = subprocess.run([str(image)], input=data, capture_output=True, timeout=20)
         assert result.returncode == 0, (lane, result.returncode, result.stderr[-1000:])
         actual = result.stdout
         assert actual == expected, (lane, len(actual), len(expected),
-            next(((i // 24, rows[i // 24], x, y)
+            next(((i // 32, rows[i // 32], x, y)
                   for i, (x, y) in enumerate(zip(actual, expected)) if x != y), None))
         lanes[lane] = dict(cases=len(rows), answers_sha256=hashlib.sha256(actual).hexdigest())
     return dict(cases=len(rows), lanes=lanes, bounds='Every key, including empty keys, ends directly at PROT_NONE', mutation='All 256 leading/following bytes, every truncation, every one-bit spelling mutation, prefix-length boundaries')
