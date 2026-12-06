@@ -81,6 +81,21 @@ def bench(command, count):
                 successful_compiler_return_codes=[0] * count)
 
 
+def bench_pair(commands, count):
+    """Rotate compiler order so a timed batch cannot favor one host interval."""
+    samples = [[], []]
+    order = []
+    for trial in range(count):
+        lanes = (0, 1) if trial % 2 == 0 else (1, 0)
+        order.append(list(lanes))
+        for lane in lanes:
+            measured = bench(commands[lane], 1)
+            samples[lane].extend(measured['samples_ns'])
+    return ([dict(samples_ns=values, median_ms=statistics.median(values) / 1e6,
+                  successful_compiler_return_codes=[0] * len(values))
+             for values in samples], order)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, default=ROOT / 'compilers/linux/compiler')
@@ -102,7 +117,7 @@ def main():
             cimage, simage = directory / (name + '-c'), directory / (name + '-sov')
             ccommand = [tcc, '-B' + str(ROOT / 'tests/tccinst/lib/tcc'), '-o', cimage, csource]
             scommand = [compiler, ssource, '-o', simage]
-            ct, st = bench(ccommand, 7), bench(scommand, 7)
+            (ct, st), sample_order = bench_pair((ccommand, scommand), 7)
             controls = dict(c=execute(cimage, oracle(csource.read_text(), True)),
                             sov=execute(simage, oracle(ssource.read_text(), False)))
             ratio = st['median_ms'] / ct['median_ms']
@@ -110,6 +125,8 @@ def main():
                              source_sha256=hashlib.sha256(ssource.read_bytes()).hexdigest(),
                              c_source_sha256=hashlib.sha256(csource.read_bytes()).hexdigest(),
                              tcc=ct, sov=st, execution=controls, ratio=ratio,
+                             compile_sample_order=[['tcc' if lane == 0 else 'sov' for lane in order]
+                                                   for order in sample_order],
                              parity_limit=1.0, passed=ratio <= 1.0))
             print(f"{name:12} {ssource.stat().st_size:9} {ct['median_ms']:9.3f} {st['median_ms']:9.3f} {ratio:7.3f}x")
         source = ROOT / 'tools/fast/native_core.sov'
@@ -127,7 +144,7 @@ def main():
                   tcc_sha256=hashlib.sha256(tcc.read_bytes()).hexdigest(), cases=rows,
                   self_compile=timing, passed=all(row['passed'] for row in rows),
                   execution_contract='C: TCC x86-64 signed wrapping/shift; Sovren: checked arithmetic and truncating division',
-                  timing='fresh process, OS page cache warm, no build-result cache; compiler return code and exact outputs checked')
+                  timing='fresh processes, rotating compiler order within each case, OS page cache warm, no build-result cache; compiler return code and exact outputs checked')
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + '\n')

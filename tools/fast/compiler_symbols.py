@@ -43,7 +43,7 @@ def fixture(core):
             if length and not ident:
                 ident = len(table) + 1
                 table[key] = ident
-            expected.append(ident)
+            expected.extend((ident, ident, int(bool(scope and length))))
     for scope in reversed(range(33)):
         for length in reversed(range(129)):
             expected.append(table.get((scope, b"y" * length), 0))
@@ -90,6 +90,9 @@ def fixture(core):
     length: 0
     as long as length <= 128
       print p3_sym_probe(guard + 4096 - length,length,1)
+      p3_mod_any: 0
+      print p3_sym_probe(guard + 4096 - length,length,1)
+      print p3_mod_any
       length: length + 1
     scope: scope + 1
   scope: 32
@@ -102,7 +105,7 @@ def fixture(core):
     scope: scope - 1
   return 0
 """
-    return main_variant(core,body),records,expected,len(queries)+2*33*129,len(table)
+    return main_variant(core,body),records,expected,len(queries)+3*33*129,len(table)
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--output",type=Path);ap.add_argument("--compiler",type=Path,default=CC);a=ap.parse_args();cc=a.compiler.resolve()
@@ -128,7 +131,7 @@ def main():
             assert actual==expected,(lane,next(((i,x,y) for i,(x,y) in enumerate(zip(actual,expected)) if x!=y),("length",len(actual),len(expected))))
             lanes[lane]=dict(answers=len(actual),sha256=hashlib.sha256(result.stdout).hexdigest(),native_signature_present=native_signature_present)
     report=dict(passed=True,queries=count,stable_ids=population,scopes=33,
-        former_4095_limit_crossed=True,reused_pointer_keys=33*129,miss_then_insert_then_hit=True,guarded_lengths=list(range(513)),lanes=lanes,
+        former_4095_limit_crossed=True,reused_pointer_keys=33*129,miss_then_insert_then_hit=True,repeated_intern_hits=True,scope_flag_restored_on_cached_intern=True,guarded_lengths=list(range(513)),lanes=lanes,
         compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),input_sha256=hashlib.sha256(data).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+"\n")
     print(count,"independent scoped symbol queries; 513 guard-page lengths; both lanes")
