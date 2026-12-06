@@ -38,31 +38,34 @@ I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
       if(q>=z)break;
     }
     if(q+16<=z && !esc){
-      V16 v=*(const V16*)(p+q),hit;
-      if(quote){
-        B c=(B)quote;
-        V16 qq={c,c,c,c,c,c,c,c,c,c,c,c,c,c,c,c};
-        hit=(v==qq)|(v==slash);
-      }else {
-        hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp);
-        /* Feature candidates before the first delimiter belong to this
-         * lexical state. Consume all of them without restarting the vector
-         * setup for each s/c byte inside an ordinary identifier. */
-        unsigned stops=(unsigned)__builtin_ia32_pmovmskb128(hit);
-        unsigned limit=stops?__builtin_ctz(stops):16;
-        unsigned candidates=(unsigned)__builtin_ia32_pmovmskb128((v==ss)|(v==cc));
-        candidates&=(1U<<limit)-1;
-        if(!(p3_scan_features&8))while(candidates){
-          I at=q+__builtin_ctz(candidates); candidates&=candidates-1;
-          if(at && compiler_inline_is_wordc(r8(p,at-1)))continue;
-          B head=r8(p,at);
-          if(head==115 && at+5<=z && compiler_parens_word(p,at,z,"spawn",5))p3_scan_features|=8;
-          if(head==99 && at+4<=z && compiler_parens_word(p,at,z,"chan",4))p3_scan_features|=8;
+      V16 v=*(const V16*)(p+q);
+      V16 hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp)|(v==slash);
+      if(!(p3_scan_features&8))hit|=(v==ss)|(v==cc);
+      unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
+      I block=q;q+=16;
+      /* Consume every event in the loaded block. Quote transitions select
+       * its meaning; an escaped byte is removed even when it is an event.
+       * No byte beyond the validated 16-byte span is loaded here. */
+      while(bits){
+        unsigned at=__builtin_ctz(bits);bits&=bits-1;
+        I pos=block+at;B c=r8(p,pos);
+        if(quote){
+          if(c==92){
+            if(at==15)esc=1;
+            else bits&=~(1U<<(at+1));
+          }else if(c==quote)quote=0;
+        }else{
+          if(c==35){q=pos;goto finished;}
+          if((c==115||c==99) && (pos==0||!compiler_inline_is_wordc(r8(p,pos-1)))){
+            if(c==115 && compiler_parens_word(p,pos,z,"spawn",5))p3_scan_features|=8;
+            if(c==99 && compiler_parens_word(p,pos,z,"chan",4))p3_scan_features|=8;
+          }
+          if(c==34||c==39)quote=c;
+          if(c==40)++depth;
+          if(c==41 && --depth<0){bad=1;bad_at=st+pos;return 0;}
         }
       }
-      unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
-      if(!bits){q+=16;continue;}
-      q+=__builtin_ctz(bits);
+      continue;
     }
     B c=r8(p,q);
     if(!quote){
@@ -78,6 +81,7 @@ I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
     else {if(c==92)esc=1;if(c==quote)quote=0;}
     ++q;
   }
+finished:
   if(!quote&&depth){bad=209;bad_at=st+q;}
   return (I)(((U)depth<<16)|((U)quote<<8)|(U)esc);
 }
