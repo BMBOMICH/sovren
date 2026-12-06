@@ -407,6 +407,8 @@ CHECKS = [
      [PY, 'tools/fast/ranges.py'], 15),
     ('hmac_kdf', 'HMAC/PBKDF2 byte oracles, aliasing, cleanup and iteration bounds on both ISAs',
      [PY, 'tools/fast/hmac_kdf.py'], 15),
+    ('driver_source_generation', 'fresh loader source compilation for Linux x64/ARM64 and Windows without pin promotion',
+     [PY, 'tools/fast/driver_source_generation.py'], 120),
     ('startup_filter', 'temporary seccomp pages, lazy heap and all capability combinations',
      [PY, 'tools/fast/startup_filter.py'], 15),
     ('secret_memory', 'live secret coverage, growing mapping registry and copied-key cleanup',
