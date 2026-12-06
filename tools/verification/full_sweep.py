@@ -41,11 +41,9 @@ def plan():
                 [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
         add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
         add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
-    # One 82-row corpus, sharded only to stay inside the per-check watchdog.
-    # Each shard proves deterministic images/stdout or a matching refusal.
-    for part in range(1,9):
-        add(f"corpus-82-{part:02}",
-            [PY,"tools/verification/corpus82.py","--check","--shard",f"{part}/8"],json_output=True)
+    workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
+    for part in range(1,workload_count+1):
+        add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)
     for part in range(1,5):
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
     for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):
@@ -249,9 +247,12 @@ def main():
                 command = [PY, "-B", "tools/verification/bounded_python.py", *command[1:]]
             # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
             scratch=d/"scratch";scratch.mkdir(exist_ok=True)
-            shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
+            # Soft-only address-space ceiling: ordinary checks inherit a 1 GiB
+            # default, while a check that declares a larger documented envelope
+            # can still raise its own soft limit toward the system maximum.
+            shell=("ulimit -Sv 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
                    f"export TMPDIR={shlex.quote(str(scratch))}; "
-                   "timeout -k 2s 300s "+shlex.join(command))
+                   "timeout -k 2s 15s "+shlex.join(command))
             t0=time.monotonic()
             lock_retries=0
             while True:

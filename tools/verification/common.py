@@ -27,8 +27,13 @@ def constrain():
         global _memory_job
         _memory_job = memory_job()
     else:
+        # macOS keeps an unlimited soft maximum beside a 1 GiB RLIMIT_AS hard
+        # ceiling, so the effective soft limit is the hard one. Raising only to
+        # the hard ceiling is never an escalation, and it keeps every platform
+        # inside the same 1 GiB bound.
         soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
+        ceiling = LIMIT if hard < 0 else hard
+        resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, ceiling), hard))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -82,7 +87,7 @@ def pins(paths=INPUTS):
     result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result
 
-def run(command, cwd=ROOT, env=None, timeout=15):
+def run(command, cwd=ROOT, env=None):
     start = time.monotonic()
     try:
         if os.name == "nt":
@@ -91,14 +96,14 @@ def run(command, cwd=ROOT, env=None, timeout=15):
             return dict(result, seconds=round(time.monotonic() - start, 6))
         import shutil
         if shutil.which("timeout"):
-            p = subprocess.run(["timeout", "-k", "2s", f"{timeout}s", *map(str, command)],
-                               cwd=cwd, env=env, capture_output=True, timeout=timeout+3)
+            p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
+                               cwd=cwd, env=env, capture_output=True, timeout=18)
         else:
             # BSD/macOS do not ship GNU timeout. Kill the fresh process group.
             process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             try:
-                stdout, stderr = process.communicate(timeout=timeout)
+                stdout, stderr = process.communicate(timeout=15)
                 p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)

@@ -60,7 +60,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2025
+          - runner: windows-2022
             profile: windows-x64
           - runner: windows-11-arm
             profile: windows-arm64
@@ -79,18 +79,6 @@ jobs:
           persist-credentials: false
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
-      - name: Install Windows SDK build tools (MakeAppx)
-        if: matrix.profile == 'windows-x64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dir = Join-Path $env:RUNNER_TEMP 'sdkbuild'
-          $zip = Join-Path $env:RUNNER_TEMP 'sdkbuild.zip'
-          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools/10.0.22621.3233' -OutFile $zip
-          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
-          $exe = Get-ChildItem -LiteralPath $dir -Filter MakeAppx.exe -File -Recurse | Where-Object { $_.DirectoryName -match '\x64$' } | Select-Object -First 1
-          if (-not $exe) { throw 'MakeAppx.exe was not found in the SDK BuildTools package.' }
-          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Verify Store MSIX with the native Windows SDK
         if: always() && matrix.profile == 'windows-x64'
         run: python -B tools/verification/store_package.py --output store-package.json --package-dir store-artifacts
@@ -133,7 +121,7 @@ jobs:
       - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3
         with:
           usesh: true
-          prepare: pkg_add python3
+          prepare: pkg_add python%3
           run: python3 -B tools/verification/native_fleet.py --profile openbsd-x64 --output native-fleet.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -168,8 +156,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Install the ARM64 cross toolchain
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
       - name: Cross-compile hello for both macOS ISAs
         run: |
           set -euo pipefail

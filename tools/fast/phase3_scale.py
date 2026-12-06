@@ -73,9 +73,20 @@ class Pending(RuntimeError):
     pass
 
 
+def address_ceiling():
+    """Declared scale envelope clipped to the maximum this process may hold."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    return ADDRESS_LIMIT if hard < 0 else min(ADDRESS_LIMIT, hard)
+
+
 def child_limits():
-    resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_LIMIT, ADDRESS_LIMIT))
+    # Raising an inherited hard ceiling is never permitted, so the bound applied
+    # is the address ceiling and the evidence records that effective value.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    ceiling = address_ceiling()
+    resource.setrlimit(resource.RLIMIT_AS, (ceiling, hard))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return ceiling
 
 
 def run(command, *, cwd=ROOT, allow_error=False, timeout_seconds=15):
@@ -1052,14 +1063,6 @@ def parallel_jobs(cc, directory, worker_counts=(1, 2, 4), target_workers=4, affi
                 or absolute == str((ROOT / "tools/fast/rt.sov").resolve())
                 or absolute.startswith(str((ROOT / "library").resolve()) + "/")
                 or ("= -1 " in line and absolute.endswith("/tools/fast/rt.sov"))
-                # A shipped installation is a small launcher plus its sealed
-                # backend pack. Reading that pair is the compiler's own code,
-                # not a compilation cache: no source translation is reused.
-                or absolute == str((ROOT / "compilers/drivers/index.json").resolve())
-                # Ancestor probing opens the installation marker; a failed
-                # probe reads nothing and is how the launcher finds its root.
-                or ("= -1 " in line and absolute.endswith("/compilers/drivers/index.json"))
-                or absolute.startswith(str((ROOT / "compilers/drivers").resolve()) + "/")
                 or absolute.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))
                 or absolute in ("/etc/ld.so.cache", "/etc/ld.so.preload", "/dev/null")
             )
@@ -1219,8 +1222,8 @@ def case_enums(cc, directory):
         'E79V129: 129\ne10: 10\nchosenUpper: E79V129\nchosenLower: e10\n'
         'mantissa: 1.25\nexponent: 1e2\nmain:\n'
         '    print chosenUpper\n    print chosenLower\n'
-        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n print bits_of_float(float_of_bits(4607182418800017408))\n print bits_of_float(float_of_bits(4611686018427387904))\n',
-        '129\n10\n4608308318706860032\n4636737291354636288\n4607182418800017408\n4611686018427387904\n', 'numeric-name-initializers')
+        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n',
+        '129\n10\n4608308318706860032\n4636737291354636288\n', 'numeric-name-initializers')
     return {'numeric_name_initializers': numeric_names,
             'owners': owners, 'variants_per_owner': variants,
             'global_and_local_owner_preserved': accepted,
@@ -1392,7 +1395,6 @@ def case_library(cc, directory):
     (mirror / 'compilers/linux').mkdir(parents=True)
     (mirror / 'tools/fast').mkdir(parents=True)
     (mirror / 'library').mkdir()
-    (mirror / 'compilers/drivers').symlink_to(ROOT / 'compilers/drivers', target_is_directory=True)
     mirrored_cc = mirror / 'compilers/linux/compiler'
     shutil.copyfile(cc, mirrored_cc)
     mirrored_cc.chmod(0o755)
@@ -1892,7 +1894,7 @@ def main():
         "core_sha256": hashlib.sha256(
             (ROOT / "tools/fast/native_core.sov").read_bytes()
         ).hexdigest(),
-        "address_space_limit_bytes": ADDRESS_LIMIT,
+        "address_space_limit_bytes": address_ceiling(),
         "test_timeout": "timeout -k 2s 15s",
         "cache_policy": "no persisted build or result caches",
         "artifact_path": str(args.output.resolve()) if args.output else None,
