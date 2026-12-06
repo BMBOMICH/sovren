@@ -27,9 +27,14 @@ def constrain():
         global _memory_job
         _memory_job = memory_job()
     else:
-        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        # OpenBSD exposes no RLIMIT_AS; the native fleet still bounds the run
+        # with RLIMIT_CORE and the per-check watchdog rather than inventing a
+        # ceiling the kernel does not implement.
+        if hasattr(resource, "RLIMIT_AS"):
+            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
+        if hasattr(resource, "RLIMIT_CORE"):
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 def sha(data):
