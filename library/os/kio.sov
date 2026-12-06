@@ -41,9 +41,12 @@ kio_req_init request:
     unsafe:
         if request is 0
              return 0
-        # Unsafe modules retain native 64-bit wrapping; this also keeps the
-        # archived SovrenOS kernel compiler able to rebuild the maintained tree.
-        generation: peek_raw64(request, 0) + 1
+        # Preserve rollover under checked arithmetic and the archived compiler.
+        generation: peek_raw64(request, 0)
+        if generation is KIO_MAX_I64
+            generation: 0 - KIO_MAX_I64 - 1
+        if not
+            generation: generation + 1
         if generation is 0
              generation: 1
         poke_raw64(request, 0, generation)
@@ -481,9 +484,11 @@ kio_dma_map_pair mapping owner cpu_address device_address length direction limit
              return 0
         if cpu_address < 1
              return 0
-        # Native wrapping detects address+length overflow without a newer
-        # intrinsic being required by the archived kernel toolchain.
-        if cpu_address + length < cpu_address
+        # Reject the overflow before addition on both maintained and archived
+        # compilers; neither a wrapping intrinsic nor unchecked arithmetic is needed.
+        if length < 1
+             return 0
+        if length > KIO_MAX_I64 - cpu_address
              return 0
         if direction is not KIO_DMA_TO_DEVICE
             if direction is not KIO_DMA_FROM_DEVICE
