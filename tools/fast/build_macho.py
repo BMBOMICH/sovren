@@ -84,7 +84,11 @@ def header(spec, data):
         lines.append('    dummy: mp_hex(img + '+str(i)+', "'+part.hex()+'", '+str(len(part)*2)+')')
     for off,size,value in fields:
         lines.append("    poke_i"+str(size*8)+"(img,"+str(off)+","+value+")")
-    return len(buf),"\n".join(lines)
+    # AArch64 code-address ADRP pairs are emitted relative to a page-aligned
+    # code origin. Keep that origin aligned within __TEXT as on the ELF lane.
+    # Darwin's 16 KiB segment alignment and protections remain unchanged.
+    code_origin=len(buf) if arch=="x64" else (len(buf)+4095)//4096*4096
+    return code_origin,"\n".join(lines)
 
 def writer(spec):
     arch=spec[3]
@@ -288,7 +292,10 @@ def arm_source(d, spec, native_host=False):
     original_start=start_rows[0]
     exception_tail=original_start[original_start.index("  if arm_ex_enabled is 1\n"):
                                   original_start.index('  a64_push(0)\n  call_name("_sov_exit"')]
-    exception_tail=exception_tail.replace("emit4(3556769793)","mp_syscall()")
+    # Entry emission precedes the general syscall bridge. These two writes
+    # have a known Darwin ABI and must not branch to its not-yet-known address.
+    exception_tail=exception_tail.replace("a64_num_x(8,64)","a64_num_x(16,4)")
+    exception_tail=exception_tail.replace("emit4(3556769793)","emit4(3556773889)")
     start="""emit_start auto_rt:
   emit4(3573752927)
   a64_sub_imm(31,31,32)
