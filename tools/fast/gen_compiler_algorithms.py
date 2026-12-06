@@ -357,6 +357,8 @@ class Lower:
             result = c_kernel("intrinsic_id", INTRINSICS)
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
+        if name == "root_runtime_words":
+            result = (ROOT / "kernels_compiler_runtime_words.inc").read_text()
         if name == "source_parens":
             result = (ROOT / "kernels_compiler_parens.inc").read_text()
         if name == "source_lines":

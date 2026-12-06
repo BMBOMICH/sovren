@@ -123,6 +123,8 @@ CHECKS = [
      [PY, 'tools/fast/find_kernel.py'], 15),
     ('findkernelgen', 'text find assembly matches embedded bytes',
      [PY, 'tools/fast/gen_find_kernel.py'], 15),
+    ('compiler_source_scan', 'bounded root and delimiter scans versus retained source state',
+     [PY, 'tools/fast/compiler_source_scan.py'], 15),
     ('compiler_scanners', 'source and native scanners versus exact bytes at guard pages',
      [PY, 'tools/fast/compiler_scanners.py'], 15),
     ('compiler_feature_bits', 'source/native feature facts preserve required analyses at guarded EOF',
