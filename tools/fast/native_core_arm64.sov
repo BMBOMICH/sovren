@@ -2,6 +2,8 @@ p5_dynamic: 0
 arm_ex_type: 0
 pw_addr: 0
 P3_ENUMCAP: 64
+P3_FILECAP: 48
+P3_FILECAP_MAX: 64
 # P5 tables occupy 413..432 MiB, after the optimizer/exception tables.
 # Keep this slab compact so native compilation with imports fits the same
 # 1 GiB process cap under QEMU, without changing any table capacity.
@@ -1585,7 +1587,7 @@ load_into path buf max:
 # after the file so the lexer can inspect an EOF sentinel on aligned files.
 # Streams and mapping failures use the existing bounded read window.
 load_module path slot:
-  if slot >= 48
+  if slot >= P3_FILECAP
     return 0 - 3
   fd: syscall(56,0 - 100,path,0,0,0,0)
   if fd < 0
@@ -1608,7 +1610,7 @@ load_module path slot:
             return size
           syscall(215,p,reserve,0,0,0,0)
   dst: fbuf_tab + slot * 65536
-  maxn: (48 - slot) * 65536
+  maxn: (P3_FILECAP - slot) * 65536
   n: 0
   as long as n < maxn
     got: syscall(63,fd,dst + n,maxn - n,0,0,0)
@@ -2310,10 +2312,10 @@ stage_module oldn fi rank o:
 canonical_modules:
   done: 0
   count: 0
-  as long as count < 48
+  as long as count < P3_FILECAP_MAX
     best: 0 - 1
     i: 0
-    as long as i < 48
+    as long as i < P3_FILECAP_MAX
       if peek_byte(n_state,i) is not 0
         bit: 1 << i
         if band(done,bit) is 0
@@ -2458,7 +2460,7 @@ expand root bn:
   poke_byte(frame_mod,0,0)
   dummy: mod_base(in_path,mod_name,0)
   i: 0
-  as long as i < 48
+  as long as i < P3_FILECAP_MAX
     poke_i64(mod_edge,i * 8,0)
     i: i + 1
   cyc_n: 0
@@ -2549,6 +2551,9 @@ expand root bn:
             sug_n: sug_n + 1
             bad: 1
         if hit is not 0
+          dummy: p3_file_room()
+          if bad != 0
+            return 0
           tp: fpath_tab + exp_nf * 320
           if hit is 1
             if peek_byte(bp,ns) is 47 
@@ -2622,10 +2627,6 @@ expand root bn:
               exp_nf: exp_nf + used
               exp_sp: exp_sp + 1
               poke_i64(stk_p,top * 8,le + 1)
-              if exp_sp > 48 
-                   bad: 45
-              if exp_nf > 48 
-                   bad: 45
             if bad != 0 
                  poke_i64(stk_p,top * 8,le + 1)
   if bad is 0
@@ -18557,6 +18558,29 @@ legacy_do_call wp wl:
 
 p3_loc_room:
   dummy: loc_grow()
+  return 0
+
+p3_file_room:
+  if exp_nf < P3_FILECAP and exp_sp < P3_FILECAP
+    return 0
+  if P3_FILECAP >= P3_FILECAP_MAX
+    bad: 45
+    return 0
+  p3f_old: P3_FILECAP
+  p3f_new: P3_FILECAP_MAX
+  fbuf_tab: p3_region(fbuf_tab,p3f_old * 65536,p3f_new * 65536)
+  fpath_tab: p3_region(fpath_tab,p3f_old * 320,p3f_new * 320)
+  fptr_tab: p3_region(fptr_tab,p3f_old * 8,p3f_new * 8)
+  flen_tab: p3_region(flen_tab,p3f_old * 8,p3f_new * 8)
+  frame_mod: p3_region(frame_mod,p3f_old,p3f_new)
+  n_state: p3_region(n_state,p3f_old,p3f_new)
+  mod_edge: p3_region(mod_edge,p3f_old * 8,p3f_new * 8)
+  mod_order: p3_region(mod_order,p3f_old * 4,p3f_new * 4)
+  mod_name: p3_region(mod_name,p3f_old * 64,p3f_new * 64)
+  stk_f: p3_region(stk_f,p3f_old * 8,p3f_new * 8)
+  stk_p: p3_region(stk_p,p3f_old * 8,p3f_new * 8)
+  stk_ub: p3_region(stk_ub,p3f_old * 8,p3f_new * 8)
+  P3_FILECAP: p3f_new
   return 0
 
 p3_region old oldn newn:
