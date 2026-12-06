@@ -1,0 +1,42 @@
+{
+  "compiler_sha256": "aeaf608862de125d7b1d44b2f7e1ada3d776200096f39dd30b3f81565431368d",
+  "source_sha256": "53cac9a871b12665062552ec8eaaccd2275e51879e2020254bd26306247bfe26",
+  "fixture_source": "multiply left right result dimension:\n    row: 0\n    as long as row < dimension\n        column: 0\n        as long as column < dimension\n            total: 0\n            inner: 0\n            as long as inner < dimension\n                first: row * dimension + inner\n                second: inner * dimension + column\n                unsafe:\n                    lhs: peek_i64(left,first * 8)\n                    rhs: peek_i64(right,second * 8)\n                total: total + lhs * rhs\n                inner: inner + 1\n            output: row * dimension + column\n            unsafe:\n                poke_i64(result,output * 8,total)\n            column: column + 1\n        row: row + 1\n    return 0\nmain:\n    unsafe:\n        nodump: syscall(157,4,0,0,0,0,0)\n        mapping: syscall(9,0,2101248,3,1,0,0)\n        if mapping < 0\n            return 2\n        count: peek_i64(mapping,0)\n        base: mapping + 8\n        item: 0\n        as long as item < count\n            data: base + item * 16384\n            n: peek_i64(data,0)\n            a: data + peek_i64(data,8)\n            b: data + peek_i64(data,16)\n            c: data + peek_i64(data,24)\n            if peek_i64(data,32) is 1\n                a: 0\n                b: 0\n                c: 0\n            answer: multiply(a,b,c,n)\n            poke_i64(data,40,answer)\n            item: item + 1\n        return 0\n",
+  "fixture_sha256": "3cdfc2ebfc3d402413abcf33b96e064e1b4e5e4b60b1759ef3ca842decf99ba6",
+  "kernel_sha256": "e77a546aed49bca74dcfd02054f76261fb91d4e171725abf0964363ded4defe1",
+  "kernel_bytes": 112,
+  "checks": [
+    {
+      "lane": "normal",
+      "cases": 111,
+      "image_sha256": "a87a6354308bee8c32267fb23d24e72d7d9b29430ecf221a92581570e2a3f03b"
+    },
+    {
+      "lane": "trace",
+      "cases": 111,
+      "image_sha256": "a87a6354308bee8c32267fb23d24e72d7d9b29430ecf221a92581570e2a3f03b"
+    },
+    {
+      "lane": "SSA",
+      "cases": 111,
+      "image_sha256": "a87a6354308bee8c32267fb23d24e72d7d9b29430ecf221a92581570e2a3f03b"
+    },
+    {
+      "lane": "disabled",
+      "cases": 111,
+      "image_sha256": "56305b0a80bb404eac9d367bd2242fd8e546fda5afc8bca726f5639e96edbb08"
+    }
+  ],
+  "row_byte_mutations_rejected": 629,
+  "memory_argument_mutations_rejected": 0,
+  "shared_mapping_bytes": 16384,
+  "range_boundaries": 7,
+  "semantic_shape_variants": 10,
+  "mutants_rejected": [
+    "stride",
+    "product-trap",
+    "sum-trap",
+    "unsafe-dimension-guard"
+  ],
+  "passed": true
+}
