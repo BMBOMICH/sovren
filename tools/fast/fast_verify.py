@@ -66,6 +66,8 @@ CHECKS = [
      [PY, 'tools/fast/p5_generics.py'], 15),
     ('p5_async', 'resumable native futures, typed await, backpressure and exceptions',
      [PY, 'tools/fast/p5_async.py'], 15),
+    ('thread_tls_descriptor', 'clone TLS in retained descriptors, complete clearing and negative wipe controls',
+     [PY, 'tools/fast/thread_tls_descriptor.py'], 120),
     ('p5_scaling', 'fresh 1/2/4/8-thread speedup and independent pthread control',
      [PY, 'tools/fast/p5_scaling.py', '--output',
       'tools/fast/evidence/wt7-scaling.json'], 15),
