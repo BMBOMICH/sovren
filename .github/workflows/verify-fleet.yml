@@ -88,7 +88,7 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP 'sdkbuild.zip'
           Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools/10.0.22621.3233' -OutFile $zip
           Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
-          $exe = Get-ChildItem -LiteralPath $dir -Filter MakeAppx.exe -File -Recurse | Where-Object { $_.DirectoryName -match '\x64$' } | Select-Object -First 1
+          $exe = Get-ChildItem -LiteralPath $dir -Filter MakeAppx.exe -File -Recurse | Where-Object { (Split-Path -Path $_.DirectoryName -Leaf) -eq 'x64' } | Select-Object -First 1
           if (-not $exe) { throw 'MakeAppx.exe was not found in the SDK BuildTools package.' }
           $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Verify Store MSIX with the native Windows SDK

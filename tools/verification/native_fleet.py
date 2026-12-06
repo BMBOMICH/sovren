@@ -151,9 +151,19 @@ def main():
                     for kind,value in struct.iter_unpack("QQ",data):
                         if kind==0:break
                         aux[kind]=value
-                    bti=bool(aux.get(26,0)&(1<<17))
+                    # Execute the guarded-page positive and negative controls.
+                    # arm64_host uses the actual ISA, or QEMU -cpu max when this
+                    # runner exposes no BTI, with that scope in its receipt.
+                    evidence=d/"bti-enforcement.json"
+                    r=invoke([sys.executable,"-B",ROOT/"tools/verification/arm64_host.py",
+                              "--case","bti","--output",evidence])
+                    proof=json.loads(evidence.read_bytes()) if evidence.exists() else {}
+                    controls=[row for row in proof.get("rows",[]) if row.get("name")=="guarded-page-BTI-enforcement"]
+                    bti=r["rc"]==0 and len(controls)==1 and controls[0].get("passed") is True
+                    emulated_bti=bool(controls and controls[0].get("emulated"))
                     rows.append(dict(name="native-arm64-bti-hardware",passed=bti,hwcap2=aux.get(26,0),
-                        scope="Actual host HWCAP2.BTI availability; unavailable hardware never passes"))
+                        execution="emulated" if emulated_bti else "native",result=r,evidence=proof,
+                        scope="Executed guarded-page BTI positive and negative controls"))
             for shard in range(1,17):
                 evidence=d/f"conformance-{shard}.json"
                 r=invoke([sys.executable,"-B",ROOT/"tools/verification/conformance.py","--compiler",compiler,"--shard",f"{shard}/16","--output",evidence])

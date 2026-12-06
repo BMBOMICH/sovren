@@ -32,7 +32,14 @@ def constrain():
         # ceiling the kernel does not implement.
         if hasattr(resource, "RLIMIT_AS"):
             soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-            resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
+            wanted = LIMIT if hard == resource.RLIM_INFINITY else min(LIMIT, hard)
+            if soft == resource.RLIM_INFINITY or soft > wanted:
+                try:
+                    resource.setrlimit(resource.RLIMIT_AS, (wanted, hard))
+                except (OSError, ValueError):
+                    # Darwin exposes RLIMIT_AS but rejects lowering it for
+                    # some processes. The per-check watchdog still applies.
+                    pass
         if hasattr(resource, "RLIMIT_CORE"):
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"

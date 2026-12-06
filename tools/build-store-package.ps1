@@ -82,8 +82,15 @@ New-Item -ItemType Directory -Path (Join-Path $layout 'Assets') -Force | Out-Nul
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 Copy-Item -LiteralPath $SourceExe -Destination (Join-Path $layout 'sovren.exe')
-Copy-Item -LiteralPath (Join-Path $root 'runtime.sov') -Destination $layout
-# Both native-core and legacy Windows runtime paths must survive packaging.
+# The maintained runtime and immutable engine packs resolve relative to the
+# installed compiler. Keep their repository paths in the package layout.
+$fastLayout = Join-Path $layout 'tools\fast'
+New-Item -ItemType Directory -Path $fastLayout -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'tools\fast\rt.sov') -Destination $fastLayout
+$driverLayout = Join-Path $layout 'compilers\drivers'
+New-Item -ItemType Directory -Path $driverLayout -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'compilers\drivers\index.json') -Destination $driverLayout
+Copy-Item -LiteralPath (Join-Path $root 'compilers\drivers\sovren-backend-win-x64.pack') -Destination $driverLayout
 $windowsLayout = Join-Path $layout 'compilers\windows'
 New-Item -ItemType Directory -Path $windowsLayout -Force | Out-Null
 foreach ($runtimeName in @('rt.sov', 'runtime.sov', 'windows_runtime_native.sov')) {
@@ -140,7 +147,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($packagePath)
 try {
     $entryNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-    foreach ($required in @('AppxManifest.xml', 'sovren.exe', 'runtime.sov', 'library/file.sov', 'compilers/windows/rt.sov', 'compilers/windows/runtime.sov', 'compilers/windows/windows_runtime_native.sov', 'Assets/StoreLogo.png', 'Assets/Square150x150Logo.png', 'Assets/Square44x44Logo.png')) {
+    foreach ($required in @('AppxManifest.xml', 'sovren.exe', 'tools/fast/rt.sov', 'compilers/drivers/index.json', 'compilers/drivers/sovren-backend-win-x64.pack', 'library/file.sov', 'compilers/windows/rt.sov', 'compilers/windows/runtime.sov', 'compilers/windows/windows_runtime_native.sov', 'Assets/StoreLogo.png', 'Assets/Square150x150Logo.png', 'Assets/Square44x44Logo.png')) {
         if ($entryNames -notcontains $required) {
             throw "Generated package is missing required entry '$required'."
         }

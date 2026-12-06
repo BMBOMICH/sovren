@@ -459,7 +459,11 @@ def main() -> int:
         exe.chmod(0o755)
         out = tmp / f"{name}.bin"
         out.unlink(missing_ok=True)
-        p = subprocess.run([str(exe), a.prog, "-o", str(out)],
+        command = [str(exe), a.prog, "-o", str(out)]
+        header = exe.read_bytes()[:20]
+        if len(header) >= 20 and int.from_bytes(header[18:20], "little") == 183:
+            command.insert(0, "qemu-aarch64")
+        p = subprocess.run(command,
                            capture_output=True, cwd=ROOT, timeout=120)
         if not out.is_file():
             print(f"{name:11s} FAIL rc={p.returncode} {p.stderr[:80]!r}")

@@ -273,7 +273,7 @@ AFFINE_PASS: 1
 # compiler's own build 36 -> 71 ms, use f64 17.6 -> 21.6 KB and CRC-32 150 ->
 # 173 ms, so the gate stays at 4 (C2b-4 in VERIFICATION.md).
 LOOP_SP_MAX: 4
-LICM_MOVE: 0
+LICM_MOVE: 1
 # C3b-2a: value numbering over the same rows.  It runs after the fold and
 # before dead-row elimination, so a copy it introduces is dropped again when
 # nothing reads it.  1 runs it in the shipped build.
@@ -1415,6 +1415,9 @@ p3_calls_room:
     cf_src: p3_region(cf_src,P3_CALLCAP * 8,p3cf_cap * 8)
     CF_WRAP: p3_region(arena + CF_WRAP,P3_CALLCAP * 8,p3cf_cap * 8) - arena
     P3_CALLCAP: p3cf_cap
+    # The address/id lanes grow together; their old static guard must grow
+    # with them before the next call-site record is appended.
+    CF_MAX: p3cf_cap
   return 0
 p3_rf_room:
   if rf_n >= RF_MAX
@@ -12835,40 +12838,17 @@ lir_x_licm_v lic_u lic_h lic_b:
 # bit operators and the shifts, 21..24 the unwrapped shifts and arithmetic;
 # 16..20 are the checked arithmetic and the trapping division, which keep their
 # trap inside the body.
-lir_x_licm_ok lic_op lic_fl:
+lir_x_licm_ok lic_op lic_fl lic_v:
   if band(lic_fl,F_CHK) is F_CHK
     return 0
-  lic_o: 0
-  if lic_op >= 3
-    if lic_op <= 24
-      lic_o: 1
-  if lic_op is 16
-    lic_o: 0
-  if lic_op is 17
-    lic_o: 0
-  if lic_op is 18
-    lic_o: 0
-  if lic_op is 19
-    lic_o: 0
-  if lic_op is 20
-    lic_o: 0
+  # Move only an integer literal that cannot be encoded as an imm32: it is the
+  # one loop row whose in-place form costs a full movabs every turn.  Small
+  # literals stay put so register allocation and local-home promotion do not
+  # depend on this pass.
   if lic_op is IROP_CONST_I
-    lic_o: 1
-  if lic_op is IROP_CONST_F
-    lic_o: 1
-  if lic_op is IROP_MOV
-    lic_o: 1
-  if lic_op is IROP_NEG
-    lic_o: 1
-  if lic_op is IROP_NOT
-    lic_o: 1
-  if lic_op is IROP_LEA_GLOB
-    lic_o: 1
-  if lic_op is IROP_LEA_LOC
-    lic_o: 1
-  if lic_op is IROP_LEA_FN
-    lic_o: 1
-  return lic_o
+    if lic_v > 2147483647 or lic_v < 0 - 2147483648
+      return 1
+  return 0
 # Hoist the invariant rows of the loop whose back edge is row lic_be and whose
 # head label row is lic_hs.  Returns how many rows moved.
 lir_x_licm_one lic_f lic_n lic_be lic_hs:
@@ -12884,7 +12864,7 @@ lir_x_licm_one lic_f lic_n lic_be lic_hs:
     lic_w1: peek_i64(ir_base + lic_j * 16,8)
     lic_d: band(bshr(lic_w0,48),65535) + band(lic_w1,255) * 65536
     if lic_d > 0
-      if lir_x_licm_ok(band(lic_w0,255),band(bshr(lic_w0,16),255)) is 1
+      if lir_x_licm_ok(band(lic_w0,255),band(bshr(lic_w0,16),255),lir_x_imv(lic_d)) is 1
         if lir_x_licm_v(band(bshr(lic_w1,8),16777215),lic_h,lic_be) is 1
           if lir_x_licm_v(band(bshr(lic_w1,32),16777215),lic_h,lic_be) is 1
             poke_i64(ir_base + lic_j * 16,8,lic_w1 + 72057594037927936)
@@ -15592,6 +15572,8 @@ lir_x_dimm_ok op:
   if op is 19
     return 1
   if op is 20
+    return 1
+  if op is 14 or op is 15 or op is 21
     return 1
   return 0
 # One value id's read count, then one argument chain's.  A chain is walked from
@@ -18358,6 +18340,25 @@ lir_x_dimm op d u0 v:
             dummy: srem_pow2(lxi_pk)
         if not
           dummy: lir_x_dmagic(op,v)
+    dummy: lir_x_put(d)
+    return 1
+  # Constant shifts use the architectural imm8 form. Keeping the count in a
+  # GPR forced a load, a move to CL, and a variable shift on every loop turn;
+  # the hardware masks imm8 to the same six low bits as CL for a 64-bit shift.
+  if op is 14 or op is 15 or op is 21
+    if v > 63
+      return 0
+    dummy: lir_x_getr(0,u0)
+    poke_byte(code,clen,72)
+    poke_byte(code,clen + 1,193)
+    lxi_shift_digit: 4
+    if op is 15
+      lxi_shift_digit: 7
+    if op is 21
+      lxi_shift_digit: 5
+    poke_byte(code,clen + 2,192 + lxi_shift_digit * 8)
+    poke_byte(code,clen + 3,band(v,255))
+    clen: clen + 4
     dummy: lir_x_put(d)
     return 1
   if op >= 3

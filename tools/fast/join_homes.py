@@ -207,7 +207,7 @@ lir_sr_raw: 0
                         source+=f'    poke_i64(ir_base,{i*16},{op+(d<<48)})\n    poke_i64(ir_base,{i*16+8},{u0})\n'
                     source+='    print lir_x_jvalue(1,0,0,8)\n'
                     expected.append(int(not(next_store and last>6) and (old_load<0 or (old_load<2 and old_last<=2))))
-    src=directory/'jvalue-probe.sov';src.write_text(source);Path('/root/work/jvalue.sov').write_text(source);out=directory/'jvalue-probe'
+    src=directory/'jvalue-probe.sov';src.write_text(source);out=directory/'jvalue-probe'
     p=run([compiler,src,'-o',out,'--unsafe']);assert p.returncode==0,('helper compile',p.returncode,p.stderr[-300:])
     p=run([out]);assert p.returncode==0,('helper run',p.returncode)
     actual=list(map(int,p.stdout.split()))
