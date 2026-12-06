@@ -20603,7 +20603,9 @@ lir_x_stencil_local role:
     return stencil_x + 1
   if role is 254
     return stencil_y + 1
-  return stencil_s + 1
+  if role is 253
+    return stencil_s + 1
+  return role
 lir_x_stencil_operand f row:
   if row is 0
     return 0
@@ -20626,13 +20628,13 @@ lir_x_stencil_base w1:
     return 0
   return peek_i32(arena + IR_ARG_AT,lsb_node * 4) + 1
 lir_x_stencil_match f n:
-  if f + 48 >= n
+  if f + 47 >= n
     return 0
-  if band(peek_i64(ir_base + (f + 48) * 16,0),255) is not IROP_LABEL
+  if band(peek_i64(ir_base + (f + 47) * 16,0),255) is not IROP_LABEL
     return 0
   stencil_x: band(bshr(peek_i64(ir_base + (f + 1) * 16,8),8),16777215) - 1
   stencil_y: band(bshr(peek_i64(ir_base + (f + 6) * 16,8),8),16777215) - 1
-  stencil_s: lir_x_stencil_def(f,14) - 1
+  stencil_s: lir_x_stencil_def(f,13) - 1
   if stencil_x < 0 or stencil_x >= loc_n
     return 0
   if stencil_y < 0 or stencil_y >= loc_n
@@ -20650,7 +20652,7 @@ lir_x_stencil_match f n:
   stencil_w: lir_x_imv(lir_x_stencil_def(f,2))
   if stencil_w < 10 or stencil_w > 134217728
     return 0
-  lsm_pattern: "01000001000100001b41000101ff00001f41000101fc0000094100010102030001000005000500002705020500fa04001b41000501fe00001f41000501fc000018410805010708001b41000501ff00001641080501090a001f4100050109000018410805010b0c002e410005010000001a410005fd0e00001b41000501ff00001f410005010100000a41000501101100010000130013000027050213001a12001f4100130109000011410013010d15002e4100130100000010410013010e1700"
+  lsm_pattern: "01000001000100001b41000101ff00001f41000101fc00000941000101020300010000050005000027050205003004001b41000501fe00001f41000501fc0000184108050107080016410805010209001f4100050109000018410805010a0b002e410005010000001a410005090d00001b41000501ff00001f410005010100000a410005010f1000010000120012000027050212001911001f4100120109000011410012010c14002e4100120100000010410012010d16001a4100120917000001000019001900001b41001901ff00001f41001901fb000009410019011a1b000100001d001d00002705021d00251c001b41001d010900001f41001d010900001641081d010c20002e41001d010000001041001d011f22001a41001d0923000001000025002500001b410025010900001f4100250104000013410025012627001a410025092800002f410025010000001b41002501ff00001f4100250102000016410825012b2c001a410025ff2d000028000025000100000100003000300000"
   lsm_i: 0
   as long as lsm_i < 48
     lsm_p: ir_base + (f + lsm_i) * 16
@@ -20660,7 +20662,7 @@ lir_x_stencil_match f n:
     lsm_op: band(lsm_w0,255)
     lsm_expect: lir_x_mbyte(lsm_pattern,lsm_off)
     lsm_flags: lir_x_mbyte(lsm_pattern,lsm_off + 4)
-    if lsm_i is 8 or lsm_i is 10 or lsm_i is 12 or lsm_i is 33 or lsm_i is 45
+    if lsm_i is 8 or lsm_i is 9 or lsm_i is 11 or lsm_i is 32 or lsm_i is 44
       if lsm_op is lsm_expect - 6
         lsm_expect: lsm_expect - 6
         lsm_flags: 0
@@ -20717,31 +20719,31 @@ lir_x_stencil_match f n:
     if lsm_a is not lsm_ea or lsm_b is not lsm_eb
       return 0
     lsm_i: lsm_i + 1
-  lsm_a: lir_x_stencil_base(peek_i64(ir_base + (f + 13) * 16,8))
-  lsm_b: lir_x_stencil_base(peek_i64(ir_base + (f + 42) * 16,8))
+  lsm_a: lir_x_stencil_base(peek_i64(ir_base + (f + 12) * 16,8))
+  lsm_b: lir_x_stencil_base(peek_i64(ir_base + (f + 41) * 16,8))
   if lsm_a < 1 or lsm_b < 1
     return 0
   lsm_i: 0
   as long as lsm_i < 4
-    lsm_row: 13
-    lsm_index: 12
+    lsm_row: 12
+    lsm_index: 11
     lsm_base: lsm_a
     lsm_value: 0
     if lsm_i is 1
-      lsm_row: 22
-      lsm_index: 21
+      lsm_row: 21
+      lsm_index: 20
     if lsm_i is 2
-      lsm_row: 34
-      lsm_index: 33
+      lsm_row: 33
+      lsm_index: 32
     if lsm_i is 3
-      lsm_row: 42
+      lsm_row: 41
       lsm_base: lsm_b
-      lsm_value: lir_x_stencil_def(f,40)
+      lsm_value: lir_x_stencil_def(f,39)
     if lir_x_margs(peek_i64(ir_base + (f + lsm_row) * 16,8),lsm_base,lir_x_stencil_def(f,lsm_index),lsm_value) is 0
       return 0
     lsm_i: lsm_i + 1
-  stencil_a: lir_x_vec_base(lsm_a,f,f + 47)
-  stencil_b: lir_x_vec_base(lsm_b,f,f + 47)
+  stencil_a: lir_x_vec_base(lsm_a,f,f + 46)
+  stencil_b: lir_x_vec_base(lsm_b,f,f + 46)
   if stencil_a < 0 or stencil_b < 0
     return 0
   if stencil_a is stencil_x or stencil_a is stencil_s
