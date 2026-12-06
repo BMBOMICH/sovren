@@ -54,6 +54,8 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/apple/macos-arm64/.build-failed | 13 | 637578f64218650d2b23b44cddbbfb95420d46a047154def48c17510b1a03353 |
 | compilers/apple/macos-arm64/compiler | 627246 | 100fbab4107c2becaa6ce9102ce681995c50b658f2a244c2d5dfbaf36e61b670 |
 | compilers/apple/macos-arm64/compiler.macos | 990836 | 62bb199a6f3941b309c031fdd1602d053025bfb70336de33e7896bc459f71176 |
+| compilers/apple/macos-arm64/compiler.sov | 591938 | 2e4a3c42b81b17cd54252a1673e396e57869ca137e710acb968f56f3ffa4fbf0 |
+| compilers/apple/macos-arm64/native_compiler.sov | 591730 | b2fd9c2a2804bdedc09c1bf6c700122dfa4eedaf192ce74a9f73e38ad4250242 |
 | compilers/apple/macos-arm64/rt.sov | 82798 | a5d56618f9d728f6d9690ab93e138ad696a3e6f203f495704443ace597263934 |
 | compilers/apple/macos-arm64/runtime.sov | 43661 | fe1f864fc046e4d89aea4ac9b26280bb13f6005080e41c4ee393a6b4a09488b9 |
 | compilers/apple/macos/compiler | 841236 | fc2393490ace7f28964ea6bea3564f44f2c5fe9db2688a08a67a8b62c024580e |
