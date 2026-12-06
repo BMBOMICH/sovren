@@ -188,6 +188,8 @@ launch_pack fd path args env count:
  for name in ('bid_bytes',):
   body=task(original,name).replace('simd_copy(buf,data + blocks * 64,rest)','driver_copy_tail(buf,data + blocks * 64,rest)')
   body=body.replace('    if data is src\n      p3_source_at: 0\n','').replace('      if data is src and p3_source_n > 0\n        p3_source_discard(p3bh_at * 64)\n','')
+  # A loader verifies one pack; it does not carry compiler process globals.
+  body=body.replace('    # Availability is invariant during this process; both build-ID digests\n    # share the one query while retaining the software fallback.\n    if bid_sha < 0\n      bid_sha: hw_sha_have()\n    p3bh_hw: bid_sha\n','    p3bh_hw: hw_sha_have()\n')
   text+='\n'+body
  text+='\ndriver_copy_tail dst data n:\n  i: 0\n  as long as i < n\n    poke_byte(dst,i,peek_byte(data,i))\n    i: i + 1\n  return 0\n'
  return text
