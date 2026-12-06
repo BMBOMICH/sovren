@@ -280,6 +280,15 @@ def arm_source(d, spec, native_host=False):
     core=maintained.replace("peek_i32(sb,16)","peek_i32(sb,24)") if native_host else rehost(maintained)
     core=arm_process_tls(core)
     blob,raw=arm_bridge(d,spec[3]=="arm64_32")
+    # Retain the maintained startup/exception/exit sequence. LC_MAIN supplies
+    # register arguments instead of a Linux initial stack, but imported runtime
+    # helpers still need startup even when the root itself has no runtime word.
+    start_rows=[]
+    replace_task(core,"emit_start",lambda body:start_rows.append(body) or body)
+    original_start=start_rows[0]
+    exception_tail=original_start[original_start.index("  if arm_ex_enabled is 1\n"):
+                                  original_start.index('  a64_push(0)\n  call_name("_sov_exit"')]
+    exception_tail=exception_tail.replace("emit4(3556769793)","mp_syscall()")
     start="""emit_start auto_rt:
   emit4(3573752927)
   a64_sub_imm(31,31,32)
@@ -287,17 +296,19 @@ def arm_source(d, spec, native_host=False):
   a64_str_x(1,31,16)
   can_seed_fix: clen
   emit4(2483027968)
-  if auto_rt > 0
-    call_name(arena + NAME_AT + 256,12,2)
+  call_name(arena + NAME_AT + 256,12,2)
   a64_ldr_x(0,31,0)
   a64_ldr_x(1,31,16)
-  pos: clen
+  p: clen
   emit4(2483027968)
   a64_add_imm(31,31,32)
+"""+exception_tail+"""  a64_push(0)
+  call_name("_sov_exit",9,1)
+  a64_add_imm(31,31,16)
   a64_num_x(16,1)
   emit4(3556773889)
   emit4(3558866944)
-  return pos
+  return p
 """
     if spec[3]=="arm64_32":
         # Darwin ILP32 argv entries are four bytes; the language pointer slots
@@ -341,8 +352,12 @@ def arm_source(d, spec, native_host=False):
 """
     core=replace_task(core,"emit_canary_seed",lambda _:seed)
     core=core.replace("main_fix: emit_start()","main_fix: emit_start(auto_rt)",1)
-    for name in ("intr_syscall","st_stop"):
-        core=replace_task(core,name,lambda body:body.replace("emit4(3556769793)","mp_syscall()"))
+    core=replace_task(core,"intr_syscall",lambda body:body.replace("emit4(3556769793)","mp_syscall()"))
+    # stop can be runtime-free; terminate through Darwin directly after the
+    # optional runtime exit helper instead of calling an absent syscall bridge.
+    core=replace_task(core,"st_stop",lambda body:body.replace(
+        "a64_num_x(8,93)\n  emit4(3556769793)",
+        "a64_num_x(16,1)\n  emit4(3556773889)"))
     # Keep the immutable machine kernels and canary checker. Gate only their
     # emission on the corresponding source features; no executable code is
     # assembled or linked by a shipping driver.

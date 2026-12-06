@@ -53,9 +53,9 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/apple/ios/runtime.sov | 43661 | fe1f864fc046e4d89aea4ac9b26280bb13f6005080e41c4ee393a6b4a09488b9 |
 | compilers/apple/macos-arm64/.build-failed | 13 | 637578f64218650d2b23b44cddbbfb95420d46a047154def48c17510b1a03353 |
 | compilers/apple/macos-arm64/compiler | 627246 | 100fbab4107c2becaa6ce9102ce681995c50b658f2a244c2d5dfbaf36e61b670 |
-| compilers/apple/macos-arm64/compiler.macos | 1007348 | 3d561b6657c3eec13b69819f495d2df3276d41ae2815590393654b1b7fad0faa |
-| compilers/apple/macos-arm64/compiler.sov | 592237 | 92ff06b78387665ba9d1dbc0b7f59f72ab5056112240539d4056528341e0217d |
-| compilers/apple/macos-arm64/native_compiler.sov | 592033 | e53ff6102b5ca1ba5b1838135048bccb465baf5c9c9fccf9143e98d15f4393fe |
+| compilers/apple/macos-arm64/compiler.macos | 1007348 | 7c980091599a0bc421f3a3692498bc0fdb8a5e38087104ed206f91a1f260ed3a |
+| compilers/apple/macos-arm64/compiler.sov | 592868 | 0f2f5dbec21799fbf823089d3d498196c467d02624f57acf05478f4b336950ec |
+| compilers/apple/macos-arm64/native_compiler.sov | 592664 | 0af39b82569a97e625dd502239e5088a837ca6dc612d301d48b691ece185c5bc |
 | compilers/apple/macos-arm64/rt.sov | 82798 | a5d56618f9d728f6d9690ab93e138ad696a3e6f203f495704443ace597263934 |
 | compilers/apple/macos-arm64/runtime.sov | 43661 | fe1f864fc046e4d89aea4ac9b26280bb13f6005080e41c4ee393a6b4a09488b9 |
 | compilers/apple/macos/compiler | 841236 | fc2393490ace7f28964ea6bea3564f44f2c5fe9db2688a08a67a8b62c024580e |
@@ -84,14 +84,14 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/apple/watchos/runtime.sov | 43661 | fe1f864fc046e4d89aea4ac9b26280bb13f6005080e41c4ee393a6b4a09488b9 |
 | compilers/capabilities.json | 2415 | 988a8d1833e3fe2b0189acd3dec022f7b65df55980d2361de8144f19845f8b2e |
 | compilers/cleanup-manifest.json | 92092 | aa9f7b2878fe7d55fb6a91da55fadd9cc8b0e20dd4893e6ccf7fcbd4b431d109 |
-| compilers/drivers/index.json | 19683 | 1bda367f0f5067a17832b15cf87e7e2fa470784d64d2ff5d7fb5414d27399b04 |
+| compilers/drivers/index.json | 19683 | c762029a8629afbacc0373d48949d9334ab0fd37a6854c4717b69f0b8e6c2569 |
 | compilers/drivers/sovren-backend-android-linux-x64.pack | 566063 | 25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba |
 | compilers/drivers/sovren-backend-android-shared-object-linux-x64.pack | 567074 | 3605a5f6cea83eeaec105eb08c3c038b3fa2313da22a0f69e5aa9b7444dccc9e |
 | compilers/drivers/sovren-backend-apple-arm64_32-linux-x64.pack | 581386 | 53672eba98781a2b6cbcd813388f4f2273cfbcf0cc9f09d88e367ebd067ba378 |
 | compilers/drivers/sovren-backend-apple-arm64e-linux-x64.pack | 580863 | 359b5bd4c7dee7495f172b0de01a1261e54f24fc2e040a5e346b0315849e9eae |
 | compilers/drivers/sovren-backend-apple-ios-linux-x64.pack | 580863 | 385f0c1cdab642d801b0877b82dd90e301afb78f90f20337ff6798ef8e491491 |
 | compilers/drivers/sovren-backend-apple-ios-simulator-linux-x64.pack | 580863 | 4df234fc8d01f11eeccaa63b8af4191b261f6dcb725ef53d652f9e38969ec926 |
-| compilers/drivers/sovren-backend-apple-macos-arm64-linux-x64.pack | 628347 | 2198ad8e39c9969d61f75f5523c567f40ea5f4df3da735af1ac653684a327741 |
+| compilers/drivers/sovren-backend-apple-macos-arm64-linux-x64.pack | 629537 | c1ce560ed60b4859f8ea29e124534ba56b90daebc48b7333cc9877a184a4b929 |
 | compilers/drivers/sovren-backend-apple-macos-linux-x64.pack | 841236 | fc2393490ace7f28964ea6bea3564f44f2c5fe9db2688a08a67a8b62c024580e |
 | compilers/drivers/sovren-backend-apple-tvos-linux-x64.pack | 580863 | 6ed29a7860a7fd53c12d77f1ebe6a5cb003055eb7e1545bf345d1c1abc99f442 |
 | compilers/drivers/sovren-backend-apple-tvos-simulator-linux-x64.pack | 580863 | 487a2f68916f431573b67333865a92884608005cc8541a9767d63f917e0592a9 |
@@ -132,7 +132,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/linux/arm64/compiler | 566063 | 25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba |
 | compilers/linux/arm64/compiler.arm64 | 99976 | 6ad9f24e07617c8a9a4ba38e65400f51d44ad0f3cef14ea042d6ca0c630bbd1a |
 | compilers/linux/arm64/compiler.hosted | 610524 | be31fc6e1047f68c50be723c11e814fc4a3f2b8fb9e43df32e3ad249f3c4fb4d |
-| compilers/linux/compiler | 87934 | 7d86c6a35a9843c9419a1fc60601044e8cbd4c00dd722067bd2397f4734e4fe2 |
+| compilers/linux/compiler | 87934 | 728510969bb40d0a116cb8766ef1fb9c8624c31360a1d3f9788c1664d445cd61 |
 | compilers/linux/compiler.old-cport | 320304 | 4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7 |
 | compilers/linux/compiler.sov | 41 | 5d0fb722cd4f9c0f82113f496f19a1e6dadf64935cd704aa9bce878fe446dc92 |
 | compilers/linux/launcher | 44026 | 1638da621f25faace67175e6450cacc1e876d3963f89c650c6847391c416a0cf |
@@ -433,7 +433,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | compilers/operating-systems/sovrenos/syntax.sov | 31358 | fbd04f914659d456cf2083e9fc4a2467dd273751c641db1076bcb94b644c0cda |
 | compilers/operating-systems/sovrenos/syntax_native.sov | 15975 | 035d3f6399791d93d7230de6fbf639ebd3121a2303661ea3346fee1575e8313f |
 | compilers/operating-systems/sovrenos/uscan_native.sov | 5269 | 38693e3b5adfb00a999c90280111b4048800b41cbef6a89b151ab4f5d852b9f3 |
-| compilers/registry.json | 166483 | 537e124855aab67e17467a9c366f63029f1812b1a06202079abe7745deef7e6f |
+| compilers/registry.json | 166483 | 30357786c563b6d9659c58376e02481e43ce785b70ad3940c8a86b0425613145 |
 | compilers/required-matrix.json | 1758 | 475286f4536a93b20d539332e6c4603c25ee914caecbc8c11e33c8cc41eb4f7a |
 | compilers/shared/body_facts.sov | 4735 | 51441d37457309cc5f2d78c0aff026d1e14fb31b95c0abe1604827dfcd488d60 |
 | compilers/shared/bodyfacts_native.sov | 2934 | ed40e40e4abe591304e371c65f6e369d88960a9f4ed889985712259e7b8abb7d |
@@ -568,6 +568,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | evidence/final-completion/current-validation/corpus-current-check.json | 38412 | 6aaf44bead90a292b654cbfafa07e57862c49ddd652b6e62d48dc06c9557d7e1 |
 | evidence/final-completion/current-validation/corpus-image-refresh.json | 1730 | 76114f3ad63ca0690e08ce2a5b6d13c027577c3943e630c1b8dbe9b0b2faae5d |
 | evidence/final-completion/current-validation/crc-resume.json | 1037 | afba459bc7c4bfd6cf4be519220086a7e348f851e7cbd294561fc45efe3c58a1 |
+| evidence/final-completion/current-validation/darwin-startup-exit.json | 647 | 6b84657c43735b715010a53c7bba3ede8e6a6510daa8036b24ec0b9e53a8761a |
 | evidence/final-completion/current-validation/darwin-writer-host.json | 316 | 962f79ef14aede1b14002f388119b19fca4c66111e3637f427ad81ae2a856a45 |
 | evidence/final-completion/current-validation/desktop-cross-resume.json | 43962 | b67da5cedb9b672d0029ddc61ba9c53990a0a576870d27b8298235521343d20b |
 | evidence/final-completion/current-validation/driver-packs-a6f0ef4.json | 15433 | 407ec02686ff1129a26908fbd7f3bf21d46e00c6ca3e5e3ef23ac9ed5db4f5df |
@@ -1181,7 +1182,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | library/x86.sov | 13 | b11d06f158fba4d02eeeb2cac604a4b7ca6c6843d2796fa715200af0a4d8f5b7 |
 | library/x86os.sov | 13 | fc3817b3f3e7a9ac34a52b9aa5dc5235bdef3634b60dea04bdb58cd12f3a99a5 |
 | library/zzprobe.sov | 17 | 557eb40112f9dc10e11e9f7ba5d398fe3e17c27eebf743568343623969465756 |
-| release-files.json | 16775 | e95fe1221b93a66a22fb503a237fcf35627eb3a44bfda01c73a568c2303d2831 |
+| release-files.json | 16775 | 1c4a5a2f522b26e9c42b892abdaf0c55fff2d99c6c3e682889b500749ae39630 |
 | repl.sov | 3795 | b481200b0478848543cf4c9088cc99f0d8f025f24009595de68c1828013633ac |
 | security/audit/README.md | 1558 | 8a5f30a821f151f80003cdbc66735c27e19a9ef1c561311dcb79d05a42b23c31 |
 | security/audit/REPRODUCE.md | 4042 | 1f388d1a217349b6019bcece614d7b19992d55d9c1a35122af8881a9d8600649 |
@@ -1718,7 +1719,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/buffered_print_x64.S | 1800 | 654e5e609b6975d5fb046da4c7144125bdc0501ad0a3c3ada4a41a1c2ecbd82e |
 | tools/fast/build_check.py | 2832 | e2b18757947bed468f8f5db48a4aa38873b818b6a52c7d663c7151d788e8d2ea |
 | tools/fast/build_foreign.py | 25104 | 27d7b6396cfa87dc318ada5b85c3fa76f12a732e35b73094e6045ec6ac72eaba |
-| tools/fast/build_macho.py | 20217 | da0ca4d2612c170a209d25f0ba3c78ea84af0b9c922edd231e1876d153c597ab |
+| tools/fast/build_macho.py | 21192 | 3ef05bb8d51fa9793b100bc1826a93b07dc81931851cc87b009245a65a97b38c |
 | tools/fast/build_noopt.py | 4112 | 9c83b8b51adc2efc361ec7ff56c3b0f4128ae79ac63f6c26a42c37653f3c85c9 |
 | tools/fast/build_runtime.py | 1263 | 6e29e8aae036db23c6a2449e97a64f5a87aefe690606b59ed294377d5c3f53c1 |
 | tools/fast/build_shared.py | 4062 | de9ecd3cfa5ce3ae2d85f021b6394709997755254fb989afc3c7878b624e9fec |
@@ -1770,7 +1771,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/compiler_symbols.py | 4998 | bbe0b23e57eed2fb65b6c6129555c66385312990dfc3ae020125978c9b7854fe |
 | tools/fast/copy_values.py | 9879 | 82e9a1b70c81fd03deeddfceaba9402042328859c6264b60262ee0e4ceebcde7 |
 | tools/fast/core_driver.in.sov | 6327 | 18601add487a0d94ea6e446c95fdc23a4ad2af38ff5bf1a34fabfd93c5393b1f |
-| tools/fast/core_driver.sov | 22477 | 1bc2d41f118f215c6bfbf688ccdd7ccd5178c21f09022dee0c08776726961509 |
+| tools/fast/core_driver.sov | 22477 | 9ad7b35ff2975352852be5e5cc7b62a24d7126e6147220fee0c822b35c788ca6 |
 | tools/fast/core_driver_arm64.sov | 11340 | 1a5b2d59fad04e8e4decf6e63b9f10561fca1c1f8b26e26cf91a81d6eb9d7612 |
 | tools/fast/core_driver_runtime.sov | 87568 | 26d610b1937f318af1d36d6678d1a772cd8ccf016fdf2cf3dcaab64b2dd0a605 |
 | tools/fast/core_driver_windows.sov | 9477 | 69025cf825c53d2de65278704e3c7af4fb9129d569cb399da36c72caf02e6a2a |
@@ -3339,7 +3340,7 @@ Run `python3 tools/final_manifest.py --check` to check hashes and inventory cove
 | tools/fast/stencil.py | 5324 | 8c1f4cdd1a367d9a20471b10caee385eab274f35dd1b76b823895078d3c90e9f |
 | tools/fast/stencil_roofline.py | 4361 | 64fcc513fde453e1ca8be0d0452aa65c5acc871b911ee82850368bb538d1ee8b |
 | tools/fast/t1_gate.py | 5801 | 85499195beaf7f3cb8bc954a81fa8af0176c7b42bf28047b3b5812266e170e40 |
-| tools/fast/targets/baseline_lock.json | 289196 | 625fc286ada8d48c3388bf04e0d753a85aac19e3b944cdf62e101fbf114458c0 |
+| tools/fast/targets/baseline_lock.json | 301631 | a63f2c535d2ab2aed499335fbfea3ec7092d52eec2f91154dc551183b15c4c09 |
 | tools/fast/targets/bench_manifest.json | 20973 | 33cc1e80a9b194f0bedecc767e17d7079fdbb445a8ed1b7afcd4d82376ee0847 |
 | tools/fast/targets/canonical_roofline.json | 3347 | 07495b294b1f3499ba9e6fefa7c0ee557f364bff8f6d521da6392845ce8028a9 |
 | tools/fast/targets/core_dragonfly.json | 730 | 161d64f4dff590fe1554fb493745c5593dd4281b07971c18bb255b96976fa940 |

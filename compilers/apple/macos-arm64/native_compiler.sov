@@ -5595,8 +5595,8 @@ st_stop q lim:
   call_name("_sov_exit",9,1)
   a64_add_imm(31,31,16)
   a64_num_x(0,0)
-  a64_num_x(8,93)
-  mp_syscall()
+  a64_num_x(16,1)
+  emit4(3556773889)
   return lim
 st_leave q lim:
   li: cur_loop()
@@ -12230,17 +12230,42 @@ emit_start auto_rt:
   a64_str_x(1,31,16)
   can_seed_fix: clen
   emit4(2483027968)
-  if auto_rt > 0
-    call_name(arena + NAME_AT + 256,12,2)
+  call_name(arena + NAME_AT + 256,12,2)
   a64_ldr_x(0,31,0)
   a64_ldr_x(1,31,16)
-  pos: clen
+  p: clen
   emit4(2483027968)
   a64_add_imm(31,31,32)
+  if arm_ex_enabled is 1
+    a64_push(0)
+    dummy: arm_ex_load(arm_ex_status)
+    test_rax()
+    a64_pop(0)
+    okay: jz_f()
+    msg: arm_ex_data("sovren: uncaught exception",26)
+    dummy: rf_emit(1,msg)
+    a64_num_x(0,2)
+    a64_num_x(2,26)
+    a64_num_x(8,64)
+    mp_syscall()
+    # The newline is emitted separately so data strings retain NUL layout.
+    nl: arm_ex_data("\n",1)
+    dummy: rf_emit(1,nl)
+    a64_num_x(0,2)
+    a64_num_x(2,1)
+    a64_num_x(8,64)
+    mp_syscall()
+    a64_num_x(0,0)
+    dummy: arm_ex_store(arm_ex_status)
+    a64_num_x(0,79)
+    patch_at(okay)
+  a64_push(0)
+  call_name("_sov_exit",9,1)
+  a64_add_imm(31,31,16)
   a64_num_x(16,1)
   emit4(3556773889)
   emit4(3558866944)
-  return pos
+  return p
 main argc argv:
   if core_init() != 0
     print "arena failed"
