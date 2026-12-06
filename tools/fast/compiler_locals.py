@@ -45,6 +45,39 @@ def fixture(core):
             data += struct.pack("<Q", len(name)) + name.ljust(40, b"\0")
         expected += [entries.get(name, -1) for name in queries]
         expected += [-1] * len(queries)  # every entry is stale in next generation
+    # Valid source identifiers deliberately collide into one bucket. More
+    # than 512 entries distinguishes the authored table bound from a fixed
+    # native probe ceiling; every lookup must still reach its stable slot.
+    alphabet = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
+    allowed = set(alphabet)
+    mask, generation = 2047, (1 << 40) + 901
+    entries = {}
+    index = 0
+    while len(entries) < 640:
+        prefix = f"collision_{index}_".encode()
+        h = 0
+        for byte in prefix:
+            h = (h * 131 + byte) & mask
+        for byte in alphabet:
+            tail = (17 - (h * 131 + byte) * 131) & mask
+            if tail in allowed:
+                name = prefix + bytes((byte, tail))
+                entries[name] = len(entries) * 17 + (1 << 32)
+                if len(entries) == 640:
+                    break
+        index += 1
+    queries = list(entries)
+    rng.shuffle(queries)
+    queries += [b"collision_absent"]
+    data += struct.pack("<3Q", mask, generation, len(entries))
+    for name, slot in entries.items():
+        assert len(name) <= 40
+        data += struct.pack("<2Q", len(name), slot) + name.ljust(40, b"\0")
+    data += struct.pack("<Q", len(queries))
+    for name in queries:
+        data += struct.pack("<Q", len(name)) + name.ljust(40, b"\0")
+    expected += [entries.get(name, -1) for name in queries]
+    expected += [-1] * len(queries)
     source = """src: 0
 slen: 4096
 cls: 0
@@ -143,7 +176,9 @@ compile_src n:
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path)
+    ap.add_argument("--compiler", type=Path, default=CC)
     a = ap.parse_args()
+    cc = a.compiler.resolve()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core = CORE.read_text()
@@ -151,21 +186,29 @@ def main():
     lanes = {}
     with tempfile.TemporaryDirectory(prefix="sov-compiler-locals-") as td:
         t = Path(td)
-        for lane in ("source", "redirected"):
+        for lane in ("source", "redirected", "leaf"):
             src, image = t / "probe.sov", t / "probe"
-            src.write_text(source if lane == "redirected" else source.replace("compile_src", "probe_compile"))
-            run([CC, src, "-o", image, "--unsafe", "--allow-fs"])
+            lane_source = source
+            if lane == "source":
+                lane_source = source.replace("compile_src", "probe_compile")
+            if lane == "leaf":
+                # The renamed, equivalent hash helper declines the general
+                # exact-body template. Exercise the standalone native leaf,
+                # rather than merely finding its dormant bytes in the image.
+                lane_source = source.replace("loc_hash", "reference_loc_hash")
+            src.write_text(lane_source)
+            run([cc, src, "-o", image, "--unsafe", "--allow-fs"])
             prefix = instruction_bytes(function(core, "emit_compiler_locfind"))[:3]
             # First instruction carries a patched RIP displacement. The body
             # after the four cell loads is position independent and distinctive.
             body = instruction_bytes(function(core, "emit_compiler_locfind"))[40:70]
-            assert (body in image.read_bytes()) == (lane == "redirected"), (lane, "native lookup not exercised")
+            assert (body in image.read_bytes()) == (lane != "source"), (lane, "native lookup not exercised")
             result = run([image], data)
             actual = list(map(int, result.stdout.split()))
             assert actual == expected, (lane, next(((i, x, y) for i, (x, y) in enumerate(zip(actual, expected)) if x != y), ("length", len(actual), len(expected))))
             lanes[lane] = dict(answers=len(actual), stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
-    report = dict(passed=True, lanes=lanes, compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
-                  input_sha256=hashlib.sha256(data).hexdigest(), guarded_queries=True,
+    report = dict(passed=True, lanes=lanes, compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
+                  input_sha256=hashlib.sha256(data).hexdigest(), guarded_queries=True, adversarial_same_bucket_entries=640,
                   bucket_capacities=[1 << n for n in range(6, 17)], probe_bound="lmsk + 1")
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")

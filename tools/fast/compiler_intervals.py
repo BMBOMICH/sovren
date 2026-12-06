@@ -212,7 +212,9 @@ main:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--compiler", type=Path, default=CC)
     args = parser.parse_args()
+    cc = args.compiler.resolve()
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core = CORE.read_text()
@@ -223,7 +225,7 @@ def main():
         for lane in ("source", "redirected"):
             src, out = tmp / "probe.sov", tmp / "probe"
             src.write_text(source.replace("compile_src", "probe_compile") if lane == "source" else source)
-            run([CC, src, "-o", out, "--unsafe", "--allow-fs"])
+            run([cc, src, "-o", out, "--unsafe", "--allow-fs"])
             native_prefix = instruction_bytes(function(core, "emit_compiler_ivforward"))[:23]
             assert (native_prefix in out.read_bytes()) == (lane == "redirected"), (lane, "native replacement not exercised")
             result = run([out], data)
@@ -231,7 +233,7 @@ def main():
             assert actual == expected, (lane, next(((i, x, y) for i, (x, y) in enumerate(zip(actual, expected)) if x != y), ("length", len(actual), len(expected))))
             lanes[lane] = dict(answers=len(actual), stdout_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, cases=512, lanes=lanes,
-                  compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
+                  compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
                   input_sha256=hashlib.sha256(data).hexdigest(),
                   all_byte_opcodes=True, guarded_arrays=True, moving_descriptors=True)
     if args.output:
