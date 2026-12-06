@@ -16740,7 +16740,7 @@ lir_x_uread v head beg row:
     return 0
   if lur_def >= head and lur_def < beg
     lur_op: band(peek_i64(ir_base + lur_def * 16,0),255)
-    if lur_op is not IROP_CONST_I and lur_op is not IROP_CONST_F
+    if lur_op is not IROP_CONST_I and lur_op is not IROP_CONST_F and lur_op is not IROP_LD_LOC
       return 0
   return 1
 lir_x_umap v beg edge:
@@ -16814,13 +16814,34 @@ lir_x_ucopy out row head edge delta:
   luc_c1: bor(luc_c1,bshl(luc_b,32))
   luc_c1: bor(luc_c1,bshl(bshr(luc_w1,56),56))
   return ips_put(arena + IPS_TMP,out,luc_c0,luc_c1)
+# Reload header-local snapshots before each later copied body. Loads are
+# side-effect free, but their values must follow the preceding body's stores.
+# Constants keep their existing mapping and all new loads belong to the body.
+lir_x_usnap out head beg delta:
+  lus_block: band(bshr(peek_i64(ir_base + beg * 16,0),24),16777215) + delta
+  lus_i: head
+  as long as lus_i < beg
+    lus_p: ir_base + lus_i * 16
+    lus_w0: peek_i64(lus_p,0)
+    lus_w1: peek_i64(lus_p,8)
+    if band(lus_w0,255) is IROP_LD_LOC
+      lus_d: band(bshr(lus_w0,48),65535) + band(lus_w1,255) * 65536
+      ir_vn: ir_vn + 1
+      lus_v: ir_vn + 1
+      poke_i32(arena + IR_VUSE_AT,lus_d * 4,lus_v)
+      poke_i64(arena + IR_KNOWN_AT,lus_v * 8,0 - 1)
+      lus_c0: bor(band(lus_w0,16777215) + lus_block * 16777216,bshl(band(lus_v,65535),48))
+      lus_c1: bor(band(lus_w1,0 - 256),bshr(lus_v,16))
+      out: ips_put(arena + IPS_TMP,out,lus_c0,lus_c1)
+    lus_i: lus_i + 1
+  return out
 # Runtime/odd counts use a chunk loop followed by the untouched scalar loop.
 # n & -factor rounds a positive signed bound down; negative bounds stay
 # negative, including INT64_MIN. It performs no speculative checked subtract.
 # Every copied body keeps its ordered traps, stores and binary64 operations.
-lir_x_unroll_tail f n head edge branch cmp factor:
+lir_x_unroll_tail f n head edge branch cmp factor snaps:
   lut_beg: branch + 1
-  lut_size: edge - head + 1 + (edge - lut_beg) * (factor - 1) + 3
+  lut_size: edge - head + 1 + (edge - lut_beg + snaps) * (factor - 1) + 3
   p3_ir_room(n + lut_size)
   if ir_vn + lut_size + 2 > IR_VMAX
     return n
@@ -16883,6 +16904,7 @@ lir_x_unroll_tail f n head edge branch cmp factor:
   lut_copy: 0
   as long as lut_copy < factor
     if lut_copy > 0
+      lut_out: lir_x_usnap(lut_out,head,lut_beg,lut_delta)
       dummy: lir_x_umark(lut_beg,edge)
     lut_i: lut_beg
     as long as lut_i < edge
@@ -16931,7 +16953,13 @@ lir_x_unroll_one f n head edge:
     luo_factor: 4
   if band(luo_count,3) is 0
     luo_factor: 4
-  luo_extra: (edge - luo_beg) * (luo_factor - 1)
+  luo_snaps: 0
+  luo_i: head
+  as long as luo_i < luo_beg
+    if band(peek_i64(ir_base + luo_i * 16,0),255) is IROP_LD_LOC
+      luo_snaps: luo_snaps + 1
+    luo_i: luo_i + 1
+  luo_extra: (edge - luo_beg + luo_snaps) * (luo_factor - 1)
   p3_ir_room(n + luo_extra)
   if ir_vn + luo_extra + 2 > IR_VMAX
     return n
@@ -16993,55 +17021,51 @@ lir_x_unroll_one f n head edge:
         return n
     luo_i: luo_i + 1
   if luo_tail is 1
-    return lir_x_unroll_tail(f,n,head,edge,luo_br,luo_cmp,luo_factor)
+    return lir_x_unroll_tail(f,n,head,edge,luo_br,luo_cmp,luo_factor,luo_snaps)
   luo_out: 0
   luo_i: f
   as long as luo_i < luo_beg
     luo_p: ir_base + luo_i * 16
     luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
     luo_i: luo_i + 1
+  # The first body consumes the original header. Later bodies reload only
+  # local snapshots; the final body retains original definition ids for exits.
+  luo_i: head
+  as long as luo_i < luo_beg
+    luo_p: ir_base + luo_i * 16
+    luo_w0: peek_i64(luo_p,0)
+    luo_w1: peek_i64(luo_p,8)
+    if lir_x_defs(band(luo_w0,255)) is 1
+      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
+      if luo_d > 0
+        poke_i32(arena + IR_VUSE_AT,luo_d * 4,luo_d)
+    luo_i: luo_i + 1
   luo_copy: 1
   as long as luo_copy < luo_factor
+    if luo_copy > 1
+      luo_out: lir_x_usnap(luo_out,head,luo_beg,0)
+    dummy: lir_x_umark(luo_beg,edge)
     luo_i: luo_beg
     as long as luo_i < edge
-      luo_p: ir_base + luo_i * 16
-      luo_w0: peek_i64(luo_p,0)
-      luo_w1: peek_i64(luo_p,8)
-      luo_op: band(luo_w0,255)
-      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
-      if lir_x_defs(luo_op) is 1
-        if luo_d > 0
-          ir_vn: ir_vn + 1
-          poke_i32(arena + IR_VUSE_AT,luo_d * 4,ir_vn + 1)
-          poke_i64(arena + IR_KNOWN_AT,(ir_vn + 1) * 8,0 - 1)
-      luo_i: luo_i + 1
-    luo_i: luo_beg
-    as long as luo_i < edge
-      luo_p: ir_base + luo_i * 16
-      luo_w0: peek_i64(luo_p,0)
-      luo_w1: peek_i64(luo_p,8)
-      luo_op: band(luo_w0,255)
-      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
-      if lir_x_defs(luo_op) is 1
-        if luo_d > 0
-          luo_d: peek_i32(arena + IR_VUSE_AT,luo_d * 4)
-      luo_a: band(bshr(luo_w1,8),16777215)
-      luo_b: band(bshr(luo_w1,32),16777215)
-      luo_reads: lir_x_reads(luo_op)
-      if band(luo_reads,1) is 1
-        luo_a: lir_x_umap(luo_a,luo_beg,edge)
-      if band(luo_reads,2) is 2
-        luo_b: lir_x_umap(luo_b,luo_beg,edge)
-      if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
-        luo_b: lir_x_uchain(luo_b - 1,luo_beg,edge) + 1
-      luo_c0: bor(band(luo_w0,281474976710655),bshl(band(luo_d,65535),48))
-      luo_c1: bshr(luo_d,16) + luo_a * 256
-      luo_c1: bor(luo_c1,bshl(luo_b,32))
-      luo_c1: bor(luo_c1,bshl(bshr(luo_w1,56),56))
-      luo_out: ips_put(arena + IPS_TMP,luo_out,luo_c0,luo_c1)
+      luo_out: lir_x_ucopy(luo_out,luo_i,head,edge,0)
       luo_i: luo_i + 1
     luo_copy: luo_copy + 1
+  luo_out: lir_x_usnap(luo_out,head,luo_beg,0)
   luo_i: luo_beg
+  as long as luo_i < edge
+    luo_p: ir_base + luo_i * 16
+    luo_w0: peek_i64(luo_p,0)
+    luo_w1: peek_i64(luo_p,8)
+    if lir_x_defs(band(luo_w0,255)) is 1
+      luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
+      if luo_d > 0
+        poke_i32(arena + IR_VUSE_AT,luo_d * 4,luo_d)
+    luo_i: luo_i + 1
+  luo_i: luo_beg
+  as long as luo_i < edge
+    luo_out: lir_x_ucopy(luo_out,luo_i,head,edge,0)
+    luo_i: luo_i + 1
+  luo_i: edge
   as long as luo_i < n
     luo_p: ir_base + luo_i * 16
     luo_out: ips_put(arena + IPS_TMP,luo_out,peek_i64(luo_p,0),peek_i64(luo_p,8))
@@ -24233,6 +24257,22 @@ lir_x_deadbranches f n:
 # and all byte materialization still occur; only its dead lifetime is ended.
 # A single-predecessor, forward-only path makes release execute exactly once
 # per allocation, even when the surrounding counted loop executes repeatedly.
+# A single private local definition can forward the allocation to strlen.
+# All stores/loads and uses are checked by the caller before ending lifetime.
+lir_x_textptr v ptr slot f:
+  if v is ptr
+    return 1
+  if slot < 1
+    return 0
+  ltp_r: lir_x_vdef(v)
+  if ltp_r < f
+    return 0
+  ltp_p: ir_base + ltp_r * 16
+  if band(peek_i64(ltp_p,0),255) is not IROP_LD_LOC
+    return 0
+  if band(bshr(peek_i64(ltp_p,8),8),16777215) is slot
+    return 1
+  return 0
 lir_x_textlife f n:
   if task_id is not sym_find("main",4)
     return n
@@ -24240,6 +24280,7 @@ lir_x_textlife f n:
     return n
   if n - f > 512
     return n
+  dummy: ips_recfg(f,n)
   p3_ir_room(n + 1)
   if ir_vn + 2 >= IR_VMAX or ir_arg_n + 1 >= 65536
     return n
@@ -24294,6 +24335,18 @@ lir_x_textlife f n:
     ltl_i: ltl_i + 1
   if ltl_alloc < 0 or ltl_ptr < 1
     return n
+  ltl_slot: 0
+  ltl_i: f
+  as long as ltl_i < n
+    ltl_p: ir_base + ltl_i * 16
+    ltl_w0: peek_i64(ltl_p,0)
+    ltl_w1: peek_i64(ltl_p,8)
+    if band(ltl_w0,255) is IROP_ST_LOC
+      if band(bshr(ltl_w1,8),16777215) is ltl_ptr
+        if ltl_slot > 0
+          return n
+        ltl_slot: band(bshr(ltl_w0,48),65535) + band(ltl_w1,255) * 65536
+    ltl_i: ltl_i + 1
   ltl_i: f
   as long as ltl_i < n
     ltl_p: ir_base + ltl_i * 16
@@ -24303,10 +24356,14 @@ lir_x_textlife f n:
     ltl_a: band(bshr(ltl_w1,8),16777215)
     ltl_b: band(bshr(ltl_w1,32),16777215)
     ltl_rd: lir_x_reads(ltl_op)
-    if band(ltl_rd,1) is 1 and ltl_a is ltl_ptr
-      return n
-    if band(ltl_rd,2) is 2 and ltl_b is ltl_ptr
-      return n
+    if ltl_op is IROP_ST_LOC and ltl_a is ltl_ptr
+      ltl_rd: 0
+    if band(ltl_rd,1) is 1
+      if lir_x_textptr(ltl_a,ltl_ptr,ltl_slot,f) is 1
+        return n
+    if band(ltl_rd,2) is 2
+      if lir_x_textptr(ltl_b,ltl_ptr,ltl_slot,f) is 1
+        return n
     if ltl_op is IROP_CALL
       ltl_pk: ltl_b - 1
       ltl_k: bshr(ltl_pk,4)
@@ -24314,7 +24371,7 @@ lir_x_textlife f n:
       as long as ltl_j > 0
         if ltl_k < 0 or ltl_k >= ir_arg_n
           return n
-        if peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1 is ltl_ptr
+        if lir_x_textptr(peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1,ltl_ptr,ltl_slot,f) is 1
           if ltl_a - 1 is not ltl_len or ltl_j is not 1 or band(ltl_pk,15) is not 1
             return n
           if ltl_read >= 0 or ltl_i <= ltl_alloc
@@ -24322,7 +24379,7 @@ lir_x_textlife f n:
           ltl_read: ltl_i
         if ltl_a - 1 is ltl_len
           ltl_av: peek_i32(arena + IR_ARG_AT,ltl_k * 4) + 1
-          if ltl_av is not ltl_ptr
+          if lir_x_textptr(ltl_av,ltl_ptr,ltl_slot,f) is 0
             ltl_ar: lir_x_vdef(ltl_av)
             if ltl_ar < f or ltl_ar >= ltl_i
               return n
@@ -24333,6 +24390,36 @@ lir_x_textlife f n:
     ltl_i: ltl_i + 1
   if ltl_read < 0
     return n
+  # Initial/default stores outside the allocation-to-use path are harmless;
+  # inside it, the one pointer definition must dominate every slot read.
+  if ltl_slot > 0
+    ltl_i: f
+    as long as ltl_i < n
+      ltl_p: ir_base + ltl_i * 16
+      ltl_w0: peek_i64(ltl_p,0)
+      ltl_w1: peek_i64(ltl_p,8)
+      ltl_op: band(ltl_w0,255)
+      if ltl_op is IROP_ST_LOC or ltl_op is IROP_PARAM
+        if band(bshr(ltl_w0,48),65535) + band(ltl_w1,255) * 65536 is ltl_slot
+          if ltl_op is IROP_PARAM
+            return n
+          if band(bshr(ltl_w1,8),16777215) is ltl_ptr
+            if ltl_i <= ltl_alloc or ltl_i >= ltl_read
+              return n
+          if not
+            if ltl_i > ltl_alloc and ltl_i < ltl_read
+              return n
+      ltl_i: ltl_i + 1
+  # No slot read may survive release or precede this allocation.
+  if ltl_slot > 0
+    ltl_i: f
+    as long as ltl_i < n
+      ltl_p: ir_base + ltl_i * 16
+      if band(peek_i64(ltl_p,0),255) is IROP_LD_LOC
+        if band(bshr(peek_i64(ltl_p,8),8),16777215) is ltl_slot
+          if ltl_i <= ltl_alloc or ltl_i >= ltl_read
+            return n
+      ltl_i: ltl_i + 1
   ltl_prev: band(bshr(peek_i64(ir_base + ltl_alloc * 16,0),24),16777215)
   ltl_i: ltl_alloc + 1
   as long as ltl_i < ltl_read
@@ -24343,22 +24430,36 @@ lir_x_textlife f n:
     ltl_ok: 0
     if ltl_op is IROP_LABEL
       ltl_ed: peek_i32(arena + P3_CFG_24576,ltl_blk * 4)
-      if ltl_ed is NONE32
-        return n
-      if peek_i32(arena + P3_CFG_557056,ltl_ed * 4) is not NONE32
-        return n
-      if peek_i32(arena + P3_CFG_32768,ltl_ed * 4) is not ltl_prev
+      ltl_preds: 0
+      as long as ltl_ed is not NONE32
+        ltl_from: peek_i32(arena + P3_CFG_32768,ltl_ed * 4)
+        if peek_i32(arena + P3_CFG_843776,ltl_from * 4) is 1
+          if ltl_from is not ltl_prev
+            return n
+          ltl_preds: ltl_preds + 1
+        ltl_ed: peek_i32(arena + P3_CFG_557056,ltl_ed * 4)
+      if ltl_preds is not 1
         return n
       ltl_ok: 1
     if ltl_op is IROP_JMP
-      if ltl_i + 1 >= ltl_read
+      ltl_next: ltl_i + 1
+      ltl_target: band(bshr(peek_i64(ltl_p,8),8),16777215)
+      # Empty labels skipped by this jump execute no instructions. Check the
+      # actual target's single predecessor before accepting its forward path.
+      as long as ltl_next < ltl_read
+        ltl_np: ir_base + ltl_next * 16
+        if band(peek_i64(ltl_np,0),255) is not IROP_LABEL
+          return n
+        if band(bshr(peek_i64(ltl_np,8),8),16777215) is ltl_target
+          leave
+        ltl_next: ltl_next + 1
+      if ltl_next >= ltl_read
         return n
-      if band(peek_i64(ir_base + (ltl_i + 1) * 16,0),255) is not IROP_LABEL
-        return n
-      if band(bshr(peek_i64(ltl_p,8),8),16777215) is not band(bshr(peek_i64(ir_base + (ltl_i + 1) * 16,8),8),16777215)
-        return n
+      ltl_i: ltl_next - 1
       ltl_ok: 1
     if ltl_op is IROP_LD_LOC or ltl_op is IROP_CONST_I or ltl_op is IROP_MOV
+      ltl_ok: 1
+    if ltl_op is IROP_ST_LOC
       ltl_ok: 1
     if ltl_ok is 0
       return n

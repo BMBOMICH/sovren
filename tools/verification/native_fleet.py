@@ -83,6 +83,13 @@ def main():
             src.write_text("main:\n    print 42\n    return 0\n")
             built=invoke([compiler,src,"-o",image])
             rows.append(dict(name="native-compile",passed=built["rc"]==0 and image.is_file(),result=built))
+            if system=="Darwin" and built["rc"]!=0:
+                import shutil
+                debugger=shutil.which("lldb")
+                if debugger:
+                    rows[-1]["crash_diagnostics"]=invoke([debugger,"--batch",
+                        "-o","run","-k","thread backtrace","-k","register read",
+                        "-k","disassemble --pc --count 12","--",compiler,src,"-o",image])
             if image.is_file():
                 image.chmod(image.stat().st_mode|0o111)
                 if system=="Darwin":

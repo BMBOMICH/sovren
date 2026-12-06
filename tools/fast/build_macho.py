@@ -231,11 +231,54 @@ def arm_bridge(d, short):
             "  emit4(2483027968 + band(bshr(pos - clen,2),67108863))","  return 0"]
     return "\n".join(lines)+"\n",raw
 
+def arm_process_tls(core):
+    # Darwin owns TPIDR_EL0. Standalone foreign images keep the runtime pointer
+    # in their own writable data instead of overwriting the system thread TCB.
+    core = "mp_tls_cell: 0\n" + core
+    core += """
+mp_tls_data:
+  if mp_tls_cell is 0
+    mp_tls_cell: dcell() + 1
+  dat_mut: 1
+  return mp_tls_cell - 1
+"""
+    core = replace_task(core, "ex_tls_load", lambda _: """ex_tls_load offset:
+  hi: 1
+  dummy: rf_emit(10,mp_tls_data())
+  dummy: a64_ldr_x(10,10,0)
+  dummy: a64_ldr_x(0,10,offset)
+  ex_k: 0
+  return 0
+""")
+    core = replace_task(core, "ex_tls_store", lambda _: """ex_tls_store offset:
+  hi: 1
+  dummy: rf_emit(10,mp_tls_data())
+  dummy: a64_ldr_x(10,10,0)
+  dummy: a64_str_x(0,10,offset)
+  return 0
+""")
+    def intrinsics(body):
+        old = """    dummy: emit4(3577466944)
+    if p5_dynamic is 1
+      dummy: a64_add_imm(0,0,16)"""
+        if body.count(old) != 1:
+            raise ValueError("ARM64 TLS-base seam changed")
+        body = body.replace(old, """    dummy: rf_emit(0,mp_tls_data())
+    dummy: a64_ldr_x(0,0,0)""", 1)
+        old = """    if p5_dynamic is 0
+      dummy: emit4(3575369792)"""
+        if body.count(old) != 1:
+            raise ValueError("ARM64 TLS-set seam changed")
+        return body.replace(old, """    dummy: rf_emit(10,mp_tls_data())
+    dummy: a64_str_x(0,10,0)""", 1)
+    return replace_task(core, "do_call", intrinsics)
+
 def arm_source(d, spec, native_host=False):
     maintained=(ROOT/"tools/fast/native_core_arm64.sov").read_text()
     # Native ARM64 compiler processes use ARM64 Linux syscall numbers, which
     # the Darwin bridge translates. Its stat buffer uses the bridge's x64 ABI.
     core=maintained.replace("peek_i32(sb,16)","peek_i32(sb,24)") if native_host else rehost(maintained)
+    core=arm_process_tls(core)
     blob,raw=arm_bridge(d,spec[3]=="arm64_32")
     start="""emit_start auto_rt:
   emit4(3573752927)
