@@ -120,6 +120,8 @@ int main(void){
    CHECK(dictprobe(idx,ks,key)==i);
    CHECK(dictset(d,key,1000+i)==d&&vs[i+2]==(uint64_t)1000+i);
  }
+ char growth_key[16]="new-key";
+ CHECK(dictset(d,growth_key,777)==0&&ks[1]==32&&vs[1]==32);
  CHECK(dictprobe(idx,ks,"absent")==-1);
  /* Check the independently detected NUL extent for every short length,
     alignment and high-byte input; bytes after NUL deliberately differ. */
@@ -159,7 +161,7 @@ def main():
     cc=ROOT/a.compiler;asm=(ROOT/'tools/fast/kernels_small_runtime.S').read_text();rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-small-') as td:
         t=Path(td);c=t/'check.c';c.write_text(HARNESS)
-        for name,src in [('native',asm),('wrong-short-hash-seed',asm.replace('movabs r8,1469598103934665603','movabs r8,1469598103934665604',1)),('missing-block-ownership',asm.replace('    call _sov_block_owned','    mov eax,1',1)),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-overflow-ownership',asm.replace('    jne .Lkeepslow\n','    nop\n',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
+        for name,src in [('native',asm),('wrong-dictionary-load-bound',asm.replace('    lea r11,[rcx+1]\n    shl r10,1\n    cmp r10,r11','    lea r11,[rcx+1]\n    lea r11,[r11+r11*2]\n    shl r10,2\n    cmp r10,r11',1)),('wrong-short-hash-seed',asm.replace('movabs r8,1469598103934665603','movabs r8,1469598103934665604',1)),('missing-block-ownership',asm.replace('    call _sov_block_owned','    mov eax,1',1)),('wrong-publication-bound',asm.replace('jge .Lkeepzero','jle .Lkeepzero',1)),('missing-overflow-ownership',asm.replace('    jne .Lkeepslow\n','    nop\n',1)),('missing-second-wipe',asm.replace('movdqu [rdi+16],xmm0','nop',1)),('missing-capacity-check',asm.replace('cmp [rdi-32],rdx','cmp rdx,rdx',1)),('missing-page-guard',asm.replace('cmp eax,4080','cmp eax,4095'))]:
             path=t/(name+'.S');path.write_text(src.replace('call _sov_dict_probe','call dictprobe')+'\n.section .text.smallkeep,\"ax\",@progbits\njmp smallkeep_slow\n.section .text.dictdispatch,"ax",@progbits\nxor eax,eax\nret\n.section .text.dictget,"ax",@progbits\nxor eax,eax\nret\n.text\njmp smallcat_slow\n.section .text.smallfree,"ax",@progbits\njmp smallfree_slow\n.section .text.smalllen,"ax",@progbits\njmp smalllen_slow\n.section .text.smallalloc,"ax",@progbits\njmp smallalloc_slow\n.section .text.smallnum,"ax",@progbits\njmp smallnum_slow\n.section .text.dictprobe,"ax",@progbits\njmp dictprobe_slow\n.section .text.dictslot,"ax",@progbits\njmp dictslot_slow\n.section .note.GNU-stack,"",@progbits\n')
             out=t/name;p=run(['gcc','-O2','-no-pie',c,path,'-o',out]);assert p.returncode==0,(name,p.stderr)
             p=run([out]);assert (p.returncode==0)==(name=='native'),(name,p.returncode,p.stdout,p.stderr)

@@ -566,8 +566,7 @@ dictset:
     jg .Ldno
     lea r10,[rax+1]
     lea r11,[rcx+1]
-    lea r11,[r11+r11*2]
-    shl r10,2
+    shl r10,1
     cmp r10,r11
     jg .Ldno
     mov [r13+rax*8+16],rsi
@@ -690,8 +689,7 @@ dictdispatch:
     jg .Ldispatchno
     lea r10,[rax+1]
     lea r11,[rcx+1]
-    lea r11,[r11+r11*2]
-    shl r10,2
+    shl r10,1
     cmp r10,r11
     jg .Ldispatchno
     mov [r13+rax*8+16],rsi

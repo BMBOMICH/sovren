@@ -281,6 +281,8 @@ CHECKS = [
      [PY, 'tools/fast/agent2_text_lifetime.py'], 15),
     ('small_runtime', 'page-guarded short text, checked wiping free and decimal/dictionary ABIs',
      [PY, 'tools/fast/agent2_small_runtime.py'], 15),
+    ('dict_growth', 'half-load dictionary growth, existing updates and legacy layout in source/native lanes',
+     [PY, 'tools/fast/dict_growth.py'], 120),
     ('small_runtime_gen', 'native short runtime bytes and symbolic relocations match source',
      [PY, 'tools/fast/gen_small_runtime.py'], 15),
     ('byte_count', 'byte predicate SSE2 prefixes, scalar tails, page guards and overflow',
