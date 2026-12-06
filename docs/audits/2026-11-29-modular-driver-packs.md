@@ -192,3 +192,20 @@ absolute anchors, binary bytes, node-boundary and subset-overflow controls.
 All six retained glibc timing predicates pass in the local targeted run.
 Selected sweep and exact raw measurements are in current-validation under
 regex-dfa-*.json. No driver/pin promotion or final-suite qualification is claimed.
+
+
+## December 7 LZ4 and ARM64 bit-count qualification
+
+LZ4 uses bounded adaptive search, fixed-span common-prefix comparison,
+bulk extension bytes, temporal literal copies and disjoint prefix growth for
+overlapping matches. The encoder releases its 16 KiB scratch dictionary.
+The unchanged nine-sample pack/unpack fixtures measure 0.889x and 0.956x
+liblz4. Both ISAs pass 1,213 guard-page checks, covering input/output ends,
+extension runs, capacities, match widths and independent cross-decoding.
+
+These checks caught an ARM64 lowering defect in arithmetic around bit-count
+intrinsics. Because the current IR has no bit-count opcode, those operations
+now mark the emitted result opaque, as the x86 path already does. Separate
+ctz/clz/popcount arithmetic controls pass on both ISAs. The exact targeted
+receipts are current-validation/lz4-*.json and arm-bitcount-composition.json.
+Driver promotion and full qualification have not occurred.

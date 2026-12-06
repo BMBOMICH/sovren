@@ -121,6 +121,7 @@ def plan():
             add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
                 "--lane",lane,"--shard",f"{part}/4"],json_output=True)
     add("regex-dfa-differential",[PY,"tests/gates/regex_dfa_gate.py"])
+    add("lz4-bounds-differential",[PY,"tests/gates/lz4_bounds_gate.py"])
     from domains import TOOLS
     for domain in TOOLS:
         add("domain-measure-" + domain, [PY, "tools/verification/domains.py", "--case", domain],

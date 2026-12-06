@@ -18,6 +18,14 @@ def case(name, source, stdout="", *, reject=False, trap=False, rc=0, stderr=""):
 
 case("primitive-precedence",body("print 5 & 3 | 8 ^ 1\nprint 0 - 16 >>> 60\nprint 255 & 15 << 2\nprint 1 + 2 * 3 & 255"),"9\n15\n60\n7\n")
 case("unsigned-shift-call","shift a b:\n    return a >>> b\n"+body("print shift(0 - 16,60)\nprint shift(0 - 1,63)"),"15\n1\n")
+case("bit-count-composition",
+     "trail x:\n    return 3 + ctz(x) / 8\n"
+     "lead x:\n    return clz(x) * 2 + 1\n"
+     "population x:\n    return 7 + popcount(x) * 3\n" +
+     body("print trail(128)\nprint trail(256)\nprint lead(1)\n"
+          "print lead(0)\nprint population(255)\nprint population(0)\n"
+          "print 2 + ctz(0)\nprint 2 + clz(0)"),
+     "3\n4\n127\n129\n31\n7\n66\n66\n")
 case("absolute-and-swap",body("print iabs(0 - 7)\nprint iabs(7)\nprint bswap64(1)"),"7\n7\n72057594037927936\n")
 case("absolute-overflow",body("x: 0 - 9223372036854775807 - 1\nprint iabs(x)"),trap=True)
 case("absolute-float-reject",body("print iabs(1.5)"),reject=True)

@@ -27,6 +27,17 @@ All six unchanged regex timing rows pass locally against glibc. These are
 targeted source measurements; final promoted-artifact qualification is pending.
 Receipts: `evidence/final-completion/current-validation/regex-dfa-*.json`.
 
+LZ4 now passes both unchanged local pack/unpack timing rows, at 0.889x
+(repetitive) and 0.956x (random) liblz4 in the qualified nine-sample run.
+It passes 1,213 guarded span/codec checks per ISA with independent liblz4
+cross-decoding, including overlapping match distances and truncated extensions.
+These checks exposed an ARM64 bit-count composition defect: the lowering path
+could reuse the operand SSA value after emitting ctz/clz/popcount. These
+unrepresented operations now preserve the existing emitted path, matching x86.
+The new arithmetic-composition controls pass on both ISAs. Exact receipts
+are in current-validation/lz4-*.json and arm-bitcount-composition.json.
+Final promoted-driver qualification remains pending.
+
 ## December 3 checkpoint
 
 Updated December 3, 2026 (Asia/Baku), on branch `agent/full-completion` at
