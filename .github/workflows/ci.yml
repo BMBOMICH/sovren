@@ -227,6 +227,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user gcc clang binutils python3 python3-mpmath strace util-linux nodejs libssl-dev gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross valgrind gdb libmpfr6 wabt
           chmod +x compilers/linux/compiler compilers/linux/arm64/compiler.arm64
+          # Targets set PR_SET_DUMPABLE=0. The tracer needs this capability
+          # to read syscall arguments without weakening target privacy.
+          sudo apt-get install -y --no-install-recommends libcap2-bin
+          sudo setcap cap_sys_ptrace=ep /usr/bin/strace
+          getcap /usr/bin/strace
       - name: Provision ARM64 kernel enforcement probe
         run: |
           sudo apt-get install -y --no-install-recommends qemu-system-arm
