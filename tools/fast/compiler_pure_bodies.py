@@ -53,6 +53,21 @@ def cases():
     add('quoted-string-return', 'return "quoted"', text=1, out='quoted\n')
     add('forward-text-call', 'return later(a)', text=1, out='forward\n',
         after='later a:\n  return "forward"\n')
+    # Reverse-ordered return chains require repeated full-source walks in the
+    # independent baseline. They also exercise queue capacity and convergence.
+    for count in (1, 31, 257):
+        tail = ''.join(f'text_hop_{i} x:\n  return text_hop_{i+1}(x)\n'
+                       for i in range(count))
+        tail += f'text_hop_{count} x:\n  return "chain"\n'
+        add(f'forward-text-chain-{count}', 'return text_hop_0(a)',
+            text=1, out='chain\n', after=tail)
+    add('text-cycle-seeded', 'return text_cycle(a)', text=1, out='cycle\n',
+        after='text_cycle x:\n  if x > 0\n    return "cycle"\n  return probe(6,3)\n')
+    add('scalar-cycle-unseeded', 'return scalar_cycle(a)', out='42\n',
+        after='scalar_cycle x:\n  if x > 0\n    return 42\n  return probe(6,3)\n')
+    add('text-duplicate-return-edges',
+        'if a < 0\n  return later(a)\nreturn later(b)', text=1, out='repeated\n',
+        after='later x:\n  return "repeated"\n')
     add('global-scalar', 'return bxor(shared,b)', out='6\n', before='shared: 5\n')
     add('ordinary-call', 'return ordinary(a,b)', out='9\n',
         after='ordinary a b:\n  return a + b\n')
