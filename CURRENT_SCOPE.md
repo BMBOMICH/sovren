@@ -2,6 +2,27 @@
 
 ## December 7 completion work in progress
 
+The contention verifier now recognizes complete 64-bit memory XADD encodings
+with every REX register bit. GNU assembler supplies 192 independent valid
+instructions, including 96 high-register forms; 1,918 truncated or invalid
+encodings are refused. The workload, timing rules and 1.0 parity ceilings
+are unchanged. A private emitted high-register worker passes all eight owner
+correctness rows. Raw receipts: `current-validation/atomic-lowering-private/`.
+
+The expanded private atomic lowering trial remains rejected. It removes about
+24% of isolated loop time, retains checked-sum traps and passes 924 exact
+counter-at-trap controls, 233 conformance, 248 library and 256 full-state
+checks on the recorded pre-bound image. A later bounded image retains a
+five-generation fixed point but still regresses compiler throughput; the
+201-sample atomic report fails six of eight parity predicates. None of these
+compiler changes is adopted. See `current-validation/atomic-direct-lowering-rejected.json`.
+
+A private authenticated anonymous-snapshot ELF transfer also fails startup:
+1.586 ms with word stores and 1.684 ms with the smaller hex initializer,
+against 0.600 ms. Exact hello images and execution agree, but the word-store
+core is 118,296 bytes. Both mapper variants are discarded; maintained loader
+authentication and dispatch are unchanged. See `current-validation/mapped-loader-rejected.json`.
+
 Socket address temporaries are now freed after bind/connect on both success
 and failure. Two word stores replace byte-by-byte address clearing. Native
 x64 and ARM64 QEMU each pass 256 independent byte layouts, allocator reuse

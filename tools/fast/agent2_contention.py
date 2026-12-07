@@ -43,6 +43,39 @@ int main(int argc,char**argv){if(argc!=6)return 2;int lane=atoi(argv[1]),n=atoi(
 '''
 def sha(b):return hashlib.sha256(b).hexdigest()
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
+def atomic_xadd64_at(data, at):
+    """Recognize one complete LOCK REX.W XADD memory instruction.
+
+    REX.R/B/X may name high registers. ModRM register operands are invalid
+    with LOCK; SIB and displacement bytes must be present before acceptance.
+    This is the worker's opcode check, not a general x86 instruction decoder.
+    """
+    if at < 0 or at + 5 > len(data):
+        return 0
+    if data[at] != 0xf0 or not 0x48 <= data[at + 1] <= 0x4f:
+        return 0
+    if data[at + 2:at + 4] != b"\x0f\xc1":
+        return 0
+    modrm = data[at + 4]
+    mode, base = modrm >> 6, modrm & 7
+    if mode == 3:
+        return 0
+    end = at + 5
+    if base == 4:
+        if end == len(data):
+            return 0
+        sib = data[end]
+        end += 1
+        if mode == 0 and sib & 7 == 5:
+            end += 4
+    elif mode == 0 and base == 5:
+        end += 4
+    if mode == 1:
+        end += 1
+    elif mode == 2:
+        end += 4
+    return end - at if end <= len(data) else 0
+
 def entry(data):
     ep=struct.unpack_from('<Q',data,24)[0]
     # Decode only the documented straight-line startup instructions. A new
@@ -65,7 +98,7 @@ def entry(data):
         assert data[call:call+3]==bytes.fromhex('5756e8') and data[call+7:call+10]==bytes.fromhex('5e5fe8'),data[ep:ep+50].hex()
         call+=9
     at=call+5+struct.unpack_from('<i',data,call+1)[0]
-    assert data[at:at+4]==bytes.fromhex('f30f1efa') and bytes.fromhex('f0480fc1') in data[at:]
+    assert data[at:at+4]==bytes.fromhex('f30f1efa') and any(atomic_xadd64_at(data,j) for j in range(at,len(data)))
     return at
 
 def main():

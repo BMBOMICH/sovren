@@ -28,6 +28,15 @@ refusals. Neither authentication trial is adopted. The existing full SHA-256,
 read lease, sealed snapshot and descriptor execution protections remain in
 production sources. See `current-validation/parallel-authentication-rejected.json`.
 
+A later private in-process ELF transfer authenticates a complete anonymous
+snapshot before executable permissions, but does not improve startup. Fresh
+owner-launcher medians are 1.586 ms with word initialization (118,296 core
+bytes) and 1.684 ms with hex initialization (83,632 bytes). The paired private
+BLAKE3 exec loader takes 1.518 ms in this batch. Output images and hello
+execution match; wider mapper qualification was not attempted after the
+failed budget. Both mapper variants are discarded without production edits.
+See `current-validation/mapped-loader-rejected.json` and its raw timing JSON.
+
 ## December 7 E27 budget decision and exact byte inventory
 
 For E27, the accepted packaging baseline is **100,000 bytes per core
