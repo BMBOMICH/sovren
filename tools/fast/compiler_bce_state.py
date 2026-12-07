@@ -62,8 +62,8 @@ ir_lab_base: 0
 cfg_n: 0
 IR_LROW_AT: {LROW}
 IROP_LABEL: 1
-IROP_JMP: 39
-IROP_BR: 40
+IROP_JMP: 40
+IROP_BR: 39
 TW_F64: 83
 F_CHK: 64
 lir_x_rng_init:
@@ -98,8 +98,8 @@ lir_x_rng_fold f n:
 '''+function(core,'lir_x_features')+function(core,'lir_x_bce')+f'''main:
   dummy: oracle_init()
   IROP_LABEL: 1
-  IROP_JMP: 39
-  IROP_BR: 40
+  IROP_JMP: 40
+  IROP_BR: 39
   TW_F64: 83
   F_CHK: 64
   records: _sov_alloc({n})

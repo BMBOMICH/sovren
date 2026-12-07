@@ -509,7 +509,10 @@ def main():
             source_native_equal=True, replacements_declined=["copies", "dce"])
         from compiler_bce_state import verify as verify_bce
         bce = verify_bce(core, a.compiler, t)
+        from compiler_branches_state import verify as verify_branches
+        branches = verify_branches(core, a.compiler, t)
     result = dict(passed=True, cases=counts, lanes=lanes, bce_driver=bce,
+                  branches=branches,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:

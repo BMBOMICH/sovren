@@ -1,0 +1,26 @@
+--- 5e866f4ef8a272a46bc9eb6269646da238ef6829:lir_x_deadbranches
++++ lazy-branch-scratch:lir_x_deadbranches
+@@ -11,6 +11,14 @@
+       ldb_cv: ips_value(band(bshr(ldb_w1,32),16777215))
+       ldb_fl: band(bshr(ldb_w0,16),255)
+       if ldb_cv >= 0 and (ldb_fl is F_IFZ or ldb_fl is F_IFNZ)
++        # The scratch stream is needed only when a branch actually folds.
++        # Materialize the unchanged prefix at the first changed row.
++        if ldb_changed is 0
++          ldb_j: f
++          as long as ldb_j < ldb_i
++            ldb_q: ir_base + ldb_j * 16
++            ldb_out: ips_put(arena + IPS_TMP,ldb_out,peek_i64(ldb_q,0),peek_i64(ldb_q,8))
++            ldb_j: ldb_j + 1
+         ldb_taken: 0
+         if ldb_fl is F_IFZ and ldb_cv is 0
+           ldb_taken: 1
+@@ -33,7 +41,7 @@
+                 poke_i64(ldb_prev,8,ldb_w1)
+                 ldb_w0: ldb_v0
+                 ldb_w1: ldb_v1
+-    if ldb_keep is 1
++    if ldb_changed is 1 and ldb_keep is 1
+       ldb_out: ips_put(arena + IPS_TMP,ldb_out,ldb_w0,ldb_w1)
+     ldb_i: ldb_i + 1
+   if ldb_changed is 0

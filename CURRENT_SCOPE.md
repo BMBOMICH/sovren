@@ -2,6 +2,27 @@
 
 ## December 7 completion work in progress
 
+The dead-branch pass now leaves its scratch stream untouched until the first
+fold, then materializes the unchanged prefix and applies its existing rewrite.
+Private generations 3/4/5 and maintained 1/2 match at 1,139,976 bytes, SHA-256
+`5fb3ef28ff0aee1079027bba26b7428959c64e123169e017c0ec3abbd6d2699c`.
+The combined maintained verifier passes 736 optimizer cases, 512 bounds-driver
+cases and 768 branch-state cases in each applicable source/native lane, with
+edit controls and a separately detected missing-prefix mutant. Exact branch
+state covers 12,607,488 bytes per lane; 306 cases fold and 462 stay unchanged.
+Conformance remains 233/233, libraries 248/248 without drift, and all 21
+range/trap/SSA checks pass. The matching owner TCC ratios are
+0.317x/0.845x/0.946x. Paired self-build is 34.799 ms and jobs1/jobs4 are
+2009.194/1036.582 ms (1.94x); startup, self-build, worker scaling, HTTP64 and
+six atomic timing requirements remain open. Literal-delimiter and early-DCE
+trials are rejected for negligible benefit and serial-worker regressions.
+The active delimiter implementation is already a substituted SIMD kernel;
+retained-source-only delimiter timings do not establish a native improvement.
+See `current-validation/lazy-branch-checkpoint.json` and raw inventories,
+receipts, reproduction scripts and exact retained-function diffs under
+`current-validation/lazy-branch-qualification/`. These are pre-promotion
+receipts; no full master or sweep qualification is claimed.
+
 The bounds driver now uses the existing conservative backward-edge feature
 summary to construct interval/label tables only when loop proofs need them.
 Acyclic bodies retain range folding. Private generations 3/4/5 and maintained
