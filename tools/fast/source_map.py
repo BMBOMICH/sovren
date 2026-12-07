@@ -81,13 +81,16 @@ def main():
         assert (p.returncode, p.stdout) == (0, b"42\n")
         assert dep.read_bytes() == data
         if not args.arm64 and shutil.which("strace"):
-            p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
+            # The small-input path intentionally reads into its arena slice.
+            # Trace the large-input policy for both root and imported source.
+            src.write_bytes(src.read_bytes() + b"#" + b" " * 65536 + b"\n")
+            p = run("strace", "-f", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
             assert p.returncode == 0, p.stderr
             trace = log.read_text().splitlines()
             for path in (src, dep):
                 lines = [s for s in trace if str(path) in s]
-                assert any(s.startswith("mmap(") and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
-                assert not any(s.startswith("read(") for s in lines), lines
+                assert any("mmap(" in s and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
+                assert not any("read(" in s for s in lines), lines
             print("strace: root and imported file were privately mapped without read copies")
         src.write_text("include /proc/self/fd/0\nmain:\n    print answer()\n")
         p = run(*cc, src, "-o", img, data=b"answer:\n    return 42\n")

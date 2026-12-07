@@ -56,6 +56,11 @@ def main():
         directory = Path(td)
         private_cc = directory / 'compiler'
         shutil.copy2(cc, private_cc)
+        # Keep the copied public loader attached to this installation while
+        # the fixture supplies its own runtime and library below.
+        (directory / 'compilers').mkdir()
+        (directory / 'compilers/drivers').symlink_to(
+            ROOT / 'compilers/drivers', target_is_directory=True)
         (directory / 'library').symlink_to(ROOT / 'library', target_is_directory=True)
         rt = directory / 'tools/fast/rt.sov'
         rt.parent.mkdir(parents=True)

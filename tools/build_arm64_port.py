@@ -590,6 +590,7 @@ ocgrow:
 # ---------------------------------------------------------------- kit
 
 def derive_kit(root, target, osabi, elf_type, brand):
+    raise SystemExit("Retired frontend derivation; use tools/fast/port_arm64.py from native_core_arm64.sov")
     kit = (root / 'compilers/linux/compiler.sov').read_text()
     kit = inline_driver_includes(kit, root / 'compilers/linux')
     # Twin-name firewall (see build_carm2): the inlined statements/syntax
@@ -939,6 +940,7 @@ def kit_level_names(root):
 
 
 def main():
+    raise SystemExit("Retired frontend derivation; use tools/fast/port_arm64.py")
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=pathlib.Path, default=ROOT)
     parser.add_argument('--target', default='linux/arm64')

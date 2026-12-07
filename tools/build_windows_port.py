@@ -310,6 +310,7 @@ def header_source(blob_info):
  return '\n'.join(lines)+'\n'
 
 def generate(root,blob_info):
+ raise SystemExit("Retired frontend derivation; use tools/fast/build_windows_full.py from native_core.sov")
  linux=(root/'compilers/linux/compiler.sov').read_text()
  shared='\n'.join((root/f'compilers/shared/cx86_p{i}.sov').read_text() for i in range(1,8))
  shared=one(shared,'    if tid is kid_sysc_raw -> return emit_nt_e2(15, 5)\n','')
@@ -470,6 +471,7 @@ def generate(root,blob_info):
   'target_c0':c0receipt,'target_uscan':usreceipt}
 
 def main():
+ raise SystemExit("Retired frontend derivation; use tools/fast/build_windows_full.py")
  parser=argparse.ArgumentParser();parser.add_argument('--root',type=pathlib.Path)
  args=parser.parse_args();root=args.root or pathlib.Path(__file__).resolve().parents[1]
  receipt={'schema':1,'no_translation_result_cache':True,'full_parity_complete':False}

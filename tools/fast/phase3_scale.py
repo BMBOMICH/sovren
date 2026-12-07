@@ -1474,9 +1474,14 @@ def expect_default_program(cc, directory, text, expected, name):
 
 
 def audit_output_mutations(trace, output):
-    """Check both writable opens and actual data/metadata mutation targets."""
+    """Check mutations using decoded paths or their observed FD provenance.
+
+    PR_SET_DUMPABLE=0 can prevent strace -yy from reading /proc/PID/fd even
+    when the syscall itself is traced. Successful opens/memfd_create and
+    fork inheritance still establish the actual descriptor origin.
+    """
     output = str(output.resolve())
-    paths, calls = set(), {}
+    paths, calls, descriptors = set(), {}, {}
 
     def check(path):
         absolute = str((ROOT / path).resolve())
@@ -1484,32 +1489,74 @@ def audit_output_mutations(trace, output):
             raise CheckFailed(f"disk mutation outside requested output: {absolute}")
         paths.add(absolute)
 
-    for line in trace.splitlines():
-        found = re.search(r"\b(openat|open|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", line)
+    for line in complete_strace_calls(trace).splitlines():
+        prefix = re.match(r"^(?:\[pid\s+)?([0-9]+)(?:\])?\s+(.*)$", line)
+        pid, call = (int(prefix.group(1)), prefix.group(2)) if prefix else (0, line)
+        table = descriptors.setdefault(pid, {})
+        found = re.search(r"\b(openat|open|memfd_create|clone3|clone|fork|vfork|close|dup3|dup2|dup|fcntl|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", call)
         if not found:
             continue
-        name = found.group(1)
+        name, tail = found.group(1), call[found.end():]
+        result = re.search(r"\)\s+=\s+(-?[0-9]+)", tail)
+        returned = int(result.group(1)) if result else -1
+        quoted = re.findall(r'"(?:\\.|[^"\\])*"', tail)
+        if name in ('clone3', 'clone', 'fork', 'vfork'):
+            if returned > 0:
+                descriptors[returned] = table if 'CLONE_FILES' in tail else table.copy()
+            continue
+        if name == 'close':
+            if returned == 0:
+                descriptor = re.match(r"([0-9]+)", tail)
+                if descriptor:
+                    table.pop(int(descriptor.group(1)), None)
+            continue
+        if name in ('dup', 'dup2', 'dup3') or (name == 'fcntl' and 'F_DUPFD' in tail):
+            if returned >= 0:
+                source_fd = re.match(r"([0-9]+)", tail)
+                origin = table.get(int(source_fd.group(1))) if source_fd else None
+                if origin is None:
+                    table.pop(returned, None)
+                else:
+                    table[returned] = origin
+            continue
+        if name == 'memfd_create':
+            if returned >= 0 and quoted:
+                table[returned] = ('memfd', json.loads(quoted[0]))
+            continue
         calls[name] = calls.get(name, 0) + 1
-        tail = line[found.end():]
         if name in ('open', 'openat'):
+            if returned >= 0 and quoted:
+                table[returned] = ('disk', json.loads(quoted[0]))
             if not re.search(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", tail):
                 continue
         if name in ('write', 'writev', 'pwrite64', 'ftruncate', 'fchmod'):
-            target = re.match(r"[0-9]+<([^>]+)>", tail)
-            if target is None:
-                raise CheckFailed(f"mutation fd has no decoded target: {line}")
-            path = target.group(1)
-            if path.startswith('/memfd:sovren-compile'):
+            descriptor = re.match(r"([0-9]+)(?:<([^>]+)>)?", tail)
+            if descriptor is None:
+                raise CheckFailed(f"mutation fd has no observed origin: {line}")
+            number, decoded = int(descriptor.group(1)), descriptor.group(2)
+            origin = table.get(number)
+            if origin and origin[0] == 'memfd':
+                if decoded is not None and decoded not in ('/memfd:' + origin[1], '/memfd:' + origin[1] + ' (deleted)'):
+                    raise CheckFailed(f"descriptor origin disagrees with decoded target: {line}")
+                if origin[1] not in ('sovren-compile', 'sovren-backend-v1'):
+                    raise CheckFailed(f"unexpected anonymous intermediate: {line}")
                 continue
-            check(path)
+            if decoded is not None:
+                # A decoded memfd name alone is not proof that it is anonymous:
+                # require the successful creation or inherited FD above.
+                check(decoded)
+            elif origin and origin[0] == 'disk':
+                check(origin[1])
+            else:
+                raise CheckFailed(f"mutation fd has no observed origin: {line}")
         else:
-            for quoted in re.findall(r'"(?:\\.|[^"\\])*"', tail):
-                check(json.loads(quoted))
+            for text in quoted:
+                check(json.loads(text))
     if not paths or not calls.get('write') or not calls.get('rename'):
         raise CheckFailed('mutation audit did not observe a complete output write/rename')
     return {'only_requested_output_and_its_atomic_temporary': True,
             'zero_mutations_outside_output': True, 'disk_mutation_paths': sorted(paths),
-            'observed_syscalls': calls,
+            'observed_syscalls': calls, 'descriptor_origins_traced': True,
             'trace_sha256': hashlib.sha256(trace.encode()).hexdigest()}
 
 
@@ -1631,11 +1678,17 @@ def case_workers(cc, directory):
 """), '139\n', 'link_copy_bounds')
     audit_image, audit_trace = directory / 'audited-output', directory / 'mutations.trace'
     audit_compile = run(['strace', '-f', '-qq', '-yy', '-s', '128', '-o', audit_trace,
-                         '-e', 'trace=open,openat,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
+                         '-e', 'trace=open,openat,memfd_create,clone,clone3,fork,vfork,close,dup,dup2,dup3,fcntl,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
                          cc, 'build', root_source, '-j', 8, '-o', audit_image])
     if audit_image.read_bytes() != reference:
         raise CheckFailed('filesystem mutation audit changed the final image')
-    mutation_audit = audit_output_mutations(audit_trace.read_text(), audit_image)
+    raw_audit = audit_trace.read_text()
+    mutation_audit = audit_output_mutations(raw_audit, audit_image)
+    undecoded_audit = re.sub(r"([0-9]+)<[^>\n]*>", r"\1", complete_strace_calls(raw_audit))
+    opaque = audit_output_mutations(undecoded_audit, audit_image)
+    if opaque['disk_mutation_paths'] != mutation_audit['disk_mutation_paths']:
+        raise CheckFailed('opaque descriptor audit changed the mutation inventory')
+    mutation_audit['all_descriptor_paths_hidden_control'] = True
     # A delayed worker must retain its assigned files, including at the
     # module boundary that previously lost the -j 2 root entry.
     idle_core = native_core_source()

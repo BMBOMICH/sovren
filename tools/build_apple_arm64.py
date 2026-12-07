@@ -39,6 +39,7 @@ def darwin_runtime():
     (R/'library/rt_baked_darwin.sov').write_text(baked)
     return runtime
 def derive(target='apple/macos-arm64'):
+    raise SystemExit("Retired frontend derivation; use tools/fast/build_macho.py from native_core*.sov")
     port.derive_kit(R,target,0,2,0)
     p=R/'compilers'/target/'compiler.sov';s=p.read_text()
     (p.parent/'runtime.sov').write_text(darwin_runtime())

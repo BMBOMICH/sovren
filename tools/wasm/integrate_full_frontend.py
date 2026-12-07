@@ -1,4 +1,5 @@
 """Develop the full Wasm compiler in the isolated candidate only."""
+raise SystemExit("Retired frontend integrator; use tools/wasm/build_native_wasm.py from native_core.sov")
 from pathlib import Path
 import os
 import re

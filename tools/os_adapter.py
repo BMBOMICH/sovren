@@ -78,6 +78,7 @@ def mapping(target, tab):
 
 
 def gen(target, tab):
+    raise SystemExit("Retired frontend derivation; use tools/fast/build_foreign.py from native_core.sov")
     d, probe, mapped, gaps = mapping(target, tab)
 
     src = open(KIT).read()
