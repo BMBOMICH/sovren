@@ -4,6 +4,40 @@ November 29, 2026. Baseline: merged PR #95, `78f29cdcf28cb37338733db90bc1381a2fd
 Branch: `compiler/modular-driver-packs`.
 
 
+## December 7 RC, CLI and native CI follow-through
+
+Clean code commit `a34e05e` reproduces all three packaged cores, all three
+backends and both macOS native compiler images exactly. Seven local RC
+archives have verified SHA-256 inventories. These are artifact production
+receipts, not release acceptance. Apple bundles are raw native compilers;
+Windows ARM64 uses the x64 compiler under OS emulation with x64 Python;
+the Wasm bundle contains Linux-x64-hosted cross compilers for ten profiles.
+No native Windows ARM64 installer or Wasm-hosted compiler is claimed.
+
+Linux and native Windows each pass the same 32-case installed CLI matrix.
+Each host also passes three real loopback-HTTPS `sov upgrade` installations
+with archive verification, a non-mutating check, and execution through both
+aliases. A further clean-commit partial sweep passes 32/32 without input
+drift, including installers 19/19, dynamic mark/slab memory controls, build-ID,
+5,000-file/depth-256 imports, one million symbols, expanded params/blocks/
+defers/calls, worker correctness and output/wipe controls.
+
+CI run `47851175862` at promoted commit `3e6ba0f` qualifies current compiler
+bytes on FreeBSD, OpenBSD, NetBSD and both macOS ISAs at 233/233 each.
+Both native Apple language lanes also pass 137/137, and both native Apple
+original-signature/security lanes pass. This supersedes the older `e13e25d`
+receipts for those exact binaries. The two observed CI integration failures
+were a retired Windows bootstrap source selection and a stale complete audit
+manifest. The verifier now selects the promoted source, and native Windows
+passes all 19 security/bootstrap checks; the refreshed portable audit passes
+all six sections. Subsequent exact-head CI remains required.
+
+Compiler performance and historical-source blockers remain exactly as listed
+below. No new compiler tuning experiment, threshold change or promotion was
+made in this follow-through. The final full local master/sweep, green final
+CI, merge and Desktop sync are not claimed. Raw receipts and RC scope are in
+`evidence/final-completion/current-validation/rc-cli-ci-closeout-20261207/`.
+
 ## December 7 coordinated promotion checkpoint
 
 The maintained compiler at `bba4bcf` is now promoted into the registered
