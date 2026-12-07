@@ -264,17 +264,42 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Node and the WASI binary validator
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24.11.0'
+      - name: Install Wasm validation and instruction-fixture tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nodejs wabt util-linux
-      - name: Build and instantiate the WASI module in Node
+          sudo apt-get install -y --no-install-recommends gcc binutils wabt util-linux
+          curl -fsSL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux.tar.xz -o "$RUNNER_TEMP/wasmtime.tar.xz"
+          echo "a18020674fac4107f329bc9ed720ea9c88e4b30a61e8a527787bcce051123d32  $RUNNER_TEMP/wasmtime.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasmtime"
+          tar -xJf "$RUNNER_TEMP/wasmtime.tar.xz" -C "$RUNNER_TEMP/wasmtime" --strip-components=1
+          sudo install -m 0755 "$RUNNER_TEMP/wasmtime/wasmtime" /usr/local/bin/wasmtime
+      - name: Build and execute the WASI module in Node
         run: python3 -B tools/verification/wasm_node.py --output wasm-node.json
+      - name: Execute all ten P5 language profiles
+        run: |
+          python3 - <<'PYTHON'
+          import json, subprocess
+          from pathlib import Path
+          entries=json.loads(Path("compilers/registry.json").read_text())["entries"]
+          for entry in entries:
+              if entry["id"].startswith("webassembly/"):
+                  profile=entry["id"].split("/")[-1]
+                  subprocess.run(["python3","-B","tools/verification/wasm_language.py",
+                                  profile,entry["executable"],"wasm-language-"+profile+".json"],check=True)
+          PYTHON
+      - name: Enforce guest guards across scalar, stack, REP, SIMD and atomic instructions
+        run: python3 -B tools/verification/wasm_memory.py wasm-memory.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: wasm-node-runtime
-          path: wasm-node.json
+          path: |
+            wasm-node.json
+            wasm-language-*.json
+            wasm-memory.json
           if-no-files-found: error
 
   full-sweep:

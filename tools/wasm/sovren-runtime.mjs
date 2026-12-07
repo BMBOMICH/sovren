@@ -101,20 +101,51 @@ export class Runtime {
     }
     this.instance=await WebAssembly.instantiate(this.module,imports);
     this.exports=this.instance.exports;this.memory=this.exports.memory;
+    try{this.memory.grow(0);this.memory64=false;}
+    catch(error){if(!(error instanceof TypeError))throw error;this.memory64=true;}
     return this;
   }
   view(){return new DataView(this.memory.buffer);}
-  read(p,n){p=Number(p);n=Number(n);if(p<0||n<0||p+n>this.memory.buffer.byteLength)throw new RangeError('invalid guest memory');return new Uint8Array(this.memory.buffer,p,n).slice();}
-  write(p,data){new Uint8Array(this.memory.buffer,Number(p),data.length).set(data);}
+  rawRead(p,n){p=Number(p);n=Number(n);if(p<0||n<0||p+n>this.memory.buffer.byteLength)throw new RangeError('invalid guest memory');return new Uint8Array(this.memory.buffer,p,n).slice();}
+  rawWrite(p,data){new Uint8Array(this.memory.buffer,Number(p),data.length).set(data);}
+  // The compiler reserves this map outside all guest mappings. The static
+  // memory guard reads the same bytes before every guest load/store.
+  pageRange(pointer,length) {
+    const p=Number(pointer),n=Number(length);
+    if(!Number.isSafeInteger(p)||!Number.isSafeInteger(n)||p<0||n<0||p+n>this.memory.buffer.byteLength||p+n>0x400000000)throw new RangeError('invalid guest memory');
+    return [Math.floor(p/4096),Math.ceil((p+n)/4096)];
+  }
+  check(pointer,length,permission) {
+    const [first,last]=this.pageRange(pointer,length);
+    const table=new Uint8Array(this.memory.buffer,0x5000000,0x400000);
+    for(let page=first;page<last;page++)if((table[page]&permission)!==permission)throw new RangeError('protected guest memory');
+  }
+  read(p,n){this.check(p,n,1);return this.rawRead(p,n);}
+  write(p,data){this.check(p,data.length,2);this.rawWrite(p,data);}
+  protection(pointer,length,permission) {
+    const p=Number(pointer),n=Number(length),prot=Number(permission);
+    if(!Number.isSafeInteger(p)||p%4096||!Number.isSafeInteger(n)||n<=0||prot<0||prot>3)return -22n;
+    const [first,last]=this.pageRange(p,Math.ceil(n/4096)*4096);
+    const table=new Uint8Array(this.memory.buffer,0x5000000,0x400000);
+    for(let page=first;page<last;page++)if(!(table[page]&8))return -12n;
+    table.fill(8|prot,first,last);return 0n;
+  }
+  finish(job) {
+    if(job.clearTid){this.check(job.clearTid,4,2);this.view().setInt32(job.clearTid,0,true);for(const waiter of this.jobs)if(waiter.wait===job.clearTid)waiter.wait=null;}
+    job.done=true;
+  }
   q(p){return this.view().getBigUint64(Number(p),true);}
   putq(p,n){this.view().setBigUint64(Number(p),BigInt.asUintN(64,BigInt(n)),true);}
-  text(p){p=Number(p);let end=p;const data=new Uint8Array(this.memory.buffer);while(end<data.length&&data[end]){if(end-p>=16384)throw Object.assign(new Error('path too long'),{code:'ENAMETOOLONG'});end++;}return decoder.decode(data.subarray(p,end));}
+  text(p){p=Number(p);let end=p;const data=new Uint8Array(this.memory.buffer);while(end<data.length){this.check(end,1,1);if(!data[end])break;if(end-p>=16384)throw Object.assign(new Error('path too long'),{code:'ENAMETOOLONG'});end++;}return decoder.decode(data.subarray(p,end));}
   pathname(p,dir=-100){const s=this.text(p),base=dir===-100?this.cwd:this.files.get(dir)?.path??this.cwd;return this.native?path.resolve(base,s):virtualPath(s.startsWith('/')?s:base+'/'+s);}
-  grow(end){const current=this.memory.buffer.byteLength;if(end>current)this.memory.grow(Math.ceil((end-current)/65536));}
-  allocate(size){size=Math.ceil(Number(size)/4096)*4096;if(size<=0)return -22n;
+  grow(end){const current=this.memory.buffer.byteLength;if(end>current)this.memory.grow(this.memory64?BigInt(Math.ceil((end-current)/65536)):Math.ceil((end-current)/65536));}
+  allocate(size,permission=3){size=Math.ceil(Number(size)/4096)*4096;if(!Number.isSafeInteger(size)||size<=0||size>0x400000000-this.heap||permission<0||permission>3)return -22n;
     let p;const hit=this.free.findIndex(r=>r.size>=size);
-    if(hit>=0){const r=this.free[hit];p=r.p;r.p+=size;r.size-=size;if(!r.size)this.free.splice(hit,1);}else{p=this.heap;this.heap+=size;}
+    if(hit>=0){const r=this.free[hit];p=r.p;r.p+=size;r.size-=size;if(!r.size)this.free.splice(hit,1);}else{p=this.heap;}
     try{this.grow(p+size);}catch{return -12n;}
+    this.heap=Math.max(this.heap,p+size);
+    new Uint8Array(this.memory.buffer,p,size).fill(0);
+    new Uint8Array(this.memory.buffer,0x5000000,0x400000).fill(8|permission,p/4096,(p+size)/4096);
     this.regions.set(p,{size});return BigInt(p);
   }
   errno(error){if(error instanceof RangeError)return -14n;const codes={E2BIG:7,EACCES:13,EAGAIN:11,EBADF:9,EBUSY:16,EEXIST:17,EFAULT:14,EFBIG:27,EINTR:4,EINVAL:22,EIO:5,EISDIR:21,ELOOP:40,EMFILE:24,ENAMETOOLONG:36,ENFILE:23,ENODEV:19,ENOENT:2,ENOMEM:12,ENOSPC:28,ENOSYS:38,ENOTDIR:20,ENOTEMPTY:39,ENOTSUP:95,EPERM:1,EPIPE:32,ERANGE:34,EROFS:30,ESPIPE:29,ETIMEDOUT:110,EXDEV:18};return -BigInt(codes[error.code]??5);}
@@ -142,7 +173,7 @@ export class Runtime {
   syscall(ctx,n,a,b,c,d,e,f){ctx=Number(ctx);n=Number(n);const A=Number(a),B=Number(b),C=Number(c),fs=this.native?nativeFs:null;
     try {
       if(!this.guestFilters.every(filter => guestFilterAllows(filter,n,[a,b,c,d,e,f]))) return -1n;
-      if(n===60||n===231){this.active.done=true;if(this.active.id===1)this.exitCode=A&255;if(n===231)for(const job of this.jobs)job.done=true;throw new Done();}
+      if(n===60||n===231){this.finish(this.active);if(this.active.id===1)this.exitCode=A&255;if(n===231)for(const job of this.jobs)this.finish(job);throw new Done();}
       // The in-memory guest has no process dump or ptrace interface and cannot
       // open a host /proc file. It is permanently non-dumpable in that model.
       // A Node process with native filesystem access cannot make that promise.
@@ -169,15 +200,18 @@ export class Runtime {
           if(b<0n || b>=BigInt(this.memory.buffer.byteLength)) return -22n;
           this.putq(ctx+slot,b);return 0n;
         }
-        if(A===0x1003 || A===0x1004) {this.putq(B,this.q(ctx+slot));return 0n;}
+        if(A===0x1003 || A===0x1004) {this.check(B,8,2);this.putq(B,this.q(ctx+slot));return 0n;}
         return -22n;
       }
-      if(n===56){if(!(A&256))return -38n;if(this.nexttid>=64)return -11n;const id=this.nexttid++,child=this.exports.context()+id*4096;
-        this.write(child,this.read(ctx,512));this.putq(child,0);this.putq(child+32,b);const pc=this.view().getUint32(ctx+136,true);
-        this.jobs.push({id,ctx:child,pc,done:false,wait:null,wakeAt:0});return BigInt(id);}
-      if(n===202){const op=B&127;if(op===0){if(this.view().getInt32(A,true)!==C)return -11n;this.suspend(ctx,0n,A);}
+      if(n===56){if(!(A&256))return -38n;if(this.nexttid>=64)return -11n;
+        if(A&0x100000)this.check(C,4,2);if(A&(0x200000|0x1000000))this.check(Number(d),4,2);
+        const id=this.nexttid++,child=this.exports.context()+(id-1)*4096;
+        this.rawWrite(child,this.rawRead(ctx,512));this.putq(child,0);this.putq(child+32,b);const pc=this.view().getUint32(ctx+136,true);
+        if(A&0x100000)this.view().setInt32(C,id,true);if(A&0x1000000)this.view().setInt32(Number(d),id,true);
+        this.jobs.push({id,ctx:child,pc,done:false,wait:null,wakeAt:0,clearTid:A&0x200000?Number(d):0});return BigInt(id);}
+      if(n===202){this.check(A,4,1);const op=B&127;if(op===0){if(this.view().getInt32(A,true)!==C)return -11n;this.suspend(ctx,0n,A);}
         if(op===1){let count=0;for(const job of this.jobs)if(job.wait===A&&count<C){job.wait=null;count++;}return BigInt(count);}return -38n;}
-      if(n===35){const nanos=this.q(A)*1000000000n+this.q(A+8);this.suspend(ctx,0n,null,Date.now()+Number(nanos)/1e6);}
+      if(n===35){this.check(A,16,1);const nanos=this.q(A)*1000000000n+this.q(A+8);this.suspend(ctx,0n,null,Date.now()+Number(nanos)/1e6);}
       if(n===1){const data=this.read(B,C);if(A===1){this.stdout.push(data);this.options.onStdout?.(data);return BigInt(data.length);}if(A===2){this.stderr.push(data);this.options.onStderr?.(data);return BigInt(data.length);}
         const item=this.descriptor(A);if(fs){const count=fs.writeSync(item.fd,data,0,data.length,item.explicitPosition&&!item.append?item.position:null);item.position=item.append?Number(fs.fstatSync(item.fd).size):item.position+count;return BigInt(count);}return BigInt(this.options.filesystem.write(item.fd,data));}
       if(n===0){let data;if(A===0){data=this.input.slice(this.inputAt,this.inputAt+C);this.inputAt+=data.length;}else{const item=this.descriptor(A);if(fs){data=new Uint8Array(C);const count=fs.readSync(item.fd,data,0,C,item.explicitPosition?item.position:null);item.position+=count;data=data.slice(0,count);}else data=this.options.filesystem.read(item.fd,C);}this.write(B,data);return BigInt(data.length);}
@@ -186,9 +220,17 @@ export class Runtime {
       if(n===8){const item=this.descriptor(A);if(!fs)return BigInt(this.options.filesystem.seek(item.fd,b,C));
         // Node's positional read/write APIs are used after an explicit seek.
         const base=C===0?0:C===1?item.position:Number(fs.fstatSync(item.fd).size);item.position=base+B;item.explicitPosition=true;return BigInt(item.position);}
-      if(n===9){if(!(Number(d)&32)||a!==0n)return -38n;return this.allocate(b);}
-      if(n===10||n===28)return -38n;
-      if(n===11){const region=this.regions.get(A);if(!region||B!==region.size)return -22n;new Uint8Array(this.memory.buffer,A,B).fill(0);this.regions.delete(A);this.free.push({p:A,size:B});return 0n;}
+      if(n===9){if(!(Number(d)&32)||a!==0n)return -38n;return this.allocate(b,C);}
+      if(n===10)return this.protection(a,b,c);
+      if(n===28)return -38n;
+      if(n===11){const size=Math.ceil(B/4096)*4096;
+        if(A%4096||!Number.isSafeInteger(size)||size<=0)return -22n;
+        const found=[...this.regions].find(([p,r])=>A>=p&&A+size<=p+r.size);if(!found)return -22n;
+        const [base,region]=found;new Uint8Array(this.memory.buffer,A,size).fill(0);
+        new Uint8Array(this.memory.buffer,0x5000000,0x400000).fill(0,A/4096,(A+size)/4096);
+        this.regions.delete(base);if(A>base)this.regions.set(base,{size:A-base});
+        if(A+size<base+region.size)this.regions.set(A+size,{size:base+region.size-A-size});
+        this.free.push({p:A,size});return 0n;}
       if(n===39)return BigInt(node?process.pid:1);
       if(n===186)return BigInt(this.active.id);
       if(n===110)return BigInt(node?process.ppid:0);
@@ -204,7 +246,7 @@ export class Runtime {
       if(n===90){if(!fs)return -38n;fs.chmodSync(this.pathname(a),B);return 0n;}
       if(n===91){if(!fs)return -38n;fs.fchmodSync(this.descriptor(A).fd,B);return 0n;}
       if(n===21){if(!fs)return -38n;fs.accessSync(this.pathname(a),B);return 0n;}
-      if(n===228||n===96){const nanos=n===96||A===0?BigInt(Date.now())*1000000n:node?process.hrtime.bigint():BigInt(Math.floor(performance.now()*1e6));const out=n===96?A:B;this.putq(out,nanos/1000000000n);this.putq(out+8,n===96?nanos%1000000000n/1000n:nanos%1000000000n);return 0n;}
+      if(n===228||n===96){const nanos=n===96||A===0?BigInt(Date.now())*1000000n:node?process.hrtime.bigint():BigInt(Math.floor(performance.now()*1e6));const out=n===96?A:B;this.check(out,16,2);this.putq(out,nanos/1000000000n);this.putq(out+8,n===96?nanos%1000000000n/1000n:nanos%1000000000n);return 0n;}
       if(n===318){const data=new Uint8Array(B);globalThis.crypto?.getRandomValues(data);if(!globalThis.crypto)return -38n;this.write(A,data);return BigInt(B);}
       return -38n;
     } catch(error){if(error instanceof Yield||error instanceof Done)throw error;return this.errno(error);}
@@ -226,7 +268,7 @@ export class Runtime {
       let progressed=false,soon=Infinity;
       for(const job of this.jobs){if(job.done||job.wait!==null)continue;if(job.wakeAt>Date.now()){soon=Math.min(soon,job.wakeAt);continue;}
         progressed=true;this.active=job;
-        try{job.pc=this.exports.__step?this.exports.__step(job.ctx,job.pc,this.options.slice??10000):Number(this.exports.__resume(job.ctx,job.pc));if(!job.pc)job.done=true;}
+        try{job.pc=this.exports.__step?this.exports.__step(job.ctx,job.pc,this.options.slice??10000):Number(this.exports.__resume(job.ctx,job.pc));if(!job.pc)this.finish(job);}
         catch(error){if(!(error instanceof Yield||error instanceof Done))throw error;}
       }
       if(!progressed){if(Number.isFinite(soon))await new Promise(resolve=>setTimeout(resolve,Math.max(0,soon-Date.now())));else throw new Error('modeled threads are deadlocked');}

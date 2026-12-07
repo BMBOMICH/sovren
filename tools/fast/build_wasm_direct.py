@@ -127,26 +127,40 @@ def source_for(variant):
       ro: 1
   elf_header(hdr,csz,dd,ro)
   co: DAT_AT
+  db: DAT_AT
+  rp: 0
   if dd > 0
     if ro is 1
       co: DAT_AT + dd
     if ro is 0
-      co: band(DAT_AT + dd + 4095,0 - 4096)
+      rp: elf_ro_prefix()
+      db: band(DAT_AT + csz + rp + 4095,0 - 4096)
   k: 0
   as long as k < rf_n
     rpos: peek_i64(arena + RF_POS,k * 8)
     roff: peek_i64(arena + RF_OFF,k * 8)
-    poke_i32(code,rpos,DAT_AT + roff - co - rpos - 4)
+    rv: db + roff - rp
+    if roff < rp
+      rv: DAT_AT + csz + roff
+    poke_i32(code,rpos,rv - co - rpos - 4)
     k: k + 1
   dummy: wb_init()
-  img: wb_alloc_callback(co + csz)
-  dummy: copy_str(hdr,DAT_AT,img)
-  dummy: copy_str(dbuf,dd,img + DAT_AT)
-  dummy: copy_str(code,csz,img + co)
+  total: co + csz
+  if dd > 0 and ro is 0
+    total: db + dd - rp
+  img: wb_alloc_callback(total)
+  dummy: wb_zero(img,total)
+  dummy: wb_copy(img,hdr,DAT_AT)
+  if dd > 0 and ro is 0
+    dummy: wb_copy(img + co + csz,dbuf,rp)
+    dummy: wb_copy(img + db,dbuf + rp,dd - rp)
+  if not
+    dummy: wb_copy(img + DAT_AT,dbuf,dd)
+  dummy: wb_copy(img + co,code,csz)
   state: wb_alloc_callback(80)
   poke_i64(state,64,VARIANT)
   wb_fd: fd
-  result: wb_sov_wasm_backend(state,img,co + csz,fd)
+  result: wb_sov_wasm_backend(state,img,total,fd)
   if result > 0
     return 0
   print peek_i64(state,40)

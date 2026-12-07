@@ -2,6 +2,21 @@
 
 ## December 7 completion work in progress
 
+The private Wasm fleet now passes all 116 maintained language cases in each
+of ten profiles (1,160 total), including modules, generics, threads and
+exceptions. A private static memory guard checks scalar, vector, stack, REP
+and atomic accesses against protected page permissions. All 220 independent
+native-instruction guard controls pass across the ten profiles. Four engine
+workers retain all 4,000 atomic updates. The writer also retains dense enum
+dispatch targets and f32 arithmetic/conversions, and constructs the current
+code-before-data ELF layout without string terminator corruption. Node and
+WASI provide cooperative guest threads with TLS and completion-ID wakeups;
+this does not claim native OS threads. Component commands expose binary
+success/error status. Both maintained generators reproduce their exact
+bytes. The CI Wasm lane now executes its program and retains this wider
+language/protection coverage. See current-validation/wasm-checkpoint.json.
+Final promotion and clean-commit qualification remain pending.
+
 Private fleet regeneration exposed and fixed an absent native-template table
 read during derived compiler self-build, plus stale x64 shared-object header
 and dynamic-table offsets. The new private compiler reaches the compact fixed

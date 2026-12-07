@@ -60,7 +60,7 @@ def main() -> int:
 
     result = {
         "schema": 1,
-        "kind": "wasm-wasi-node-instantiation",
+        "kind": "wasm-wasi-node-execution",
         "host": {
             "platform": platform.platform(),
             "machine": platform.machine(),
@@ -137,6 +137,10 @@ def main() -> int:
             sample["returncode"] == 0
             and sample["runtime_result"]
             and sample["runtime_result"].get("valid") is True
+            and sample["runtime_result"].get("executed") is True
+            and sample["runtime_result"].get("rc") == 0
+            and sample["runtime_result"].get("stdout") == "42\n"
+            and sample["runtime_result"].get("stderr") == ""
             and not sample["stderr"]
             for sample in result["runtime_validation"]
         )

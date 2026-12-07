@@ -64,3 +64,20 @@
   (if (i64.lt_s (local.get $b) (i64.const 0)) (then (local.set $hi (i64.sub (local.get $hi) (local.get $a)))))))
  (i64.store (local.get $ctx) (local.get $lo))
  (i64.store offset=16 (local.get $ctx) (local.get $hi)))
+
+;; All statically lowered guest memory accesses call this guard. The table
+;; and execution contexts have no guest mapping and cannot be modified by
+;; guest scalar, vector, stack, REP or atomic instructions.
+(func $memcheck (type $checktype) (param $pointer i64) (param $length i64) (param $permission i32) (result i64)
+ (local $page i32) (local $last i32) (local $pt i32)
+ (if (i32.or (i64.eqz (local.get $length))
+      (i32.or (i64.ge_u (local.get $pointer) (i64.const 17179869184))
+              (i64.gt_u (local.get $length) (i64.sub (i64.const 17179869184) (local.get $pointer))))) (then unreachable))
+ (local.set $page (i32.wrap_i64 (i64.shr_u (local.get $pointer) (i64.const 12))))
+ (local.set $last (i32.wrap_i64 (i64.shr_u (i64.sub (i64.add (local.get $pointer) (local.get $length)) (i64.const 1)) (i64.const 12))))
+ (loop $check
+  (local.set $pt (i32.add (i32.const 83886080) (local.get $page)))
+  (if (i32.ne (i32.and (i32.load8_u (local.get $pt)) (local.get $permission)) (local.get $permission)) (then unreachable))
+  (if (i32.lt_u (local.get $page) (local.get $last)) (then
+   (local.set $page (i32.add (local.get $page) (i32.const 1))) (br $check))))
+ (local.get $pointer))

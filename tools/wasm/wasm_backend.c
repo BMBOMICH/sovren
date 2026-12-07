@@ -17,7 +17,7 @@ enum {BAD,MOV,MOVSX,LEA,PUSH,POP,RET,CALL,JMP,JCC,SETCC,CMOV,
  BT,BTS,BTR,BTC,XADD,CMPXCHG,REPMOV,REPSTOS,STD,CLD,
  VMOV,VXOR,VAND,VOR,VANDN,VCMPEQ,VCMPGT,VMASK,VUNPACK,VSHUFFLE,
  FADD,FSUB,FMUL,FDIV,FSQRT,FCVTI,FCVTINT,FCMP,
- BSWAP,BSF,BSR,POPCNT,BSLZ,BSTZ,PUSHF,POPF,LEAVE};
+ BSWAP,BSF,BSR,POPCNT,BSLZ,BSTZ,PUSHF,POPF,LEAVE,FCVTWIDTH};
 typedef struct {U pc,next;int op,size,cond,extra,locked,segment;Arg d,a,b;} Ins;
 typedef struct {State *s;B *image;U length,base,end,entry;Ins *ins;D *insid;B *heads;U *todo;U ntodo,tcap,nins;U *blocks;D *blockid;U nblocks;Buf body;} Compiler;
 
@@ -112,7 +112,8 @@ static Ins decode(Compiler *c,U pc){
    else if(second==0xd7){in.op=VMASK;in.d=regarg(field,4,rex);}
    else if(second==0x60||second==0x61||second==0x62||second==0x6c){in.op=VUNPACK;in.size=second==0x6c?8:1<<(second-0x60);}
    else if(second==0x70){in.op=VSHUFFLE;in.extra=prefix==0xf2?2:prefix==0xf3?3:4;in.cond=p[at++];}
-   else if(second==0x58||second==0x5c||second==0x59||second==0x5e||second==0x51){in.op=second==0x58?FADD:second==0x5c?FSUB:second==0x59?FMUL:second==0x5e?FDIV:FSQRT;in.extra=prefix==0xf2?8:prefix==0xf3?4:16;}
+   else if(second==0x58||second==0x5c||second==0x59||second==0x5e||second==0x51){in.op=second==0x58?FADD:second==0x5c?FSUB:second==0x59?FMUL:second==0x5e?FDIV:FSQRT;in.extra=prefix==0xf2?8:prefix==0xf3?4:16;if(in.extra==4)in.a.size=4;}
+   else if(second==0x5a&&(prefix==0xf2||prefix==0xf3)){in.op=FCVTWIDTH;in.extra=prefix==0xf2?4:8;in.a.size=prefix==0xf2?8:4;}
    else if(second==0x2a){in.op=FCVTI;Arg g=m;g.size=(rex&8)?8:4;if(g.type==4)g=regarg(g.reg,g.size,rex);in.a=g;}
    else if(second==0x2c||second==0x2d){in.op=FCVTINT;in.d=regarg(field,(rex&8)?8:4,rex);}
    else if(second==0x2e||second==0x2f){in.op=FCMP;}
@@ -133,6 +134,22 @@ static void discover(Compiler *c){
    * blobs also contain inline constant data, so unrelated LEAs are not CFG
    * seeds. Function pointers retain their checked prologue seed below. */
   const B *after=raw(c,in.next);int catchref=in.op==LEA&&in.d.reg==1&&after&&in.next+4<=c->end&&rd(after,4)==0xe1894851;
+  /* The dense enum dispatcher plants signed relative table entries followed
+   * by ENDBR targets. Decode only that bounded, frontend-owned table; do not
+   * infer CFG roots from arbitrary literals embedded in executable loads. */
+  if(in.op==LEA&&in.d.reg==2&&in.a.type==2&&in.a.base==16&&after&&in.next+14<=c->end&&
+     rd(after,8)==0x4a63480482548d48ULL&&rd(after+8,6)==0xe2ffca0148fcULL&&in.pc>=c->base+12){
+   const B *bound=raw(c,in.pc-12);
+   if(bound&&rd(bound,2)==0x3d48&&rd(bound+6,2)==0x870f){
+    U count=rd(bound+2,4)+1,at=in.next+in.a.disp;
+    if(count<=1048576&&at>=c->base&&at<=c->end&&count<=(c->end-at)/4){
+     for(U row=0;row<count;row++){const B *entry=raw(c,at+row*4);if(!entry)break;
+      U target=at+row*4+4+sext(rd(entry,4),4);const B *head=raw(c,target);
+      if(head&&target+4<=c->end&&rd(head,4)==0xfa1e0ff3)queue(c,target);
+     }
+    }
+   }
+  }
   Arg refs[3]={in.d,in.a,in.b};for(int ri=0;ri<3;ri++){Arg a=refs[ri];U target=a.type==3?a.imm:a.type==2&&a.base==16?in.next+a.disp:0;if(code(c,target)&&target+4<=c->end){const B *p=raw(c,target);if(p&&((catchref&&a.type==2&&a.base==16)||rd(p,4)==0xfa1e0ff3||rd(p,4)==0xe5894855))queue(c,target);}}
   if((in.op==CALL||in.op==JMP||in.op==JCC)&&in.a.type==3)queue(c,in.a.imm);
   if(in.op==CALL||in.op==JCC||in.op==SYSCALL)queue(c,in.next);
@@ -176,20 +193,26 @@ static void effective(Buf *b,Arg a,Ins *in){
  else if(a.base==16)qcon(b,in->next);else if(a.base>=0)getr(b,a.base);else qcon(b,0);
  if(a.index>=0){getr(b,a.index);qcon(b,a.scale);op(b,0x7e);op(b,0x7c);}if(a.disp){qcon(b,a.disp);op(b,0x7c);}
 }
-static void address(Buf *b,Arg a,Ins *in){effective(b,a,in);if(b->s->variant!=4)op(b,0xa7);}
-static void memoryaddress(Buf *b){if(b->s->variant!=4)op(b,0xa7);}
-static void halfaddress(Buf *b,int half){if(half){if(b->s->variant==4){qcon(b,half*8);op(b,0x7c);}else{icon(b,half*8);op(b,0x6a);}}}
+/* Only guest addresses pass through this helper. The virtual register file,
+ * dispatch table and protection map are inaccessible to guest memory ops. */
+static void memoryaddress(Buf *b,int size,int permission){
+ qcon(b,size);icon(b,permission);call(b,7);if(b->s->variant!=4)op(b,0xa7);
+}
+static void checkedaddress(Buf *b,Arg a,Ins *in,int half,int permission){
+ effective(b,a,in);if(half){qcon(b,half*8);op(b,0x7c);}
+ memoryaddress(b,a.size<8?a.size:8,permission);
+}
 static void get(Buf *b,Arg a,Ins *in,int half){
  if(a.type==3){qcon(b,a.imm);trunc(b,a.size);return;}
  if(a.type==4){ctx(b,256+a.reg*16+half*8);mem(b,0x29,3,0);return;}
  if(a.type==1){getr(b,a.reg);if(a.shift){qcon(b,a.shift);op(b,0x88);}trunc(b,a.size);return;}
- address(b,a,in);halfaddress(b,half);int n=a.size;mem(b,n==1?0x31:n==2?0x33:n==4?0x35:0x29,n==1?0:n==2?1:n==4?2:3,0);
+ checkedaddress(b,a,in,half,1);int n=a.size;mem(b,n==1?0x31:n==2?0x33:n==4?0x35:0x29,n==1?0:n==2?1:n==4?2:3,0);
 }
 static void put(Buf *b,Arg a,Ins *in,int half){
  lset(b,4);
  if(a.type==4){ctx(b,256+a.reg*16+half*8);lget(b,4);mem(b,0x37,3,0);return;}
  if(a.type==1){ctx(b,a.reg*8);if(a.size<4){getr(b,a.reg);qcon(b,~(widthmask(a.size)<<a.shift));op(b,0x83);}lget(b,4);trunc(b,a.size);if(a.shift){qcon(b,a.shift);op(b,0x86);}if(a.size<4)op(b,0x84);mem(b,0x37,3,0);return;}
- address(b,a,in);halfaddress(b,half);lget(b,4);mem(b,a.size==1?0x3c:a.size==2?0x3d:a.size==4?0x3e:0x37,a.size==1?0:a.size==2?1:a.size==4?2:3,0);
+ checkedaddress(b,a,in,half,2);lget(b,4);mem(b,a.size==1?0x3c:a.size==2?0x3d:a.size==4?0x3e:0x37,a.size==1?0:a.size==2?1:a.size==4?2:3,0);
 }
 static void bitflag(Buf *b,int bit){ctx(b,128);mem(b,0x28,2,0);icon(b,bit);op(b,0x71);icon(b,0);op(b,0x47);}
 static void condition(Buf *b,int n){
@@ -201,27 +224,27 @@ static void condition(Buf *b,int n){
  case 17:case 18:case 19:getr(b,1);op(b,0x50);op(b,0x45);if(n!=17){bitflag(b,64);if(n==19)op(b,0x45);op(b,0x71);}break;}
 }
 static void flags(Buf *b,int size,int kind,int keep){lget(b,0);lget(b,1);lget(b,2);lget(b,3);icon(b,size*8);icon(b,kind);icon(b,keep);call(b,2);}
-static void push(Buf *b){lset(b,3);getr(b,4);qcon(b,8);op(b,0x7d);putr(b,4);getr(b,4);memoryaddress(b);lget(b,3);mem(b,0x37,3,0);}
-static void popvalue(Buf *b){getr(b,4);memoryaddress(b);mem(b,0x29,3,0);lset(b,1);getr(b,4);qcon(b,8);op(b,0x7c);putr(b,4);lget(b,1);}
+static void push(Buf *b){lset(b,3);getr(b,4);qcon(b,8);op(b,0x7d);putr(b,4);getr(b,4);memoryaddress(b,8,2);lget(b,3);mem(b,0x37,3,0);}
+static void popvalue(Buf *b){getr(b,4);memoryaddress(b,8,1);mem(b,0x29,3,0);lset(b,1);getr(b,4);qcon(b,8);op(b,0x7c);putr(b,4);lget(b,1);}
 static void next(Buf *b,U pc){icon(b,pc);op(b,0x0f);}
 static void dynnext(Buf *b){op(b,0xa7);op(b,0x0f);}
 static void saveflags(Buf *b){lset(b,5);ctx(b,128);lget(b,5);mem(b,0x36,2,0);}
 static void getflags(Buf *b){ctx(b,128);mem(b,0x28,2,0);}
 static void carry(Buf *b){getflags(b);icon(b,1);op(b,0x71);op(b,0xad);}
 static void getlane(Buf *b,Arg a,Ins *in,int size,int lane){get(b,a,in,lane*size/8);if(lane*size%8){qcon(b,(lane*size%8)*8);op(b,0x88);}trunc(b,size);}
-static void vectoraddr(Buf *b,Arg a,Ins *in){if(a.type==4)ctx(b,256+a.reg*16);else address(b,a,in);}
-static void vectorload(Buf *b,Arg a,Ins *in){vectoraddr(b,a,in);op(b,0xfd);leb(b,0);leb(b,4);leb(b,0);}
+static void vectoraddr(Buf *b,Arg a,Ins *in,int permission){if(a.type==4)ctx(b,256+a.reg*16);else{effective(b,a,in);memoryaddress(b,16,permission);}}
+static void vectorload(Buf *b,Arg a,Ins *in){vectoraddr(b,a,in,1);op(b,0xfd);leb(b,0);leb(b,4);leb(b,0);}
 static void vectorstore(Buf *b){op(b,0xfd);leb(b,11);leb(b,4);leb(b,0);}
 static int simd(Ins *in,Buf *b){
- int k=in->op;if(k==VMOV&&in->extra==16){vectoraddr(b,in->d,in);vectorload(b,in->a,in);vectorstore(b);return 1;}
+ int k=in->op;if(k==VMOV&&in->extra==16){vectoraddr(b,in->d,in,2);vectorload(b,in->a,in);vectorstore(b);return 1;}
  if(k==VXOR||k==VAND||k==VOR||k==VANDN||k==VCMPEQ||k==VCMPGT){
-  vectoraddr(b,in->d,in);vectorload(b,k==VANDN?in->a:in->d,in);vectorload(b,k==VANDN?in->d:in->a,in);
+  vectoraddr(b,in->d,in,2);vectorload(b,k==VANDN?in->a:in->d,in);vectorload(b,k==VANDN?in->d:in->a,in);
   int id=k==VXOR?81:k==VAND?78:k==VOR?80:k==VANDN?79:(k==VCMPEQ?35:39)+(in->size==2?10:in->size==4?20:0);
   op(b,0xfd);leb(b,id);vectorstore(b);return 1;
  }
  if(k==VMASK){vectorload(b,in->a,in);op(b,0xfd);leb(b,100);op(b,0xad);put(b,in->d,in,0);return 1;}
  if(k==VUNPACK||k==VSHUFFLE&&in->extra==2){
-  vectoraddr(b,in->d,in);vectorload(b,k==VUNPACK?in->d:in->a,in);vectorload(b,in->a,in);op(b,0xfd);leb(b,13);
+  vectoraddr(b,in->d,in,2);vectorload(b,k==VUNPACK?in->d:in->a,in);vectorload(b,in->a,in);op(b,0xfd);leb(b,13);
   for(int i=0;i<16;i++){int idx;if(k==VUNPACK){int lane=i/in->size;idx=(lane%2?16:0)+lane/2*in->size+i%in->size;}else idx=i>=8?i:((in->cond>>((i/2)*2))&3)*2+i%2;byte(b,idx);}vectorstore(b);return 1;
  }
  return 0;
@@ -229,14 +252,14 @@ static int simd(Ins *in,Buf *b){
 static int atomiclower(Ins *in,Buf *b){
  int k=in->op,z=in->d.size;if(in->d.type!=2)return 0;
  int align=z==8?3:z==4?2:z==2?1:0,delta=z==8?1:z==4?6:z==2?5:4;
- if(k==XCHG){address(b,in->d,in);get(b,in->a,in,0);atommem(b,0x41+delta,align,0);put(b,in->a,in,0);return 1;}
+ if(k==XCHG){checkedaddress(b,in->d,in,0,3);get(b,in->a,in,0);atommem(b,0x41+delta,align,0);put(b,in->a,in,0);return 1;}
  if(k==CMPXCHG){
-  getr(b,0);trunc(b,z);lset(b,1);address(b,in->d,in);lget(b,1);get(b,in->a,in,0);atommem(b,0x48+delta,align,0);lset(b,2);
+  getr(b,0);trunc(b,z);lset(b,1);checkedaddress(b,in->d,in,0,3);lget(b,1);get(b,in->a,in,0);atommem(b,0x48+delta,align,0);lset(b,2);
   lget(b,1);lget(b,2);op(b,0x7d);trunc(b,z);lset(b,3);flags(b,z,2,0);
   lget(b,1);lget(b,2);op(b,0x52);op(b,0x04);byte(b,0x40);lget(b,2);putr(b,0);op(b,0x0b);return 1;
  }
  if(k==XADD||in->locked&&(k==ADD||k==SUB||k==AND||k==OR||k==XOR)){
-  get(b,in->a,in,0);lset(b,2);address(b,in->d,in);lget(b,2);int base=k==SUB?0x25:k==AND?0x2c:k==OR?0x33:k==XOR?0x3a:0x1e;
+  get(b,in->a,in,0);lset(b,2);checkedaddress(b,in->d,in,0,3);lget(b,2);int base=k==SUB?0x25:k==AND?0x2c:k==OR?0x33:k==XOR?0x3a:0x1e;
   atommem(b,base+delta,align,0);lset(b,1);lget(b,1);lget(b,2);op(b,k==SUB?0x7d:k==AND?0x83:k==OR?0x84:k==XOR?0x85:0x7c);trunc(b,z);lset(b,3);flags(b,z,k==SUB?2:k==AND||k==OR||k==XOR?0:1,0);
   if(k==XADD){lget(b,1);put(b,in->a,in,0);}return 1;
  }
@@ -307,8 +330,8 @@ static void lower(Compiler *c,Ins *in,Buf *b){
  case REPMOV:case REPSTOS:{
   int sz=in->size;op(b,0x02);byte(b,0x40);op(b,0x03);byte(b,0x40);
   if(in->extra){getr(b,1);op(b,0x50);op(b,0x0d);leb(b,1);}
-  getr(b,7);memoryaddress(b);
-  if(k==REPSTOS)getr(b,0);else{getr(b,6);memoryaddress(b);mem(b,sz==1?0x31:sz==4?0x35:0x29,sz==1?0:sz==4?2:3,0);}
+  getr(b,7);memoryaddress(b,sz,2);
+  if(k==REPSTOS)getr(b,0);else{getr(b,6);memoryaddress(b,sz,1);mem(b,sz==1?0x31:sz==4?0x35:0x29,sz==1?0:sz==4?2:3,0);}
   mem(b,sz==1?0x3c:sz==4?0x3e:0x37,sz==1?0:sz==4?2:3,0);
   qcon(b,-sz);qcon(b,sz);ctx(b,132);mem(b,0x28,2,0);op(b,0x1b);lset(b,1);
   getr(b,7);lget(b,1);op(b,0x7c);putr(b,7);if(k==REPMOV){getr(b,6);lget(b,1);op(b,0x7c);putr(b,6);}
@@ -340,8 +363,18 @@ static void lower(Compiler *c,Ins *in,Buf *b){
   }else{c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);}
   break;
  }
+ case FCVTWIDTH:
+  get(b,in->a,in,0);
+  if(in->extra==4){op(b,0xbf);op(b,0xb6);op(b,0xbc);op(b,0xad);}
+  else{op(b,0xa7);op(b,0xbe);op(b,0xbb);op(b,0xbd);}
+  put(b,in->d,in,0);break;
  case FADD:case FSUB:case FMUL:case FDIV:case FSQRT:
-  if(in->extra!=8){c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);break;}
+  if(in->extra!=8&&in->extra!=4){c->s->error_pc=in->pc;c->s->error_op=k;op(b,0);break;}
+  if(in->extra==4){
+   if(k!=FSQRT){get(b,in->d,in,0);op(b,0xa7);op(b,0xbe);}
+   get(b,in->a,in,0);op(b,0xa7);op(b,0xbe);op(b,k==FADD?0x92:k==FSUB?0x93:k==FMUL?0x94:k==FDIV?0x95:0x91);
+   op(b,0xbc);op(b,0xad);put(b,in->d,in,0);break;
+  }
   if(k!=FSQRT){get(b,in->d,in,0);op(b,0xbf);}get(b,in->a,in,0);op(b,0xbf);op(b,k==FADD?0xa0:k==FSUB?0xa1:k==FMUL?0xa2:k==FDIV?0xa3:0x9f);op(b,0xbd);put(b,in->d,in,0);break;
  case FCVTI:get(b,in->a,in,0);signextend(b,in->a.size);op(b,0xb9);op(b,0xbd);put(b,in->d,in,0);break;
  case FCVTINT:{
@@ -393,7 +426,7 @@ U sov_wasm_backend(State *s,U image,U length,U path){
  }
  c.base=~0ULL;c.entry=rd(c.image+24,8);
  for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)!=1)continue;U va=rd(h+16,8),off=rd(h+8,8),sz=rd(h+32,8),ms=rd(h+40,8);
-  if(off>length||sz>length-off||ms<sz||va+ms>0x1800000){s->error_op=3;return 0;}loads++;
+  if(off>length||sz>length-off||ms<sz||va>0x1800000||ms>0x1800000-va||(rd(h+4,4)&3)==3){s->error_op=3;return 0;}loads++;
   if(rd(h+4,4)&1){if(va<c.base)c.base=va;if(va+sz>c.end)c.end=va+sz;}
  }
  if(!loads||c.base==~0ULL||c.end<=c.base||c.end-c.base>0x700000){s->error_op=4;return 0;}
@@ -401,7 +434,7 @@ U sov_wasm_backend(State *s,U image,U length,U path){
  c.ins=(Ins*)s->alloc((span+1)*sizeof(Ins));c.insid=(D*)s->alloc(span*4);c.heads=(B*)s->alloc(span);zero(c.insid,span*4);zero(c.heads,span);
  discover(&c);
  for(U i=1;i<=c.nins;i++)if(c.ins[i].op==BAD){s->error_pc=c.ins[i].pc;s->error_op=c.ins[i].extra;return 0;}
- int wasi=s->variant==1||s->variant==9;U helpers=wasi?WASM_WASI_HELPERS:6,first=wasi?WASM_WASI_IMPORTS+helpers:7;
+ int wasi=s->variant==1||s->variant==9;U helpers=wasi?WASM_WASI_HELPERS:7,first=wasi?WASM_WASI_IMPORTS+helpers:8;
  s->bias=wasi?WASM_WASI_IMPORTS:0;
  Buf m=buffer(s),t=buffer(s),imports=buffer(s),f=buffer(s),table=buffer(s),memory=buffer(s),exports=buffer(s),elements=buffer(s),codes=buffer(s),datas=buffer(s),globals=buffer(s);
  const B magic[8]={0,97,115,109,1,0,0,0};bytes(&m,magic,8);
@@ -491,8 +524,19 @@ U sov_wasm_backend(State *s,U image,U length,U path){
   icon(&componentstart,0x4000094);mem(&componentstart,0x28,2,0);op(&componentstart,0x0b);function(&codes,&componentstart);
  }
  section(&m,10,&codes);
- leb(&datas,loads+1);for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)==1)data(&datas,rd(h+16,8),c.image+rd(h+8,8),rd(h+32,8));}
- data(&datas,0x2000000,c.blockid,span*4);section(&m,11,&datas);
+ /* One byte per 4 KiB guest page (16 GiB virtual ceiling). Bits 0/1
+  * are read/write and bit 3 records a live mapping, including PROT_NONE.
+  * Only the initial 128 MiB needs a nonzero initializer. Runtime mappings
+  * update the otherwise-zero table through trusted service implementations. */
+ B *permissions=(B*)s->alloc(32768);zero(permissions,32768);
+ for(U i=0x4400;i<0x8000;i++)permissions[i]=11;
+ for(U i=0x5000;i<0x5400;i++)permissions[i]=0;
+ for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)==1){
+  U va=rd(h+16,8),ms=rd(h+40,8),fl=rd(h+4,4);
+  for(U page=va/4096;page<(va+ms+4095)/4096;page++)permissions[page]=(B)(8|((fl&4)?1:0)|((fl&2)?2:0));
+ }}
+ leb(&datas,loads+2);for(U i=0;i<np;i++){B *h=c.image+ph+i*ps;if(rd(h,4)==1)data(&datas,rd(h+16,8),c.image+rd(h+8,8),rd(h+32,8));}
+ data(&datas,0x2000000,c.blockid,span*4);data(&datas,0x5000000,permissions,32768);section(&m,11,&datas);
  if(s->variant==5)return wasm_write_text(s,&m,path);
  if(s->variant==9){Buf component=buffer(s);bytes(&component,wasm_component_prefix,sizeof(wasm_component_prefix));section(&component,1,&m);bytes(&component,wasm_component_suffix,sizeof(wasm_component_suffix));return s->write(path,(U)component.data,component.n);}
  return s->write(path,(U)m.data,m.n);
