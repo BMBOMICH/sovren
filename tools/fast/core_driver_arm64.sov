@@ -39,10 +39,7 @@ copy dst p:
   n: length(p)
   if n < 0
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(dst,i,peek_byte(p,i))
-    i: i + 1
+  dummy: driver_copy_tail(dst,p,n + 1)
   return n
 
 parent p n:
@@ -83,10 +80,7 @@ exec_path out capacity argc argv:
       n: length(value)
       if n <= 0 or n >= capacity
         return 0 - 1
-      i: 0
-      as long as i <= n
-        poke_byte(out,i,peek_byte(value,i))
-        i: i + 1
+      dummy: driver_copy_tail(out,value,n + 1)
       return n
     p: p + 16
     count: count + 1
@@ -246,8 +240,8 @@ default_target:
 select_target target:
   if equal(target,"linux/arm64") is 1 or equal(target,"linux-arm64") is 1
     pack_name: "sovren-backend-arm64.pack"
-    pack_hash: "9a021aa0317360b81ebd379d5bc53e0492a019a2b6ed57b36babd6de158e3146"
-    pack_size: 944192
+    pack_hash: "a3e699316191006763c2ea331a1cab0a62db9983a3aac94efde20c9c2dbb4e66"
+    pack_size: 958680
     return 1
 self_cwd out capacity:
   n: syscall(17,out,capacity,0,0,0,0)
@@ -359,27 +353,17 @@ bid_bytes data n out:
     poke_i32(st, 28, 1541459225)
     bid_kinit()
     p3bh_hw: hw_sha_have()
-    p3bh_at: 0
-    as long as p3bh_at < blocks
-      p3bh_n: blocks - p3bh_at
-      if p3bh_n > 1024
-        p3bh_n: 1024
-      if p3bh_hw is 1
-        hw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      if not
-        sw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      p3bh_at: p3bh_at + p3bh_n
+    if p3bh_hw is 1
+      hw_sha256(st,data,blocks,bid_k32)
+    if not
+      sw_sha256(st,data,blocks,bid_k32)
     if p3bh_hw is 1
       hw_sha256(st,buf,tot / 64,bid_k32)
     if not
       sw_sha256(st,buf,tot / 64,bid_k32)
     i: 0
-    as long as i < 8
-        w: peek_i32(st, i * 4)
-        poke_byte(out, i * 4, band(w / 16777216, 255))
-        poke_byte(out, i * 4 + 1, band(w / 65536, 255))
-        poke_byte(out, i * 4 + 2, band(w / 256, 255))
-        poke_byte(out, i * 4 + 3, band(w, 255))
+    as long as i < 32
+        poke_byte(out,i,peek_byte(st,(i / 4) * 4 + 3 - i % 4))
         i: i + 1
     return out
 

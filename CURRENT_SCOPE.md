@@ -1,5 +1,54 @@
 # Current verification scope
 
+## December 7 coordinated promotion checkpoint
+
+The maintained compiler at `bba4bcf` is now promoted into the registered
+fleet. Thirty-seven target engines were rebuilt; `operating-systems/menuetos`
+and `windows/store` retain their existing bytes because no maintained builder
+is available. They are not represented as rebuilt from current source.
+The Linux backend is 1,139,976 bytes, SHA-256
+`5fb3ef28ff0aee1079027bba26b7428959c64e123169e017c0ec3abbd6d2699c`.
+The Linux x64, ARM64 and Windows core sizes are 90,184 / 99,848 / 86,016 bytes.
+The ARM64 limit was repaired by consolidating loader copy loops, removing
+compiler-only hash chunk orchestration and sharing digest serialization.
+Full pack SHA-256 and both hardware/software paths remain present. All three
+cores satisfy the unchanged 100,000-byte ceiling. Driver/registry/library/
+release pins and the baseline artifact lock were refreshed together once.
+
+Targeted promoted qualification passes 17/17 checks without input drift,
+including installers 19/19, P2.10 (16,640 exact bitcasts, 257 exact AXPY
+results and matmul_f64), and all three local SovrenOS checks. Linux x64,
+ARM64/QEMU and native Windows each pass 233/233 conformance. The Windows
+native package check passes 6/6, its installed CLI gate passes, and its
+core/backend each reproduce through three identical generations. All ten
+registered Wasm profiles pass 137/137 module/generic/thread/semantic cases.
+All twelve Apple profiles pass 137 compile/refusal controls, 83 structural
+Mach-O images and four Linux/QEMU instruction controls each; these local
+checks do not claim Apple kernel execution. The fresh fleet ledger is 39/39
+emit/load with 13/13 available execution rows; 26 rows name other required
+runners. BSD 233/233 and native Apple CI receipts at `e13e25d` remain
+historical evidence until CI runs the promoted commit.
+
+The current library population is 230 direct imports plus 18 explicitly
+classified nonportable facades (248/248); both ISA public-surface audits
+pass 230/230. All 498 transitive library sources are pinned, and all registry
+checks pass. The suite file ceiling/literal-population checks pass. The
+retained workload population is still 80/87: seven missing/retired historical
+sources fail. This does not close the historical 131/155 population.
+The repository-root runtime.sov is absent; active mirrors use tools/fast/rt.sov,
+and stale builders refuse before reaching their historical root reads.
+The guarded-page BTI pair passes under explicitly labelled QEMU emulation.
+
+Release acceptance remains open. One fresh same-sweep measurement gives
+57/64 domain predicates: HTTP64 passes, while five atomic timings, LZ4 random
+and HTTP 1 MiB fail their unchanged ceilings. Packaged hello compilation is
+3.310 ms (limit 0.600 ms); self-build is 39.478 ms versus the assembler's
+2.948 ms (13.390x), and four-worker speedup is 1.907x (required 3.5x).
+No timing threshold, workload or compiler performance experiment was changed.
+No final full master/sweep, RC acceptance, exact-head CI success or merge is
+claimed. Raw commands, samples, inventories, source-recovery failures and
+receipts are in `evidence/final-completion/current-validation/promoted-closeout-20261207/`.
+
 ## December 7 completion work in progress
 
 The dead-branch pass now leaves its scratch stream untouched until the first

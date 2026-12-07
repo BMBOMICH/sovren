@@ -39,10 +39,7 @@ copy dst p:
   n: length(p)
   if n < 0
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(dst,i,peek_byte(p,i))
-    i: i + 1
+  dummy: driver_copy_tail(dst,p,n + 1)
   return n
 
 parent p n:
@@ -80,10 +77,7 @@ exec_path out capacity argc argv:
     absolute: 1
   if absolute is not 1
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(out,i,peek_byte(value,i))
-    i: i + 1
+  dummy: driver_copy_tail(out,value,n + 1)
   return n
 # Find one installation, then fail closed within it. A missing selected pack
 # never causes a search of PATH, user configuration, or another installation.
@@ -239,8 +233,8 @@ default_target:
 select_target target:
   if equal(target,"windows") is 1 or equal(target,"windows-x64") is 1 or equal(target,"win-x64") is 1
     pack_name: "sovren-backend-win-x64.pack"
-    pack_hash: "e7b5c77cdfaf218fec760a4c6da2c621c79e45f6cdcb65e97305e7968c8d5d96"
-    pack_size: 1268224
+    pack_hash: "4e52bbda51efd79582d98bfa2db43788f1c8b7943a18345573c548a4a9caac5f"
+    pack_size: 1331200
     return 1
 self_cwd out capacity:
   poke_byte(out,0,46)
@@ -292,27 +286,17 @@ bid_bytes data n out:
     poke_i32(st, 28, 1541459225)
     bid_kinit()
     p3bh_hw: hw_sha_have()
-    p3bh_at: 0
-    as long as p3bh_at < blocks
-      p3bh_n: blocks - p3bh_at
-      if p3bh_n > 1024
-        p3bh_n: 1024
-      if p3bh_hw is 1
-        hw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      if not
-        sw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      p3bh_at: p3bh_at + p3bh_n
+    if p3bh_hw is 1
+      hw_sha256(st,data,blocks,bid_k32)
+    if not
+      sw_sha256(st,data,blocks,bid_k32)
     if p3bh_hw is 1
       hw_sha256(st,buf,tot / 64,bid_k32)
     if not
       sw_sha256(st,buf,tot / 64,bid_k32)
     i: 0
-    as long as i < 8
-        w: peek_i32(st, i * 4)
-        poke_byte(out, i * 4, band(w / 16777216, 255))
-        poke_byte(out, i * 4 + 1, band(w / 65536, 255))
-        poke_byte(out, i * 4 + 2, band(w / 256, 255))
-        poke_byte(out, i * 4 + 3, band(w, 255))
+    as long as i < 32
+        poke_byte(out,i,peek_byte(st,(i / 4) * 4 + 3 - i % 4))
         i: i + 1
     return out
 

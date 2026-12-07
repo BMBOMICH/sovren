@@ -1,5 +1,15 @@
-mp_tls_cell: 0
 p5_dynamic: 0
+am_enabled: 0
+am_files: 0
+am_aliases: 0
+am_alias_n: 0
+am_table: 0
+am_bounds: 0
+am_bound_n: 0
+am_root: 0
+am_source_n: 0
+am_alias_cap: 2048
+am_bound_cap: 256
 arm_ex_type: 0
 pw_addr: 0
 P3_ENUMCAP: 64
@@ -1169,14 +1179,25 @@ sym_probe p n add:
     probe: probe + 1
   return 0
 sym_intern p n:
+  if am_enabled is 1
+    return am_resolve(p,n,1)
   return sym_probe(p,n,1)
 sym_find p n:
+  if am_enabled is 1
+    return am_resolve(p,n,0)
   return sym_probe(p,n,0)
 kind_of id:
   return peek_byte(n_kinds,id)
 # N08: copy the interned name of `id` to dst, returning the byte count.  Only
 # the diagnostic path pays the linear scan over the bounded symbol table.
 sym_text id dst:
+  if am_enabled is 1
+    i: 0
+    as long as i <= TAB_MASK
+      row: am_table + i * 32
+      if peek_i32(row,16) is id
+        return copy_str(peek_i64(row,0),peek_i32(row,8),dst)
+      i: i + 1
   i: 0
   as long as i <= TAB_MASK
     base: i * 16
@@ -2010,6 +2031,10 @@ source_lines p n st g:
         if c is 117 and f + 3 <= le
           if kw_at(p,f,"use",3) is 1
             psc: bor(psc,1)
+        if c is 109 and f is lo and f + 3 <= le
+          if kw_at(p,f,"mod",3) is 1
+            psc: bor(psc,1)
+            am_enabled: 1
         if f is lo
           dummy: line_hdr(p,lo,le)
       if bad is 0
@@ -2443,6 +2468,9 @@ fwd_chain tp:
     pass: pass + 1
   return 0
 expand root bn:
+  am_files: p3_region(0,0,64)
+  am_aliases: p3_region(0,0,65536)
+  am_table: p3_region(0,0,(TAB_MASK + 1) * 32)
   # Expanded bytes live away from compiler metadata and root mappings.
   view: syscall(9, 0, INPUT_LEN, 3, 34, 0 - 1, 0)
   if view < 0
@@ -2510,6 +2538,11 @@ expand root bn:
         if c0 is 117
           if kw_at(bp, q, "use", 3) is 1 
                hit: 2
+        if c0 is 109 and ind is 0
+          if kw_at(bp,q,"mod",3) is 1
+            hit: 3
+            if am_enabled is 0
+              am_enabled: 1
       if hit is 0
         if root_marked is 0
           if top is 0
@@ -2551,6 +2584,15 @@ expand root bn:
               sug_kind: 3
             sug_n: sug_n + 1
             bad: 1
+        if hit is 3
+          saw_use: 1
+          ns: skip_at(bp,q + 3,le)
+        name_end: ns
+        as long as name_end < le
+          nc: peek_byte(bp,name_end)
+          if is_sp(nc) is 1 or nc is 35
+            leave
+          name_end: name_end + 1
         if hit is not 0
           dummy: p3_file_room()
           if bad != 0
@@ -2562,14 +2604,27 @@ expand root bn:
             if not
               d: dir_of(fpath_tab + fi * 320, path_len(fpath_tab + fi * 320), tp)
               file_of(bp + ns, tp, d)
-          if hit > 1
+          if hit is 2
             # The prefix length is not a constant any more: N26 makes it an
             # exe-relative path, and the old 24-byte cap silently truncated it.
             st: cat_lit(libprefix, path_len(libprefix), tp, 0)
             st: file_of(bp + ns, tp, st)
             st: cat_lit(libsuffix, 8, tp, st)
             poke_byte(tp,st,0)
-          dummy: fwd_chain(tp)
+          if hit is 3
+            st: dir_of(fpath_tab + fi * 320,path_len(fpath_tab + fi * 320),tp)
+            if st + name_end - ns + 5 >= 320
+              bad: 42
+              return 0
+            st: file_of(bp + ns,tp,st)
+            if name_end - ns < 4
+              st: cat_lit(".sov",4,tp,st)
+            if not
+              if str_eq(bp + name_end - 4,".sov",4) is 0
+                st: cat_lit(".sov",4,tp,st)
+            poke_byte(tp,st,0)
+          if hit is 2
+            dummy: fwd_chain(tp)
           found: 0
           found_i: 0
           i: 0
@@ -2579,6 +2634,11 @@ expand root bn:
                  found_i: i
             i: i + 1
           if found is 1
+            if hit > 1
+              if peek_byte(am_files,found_i) is not hit - 2
+                bad: 1
+                return 0
+              dummy: am_alias_add(peek_byte(frame_mod,fi),found_i,bp + ns,name_end - ns)
             if hit is 1 
                  bad: 40
             if hit > 1
@@ -2611,6 +2671,9 @@ expand root bn:
               bad: 45
             if bad is 0
               new_i: exp_nf
+              if hit > 1
+                poke_byte(am_files,new_i,hit - 2)
+                dummy: am_alias_add(peek_byte(frame_mod,fi),new_i,bp + ns,name_end - ns)
               dummy: mod_base(tp,mod_name + new_i * 64,0)
               poke_i64(flen_tab,exp_nf * 8,m)
               poke_i64(stk_f,exp_sp * 8,exp_nf)
@@ -2632,6 +2695,7 @@ expand root bn:
                  poke_i64(stk_p,top * 8,le + 1)
   if bad is 0
     dummy: canonical_modules()
+    am_source_n: exp_out
     m: load_into(rtpath, fbuf_tab, 3145727)
     if m > 0
       span_cp(fbuf_tab, 0, m)
@@ -2673,6 +2737,178 @@ word_len q n:
          return i
     i: i + 1
   return i
+am_rank file:
+  i: 0
+  as long as i < exp_nf
+    if peek_byte(mod_order,i) is file
+      return i
+    i: i + 1
+  return 255
+am_private rank:
+  if am_enabled is 0 or rank is 255
+    return 0
+  return peek_byte(am_files,peek_byte(mod_order,rank))
+am_owner pointer:
+  if am_enabled is 0 or am_bounds is 0
+    return cur_mod
+  if pointer < src or pointer >= src + am_source_n
+    return 255
+  at: pointer - src
+  lo: 0
+  hi: am_bound_n
+  as long as lo + 1 < hi
+    middle: (lo + hi) / 2
+    if peek_i64(am_bounds,middle * 16) <= at
+      lo: middle
+    if not
+      hi: middle
+  return peek_i64(am_bounds,lo * 16 + 8)
+am_prepare n:
+  am_bounds: p3_region(0,0,am_bound_cap * 16)
+  am_root: am_rank(0)
+  poke_i64(am_bounds,0,0)
+  poke_i64(am_bounds,8,am_root)
+  am_bound_n: 1
+  p: 0
+  as long as p < am_source_n
+    e: line_end(p,n)
+    if p + 2 < e and peek_byte(src,p) is 35 and peek_byte(src,p + 1) is 64
+      if am_bound_n >= am_bound_cap
+        am_bounds: p3_region(am_bounds,am_bound_cap * 16,am_bound_cap * 32)
+        am_bound_cap: am_bound_cap * 2
+      poke_i64(am_bounds,am_bound_n * 16,p)
+      poke_i64(am_bounds,am_bound_n * 16 + 8,num_at(p + 2,e))
+      am_bound_n: am_bound_n + 1
+    p: e + 1
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    poke_i64(row,0,am_rank(peek_i64(row,0)))
+    poke_i64(row,8,am_rank(peek_i64(row,8)))
+    i: i + 1
+  return 0
+am_alias_add owner target p n:
+  first: 0
+  i: 0
+  as long as i < n
+    if peek_byte(p,i) is 47
+      first: i + 1
+    i: i + 1
+  if n - first > 4 and str_eq(p + n - 4,".sov",4) is 1
+    n: n - 4
+  p: p + first
+  n: n - first
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    if peek_i64(row,0) is owner and peek_i64(row,24) is n
+      if str_eq(peek_i64(row,16),p,n) is 1
+        if peek_i64(row,8) is not target
+          bad: 1
+        return 0
+    i: i + 1
+  if n <= 0
+    bad: 1
+    return 0
+  if am_alias_n >= am_alias_cap
+    am_aliases: p3_region(am_aliases,am_alias_cap * 32,am_alias_cap * 64)
+    am_alias_cap: am_alias_cap * 2
+  row: am_aliases + am_alias_n * 32
+  poke_i64(row,0,owner)
+  poke_i64(row,8,target)
+  poke_i64(row,16,p)
+  poke_i64(row,24,n)
+  am_alias_n: am_alias_n + 1
+  return 0
+am_alias_in owner p n:
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    if peek_i64(row,0) is owner and peek_i64(row,24) is n
+      if str_eq(peek_i64(row,16),p,n) is 1
+        return peek_i64(row,8)
+    i: i + 1
+  return 0 - 1
+am_word_len q n:
+  count: word_len(q,n)
+  if am_enabled is 0 or count is 0 or q + count >= n
+    return count
+  if peek_byte(src,q + count) is not 46
+    return count
+  if loc_find(src + q,count) >= 0
+    return count
+  if am_alias_in(am_owner(src + q),src + q,count) < 0
+    return count
+  as long as q + count < n and peek_byte(src,q + count) is 46
+    part: word_len(q + count + 1,n)
+    if part is 0
+      return count
+    count: count + 1 + part
+  return count
+am_probe p n owner add:
+  slot: band(id_hash(p,n) + owner * 131,TAB_MASK)
+  probe: 0
+  as long as probe <= TAB_MASK
+    row: am_table + band(slot + probe,TAB_MASK) * 32
+    length: peek_i32(row,8)
+    if length is 0
+      if add is 0
+        return 0
+      if nsym >= 4095
+        bad: 65
+        bad_at: epos
+        return 0
+      nsym: nsym + 1
+      poke_i64(row,0,p)
+      poke_i32(row,8,n)
+      poke_i32(row,12,owner)
+      poke_i32(row,16,nsym)
+      poke_byte(id_sov,nsym,is_sov(p,n))
+      return nsym
+    if length is n and peek_i32(row,12) is owner
+      if str_eq(peek_i64(row,0),p,n) is 1
+        return peek_i32(row,16)
+    probe: probe + 1
+  bad: 65
+  return 0
+am_resolve p n add:
+  if n <= 0
+    return 0
+  if is_sov(p,n) is 1
+    return am_probe(p,n,255,add)
+  owner: am_owner(p)
+  rank: owner
+  start: 0
+  i: 0
+  dotted: 0
+  as long as i < n
+    if peek_byte(p,i) is 46
+      rank: am_alias_in(rank,p + start,i - start)
+      if rank < 0
+        bad: 1
+        return 0
+      dotted: 1
+      start: i + 1
+    i: i + 1
+  if dotted is 1
+    id: am_probe(p + start,n - start,rank,add)
+    if id is 0 and am_private(rank) is 0
+      id: am_probe(p + start,n - start,255,0)
+    if id > 0 and peek_byte(n_priv,id) is 1 and peek_byte(n_mod,id) is not owner
+      bad: 1
+      return 0
+    return id
+  if am_private(owner) is 1
+    id: am_probe(p,n,owner,0)
+    if id > 0
+      return id
+    # Declarations and forward calls inside an explicit module share a key.
+    if add is 1
+      return am_probe(p,n,owner,1)
+  id: am_probe(p,n,255,0)
+  if id > 0 or add is 0
+    return id
+  return am_probe(p,n,255,1)
 # literal compare vs constant
 kw_is q lit n:
   i: 0
@@ -3890,15 +4126,21 @@ sqrt_code_arm:
   emit4(2657484800)                 # fmov x0,d0
   return 0
 popcnt_arm:
+  # The row stream has no bit-count opcode; preserve this emitted result.
+  hi: 1
   emit4(2657550336)                 # fmov d0,x0
   emit4(237000704)                  # cnt v0.8b,v0.8b
   emit4(774912000)                  # uaddlv h0,v0.8b
   emit4(235027456)                  # umov w0,v0.h[0]
   return 0
 clz_arm:
+  # The row stream has no bit-count opcode; preserve this emitted result.
+  hi: 1
   emit4(3670020096)                 # clz x0,x0
   return 0
 ctz_arm:
+  # The row stream has no bit-count opcode; preserve this emitted result.
+  hi: 1
   emit4(3670016000)                 # rbit x0,x0
   emit4(3670020096)                 # clz x0,x0
   return 0
@@ -4680,12 +4922,12 @@ primary:
     mov_imm(0)
     return 0
   wp: ep
-  wl: word_len(ep, eend)
+  wl: am_word_len(ep, eend)
   ep: ep + wl
   epos: wp
   if kw_is(wp, "addr_of", 7) is 1
     eskip()
-    w2: word_len(ep, eend)
+    w2: am_word_len(ep, eend)
     addr_name(ep, w2)
     ep: ep + w2
     return 0
@@ -5176,16 +5418,25 @@ do_call wp wl:
   if kw_is(wp,"tls_base",8) is 1
     dummy: one_args_empty()
     hi: 1
-    dummy: rf_emit(0,mp_tls_data())
-    dummy: a64_ldr_x(0,0,0)
+    a64_sub_imm(31,31,32)
+    a64_str_x(8,31,0)
+    a64_str_x(30,31,8)
+    emit4(3577430536)
+    a64_str_x(8,31,16)
+    a64_num_x(8,65538)
+    dummy: mp_syscall()
+    a64_ldr_x(8,31,16)
+    emit4(3575333384)
+    a64_ldr_x(8,31,0)
+    a64_ldr_x(30,31,8)
+    a64_add_imm(31,31,32)
     tx_type: 0
     return 0
   if kw_is(wp,"tls_set",7) is 1
     dummy: one_args()
     hi: 1
-    dummy: rf_emit(10,mp_tls_data())
-    dummy: a64_str_x(0,10,0)
-    dummy: a64_num_x(0,0)
+    a64_num_x(8,65542)
+    dummy: mp_syscall()
     tx_type: 0
     return 0
   if kw_is(wp,"thread_start",12) is 1
@@ -5383,7 +5634,7 @@ is_text q lim:
   # so the type bit must agree or `print t` printed the address (N13/N40).
   if kw_is(a, "as", 2) is 1 
        return 1
-  wl: word_len(a, lim)
+  wl: am_word_len(a, lim)
   if wl is 0 
        return 0
   r: skip_space(a + wl, lim)
@@ -5410,7 +5661,7 @@ is_text q lim:
 # N31: the enum owner (id+1) of a declaration initializer or variable.
 enum_of q lim:
   a: skip_space(q,lim)
-  wl: word_len(a,lim)
+  wl: am_word_len(a,lim)
   if wl is 0 
        return 0
   s: loc_find(src + a, wl)
@@ -5639,7 +5890,7 @@ st_defer q lim:
     bad: 49
   if kw_is(a,"leave",5) is 1 or kw_is(a,"stop",4) is 1 or kw_is(a,"unsafe",6) is 1 or kw_is(a,"secret",6) is 1
     bad: 49
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   r: skip_space(a + n,lim)
   if peek_byte(src,r) is 58
     existing: loc_find(src + a,n)
@@ -5758,12 +6009,12 @@ st_match q lim:
           if mxo_count >= 64
             bad: 1
             return lim
-          mxo_w: word_len(mxo_q,mxo_e)
+          mxo_w: am_word_len(mxo_q,mxo_e)
           mxo_r: skip_space(mxo_q + mxo_w,mxo_e)
           mxo_bind: mxo_r
           mxo_bn: 0
           if peek_byte(src,mxo_r) is not 58
-            mxo_bn: word_len(mxo_r,mxo_e)
+            mxo_bn: am_word_len(mxo_r,mxo_e)
             mxo_r: skip_space(mxo_r + mxo_bn,mxo_e)
           poke_i64(mxo_as,mxo_count * 48 + 32,mxo_bind)
           poke_i64(mxo_as,mxo_count * 48 + 40,mxo_bn)
@@ -5836,7 +6087,7 @@ st_match q lim:
   as long as mxo_j < mxo_count
     if mxo_j is not mxo_catch
       mxo_q: peek_i64(mxo_as,mxo_j * 48)
-      mxo_id: sym_find(src + mxo_q,word_len(mxo_q,slen))
+      mxo_id: sym_find(src + mxo_q,am_word_len(mxo_q,slen))
       if mxo_owner > 0
         if ge_owner(mxo_id,mxo_owner) is 0
           bad: 1
@@ -6043,7 +6294,14 @@ raw_builtin p n:
     return 1
   return 0
 raw_node p n:
+  if am_enabled is 1
+    identity: sym_intern(p,n)
+    if identity > 0
+      p: identity
+      n: 0 - 1
   h: band(dce_slot(p,n),32767)
+  if n is 0 - 1
+    h: band(p * 131,32767)
   tries: 0
   as long as tries < 32768
     b: raw_state + h * 24
@@ -6051,8 +6309,13 @@ raw_node p n:
       poke_i64(b,0,p)
       poke_i64(b,8,n)
       return h
-    if peek_i64(b,8) is n and str_eq(peek_i64(b,0),p,n) is 1
-      return h
+    if peek_i64(b,8) is n
+      if n is 0 - 1
+        if peek_i64(b,0) is p
+          return h
+      if not
+        if str_eq(peek_i64(b,0),p,n) is 1
+          return h
     h: band(h + 1,32767)
     tries: tries + 1
   bad: 68
@@ -6093,7 +6356,9 @@ raw_analyze n:
         owner: 0 - 1
         if kw_is(q,"private",7) is 1
           q: skip_space(q + 7,le)
-        wl: word_len(q,le)
+        if kw_is(q,"pub",3) is 1
+          q: skip_space(q + 3,le)
+        wl: am_word_len(q,le)
         r: q + wl
         as long as r < le and peek_byte(src,r) is not 58
           r: r + 1
@@ -6113,7 +6378,7 @@ raw_analyze n:
             if c is 34 or c is 39
               i: quote_end(i,le) + 1
             if not
-              wl: word_len(i,le)
+              wl: am_word_len(i,le)
               if wl > 0
                 r: skip_space(i + wl,le)
                 if kw_is(i,"unsafe",6) is 1 or kw_is(i,"addr_of",7) is 1 or kw_is(i,"wipe",4) is 1
@@ -6157,7 +6422,16 @@ raw_analyze n:
 sec_node owner q n add:
   if sec_state is 0
     return 0
+  # Global keys use the same module identity as calls. Keep each declaration's
+  # source offset in the record: parameter and local owners still depend on it.
+  if owner is 0 and am_enabled is 1
+    identity: sym_intern(src + q,n)
+    if identity < 1
+      return 0
+    owner: 0 - identity
   h: band(dce_slot(src + q,n) + owner * 33,32767)
+  if owner < 0
+    h: band((0 - owner) * 131,32767)
   tries: 0
   as long as tries < 32768
     b: sec_state + 4096 + h * 48
@@ -6168,8 +6442,10 @@ sec_node owner q n add:
       poke_i64(b,8,n)
       poke_i64(b,16,owner)
       return b
-    if peek_i64(b,8) is n
-      if peek_i64(b,16) is owner
+    if peek_i64(b,16) is owner
+      if owner < 0
+        return b
+      if peek_i64(b,8) is n
         if str_eq(src + peek_i64(b,0) - 1,src + q,n) is 1
           return b
     h: band(h + 1,32767)
@@ -6235,7 +6511,7 @@ sec_expr owner q lim:
         index_depth: index_depth + 1
       if c is 93 and index_depth > 0
         index_depth: index_depth - 1
-      wl: word_len(i,lim)
+      wl: am_word_len(i,lim)
       if wl is 0
         i: i + 1
       if not
@@ -6270,10 +6546,10 @@ sec_expr owner q lim:
                   if sec_expr(owner,arg,j) is 1
                     args_secret: 1
                     if pp > 0 and pp < pend
-                      pn: word_len(pp,pend)
+                      pn: am_word_len(pp,pend)
                       dummy: sec_set(sec_node(peek_i64(callee,0),pp,pn,1))
                   if pp > 0 and pp < pend
-                    pp: skip_space(pp + word_len(pp,pend),pend)
+                    pp: skip_space(pp + am_word_len(pp,pend),pend)
                     if peek_byte(src,pp) is 44
                       pp: skip_space(pp + 1,pend)
                   arg: j + 1
@@ -6329,7 +6605,9 @@ sec_walk n mode:
         task: 0
         if kw_is(q,"private",7) is 1
           q: skip_space(q + 7,le)
-        wl: word_len(q,le)
+        if kw_is(q,"pub",3) is 1
+          q: skip_space(q + 3,le)
+        wl: am_word_len(q,le)
         # Type/trait headers are not executable task names. Treating each
         # "struct" as one shared callee falsely rejects independent types
         # whenever a separate task owns a secret.
@@ -6378,7 +6656,7 @@ sec_walk n mode:
           if kw_is(q,"secret",6) is 1
             explicit: 1
             q: skip_space(q + 6,le)
-          wl: word_len(q,le)
+          wl: am_word_len(q,le)
           r: skip_space(q + wl,le)
           if wl > 0 and r < le and peek_byte(src,r) is 58
             b: sec_node(0,q,wl,0)
@@ -6429,7 +6707,7 @@ sec_analyze n:
         q: skip_space(q + 5,le)
       if kw_is(q,"secret",6) is 1
         sq: skip_space(q + 6,le)
-        sn: word_len(sq,le)
+        sn: am_word_len(sq,le)
         sc: skip_space(sq + sn,le)
         if sn > 0 and sc < le and peek_byte(src,sc) is 58
           present: 1
@@ -6465,7 +6743,7 @@ sec_local q n:
 # evaluating a replacement, so rejected writes have no emitted side effects.
 st_immutable q lim:
   a: skip_space(q + 9,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   r: skip_space(a + n,lim)
   if n < 1 or r >= lim or peek_byte(src,r) is not 58 or loc_find(src + a,n) >= 0 or sym_find(src + a,n) > 0
     bad: 1
@@ -6592,7 +6870,7 @@ st_secret q lim:
   if af_task is 1
     return tx_error()
   a: skip_space(q + 6, lim)
-  wl: word_len(a, lim)
+  wl: am_word_len(a, lim)
   if wl is 0
     bad_at: a
     bad: 1
@@ -6784,7 +7062,7 @@ stmt_at q lim:
   c: peek_byte(src,q)
   if c is 35 
        return lim
-  wl: word_len(q, lim)
+  wl: am_word_len(q, lim)
   if wl is 0 
        return q + 1
   if kw_is(q,"try",3) is 1
@@ -7263,7 +7541,7 @@ open_task q wl np_pos colon ln:
   i: 0
   a: skip_space(np_pos, colon)
   as long as a < colon
-    pw: word_len(a, colon)
+    pw: am_word_len(a, colon)
     if pw > 0
       if i >= 7
         bad: 37
@@ -8366,7 +8644,7 @@ lir_a_ret cs:
 lower_ir_arm64:
   if stop_seen is not 0
     return 0
-  lao_wl: word_len(task_src,slen)
+  lao_wl: am_word_len(task_src,slen)
   if is_sov(src + task_src,lao_wl) is 1
     return 0
   if hc_at is not 0
@@ -9457,7 +9735,7 @@ cprimary:
       return v2
   if is_wordc(c) is 1
     wp: cep
-    wl: word_len(cep, cend)
+    wl: am_word_len(cep, cend)
     cep: cep + wl
     id: sym_find(src + wp, wl)
     if id > 0
@@ -9473,7 +9751,7 @@ ceval q lim:
 top_line q lim ln:
   tx_state: band(tx_state,0 - 65536)
   dummy: gp_close()
-  task_private: 0
+  task_private: am_private(am_owner(src + q))
   gp_open: 0
   ge_open: 0
   if enum_open is 1 
@@ -9492,6 +9770,9 @@ top_line q lim ln:
   if kw_is(q, "private", 7) is 1
     task_private: 1
     q: skip_space(q + 7, lim)
+  if kw_is(q,"pub",3) is 1
+    task_private: 0
+    q: skip_space(q + 3,lim)
   af_pending: 0
   if kw_is(q,"async",5) is 1
     dummy: close_task()
@@ -9503,10 +9784,7 @@ top_line q lim ln:
   if kw_is(q,"extern",6) is 1
     dummy: close_task()
     return ff_decl(q,lim)
-  if kw_is(q,"pub",3) is 1
-    task_private: 0
-    q: skip_space(q + 3,lim)
-  wl: word_len(q, lim)
+  wl: am_word_len(q, lim)
   if wl is 0 
        return 0
   if tx_reserved(q,wl) is 1
@@ -9531,7 +9809,7 @@ top_line q lim ln:
     return tx_struct_open(q,lim,ln)
   if kw_is(q,"enum",4) is 1
     generic_name: skip_space(q + 4,lim)
-    generic_after: skip_space(generic_name + word_len(generic_name,lim),lim)
+    generic_after: skip_space(generic_name + am_word_len(generic_name,lim),lim)
     if peek_byte(src,generic_after) is 91
       dummy: close_task()
       return ge_header(generic_name,generic_after,lim,ln)
@@ -9542,7 +9820,7 @@ top_line q lim ln:
     p3_enum_room()
     enum_id: enum_n
     ename: skip_space(q + 4,lim)
-    enw: word_len(ename,lim)
+    enw: am_word_len(ename,lim)
     er: skip_space(ename + enw,lim)
     if enw < 1 or peek_byte(src,er) is not 58 or skip_space(er + 1,lim) is not lim
       return tx_error()
@@ -9747,6 +10025,8 @@ dce_scan n:
     if fl is 112
       if kw_at(src,p,"private",7) is 1
         k: skip_space(p + 7,line_end(p,n))
+      if kw_at(src,p,"pub",3) is 1
+        k: skip_space(p + 3,line_end(p,n))
     eol: 0
     as long as k < n
       c: peek_byte(src, k)
@@ -10043,7 +10323,7 @@ arm_frontend_install:
   if arm_frontend_match(af_source_lf,"source_lf p lo n:\n  as long as lo + 8 <= n\n    w: bxor(peek_i64(p,lo),723401728380766730)\n    if band(band(wrap_sub(w,72340172838076673),bxor(w,0 - 1)),9259542123273814144) is not 0\n      leave\n    lo: lo + 8\n  as long as lo < n\n    if peek_byte(p,lo) is 10\n      return lo\n    lo: lo + 1\n  return n\nsource_maybe_sugar p q z:\n",326) is not 1
     return 0
   af_word_len: sym_find("word_len",8)
-  if arm_frontend_match(af_word_len,"word_len q n:\n  i: 0\n  as long as q + i < n\n    if peek_byte(cls,peek_byte(src,q + i)) is not 1 \n         return i\n    i: i + 1\n  return i\n# literal compare vs constant\nkw_is q lit n:\n",184) is not 1
+  if arm_frontend_match(af_word_len,"word_len q n:\n  i: 0\n  as long as q + i < n\n    if peek_byte(cls,peek_byte(src,q + i)) is not 1 \n         return i\n    i: i + 1\n  return i\nam_rank file:\n",153) is not 1
     return 0
   af_kw_is: sym_find("kw_is",5)
   if arm_frontend_match(af_kw_is,"kw_is q lit n:\n  i: 0\n  as long as i < n\n    if peek_byte(src,q + i) != peek_byte(lit,i) \n         return 0\n    i: i + 1\n  if is_wordc(peek_byte(src,q + n)) is 1 \n       return 0\n  return 1\nnum_at q n:\n",202) is not 1
@@ -10424,7 +10704,7 @@ body_line q lim:
   if enum_open is 1
     if q < lim
       if peek_byte(src,q) is not 35
-        wl: word_len(q,lim)
+        wl: am_word_len(q,lim)
         if wl > 0
           if enum_vcnt >= 0
             id: sym_intern(src + q, wl)
@@ -11451,12 +11731,15 @@ write_image_fd fd csz dsz:
   da_size: dd
   da_mem: band(dd + MP_PAGE - 1,0 - MP_PAGE)
   lk: da + da_mem
-  npages: lk / 4096
+  bind_buf: arena + 500032
+  bind_n: mp_bind(bind_buf)
+  sigoff: band(lk + bind_n + 15,0 - 16)
+  npages: (sigoff + 4095) / 4096
   cdlen: 96 + npages * 32
   siglen: cdlen + 20
-  lk_size: siglen
-  lk_mem: band(siglen + MP_PAGE - 1,0 - MP_PAGE)
-  total: lk + siglen
+  lk_size: sigoff - lk + siglen
+  lk_mem: band(lk_size + MP_PAGE - 1,0 - MP_PAGE)
+  total: sigoff + siglen
   img: syscall(9,0,total,3,34,0 - 1,0)
   if img < 0
     return 1
@@ -11473,9 +11756,11 @@ write_image_fd fd csz dsz:
     poke_i64(img,216,lk)
     poke_i64(img,224,lk_size)
     poke_i64(img,344,co)
+    poke_i32(img,376,lk)
+    poke_i32(img,380,bind_n)
     poke_i32(img,416,lk)
     poke_i32(img,424,lk)
-    poke_i32(img,544,lk)
+    poke_i32(img,544,sigoff)
     poke_i32(img,548,siglen)
   if dd > 0
     dummy: mp_hex(img + 0, "cffaedfe0c00000100000000020000000c00000050020000850020010000000019000000480000005f5f504147455a45524f00000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000019000000480000005f5f544558540000000000000000000000000000000000000000000000000000000000000000000000000000000000000500000005000000000000000000000019000000480000005f5f444154410000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000003000000", 480)
@@ -11494,9 +11779,11 @@ write_image_fd fd csz dsz:
     poke_i64(img,288,lk)
     poke_i64(img,296,lk_size)
     poke_i64(img,416,co)
+    poke_i32(img,448,lk)
+    poke_i32(img,452,bind_n)
     poke_i32(img,488,lk)
     poke_i32(img,496,lk)
-    poke_i32(img,616,lk)
+    poke_i32(img,616,sigoff)
     poke_i32(img,620,siglen)
   k: 0
   as long as k < rf_n
@@ -11508,13 +11795,14 @@ write_image_fd fd csz dsz:
     word: a64_get32(rpos + 4)
     a64_put32(rpos + 4,band(word,4290774015) + band(da + roff,4095) * 1024)
     k: k + 1
-  dummy: copy_str(code,csz,img + co)
-  dummy: copy_str(dbuf,dd,img + da)
-  dummy: mp_be32(img,lk,4208856256)
-  dummy: mp_be32(img,lk + 4,siglen)
-  dummy: mp_be32(img,lk + 8,1)
-  dummy: mp_be32(img,lk + 16,20)
-  cd: lk + 20
+  dummy: mp_copy(img + co,code,csz)
+  dummy: mp_copy(img + da,dbuf,dd)
+  dummy: mp_copy(img + lk,bind_buf,bind_n)
+  dummy: mp_be32(img,sigoff,4208856256)
+  dummy: mp_be32(img,sigoff + 4,siglen)
+  dummy: mp_be32(img,sigoff + 8,1)
+  dummy: mp_be32(img,sigoff + 16,20)
+  cd: sigoff + 20
   dummy: mp_be32(img,cd,4208856066)
   dummy: mp_be32(img,cd + 4,cdlen)
   dummy: mp_be32(img,cd + 8,132096)
@@ -11522,7 +11810,7 @@ write_image_fd fd csz dsz:
   dummy: mp_be32(img,cd + 16,96)
   dummy: mp_be32(img,cd + 20,88)
   dummy: mp_be32(img,cd + 28,npages)
-  dummy: mp_be32(img,cd + 32,lk)
+  dummy: mp_be32(img,cd + 32,sigoff)
   poke_byte(img,cd + 36,32)
   poke_byte(img,cd + 37,2)
   poke_byte(img,cd + 39,12)
@@ -11531,13 +11819,22 @@ write_image_fd fd csz dsz:
   dummy: mp_be64(img,cd + 80,1)
   pg: 0
   as long as pg < npages
-    dummy: bid_bytes(img + pg * 4096,4096,img + cd + 96 + pg * 32)
+    page_bytes: sigoff - pg * 4096
+    if page_bytes > 4096
+      page_bytes: 4096
+    dummy: bid_bytes(img + pg * 4096,page_bytes,img + cd + 96 + pg * 32)
     pg: pg + 1
   w: syscall(1,fd,img,total,0,0,0)
   dummy: syscall(11,img,total,0,0,0,0)
   if w is total
     return 0
   return 1
+mp_copy destination source n:
+  i: 0
+  as long as i < n
+    poke_byte(destination,i,peek_byte(source,i))
+    i: i + 1
+  return 0
 mp_hex p text n:
   i: 0
   as long as i < n
@@ -12383,6 +12680,8 @@ main argc argv:
   if loc_op is 1
     return report(53)
   lmsk: 63
+  if am_enabled is 1
+    dummy: am_prepare(nlen)
   if has_sov(src,nlen) is 1
     psc: bor(psc,2)
   arm_auxv_used: arm_hw_scan(nlen)
@@ -15813,7 +16112,7 @@ arm_ex_except q lim:
     bad: 1
     return lim
   a: skip_space(q + 6,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   end: skip_space(a + n,lim)
   t: 0
   if end < lim
@@ -15895,7 +16194,9 @@ text_prescan n:
           owner: 0
           if kw_is(q,"private",7) is 1
             q: skip_space(q + 7,e)
-          w: word_len(q,e)
+          if kw_is(q,"pub",3) is 1
+            q: skip_space(q + 3,e)
+          w: am_word_len(q,e)
           if w > 0
             if kw_is(q,"enum",4) is 0 and kw_is(q,"struct",6) is 0 and kw_is(q,"extern",6) is 0
               c: q + w
@@ -15913,7 +16214,7 @@ text_prescan n:
             if first is 34 or first is 39 or kw_is(a,"blank",5) is 1 or kw_is(a,"as",2) is 1
               value: 1
             if value is 0
-              w: word_len(a,e)
+              w: am_word_len(a,e)
               c: skip_space(a + w,e)
               if w > 0 and c < e and peek_byte(src,c) is 40
                 id: sym_find(src + a,w)
@@ -15987,7 +16288,7 @@ tx_read_type q lim:
   return result
 
 tx_read_inner q lim:
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   generic: sym_find(src + q,n)
   if generic > 0
     if kind_of(generic) is 7
@@ -16019,10 +16320,10 @@ tx_read_inner q lim:
     if peek_byte(src,a) is not 91
       return 0
     a: skip_space(a + 1,lim)
-    target: sym_find(src + a,word_len(a,lim))
+    target: sym_find(src + a,am_word_len(a,lim))
     if target < 1 or peek_i64(arena + AF_DECL + target * 64,0) is not 1
       return 0
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
     if peek_byte(src,a) is not 93
       return 0
     return FUT_BASE + target + 1
@@ -16044,8 +16345,8 @@ tx_read_inner q lim:
     if peek_byte(src,a) is not 91
       return 0
     a: skip_space(a + 1,lim)
-    t: tx_scalar(a,word_len(a,lim))
-    if t < 0 or peek_byte(src,skip_space(a + word_len(a,lim),lim)) is not 93
+    t: tx_scalar(a,am_word_len(a,lim))
+    if t < 0 or peek_byte(src,skip_space(a + am_word_len(a,lim),lim)) is not 93
       return 0
     return 131073 + t
   eo: 1
@@ -16071,7 +16372,7 @@ tx_read_inner q lim:
   return 0
 
 tx_type_end q lim:
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   q: skip_space(q + n,lim)
   if peek_byte(src,q) is not 91
     return q
@@ -16434,7 +16735,7 @@ tx_access address:
     if c is 46
       ep: skip_space(ep + 1,eend)
       a: ep
-      n: word_len(a,eend)
+      n: am_word_len(a,eend)
       ep: a + n
       if t >= ITER_BASE
         if address is 1 or kw_is(a,"more",4) is not 1
@@ -16495,7 +16796,7 @@ tx_store q lim:
   eend: lim
   edepth: 0
   sdepth: 0
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   ep: skip_space(q + n,lim)
   dummy: load_name(q,n)
   dummy: tx_access(1)
@@ -16531,7 +16832,7 @@ tx_argument id index actual:
 
 tx_struct_open q lim ln:
   q: skip_space(q + 6,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   r: skip_space(q + n,lim)
   if n < 1 or peek_byte(src,r) is not 58 or skip_space(r + 1,lim) is not lim
     return tx_error()
@@ -16556,7 +16857,7 @@ tx_struct_field q lim:
     return 0
   id: band(tx_state,65535)
   b: arena + TX_STRUCT + id * 16
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   r: skip_space(q + n,lim)
   t: tx_read_type(r,lim)
   if n < 1 or t < 1 or tx_fields >= 4096
@@ -16802,7 +17103,7 @@ tx_bind_arm depth index:
   if loc_find(src + q,n) >= 0
     return tx_error()
   vq: peek_i64(ap,0)
-  variant: sym_find(src + vq,word_len(vq,slen))
+  variant: sym_find(src + vq,am_word_len(vq,slen))
   t: ge_payload(variant,peek_i64(state,136)) - 1
   slot: peek_i64(arena + MX_STATE + depth * 160,128)
   if slot < 0
@@ -16917,7 +17218,7 @@ tx_verify_calls:
 tx_fn_target:
   ep: skip_space(ep + 1,eend)
   q: ep
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   id: sym_find(src + q,n)
   if id < 1
     dummy: tx_error()
@@ -16951,7 +17252,7 @@ tx_fn_type q lim:
   if peek_byte(src,q) is not 91
     return 0
   q: skip_space(q + 1,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   id: sym_find(src + q,n)
   if id < 1
     return 0
@@ -17252,7 +17553,7 @@ tx_runtime_call id argc:
   return 0
 
 ge_header name a lim ln:
-  n: word_len(name,lim)
+  n: am_word_len(name,lim)
   id: sym_intern(src + name,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(name,n) is 1
     return tx_error()
@@ -17267,7 +17568,7 @@ ge_header name a lim ln:
   count: 0
   a: skip_space(a + 1,lim)
   as long as count < 2
-    n: word_len(a,lim)
+    n: am_word_len(a,lim)
     if n < 1
       return tx_error()
     poke_i64(d,24 + count * 16,src + a)
@@ -17298,7 +17599,7 @@ ge_line q lim:
   d: arena + GE_DECL + ge_open * 128
   if ge_variants >= 4096 or peek_i64(d,64) >= 64
     return tx_error()
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   id: sym_intern(src + q,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(q,n) is 1
     return tx_error()
@@ -17307,8 +17608,8 @@ ge_line q lim:
   if a < lim
     i: 0
     as long as i < peek_i64(d,0)
-      if word_len(a,lim) is peek_i64(d,32 + i * 16)
-        if str_eq(src + a,peek_i64(d,24 + i * 16),word_len(a,lim)) is 1
+      if am_word_len(a,lim) is peek_i64(d,32 + i * 16)
+        if str_eq(src + a,peek_i64(d,24 + i * 16),am_word_len(a,lim)) is 1
           payload: 2147483646 - i
       i: i + 1
     if payload is 0
@@ -17317,7 +17618,7 @@ ge_line q lim:
         return tx_error()
       a: tx_type_end(a,lim)
     if not
-      a: skip_space(a + word_len(a,lim),lim)
+      a: skip_space(a + am_word_len(a,lim),lim)
   if a is not lim
     return tx_error()
   set_kind(id,9)
@@ -17390,7 +17691,7 @@ ge_instance id t0 t1:
   as long as i < count
     v: peek_i64(arena + GE_VARS,(peek_i64(d,56) + i) * 8)
     name: peek_i64(arena + GE_VARIANT + v * 16,8)
-    size: word_len(name - src,slen)
+    size: am_word_len(name - src,slen)
     # Canonical Option/Result names identify primitive propagation slots.
     if peek_i32(eb,4) is 1
       if size is 4 and str_eq(name,"Some",4) is 1
@@ -17586,7 +17887,7 @@ gp_node kind data a b:
 gp_pattern:
   eskip()
   q: ep
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   if gp_var(q,n) is 1
     ep: skip_space(ep + n,eend)
     return 2147483647
@@ -17911,7 +18212,17 @@ nt_spawn:
     dummy: patch_at(skip)
     dummy: p5_code_addr(0,thunk)
   if not
-    dummy: addr_task(entry)
+    mp_skip: jmp_f()
+    mp_entry: clen
+    dummy: emit4(3573752927)
+    dummy: emit4(2847898621)
+    dummy: emit4(2432697341)
+    dummy: a64_push(0)
+    dummy: call_task(entry,1)
+    dummy: a64_add_imm(31,31,16)
+    dummy: p5_frame_return()
+    dummy: patch_at(mp_skip)
+    dummy: p5_code_addr(0,mp_entry)
   dummy: a64_ldr_x(2,31,0)
   dummy: a64_str_x(0,2,120)
   if nt_cabi is 1
@@ -17953,7 +18264,7 @@ nt_chan:
   hi: 1
   ep: skip_space(ep + 1,eend)
   a: ep
-  n: word_len(a,eend)
+  n: am_word_len(a,eend)
   t: tx_scalar(a,n)
   if t < 0
     return tx_error()
@@ -18053,16 +18364,43 @@ nt_global id:
 
 ex_tls_load offset:
   hi: 1
-  dummy: rf_emit(10,mp_tls_data())
-  dummy: a64_ldr_x(10,10,0)
-  dummy: a64_ldr_x(0,10,offset)
+  a64_sub_imm(31,31,32)
+  a64_str_x(8,31,0)
+  a64_str_x(30,31,8)
+  emit4(3577430536)
+  a64_str_x(8,31,16)
+  a64_num_x(8,65538)
+  dummy: mp_syscall()
+  a64_ldr_x(0,0,offset)
+  a64_ldr_x(8,31,16)
+  emit4(3575333384)
+  a64_ldr_x(8,31,0)
+  a64_ldr_x(30,31,8)
+  a64_add_imm(31,31,32)
   ex_k: 0
   return 0
 ex_tls_store offset:
   hi: 1
-  dummy: rf_emit(10,mp_tls_data())
-  dummy: a64_ldr_x(10,10,0)
-  dummy: a64_str_x(0,10,offset)
+  a64_sub_imm(31,31,16)
+  a64_str_x(0,31,0)
+  a64_str_x(9,31,8)
+  a64_sub_imm(31,31,32)
+  a64_str_x(8,31,0)
+  a64_str_x(30,31,8)
+  emit4(3577430536)
+  a64_str_x(8,31,16)
+  a64_num_x(8,65538)
+  dummy: mp_syscall()
+  a64_ldr_x(9,31,32)
+  a64_str_x(9,0,offset)
+  a64_ldr_x(8,31,16)
+  emit4(3575333384)
+  a64_ldr_x(8,31,0)
+  a64_ldr_x(30,31,8)
+  a64_add_imm(31,31,32)
+  a64_ldr_x(0,31,0)
+  a64_ldr_x(9,31,8)
+  a64_add_imm(31,31,16)
   return 0
 p5_abi_reg index:
   if index is 0
@@ -18700,12 +19038,12 @@ gp_var q n:
 gp_header q lim ln:
   if kw_is(q,"impl",4) is 1
     a: skip_space(q + 4,lim)
-    trait: sym_find(src + a,word_len(a,lim))
+    trait: sym_find(src + a,am_word_len(a,lim))
     if trait < 1 or kind_of(trait) is not 8 or gp_impls >= 128
       return tx_error()
     if peek_byte(n_priv,trait) is 1 and peek_byte(n_mod,trait) is not cur_mod
       return tx_error()
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
     if kw_is(a,"for",3) is not 1
       return tx_error()
     a: skip_space(a + 3,lim)
@@ -18730,7 +19068,7 @@ gp_header q lim ln:
     return 0
   generic: kw_is(q,"generic",7)
   a: skip_space(q + 5 + generic * 2,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   id: sym_intern(src + a,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(a,n) is 1
     return tx_error()
@@ -18753,7 +19091,7 @@ gp_header q lim ln:
   if peek_byte(src,a) is not 91
     return tx_error()
   a: skip_space(a + 1,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   if n < 1
     return tx_error()
   poke_i64(d,0,src + a)
@@ -18762,12 +19100,12 @@ gp_header q lim ln:
   bound: 0
   if peek_byte(src,a) is 58
     a: skip_space(a + 1,lim)
-    bound: sym_find(src + a,word_len(a,lim))
+    bound: sym_find(src + a,am_word_len(a,lim))
     if bound < 1 or kind_of(bound) is not 8
       return tx_error()
     if peek_byte(n_priv,bound) is 1 and peek_byte(n_mod,bound) is not cur_mod
       return tx_error()
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
   poke_i64(d,16,bound)
   if peek_byte(src,a) is not 93
     return tx_error()
@@ -18776,13 +19114,13 @@ gp_header q lim ln:
   as long as peek_byte(src,a) is not 58 and a < lim
     if count >= 6
       return tx_error()
-    n: word_len(a,lim)
+    n: am_word_len(a,lim)
     if n < 1
       return tx_error()
     i: 0
     as long as i < count
       old: peek_i64(d,64 + i * 8)
-      if word_len(old - src,lim) is n and str_eq(old,src + a,n) is 1
+      if am_word_len(old - src,lim) is n and str_eq(old,src + a,n) is 1
         return tx_error()
       i: i + 1
     poke_i64(d,64 + count * 8,src + a)
@@ -18807,7 +19145,7 @@ gp_method trait q n:
   i: 0
   as long as i < peek_i64(d,24)
     p: peek_i64(d,64 + i * 8)
-    if word_len(p - src,slen) is n and str_eq(p,src + q,n) is 1
+    if am_word_len(p - src,slen) is n and str_eq(p,src + q,n) is 1
       return i
     i: i + 1
   return 0 - 1
@@ -18831,14 +19169,14 @@ gp_line q lim:
   if gp_mode is 2
     d: arena + GP_DECL + gp_open * 192
     count: peek_i64(d,24)
-    n: word_len(q,lim)
+    n: am_word_len(q,lim)
     if count >= 8 or n < 1 or gp_method(gp_open,q,n) >= 0
       return tx_error()
     poke_i64(d,64 + count * 8,src + q)
     a: skip_space(q + n,lim)
     arity: 0
     as long as a < lim and kw_is(a,"returns",7) is 0
-      n: word_len(a,lim)
+      n: am_word_len(a,lim)
       if n < 1 or arity >= 6
         return tx_error()
       a: skip_space(a + n,lim)
@@ -18856,11 +19194,11 @@ gp_line q lim:
     return 0
   r: arena + GP_IMPL + (gp_open - 1) * 96
   trait: peek_i64(r,0)
-  method: gp_method(trait,q,word_len(q,lim))
+  method: gp_method(trait,q,am_word_len(q,lim))
   if method < 0 or peek_i64(r,24 + method * 8) is not 0
     return tx_error()
-  a: skip_space(q + word_len(q,lim),lim)
-  n: word_len(a,lim)
+  a: skip_space(q + am_word_len(q,lim),lim)
+  n: am_word_len(a,lim)
   target: sym_find(src + a,n)
   if target < 1 or kind_of(target) is not 1 or skip_space(a + n,lim) is not lim
     return tx_error()
@@ -18896,7 +19234,7 @@ gp_atom:
     value: num_at(ep,eend)
     ep: ep + num_len(ep,eend)
     return gp_node(2,value,0,0)
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   if n < 1
     return tx_error()
   ep: skip_space(ep + n,eend)
@@ -18913,10 +19251,10 @@ gp_atom:
       if cast is not 0 - 1
         return tx_error()
       ep: skip_space(ep + 1,eend)
-      m: gp_method(peek_i64(d,16),ep,word_len(ep,eend))
+      m: gp_method(peek_i64(d,16),ep,am_word_len(ep,eend))
       if m < 0
         return tx_error()
-      ep: skip_space(ep + word_len(ep,eend),eend)
+      ep: skip_space(ep + am_word_len(ep,eend),eend)
       if peek_byte(src,ep) is not 40
         return tx_error()
       ep: ep + 1
@@ -18948,7 +19286,7 @@ gp_atom:
   i: 0
   as long as i < peek_i64(d,24)
     p: peek_i64(d,64 + i * 8)
-    if word_len(p - src,eend) is n and str_eq(p,src + q,n) is 1
+    if am_word_len(p - src,eend) is n and str_eq(p,src + q,n) is 1
       return gp_post(gp_node(1,i,0,0))
     i: i + 1
   return tx_error()
@@ -18969,7 +19307,7 @@ gp_post root:
   if peek_byte(src,ep) is 46
     ep: skip_space(ep + 1,eend)
     a: ep
-    n: word_len(a,eend)
+    n: am_word_len(a,eend)
     ep: ep + n
     return gp_post(gp_node(5,n,root,a))
   return root
@@ -19155,8 +19493,8 @@ gp_dce n:
         in_impl: kw_is(q,"impl",4)
       if not
         if in_impl is 1
-          q: skip_space(q + word_len(q,e),e)
-          count: word_len(q,e)
+          q: skip_space(q + am_word_len(q,e),e)
+          count: am_word_len(q,e)
           if count > 0
             dummy: dce_seed(src + q,count)
     p: e + 1
@@ -19322,6 +19660,12 @@ ex_tls_decl id q n:
     offset: 184
   if kw_is(q,"rt_secret_capacity",18) is 1
     offset: 192
+  if kw_is(q,"rt_secret_actions",17) is 1
+    offset: 216
+  if kw_is(q,"rt_secret_stack",15) is 1
+    offset: 224
+  if kw_is(q,"rt_secret_in_signal",19) is 1
+    offset: 232
   if offset > 0
     poke_i32(arena + TX_TLS,id * 4,offset + 1)
   return 0
@@ -19347,7 +19691,7 @@ sec_fresh q lim:
     if c is 34 or c is 39
       q: quote_end(q,lim) + 1
     if not
-      n: word_len(q,lim)
+      n: am_word_len(q,lim)
       if n > 0
         slot: loc_find(src + q,n)
         if slot >= 0
@@ -19628,7 +19972,7 @@ ff_decl q lim:
     ff_libs: ff_libs + 1
     lib: ff_libs
   q: skip_space(end + 1,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   if n < 1 or tx_reserved(q,n) is 1
     return tx_error()
   id: sym_intern(src + q,n)
@@ -19647,19 +19991,19 @@ ff_decl q lim:
   as long as q < lim
     if kw_is(q,"returns",7) is 1
       leave
-    pn: word_len(q,lim)
+    pn: am_word_len(q,lim)
     q: skip_space(q + pn,lim)
-    t: tx_scalar(q,word_len(q,lim))
+    t: tx_scalar(q,am_word_len(q,lim))
     if pn < 1 or t < 0 or count >= 6
       return tx_error()
     poke_i32(rec,40 + count * 4,t)
     count: count + 1
-    q: skip_space(q + word_len(q,lim),lim)
+    q: skip_space(q + am_word_len(q,lim),lim)
   if kw_is(q,"returns",7) is not 1
     return tx_error()
   q: skip_space(q + 7,lim)
-  t: tx_scalar(q,word_len(q,lim))
-  if t < 0 or skip_space(q + word_len(q,lim),lim) is not lim
+  t: tx_scalar(q,am_word_len(q,lim))
+  if t < 0 or skip_space(q + am_word_len(q,lim),lim) is not lim
     return tx_error()
   poke_i32(rec,28,t)
   poke_i32(rec,32,count)
@@ -19990,234 +20334,14 @@ ff_thread_calls:
   dummy: ff_thread_address("pthread_attr_destroy",20,200)
   return 0
 
-mp_tls_data:
-  if mp_tls_cell is 0
-    mp_tls_cell: dcell() + 1
-  dat_mut: 1
-  return mp_tls_cell - 1
-
+mp_call_fixes: 0
+mp_call_count: 0
+mp_call_capacity: 0
 mp_bridge:
-  poke_i64(arena,500000,clen)
-  emit4(3506603007)
-  emit4(2835352545)
-  emit4(2835420131)
-  emit4(2835487717)
-  emit4(2835555303)
-  emit4(2835622889)
-  emit4(2835690475)
-  emit4(2835758061)
-  emit4(2835825647)
-  emit4(2835893233)
-  emit4(4177546238)
-  emit4(2852455398)
-  emit4(2852389861)
-  emit4(2852324324)
-  emit4(2852258787)
-  emit4(2852193250)
-  emit4(2852127713)
-  emit4(2852652000)
-  emit4(2483028913)
-  emit4(2839546849)
-  emit4(2839614435)
-  emit4(2839682021)
-  emit4(2839749607)
-  emit4(2839817193)
-  emit4(2839884779)
-  emit4(2839952365)
-  emit4(2840019951)
-  emit4(2840087537)
-  emit4(4181740542)
-  emit4(2432861183)
-  emit4(3596551104)
-  emit4(2852127728)
-  emit4(2852193248)
-  emit4(2852258785)
-  emit4(2852324322)
-  emit4(2852389859)
-  emit4(2852455396)
-  emit4(2852520933)
-  emit4(3556773889)
-  emit4(1409286211)
-  emit4(3405775840)
-  emit4(4043311647)
-  emit4(1409286241)
-  emit4(3086483520)
-  emit4(3036679809)
-  emit4(3069706944)
-  emit4(2969624607)
-  emit4(1409289824)
-  emit4(1409287851)
-  emit4(2969613343)
-  emit4(1409289600)
-  emit4(1409287051)
-  emit4(2969607199)
-  emit4(1409289696)
-  emit4(1409286603)
-  emit4(2969604127)
-  emit4(1409289664)
-  emit4(1409286379)
-  emit4(2969578527)
-  emit4(1409289632)
-  emit4(2969603103)
-  emit4(1409286337)
-  emit4(2457862464)
-  emit4(335544324)
-  emit4(2969605151)
-  emit4(1409289504)
-  emit4(2457864928)
-  emit4(3596551104)
-  emit4(2969610271)
-  emit4(1409289440)
-  emit4(1409286315)
-  emit4(2969608223)
-  emit4(1409289408)
-  emit4(2457865024)
-  emit4(402653177)
-  emit4(2969611295)
-  emit4(1409289344)
-  emit4(2457865120)
-  emit4(402653173)
-  emit4(2969619487)
-  emit4(1409289280)
-  emit4(1409286539)
-  emit4(2969616415)
-  emit4(1409289248)
-  emit4(1409286315)
-  emit4(2969614367)
-  emit4(1409289216)
-  emit4(2457865216)
-  emit4(402653163)
-  emit4(2969617439)
-  emit4(1409289152)
-  emit4(2457865312)
-  emit4(402653159)
-  emit4(2969622559)
-  emit4(1409289088)
-  emit4(2969623583)
-  emit4(1409289088)
-  emit4(2969620511)
-  emit4(1409289088)
-  emit4(2457865408)
-  emit4(402653151)
-  emit4(2969637919)
-  emit4(1409289024)
-  emit4(1409287051)
-  emit4(2969630751)
-  emit4(1409288992)
-  emit4(1409286539)
-  emit4(2969627679)
-  emit4(1409288960)
-  emit4(1409286315)
-  emit4(2969625631)
-  emit4(1409288928)
-  emit4(2457865568)
-  emit4(402653138)
-  emit4(2969628703)
-  emit4(1409288864)
-  emit4(2457865664)
-  emit4(402653134)
-  emit4(2969633823)
-  emit4(1409288800)
-  emit4(1409286315)
-  emit4(2969631775)
-  emit4(1409288768)
-  emit4(2457865696)
-  emit4(402653127)
-  emit4(2969634847)
-  emit4(1409288704)
-  emit4(2969635871)
-  emit4(1426061248)
-  emit4(2457864288)
-  emit4(402653121)
-  emit4(2969662495)
-  emit4(1409288576)
-  emit4(1409286603)
-  emit4(2969658399)
-  emit4(1409288544)
-  emit4(1409286379)
-  emit4(2969638943)
-  emit4(1409288512)
-  emit4(2969647135)
-  emit4(1426061025)
-  emit4(2457863328)
-  emit4(402653109)
-  emit4(2969661471)
-  emit4(1426060897)
-  emit4(2457864800)
-  emit4(402653105)
-  emit4(2969665567)
-  emit4(1409288256)
-  emit4(1409286315)
-  emit4(2969663519)
-  emit4(1409288224)
-  emit4(2457864416)
-  emit4(402653098)
-  emit4(2969666591)
-  emit4(1409288160)
-  emit4(2969667615)
-  emit4(1426060481)
-  emit4(2457865152)
-  emit4(402653092)
-  emit4(3531603968)
-  emit4(402653090)
-  emit4(2457865504)
-  emit4(402653088)
-  emit4(2457864960)
-  emit4(402653086)
-  emit4(2457865792)
-  emit4(402653084)
-  emit4(2457863232)
-  emit4(402653082)
-  emit4(2457865760)
-  emit4(402653080)
-  emit4(2457865056)
-  emit4(402653078)
-  emit4(2457864992)
-  emit4(402653076)
-  emit4(2457865088)
-  emit4(402653074)
-  emit4(2457865344)
-  emit4(402653072)
-  emit4(2457865248)
-  emit4(402653070)
-  emit4(2457865184)
-  emit4(402653068)
-  emit4(2457865280)
-  emit4(402653066)
-  emit4(2457865440)
-  emit4(402653064)
-  emit4(2457865472)
-  emit4(402653062)
-  emit4(2457865376)
-  emit4(402653060)
-  emit4(2457866016)
-  emit4(402653058)
-  emit4(2457863392)
-  emit4(402653056)
-  emit4(2457865600)
-  emit4(402653054)
-  emit4(2457865536)
-  emit4(402653052)
-  emit4(2457865632)
-  emit4(402653050)
-  emit4(2457865728)
-  emit4(402653048)
-  emit4(2457863264)
-  emit4(402653046)
-  emit4(2457863360)
-  emit4(402653044)
-  emit4(2457864064)
-  emit4(402653042)
-  emit4(2457866112)
-  emit4(402653040)
-  emit4(2457865824)
-  emit4(402653038)
-  emit4(2457864032)
-  emit4(402653036)
-  emit4(2457864480)
-  emit4(402653034)
-  emit4(2457864256)
-  emit4(402653032)
+  as long as band(clen,4095) is not 0
+    emit4(3573751839)
+  mp_entry: clen + 5500
+  poke_i64(arena,500000,mp_entry + 1)
   emit4(2852127713)
   emit4(2453668864)
   emit4(909115457)
@@ -20243,6 +20367,199 @@ mp_bridge:
   emit4(915931201)
   emit4(2993160192)
   emit4(3596551104)
+  emit4(2852127728)
+  emit4(2852193248)
+  emit4(2852258785)
+  emit4(2852324322)
+  emit4(2852389859)
+  emit4(2852455396)
+  emit4(2852520933)
+  emit4(3556773889)
+  emit4(1409286211)
+  emit4(3405775840)
+  emit4(4043311647)
+  emit4(1409286273)
+  emit4(3086483552)
+  emit4(3019898945)
+  emit4(3531603968)
+  emit4(3596551104)
+  emit4(2847898621)
+  emit4(2432697341)
+  emit4(2550136814)
+  emit4(3069706944)
+  emit4(2969624607)
+  emit4(1409289792)
+  emit4(1409287883)
+  emit4(2969613343)
+  emit4(1409289632)
+  emit4(1409287083)
+  emit4(2969607199)
+  emit4(1409289664)
+  emit4(1409286635)
+  emit4(2969604127)
+  emit4(1409289632)
+  emit4(1409286379)
+  emit4(2969578527)
+  emit4(1409289600)
+  emit4(2969603103)
+  emit4(1409286337)
+  emit4(2457862464)
+  emit4(335544324)
+  emit4(2969605151)
+  emit4(1409289472)
+  emit4(2457864928)
+  emit4(2831252477)
+  emit4(3596551104)
+  emit4(2969610271)
+  emit4(1409289376)
+  emit4(1409286315)
+  emit4(2969608223)
+  emit4(1409289344)
+  emit4(2457865024)
+  emit4(402653176)
+  emit4(2969611295)
+  emit4(1409289280)
+  emit4(2457865120)
+  emit4(402653172)
+  emit4(2969619487)
+  emit4(1409289216)
+  emit4(1409286539)
+  emit4(2969616415)
+  emit4(1409289184)
+  emit4(1409286315)
+  emit4(2969614367)
+  emit4(1409289152)
+  emit4(2457865216)
+  emit4(402653162)
+  emit4(2969617439)
+  emit4(1409289088)
+  emit4(2457865312)
+  emit4(402653158)
+  emit4(2969622559)
+  emit4(1409289024)
+  emit4(2969623583)
+  emit4(1409289024)
+  emit4(2969620511)
+  emit4(1409289024)
+  emit4(2457865408)
+  emit4(402653150)
+  emit4(2969637919)
+  emit4(1409288960)
+  emit4(1409287051)
+  emit4(2969630751)
+  emit4(1409288928)
+  emit4(1409286539)
+  emit4(2969627679)
+  emit4(1409288896)
+  emit4(1409286315)
+  emit4(2969625631)
+  emit4(1409288864)
+  emit4(2457865568)
+  emit4(402653137)
+  emit4(2969628703)
+  emit4(1409288800)
+  emit4(2457865664)
+  emit4(402653133)
+  emit4(2969633823)
+  emit4(1409288736)
+  emit4(1409286315)
+  emit4(2969631775)
+  emit4(1409288704)
+  emit4(2457865696)
+  emit4(402653126)
+  emit4(2969634847)
+  emit4(1409288640)
+  emit4(2969635871)
+  emit4(1426061216)
+  emit4(2457864288)
+  emit4(402653120)
+  emit4(2969662495)
+  emit4(1409288512)
+  emit4(1409286603)
+  emit4(2969658399)
+  emit4(1409288480)
+  emit4(1409286379)
+  emit4(2969638943)
+  emit4(1409288448)
+  emit4(2969647135)
+  emit4(1426060993)
+  emit4(2457863328)
+  emit4(402653108)
+  emit4(2969661471)
+  emit4(1426060865)
+  emit4(2457864800)
+  emit4(402653104)
+  emit4(2969665567)
+  emit4(1409288192)
+  emit4(1409286315)
+  emit4(2969663519)
+  emit4(1409288160)
+  emit4(2457864416)
+  emit4(402653097)
+  emit4(2969666591)
+  emit4(1409288096)
+  emit4(2969667615)
+  emit4(1426060449)
+  emit4(2457865152)
+  emit4(402653091)
+  emit4(2457865504)
+  emit4(402653089)
+  emit4(2457864960)
+  emit4(402653087)
+  emit4(2457865792)
+  emit4(402653085)
+  emit4(2457863232)
+  emit4(402653083)
+  emit4(2457865760)
+  emit4(402653081)
+  emit4(2457865056)
+  emit4(402653079)
+  emit4(2457864992)
+  emit4(402653077)
+  emit4(2457865088)
+  emit4(402653075)
+  emit4(2457865344)
+  emit4(402653073)
+  emit4(2457865248)
+  emit4(402653071)
+  emit4(2457865184)
+  emit4(402653069)
+  emit4(2457865280)
+  emit4(402653067)
+  emit4(2457865440)
+  emit4(402653065)
+  emit4(2457865472)
+  emit4(402653063)
+  emit4(2457865376)
+  emit4(402653061)
+  emit4(2457866016)
+  emit4(402653059)
+  emit4(2457863392)
+  emit4(402653057)
+  emit4(2457865600)
+  emit4(402653055)
+  emit4(2457865536)
+  emit4(402653053)
+  emit4(2457865632)
+  emit4(402653051)
+  emit4(2457865728)
+  emit4(402653049)
+  emit4(2457863264)
+  emit4(402653047)
+  emit4(2457863360)
+  emit4(402653045)
+  emit4(2457864064)
+  emit4(402653043)
+  emit4(2457866112)
+  emit4(402653041)
+  emit4(2457865824)
+  emit4(402653039)
+  emit4(2457864032)
+  emit4(402653037)
+  emit4(2457864480)
+  emit4(402653035)
+  emit4(2457864256)
+  emit4(402653033)
   emit4(2847833085)
   emit4(2852127719)
   emit4(2457864976)
@@ -20261,7 +20578,7 @@ mp_bridge:
   emit4(3531603969)
   emit4(3531607680)
   emit4(4177530879)
-  emit4(2550136600)
+  emit4(2550136637)
   emit4(3086483776)
   emit4(4181725153)
   emit4(692195300)
@@ -20287,7 +20604,7 @@ mp_bridge:
   emit4(3531603973)
   emit4(3531603972)
   emit4(3531604064)
-  emit4(402652926)
+  emit4(402652963)
   emit4(4043310111)
   emit4(1409286337)
   emit4(3531603974)
@@ -20302,7 +20619,7 @@ mp_bridge:
   emit4(4043311135)
   emit4(1409286497)
   emit4(2852258784)
-  emit4(2550136748)
+  emit4(2550136555)
   emit4(2852586465)
   emit4(2852127714)
   emit4(3531603974)
@@ -20341,7 +20658,7 @@ mp_bridge:
   emit4(3531603974)
   emit4(3531603973)
   emit4(3531619008)
-  emit4(2550136520)
+  emit4(2550136557)
   emit4(3069706688)
   emit4(2831907837)
   emit4(3596551104)
@@ -20353,7 +20670,7 @@ mp_bridge:
   emit4(3531603972)
   emit4(3531603971)
   emit4(3531614816)
-  emit4(2550136508)
+  emit4(2550136545)
   emit4(3087007392)
   emit4(2852652009)
   emit4(3019918057)
@@ -20638,7 +20955,7 @@ mp_bridge:
   emit4(1409296456)
   emit4(1409286273)
   emit4(2852324320)
-  emit4(2550136412)
+  emit4(2550136219)
   emit4(2852127721)
   emit4(2852717539)
   emit4(2852652002)
@@ -20860,7 +21177,7 @@ mp_bridge:
   emit4(3531603970)
   emit4(3531607680)
   emit4(2835513343)
-  emit4(2550136001)
+  emit4(2550136038)
   emit4(3086991168)
   emit4(4181726176)
   emit4(4177527040)
@@ -20903,7 +21220,7 @@ mp_bridge:
   emit4(1409286209)
   emit4(2457862183)
   emit4(2852717536)
-  emit4(2550136147)
+  emit4(2550135954)
   emit4(2852652002)
   emit4(2852127715)
   emit4(2852586465)
@@ -20946,7 +21263,7 @@ mp_bridge:
   emit4(3531603972)
   emit4(3531603971)
   emit4(3531619968)
-  emit4(2550135915)
+  emit4(2550135952)
   emit4(3069706368)
   emit4(4043309375)
   emit4(2592669696)
@@ -20961,200 +21278,502 @@ mp_bridge:
   emit4(402652569)
   emit4(2457862816)
   emit4(402652567)
-  emit4(4043373599)
+  emit4(3510648846)
+  emit4(3506440654)
+  emit4(4043311583)
+  emit4(1409286216)
+  emit4(335544634)
+  emit4(2852127719)
+  emit4(4043470879)
+  emit4(1426063264)
+  emit4(3531604160)
+  emit4(4070572064)
+  emit4(3942646015)
+  emit4(1409286337)
+  emit4(2852193250)
+  emit4(3531603971)
+  emit4(3531735073)
+  emit4(3531609024)
+  emit4(402653172)
+  emit4(4043409663)
+  emit4(3531610432)
+  emit4(4198502628)
+  emit4(1409287233)
+  emit4(4064286792)
+  emit4(1409286465)
+  emit4(2852193250)
+  emit4(3531604001)
+  emit4(704840675)
+  emit4(3531603974)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(4070580225)
+  emit4(3531620448)
+  emit4(402652258)
+  emit4(4043310367)
+  emit4(1409292833)
+  emit4(4043310207)
+  emit4(2847898621)
+  emit4(3531604000)
+  emit4(4070580224)
+  emit4(2852193250)
+  emit4(3531612193)
+  emit4(2432697341)
+  emit4(4070580225)
+  emit4(3531603974)
+  emit4(2592084001)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(3531603971)
+  emit4(3531620480)
+  emit4(2550135889)
+  emit4(2969569311)
+  emit4(1409286209)
+  emit4(3531603968)
+  emit4(2831252477)
+  emit4(3596551104)
+  emit4(4043373823)
   emit4(1409286241)
   emit4(3531603968)
-  emit4(402652502)
-  emit4(4043374623)
+  emit4(402652448)
+  emit4(4043374847)
   emit4(1409286241)
   emit4(3531604000)
   emit4(402653180)
-  emit4(4043367455)
+  emit4(4043367679)
   emit4(1409286241)
   emit4(3531604064)
   emit4(402653176)
-  emit4(4043372575)
+  emit4(4043372799)
   emit4(1409286241)
   emit4(3531604224)
   emit4(402653172)
-  emit4(4043536415)
+  emit4(4043536639)
   emit4(1409286241)
   emit4(3531604256)
   emit4(402653168)
-  emit4(4043540511)
+  emit4(4043540735)
   emit4(1409286241)
   emit4(3531604288)
   emit4(402653164)
-  emit4(4043529247)
+  emit4(4043529471)
   emit4(1409286241)
   emit4(3531604320)
   emit4(402653160)
-  emit4(4043338783)
+  emit4(4043339007)
   emit4(1409286241)
   emit4(3531604480)
   emit4(402653156)
-  emit4(4043377695)
+  emit4(4043377919)
   emit4(1409286241)
   emit4(3531604512)
   emit4(402653152)
-  emit4(4043378719)
+  emit4(4043378943)
   emit4(1409286241)
   emit4(3531604544)
   emit4(402653148)
-  emit4(4043546655)
+  emit4(4043546879)
   emit4(1409286241)
   emit4(3531604800)
   emit4(402653144)
-  emit4(4043547679)
+  emit4(4043547903)
   emit4(1409286241)
   emit4(3531604864)
   emit4(402653140)
-  emit4(4043332639)
+  emit4(4043332863)
   emit4(1409286241)
   emit4(3531604992)
   emit4(402653136)
-  emit4(4043333663)
+  emit4(4043333887)
   emit4(1409286241)
   emit4(3531605024)
   emit4(402653132)
-  emit4(4043412511)
+  emit4(4043412735)
   emit4(1409286241)
   emit4(3531605088)
   emit4(402653128)
-  emit4(4043485215)
+  emit4(4043485439)
   emit4(1409286241)
   emit4(3531605216)
   emit4(402653124)
-  emit4(4043535391)
+  emit4(4043535615)
   emit4(1409286241)
   emit4(3531605856)
   emit4(402653120)
-  emit4(4043404319)
+  emit4(4043404543)
   emit4(1409286241)
   emit4(3531605888)
   emit4(402653116)
-  emit4(4043405343)
+  emit4(4043405567)
   emit4(1409286241)
   emit4(3531611360)
   emit4(402653112)
-  emit4(4043575327)
+  emit4(4043575551)
   emit4(1409286241)
   emit4(3531605920)
   emit4(402653108)
-  emit4(4043441183)
+  emit4(4043441407)
   emit4(1409286241)
   emit4(3531605952)
   emit4(402653104)
-  emit4(4043334687)
+  emit4(4043334911)
   emit4(1409286241)
   emit4(3531606272)
   emit4(402653100)
-  emit4(4043393055)
+  emit4(4043393279)
   emit4(1409286241)
   emit4(3531606336)
   emit4(402653096)
-  emit4(4043394079)
+  emit4(4043394303)
   emit4(1409286241)
   emit4(3531606368)
   emit4(402653092)
-  emit4(4043355167)
+  emit4(4043355391)
   emit4(1409286241)
   emit4(3531606400)
   emit4(402653088)
-  emit4(4043356191)
+  emit4(4043356415)
   emit4(1409286241)
   emit4(3531606432)
   emit4(402653084)
-  emit4(4043359263)
+  emit4(4043359487)
   emit4(1409286241)
   emit4(3531606528)
   emit4(402653080)
-  emit4(4043360287)
+  emit4(4043360511)
   emit4(1409286241)
   emit4(3531606560)
   emit4(402653076)
-  emit4(4043347999)
+  emit4(4043348223)
   emit4(1409286241)
   emit4(3531612416)
   emit4(402653072)
-  emit4(4043343903)
+  emit4(4043344127)
   emit4(1409286241)
   emit4(3531606624)
   emit4(402653068)
-  emit4(4043344927)
+  emit4(4043345151)
   emit4(1409286241)
   emit4(3531612384)
   emit4(402653064)
-  emit4(4043388959)
+  emit4(4043389183)
   emit4(1409286241)
   emit4(3531606816)
   emit4(402653060)
-  emit4(4043362335)
+  emit4(4043362559)
   emit4(1409286241)
   emit4(3531606880)
   emit4(402653056)
-  emit4(4043479071)
+  emit4(4043479295)
   emit4(1409286241)
   emit4(3531607008)
   emit4(402653052)
-  emit4(4043482143)
+  emit4(4043482367)
   emit4(1409286241)
   emit4(3531607040)
   emit4(402653048)
-  emit4(4043487263)
+  emit4(4043487487)
   emit4(1409286241)
   emit4(3531607232)
   emit4(402653044)
-  emit4(4043489311)
+  emit4(4043489535)
   emit4(1409286241)
   emit4(3531607296)
   emit4(402653040)
-  emit4(4043488287)
+  emit4(4043488511)
   emit4(1409286241)
   emit4(3531607392)
   emit4(402653036)
-  emit4(4043490335)
+  emit4(4043490559)
   emit4(1409286241)
   emit4(3531607424)
   emit4(402653032)
-  emit4(4043486239)
+  emit4(4043486463)
   emit4(1409286241)
   emit4(3531607488)
   emit4(402653028)
-  emit4(4043542559)
+  emit4(4043542783)
   emit4(1409286241)
   emit4(3531608736)
   emit4(402653024)
-  emit4(4043543583)
+  emit4(4043543807)
   emit4(1409286241)
   emit4(3531608768)
   emit4(402653020)
-  emit4(4043424799)
+  emit4(4043425023)
   emit4(1409286241)
   emit4(3531611264)
   emit4(402653016)
-  emit4(4043366431)
+  emit4(4043366655)
   emit4(1409286241)
   emit4(3531612192)
   emit4(402653012)
-  emit4(4043391007)
+  emit4(4043391231)
   emit4(1409286241)
   emit4(3531604128)
   emit4(402653008)
-  emit4(4043389983)
+  emit4(4043390207)
   emit4(1409286241)
   emit4(3531612352)
   emit4(402653004)
-  emit4(4043593759)
+  emit4(4043593983)
   emit4(1409286241)
   emit4(3531614144)
   emit4(402653000)
   emit4(2457863328)
   emit4(3596551104)
+  emit4(2847833085)
+  emit4(2432697341)
+  emit4(2835436531)
+  emit4(2852127731)
+  emit4(4183818240)
+  emit4(3036677312)
+  emit4(3531603974)
+  emit4(2457862149)
+  emit4(3531735108)
+  emit4(3531604067)
+  emit4(3531735042)
+  emit4(3531603969)
+  emit4(3531610272)
+  emit4(2550135664)
+  emit4(2852127732)
+  emit4(3086483872)
+  emit4(4181723746)
+  emit4(3531603969)
+  emit4(3594453056)
+  emit4(3531603974)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(3019899200)
+  emit4(2853438433)
+  emit4(3531603971)
+  emit4(3531735042)
+  emit4(3531606304)
+  emit4(2550135650)
+  emit4(3531603968)
+  emit4(2839630835)
+  emit4(2831318013)
+  emit4(3596551104)
+  emit4(2853372897)
+  emit4(3531604003)
+  emit4(3532128258)
+  emit4(3531606336)
+  emit4(2550135641)
+  emit4(3019899040)
+  emit4(3531603974)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(402653166)
+  emit4(4179624564)
+  emit4(4183818848)
+  emit4(402653169)
+  emit4(2847767549)
+  emit4(2432697341)
+  emit4(2835436531)
+  emit4(2852127731)
+  emit4(2839543809)
+  emit4(4177531893)
+  emit4(3594453024)
+  emit4(2852127732)
+  emit4(2483028141)
+  emit4(2852127733)
+  emit4(2550136777)
+  emit4(3019899040)
+  emit4(4181721088)
+  emit4(3531603969)
+  emit4(4181725858)
+  emit4(3594453056)
+  emit4(2853372897)
+  emit4(3531603974)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(3531603971)
+  emit4(3531735042)
+  emit4(3531606304)
+  emit4(2550135609)
+  emit4(4181726197)
+  emit4(2853438432)
+  emit4(2839630835)
+  emit4(2831383549)
+  emit4(3596551104)
+  emit4(2846587901)
+  emit4(2432697341)
+  emit4(2835436531)
+  emit4(2852127731)
+  emit4(2852193268)
+  emit4(2835504117)
+  emit4(2852258806)
+  emit4(4177533943)
+  emit4(2483028112)
+  emit4(2852127733)
+  emit4(2550136748)
+  emit4(3019902208)
+  emit4(3531604035)
+  emit4(4070572067)
+  emit4(3942843007)
+  emit4(1409286433)
+  emit4(4181721088)
+  emit4(2839630835)
+  emit4(4181724833)
+  emit4(2839698421)
+  emit4(2852193264)
+  emit4(4181728247)
+  emit4(2832563197)
+  emit4(3592356352)
+  emit4(4043471487)
+  emit4(1409286689)
+  emit4(4043309791)
+  emit4(3531735073)
+  emit4(4198568576)
+  emit4(1409289025)
+  emit4(4181721088)
+  emit4(2853569505)
+  emit4(4181725858)
+  emit4(3594453056)
+  emit4(3036677344)
+  emit4(3531603987)
+  emit4(2839698421)
+  emit4(2853372896)
+  emit4(2839630835)
+  emit4(4181728247)
+  emit4(2832563197)
+  emit4(3596551104)
+  emit4(2432697443)
+  emit4(3942843007)
+  emit4(1409288033)
+  emit4(4043309727)
+  emit4(4198505156)
+  emit4(1409288448)
+  emit4(3531603974)
+  emit4(2457862149)
+  emit4(3531735108)
+  emit4(3531604067)
+  emit4(3531735042)
+  emit4(3531603969)
+  emit4(3531610272)
+  emit4(2550135548)
+  emit4(2852127731)
+  emit4(3087007072)
+  emit4(2835372660)
+  emit4(2432779255)
+  emit4(2853635040)
+  emit4(4181726881)
+  emit4(4177537023)
+  emit4(3594453024)
+  emit4(3019899232)
+  emit4(2853372897)
+  emit4(3531603974)
+  emit4(3531603973)
+  emit4(3531603972)
+  emit4(3531603971)
+  emit4(3531735042)
+  emit4(3531606304)
+  emit4(2550135531)
+  emit4(2457862291)
+  emit4(402653146)
+  emit4(4181728930)
+  emit4(2853635040)
+  emit4(3533701633)
+  emit4(3594453056)
+  emit4(2852127732)
+  emit4(3036676576)
+  emit4(4181729954)
+  emit4(2853635040)
+  emit4(3532128257)
+  emit4(3594453056)
+  emit4(2852127732)
+  emit4(3036676384)
+  emit4(4181721764)
+  emit4(2853372899)
+  emit4(2853635041)
+  emit4(2432771040)
+  emit4(2415919106)
+  emit4(2433519682)
+  emit4(3594453120)
+  emit4(2852127732)
+  emit4(4181727905)
+  emit4(2853635040)
+  emit4(3594453024)
+  emit4(3053452276)
+  emit4(4181731296)
+  emit4(3531604019)
+  emit4(4177528512)
+  emit4(402653118)
+  emit4(2432697443)
+  emit4(3942843007)
+  emit4(1409286529)
+  emit4(3019899316)
+  emit4(4181722752)
+  emit4(3019899232)
+  emit4(4181722786)
+  emit4(3531603969)
+  emit4(3594453056)
+  emit4(3053452064)
+  emit4(4177528479)
+  emit4(402653105)
+  emit4(2457862515)
+  emit4(402653104)
+  emit4(2457863347)
+  emit4(402653102)
+  emit4(2457862835)
+  emit4(402653100)
+  emit4(3506603007)
+  emit4(2835352545)
+  emit4(2835420131)
+  emit4(2835487717)
+  emit4(2835555303)
+  emit4(2835622889)
+  emit4(2835690475)
+  emit4(2835758061)
+  emit4(2835825647)
+  emit4(2835893233)
+  emit4(4177546238)
+  emit4(2852455398)
+  emit4(2852389861)
+  emit4(2852324324)
+  emit4(2852258787)
+  emit4(2852193250)
+  emit4(2852127713)
+  emit4(2852652000)
+  emit4(2550136375)
+  emit4(2839546849)
+  emit4(2839614435)
+  emit4(2839682021)
+  emit4(2839749607)
+  emit4(2839817193)
+  emit4(2839884779)
+  emit4(2839952365)
+  emit4(2840019951)
+  emit4(2840087537)
+  emit4(4181740542)
+  emit4(2432861183)
+  emit4(3596551104)
+  emit4(3573752927)
+  dummy: rf_emit(0,mp_import_base())
+  emit4(3596551104)
+  mp_i: 0
+  as long as mp_i < mp_call_count
+    mp_site: peek_i64(mp_call_fixes,mp_i * 8)
+    poke_i32(code,mp_site,2483027968 + band(bshr(mp_entry - mp_site,2),67108863))
+    mp_i: mp_i + 1
+  mp_call_count: 0
   return 0
 mp_syscall:
   pos: peek_i64(arena,500000)
-  emit4(2483027968 + band(bshr(pos - clen,2),67108863))
+  if pos > 0
+    emit4(2483027968 + band(bshr(pos - 1 - clen,2),67108863))
+    return 0
+  if mp_call_count >= mp_call_capacity
+    capacity: mp_call_capacity * 2
+    if capacity < 16
+      capacity: 16
+    mp_saved_p: p
+    mp_call_fixes: p3_region(mp_call_fixes,mp_call_capacity * 8,capacity * 8)
+    p: mp_saved_p
+    mp_call_capacity: capacity
+  poke_i64(mp_call_fixes,mp_call_count * 8,clen)
+  mp_call_count: mp_call_count + 1
+  emit4(2483027968)
   return 0
 
 mp_has word n:
@@ -21167,3 +21786,85 @@ mp_has word n:
       return 1
     i: i + 1
   return 0
+mp_bind_n: 0
+mp_import_at: 0
+mp_import_base:
+  if mp_import_at is 0
+    dlen: band(dlen + 16383,0 - 16384)
+    mp_import_at: dlen + 1
+    dlen: dlen + 16392
+    dat_mut: 1
+  return mp_import_at - 1
+mp_bind_byte p v:
+  poke_byte(p,mp_bind_n,v)
+  mp_bind_n: mp_bind_n + 1
+  return 0
+mp_bind_uleb p value:
+  as long as value >= 128
+    dummy: mp_bind_byte(p,band(value,127) + 128)
+    value: bshr(value,7)
+  return mp_bind_byte(p,value)
+mp_bind p:
+  mp_bind_n: 0
+  if mp_import_at is 0
+    return 0
+  dummy: mp_bind_byte(p,17)
+  dummy: mp_bind_byte(p,81)
+  dummy: mp_bind_byte(p,114)
+  dummy: mp_bind_uleb(p,mp_import_at - 1)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f63726561746500",32)
+  mp_bind_n: mp_bind_n + 16
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f6a6f696e00",28)
+  mp_bind_n: mp_bind_n + 14
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f6b65795f63726561746500",40)
+  mp_bind_n: mp_bind_n + 20
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f676574737065636966696300",42)
+  mp_bind_n: mp_bind_n + 21
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f736574737065636966696300",42)
+  mp_bind_n: mp_bind_n + 21
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f617474725f696e697400",38)
+  mp_bind_n: mp_bind_n + 19
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f617474725f64657374726f7900",44)
+  mp_bind_n: mp_bind_n + 22
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f617474725f736574737461636b73697a6500",54)
+  mp_bind_n: mp_bind_n + 27
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,64)
+  dummy: mp_hex(p + mp_bind_n,"5f707468726561645f617474725f736574677561726473697a6500",54)
+  mp_bind_n: mp_bind_n + 27
+  dummy: mp_bind_byte(p,144)
+  dummy: mp_bind_byte(p,128)
+  dummy: mp_bind_uleb(p,0)
+  dummy: mp_bind_byte(p,0)
+  return mp_bind_n

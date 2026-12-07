@@ -2113,6 +2113,14 @@ _sov_ntunlock p:
 _sov_ntfree:
     unsafe:
         dummy: _sov_secret_clear()
+        if rt_secret_actions > 0
+            poke_i64(rt_secret_actions, 64, 0)
+            poke_i64(rt_secret_actions, 72, 2)
+            poke_i64(rt_secret_actions, 80, 0)
+            dummy: syscall(132, rt_secret_actions + 64, 0, 0, 0, 0, 0)
+            if rt_secret_stack > 0
+                dummy: syscall(215, rt_secret_stack - 4096, 73728, 0, 0, 0, 0)
+            dummy: syscall(215, rt_secret_actions, 4096, 0, 0, 0, 0)
         if rt_secret_slots > 0
             dummy: _sov_wipe(rt_secret_slots, rt_secret_capacity * 16)
             dummy: syscall(215, rt_secret_slots, rt_secret_capacity * 16, 0, 0, 0, 0)
@@ -2145,7 +2153,6 @@ _sov_entry d:
         dummy: syscall(215, tls, 4096, 0, 0, 0, 0)
         # clone's CHILD_CLEARTID performs the release and futex wake only after
         # the last user instruction. The parent cannot unmap a live child stack.
-        syscall(93, 0, 0, 0, 0, 0, 0)
         return 0
 
 _sov_spawn d:
@@ -2156,19 +2163,9 @@ _sov_spawn d:
             return d
         if peek_i64(d, 104) is not 8245933069871837011
             return _sov_ntdie()
-        stack: syscall(222, 0, 1056768, 0, 16418, 0 - 1, 0)
-        if stack < 0
-            return _sov_oom(1056768)
-        if syscall(226, stack + 4096, 1048576, 3, 0, 0, 0) is not 0
-            return _sov_ntdie()
-        poke_i64(d, 8, stack)
-        poke_i64(d, 0, 0)
-        unsafe:
-            tid: thread_start(peek_i64(d, 120), d, stack + 1052672, d)
-        if tid < 0
+        if syscall(65539, peek_i64(d, 120), d, 0, 0, 0, 0) < 0
             return _sov_ntdie()
         return d
-
 _sov_joinx d:
     unsafe:
         if peek_i64(d, 104) is not 8245933069871837011
@@ -2177,12 +2174,9 @@ _sov_joinx d:
         # permits deterministic double-join rejection even through copied handles.
         if atomic_cas(d + 112, 0, 1) is not 0
             return _sov_ntdie()
-        tid: atomic_load(d)
-        as long as tid is not 0
-            dummy: syscall(98, d, 0, tid, 0, 0, 0)
-            tid: atomic_load(d)
+        if syscall(65540, d, 0, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
         value: peek_i64(d, 16)
-        dummy: syscall(215, peek_i64(d, 8), 1056768, 0, 0, 0, 0)
         tls: _sov_tls_base()
         if peek_i64(d, 24) is not 0
             poke_i64(tls, 112, peek_i64(d, 88))

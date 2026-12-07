@@ -1486,32 +1486,44 @@ _sov_strcat a b:
     unsafe:
         return _sov_strcat_slow(a,b)
 
-# A consumed last-allocation self append may grow its owned large mapping.
-# The former slow path releases this exact left operand after copying; moving
-# the mapping therefore has the same ownership lifetime. Preserve the registry
-# slot, block header and secret policy; any declined remap keeps the old path.
+# A consumed last-allocation self append may grow its whole owned mapping.
+# At 64 KiB and above, class slabs contain one block; require the registry's
+# exact extent before promoting one to a large block. No free-list slot then
+# remains inside it. Decline secret storage and shrinking: discarded bytes
+# must never bypass the release wipe. A failed remap preserves the old path.
 _sov_strcat_grow_self a la need:
     unsafe:
         if a is not rt_last or rt_secret_mode is not 0
             return 0
-        if need <= 8388608 or need > 9223372036854775775
+        if need > 9223372036854775775
             return 0
-        if peek_i64(a, -24) is not 0 - 2 or peek_i64(a, -8) is not RT_MAGIC
-            return 0
-        if rt_sr is 0
+        if peek_i64(a, -8) is not RT_MAGIC or rt_sr is 0
             return 0
         cap: peek_i64(a, -32)
+        if cap < 65536 or need <= cap
+            return 0
+        k: peek_i64(a, -24)
+        if k is not 0 - 2
+            if k < 12 or k > 19
+                return 0
+            if cap is not bshl(16, k)
+                return 0
         i: 0
         as long as i < peek_i64(rt_sr, 0)
             if peek_i64(rt_sr, 16 + i * 16) is a - 32
                 if peek_i64(rt_sr, 24 + i * 16) is not cap + 32
                     return 0
-                base: syscall(25, a - 32, cap + 32, need + 32, 1, 0, 0)
-                if base < 0
-                    return 0
+                base: a - 32
+                # mmap already owns its final partial page. Reusing only that
+                # slack neither releases storage nor needs a remap syscall.
+                if bshr(cap + 31, 12) is not bshr(need + 31, 12)
+                    base: syscall(25, base, cap + 32, need + 32, 1, 0, 0)
+                    if base < 0
+                        return 0
                 poke_i64(rt_sr, 16 + i * 16, base)
                 poke_i64(rt_sr, 24 + i * 16, need + 32)
                 poke_i64(base, 0, need)
+                poke_i64(base, 8, 0 - 2)
                 out: base + 32
                 rt_last: out
                 _sov_mem_copy(out + la, out, la)
@@ -2041,6 +2053,14 @@ _sov_ntunlock p:
 _sov_ntfree:
     unsafe:
         dummy: _sov_secret_clear()
+        if rt_secret_actions > 0
+            poke_i64(rt_secret_actions, 64, 0)
+            poke_i64(rt_secret_actions, 72, 2)
+            poke_i64(rt_secret_actions, 80, 0)
+            dummy: syscall(131, rt_secret_actions + 64, 0, 0, 0, 0, 0)
+            if rt_secret_stack > 0
+                dummy: syscall(11, rt_secret_stack - 4096, 73728, 0, 0, 0, 0)
+            dummy: syscall(11, rt_secret_actions, 4096, 0, 0, 0, 0)
         if rt_secret_slots > 0
             dummy: _sov_wipe(rt_secret_slots, rt_secret_capacity * 16)
             dummy: syscall(11, rt_secret_slots, rt_secret_capacity * 16, 0, 0, 0, 0)
@@ -2060,7 +2080,16 @@ _sov_ntfree:
         return 0
 _sov_entry d:
     unsafe:
-        tls: _sov_tls_start(33554432)
+        # The retained descriptor owns a separate 256-byte TLS record.
+        # Clone workers do not use the pthread attribute area at d + 256.
+        # All currently assigned GS fields fit through byte 239.
+        tls: d + 256
+        poke_i64(tls, 0, tls)
+        poke_i64(tls, 96, 33554432)
+        poke_i64(tls, 128, 0 - 1)
+        poke_i64(tls, 136, 0 - 1)
+        if syscall(158, 4097, tls, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
         unsafe:
             value: cfunc(peek_i64(d, 32), peek_i64(d, 40), peek_i64(d, 48), peek_i64(d, 56), peek_i64(d, 64), peek_i64(d, 72), peek_i64(d, 80))
         poke_i64(d, 16, value)
@@ -2069,10 +2098,11 @@ _sov_entry d:
         poke_i64(d, 96, peek_i64(tls, 120))
         poke_i64(tls, 104, 0)
         dummy: _sov_ntfree()
-        dummy: syscall(11, tls, 4096, 0, 0, 0, 0)
+        # Clear every TLS byte before CHILD_CLEARTID publishes completion.
+        # The descriptor page remains mapped for deterministic double joins.
+        dummy: _sov_wipe(tls, 256)
         # clone's CHILD_CLEARTID performs the release and futex wake only after
         # the last user instruction. The parent cannot unmap a live child stack.
-        syscall(60, 0, 0, 0, 0, 0, 0)
         return 0
 _sov_spawn d:
     unsafe:
@@ -2082,16 +2112,7 @@ _sov_spawn d:
             return d
         if peek_i64(d, 104) is not 8245933069871837011
             return _sov_ntdie()
-        stack: syscall(9, 0, 1056768, 0, 16418, 0 - 1, 0)
-        if stack < 0
-            return _sov_oom(1056768)
-        if syscall(10, stack + 4096, 1048576, 3, 0, 0, 0) is not 0
-            return _sov_ntdie()
-        poke_i64(d, 8, stack)
-        poke_i64(d, 0, 0)
-        unsafe:
-            tid: thread_start(peek_i64(d, 120), d, stack + 1052672, d)
-        if tid < 0
+        if syscall(65539, peek_i64(d, 120), d, 0, 0, 0, 0) < 0
             return _sov_ntdie()
         return d
 _sov_joinx d:
@@ -2102,12 +2123,9 @@ _sov_joinx d:
         # permits deterministic double-join rejection even through copied handles.
         if atomic_cas(d + 112, 0, 1) is not 0
             return _sov_ntdie()
-        tid: atomic_load(d)
-        as long as tid is not 0
-            dummy: syscall(202, d, 0, tid, 0, 0, 0)
-            tid: atomic_load(d)
+        if syscall(65540, d, 0, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
         value: peek_i64(d, 16)
-        dummy: syscall(11, peek_i64(d, 8), 1056768, 0, 0, 0, 0)
         tls: _sov_tls_base()
         if peek_i64(d, 24) is not 0
             poke_i64(tls, 112, peek_i64(d, 88))

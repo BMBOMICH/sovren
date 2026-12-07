@@ -155,6 +155,76 @@ def fma_case():
         expected.append(str(bits(fma(a, b, c))))
     return ("fused-binary64-vs-libm", source, "\n".join(expected)+"\n")
 
+def bitcast_case():
+    # Volatile process argc keeps each raw payload dynamic through both casts.
+    values = [sign | (exponent << 52) | fraction
+              for sign in (0, 1 << 63) for exponent in range(2048)
+              for fraction in (0, 1, (1 << 51), (1 << 52) - 1)]
+    rng = random.Random(210)
+    values += [rng.getrandbits(64) for _ in range(256)]
+    # Batch arithmetic generates all exponent/sign classes at runtime. Reading
+    # and writing the bits must preserve signaling NaNs and signed zeros too.
+    source = "roundtrip value:\n    return bits_of_float(float_of_bits(value))\nmain argc argv:\n    unsafe:\n"
+    source += "        sign: 0\n        as long as sign < 2\n            exponent: 0\n            as long as exponent < 2048\n"
+    source += "                base: bor(bshl(sign,63),bshl(exponent,52))\n"
+    for fraction in (0, 1, 1 << 51, (1 << 52) - 1):
+        source += f"                print roundtrip(bor(base,{fraction}))\n"
+    source += "                exponent: exponent + 1\n            sign: sign + 1\n"
+    for value in values[16384:]:
+        signed = value if value < 1 << 63 else value - (1 << 64)
+        source += f"        print roundtrip(bxor({signed},argc - 1))\n"
+    expected = "\n".join(str(v if v < 1 << 63 else v - (1 << 64)) for v in values) + "\n"
+    return ("P2.10-exact-bitcast-all-exponents", source, expected)
+
+
+def floating_composition_cases():
+    axpy = """main:
+    unsafe:
+        count: 257
+        x: _sov_alloc(count * 8)
+        y: _sov_alloc(count * 8)
+        i: 0
+        as long as i < count
+            poke_i64(x,i * 8,bits_of_float((i - 128) * 0.25))
+            poke_i64(y,i * 8,bits_of_float((i % 17 - 8) * 0.5))
+            i: i + 1
+        i: 0
+        as long as i < count
+            a: float_of_bits(peek_i64(x,i * 8))
+            b: float_of_bits(peek_i64(y,i * 8))
+            poke_i64(y,i * 8,bits_of_float(1.5 * a + b))
+            i: i + 1
+        i: 0
+        as long as i < count
+            print peek_i64(y,i * 8)
+            i: i + 1
+"""
+    def signed_bits(value):
+        value = bits(value)
+        return value if value < 1 << 63 else value - (1 << 64)
+    expected = "".join(str(signed_bits(1.5 * ((i - 128) * .25) + ((i % 17 - 8) * .5))) + "\n" for i in range(257))
+    matrix = """use matmul
+main:
+    unsafe:
+        a: _sov_alloc(32)
+        b: _sov_alloc(32)
+        c: _sov_alloc(32)
+        i: 0
+        as long as i < 4
+            value: bits_of_float((i + 1) * 1.0)
+            poke_i64(a,i * 8,value)
+            poke_i64(b,i * 8,value)
+            i: i + 1
+        print matmul_f64(a,b,c,2)
+        i: 0
+        as long as i < 4
+            print f64_to_i64(peek_i64(c,i * 8))
+            i: i + 1
+"""
+    return [("P2.10-native-AXPY-257-exact-elements", axpy, expected),
+            ("P2.10-matmul-f64-composition", matrix, "0\n7\n10\n15\n22\n")]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lane", choices=("x86", "arm64"), required=True)
@@ -179,7 +249,7 @@ def main():
                      baseline_commit=population["source_commit"], scope=population["scope"]))
     with tempfile.TemporaryDirectory(prefix="sov-library-regressions-") as td:
         source = Path(td)/"probe.sov"; binary = Path(td)/"probe"
-        for name, text, expected in [*CASES, fma_case()]:
+        for name, text, expected in [*CASES, fma_case(), bitcast_case(), *floating_composition_cases()]:
             source.write_text(text); binary.unlink(missing_ok=True)
             build = run([*runner, cc, source, "-o", binary])
             execute = run([*runner, binary], env=dict(os.environ, SOVREN_QUALIFICATION_VALUE="explicit-value")) if build["rc"] == 0 and binary.is_file() else None

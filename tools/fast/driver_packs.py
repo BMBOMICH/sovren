@@ -29,10 +29,7 @@ WINDOWS_EXEC = r"""exec_path out capacity argc argv:
     absolute: 1
   if absolute is not 1
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(out,i,peek_byte(value,i))
-    i: i + 1
+  dummy: driver_copy_tail(out,value,n + 1)
   return n
 """
 
@@ -190,6 +187,15 @@ launch_pack fd path args env count:
   body=body.replace('    if data is src\n      p3_source_at: 0\n','').replace('      if data is src and p3_source_n > 0\n        p3_source_discard(p3bh_at * 64)\n','')
   # A loader verifies one pack; it does not carry compiler process globals.
   body=body.replace('    # Availability is invariant during this process; both build-ID digests\n    # share the one query while retaining the software fallback.\n    if bid_sha < 0\n      bid_sha: hw_sha_have()\n    p3bh_hw: bid_sha\n','    p3bh_hw: hw_sha_have()\n')
+  # The compiler chunks hashing so it can discard consumed source pages.
+  # A loader maps one immutable pack and has no discard hook or chunk state.
+  chunk_start=body.index('    p3bh_at: 0\n')
+  chunk_end=body.index('    if p3bh_hw is 1\n      hw_sha256(st,buf',chunk_start)
+  body=body[:chunk_start]+'    if p3bh_hw is 1\n      hw_sha256(st,data,blocks,bid_k32)\n    if not\n      sw_sha256(st,data,blocks,bid_k32)\n'+body[chunk_end:]
+  # Serialize the eight state words through one byte-order loop.
+  output_start=body.index('    i: 0\n    as long as i < 8\n        w: peek_i32(st, i * 4)')
+  output_end=body.index('    return out',output_start)
+  body=body[:output_start]+'    i: 0\n    as long as i < 32\n        poke_byte(out,i,peek_byte(st,(i / 4) * 4 + 3 - i % 4))\n        i: i + 1\n'+body[output_end:]
   text+='\n'+body
  text+='\ndriver_copy_tail dst data n:\n  i: 0\n  as long as i < n\n    poke_byte(dst,i,peek_byte(data,i))\n    i: i + 1\n  return 0\n'
  return text

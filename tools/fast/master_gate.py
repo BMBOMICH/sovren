@@ -1433,6 +1433,20 @@ def c_n32(tmp: Path) -> tuple[str, str]:
             bad.append(f"{label} missing {names} opcode sequence")
             continue
         notes.append(f"{label} {names}, exact IEEE output")
+    # P2.10 bitcasts must preserve raw IEEE payloads and compose in native
+    # AXPY and the public matrix API on both maintained emitters.
+    for lane in ("x86", "arm64"):
+        output = tmp / ("n32-composition-" + lane + ".json")
+        rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/library_regressions.py",
+                            "--lane", lane, "--output", output], timeout=180)
+        data = json.loads(output.read_bytes()) if output.is_file() else {}
+        required = {"P2.10-exact-bitcast-all-exponents", "P2.10-native-AXPY-257-exact-elements",
+                    "P2.10-matmul-f64-composition"}
+        qualified = {row["name"] for row in data.get("rows", []) if row.get("passed")}
+        if rc or not data.get("pass_all") or not required <= qualified:
+            bad.append(lane + " P2.10: " + (out + err)[-450:])
+        else:
+            notes.append(lane + " P2.10: 16,640 exact bitcasts, 257 AXPY elements, matmul_f64")
     return (FAIL, "; ".join(bad)) if bad else (PASS, "; ".join(notes))
 
 

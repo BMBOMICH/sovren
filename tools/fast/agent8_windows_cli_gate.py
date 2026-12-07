@@ -59,7 +59,7 @@ def main():
         rows.append(dict(check="installed hello", bytes=image.stat().st_size,
                          image_sha256=hashlib.sha256(image.read_bytes()).hexdigest()))
         argv_source = d / "args.sov"
-        argv_source.write_text("use arg\nmain:\n    print arg_count()\n    print arg_at(1)\n    print arg_at(2)\n    print arg_at(3)\n", encoding="utf-8")
+        argv_source.write_text("use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n        print arg_at(2)\n        print arg_at(3)\n", encoding="utf-8")
         p = run([*cli, "run", argv_source, "--", "alpha beta", "", "Ə🙂"], d)
         assert (p.stdout, p.stderr) == ("4\nalpha beta\n\nƏ🙂\n".encode(), b"")
         run([*cli, "check", argv_source], d)
