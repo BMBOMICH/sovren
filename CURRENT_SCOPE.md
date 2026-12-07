@@ -1,5 +1,20 @@
 # Current verification scope
 
+## December 7 audit checkout integrity correction
+
+CI at `97b0db9` exposed two JSON receipts whose CRLF working-tree bytes had
+been pinned although Git stored LF. Only those two files differ across the
+complete pre-correction 3,340-input comparison. The repaired manifest passes
+against an independent checkout; its generator now refuses noncanonical
+checkout bytes, with an actual CRLF rejection control. Raw-byte verification
+is unchanged. Native Windows security now passes on CI, as do both Apple
+execution lanes. The hosted thread CPU result remains failed at 3.204327x
+versus C's 3.252502x on four vCPUs; no timing threshold or workflow is changed.
+The current 32-check nonperformance receipt retains all 132 input identities.
+Performance and historical-source blockers below remain open. See
+`current-validation/audit-checkout-repair-20261207/` for the raw correction,
+input-continuity and hosted-run receipts. Final exact-head CI is still due.
+
 ## December 7 RC, CLI and native CI follow-through
 
 Clean code commit `a34e05e` reproduces all three packaged cores, all three
