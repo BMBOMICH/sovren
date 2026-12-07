@@ -9,6 +9,17 @@ use p256
 use string
 use sock
 use time
+# Connection deadlines use elapsed time; certificate dates keep UTC time.
+tl_deadline_clock:
+    unsafe:
+        ts: _sov_heap_alloc(16)
+        defer _sov_free(ts)
+        sn: 228
+        if arch_arm64() is 1
+            sn: 113
+        if syscall(sn, 1, ts, 0, 0, 0, 0) is not 0
+            return 0 - 1
+        return peek_i64(ts, 0)
 tl_wipe p n:
     unsafe:
         if p is 0
@@ -719,7 +730,8 @@ tl_recv tc fd:
         defer _sov_wipe(hdr, 5)
         got: 0
         as long as got < 5
-            if peek_i64(tc, 320) > 0 and time_now() > peek_i64(tc, 320)
+            now: tl_deadline_clock()
+            if now < 0 or (peek_i64(tc, 320) > 0 and now > peek_i64(tc, 320))
                 return 0 - 1
             n: sock_recv_raw(fd, hdr + got, 5 - got)
             if n < 1
@@ -733,7 +745,8 @@ tl_recv tc fd:
             poke_i64(tc, 120, _sov_heap_alloc(16640))
         got: 0
         as long as got < l
-            if peek_i64(tc, 320) > 0 and time_now() > peek_i64(tc, 320)
+            now: tl_deadline_clock()
+            if now < 0 or (peek_i64(tc, 320) > 0 and now > peek_i64(tc, 320))
                 return 0 - 1
             n: sock_recv_raw(fd, peek_i64(tc, 120) + got, l - got)
             if n < 1

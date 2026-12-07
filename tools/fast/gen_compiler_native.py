@@ -9,7 +9,7 @@ state oracles. Developer-only GCC switches never enter the production CLI.
 import argparse
 from pathlib import Path
 from native_pack import packed
-from gen_compiler_algorithms import NAMES as AUTO_NAMES, generate_with_dependencies
+from gen_compiler_algorithms import ATOMIC_NAMES, NAMES as AUTO_NAMES, generate_with_dependencies
 import re
 import struct
 import subprocess
@@ -23,9 +23,11 @@ NAMES = dict(sforward="lir_x_sforward", bforward="lir_x_bforward",
              movimm="mov_imm", consti="ir_const_i",
              constf="ir_const_f", ldlod="ld_lod")
 
-NAMES.update({"auto_" + name: name for name in AUTO_NAMES})
+NAMES.update({"auto_" + name: name for name in AUTO_NAMES if name not in ATOMIC_NAMES})
 NAMES["bodyok"] = "native_bodyok"
 NAMES["installedinit"] = "native_init"
+# Preserve the established template order and append the atomic helpers.
+NAMES.update({"auto_" + name: name for name in ATOMIC_NAMES})
 
 
 def run(*command):

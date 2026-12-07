@@ -83,10 +83,10 @@ def fixture(core):
     fields -= set(re.findall(r"^([A-Za-z_]\w*): [^\n]*$",text,re.M))
     text+="".join(f"{name}: {value}\n" for name,value in values.items() if (name.startswith("IROP_") or name=="P3_LROW_SLOTS") and name not in fields)
     text+="".join(f"{name}: {values.get(name,0)}\n" for name in sorted(fields))
-    text+="mock: 0\n"
+    text+="mock: 0\natomic_prom_step: 0\n"
     text+="".join(re.sub(r"^[A-Za-z_]\w*: [^\n]*\n","",function(core,name),flags=re.M) for name in
                   ("lir_x_dominates","lir_x_defs","lir_x_iscall",
-                   "lir_x_sforward","lir_x_bforward","lir_x_sr","lir_x_alloc"))
+                   "lir_x_sforward","lir_x_bforward","lir_x_sr","lir_x_alloc","lir_x_atomic_callrow"))
     text+="""mock_log tag a b c d e:
   if mock < 64
     p: arena + 512 + mock * 48
@@ -108,6 +108,20 @@ lir_x_lprom f n bits:
   return mock_log(4,f,n,bits,0,0)
 lir_x_pprom f n:
   return mock_log(9,f,n,0,0,0)
+lir_x_atomic_pprom f n:
+  return mock_log(10,f,n,0,0,0)
+lir_x_atomic_iprom f n:
+  atomic_prom_step: atomic_prom_step + 1
+  lir_ip_home: 7
+  lir_ip_hold: 11
+  dummy: mock_log(11,f,n,atomic_prom_step,0,0)
+  if atomic_prom_step <= f % 6
+    return 1
+  return 0
+lir_x_atomic_name id pk:
+  if id >= 0 and id % 2 is 0 and pk % 2 is 0
+    return 1
+  return 0
 lir_x_fvals f n:
   return mock_log(5,f,n,0,0,0)
 lir_x_take i d end n nc:
@@ -159,6 +173,8 @@ lir_x_sr1 i word kind:
     lir_sr_scale: peek_i64(rec,80)
     lir_sr_guard: peek_i64(rec,88)
     ir_n: n
+    lir_task_atomic: band(lir_iv_ok,1)
+    atomic_prom_step: 0
     mock: 0
     i: 0
 """

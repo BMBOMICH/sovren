@@ -35,13 +35,16 @@ G(IR_VDEF_AT); G(IR_VLU_AT); G(IR_ARG_AT); G(IR_ARG_PV); G(CFG_MAX);
 G(lir_iv_t); G(lir_iv_f); G(lir_iv_n); G(lir_iv_v);
 G(IR_VLOC_AT); G(IR_ROCC_AT); G(LIR_REGN); G(lcr_mask); G(lcr_pad);
 G(lir_ip_home); G(lir_ip_hold);
-G(lir_cost_ready); G(lir_cost_first); G(lir_cost_limit);
+G(lir_cost_ready); G(lir_cost_first); G(lir_cost_limit); G(lir_task_atomic);
 extern I sov_lir_x_cnst(I,I);
 extern I sov_lir_x_ivals(I,I);
 extern I sov_lir_x_sr1(I,I,I);
 extern I sov_lir_x_argscan(I,I);
 extern I sov_lir_x_lprom(I,I,I);
 extern I sov_lir_x_pprom(I,I);
+extern I sov_lir_x_atomic_pprom(I,I);
+extern I sov_lir_x_atomic_iprom(I,I);
+extern I sov_lir_x_atomic_callrow(I);
 extern I sov_lir_x_fvals(I,I);
 extern I sov_lir_x_take(I,I,I,I,I);
 extern I sov_lir_x_iprom(I,I);
@@ -157,12 +160,15 @@ I k_compiler_alloc(I f,I n,I features){
   I top=minimum(ir_vn+1,IR_VMAX);
   for(I i=0;i<=top;++i)w32(arena+IR_VLOC_AT,i*4,0);
   for(I r=0;r<LIR_REGN;++r)w64(arena+IR_ROCC_AT,r*8,0);
-  sov_lir_x_lprom(f,n,features);sov_lir_x_pprom(f,n);sov_lir_x_fvals(f,n);
+  sov_lir_x_lprom(f,n,features);
+  if(lir_task_atomic==1)sov_lir_x_atomic_pprom(f,n);else sov_lir_x_pprom(f,n);
+  if(lir_task_atomic==1){for(I promoted=0;promoted<5;++promoted)if(!sov_lir_x_atomic_iprom(f,n))break;}
+  sov_lir_x_fvals(f,n);
   I nc=f;
-  while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;
+  while(nc<n&&!(lir_task_atomic?sov_lir_x_atomic_callrow(nc):iscall(r64(ir_base+nc*16,0)&255)))++nc;
   I expire=f;
   for(I i=f;i<n;++i){
-    while(nc<i){++nc;while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;}
+    while(nc<i){++nc;while(nc<n&&!(lir_task_atomic?sov_lir_x_atomic_callrow(nc):iscall(r64(ir_base+nc*16,0)&255)))++nc;}
     I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;
     if(i>=expire){
       expire=n;
@@ -185,7 +191,7 @@ I k_compiler_alloc(I f,I n,I features){
     }
   }
   lir_ip_home=0;lir_ip_hold=0;
-  if(((U)features&((U)1<<61))&&!((U)features&((U)1<<34)))sov_lir_x_iprom(f,n);
+  if(((U)features&((U)1<<61))&&lir_task_atomic==0&&!((U)features&((U)1<<34)))sov_lir_x_iprom(f,n);
   return 0;
 }
 
@@ -350,12 +356,15 @@ I k_compiler_movimm(I value){
   }
   w32(code,clen,47176);clen+=2;w64(code,clen,value);clen+=8;return 0;
 }
+extern I sov_ir_const_seen(I);
+extern I sov_ir_const_note(I,I);
 I k_compiler_consti(I value){
-  I v=-1;
+  I v=sov_ir_const_seen(value);
+  if(v>=0)return v;
   if(value>=0&&value<16777214)v=sov_p3_ir_row(31,TW_I64,0,-2,value,-1,cfg_cur);
   if(v<0){I side=sov_ir_side_add(value);v=sov_p3_ir_row(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
   if(v>=0&&v+1<=IR_VMAX&&value>=0&&value<16777214)w64(arena+IR_KNOWN_AT,(v+1)*8,value);
-  return v;
+  return sov_ir_const_note(value,v);
 }
 I k_compiler_constf(I value){
   I side=sov_ir_side_add(value);

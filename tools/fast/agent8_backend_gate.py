@@ -24,7 +24,15 @@ import rehost_arm64
 VERIFY_ONLY = False
 def promote(source, destination):
     if VERIFY_ONLY:
-        assert destination.is_file() and source.read_bytes() == destination.read_bytes(), ("stale shipped driver", str(destination))
+        # The installed target is a pack launcher. Reproduction compares its
+        # current native engine with the indexed pack for that target.
+        from driver_packs import verify_index, PACKS
+        relative = destination.relative_to(ROOT).as_posix()
+        rows = [row for row in verify_index()['packs']
+                if row['host'] == 'linux-x64' and row.get('original_entry') == relative]
+        expected = PACKS / rows[0]['file'] if rows else destination
+        assert len(rows) <= 1, ("ambiguous driver pack", relative)
+        assert expected.is_file() and source.read_bytes() == expected.read_bytes(), ("stale shipped driver", str(expected))
         return
     shutil.copy2(source, destination)
 
@@ -145,7 +153,9 @@ def shared(d):
 
 def foreign(d, target):
     driver, out = d / "compiler", d / "hello"
-    row = build_foreign.build(target, driver)
+    # Shipped engines use the canonical target runtime path and retain their
+    # transformed source. Reproduce that exact builder configuration in scratch.
+    row = build_foreign.build(target, driver, d / "compiler.sov")
     run([driver, ROOT / "tools/fast/fixtures/rollout_hello.sov", "-o", out])
     if target == "sovrenos":
         b = out.read_bytes()

@@ -14,7 +14,9 @@ fz_pick n:
     if n <= 0 
          return 0
     return fz_next() % n
-fz_txt: ""
+# A numeric cell holds the generated text pointer; literal text declarations
+# are constants and cannot serve as mutable cross-task builder state.
+fz_txt: 0
 fz_val: 0
 fz_atom:
     unsafe:
@@ -58,20 +60,48 @@ fz_build depth:
             ot: " % "
         fz_txt: str_join3("(", str_join3(at, ot, bt), ")")
         return r
+# shell_sh reports that a child was started. The fuzzer also needs its wait
+# status so a compile error or signal cannot inherit an earlier output file.
+fz_command cmd:
+    unsafe:
+        pid: proc_fork()
+        if pid < 0
+            return 0
+        if pid is 0
+            argv: _sov_alloc(32)
+            poke_i64(argv, 0, "/bin/sh")
+            poke_i64(argv, 8, "-c")
+            poke_i64(argv, 16, cmd)
+            poke_i64(argv, 24, 0)
+            syscall(59, "/bin/sh", argv, 0, 0, 0, 0)
+            sys_exit(127)
+        status: _sov_alloc(8)
+        poke_i64(status, 0, 0)
+        waited: syscall(61, pid, status, 0, 0, 0, 0)
+        if waited is not pid
+            return 0
+        return peek_i64(status, 0) is 0
 fz_try src want:
     unsafe:
         d: file_write_all("/tmp/sovfz.sov", src)
-        d: shell_sh("./sovren /tmp/sovfz.sov -o /tmp/sovfz.bin >/dev/null 2>&1")
-        d: shell_sh("chmod +x /tmp/sovfz.bin 2>/dev/null; /tmp/sovfz.bin > /tmp/sovfz.out 2>&1")
+        if d is 0
+            return 0
+        d: fz_command("./sovren /tmp/sovfz.sov -o /tmp/sovfz.bin >/dev/null 2>&1")
+        if d is 0
+            return 0
+        d: fz_command("/tmp/sovfz.bin > /tmp/sovfz.out 2>&1")
+        if d is 0
+            return 0
         got: file_read_all("/tmp/sovfz.out")
         if got is 0
              return 0
-        if str_num(str_trim(got)) is want
+        if str_eq(got, str_cat(num_text(want), "\n")) is 1
              return 1
-        _sov_print("MISMATCH")
-        _sov_print(src)
-        _sov_print(str_join3("  got  ", str_trim(got), ""))
-        _sov_print(str_join3("  want ", num_text(want), ""))
+        print "MISMATCH"
+        print as text src
+        print as text str_join3("  got  ", str_trim(got), "")
+        print as text str_join3("  want ", num_text(want), "")
+        return 0
 fz_expr:
     unsafe:
         e: fz_build(3)

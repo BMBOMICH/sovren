@@ -33,17 +33,17 @@ def main():
             assert p.returncode==0 and p.stdout==expected and p.stderr==stderr,(name,p.returncode,len(p.stdout),p.stdout[:100],p.stderr[:100])
             rows.append({'name':name,'source_sha256':hashlib.sha256(source.encode()).hexdigest(),'image_bytes':len(b),'load_flags':load_flags,'stdout_bytes':len(expected),'stdout_sha256':hashlib.sha256(expected).hexdigest(),'pass':True})
             print('ok',name,flush=True)
-        case('straight-line-floor','main:\n    print 42\n',b'42\n',loads=[6,5])
-        case('dead-loop-floor','unused:\n    as long as 1\n        print 99\nmain:\n    print 42\n',b'42\n',loads=[6,5])
+        case('straight-line-floor','main:\n    print 42\n',b'42\n',loads=[5,6])
+        case('dead-loop-floor','unused:\n    as long as 1\n        print 99\nmain:\n    print 42\n',b'42\n',loads=[5,6])
         loop='''main:
     i: 0
     as long as i < 200000
         print i
         i: i + 1
 '''
-        case('standalone-200k-integers',loop,b''.join(str(i).encode()+b'\n' for i in range(200000)),loads=[6,5])
+        case('standalone-200k-integers',loop,b''.join(str(i).encode()+b'\n' for i in range(200000)),loads=[5,6])
         small=loop.replace('200000','3')
-        case('loop-helper','show x:\n    print x\n'+small.replace('print i','show(i)'),b'0\n1\n2\n',loads=[6,5])
+        case('loop-helper','show x:\n    print x\n'+small.replace('print i','show(i)'),b'0\n1\n2\n',loads=[5,6])
         raw='    unsafe:\n        syscall(1, 1, "raw\\n", 4, 0, 0, 0)\n'
         case('raw-write-after',small+raw,b'0\n1\n2\nraw\n')
         case('raw-write-before',small.replace('    i: 0\n',raw+'    i: 0\n'),b'raw\n0\n1\n2\n')
@@ -52,7 +52,7 @@ def main():
         case('raw-number-expression',(small+raw).replace('syscall(1,','syscall(0 + 1,'),b'0\n1\n2\nraw\n')
         case('stderr-independent',(small+raw).replace('syscall(1, 1,','syscall(1, 2,'),b'0\n1\n2\n',stderr=b'raw\n')
         case('write-out-order','use os/sys\n'+small+'    unsafe:\n        write_out("raw\\n")\n',b'0\n1\n2\nraw\n')
-        case('zero-iterations',loop.replace('200000','0'),b'',loads=[6,5])
+        case('zero-iterations',loop.replace('200000','0'),b'',loads=[5,6])
         case('stop-flush',small+'    stop\n',b'0\n1\n2\n')
         long='z'*18000
         case('large-string-flush',small+'    print "'+long+'"\n',b'0\n1\n2\n'+long.encode()+b'\n')

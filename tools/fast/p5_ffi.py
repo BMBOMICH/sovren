@@ -127,7 +127,7 @@ def main():
   v.case('extern-exact-arity',decl('c_i64','a i64','i64')+'main:\n    unsafe:\n        print c_i64()\n',reject=True)
   v.case('extern-no-secret',decl('c_i64','a i64','i64')+'main:\n    secret value: 42\n    unsafe:\n        print c_i64(value)\n',reject=True)
   v.case('extern-declaration-in-task','main:\n    '+decl('c_i64','a i64','i64'),reject=True)
-  v.case('C-async-call',decl('c_i32','a i32','i32')+'async child:\n    yield\n    unsafe:\n        return c_i32(i32(42))\nmain:\n    f: child()\n    print await(f)\n','42\n')
+  v.case('C-async-call',decl('c_i32','a i32','i32')+'async child:\n    yield\n    unsafe:\n        return c_i32(i32(42))\nmain:\n    unsafe:\n        f: child()\n    print await(f)\n','42\n')
   v.case('C-worker-call',decl('c_i64','a i64','i64')+'worker value:\n    unsafe:\n        return c_i64(value)\nmain:\n    t: spawn(worker,42)\n    print join(t)\n','42\n')
   v.case('C-thread-TLS-isolation',decl('c_tls','a i64','i64')+'worker value:\n    unsafe:\n        return c_tls(value)\nmain:\n'+''.join(f'    t{i}: spawn(worker,{i})\n' for i in range(8))+'    print '+' + '.join(f'join(t{i})' for i in range(8))+'\n','28\n')
   v.case('C-thread-malloc',decl('c_malloc','a i64','i64')+'worker value:\n    unsafe:\n        return c_malloc(value)\nmain:\n    a: spawn(worker,20)\n    b: spawn(worker,22)\n    print join(a) + join(b)\n','42\n')

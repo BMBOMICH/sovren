@@ -118,6 +118,15 @@ def limits():
     return result
 main:
     tc: tl_context_new()
+    now: tl_deadline_clock()
+    print now >= 0
+    poke_i64(tc, 320, now + 15)
+    print tl_deadline_ok(tc)
+    print pk_deadline(tc)
+    poke_i64(tc, 320, now - 1)
+    print tl_deadline_ok(tc)
+    print pk_deadline(tc)
+    poke_i64(tc, 320, 0)
     pair: _sov_heap_alloc(8)
     sn: 53
     if arch_arm64() is 1
@@ -141,7 +150,7 @@ main:
     start: ticks()
     print tl_send_all(tc, wr, big, 16384)
     print ticks() - start
-    poke_i64(tc, 320, time_now() - 1)
+    poke_i64(tc, 320, tl_deadline_clock() - 1)
     start: ticks()
     print tl_recv(tc, rd)
     print ticks() - start
@@ -157,6 +166,8 @@ main:
     return 0
 """
     out=list(map(int,sov(text,network=True).splitlines()))
+    assert out[:5]==[1,1,1,0,0],out
+    out=out[5:]
     assert out[:3]==[1,1,-1] and out[4]==0 and out[6]==-1 and out[8:]==[0]*4,out
     assert 50000000<=out[3]<2000000000 and 50000000<=out[5]<2000000000 and out[7]<50000000,out
     print('web/TLS: measured receive/send timeout, immediate expired deadline, transcript and response caps passed',out[3],out[5])

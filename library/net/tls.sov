@@ -17,7 +17,10 @@ use mem
 tl_deadline_ok tc:
     unsafe:
         end: peek_i64(tc, 320)
-        return end is 0 or time_now() <= end
+        if end is 0
+            return 1
+        now: tl_deadline_clock()
+        return now >= 0 and now <= end
 tl_send_all tc fd data n:
     unsafe:
         if n < 0 or n > 20000
@@ -160,7 +163,10 @@ tl_client_ctx tc fd host req out outmax:
     unsafe:
         tl_cert_forget(tc)
         poke_i64(tc, 232, 0)
-        poke_i64(tc, 320, time_now() + 15)
+        started: tl_deadline_clock()
+        if started < 0
+            return 0
+        poke_i64(tc, 320, started + 15)
         poke_i64(tc, 336, 0)
         poke_i64(tc, 344, 0)
         if outmax < 1 or outmax > 16777216
@@ -2316,7 +2322,10 @@ tl13_client_ctx tc fd host req out outmax:
         poke_i64(tc, 584, 0)
         poke_i64(tc, 304, 0)
         poke_i64(tc, 232, 0)
-        poke_i64(tc, 320, time_now() + 15)
+        started: tl_deadline_clock()
+        if started < 0
+            return 0
+        poke_i64(tc, 320, started + 15)
         poke_i64(tc, 336, 0)
         poke_i64(tc, 344, 0)
         if outmax < 1 or outmax > 16777216

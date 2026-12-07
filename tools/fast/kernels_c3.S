@@ -89,6 +89,56 @@ k_mset:
     movd %esi, %xmm0
     vpbroadcastb %xmm0, %ymm0
     cmpq $8388608, %rdx
+    jb 10f
+    # Keep large fills temporal while they fit the largest deterministic
+    # cache. Older CPUs without a usable cache leaf retain the 8 MiB policy.
+    # CPUID preserves no ABI arguments, so save its clobbered inputs/result.
+    pushq %rbx
+    pushq %rdx
+    pushq %rax
+    movl $4, %r9d
+    movl $0x80000000, %eax
+    xorl %ecx, %ecx
+    cpuid
+    cmpl $0x8000001d, %eax
+    jb 30f
+    movl $0x8000001d, %r9d
+30:
+    xorl %r10d, %r10d
+    movl $8388608, %r8d
+31:
+    movl %r9d, %eax
+    movl %r10d, %ecx
+    cpuid
+    movl %eax, %r11d
+    andl $31, %r11d
+    jz 33f
+    movl %ebx, %eax
+    andl $4095, %eax
+    incl %eax
+    movl %ebx, %edx
+    shrl $12, %edx
+    andl $1023, %edx
+    incl %edx
+    imulq %rdx, %rax
+    shrl $22, %ebx
+    incl %ebx
+    imulq %rbx, %rax
+    movl %ecx, %edx
+    incq %rdx
+    imulq %rdx, %rax
+    cmpq %rax, %r8
+    jae 32f
+    movq %rax, %r8
+32:
+    incl %r10d
+    cmpl $32, %r10d
+    jb 31b
+33:
+    popq %rax
+    popq %rdx
+    popq %rbx
+    cmpq %r8, %rdx
     jae 20f
 10:
     testq %rdx, %rdx
@@ -243,9 +293,20 @@ k_mcopy:
 5:
     cmpq $256, %rdx
     jb 1f
-    movq %rdx, %rcx
-    rep movsb
-    ret
+6:
+    vmovdqu (%rsi), %ymm0
+    vmovdqu 32(%rsi), %ymm1
+    vmovdqu 64(%rsi), %ymm2
+    vmovdqu 96(%rsi), %ymm3
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu %ymm1, 32(%rdi)
+    vmovdqu %ymm2, 64(%rdi)
+    vmovdqu %ymm3, 96(%rdi)
+    addq $128, %rsi
+    addq $128, %rdi
+    subq $128, %rdx
+    cmpq $128, %rdx
+    jae 6b
 1:
     cmpq $32, %rdx
     jb 3f
@@ -257,8 +318,8 @@ k_mcopy:
     subq $32, %rdx
     cmpq $32, %rdx
     jae 2b
-    vzeroupper
 3:
+    vzeroupper
     movq %rdx, %rcx
     rep movsb
 9:

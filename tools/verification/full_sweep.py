@@ -46,6 +46,10 @@ def plan():
     for part in range(1,9):
         add(f"corpus-82-{part:02}",
             [PY,"tools/verification/corpus82.py","--check","--shard",f"{part}/8"],json_output=True)
+    for part in range(1, 17):
+        add(f"source-population-{part:02}",
+            [PY, "tools/verification/source_population.py", "--shard", f"{part}/16"],
+            json_output=True)
     for part in range(1,5):
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
     for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):

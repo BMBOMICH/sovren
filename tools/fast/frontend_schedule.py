@@ -13,7 +13,8 @@ from frontend_bench import executable_sha
 from fixture_source import unsafe_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
-CC = ROOT / 'compilers/linux/compiler'
+from driver_packs import backend
+CC = backend()
 CORE = ROOT / 'tools/fast/native_core.sov'
 
 

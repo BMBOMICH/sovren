@@ -59,7 +59,11 @@ def main():
                                         (len(actual), len(expected)))
         data = image.read_bytes()
         for digit, name in ((0xE0, "bshl"), (0xF8, "bsar"), (0xE8, "bshr")):
-            assert bytes((0x48, 0xC1, digit, 63)) in data, (name, "imm8 form missing")
+            # REX.W and the ModRM opcode extension identify the operation;
+            # register allocation can choose any of the sixteen registers.
+            assert any(0x48 <= data[i] <= 0x4f and data[i + 1] == 0xc1
+                       and data[i + 2] & 0xf8 == digit and data[i + 3] == 63
+                       for i in range(len(data) - 3)), (name, "imm8 form missing")
     print(f"PASS {len(expected)} constant/variable signed shift answers; op 21 emits SHR")
 
 

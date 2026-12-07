@@ -89,9 +89,24 @@ def check(osroot, case="smoke"):
             execution="QEMU system emulation, real SovrenOS ring-3 loader/process/int80 service path",
             native_hardware_verified=False,scope=inventory["scope"])
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument("--os-root",type=Path,default=Path(os.environ.get("SOVRENOS_ROOT","/mnt/c/Users/Elxan/Desktop/sovrenos")));ap.add_argument("--case",choices=("smoke","protected","extended-abi"),default="smoke");ap.add_argument("--output",type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("--os-root",type=Path,default=os.environ.get("SOVRENOS_ROOT"));ap.add_argument("--case",choices=("smoke","protected","extended-abi"),default="smoke");ap.add_argument("--output",type=Path);a=ap.parse_args()
     constrain();before=pins()
-    try:row=check(a.os_root,a.case)
+    try:
+        if a.os_root:
+            row=check(a.os_root,a.case)
+        else:
+            # CI and local verification consume the same bounded, individually
+            # pinned compatibility inputs. Every kernel/application build is
+            # fresh in an ext4 temporary directory.
+            from ci_inputs import unpack_sovrenos
+            inventory=json.loads((FIXTURES/"inputs.json").read_bytes())
+            bundle=FIXTURES/inventory["bundle"]["path"]
+            assert h(bundle)==inventory["bundle"]["sha256"],"SovrenOS fixture archive drift"
+            with tempfile.TemporaryDirectory(prefix="sovrenos-inputs-") as td:
+                osroot=Path(td)/"inputs"
+                unpack_sovrenos(bundle,osroot)
+                row=check(osroot,a.case)
+            row["input_bundle_sha256"]=h(bundle)
     except Exception as e:row=dict(id="native-sxe-application",passed=False,error=repr(e))
     return report("sovrenos-local",[row],a.output,before)
 if __name__=="__main__":raise SystemExit(main())

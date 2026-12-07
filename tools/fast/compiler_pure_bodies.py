@@ -210,6 +210,10 @@ def main():
     ap.add_argument('--baseline', type=Path)
     ap.add_argument('--output', type=Path)
     a = ap.parse_args()
+    # Private layouts need the native engine, whose exact body guards are tested.
+    from driver_packs import backend
+    if a.compiler.resolve() == (ROOT / 'compilers/linux/compiler').resolve():
+        a.compiler = backend()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core_path = ROOT / 'tools/fast/native_core.sov'
     core = core_path.read_text()

@@ -10,6 +10,7 @@ import subprocess
 from compiler_rows import support,run
 from compiler_native import longest_signature
 from gen_compiler_native import compile_kernels
+from driver_packs import backend
 from keyword_ids import function
 ROOT=Path(__file__).resolve().parents[2]
 CASES=[('_sov_alloc',2,0),('"_sov_alloc"',0,0),("# _sov_alloc",0,0),('_raw_pointer',2,2),('secret',2,2),('wrap_add',0,0),('wrap_unknown',2,2),('atomic_add',0,0),('atomic_unknown',2,2),('ordinary_name',0,0),('_abc',0,0)]
@@ -39,7 +40,7 @@ def entry_fixture(core, dump, check):
     return text
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--output',type=Path);ap.add_argument('--compiler',type=Path,default=ROOT/'compilers/linux/compiler');a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--output',type=Path);ap.add_argument('--compiler',type=Path,default=backend());a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     core=(ROOT/'tools/fast/native_core.sov').read_text();cc=a.compiler.resolve()
     data,relocs=compile_kernels()['auto_sov_mark'];signature=longest_signature(data,relocs)

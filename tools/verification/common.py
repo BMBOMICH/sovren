@@ -63,7 +63,8 @@ def pins(paths=INPUTS):
     result["@library-tree"] = sha(inventory.encode())
     for p in ("bin/sov.py", "bin/sov", "sov", "install.sh", "install.ps1",
               "release-files.json", "library/stdlib.lock", "library/registry.json",
-              "compilers/registry.json", "tests/conformance/full_language_cases.json"):
+              "compilers/registry.json", "tests/conformance/full_language_cases.json",
+              "tools/verification/fixtures/sovrenos/inputs.tar.xz"):
         result[p] = sha((ROOT / p).read_bytes())
     registry = json.loads((ROOT / "compilers/registry.json").read_bytes())
     drivers = {e.get("executable") for e in registry["entries"]}

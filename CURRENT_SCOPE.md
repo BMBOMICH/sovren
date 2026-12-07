@@ -463,3 +463,28 @@ execution. Standard library metadata remains in `library/stdlib.lock` and
 `library/registry.json`. The exact-byte and security audit manifests pin the
 delivered files; hashes do not close failed budgets. No Git tag or GitHub Release
 was created. See [the matrix](FINAL_VERIFICATION_MATRIX.md).
+
+
+## December 8 verified source adoption
+
+The maintained x64 compiler now uses the qualified dense-buffer huge-page
+advice and ordinary effectful IR lowering for inline atomics. The candidate
+is 1,152,296 bytes, SHA-256
+`f12ae0deb30d9ece7e0e8c66854b2441ed385aa3a539e1325e1b8bd5410d156a`.
+The allocator passes 256 complete-state source/native/bootstrap cases. Atomic
+ordering and overflow checks pass 2,376 scalar-oracle cases through both native
+and source-only compilers, with identical emitted images. The source bootstrap
+regenerates the exact native fixed point; 58/58 native conformance cases,
+82 full-compiler analysis cases in four lanes, and dependency guard controls pass.
+The selected source and templates were regenerated with the maintained generators.
+
+This checkpoint also commits the previously qualified large-copy/cache policy,
+list-publication lifetime fix, complete 155-source classification gate
+(139 executions and 16 intentional refusals), pinned local SovrenOS inputs,
+foreign-backend verifier corrections and CI dependency/tracer fixes. Historical
+131-source executions are not reconstructed or claimed. Earlier receipts keep
+their original input identities. The 41 red sweep IDs from the exact db8ea0b
+CI run are retained for the next promoted-build check; startup, self-build,
+scaling and domain acceptance remain open until that fresh run. Driver promotion,
+new-commit CI and master results are recorded separately. Raw adoption receipts:
+`evidence/final-completion/current-validation/promotion-20261208-atomic/`.

@@ -6,6 +6,11 @@ from common import ROOT, run, sha
 
 
 def qualify(compiler, runner, scratch):
+    if platform.system() == "Linux" and platform.machine().lower() in ("x86_64", "amd64") and not runner:
+        from source_population import qualify as classify
+        retained = sorted(p.relative_to(ROOT).as_posix() for base in ("tests", "tests/exec")
+                          for p in (ROOT / base).glob("*.sov"))
+        return classify(compiler, runner, scratch, retained)
     sources = sorted((ROOT/'tests').glob('*.sov')) + sorted((ROOT/'tests/exec').glob('*.sov'))
     manifest = json.loads((ROOT/'tools/fast/targets/bench_manifest.json').read_bytes())
     oracles = {r['source']: r for r in manifest['rows'] if r.get('source') and r.get('stdout_sha256')}
