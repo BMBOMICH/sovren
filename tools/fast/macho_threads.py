@@ -218,6 +218,29 @@ windows_tls_patch:
 
 
 def arm_tls(core):
+    # pthread calls with the descriptor in x0. Ordinary ARM64 tasks consume
+    # stack slots, so publish a one-argument C callback for _sov_entry. Its
+    # declaration can still be ahead of the parser here. The inner cfunc call
+    # already supplies both argument views to the worker.
+    def entry(body):
+        old = "  if not\n    dummy: addr_task(entry)\n"
+        if body.count(old) != 1:
+            raise ValueError("ARM64 pthread entry seam changed")
+        return body.replace(old, """  if not
+    mp_skip: jmp_f()
+    mp_entry: clen
+    dummy: emit4(3573752927)
+    dummy: emit4(2847898621)
+    dummy: emit4(2432697341)
+    dummy: a64_push(0)
+    dummy: call_task(entry,1)
+    dummy: a64_add_imm(31,31,16)
+    dummy: p5_frame_return()
+    dummy: patch_at(mp_skip)
+    dummy: p5_code_addr(0,mp_entry)
+""", 1)
+    core = replace_task(core, "nt_spawn", entry)
+
     def get():
         return """  a64_sub_imm(31,31,32)
   a64_str_x(8,31,0)
