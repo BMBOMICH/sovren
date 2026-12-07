@@ -507,3 +507,16 @@ CI run are retained for the next promoted-build check; startup, self-build,
 scaling and domain acceptance remain open until that fresh run. Driver promotion,
 new-commit CI and master results are recorded separately. Raw adoption receipts:
 `evidence/final-completion/current-validation/promotion-20261208-atomic/`.
+
+
+The December 8 adoption is now installed in all 37 maintained target engines
+and the three host cores. The x64 backend hash matches the qualified candidate.
+Core sizes are 90,184 bytes (Linux x64), 99,848 bytes (Linux ARM64), and 86,528
+bytes (Windows x64). The fresh fleet emits and loads 39/39 registered targets,
+with 13/13 available executions passing; 26 targets name their required runners.
+MenuetOS and Windows Store preserve their prior images because no maintained
+builder exists. Registry/library/release pins, the artifact lock and the
+changed-input regression timing baseline were refreshed together once.
+The absolute performance ceilings remain unchanged. The next measurement is
+the 41 red db8ea0b sweep checks and their required fresh aggregate samples,
+followed by an unfrozen master gate on this committed build.

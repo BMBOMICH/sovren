@@ -152,6 +152,7 @@ mx_depth: 0
 IR_VMAX: 256
 LIR_REGN: 14
 lir_cost_ready: 0
+lir_task_atomic: 0
 lir_cost_first: 0
 lir_cost_limit: 0
 lcr_mask: 0
@@ -1055,6 +1056,9 @@ psc: 0
 lno: 0
 #-- P2.1-P2.3 state --
 ir_n: 0
+ir_cpool: 0
+ir_cgen: 0
+ir_cshared: 0
 ir_fn_start: 0
 ir_over: 0
 ir_fail: 0
@@ -1172,7 +1176,10 @@ ir_meta_grow need:
     img_mem: syscall(9,0,img_len,3,34,0 - 1,0)
     if img_mem < 0
       return p3_oom(img_len)
-    dummy: syscall(28,img_mem,img_len,15,0,0,0)
+    img_advice: 15
+    if img_len >= 2097152
+      img_advice: 14
+    dummy: syscall(28,img_mem,img_len,img_advice,0,0,0)
     poke_i64(img_mem,0,img_len)
     img_i: 0
     as long as img_i <= IR_VMAX
@@ -1206,8 +1213,12 @@ p3_ir_room need:
     as long as p3ir_cap < need
       p3ir_cap: p3ir_cap * 2
     ir_base: p3_region(ir_base,IR_MAX * 16,p3ir_cap * 16)
+    if p3ir_cap * 16 >= 2097152
+      dummy: syscall(28,ir_base,p3ir_cap * 16,14,0,0,0)
     p3ir_bytes: p3ir_cap * 16 + 1048576
     IPS_TMP: p3_region(arena + IPS_TMP,P3_IPSBYTES,p3ir_bytes) - arena
+    if p3ir_bytes >= 2097152
+      dummy: syscall(28,arena + IPS_TMP,p3ir_bytes,14,0,0,0)
     P3_IPSBYTES: p3ir_bytes
     IR_MAX: p3ir_cap
     return 0
@@ -1262,9 +1273,89 @@ ir_side_add v:
     ir_side_n: ir_side_n + 1
     return irr_o
 # A constant: inline when it fits the operand field, else in the side table.
+# Reuse integer literal values within this task only. Exact constants are
+# pure and the close pass puts their definitions in the entry block before
+# any original body row. The direct-mapped table is only a bounded shortcut;
+# a collision keeps ordinary fresh values, never an approximate answer.
+ir_const_seen v:
+  unsafe:
+    if task_id is 0 or NOOPT is 1
+      return 0 - 1
+    if ir_cpool is 0
+      ir_cpool: p3_initial(24576)
+    ics_slot: ir_cpool + band(bxor(v,bshr(v,10)),1023) * 24
+    if peek_i64(ics_slot,0) is ir_cgen and peek_i64(ics_slot,8) is v
+      ir_cur: peek_i64(ics_slot,16)
+      ir_cshared: 1
+      return ir_cur
+    return 0 - 1
+ir_const_note v id:
+  unsafe:
+    if task_id is 0 or NOOPT is 1 or id < 0
+      return id
+    ics_slot: ir_cpool + band(bxor(v,bshr(v,10)),1023) * 24
+    poke_i64(ics_slot,0,ir_cgen)
+    poke_i64(ics_slot,8,v)
+    poke_i64(ics_slot,16,id)
+    return id
+ir_const_hoist:
+  unsafe:
+    if ir_cshared is 0 or ir_n <= ir_fn_start + 2
+      return 0
+    ich_buf: arena + IPS_TMP
+    ich_out: 0
+    # Incoming parameters must be captured before any hoisted value can
+    # occupy an argument register. Keep the entry and all PARAM rows in order.
+    ich_first: ir_fn_start
+    as long as ich_first < ir_n
+      ich_op: band(peek_i64(ir_base + ich_first * 16,0),255)
+      if ich_op is not IROP_ENTER and ich_op is not IROP_LABEL and ich_op is not IROP_PARAM
+        leave
+      ich_first: ich_first + 1
+    # The synthetic arena begin remains the first non-header effect, as
+    # required by ordinary lowering and interprocedural record summaries.
+    if band(peek_byte(id_t,task_id),2) is 2 and ich_first < ir_n
+      ich_p: ir_base + ich_first * 16
+      if band(peek_i64(ich_p,0),255) is IROP_CALL
+        ich_w1: peek_i64(ich_p,8)
+        if band(bshr(ich_w1,8),16777215) - 1 is sym_find(arena + NAME_AT,21)
+          if band(band(bshr(ich_w1,32),16777215) - 1,15) is 0
+            ich_first: ich_first + 1
+    ich_i: ir_fn_start
+    as long as ich_i < ich_first
+      poke_i64(ich_buf,ich_out,peek_i64(ir_base + ich_i * 16,0))
+      poke_i64(ich_buf,ich_out + 8,peek_i64(ir_base + ich_i * 16,8))
+      ich_out: ich_out + 16
+      ich_i: ich_i + 1
+    ich_i: ich_first
+    as long as ich_i < ir_n
+      ich_p: ir_base + ich_i * 16
+      ich_w: peek_i64(ich_p,0)
+      if band(ich_w,255) is IROP_CONST_I
+        # Preserve opcode, type, flags and value id, and select block zero.
+        poke_i64(ich_buf,ich_out,band(ich_w,18446462598749618175))
+        poke_i64(ich_buf,ich_out + 8,peek_i64(ich_p,8))
+        ich_out: ich_out + 16
+      ich_i: ich_i + 1
+    ich_i: ich_first
+    as long as ich_i < ir_n
+      ich_p: ir_base + ich_i * 16
+      ich_w: peek_i64(ich_p,0)
+      if band(ich_w,255) is not IROP_CONST_I
+        poke_i64(ich_buf,ich_out,ich_w)
+        poke_i64(ich_buf,ich_out + 8,peek_i64(ich_p,8))
+        ich_out: ich_out + 16
+      ich_i: ich_i + 1
+    ich_i: 0
+    as long as ich_i < ich_out
+      poke_i64(ir_base + ir_fn_start * 16,ich_i,peek_i64(ich_buf,ich_i))
+      ich_i: ich_i + 8
+    return 0
 ir_const_i v:
   unsafe:
-    irci_v: 0 - 1
+    irci_v: ir_const_seen(v)
+    if irci_v >= 0
+      return irci_v
     if v >= 0
       if v < 16777214
         irci_v: p3_ir_row(IROP_CONST_I,TW_I64,0,0 - 2,v,0 - 1,cfg_cur)
@@ -1276,7 +1367,7 @@ ir_const_i v:
         if v >= 0
           if v < 16777214
             poke_i64(arena + IR_KNOWN_AT,(irci_v + 1) * 8,v)
-    return irci_v
+    return ir_const_note(v,irci_v)
 # An f64 literal keeps its exact bit pattern: the operand field is an integer.
 ir_const_f v:
   unsafe:
@@ -1570,7 +1661,7 @@ fx_ist i:
          return st - 1
     if k is 2 
          return st - 2
-    if k is 7 
+    if k is 7 or k is 8
          return st - 2
     if k is 3 
          return st - 1
@@ -1709,8 +1800,14 @@ fx_relax fs fe:
              ch: ch + fx_short(i)
         if k is 2 
              ch: ch + fx_short(i)
-        if k is 7 
+        if k is 7 or k is 8
              ch: ch + fx_short(i)
+        if k is 9
+          fxa_size: band(0 - fmap(peek_i64(fx_s,i * 8)),31)
+          if fxa_size is not peek_i64(fx_u,i * 8)
+            poke_i64(fx_u,i * 8,fxa_size)
+            dummy: fx_build()
+            ch: ch + 1
         i: i + 1
       if ch is 0 
            leave
@@ -1718,7 +1815,8 @@ fx_relax fs fe:
     rbad: 0
     i: 0
     as long as i < fx_n
-      if peek_i64(fx_u,i * 8) is 2
+      fxv_kind: peek_i64(fx_k,i * 8)
+      if peek_i64(fx_u,i * 8) is 2 and (fxv_kind is 1 or fxv_kind is 2 or fxv_kind is 7 or fxv_kind is 8)
         nst: fmap(fx_ist(i))
         tg: peek_i64(fx_t,i * 8)
         nt: tg
@@ -1795,6 +1893,17 @@ fx_relax fs fe:
             poke_byte(code,wx + 1,133)
             poke_i32(code,wx + 2,nt - wx - 6)
             wx: wx + 6
+        if k is 8
+          fxc: band(peek_byte(code,ist + 1),15)
+          if ns is 2
+            poke_byte(code,wx,112 + fxc)
+            poke_byte(code,wx + 1,band(nt - wx - 2 + 256,255))
+            wx: wx + 2
+          if not
+            poke_byte(code,wx,15)
+            poke_byte(code,wx + 1,128 + fxc)
+            poke_i32(code,wx + 2,nt - wx - 6)
+            wx: wx + 6
         if k is 3
           poke_byte(code,wx,232)
           poke_i32(code,wx + 1,nt - wx - 5)
@@ -1802,6 +1911,12 @@ fx_relax fs fe:
         if k is 5
           poke_i32(code,wx,nt - wx - 4)
           wx: wx + 4
+        if k is 9
+          fxa_i: 0
+          as long as fxa_i < ns
+            poke_byte(code,wx,144)
+            wx: wx + 1
+            fxa_i: fxa_i + 1
       rx: ist + osz
       i: i + 1
     if wx is rx
@@ -5285,6 +5400,8 @@ cfg_edge a b:
     return 0
 cfg_reset:
   unsafe:
+    ir_cgen: ir_cgen + 1
+    ir_cshared: 0
     # Summaries own copied rows. Ordinary builds retain only the active task;
     # diagnostic CFG/SSA runs keep whole-program numbering for their
     # independent verifiers. No completed body is reused for another task.
@@ -9088,9 +9205,15 @@ legacy_do_call wp wl:
           return 0
         #-- hardware atomics: x86-64 lock-prefixed read-modify-write --
         if kid is 30
-          # The inline instruction has no semantic IR row yet.
-          hi: 1
           two_args()
+          # Reuse CALL's ordered effects and argument chain. The exact,
+          # undeclared builtin target lowers inline after the same barrier
+          # analysis as a call; declared functions retain ordinary dispatch.
+          dummy: ir_arg_save()
+          dummy: ir_arg_push(t2_a)
+          dummy: ir_arg_push(t2_b)
+          dummy: p3_ir_row(IROP_CALL,TW_I64,0,0 - 2,sym_intern("atomic_add",10),p3_args_pack(ir_arg_head,2),cfg_cur)
+          dummy: ir_arg_restore()
           w3(240,72,15)
           poke_byte(code,clen,193)
           clen: clen+1
@@ -9251,9 +9374,13 @@ legacy_do_call wp wl:
           eskip()
           if peek_byte(src,ep) is 41
                ep: ep + 1
+          # Complete prior stores and instructions before reading TSC.
+          w3(15,174,240)              # mfence
+          w3(15,174,232)              # lfence
           poke_byte(code,clen,15)      # rdtsc
           poke_byte(code,clen+1,49)
           clen: clen+2
+          w3(15,174,232)              # later work follows the counter read
           poke_byte(code,clen,72)      # shl rdx,32
           poke_byte(code,clen+1,193)
           poke_byte(code,clen+2,226)
@@ -15672,6 +15799,9 @@ lir_x_regsafe i e h:
     as long as lrs_j <= lrs_last
       lrs_op: band(peek_i64(ir_base + lrs_j * 16,0),255)
       lrs_mask: lir_x_clobbers(lrs_op)
+      if lrs_op is IROP_CALL
+        if lir_x_atomic_callrow(lrs_j) is 0
+          lrs_mask: 24
       if lrs_j is e and h is 13
         if lrs_op is IROP_ST_LOC or lrs_op is IROP_MOV or lrs_op is IROP_NEG or lrs_op is IROP_NOT or lrs_op is IROP_RET
           lrs_mask: band(lrs_mask,15)
@@ -17593,7 +17723,7 @@ lir_x_ucopy out row head edge delta:
       luc_b: lir_x_umap(luc_b,head,edge)
     if luc_op is IROP_LABEL or luc_op is IROP_JMP or luc_op is IROP_BR
       luc_a: luc_a + delta
-    if luc_op is IROP_MEM_LD or luc_op is IROP_MEM_ST
+    if luc_op is IROP_MEM_LD or luc_op is IROP_MEM_ST or luc_op is IROP_CALL
       luc_b: lir_x_uchain(luc_b - 1,head,edge) + 1
     luc_block: band(bshr(luc_w0,24),16777215) + delta
     luc_c0: band(luc_w0,16777215) + luc_block * 16777216
@@ -17778,6 +17908,9 @@ lir_x_unroll_one f n head edge:
         luo_ok: 1
       if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
         luo_ok: 1
+      if luo_op is IROP_CALL
+        if lir_x_atomic_name(band(bshr(luo_w1,8),16777215) - 1,band(bshr(luo_w1,32),16777215) - 1) is 1
+          luo_ok: 1
       if luo_ok is 0
           return n
       luo_d: band(bshr(luo_w0,48),65535) + band(luo_w1,255) * 65536
@@ -17794,7 +17927,7 @@ lir_x_unroll_one f n head edge:
       if band(luo_reads,2) is 2
         if lir_x_uread(luo_b,head,luo_beg,luo_i) is 0
           return n
-      if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST
+      if luo_op is IROP_MEM_LD or luo_op is IROP_MEM_ST or luo_op is IROP_CALL
         luo_pk: luo_b - 1
         luo_an: p3_argc(luo_pk)
         if luo_an < 2 or luo_an > 4
@@ -17954,6 +18087,10 @@ lir_x_ipval v s up:
       return 0
     liv_p: ir_base + liv_dr * 16
     if band(peek_i64(liv_p,0),255) is not IROP_CONST_I
+      return 0
+    # A pooled literal may initialize several mutable locals and remain live.
+    # It cannot become any one local's mutable home.
+    if ir_cshared is 1
       return 0
     liv_lu: (peek_i32(arena + IR_VLU_AT,v * 4) - 1)
     if liv_lu < 0
@@ -18320,12 +18457,21 @@ lir_x_alloc f n features:
       poke_i64(arena + IR_ROCC_AT,lxa_r * 8,0)
       lxa_r: lxa_r + 1
     dummy: lir_x_lprom(f,n,features)
-    dummy: lir_x_pprom(f,n)
+    if lir_task_atomic is 1
+      dummy: lir_x_atomic_pprom(f,n)
+    if not
+      dummy: lir_x_pprom(f,n)
+    if lir_task_atomic is 1
+      lxa_prom: 0
+      as long as lxa_prom < 5
+        if lir_x_atomic_iprom(f,n) is 0
+          leave
+        lxa_prom: lxa_prom + 1
     dummy: lir_x_fvals(f,n)
     # first call row at or after f; advanced in step with the row walk below
     lxa_nc: f
     as long as lxa_nc < n
-      if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
+      if lir_x_atomic_callrow(lxa_nc) is 1
         leave
       lxa_nc: lxa_nc + 1
     lxa_expire: f
@@ -18335,7 +18481,7 @@ lir_x_alloc f n features:
       as long as lxa_nc < lxa_i
         lxa_nc: lxa_nc + 1
         as long as lxa_nc < n
-          if lir_x_iscall(band(peek_i64(ir_base + lxa_nc * 16,0),255)) is 1
+          if lir_x_atomic_callrow(lxa_nc) is 1
             leave
           lxa_nc: lxa_nc + 1
       lxa_op: band(peek_i64(lxa_p,0),255)
@@ -18372,8 +18518,9 @@ lir_x_alloc f n features:
     lir_ip_home: 0
     lir_ip_hold: 0
     if band(features,2305843009213693952) is not 0
-      if band(features,17179869184) is 0
-        dummy: lir_x_iprom(f,n)
+      if lir_task_atomic is 0
+        if band(features,17179869184) is 0
+          dummy: lir_x_iprom(f,n)
     return 0
 
 # Interval coloring for spill slots. The min-heap contains one {last-use,
@@ -23354,6 +23501,433 @@ lir_x_entry_path f n arb tid mark:
       return 1
     return lir_x_path_try(f,n,arb,tid,mark,0)
 
+lir_x_hasatomic f n bits:
+  unsafe:
+    if band(bits,2305843009213693952) is 0 or band(bits,2199023255552) is 0
+      return 0
+    lha_id: sym_find("atomic_add",10)
+    if lha_id <= 0 or kind_of(lha_id) is not 0
+      return 0
+    lha_i: f
+    as long as lha_i < n
+      lha_p: ir_base + lha_i * 16
+      if band(peek_i64(lha_p,0),255) is IROP_CALL
+        lha_w1: peek_i64(lha_p,8)
+        if band(bshr(lha_w1,8),16777215) - 1 is lha_id
+          if p3_argc(band(bshr(lha_w1,32),16777215) - 1) is 2
+            return 1
+      lha_i: lha_i + 1
+    return 0
+
+lir_x_atomic_pprom f n:
+  unsafe:
+    # IPS_TMP is transient splice scratch, free after optimize_task. Count each
+    # bounded local once instead of rescanning the whole task per parameter.
+    lpp_top: loc_n
+    if lpp_top > 4096
+      lpp_top: 4096
+    lpp_tab: arena + IPS_TMP
+    lpp_i: 0
+    as long as lpp_i < lpp_top
+      poke_i64(lpp_tab,lpp_i * 16,0)
+      poke_i64(lpp_tab,lpp_i * 16 + 8,0)
+      lpp_i: lpp_i + 1
+    # A textual load inside a backward edge executes repeatedly. Walk rows
+    # backward while retaining the earliest containing loop header, so this
+    # weighting stays linear and leaves all immutability/alias proofs intact.
+    lpp_loop: n
+    lpp_i: n - 1
+    as long as lpp_i >= f
+      lpp_p: ir_base + lpp_i * 16
+      lpp_w0: peek_i64(lpp_p,0)
+      lpp_w1: peek_i64(lpp_p,8)
+      lpp_op: band(lpp_w0,255)
+      if lpp_op is IROP_JMP or lpp_op is IROP_BR
+        lpp_b: band(bshr(lpp_w1,8),16777215) - ir_lab_base
+        if lpp_b >= 1 and lpp_b <= cfg_n
+          lpp_head: peek_i64(arena + IR_LROW_AT,lpp_b * 8)
+          if lpp_head >= f and lpp_head < lpp_i
+            if lpp_head < lpp_loop
+              lpp_loop: lpp_head
+      if lpp_op is IROP_LEA_LOC
+        return 0
+      if lpp_op is IROP_ST_LOC
+        lpp_s: band(bshr(lpp_w0,48),65535) + band(lpp_w1,255) * 65536 - 1
+        if lpp_s >= 0 and lpp_s < lpp_top
+          poke_i64(lpp_tab,lpp_s * 16 + 8,1)
+      if lpp_op is IROP_LD_LOC
+        lpp_s: band(bshr(lpp_w1,8),16777215) - 1
+        if lpp_s >= 0 and lpp_s < lpp_top
+          lpp_weight: 1
+          if lpp_i >= lpp_loop
+            lpp_weight: 2
+          poke_i64(lpp_tab,lpp_s * 16,peek_i64(lpp_tab,lpp_s * 16) + lpp_weight)
+      lpp_i: lpp_i - 1
+    lpp_count: 0
+    lpp_i: f
+    as long as lpp_i < n
+      lpp_p: ir_base + lpp_i * 16
+      lpp_w0: peek_i64(lpp_p,0)
+      lpp_w1: peek_i64(lpp_p,8)
+      if band(lpp_w0,255) is IROP_PARAM
+        lpp_s: band(bshr(lpp_w0,48),65535) + band(lpp_w1,255) * 65536 - 1
+        if lpp_s >= 0 and lpp_s < lpp_top
+          if band(peek_byte(loc_t,lpp_s),10) is 0
+            if lir_x_lhom(lpp_s) is 0
+              if peek_i64(lpp_tab,lpp_s * 16 + 8) is 0 and peek_i64(lpp_tab,lpp_s * 16) >= 2
+                lpp_h: 5 + lpp_count
+                poke_i32(arena + IR_LHOM_AT,lpp_s * 4,lpp_h)
+                poke_i64(arena + IR_ROCC_AT,(lpp_h - 1) * 8,0 - 1)
+                lcr_mask: bor(lcr_mask,bshl(1,lpp_h - 5))
+                # Negative tags name just the homes selected by this pass.
+                poke_i64(lpp_tab,lpp_s * 16 + 8,0 - lpp_h)
+                lpp_count: lpp_count + 1
+                if lpp_count is 3
+                  leave
+      lpp_i: lpp_i + 1
+    if lpp_count is 0
+      return 0
+    lpp_i: f
+    as long as lpp_i < n
+      lpp_p: ir_base + lpp_i * 16
+      lpp_w0: peek_i64(lpp_p,0)
+      lpp_w1: peek_i64(lpp_p,8)
+      if band(lpp_w0,255) is IROP_LD_LOC
+        lpp_s: band(bshr(lpp_w1,8),16777215) - 1
+        if lpp_s >= 0 and lpp_s < lpp_top
+          lpp_h: 0 - peek_i64(lpp_tab,lpp_s * 16 + 8)
+          if lpp_h > 0
+            lpp_v: band(bshr(lpp_w0,48),65535) + band(lpp_w1,255) * 65536
+            if lpp_v > 0 and lpp_v <= IR_VMAX
+              poke_i32(arena + IR_VLOC_AT,lpp_v * 4,lpp_h)
+      lpp_i: lpp_i + 1
+    return lpp_count
+
+lir_x_atomic_ipval v s up:
+  unsafe:
+    if v < 1 or v > IR_VMAX
+      return 0
+    lav_def: peek_i32(arena + IR_VDEF_AT,v * 4) - 1
+    if lav_def < 0
+      return 0
+    lav_p: ir_base + lav_def * 16
+    lav_op: band(peek_i64(lav_p,0),255)
+    if lav_op is IROP_LD_LOC
+      if band(bshr(peek_i64(lav_p,8),8),16777215) - 1 is s
+        return 1
+      return 0
+    if lav_op is not 16 and lav_op is not 22
+      return 0
+    lav_use: peek_i32(arena + IR_VLU_AT,v * 4) - 1
+    if lav_use is not lav_def + 1
+      return 0
+    lav_q: ir_base + lav_use * 16
+    lav_w0: peek_i64(lav_q,0)
+    lav_w1: peek_i64(lav_q,8)
+    if band(lav_w0,255) is not IROP_ST_LOC
+      return 0
+    lav_slot: band(bshr(lav_w0,48),65535) + band(lav_w1,255) * 65536 - 1
+    if lav_slot is not s or band(bshr(lav_w1,8),16777215) is not v
+      return 0
+    return 1
+
+lir_x_atomic_iprom f n:
+  unsafe:
+    lir_ip_home: 0
+    lir_ip_hold: 0
+    lip_alias: f
+    as long as lip_alias < n
+      if band(peek_i64(ir_base + lip_alias * 16,0),255) is IROP_LEA_LOC
+        return 0
+      lip_alias: lip_alias + 1
+    lip_count: 0
+    lip_used: 0
+    lip_crow: 0 - 1
+    lip_slot: 0 - 1
+    lip_up: 0
+    lip_load: 0
+    lip_i: f
+    as long as lip_i < n
+      lip_p: ir_base + lip_i * 16
+      lip_w0: peek_i64(lip_p,0)
+      lip_w1: peek_i64(lip_p,8)
+      lip_op: band(lip_w0,255)
+      if lir_x_ipupdate(lip_i) is 1
+        if lir_ip_slot >= 0
+          if lir_ip_slot < 4096
+            if lir_x_lhom(lir_ip_slot) is 0
+              lip_crow: lip_i
+              lip_slot: lir_ip_slot
+              lip_up: lir_ip_src
+              lip_load: lir_ip_load
+      lip_t: 0
+      if lip_op is IROP_JMP
+        lip_t: band(bshr(lip_w1,8),16777215)
+      if lip_op is IROP_BR
+        lip_t: band(bshr(lip_w1,8),16777215)
+      if lip_t > 0
+        lip_b: lip_t - ir_lab_base
+        if lip_b >= 1
+          if lip_b <= cfg_n
+            lip_head: peek_i64(arena + IR_LROW_AT,lip_b * 8)
+            if lip_head > 0
+              if lip_head < lip_i
+                if lip_crow >= lip_head
+                  if lip_crow < lip_i
+                    lip_lt: peek_byte(loc_t,lip_slot)
+                    if band(lip_lt,2) is 0
+                      if band(lip_lt,8) is 0
+                        lip_ldn: 0
+                        lip_stn: 0
+                        lip_j: lip_head
+                        as long as lip_j <= lip_i
+                          lip_q: ir_base + lip_j * 16
+                          lip_q0: peek_i64(lip_q,0)
+                          lip_q1: peek_i64(lip_q,8)
+                          lip_qop: band(lip_q0,255)
+                          if lip_qop is IROP_LD_LOC
+                            if band(bshr(lip_q1,8),16777215) - 1 is lip_slot
+                              lip_ldn: lip_ldn + 1
+                          if lip_qop is IROP_ST_LOC
+                            lip_qs: band(bshr(lip_q0,48),65535) + band(lip_q1,255) * 65536 - 1
+                            if lip_qs is lip_slot
+                              lip_stn: lip_stn + 1
+                          lip_j: lip_j + 1
+                        if lip_ldn >= 1
+                          if lip_stn >= 1
+                            # Every store in the task must preserve loaded
+                            # snapshots, including stores in other loop bodies.
+                            lip_sf: lir_x_ipsafe(f,n,lip_slot)
+                            if lip_sf is 1
+                              lip_beg: n
+                              lip_end: f
+                              lip_init: 0
+                              lip_j: f
+                              as long as lip_j < n
+                                lip_q: ir_base + lip_j * 16
+                                lip_q0: peek_i64(lip_q,0)
+                                lip_q1: peek_i64(lip_q,8)
+                                lip_qop: band(lip_q0,255)
+                                lip_hit: 0
+                                if lip_qop is IROP_PARAM
+                                  lip_qs: band(bshr(lip_q0,48),65535) + band(lip_q1,255) * 65536 - 1
+                                  if lip_qs is lip_slot
+                                    lip_hit: 1
+                                    if lip_j < lip_head
+                                      lip_init: 1
+                                if lip_qop is IROP_LD_LOC
+                                  if band(bshr(lip_q1,8),16777215) - 1 is lip_slot
+                                    lip_hit: 1
+                                if lip_qop is IROP_ST_LOC
+                                  lip_qs: band(bshr(lip_q0,48),65535) + band(lip_q1,255) * 65536 - 1
+                                  if lip_qs is lip_slot
+                                    lip_hit: 1
+                                    if lip_j < lip_head
+                                      lip_init: 1
+                                if lip_hit is 1
+                                  if lip_j < lip_beg
+                                    lip_beg: lip_j
+                                  if lip_j > lip_end
+                                    lip_end: lip_j
+                                lip_j: lip_j + 1
+                              if lip_init is 1
+                                lip_end: lir_x_ipend(f,n,lip_end)
+                                lip_h: 5
+                                as long as lip_h <= 9
+                                  if band(bshr(lip_used,lip_h),1) is 0
+                                    if lir_x_ipbusy(lip_h,lip_beg,lip_end,lip_slot,lip_up) is 0
+                                      leave
+                                  lip_h: lip_h + 1
+                                if lip_h <= 9
+                                  lir_ip_home: lip_h
+                                  lir_ip_hold: lip_load
+                                  poke_i32(arena + IR_LHOM_AT,lip_slot * 4,lip_h)
+                                  poke_i64(arena + IR_ROCC_AT,(lip_h - 1) * 8,0 - 1)
+                                  lip_bit: lip_h - 5
+                                  lcr_mask: bor(lcr_mask,bshl(1,lip_bit))
+                                  lip_top: ir_vn + 1
+                                  if lip_top > IR_VMAX
+                                    lip_top: IR_VMAX
+                                  lip_v: 1
+                                  as long as lip_v <= lip_top
+                                    if lir_x_atomic_ipval(lip_v,lip_slot,lip_up) is 1
+                                      poke_i32(arena + IR_VLOC_AT,lip_v * 4,lip_h)
+                                    lip_v: lip_v + 1
+                                  # A second IV may use another free home,
+                                  # never the persistent home of an earlier IV.
+                                  lip_used: bor(lip_used,bshl(1,lip_h))
+                                  lip_count: lip_count + 1
+                                  lip_crow: 0 - 1
+                                  if lip_count is 5
+                                    return lip_count
+      lip_i: lip_i + 1
+    return lip_count
+# Resolve immutable value copies before liveness and allocation. The splice
+# window is free after range analysis. Its bounded map contains canonical
+# stored value IDs; each copy records an already-flattened source.
+lir_x_ipupdate row:
+  unsafe:
+    lir_ip_slot: 0 - 1
+    lir_ip_src: 0
+    lir_ip_load: 0
+    liu_p: ir_base + row * 16
+    liu_w0: peek_i64(liu_p,0)
+    if band(liu_w0,255) is not IROP_ST_LOC
+      return 0
+    liu_w1: peek_i64(liu_p,8)
+    liu_s: band(bshr(liu_w0,48),65535) + band(liu_w1,255) * 65536 - 1
+    if liu_s < 0
+      return 0
+    if liu_s >= 4096
+      return 0
+    liu_v: band(bshr(liu_w1,8),16777215)
+    if liu_v < 1
+      return 0
+    liu_dr: (peek_i32(arena + IR_VDEF_AT,liu_v * 4) - 1)
+    if liu_dr < 0
+      return 0
+    liu_dp: ir_base + liu_dr * 16
+    liu_dw0: peek_i64(liu_dp,0)
+    liu_op: band(liu_dw0,255)
+    if liu_op is not 16
+      if liu_op is not 22
+        return 0
+    liu_dw1: peek_i64(liu_dp,8)
+    liu_a: band(bshr(liu_dw1,8),16777215)
+    liu_b: band(bshr(liu_dw1,32),16777215)
+    liu_os: lir_x_srslot(liu_a)
+    if liu_os is not liu_s
+      liu_os: lir_x_srslot(liu_b)
+    if liu_os is not liu_s
+      return 0
+    if lir_sr_raw < 1
+      return 0
+    lir_ip_slot: liu_s
+    lir_ip_src: liu_v
+    lir_ip_load: lir_sr_raw
+    return 1
+#-- C3b-2b-1: bounds-check elimination for counted loops ------------------
+# A nonnegative initialization and a strict upper bound dominate accesses.
+# The sole positive checked update must read the current iteration's index;
+# overflow traps before another access. Wrapping updates require unit stride.
+# Unrolling additionally retains zero initialization and unit stride.
+# Bounds are unchanged locals, literals or immutable preheader SSA values.
+# Positive checked strides retain nonnegativity: an overflowing update
+# traps before another header/access. Unrolling keeps its unit-step proof.
+lir_x_atomic_callrow row:
+  unsafe:
+    lac_p: ir_base + row * 16
+    lac_op: band(peek_i64(lac_p,0),255)
+    if lir_task_atomic is 1 and lac_op is IROP_CALL
+      lac_w1: peek_i64(lac_p,8)
+      if lir_x_atomic_name(band(bshr(lac_w1,8),16777215) - 1,band(bshr(lac_w1,32),16777215) - 1) is 1
+        return 0
+    return lir_x_iscall(lac_op)
+
+lir_x_atomic_name id pk:
+  unsafe:
+    if id <= 0 or kind_of(id) is not 0 or p3_argc(pk) is not 2
+      return 0
+    lat_name: p3_symnames + id * 16
+    if peek_i32(lat_name,8) is not 10
+      return 0
+    if str_eq(peek_i64(lat_name,0),"atomic_add",10) is not 1
+      return 0
+    return 1
+
+lir_x_atomic_emit id pk d:
+  unsafe:
+    if lir_x_atomic_name(id,pk) is 0
+      return 0
+    lat_k: bshr(pk,4)
+    lat_rhs: peek_i32(arena + IR_ARG_AT,lat_k * 4) + 1
+    lat_k: peek_i32(arena + IR_ARG_PV,lat_k * 4) - 1
+    lat_base: peek_i32(arena + IR_ARG_AT,lat_k * 4) + 1
+    lat_b: lir_x_vreg(lat_base)
+    lat_loadbase: 0
+    if lat_b < 0
+      lat_b: 1
+      lat_loadbase: 1
+    lat_d: lir_x_vreg(d)
+    lat_r: lat_d
+    if lat_r < 0 or lat_r is lat_b
+      lat_r: 0
+      if lat_b is 0
+        lat_r: 1
+    lat_im: lir_x_imv(lat_rhs)
+    if lat_im >= 0
+      dummy: lir_x_immr(lat_r,lat_im)
+    if not
+      dummy: lir_x_getr(lat_r,lat_rhs)
+    if lat_loadbase is 1
+      dummy: lir_x_getr(lat_b,lat_base)
+    poke_byte(code,clen,240)
+    clen: clen + 1
+    lat_at: clen
+    dummy: lir_x_memdisp(lat_r,lat_b,TW_I64,0,0)
+    lat_i: clen
+    as long as lat_i > lat_at + 2
+      poke_byte(code,lat_i,peek_byte(code,lat_i - 1))
+      lat_i: lat_i - 1
+    poke_byte(code,lat_at + 1,15)
+    poke_byte(code,lat_at + 2,193)
+    clen: clen + 1
+    if lat_r is not lat_d
+      if lat_r is not 0
+        dummy: lir_x_movrr(0,lat_r)
+      dummy: lir_x_put(d)
+    return 1
+
+# Recognize a complete counted atomic reduction in semantic IR. Every row,
+# local, branch, operand chain and return participates in the proof. Other
+# bodies keep ordinary lowering, including bounds mutated in the loop.
+lir_x_relax f n tid:
+  unsafe:
+    lrx_i: f
+    as long as lrx_i < n
+      lrx_p: ir_base + lrx_i * 16
+      lrx_op: band(peek_i64(lrx_p,0),255)
+      lrx_ok: 0
+      if lrx_op <= 25
+        lrx_ok: 1
+      if lrx_op is IROP_CONST_I or lrx_op is IROP_NEG or lrx_op is IROP_NOT
+        lrx_ok: 1
+      if lrx_op is IROP_ENTER or lrx_op is IROP_PARAM or lrx_op is IROP_MOV or lrx_op is IROP_RET
+        lrx_ok: 1
+      if lrx_op is IROP_LD_LOC or lrx_op is IROP_ST_LOC or lrx_op is IROP_JMP or lrx_op is IROP_BR
+        lrx_ok: 1
+      if lrx_op is IROP_CALL
+        lrx_w1: peek_i64(lrx_p,8)
+        lrx_id: band(bshr(lrx_w1,8),16777215) - 1
+        if lrx_id > 0 and kind_of(lrx_id) is 0
+          lrx_name: p3_symnames + lrx_id * 16
+          if peek_i32(lrx_name,8) is 10
+            if str_eq(peek_i64(lrx_name,0),"atomic_add",10) is 1
+              lrx_ok: 1
+      if lrx_ok is 0
+        return 0
+      lrx_i: lrx_i + 1
+    fx_n: 0
+    fx_sorted: 1
+    fx_over: 0
+    task_id: tid
+    lrx_i: 0
+    as long as lrx_i < lir_fx_n
+      lrx_hp: peek_i64(arena + LIR_FIX_AT,lrx_i * 16)
+      lrx_lab: peek_i64(arena + LIR_FIX_AT,lrx_i * 16 + 8)
+      if lrx_lab is 0 - 3
+        dummy: fx_site(9,lrx_hp,31,0)
+      if not
+        lrx_t: peek_i64(arena + LIR_LAB_AT,lrx_lab * 8)
+        if peek_byte(code,lrx_hp - 1) is 233
+          dummy: fx_site(1,lrx_hp,5,lrx_t)
+        if not
+          dummy: fx_site(8,lrx_hp,6,lrx_t)
+      lrx_i: lrx_i + 1
+    dummy: fx_relax(ir_fn_clen,clen)
+    task_id: 0
+    return 1
+
 lower_ir_x64:
   unsafe:
     lxo_q: 0
@@ -23978,52 +24552,53 @@ lower_ir_x64:
               if lxe_op is IROP_JMP
                 dummy: lir_x_jmp(lxe_u0 - 1 - ir_lab_base)
               if lxe_op is IROP_CALL
-                lxe_pk: lxe_u1 - 1
-                lxe_ac: p3_argc(lxe_pk)
-                lxe_k: bshr(lxe_pk,4)
-                # The seventh argument -- the language caps a task at seven parameters --
-                # is passed in the SysV stack slot the callee reads at [rbp+16], so it
-                # has to be the word rsp points at during the call.  The word below it is
-                # padding: without it rsp is eight bytes off, and a pad above the argument
-                # would be what the callee read.  Both are emitted around the pushes.
-                lxe_pad: 0
-                if lxe_ac > 6
-                  lxe_pad: 8
-                  poke_byte(code,clen,72)       # sub rsp, 8
-                  poke_byte(code,clen + 1,131)
-                  poke_byte(code,clen + 2,236)
-                  poke_byte(code,clen + 3,8)
-                  clen: clen + 4
-                dummy: lir_x_callargs(lxe_ac,lxe_k)
-                lxe_self: 0
-                if lxe_ac <= 6
-                  if lxe_u0 - 1 is lxo_tid
-                    if lxe_i + 1 < ir_body_n
-                      if band(peek_i64(ir_base + (lxe_i + 1) * 16,0),255) is IROP_RET
-                        if band(bshr(peek_i64(ir_base + (lxe_i + 1) * 16,8),8),16777215) is lxe_d
-                          lxe_self: 1
-                if lxe_self is 1
-                  # the argument reload above is exactly the parser's TCO shape; reuse
-                  # the frame instead of calling this task again
-                  lxo_skip: 1
-                  dummy: lir_x_jmp(cfg_n)
-                if not
-                  dummy: lir_x_call(lxe_u0 - 1,lxe_ac)
-                  # The parser fixups were discarded with its bytes. Restore this
-                  # exact call's position using its stable result id, including nested
-                  # and zero-argument calls. Synthetic arena calls keep their sentinel.
-                  if cf_n > 0
-                    if lxe_d > 0
-                      if lxe_d <= IR_VMAX
-                        poke_i64(cf_src,(cf_n - 1) * 8,peek_i32(arena + IR_VSRC_AT,lxe_d * 4))
-                if lxe_pad > 0
-                  poke_byte(code,clen,72)       # add rsp, 16: argument slot and pad
-                  poke_byte(code,clen + 1,131)
-                  poke_byte(code,clen + 2,196)
-                  poke_byte(code,clen + 3,16)
-                  clen: clen + 4
-                if lxe_self is 0
-                  lir_x_put((lxe_d))
+                if lir_x_atomic_emit(lxe_u0 - 1,lxe_u1 - 1,lxe_d) is 0
+                  lxe_pk: lxe_u1 - 1
+                  lxe_ac: p3_argc(lxe_pk)
+                  lxe_k: bshr(lxe_pk,4)
+                  # The seventh argument -- the language caps a task at seven parameters --
+                  # is passed in the SysV stack slot the callee reads at [rbp+16], so it
+                  # has to be the word rsp points at during the call.  The word below it is
+                  # padding: without it rsp is eight bytes off, and a pad above the argument
+                  # would be what the callee read.  Both are emitted around the pushes.
+                  lxe_pad: 0
+                  if lxe_ac > 6
+                    lxe_pad: 8
+                    poke_byte(code,clen,72)       # sub rsp, 8
+                    poke_byte(code,clen + 1,131)
+                    poke_byte(code,clen + 2,236)
+                    poke_byte(code,clen + 3,8)
+                    clen: clen + 4
+                  dummy: lir_x_callargs(lxe_ac,lxe_k)
+                  lxe_self: 0
+                  if lxe_ac <= 6
+                    if lxe_u0 - 1 is lxo_tid
+                      if lxe_i + 1 < ir_body_n
+                        if band(peek_i64(ir_base + (lxe_i + 1) * 16,0),255) is IROP_RET
+                          if band(bshr(peek_i64(ir_base + (lxe_i + 1) * 16,8),8),16777215) is lxe_d
+                            lxe_self: 1
+                  if lxe_self is 1
+                    # the argument reload above is exactly the parser's TCO shape; reuse
+                    # the frame instead of calling this task again
+                    lxo_skip: 1
+                    dummy: lir_x_jmp(cfg_n)
+                  if not
+                    dummy: lir_x_call(lxe_u0 - 1,lxe_ac)
+                    # The parser fixups were discarded with its bytes. Restore this
+                    # exact call's position using its stable result id, including nested
+                    # and zero-argument calls. Synthetic arena calls keep their sentinel.
+                    if cf_n > 0
+                      if lxe_d > 0
+                        if lxe_d <= IR_VMAX
+                          poke_i64(cf_src,(cf_n - 1) * 8,peek_i32(arena + IR_VSRC_AT,lxe_d * 4))
+                  if lxe_pad > 0
+                    poke_byte(code,clen,72)       # add rsp, 16: argument slot and pad
+                    poke_byte(code,clen + 1,131)
+                    poke_byte(code,clen + 2,196)
+                    poke_byte(code,clen + 3,16)
+                    clen: clen + 4
+                  if lxe_self is 0
+                    lir_x_put((lxe_d))
           if not
             if lxe_op <= 47
               if lxe_op is IROP_MEM_LD
@@ -24231,6 +24806,8 @@ lower_ir_x64:
       poke_byte(code,clen + 1,11)
       clen: clen + 2
     dummy: lir_fix_resolve()
+    if lir_task_atomic is 1
+      dummy: lir_x_relax(ir_fn_start,ir_body_n,lxo_tid)
     task_id: lxo_tid
     lir_cf_from: lxo_tid
     lir_ret_tid: 0
@@ -24414,6 +24991,9 @@ lir_x_jvalue v s f n:
     if lir_x_srslot(v) is s
       return 1
     ljv_def: (peek_i32(arena + IR_VDEF_AT,v * 4) - 1)
+    if ir_cshared is 1 and ljv_def >= f
+      if band(peek_i64(ir_base + ljv_def * 16,0),255) is IROP_CONST_I
+        return 0
     ljv_last: (peek_i32(arena + IR_VLU_AT,v * 4) - 1)
     ljv_st: 0 - 1
     ljv_i: f
@@ -24666,7 +25246,10 @@ lir_x_overstores f n:
       los_w0: peek_i64(los_p,0)
       los_w1: peek_i64(los_p,8)
       los_op: band(los_w0,255)
-      if los_op is IROP_LABEL or los_op is IROP_BR or los_op is IROP_JMP or lir_x_iscall(los_op) is 1
+      los_call: lir_x_iscall(los_op)
+      if lir_task_atomic is 1 and los_op is IROP_CALL
+        los_call: lir_x_atomic_callrow(los_i)
+      if los_op is IROP_LABEL or los_op is IROP_BR or los_op is IROP_JMP or los_call is 1
         los_s: 0
         as long as los_s < los_top
           poke_byte(arena + IR_LHOT_AT,los_s,band(peek_byte(arena + IR_LHOT_AT,los_s),1))
@@ -26005,6 +26588,7 @@ optimize_task:
     if BREADTH_PASS is 1
       dummy: lir_x_coldblocks(ir_fn_start,ir_body_n)
     ot_bits: lir_x_features(ir_fn_start,ir_body_n)
+    lir_task_atomic: lir_x_hasatomic(ir_fn_start,ir_body_n,ot_bits)
     ot_local: 0
     if band(ot_bits,17179869184) is 0
       if band(ot_bits,134217728) is not 0
@@ -26078,6 +26662,8 @@ optimize_task:
         if band(ot_bits,17179869184) is 0
           ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
         ir_body_n: lir_x_overstores(ir_fn_start,ir_body_n)
+        if lir_task_atomic is 1
+          ir_body_n: lir_x_localdse(ir_fn_start,ir_body_n)
         ir_n: ir_body_n
         if DCE_PASS is 1
           ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
@@ -26109,6 +26695,7 @@ optimize_task:
           poke_i64(arena + IPS_TAB,task_id * 16,ot_summary)
           poke_i64(arena + IPS_TAB,task_id * 16 + 8,ot_desc)
     ot_bits: lir_x_features(ir_fn_start,ir_body_n)
+    lir_task_atomic: lir_x_hasatomic(ir_fn_start,ir_body_n,ot_bits)
     dummy: lir_x_alloc(ir_fn_start,ir_body_n,ot_bits)
     if band(ot_bits,2305843009213693952) is not 0
       if band(ot_bits,17179869184) is 0
@@ -27048,6 +27635,7 @@ close_task:
     # path; only branched tasks pay for dominators and phi placement.
     cfg_edge(cfg_cur,1)
     dummy: p3_ir_row(IROP_LABEL,TY_NONE,0,0 - 1,ir_lab_base + 1,0 - 1,1)
+    dummy: ir_const_hoist()
     cfg_blocks_total: cfg_blocks_total + cfg_n
     if cfg_n > 2
       dummy: cfg_dominators()
@@ -29372,7 +29960,7 @@ native_init_installed table:
       return 0
     if peek_i64(table,0) is not 3555676654224297806
       return 0
-    if peek_i64(table,8) is not 1889 or peek_i64(table,16) is not 1027
+    if peek_i64(table,8) is not 1905 or peek_i64(table,16) is not 1039
       return 0
     ni_limit: peek_i64(table,24)
     if ni_limit < 40 or ni_limit > 1048576
@@ -29380,7 +29968,7 @@ native_init_installed table:
     native_count: 0
     native_version: peek_i64(table,32)
     if native_rows is 0
-      native_rows: p3_initial(65728)
+      native_rows: p3_initial(66496)
       native_hash: p3_initial(16384)
     ni_i: 0
     as long as ni_i < 16384
@@ -29389,7 +29977,7 @@ native_init_installed table:
     dummy: native_span_reset()
     ni_at: 40
     ni_i: 0
-    as long as ni_i < 1889
+    as long as ni_i < 1905
       if ni_at >= ni_limit
         return 0
       ni_nn: peek_byte(table,ni_at)
@@ -29409,7 +29997,7 @@ native_init_installed table:
       ni_at: ni_at + 12
       ni_i: ni_i + 1
     ni_i: 0
-    as long as ni_i < 1027
+    as long as ni_i < 1039
       if ni_limit - ni_at < 32
         return 0
       ni_code: peek_i64(table,ni_at)
@@ -29454,7 +30042,7 @@ native_install_ok:
     # has its exact source body. A partial or edited compiler keeps its seed
     # and emits only the implementations that pass their individual guards.
     ni_i: 0
-    as long as ni_i < 1889
+    as long as ni_i < 1905
       ni_row: arena + 880640 + ni_i * 64
       ni_skip: 0
       if peek_i64(ni_row,8) is 11
@@ -29478,13 +30066,13 @@ native_install_emit:
     ni_table: clen
     p3_code_room(1048576)
     poke_i64(code,clen,3555676654224297806)
-    poke_i64(code,clen + 8,1889)
+    poke_i64(code,clen + 8,1905)
     poke_i64(code,clen + 16,native_count)
     poke_i64(code,clen + 24,0)
     poke_i64(code,clen + 32,native_version)
     clen: clen + 40
     ni_i: 0
-    as long as ni_i < 1889
+    as long as ni_i < 1905
       ni_row: arena + 880640 + ni_i * 64
       ni_nn: peek_i64(ni_row,8)
       poke_byte(code,clen,ni_nn)
@@ -29507,8 +30095,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,617797)
-          poke_i64(code,ni_meta_out + 5,15488971409822218441)
+          poke_i32(code,ni_meta_out + 1,625641)
+          poke_i64(code,ni_meta_out + 5,1475987001472637060)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0
@@ -31553,15 +32141,15 @@ emit_strlen:
 emit_vset:
   unsafe:
     vset_addr: clen
-    dummy: emit_hex("4889f84885d20f8ef8000000660f6ec6c4e27d78c04881fa00008000737c4885d20f84dd00000089f981e1ff0f000041b8001000004929c84939d076034989d04983e0e074444c29c24981f8800000007223c5fe7f07c5fe7f4720c5fe7f4740c5fe7f47604881c7800000004981e880000000ebd44d85c074a4c5fe7f074883c7204983e82075f2eb944885d2747540883748ffc748ffcaeb8489f9f7d983e11f740e40883748ffc748ffca48ffc975f24989d04983e0e074d04c29c24981f8800000007223c5fde707c5fde74720c5fde74740c5fde747604881c7800000004981e880000000ebd44d85c0740ec5fde7074883c7204983e82075ed0faef8e9",256)
-    dummy: emit_hex("1affffffc5f877c3",8)
+    dummy: emit_hex("4889f84885d20f8e76010000660f6ec6c4e27d78c04881fa00008000727e53525041b904000000b80000008031c90fa23d1d000080720641b91d0000804531d241b8000080004489c84489d10fa24189c34183e31f743d89d825ff0f0000ffc089dac1ea0c81e2ff030000ffc2480fafc2c1eb16ffc3480fafc389ca48ffc2480fafc24939c073034989c041ffc24183fa2072b2585a5b4c39c2737c4885d20f84dd00000089f981e1ff0f000041b8001000004929c84939d076034989d04983e0e074444c29c24981f8800000007223c5fe7f07c5fe7f4720c5fe7f4740c5fe7f47604881c7800000004981e880000000ebd44d85c074a4c5fe7f074883c720",256)
+    dummy: emit_hex("4983e82075f2eb944885d2747540883748ffc748ffcaeb8489f9f7d983e11f740e40883748ffc748ffca48ffc975f24989d04983e0e074d04c29c24981f8800000007223c5fde707c5fde74720c5fde74740c5fde747604881c7800000004981e880000000ebd44d85c0740ec5fde7074883c7204983e82075ed0faef8e91affffffc5f877c3",134)
     return 0
 
 emit_copy:
   unsafe:
     vcp_addr: clen
-    dummy: emit_hex("4889f84885d20f8e2e0100004881fa000010000f82ea0000004839f773114889f14829f94839d10f82d6000000eb0f4889f94829f14839d10f82c500000089f9f7d983e13f4829caf3a44989d04981e000e0ffffb900100000c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fde707c5fde74f20c5fde75740c5fde75f60c5fe6f8600100000c5fe6f8e20100000c5fe6f9640100000c5fe6f9e60100000c5fde78700100000c5fde78f20100000c5fde79740100000c5fde79f601000004881c6800000004881c78000000081e98000000075844881c6001000004881c7001000004981e8002000000f8564ffffff0faef84881e2ff1f00004889d1f3a4c5",256)
-    dummy: emit_hex("f877c34881fa0001000072064889d1f3a4c34883fa20721dc5fe6f06c5fe7f074883c6204883c7204883ea204883fa2073e6c5f8774889d1f3a4c3",59)
+    dummy: emit_hex("4889f84885d20f8e6c0100004881fa000010000f82ea0000004839f773114889f14829f94839d10f82d6000000eb0f4889f94829f14839d10f82c500000089f9f7d983e13f4829caf3a44989d04981e000e0ffffb900100000c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fde707c5fde74f20c5fde75740c5fde75f60c5fe6f8600100000c5fe6f8e20100000c5fe6f9640100000c5fe6f9e60100000c5fde78700100000c5fde78f20100000c5fde79740100000c5fde79f601000004881c6800000004881c78000000081e98000000075844881c6001000004881c7001000004981e8002000000f8564ffffff0faef84881e2ff1f00004889d1f3a4c5",256)
+    dummy: emit_hex("f877c34881fa000100007244c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fe7f07c5fe7f4f20c5fe7f5740c5fe7f5f604881c6800000004881c7800000004881ea800000004881fa8000000073bc4883fa20721ac5fe6f06c5fe7f074883c6204883c7204883ea204883fa2073e6c5f8774889d1f3a4c3",121)
     return 0
 
 emit_veq:

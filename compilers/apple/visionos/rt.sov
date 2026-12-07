@@ -1328,8 +1328,13 @@ _sov_list_set l i x:
              trap()
         if i >= peek_i64(l, 8)
              trap()
+        # The destination may outlive an enclosing task's scoped arena.
+        # Runtime helpers are excluded from implicit store instrumentation;
+        # publish the value explicitly after bounds validation succeeds.
+        dummy: _sov_keep_if_heap(x)
         poke_i64(l, 16 + i * 8, x)
         return x
+
 peek_raw8 p o:
     unsafe:
         return peek_byte(p, o)
