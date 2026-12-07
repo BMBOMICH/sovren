@@ -21,6 +21,7 @@ jobs:
       - name: Check out the tree
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # The kernel oracle compares against a pinned historical revision.
           fetch-depth: 0
 
@@ -45,7 +46,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          git worktree add --detach /tmp/sovren-crypto-acceptance "$GITHUB_SHA"
+          git worktree add --detach /tmp/sovren-crypto-acceptance HEAD
           cd /tmp/sovren-crypto-acceptance
           /usr/bin/python3 -B tools/fast/agent2_chacha8.py --output "$GITHUB_WORKSPACE/chacha-native-kernel.json"
           /usr/bin/python3 -B tools/fast/security_evidence.py --profile crypto --runs 1 --output "$GITHUB_WORKSPACE/R6-ci-evidence.json"
@@ -70,6 +71,7 @@ jobs:
       - name: Check out the measured sources
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install native timing dependencies
         run: |

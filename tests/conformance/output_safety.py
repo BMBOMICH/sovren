@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Actual syscall faults, source inode aliases, and concurrent atomic outputs."""
-import argparse,concurrent.futures,hashlib,json,os,resource,shlex,subprocess,tempfile
+import argparse,concurrent.futures,hashlib,json,os,resource,shlex,subprocess,sys,tempfile
 from pathlib import Path
 R=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(R/'tools/fast'))
+from trace_capability import qualify_fault_injector
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--native',type=Path,default=R/'compilers/linux/compiler')
 p.add_argument('--runner',default='')
@@ -25,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix='sovren-output-safety-') as td:
  if not runner:
   inject=w/'inject';rc,log=invoke(['cc','-O2',R/'tests/conformance/inject_write.c','-o',inject])
   if rc:raise SystemExit(f'injector compile failed: {rc} {log}')
+  qualify_fault_injector(inject)
   for mode in ['short','eintr','io','kill']:
    out.write_text('STALE');rc,log=invoke([inject,mode,*exe,src,'-o',out])
    temps=list(w.glob('artifact.sovtmp.*'))

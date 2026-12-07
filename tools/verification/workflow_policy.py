@@ -10,7 +10,12 @@ def main():
     for path in sorted((ROOT/".github/workflows").glob("*.yml")):
         data=yaml.safe_load(path.read_text())
         assert isinstance(data,dict) and isinstance(data.get("jobs"),dict),path
-        rows.append(dict(name=path.name,passed=True,jobs=list(data["jobs"])))
+        for job in data["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    assert step.get("with", {}).get("ref") == "${{ github.event.pull_request.head.sha || github.sha }}", (path, step)
+        rows.append(dict(name=path.name,passed=True,jobs=list(data["jobs"]),
+                         checkout_scope="PR head SHA; event SHA for push or dispatch"))
     data=yaml.safe_load((ROOT/".github/workflows/verify-fleet.yml").read_text())
     jobs=data["jobs"];runners={r["runner"] for name in ("linux","desktop") for r in jobs[name]["strategy"]["matrix"]["include"]}
     assert runners=={"ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm","macos-15","macos-15-intel"},runners

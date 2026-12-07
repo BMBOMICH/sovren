@@ -2,6 +2,7 @@
 """Agent 4: actual output faults, inode aliases and concurrent atomic writes."""
 import argparse, concurrent.futures, hashlib, json, mmap, os, re, resource, subprocess, tempfile
 from pathlib import Path
+from trace_capability import qualify_fault_injector
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd, **kwargs):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18,**kwargs)
@@ -37,6 +38,7 @@ def main():
         inject=td/'inject'
         p=run(['gcc','-O2','-Wall','-Wextra','-Werror',ROOT/'tools/fast/agent4_output_fault.c','-o',inject])
         assert p.returncode==0,p.stderr
+        qualify_fault_injector(inject)
         # Host ptrace also sees QEMU's translated guest stdout writes. Shared
         # memory proves wiping happened before the exit, rather than relying
         # on process teardown or an in-child diagnostic.
