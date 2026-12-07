@@ -268,3 +268,15 @@ GCM secret-taint is clear and throughput is 1.322x OpenSSL. All six retained
 HTTP/TLS timing rows pass locally (large TLS1.2 1.80x, TLS1.3 1.92x).
 HTTP parity has a narrow margin. Raw current-validation/transport-* receipts
 are targeted source evidence; final promoted-driver qualification is pending.
+
+
+## December 7 Windows secret protection
+
+Private native Windows qualification now covers VirtualLock, WER exclusions,
+restricted process handles, alternate-stack execution, terminal fault cleanup
+and 600-worker retirement. The shared runtime assigns secret handler state
+to TLS fields beyond structured-scope and future state; x86-64 and ARM64 QEMU
+both pass concurrent and repeated secret-worker checks. The native Windows
+compiler remains a byte-identical fixed point. No shipped driver/pin
+promotion or release qualification is claimed by these private receipts.
+See evidence/final-completion/current-validation/windows-secrets-checkpoint.json.

@@ -15,8 +15,12 @@ KERNEL = ['GetStdHandle','ReadFile','WriteFile','CreateFileW','CloseHandle',
  'GetModuleFileNameW','GetFileInformationByHandle','GetFileAttributesW',
  'SetFileAttributesW','AddVectoredExceptionHandler','GetTempPathW','DeleteFileW','VirtualQuery',
  'CreateProcessW','WaitForSingleObject','GetExitCodeProcess','SetHandleInformation','MoveFileExW','SetFileInformationByHandle',
- 'CreateThread','TlsAlloc','TlsGetValue','TlsSetValue']
-GROUPS = [('KERNEL32.dll',KERNEL),('ADVAPI32.dll',['SystemFunction036'])]
+ 'CreateThread','TlsAlloc','TlsGetValue','TlsSetValue',
+ 'VirtualLock','VirtualUnlock','GetProcessWorkingSetSize','SetProcessWorkingSetSize','LocalFree',
+ 'WerRegisterExcludedMemoryBlock','WerUnregisterExcludedMemoryBlock']
+GROUPS = [('KERNEL32.dll',KERNEL),
+ ('api-ms-win-core-synch-l1-2-0.dll',['WaitOnAddress','WakeByAddressSingle','WakeByAddressAll']),
+ ('ADVAPI32.dll',['SystemFunction036','ConvertStringSecurityDescriptorToSecurityDescriptorA','SetKernelObjectSecurity'])]
 
 def task_span(text,name):
  m=re.search(r'^'+re.escape(name)+r'(?:[ \t]+[^:\n]+)?:[ \t]*\n',text,re.M)

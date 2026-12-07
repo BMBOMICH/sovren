@@ -2,6 +2,27 @@
 
 ## December 7 completion work in progress
 
+The private Windows backend now provides real VirtualLock protection, WER
+memory exclusions, restricted process access and protected alternate stacks.
+Native execution passes secret scalar/aggregate publication, alternate-stack
+handler execution, fatal-fault cleanup, 600 sequential secret workers and
+13 process-access controls. Independent working-set queries confirm locked
+secret pages. The verifier disables its own enabled debug privilege before
+testing unprivileged access; trusted existing handles and enabled debug
+privilege remain outside this boundary. WER protection uses the documented
+exclusion API; no complete Windows dump-equivalence claim is made.
+
+The shared x86-64 and ARM64 runtimes now keep secret handler state in each
+worker's TLS, separate from structured-scope/future state, and retire the
+worker's action block and alternate stack. Concurrent parent/worker controls
+and 600-worker retirement checks pass natively and under ARM64 QEMU.
+The private Linux fixed point retains all 1,014 native implementations,
+four template recovery controls, 256 complete-state cases per lane,
+233 conformance cases, 248 library cases and 25 thread cases.
+See current-validation/windows-secrets-checkpoint.json. Promotion, complete
+performance qualification, Apple loader scope and final merge remain pending.
+
+
 The private Wasm fleet now passes all 116 maintained language cases in each
 of ten profiles (1,160 total), including modules, generics, threads and
 exceptions. A private static memory guard checks scalar, vector, stack, REP
@@ -37,9 +58,8 @@ channels, allocator/exception TLS through Win32 TLS slots, and sibling
 semantic cases. All emitted images pass the PE hardening inspector; native
 self-build generations match. Platform argv/entropy/filesystem controls also
 pass. These are private implementation receipts, preceding final promotion.
-An expanded value probe found that secret aggregate allocation still refuses
-publication because Windows memory protection services are incomplete. That
-existing gap remains open and its protection has not been bypassed. See
+A subsequent private protection implementation closes the expanded probe's
+secret aggregate refusal, as documented above. See
 `current-validation/windows-threads-checkpoint.json` and
 `current-validation/windows-expanded-values-open.json`.
 

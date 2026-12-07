@@ -18,7 +18,7 @@ def run(args,**kw):
 def full_metadata():
  groups=[("kernel32.dll",KERNEL),
          ("api-ms-win-core-synch-l1-2-0.dll",["WaitOnAddress","WakeByAddressSingle","WakeByAddressAll"]),
-         ("advapi32.dll",["SystemFunction036"])]
+         ("advapi32.dll",["SystemFunction036","ConvertStringSecurityDescriptorToSecurityDescriptorA","SetKernelObjectSecurity"])]
  slots=sum(len(ns)+1 for _,ns in groups);ilt=((len(groups)+1)*20+7)//8*8;iat=ilt+slots*8
  raw=bytearray(iat+slots*8);pointers={};index=0
  for gi,(dll,names) in enumerate(groups):
@@ -51,7 +51,7 @@ def full_bridge(d):
  symbols={v[2]:int(v[0],16) for line in run(["nm","-n",d/"full.elf"],capture_output=True,text=True).stdout.splitlines() if len(v:=line.split())==3}
  run(["objcopy","-O","binary","-j",".blob",d/"full.elf",d/"full.bin"])
  raw=(d/"full.bin").read_bytes()
- fixnames=["wp_api_syscall","wp_state_syscall","wp_api_start","wp_state_start","wp_state_veh","wp_cfg_thread"]
+ fixnames=["wp_api_syscall","wp_state_syscall","wp_api_start","wp_state_start","wp_state_veh","wp_cfg_thread","wp_cfg_signal"]
  fixes=sorted((symbols[n],3001 if "_cfg_" in n else 2000 if "_api_" in n else 2001) for n in fixnames)
  text="emit_windows_full:\n  sec_at: clen + "+str(symbols["wp_syscall_entry"])+"\n"
  text+="  pe_cfg_veh: clen + "+str(symbols["wp_veh_entry"])+"\n"
@@ -218,6 +218,21 @@ def source(d):
  core=replace_task(core,"dir_of",lambda body:body.replace(
   "if peek_byte(p,i) is 47", "if peek_byte(p,i) is 47 or peek_byte(p,i) is 92"))
  core=windows_cfg.instrument(process_tls(core))
+ # The Linux terminal wipe intrinsic must enter the Windows service bridge.
+ # Its assembly leaf erases the final stack without fetching a return address.
+ def fault_exit(body):
+  lo=body.index('  if kw_is(wp, "rt_fault_exit", 13) is 1\n')
+  hi=body.index('  if kw_is(wp,"iabs",4) is 1\n',lo)
+  return body[:lo]+"""  if kw_is(wp, "rt_fault_exit", 13) is 1
+    hi: 1
+    dummy: two_args()
+    dummy: emit_hex("4889c74889ce",6)
+    dummy: mov_imm(65541)
+    dummy: call_at(sec_at)
+    dummy: emit_hex("0f0b",2)
+    return 0
+"""+body[hi:]
+ core=replace_task(core,"do_call",fault_exit)
  # Windows enters through its loader rather than a Linux argc/auxv stack.
  # Seed protected frames through the target's SystemFunction036 bridge.
  core=replace_task(core,"emit_canary_seed",lambda _:"""emit_canary_seed:

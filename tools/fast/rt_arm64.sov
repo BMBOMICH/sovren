@@ -2253,6 +2253,14 @@ _sov_ntunlock p:
 _sov_ntfree:
     unsafe:
         dummy: _sov_secret_clear()
+        if rt_secret_actions > 0
+            poke_i64(rt_secret_actions, 64, 0)
+            poke_i64(rt_secret_actions, 72, 2)
+            poke_i64(rt_secret_actions, 80, 0)
+            dummy: syscall(132, rt_secret_actions + 64, 0, 0, 0, 0, 0)
+            if rt_secret_stack > 0
+                dummy: syscall(215, rt_secret_stack - 4096, 73728, 0, 0, 0, 0)
+            dummy: syscall(215, rt_secret_actions, 4096, 0, 0, 0, 0)
         if rt_secret_slots > 0
             dummy: _sov_wipe(rt_secret_slots, rt_secret_capacity * 16)
             dummy: syscall(215, rt_secret_slots, rt_secret_capacity * 16, 0, 0, 0, 0)

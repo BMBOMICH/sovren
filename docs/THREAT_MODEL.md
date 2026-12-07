@@ -20,3 +20,13 @@ Sovren accepts untrusted source text, imported source, output paths, release arc
 Run `46089913636` completed on older commit `b85cdf5043ed0527b819ec3e03b811133a8845e2`; it was cancelled overall, and its full-sweep artifact reports 49/50 checks with `complete_sweep: false`. Matching-main run `46092054306` was queued when this document was refreshed. No claim in the historical run is silently promoted to current-main artifacts.
 
 A compromised compiler, kernel, installer trust root, or supplied archive digest can defeat the controls above. See [SECURITY.md](SECURITY.md), [CURRENT_SCOPE.md](../CURRENT_SCOPE.md), and [OPEN_FAILURES.md](../tools/verification/OPEN_FAILURES.md) for the current boundaries.
+
+
+Windows secret protection uses VirtualLock, WER exclusions for every locked
+region, and a process DACL denying new memory-inspection, injection, handle
+duplication and DACL/owner replacement handles. Existing trusted process
+handles and enabled SeDebugPrivilege are outside this boundary. These controls
+do not make arbitrary privileged dumps equivalent to Linux non-dumpability.
+Secret fault handlers execute on a protected alternate stack and erase the
+interrupted context, ordinary live stack and final alternate stack before
+ExitProcess. Worker TLS owns its cleanup state and retires its mappings.

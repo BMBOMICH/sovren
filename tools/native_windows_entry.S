@@ -68,7 +68,7 @@ wp_state_veh: .long 0
  ret
 /* Source tasks use the existing SysV register convention. The immutable
  * bridge reaches their entry through the same Windows CFG dispatch slot. */
-.global wp_thread_entry,wp_thread_call,wp_cfg_thread
+.global wp_thread_entry,wp_thread_call,wp_cfg_thread,wp_signal_call,wp_cfg_signal
 .hidden wp_thread_entry,wp_thread_main
 wp_thread_entry:
  endbr64
@@ -85,4 +85,36 @@ wp_thread_call:
 wp_cfg_thread: .long 0
  add $8,%rsp
  ret
+/* A secret fault runs cleanup on its protected alternate stack. Preserve
+ * the interrupted stack for ordinary handlers that return. */
+.hidden wp_signal_call
+wp_signal_call:
+ endbr64
+ push %r12
+ mov %rsp,%r12
+ mov %rdi,%rax
+ mov %rsi,%rdi
+ mov %rdx,%rsp
+ and $-16,%rsp
+ .byte 0xff,0x15
+wp_cfg_signal: .long 0
+ mov %r12,%rsp
+ pop %r12
+ ret
+/* A terminal fault must not read the alternate stack after erasing it.
+ * API slot 10 is ExitProcess in the common immutable kernel import list. */
+.global wp_fault_call
+.hidden wp_fault_call
+wp_fault_call:
+ endbr64
+ mov %rdx,%r10
+ mov %rsi,%rcx
+ xor %eax,%eax
+ cld
+ rep stosb
+ mov $78,%ecx
+ and $-16,%rsp
+ sub $40,%rsp
+ jmp *80(%r10)
+ ud2
 .section .note.GNU-stack,"",@progbits
