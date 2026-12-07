@@ -44,7 +44,7 @@ def main():
             seed = compiler
             for generation in range(1, 4):
                 image = tmp / ("compiler-" + str(generation))
-                build = invoke([seed, source, "-o", image, "--unsafe"])
+                build = invoke([seed, source, "-o", image, "--unsafe", "--allow-fs"])
                 verify = invoke(["codesign", "--verify", "--strict", image]) if image.is_file() else None
                 passed = build["rc"] == 0 and verify is not None and verify["rc"] == 0
                 bootstrap.append(dict(generation=generation, build=build, verify=verify,
@@ -52,7 +52,7 @@ def main():
                 if not passed:
                     diagnostics = invoke(["lldb", "--batch", "-o", "run", "-k", "thread backtrace",
                         "-k", "register read", "-k", "disassemble --pc --count 12", "--",
-                        compiler, source, "-o", image, "--unsafe"])
+                        compiler, source, "-o", image, "--unsafe", "--allow-fs"])
                     break
                 image.chmod(0o755)
                 seed = image

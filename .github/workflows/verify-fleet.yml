@@ -192,7 +192,7 @@ jobs:
             timeout -k 2s 15s "$driver" "$source" -o "darwin/$arch"
             sha256sum "darwin/$arch" | cut -d ' ' -f 1 > "darwin/$arch.sha256"
             python3 -B tools/fast/build_macho.py "$target" -o "darwin/$arch-cross" --native-source-output "darwin/$arch-native.sov"
-            timeout -k 2s 15s "darwin/$arch-cross" "darwin/$arch-native.sov" -o "darwin/$arch-compiler" --unsafe
+            timeout -k 2s 15s "darwin/$arch-cross" "darwin/$arch-native.sov" -o "darwin/$arch-compiler" --unsafe --allow-fs
             cp "compilers/apple/$target/rt.sov" "darwin/$arch-rt.sov"
           done
       - name: Exercise Darwin pthread adapter ownership on both ISAs

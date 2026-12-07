@@ -16,6 +16,7 @@ from gen_compiler_native import compile_kernels, NAMES, fingerprint, all_body_by
 from gen_compiler_algorithms import generate_with_dependencies
 from gen_compiler_scanners import PASS_NAMES, PASS_FIELDS, PASS_HELPER_GUARDS
 from keyword_ids import function
+from compiler_template_storage import table as installed_table
 
 ROOT = Path(__file__).resolve().parents[2]
 MASK = (1 << 64) - 1
@@ -58,6 +59,7 @@ def main():
         symbols.append(spelling)
         pool.append((name, length, digest))
         expected_pool += struct.pack("<Q", nn) + name + struct.pack("<6Q", length, digest, 0, MASK-1, MASK, MASK)
+    pool_end = at
     entries = []
     while at < n:
         index, size, mn = struct.unpack_from("<HII", raw, at)
@@ -113,9 +115,16 @@ def main():
                 row.append((off, delta))
                 reference_sites += 1
         assert pos == len(meta)
-        expected_own = [] if key == "bodyok" else [(len(bodies[name]), fingerprint(bodies[name]))]
+        # The initializer contains the seed itself, so a complete own-body
+        # fingerprint cannot live recursively inside that seed. Its zero
+        # guard is deliberately ineligible until the catalog emitter writes
+        # the exact complete source guard into the installed table.
+        expected_own = ([] if key == "bodyok" else [(0, 0)] if key == "installedinit"
+                        else [(len(bodies[name]), fingerprint(bodies[name]))])
         assert own == expected_own, (name, own, expected_own)
         expected_deps = dependencies.get(name, set()) if key and key.startswith("auto_") else assembly_dependencies.get(name, set())
+        if key == "installedinit":
+            expected_deps = {"native_installed", "native_init_installed"}
         assert deps == expected_deps, name
         actual = {k: sorted(v) for k, v in groups.items() if k[0] not in ("G", "B")}
         wanted = {}
@@ -131,16 +140,20 @@ def main():
                 wanted.setdefault((tag, symbol, argc), []).append((off, delta))
             wanted = {k: sorted(v) for k, v in wanted.items()}
         assert actual == wanted, (name, actual, wanted)
-    text = support(core) + "arena: 0\nnative_ready: 0\nnative_count: 0\nnative_rows: 0\nnative_hash: 0\nTAB_MASK: 16383\n"
+    text = support(core) + "arena: 0\nnative_ready: 0\nnative_count: 0\nnative_version: 0\nnative_rows: 0\nnative_hash: 0\nfixture_table: 0\nTAB_MASK: 16383\n"
     text += "".join(function(core, name) for name in
                     ("native_print", "native_b64val", "native_b64", "native_unpack",
-                     "native_span_reset", "p3_id_hash", "native_add", "native_init"))
+                     "native_span_reset", "p3_id_hash", "native_add",
+                     "native_init_installed", "native_init"))
+    text += "native_installed:\n  return fixture_table\n"
     text += f"""main:
   dummy: oracle_init()
   arena: syscall(9,0,4194304,3,34,0 - 1,0)
   if arena < 0
     return 3
   dummy: syscall(28,arena,4194304,15,0,0,0)
+INPUT_TABLE
+  dummy: native_init()
   dummy: native_init()
   out: _sov_alloc(48)
   poke_i64(out,0,native_count)
@@ -156,7 +169,7 @@ def main():
     i: i + 1
   i: 0
   as long as i < native_count
-    row: native_rows + i * 48
+    row: native_rows + i * 64
     poke_i64(out,0,peek_i64(row,8))
     poke_i64(out,8,peek_i64(row,24))
     poke_i64(out,16,peek_i64(row,40))
@@ -167,20 +180,72 @@ def main():
     i: i + 1
   return 0
 """
-    expected = bytearray(struct.pack("<2Q", len(entries), 1)) + expected_pool
-    for name, code, meta in entries:
-        expected += struct.pack("<3Q", len(name), len(code), len(meta)) + name.encode() + code + meta
+    def expected_state(descriptors):
+        expected = bytearray(struct.pack("<2Q", len(descriptors), 1)) + expected_pool
+        for name, code, meta in descriptors:
+            expected += struct.pack("<3Q", len(name), len(code), len(meta)) + name.encode() + code + meta
+        return expected
+
     lanes = {}
     with tempfile.TemporaryDirectory(prefix="sov-compiler-metadata-") as td:
         t = Path(td)
-        for lane in ("source", "native"):
-            src, out = t / "probe.sov", t / "probe"
-            src.write_text(text if lane == "native" else text.replace("compile_src", "probe_compile"))
-            run([ROOT / "compilers/linux/compiler", src, "-o", out, "--unsafe", "--allow-fs"])
-            got = run([out]).stdout
-            assert got == expected, (lane, len(got), len(expected),
-                next((i for i, (x,y) in enumerate(zip(got, expected)) if x != y), None))
-            lanes[lane] = dict(bytes=len(got), sha256=hashlib.sha256(got).hexdigest())
+        canonical = t / "compiler"
+        run([ROOT / "compilers/linux/compiler", ROOT / "tools/fast/native_core.sov",
+             "-o", canonical, "--unsafe", "--allow-fs"])
+        installed = installed_table(canonical)
+        assert installed["version"] == fingerprint(raw)
+        assert installed["pool"] == [(name.decode(), length, digest) for name, length, digest in pool]
+        assert len(installed["entries"]) == len(entries)
+        installed_entries = []
+        for observed, (name, code, meta), (_, _, relocations, key) in zip(installed["entries"], entries, specifications):
+            expected_meta = meta
+            if key == "installedinit":
+                expected_meta = b"G" + struct.pack("<IQ", len(bodies[name]), fingerprint(bodies[name])) + meta[13:]
+            assert (observed["name"], observed["meta"]) == (name, expected_meta), name
+            actual_code, expected_code = bytearray(observed["code"]), bytearray(code)
+            assert len(actual_code) == len(expected_code), name
+            if key is not None:
+                for off, *_ in relocations:
+                    actual_code[off:off+4] = expected_code[off:off+4] = bytes(4)
+            assert actual_code == expected_code, name
+            installed_entries.append((name, observed["code"], expected_meta))
+
+        # Move immutable implementation bytes ahead of an independently
+        # serialized table. Initialization reads descriptors only; it must
+        # preserve every byte and use the installed complete initializer guard.
+        implementations = b"".join(code for _, code, _ in installed_entries)
+        catalog = bytearray(struct.pack("<5Q", 3555676654224297806, nsyms,
+                                       len(entries), 0, fingerprint(raw))) + raw[:pool_end]
+        code_at = 0
+        for name, code, meta in installed_entries:
+            catalog += struct.pack("<qQQQ", code_at-len(implementations), len(code), len(meta), len(name))
+            catalog += name.encode() + meta
+            code_at += len(code)
+        struct.pack_into("<Q", catalog, 24, len(catalog))
+        payload = implementations + catalog
+        for storage, descriptors, data in (("seed", entries, None),
+                                           ("installed", installed_entries, payload)):
+            setup = ""
+            if data is not None:
+                setup = f"""  input: _sov_alloc({len(data)})
+  at: 0
+  as long as at < {len(data)}
+    got: syscall(0,0,input + at,{len(data)} - at,0,0,0)
+    if got <= 0
+      return 6
+    at: at + got
+  fixture_table: input + {len(implementations)}
+"""
+            expected = expected_state(descriptors)
+            for lane in ("source", "native"):
+                src, out = t / "probe.sov", t / "probe"
+                fixture = text.replace("INPUT_TABLE\n", setup)
+                src.write_text(fixture if lane == "native" else fixture.replace("compile_src", "probe_compile"))
+                run([ROOT / "compilers/linux/compiler", src, "-o", out, "--unsafe", "--allow-fs"])
+                got = run([out], data=data).stdout
+                assert got == expected, (storage, lane, len(got), len(expected),
+                    next((i for i, (x,y) in enumerate(zip(got, expected)) if x != y), None))
+                lanes[storage+"-"+lane] = dict(bytes=len(got), sha256=hashlib.sha256(got).hexdigest())
     report = dict(passed=True, symbols=nsyms, entries=len(entries), reference_sites=reference_sites,
                   pool_end=880640+nsyms*64, scratch_start=1048576,
                   source_and_native_initialization=lanes,
