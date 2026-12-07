@@ -28,7 +28,8 @@ I compiler_line_marks(I p,I lo,I n,int *sugar){
 I k_compiler_auto_source_lines(I p,I n,I st,I g){
   I paren_state=0;
   if(p==src)p3_source_at=0;
-  if(st==0)lno=0;
+  if(st==0){lno=0;p3_index_count=0;}
+  p3_index_ready=0;
   for(I lo=0;lo<=n;){
     int sugar=0;
     le=compiler_line_marks(p,lo,n,&sugar);
@@ -37,6 +38,7 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
     while(f<le&&r8(p,f)==32)++f;
     if(f<le){
       B c=r8(p,f);
+      if(f==lo||c==35||c==9||c==13)compiler_inline_p3_index_line(lno+1);
       if(g==1){
         if(c==9&&f==lo){
           psc|=64;
@@ -86,5 +88,6 @@ I k_compiler_auto_source_lines(I p,I n,I st,I g){
     lo=le+1;
     if(p3_source_n>0&&p==src)compiler_inline_p3_source_discard(lo);
   }
+  p3_index_ready=1;
   return st+n+1;
 }

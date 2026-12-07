@@ -226,12 +226,17 @@ def main():
         shutil.copy2(a.compiler.resolve(), tmp / 'production')
         compilers = {'production': tmp / 'production'}
         sig = signature(core, 'p3_mod_refs')
-        for lane in ('native-trace', 'source-trace'):
+        for lane in ('native-trace', 'source-trace', 'lexical-trace'):
             source = trace_source(core)
-            if lane == 'source-trace':
+            if lane in ('source-trace', 'lexical-trace'):
                 for name in ('p3_mod_refs', 'p3_worker_word', 'p3_pure_end',
                              'raw_analyze', 'raw_node', 'raw_required', 'raw_check'):
                     source = source.replace(name, 'reference_' + name)
+            if lane == 'lexical-trace':
+                # Exercise the retained complete text walk independently of
+                # the return facts collected during reference analysis.
+                source = source.replace('  dummy: text_prescan(nlen)\n',
+                    '  p3_text_ready: 0\n  dummy: text_prescan(nlen)\n', 1)
             source_path, image = tmp / (lane + '.sov'), tmp / lane
             source_path.write_text(source)
             stage_relative_includes(core_path, tmp, source)

@@ -21,6 +21,7 @@ def oracle(row, st, g, cap, initial):
     lno = 3 if st else 0
     psc, epos, raw, sn, sa, ss, sk = initial, 17, initial & 1, (initial >> 1) & 1, 19, 7, 23
     ends, indents = [0x55555555] * 64, [85] * 64
+    candidates = []
     data = row + b"\0"
     lo = 0
     while lo <= len(row):
@@ -32,6 +33,8 @@ def oracle(row, st, g, cap, initial):
             f += 1
         if f < le:
             c = row[f]
+            if f == lo or c in (35, 9, 13):
+                candidates.append(lno + 1)
             if g == 1:
                 if c == 9 and f == lo:
                     psc |= 64
@@ -82,7 +85,7 @@ def oracle(row, st, g, cap, initial):
         lno += 1
         lo = le + 1
     return struct.pack("<10q", st + len(row) + 1, lno, le, psc, epos, raw,
-                       sn, sa, ss, sk) + struct.pack("<64I", *ends) + bytes(indents)
+                       sn, sa, ss, sk) + struct.pack("<64I", *ends) + bytes(indents) + struct.pack("<q64I", len(candidates), *(candidates + [0] * (64 - len(candidates))))
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -130,7 +133,7 @@ def main():
     return 5
   if syscall(10,sl_map + 4096,4096,0,0,0,0) is not 0
     return 6
-  sl_out: _sov_alloc(400)
+  sl_out: _sov_alloc(664)
   # Give the artificial tiny capacities independent anonymous pages.
   # The production initial descriptors can be slices of a packed arena;
   # growing those only preserves their declared capacity, not sentinel tail.
@@ -156,6 +159,7 @@ def main():
       sl_i: sl_i + 1
     poke_byte(src,sl_n,0)
     lno: 3
+    p3_index_count: 0
     bad: 0
     psc: sl_initial
     epos: 17
@@ -185,7 +189,15 @@ def main():
       poke_i32(sl_out,80 + sl_i * 4,peek_i32(arena + LINE_AT,sl_i * 4))
       poke_byte(sl_out,336 + sl_i,peek_byte(arena + LINE_ID,sl_i))
       sl_i: sl_i + 1
-    dummy: syscall(1,1,sl_out,400,0,0,0)
+    poke_i64(sl_out,400,p3_index_count)
+    sl_i: 0
+    as long as sl_i < 64
+      sl_candidate: 0
+      if sl_i < p3_index_count
+        sl_candidate: peek_i32(p3_index_lines,sl_i * 4)
+      poke_i32(sl_out,408 + sl_i * 4,sl_candidate)
+      sl_i: sl_i + 1
+    dummy: syscall(1,1,sl_out,664,0,0,0)
     sl_at: sl_at + 20 + sl_n
   return 0
 """
@@ -194,12 +206,12 @@ def main():
     lanes = {}
     with tempfile.TemporaryDirectory(prefix="sov-source-lines-") as td:
         t = Path(td)
-        for lane in ("source", "native", "lf-mutant", "sugar-mutant"):
+        for lane in ("source", "native", "lf-mutant", "sugar-mutant", "index-mutant"):
             probe = source
             if lane == "source":
                 probe = probe.replace("compile_src", "probe_compile")
             elif lane.endswith("-mutant"):
-                name = "source_lf" if lane == "lf-mutant" else "source_maybe_sugar"
+                name = {"lf-mutant": "source_lf", "sugar-mutant": "source_maybe_sugar", "index-mutant": "p3_index_line"}[lane]
                 old = function(probe, name)
                 probe = probe.replace(old, old.replace("\n", "\n  # helper identity mutation\n", 1), 1)
             path, out = t / "probe.sov", t / "probe"
@@ -209,12 +221,12 @@ def main():
             assert (signature in out.read_bytes()) == (lane == "native"), (lane, "selection")
             result = run([out], bytes(records))
             assert result.stdout == expected, (lane, len(result.stdout), len(expected),
-                next(((i // 400, i % 400, x, y) for i, (x, y)
+                next(((i // 664, i % 664, x, y) for i, (x, y)
                       in enumerate(zip(result.stdout, expected)) if x != y), None))
             lanes[lane] = dict(cases=len(rows), state_sha256=hashlib.sha256(result.stdout).hexdigest())
     report = dict(passed=True, lanes=lanes,
                   guard="source plus one reserved EOF byte ends exactly at PROT_NONE",
-                  state="return, line count/end/indent arrays, psc, epos, raw diagnostic and positioned sugar",
+                  state="return, exact declaration candidate list, line count/end/indent arrays, psc, epos, raw diagnostic and positioned sugar",
                   compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:

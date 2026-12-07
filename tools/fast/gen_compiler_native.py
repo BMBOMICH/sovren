@@ -492,7 +492,7 @@ native_init:
   native_count: 0
   native_ready: 1
   if native_rows is 0
-    native_rows: p3_initial(49152)
+    native_rows: p3_initial(NATIVE_ROW_BYTES)
     native_hash: p3_initial(16384)
   ni_i: 0
   as long as ni_i < 16384
@@ -539,7 +539,10 @@ native_init:
     blob = pool + b"".join(struct.pack("<HII", symbols[name], size, len(meta)) +
                           bytes.fromhex(code) + meta
                           for name, code, size, meta in entries)
-    assert len(entries) < 1024, "bounded native implementation index"
+    # Derive row storage from the generated inventory. Keep the private hash
+    # below its established 70% load ceiling rather than truncating at 1024.
+    assert len(entries) * 10 < 4096 * 7, "bounded native implementation index"
+    rows = [row.replace("NATIVE_ROW_BYTES", str(max(1, len(entries)) * 48)) for row in rows]
     encoded = packed(blob)
     assert len(blob) <= 1048576, "bounded decoded native template slab"
     rows += [f'  ni_bytes: native_unpack("{encoded}",{len(encoded)},arena + 2097152,1048576)',

@@ -28,7 +28,7 @@ NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_ind
          "native_reloc", "native_graphref", "native_body", "native_one",
          "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_ref", "native_gslot", "native_dependency", "native_span_reset", "native_spanok", "native_graphdata", "emit_hex"]
 NAMES += ['lir_x_vdag_base', 'lir_x_vdag_mem', 'lir_x_vdag_node', 'lir_x_vdag_alloc', 'lir_x_vdag_match', 'lir_x_vdag_slot', 'lir_x_vdag_stack', 'lir_x_vdag_saved', 'lir_x_vdag_get', 'lir_x_vdag_exit', 'lir_x_vdag_operand', 'lir_x_vdag_emit']
-NAMES += ["lir_x_udimm"]
+NAMES += ["lir_x_udimm", "p3_text_return", "p3_text_finish"]
 # Additional bounded integer pass drivers retain their source implementations.
 NAMES += ["dce_runtime_roots", "cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
@@ -162,7 +162,7 @@ EXTRA_INLINE += ("str_eq_n", "native_ref", "native_gslot", "p3_line_room",
 EXTRA_INLINE += ("lir_x_stimm", "p3_worker_word", "raw_builtin")
 # A reference walk repeatedly probes locals and recognizes local updates.
 # Keep those exact retained bodies inside the walk with transitive guards.
-EXTRA_INLINE += ("p3_local_update", "p3_loc_find")
+EXTRA_INLINE += ("p3_local_update", "p3_loc_find", "p3_index_line")
 SPECIAL_INLINE = {
     "str_eq_n": ("str_eq",),
     "raw_safe": ("str_eq_n",),
@@ -387,7 +387,7 @@ class Lower:
         if name == "source_parens":
             result = (ROOT / "kernels_compiler_parens.inc").read_text()
         if name == "source_lines":
-            self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard"))
+            self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard", "p3_index_line"))
             # The maintained walk fuses the exact LF and sugar-candidate scans.
             # Lowering above already collected callback and inline dependencies.
             result = (ROOT / "kernels_compiler_lines.inc").read_text()
