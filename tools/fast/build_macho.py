@@ -244,7 +244,12 @@ def arm_bridge(d, short):
     assembly+=[" ldr x30,[sp,#144]"," add sp,sp,#160"," ret",'.section .note.GNU-stack,"",@progbits']
     raw,symbols=macho_threads.compile_bridge(d,"arm64_32" if short else "arm64",runtime,"\n".join(assembly)+"\n")
     lines=["mp_call_fixes: 0", "mp_call_count: 0", "mp_call_capacity: 0",
-           "mp_bridge:", "  mp_entry: clen + "+str(symbols["bp_syscall_entry"]),
+           "mp_bridge:",
+           # GCC resolves local function addresses with ADRP/ADD against the
+           # page-aligned blob linked at zero. Preserve that page congruence
+           # when placing it after the emitted startup instructions.
+           "  as long as band(clen,4095) is not 0", "    emit4(3573751839)",
+           "  mp_entry: clen + "+str(symbols["bp_syscall_entry"]),
            "  poke_i64(arena,500000,mp_entry + 1)"]
     at=0
     while at<len(raw):
