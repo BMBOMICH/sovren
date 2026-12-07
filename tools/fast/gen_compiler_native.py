@@ -494,6 +494,8 @@ native_one name nn hex hn meta mn retain:
 emit_compiler_native:
   if native_ready is not 1
     dummy: native_init()
+  if native_ready is not 1
+    return 0
   ne_retain: native_install_ok()
   ne_i: 0
   as long as ne_i < native_count
@@ -681,6 +683,8 @@ native_init:
   native_ready: 1
   return 0
 native_install_ok:
+  if native_ready is not 1 or native_rows <= 0
+    return 0
   ni_complete: peek_i64(native_rows,56)
   if ni_complete is not 0
     return ni_complete is 1

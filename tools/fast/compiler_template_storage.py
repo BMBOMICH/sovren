@@ -104,6 +104,18 @@ def main():
         run([final,altered,'-o',image,'--unsafe','--allow-fs'])
         assert match[1].encode() in image.read_bytes(),'edited initializer bypassed its complete body guard'
         rows.append(dict(name='edited-initializer-declines-specialization',passed=True,sha256=sha(image)))
+        # A derived frontend may decline every native template. It must still
+        # emit a working compiler when no table mapping was initialized.
+        from build_shared import replace_task
+        unavailable=replace_task(source,'native_init',lambda _:
+            'native_init:\n  native_ready: 0 - 1\n  return 0\n')
+        declined=d/'declined.sov';declined.write_text(unavailable)
+        fallback=d/'fallback'
+        run([final,declined,'-o',fallback,'--unsafe','--allow-fs'])
+        recovered,stages=chain(fallback,sp,d,'unavailable-template-recovery')
+        assert recovered.read_bytes()==final.read_bytes(),'template decline changed recovered compiler'
+        rows.append(dict(name='unavailable-template-table-falls-back-and-recovers',passed=True,
+            fallback_sha256=sha(fallback),fixed_point=stages))
         # Give a valid template a harmless extra byte. An older installed
         # table must yield to the new retained seed, then reach a new fixed
         # point carrying that byte and the new complete template identity.

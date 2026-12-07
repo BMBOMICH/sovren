@@ -2,6 +2,19 @@
 
 ## December 7 completion work in progress
 
+Private fleet regeneration exposed and fixed an absent native-template table
+read during derived compiler self-build, plus stale x64 shared-object header
+and dynamic-table offsets. The new private compiler reaches the compact fixed
+point and passes all four template storage/recovery checks, 233 canonical
+conformance cases and 248 library checks. All 35 private target builds pass
+their recorded structural/smoke scopes. Real shared-object loading passes on
+x64 and ARM64 QEMU; native Windows passes its fixed point, five platform cases,
+and 8 module / 41 generic / 25 thread / 42 semantic cases. See
+`current-validation/fleet-derived-checkpoint.json` and its raw receipts.
+These checks precede promotion; Apple loader and full Wasm language/thread
+qualification remain separate requirements.
+
+
 The private Windows backend now implements native `spawn`/`join`, typed
 channels, allocator/exception TLS through Win32 TLS slots, and sibling
 `mod` imports with Windows path separators. Native Windows execution passes
