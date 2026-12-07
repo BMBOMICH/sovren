@@ -1,0 +1,18 @@
+--- maintained-before
++++ range-consumers-work
+@@ -85,8 +85,13 @@
+     if lrf_op >= 3
+       if lrf_op <= 10
+         lrf_max: 1
+-    lrf_a: lir_x_rng_get(lrf_u0)
+-    lrf_b: lir_x_rng_get(lrf_u1)
++    # Only arithmetic consumers read both nonnegative operand bounds.
++    # Literal, comparison, load and control rows do not consume these facts.
++    lrf_a: 0 - 1
++    lrf_b: 0 - 1
++    if lrf_op is 16 or lrf_op is 18 or lrf_op is 19 or lrf_op is 20 or lrf_op is 22 or lrf_op is 24
++      lrf_a: lir_x_rng_get(lrf_u0)
++      lrf_b: lir_x_rng_get(lrf_u1)
+     if lrf_op is 13
+       lrf_mask: lir_x_imv(lrf_u1)
+       if lrf_mask >= 0

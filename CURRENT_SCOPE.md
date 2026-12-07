@@ -2,6 +2,24 @@
 
 ## December 7 completion work in progress
 
+The range-fact pass now reads both operand bounds only for arithmetic
+consumers. Literal, comparison, load and control rows retain their previous
+state semantics. The maintained fixed point is 1,139,976 bytes, SHA-256
+`11383767eacfd86208e2fedd7da0e2e32fecc318a622457b4ed03951241422d0`.
+It passes 233 conformance cases, 248 library cases without input drift,
+736 maintained full-state pass cases in each source/native lane, and 768
+independent range cases in each of eight baseline/candidate/edit-control
+lanes. Maintained regeneration reproduces the qualified private image.
+Native paired large compilation improves from 7.922 ms to 7.728 ms, but the
+separate owner TCC-large gate still fails at about 1.003x. Self-build is
+34.801 ms; jobs4 speedup remains below 2x. These requirements stay open.
+The companion copy-store branch is rejected after complete scanner
+regeneration regresses worker throughput. Its initial inherited timings
+used stale scanner guards and are not adopted qualification. Raw receipts
+and exact private source diffs are in `current-validation/sparse-ir-qualification/`;
+see `current-validation/range-consumers-checkpoint.json`. No promotion or
+complete sweep has occurred.
+
 The contention verifier now recognizes complete 64-bit memory XADD encodings
 with every REX register bit. GNU assembler supplies 192 independent valid
 instructions, including 96 high-register forms; 1,918 truncated or invalid
