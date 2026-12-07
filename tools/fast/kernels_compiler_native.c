@@ -595,4 +595,13 @@ static inline __attribute__((always_inline)) I compiler_sov_mark(I p,I n){
   return 0;
 }
 
+/* The seed retains the full portable decoder. In an installed compiler the
+ * exact guarded initializer consumes a bounded table sharing immutable text.
+ * Relocations are reapplied on every emission; no translated input is cached. */
+extern I sov_native_installed(void);
+extern I sov_native_init_installed(I);
+I k_compiler_installedinit(void){
+  return sov_native_init_installed(sov_native_installed());
+}
+
 #include "kernels_compiler_algorithms.inc"

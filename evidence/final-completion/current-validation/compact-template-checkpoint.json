@@ -1,0 +1,490 @@
+{
+  "schema": 1,
+  "created_utc": "2026-12-07T07:25:43.426773+00:00",
+  "base_commit": "16664f9b98c5231a6212166adf4766d698c0ffae",
+  "dirty": true,
+  "scope": "Qualified private x86-64 implementation before complete driver/pin promotion; no final release qualification.",
+  "compiler": {
+    "path": "work/completion-20261207/compact-safe-6",
+    "bytes": 1135880,
+    "sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6"
+  },
+  "source_sha256": {
+    "tools/fast/fast_verify.py": "be629c507ab91a4734d3130899ed0e03615d41400a277eac6a49c6b159738b91",
+    "tools/fast/gen_compiler_algorithms.py": "5b895776fb87d6cf2e3e201eb9210d2ecbd2f7b327cc77dbba64521ec67e577c",
+    "tools/fast/gen_compiler_native.py": "68f14ca0635731d91f29d64b7460d5db278c3825e6278998130cf013a60bad5c",
+    "tools/fast/kernels_compiler_algorithms.inc": "7c8f0b972d83cb19471b929d7e1c4eaa8c313e323a4342253cefd8642ef75c07",
+    "tools/fast/kernels_compiler_native.c": "cdde29fca7336a25bd99a32a87431b77ba98a788594d19715d5cbcf608e02e10",
+    "tools/fast/native_core.sov": "eb3ff6f17ff88d8a2ff41e56a9814995898ff2852be665349b3382b303ee5050",
+    "tools/fast/compiler_template_storage.py": "1ee5e8fdd63aa4f2b0a9cebaf94c9562579ecde0373e0ab8d4cac004ab97ea5b"
+  },
+  "receipts": {
+    "compact-safe-storage.json": "40f42824fcba40fc79c8894aea5c49a84d795faed211593ce8db84d58984e218",
+    "compact-safe-graph.json": "a87d5db7e9ccb9fb07a3fe4df83deff63c921fa0bff89a02a7de5c0a87d6fd7a",
+    "compact-safe-pure.json": "fe4c70d6992c80872f69d7528164b79887c386baa8560cbd772d72e1f0b5f519",
+    "compact-safe-conformance.json": "688fb6f449e2f8c40629821999617a38a45348c722e7d0459d43e1065aba3326",
+    "compact-safe-libraries.json": "af7992816dd4ebdb238bf0a2d2ac6ff98df9d6831abdda5bf594a5bbb66c79d1",
+    "compact-safe-body-spans.json": "e8dd71accdad6c239126d5bc3119945cbe83ff7f7d043cef527fa94a4125615a",
+    "compact-safe-lines.json": "cc462182a58cf9366d64f54d422e8132297b8e1a848c95eba5273164b5037d3b",
+    "compact-safe-native.json": "6800bc2b13a5099b58181b4ec69abf6dcdc1fb71602327b65590a00b3b33da9a",
+    "compact-safe-output-safety.json": "a12e94660b42142e2b359188def025ea97c0d0d74a56b9d1c5cb7c5feadc66fb",
+    "compact-safe-driver-sources.json": "58e173bbc8936b8ed85093f2c2abc524b699016b3dd4587fc8c37d3adbda0bfb",
+    "compact-safe-qualification.json": "a8ac41855dadd1c991e566f95cda55476502501ca1dfdd44a0c6e44923528a45",
+    "compact-safe-build.json": "b187dde5fc6d676d056387809c36a7bd91da353e59249383dc2e17380f8da2c3",
+    "compact-safe-performance.json": "5a194eae5d7b86a49aca659477a6137b5b115b26b9f57f88b612ef39746294c6",
+    "compact-safe-tcc.json": "954f61559b07353ac1be872531d25f369aab72a0bcd5078c670b86ed5a656e95"
+  },
+  "commands": [
+    "python3 -B tools/fast/gen_compiler_algorithms.py --write",
+    "python3 -B tools/fast/gen_compiler_native.py --write",
+    "<private seed> tools/fast/native_core.sov -o <next generation> --unsafe --allow-fs",
+    "python3 -B tools/fast/compiler_template_storage.py <private compiler> <receipt>",
+    "python3 -B tools/verification/conformance.py --compiler <private compiler> --output <receipt>",
+    "python3 -B tools/verification/libraries.py --compiler <private compiler> --output <receipt>",
+    "python3 -B tools/fast/compiler_graph.py --compiler <private compiler> --output <receipt>",
+    "python3 -B tools/fast/compiler_pure_bodies.py --compiler <private compiler> --baseline <previous compiler> --output <receipt>",
+    "python3 -B work/completion-20261207/compact-private-gate.py <owner gate> --output <receipt>",
+    "python3 -B tests/conformance/output_safety.py --native <private compiler> --output <receipt>",
+    "python3 -B tools/fast/driver_source_generation.py --compiler <private compiler> --output <receipt>",
+    "python3 -B tools/fast/gen_compiler_algorithms.py",
+    "python3 -B tools/fast/gen_compiler_native.py",
+    "python3 -B tools/no_cache_policy.py",
+    "python3 -B tests/tccbench/bench.py --compiler <private compiler> --output <receipt>"
+  ],
+  "changes": [
+    "Retain one immutable template implementation and reuse it for future compiler emission, with all external relocations reapplied.",
+    "Require the complete retained source body set before installing a shared table. Edited and partial compilers keep the seed and their individually guarded implementations.",
+    "Keep a complete exact initializer guard outside its seed literal and bind template identity to the complete decoded seed; a changed seed replaces an older installed table.",
+    "Bound the last guarded task before textual include expansion, preserving its exact body in canonical and relocated source builds."
+  ],
+  "validation": {
+    "templates": 1014,
+    "template_update_checks": 3,
+    "conformance": "233/233",
+    "libraries": "248/248",
+    "pure_body_cases": 82,
+    "pure_body_lanes": 5,
+    "graph_cases": 213,
+    "graph_lanes": 4,
+    "body_span_queries": 86,
+    "full_line_states": 1340,
+    "native_complete_state_cases": 256,
+    "output_safety": "12/12",
+    "fresh_core_source_formats": "3/3",
+    "no_cache_reviewed_constructs": 51,
+    "cli_declarations": 20,
+    "cli_declarations_unchanged": true
+  },
+  "hardening": "Immutable RX text shared by relative offset; no RWX mapping or changed runtime policy. Complete pack SHA-256 authentication retained.",
+  "measurements": {
+    "scope": "Private complete x86-64 backend and generated core; all 39 real production dispatch records; every packaged compile authenticates the complete immutable pack; fresh child per sample",
+    "compiler": {
+      "bytes": 1135880,
+      "sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6"
+    },
+    "core": {
+      "bytes": 90184,
+      "sha256": "cc38c1943da03bb80bb87dccb9dc1f4c71f2e54617603f46ecc44146da6c0998"
+    },
+    "pinned_cpu": 0,
+    "samples": 15,
+    "rows": [
+      {
+        "name": "packaged-hello",
+        "command": [
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/compilers/linux/compiler",
+          "/root/sovren-fast/tests/hello.sov",
+          "-o",
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/packaged-hello.image"
+        ],
+        "median_ns": 3894475,
+        "minimum_ns": 3263747,
+        "source_bytes": 237,
+        "source_sha256": "d073273fbf75f6318a02498d26fb6d224e14e43f0defbe21132e71e528b28e1c",
+        "output_sha256": "c6a5700092980a0bbe7e6807c75dde90edfb5971b522b8d23eef821581110622"
+      },
+      {
+        "name": "raw-hello",
+        "command": [
+          "/root/sovren-fast/work/completion-20261207/compact-safe-6",
+          "/root/sovren-fast/tests/hello.sov",
+          "-o",
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/raw-hello.image"
+        ],
+        "median_ns": 699532,
+        "minimum_ns": 648729,
+        "source_bytes": 237,
+        "source_sha256": "d073273fbf75f6318a02498d26fb6d224e14e43f0defbe21132e71e528b28e1c",
+        "output_sha256": "c6a5700092980a0bbe7e6807c75dde90edfb5971b522b8d23eef821581110622"
+      },
+      {
+        "name": "packaged-self",
+        "command": [
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/compilers/linux/compiler",
+          "/root/sovren-fast/tools/fast/native_core.sov",
+          "-o",
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/packaged-self.image",
+          "--unsafe",
+          "--allow-fs"
+        ],
+        "median_ns": 36850557,
+        "minimum_ns": 36331633,
+        "source_bytes": 1944602,
+        "source_sha256": "eb3ff6f17ff88d8a2ff41e56a9814995898ff2852be665349b3382b303ee5050",
+        "output_sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6"
+      },
+      {
+        "name": "raw-self",
+        "command": [
+          "/root/sovren-fast/work/completion-20261207/compact-safe-6",
+          "/root/sovren-fast/tools/fast/native_core.sov",
+          "-o",
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/raw-self.image",
+          "--unsafe",
+          "--allow-fs"
+        ],
+        "median_ns": 34138335,
+        "minimum_ns": 33943426,
+        "source_bytes": 1944602,
+        "source_sha256": "eb3ff6f17ff88d8a2ff41e56a9814995898ff2852be665349b3382b303ee5050",
+        "output_sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6"
+      },
+      {
+        "name": "assembler-self",
+        "command": [
+          "/root/sovren-fast/sovren-assembler/sa",
+          "/root/sovren-fast/sovren-assembler/sa.asm",
+          "/root/sovren-fast/work/completion-20261207/compact-final-install/assembler-self.image"
+        ],
+        "median_ns": 2492012,
+        "minimum_ns": 2356306,
+        "source_bytes": 298714,
+        "source_sha256": "0d3b49b778e6f271de936a887425253b59adba459a4bdbf961bac3b69a04259d",
+        "output_sha256": "e9092efb1bb03839416c9bfa798be70bd5a32dd45dc2061106d77b8fa53a7f86"
+      }
+    ]
+  },
+  "raw_tcc": {
+    "schema": 1,
+    "compiler_sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6",
+    "tcc_sha256": "9735f06a857ea22a69c4b60f6fc9875f68c690f4bc5d68199644e7cabaedbc61",
+    "cases": [
+      {
+        "case": "s",
+        "source_bytes": 2652,
+        "source_sha256": "29a0a89cb711464e741e5f0703b91b8f8aa2c83db6382a53102f92dd4e780349",
+        "c_source_sha256": "c9e89701736f6e8c1b51e187962ae7f741efd5829d2ec2d497ccd3a9744223b9",
+        "tcc": {
+          "samples_ns": [
+            7171323,
+            1900286,
+            3021736,
+            2983534,
+            3026136,
+            2959633,
+            3046937
+          ],
+          "median_ms": 3.021736,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "sov": {
+          "samples_ns": [
+            2066593,
+            1299359,
+            2141696,
+            927041,
+            995245,
+            949143,
+            2029191
+          ],
+          "median_ms": 1.299359,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "execution": {
+          "c": {
+            "returncode": 16,
+            "stdout": "",
+            "stderr": ""
+          },
+          "sov": {
+            "returncode": 0,
+            "stdout": "16\n",
+            "stderr": ""
+          }
+        },
+        "ratio": 0.43000414331364484,
+        "compile_sample_order": [
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ]
+        ],
+        "parity_limit": 1.0,
+        "passed": true
+      },
+      {
+        "case": "m",
+        "source_bytes": 53607,
+        "source_sha256": "5f78107ae633447a4cdac8415eb05b5a4d72d831ba1b5d57e05a53e29f2c70b8",
+        "c_source_sha256": "435d89eb5426dfc7cae5ae905514ab5181d5a5b50394269cbb5bb14b815e0ba3",
+        "tcc": {
+          "samples_ns": [
+            3477157,
+            3113240,
+            4138986,
+            3027436,
+            2990434,
+            3026436,
+            4097484
+          ],
+          "median_ms": 3.11324,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "sov": {
+          "samples_ns": [
+            2680321,
+            2483612,
+            3803471,
+            3871774,
+            2488212,
+            2581416,
+            2519113
+          ],
+          "median_ms": 2.581416,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "execution": {
+          "c": {
+            "returncode": 47,
+            "stdout": "",
+            "stderr": ""
+          },
+          "sov": {
+            "returncode": -4,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        "ratio": 0.8291734655856922,
+        "compile_sample_order": [
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ]
+        ],
+        "parity_limit": 1.0,
+        "passed": true
+      },
+      {
+        "case": "l",
+        "source_bytes": 272084,
+        "source_sha256": "9907f339186b7a184695c2680704fe25b3937b4289f7fe5876a5a6e2537d94d2",
+        "c_source_sha256": "49b17e6b90ad9a6bfc469111fc8925367a06a367f7ad2b5d2be17d11d478a72f",
+        "tcc": {
+          "samples_ns": [
+            9014605,
+            8097464,
+            8014460,
+            8274872,
+            8261771,
+            8389077,
+            8210470
+          ],
+          "median_ms": 8.261771,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "sov": {
+          "samples_ns": [
+            8278872,
+            8043462,
+            7985059,
+            8213069,
+            8239271,
+            9369921,
+            8478381
+          ],
+          "median_ms": 8.239271,
+          "successful_compiler_return_codes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "execution": {
+          "c": {
+            "returncode": 18,
+            "stdout": "",
+            "stderr": ""
+          },
+          "sov": {
+            "returncode": -4,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        "ratio": 0.9972766129683334,
+        "compile_sample_order": [
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ],
+          [
+            "sov",
+            "tcc"
+          ],
+          [
+            "tcc",
+            "sov"
+          ]
+        ],
+        "parity_limit": 1.0,
+        "passed": true
+      }
+    ],
+    "self_compile": {
+      "samples_ns": [
+        34820966,
+        34857467,
+        35104378,
+        35063376,
+        35509896
+      ],
+      "median_ms": 35.063376,
+      "successful_compiler_return_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "source_bytes": 1944602,
+      "source_sha256": "eb3ff6f17ff88d8a2ff41e56a9814995898ff2852be665349b3382b303ee5050",
+      "output_sha256": "997aff01766f70a0f8e4365d1c9f0a909d9f0df41fb46388160843716bf140c6",
+      "fixed_point": true
+    },
+    "passed": true,
+    "execution_contract": "C: TCC x86-64 signed wrapping/shift; Sovren: checked arithmetic and truncating division",
+    "timing": "fresh processes, rotating compiler order within each case, OS page cache warm, no build-result cache; compiler return code and exact outputs checked"
+  },
+  "remaining": [
+    "Packaged hello compilation <=0.600 ms remains unmet.",
+    "Assembler self-build wall-time parity remains unmet.",
+    "Four-worker compiler speedup >=3.5x remains open.",
+    "Remaining platform/fleet checks, all driver/pin promotion, clean install/upgrade/parity and final sweeps/CI.",
+    "PR #100 readiness/merge, main qualification and Windows git sync."
+  ],
+  "environment": {
+    "cpu": "Intel Core i3-10100; 4 physical cores / 8 logical CPUs",
+    "sha_ni": false,
+    "fs_verity": "CONFIG_FS_VERITY is not set; FS_IOC_ENABLE_VERITY probe returned EOPNOTSUPP (95)",
+    "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0"
+  }
+}

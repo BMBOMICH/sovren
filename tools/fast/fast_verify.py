@@ -137,6 +137,8 @@ CHECKS = [
      [PY, 'tools/fast/compiler_parens.py'], 120),
     ('compiler_graph', 'complete source/native graph state and line/quote dependency fallback',
      [PY, 'tools/fast/compiler_graph.py'], 15),
+    ('compiler_template_storage', 'immutable template sharing, exact source guards and updated-seed bootstrap',
+     [PY, 'tools/fast/compiler_template_storage.py'], 120),
     ('compiler_body_spans', 'exact body-span verdicts, collisions, EOF, reset and source fallback',
      [PY, 'tools/fast/compiler_body_spans.py'], 120),
     ('compiler_relocations', 'all packed relocation records, ordered callbacks and validation-only skips',
