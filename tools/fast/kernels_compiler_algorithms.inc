@@ -3194,12 +3194,19 @@ I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
       if(bits)q+=__builtin_ctz(bits);
       if(q>=z)break;
     }
-    if(q+16<=z && !esc){
+    if(q+8<=z && !esc){
       unsigned bits;I width=16;
       if(source_avx==1&&z-q>=32){
         width=32;bits=compiler_parens_events32(p+q);
       }else{
-        V16 v=*(const V16*)(p+q);
+        V16 v;
+        if(z-q>=16)v=*(const V16*)(p+q);
+        else {
+          width=8;
+          /* movq reads exactly the validated eight-byte tail and zeros the
+           * high lanes. None of the retained event bytes is zero. */
+          __asm__("movq %1,%0" : "=x"(v) : "m"(*(AU*)(p+q)));
+        }
         V16 hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp)|(v==slash);
         if(!(p3_scan_features&8))hit|=(v==ss)|(v==cc);
         bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
