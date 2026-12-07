@@ -13,9 +13,10 @@ import re
 import struct
 import subprocess
 import tempfile
+import macho_threads
 from build_shared import replace_task
 from rehost_arm64 import rehost
-from build_foreign import source_for, bridge as foreign_bridge, foreign_seed, process_tls_source, foreign_runtime
+from build_foreign import source_for, foreign_seed, foreign_runtime
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {"macos": (1, 0, 0x000B0000, "x64"),
            "macos-arm64": (1, 0, 0x000B0000, "arm64"),
@@ -69,11 +70,11 @@ def header(spec, data):
     at=cmd(12,56);struct.pack_into("<III",buf,at+8,24,0,0x10000);struct.pack_into("<I",buf,at+20,0x10000)
     name=b"/usr/lib/libSystem.B.dylib\0";buf[at+24:at+24+len(name)]=name
     at=cmd(0x80000028,24);fields.append((at+8,8,"co"))
-    at=cmd(0x80000022,48)
+    at=cmd(0x80000022,48);fields.extend([(at+16,4,"lk"),(at+20,4,"bind_n")])
     at=cmd(2,24);fields.extend([(at+8,4,"lk"),(at+16,4,"lk")])
     at=cmd(11,80)
     at=cmd(50,24);struct.pack_into("<IIII",buf,at+8,platform,minimum,minimum,0)
-    at=cmd(29,16);fields.extend([(at+8,4,"lk"),(at+12,4,"siglen")])
+    at=cmd(29,16);fields.extend([(at+8,4,"sigoff"),(at+12,4,"siglen")])
     count=(4 if data else 3)+8
     struct.pack_into("<IIIIIII",buf,0,0xfeedface if short else 0xfeedfacf,
                      0x0200000c if short else 0x01000007 if arch=="x64" else 0x0100000c,
@@ -119,12 +120,15 @@ write_image_fd fd csz dsz:
   da_size: dd
   da_mem: band(dd + MP_PAGE - 1,0 - MP_PAGE)
   lk: da + da_mem
-  npages: lk / 4096
+  bind_buf: arena + 500032
+  bind_n: mp_bind(bind_buf)
+  sigoff: band(lk + bind_n + 15,0 - 16)
+  npages: (sigoff + 4095) / 4096
   cdlen: 96 + npages * 32
   siglen: cdlen + 20
-  lk_size: siglen
-  lk_mem: band(siglen + MP_PAGE - 1,0 - MP_PAGE)
-  total: lk + siglen
+  lk_size: sigoff - lk + siglen
+  lk_mem: band(lk_size + MP_PAGE - 1,0 - MP_PAGE)
+  total: sigoff + siglen
   img: syscall(9,0,total,3,34,0 - 1,0)
   if img < 0
     return 1
@@ -138,13 +142,14 @@ BODY1
     roff: peek_i64(arena + RF_OFF,k * 8)
 PATCH
     k: k + 1
-  dummy: copy_str(code,csz,img + co)
-  dummy: copy_str(dbuf,dd,img + da)
-  dummy: mp_be32(img,lk,4208856256)
-  dummy: mp_be32(img,lk + 4,siglen)
-  dummy: mp_be32(img,lk + 8,1)
-  dummy: mp_be32(img,lk + 16,20)
-  cd: lk + 20
+  dummy: mp_copy(img + co,code,csz)
+  dummy: mp_copy(img + da,dbuf,dd)
+  dummy: mp_copy(img + lk,bind_buf,bind_n)
+  dummy: mp_be32(img,sigoff,4208856256)
+  dummy: mp_be32(img,sigoff + 4,siglen)
+  dummy: mp_be32(img,sigoff + 8,1)
+  dummy: mp_be32(img,sigoff + 16,20)
+  cd: sigoff + 20
   dummy: mp_be32(img,cd,4208856066)
   dummy: mp_be32(img,cd + 4,cdlen)
   dummy: mp_be32(img,cd + 8,132096)
@@ -152,7 +157,7 @@ PATCH
   dummy: mp_be32(img,cd + 16,96)
   dummy: mp_be32(img,cd + 20,88)
   dummy: mp_be32(img,cd + 28,npages)
-  dummy: mp_be32(img,cd + 32,lk)
+  dummy: mp_be32(img,cd + 32,sigoff)
   poke_byte(img,cd + 36,32)
   poke_byte(img,cd + 37,2)
   poke_byte(img,cd + 39,12)
@@ -161,13 +166,22 @@ PATCH
   dummy: mp_be64(img,cd + 80,1)
   pg: 0
   as long as pg < npages
-    dummy: bid_bytes(img + pg * 4096,4096,img + cd + 96 + pg * 32)
+    page_bytes: sigoff - pg * 4096
+    if page_bytes > 4096
+      page_bytes: 4096
+    dummy: bid_bytes(img + pg * 4096,page_bytes,img + cd + 96 + pg * 32)
     pg: pg + 1
   w: syscall(1,fd,img,total,0,0,0)
   dummy: syscall(11,img,total,0,0,0,0)
   if w is total
     return 0
   return 1
+mp_copy destination source n:
+  i: 0
+  as long as i < n
+    poke_byte(destination,i,peek_byte(source,i))
+    i: i + 1
+  return 0
 mp_hex p text n:
   i: 0
   as long as i < n
@@ -192,6 +206,22 @@ mp_be64 p off v:
   return 0
 """.replace("BASE_VALUE",str(base)).replace("PAGE_VALUE",str(page)).replace("HEADER0",str(n0)).replace("HEADER1",str(n1)).replace("BODY0",b0).replace("BODY1",b1).replace("PATCH",patch)
 
+def x64_thread_bridge(d):
+    raw,symbols=macho_threads.compile_bridge(d,"x64",
+        (ROOT/"tools/native_darwin_runtime.c").read_text(),
+        (ROOT/"tools/native_bsd_entry.S").read_text())
+    text="emit_target_bridge:\n  tls_start: clen\n  sec_at: clen + "+str(symbols["bp_syscall_entry"])+"\n"
+    at=symbols["mp_import_ref"]
+    for start,end in [(0,at),(at+4,len(raw))]:
+        if start:
+            text+="  dummy: rf_add(mp_import_base())\n"
+        for pos in range(start,end,240):
+            h=raw[pos:min(pos+240,end)].hex()
+            text+='  dummy: target_hex("'+h+'",'+str(len(h))+')\n'
+    text+="  dummy: windows_tls_patch()\n  return 0\n"
+    return text,dict(bridge_bytes=len(raw),bridge_sha256=hashlib.sha256(raw).hexdigest())
+
+
 def arm_bridge(d, short):
     runtime=(ROOT/("tools/native_darwin_arm64_32_runtime.c" if short else "tools/native_darwin_arm64_runtime.c")).read_text()
     runtime=runtime.replace("H I bp_dispatch(", "static I linux_dispatch(",1)
@@ -203,7 +233,6 @@ def arm_bridge(d, short):
     runtime+="\nH I bp_dispatch(U n,U a,U b,U c,U d,U e,U f){\n"
     runtime+="".join(" if(n=="+str(a)+")return linux_dispatch("+str(b)+",a,b,c,d,e,f);\n" for a,b in mapping.items())
     runtime+=" return -38;\n}\n"
-    (d/"runtime.c").write_text(runtime)
     assembly=[".text",".global bp_syscall_entry",".hidden bp_syscall_entry","bp_syscall_entry:",
               " sub sp,sp,#160"]
     for i in range(1,19,2):
@@ -213,24 +242,16 @@ def arm_bridge(d, short):
     for i in range(1,19,2):
         assembly.append(" ldp x"+str(i)+",x"+str(i+1)+",[sp,#"+str((i-1)*8)+"]")
     assembly+=[" ldr x30,[sp,#144]"," add sp,sp,#160"," ret",'.section .note.GNU-stack,"",@progbits']
-    (d/"entry.S").write_text("\n".join(assembly)+"\n")
-    flags=["-Os","-fPIC","-fvisibility=hidden","-ffreestanding","-fno-builtin","-fno-stack-protector",
-           "-fno-asynchronous-unwind-tables","-fno-unwind-tables","-fno-jump-tables",
-           "-fno-tree-switch-conversion","-fno-tree-loop-distribute-patterns","-mgeneral-regs-only","-ffixed-x18"]
-    if short: flags+=["-mabi=ilp32"]
-    for name in ("runtime.c","entry.S"):
-        run(["aarch64-linux-gnu-gcc","-c",d/name,"-o",d/(name+".o"),*flags],capture_output=True)
-    (d/"blob.ld").write_text("SECTIONS { . = 0; .blob : { *(.text*) *(.rodata*) } /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) } }")
-    run(["aarch64-linux-gnu-ld",*(["-m","aarch64linux32"] if short else []),"-T",d/"blob.ld","-o",d/"bridge.elf",d/"entry.S.o",d/"runtime.c.o"],capture_output=True)
-    if run(["aarch64-linux-gnu-nm","-u",d/"bridge.elf"],capture_output=True).stdout.strip():
-        raise ValueError("undefined Darwin bridge symbol")
-    if b"There are no relocations" not in run(["aarch64-linux-gnu-readelf","-r",d/"bridge.elf"],capture_output=True).stdout:
-        raise ValueError("Darwin bridge has remaining relocations")
-    run(["aarch64-linux-gnu-objcopy","-O","binary","-j",".blob",d/"bridge.elf",d/"bridge.bin"],capture_output=True)
-    raw=(d/"bridge.bin").read_bytes()
+    raw,symbols=macho_threads.compile_bridge(d,"arm64_32" if short else "arm64",runtime,"\n".join(assembly)+"\n")
     lines=["mp_bridge:","  poke_i64(arena,500000,clen)"]
-    for i in range(0,len(raw),4):
-        lines.append("  emit4("+str(int.from_bytes(raw[i:i+4],"little"))+")")
+    at=0
+    while at<len(raw):
+        if at==symbols["mp_import_ref"]:
+            lines.append("  dummy: rf_emit(0,mp_import_base())")
+            at+=8
+        else:
+            lines.append("  emit4("+str(int.from_bytes(raw[at:at+4],"little"))+")")
+            at+=4
     lines+=["  return 0","mp_syscall:","  pos: peek_i64(arena,500000)",
             "  emit4(2483027968 + band(bshr(pos - clen,2),67108863))","  return 0"]
     return "\n".join(lines)+"\n",raw
@@ -282,7 +303,7 @@ def arm_source(d, spec, native_host=False):
     # Native ARM64 compiler processes use ARM64 Linux syscall numbers, which
     # the Darwin bridge translates. Its stat buffer uses the bridge's x64 ABI.
     core=maintained.replace("peek_i32(sb,16)","peek_i32(sb,24)") if native_host else rehost(maintained)
-    core=arm_process_tls(core)
+    core=macho_threads.arm_tls(core)
     blob,raw=arm_bridge(d,spec[3]=="arm64_32")
     # Retain the maintained startup/exception/exit sequence. LC_MAIN supplies
     # register arguments instead of a Linux initial stack, but imported runtime
@@ -409,8 +430,8 @@ def build(target, output, source_output=None, native_source_output=None):
     with tempfile.TemporaryDirectory(prefix="sov8-macho-") as temporary:
         d=Path(temporary)
         if spec[3]=="x64":
-            task,receipt=foreign_bridge("darwin",d)
-            core=process_tls_source(source_for("sovrenos",task))
+            task,receipt=x64_thread_bridge(d)
+            core=macho_threads.x64_tls(source_for("sovrenos",task))
             core=replace_task(core,"emit_canary_seed",lambda _:foreign_seed(d))
             core=replace_task(core,"write_image_fd",lambda _:writer(spec))
             # Fast write/exit bridge; all other syscalls retain the complete
@@ -439,18 +460,18 @@ def build(target, output, source_output=None, native_source_output=None):
         runtime_path="compilers/apple/"+target+"/rt.sov"
         def target_runtime(text):
             return text.replace('"tools/fast/rt.sov"','"'+runtime_path+'"').replace('"tools/fast/rt_arm64.sov"','"'+runtime_path+'"')
-        core=target_runtime(core)
-        (ROOT/runtime_path).write_text(foreign_runtime("darwin",arm64=spec[3]!="x64"))
+        core=target_runtime(core)+macho_threads.binding_task(spec[3]=="arm64_32")
+        (ROOT/runtime_path).write_text(macho_threads.runtime(foreign_runtime("darwin",arm64=spec[3]!="x64"),arm=spec[3]!="x64"))
         if source_output is not None:
             source_output.write_text(core)
         if native_source_output is not None:
-            native=core if spec[3]=="x64" else target_runtime(arm_source(d,spec,native_host=True)[0])
+            native=core if spec[3]=="x64" else target_runtime(arm_source(d,spec,native_host=True)[0])+macho_threads.binding_task(spec[3]=="arm64_32")
             native_source_output.write_text(native)
         source=d/"compiler.sov";source.write_text(core)
         run([ROOT/"compilers/linux/compiler",source,"-o",output,"--unsafe"],capture_output=True)
     return {"target":"apple/"+target,"driver_sha256":hashlib.sha256(output.read_bytes()).hexdigest(),
             "source_sha256":hashlib.sha256(core.encode()).hexdigest(),
-            "bridge_sha256":hashlib.sha256(raw).hexdigest(),"native_verified":False,
+            "bridge_sha256":receipt["bridge_sha256"] if spec[3]=="x64" else hashlib.sha256(raw).hexdigest(),"native_verified":False,
             "signing":"ad-hoc SHA-256, CS_RUNTIME; no Apple authorization",
             "source_bytes":len(core)}
 

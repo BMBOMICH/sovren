@@ -191,7 +191,18 @@ jobs:
             sha256sum "$driver" "$source" > "darwin/$arch-inputs.txt"
             timeout -k 2s 15s "$driver" "$source" -o "darwin/$arch"
             sha256sum "darwin/$arch" | cut -d ' ' -f 1 > "darwin/$arch.sha256"
+            python3 -B tools/fast/build_macho.py "$target" -o "darwin/$arch-cross" --native-source-output "darwin/$arch-native.sov"
+            timeout -k 2s 15s "darwin/$arch-cross" "darwin/$arch-native.sov" -o "darwin/$arch-compiler" --unsafe
+            cp "compilers/apple/$target/rt.sov" "darwin/$arch-rt.sov"
           done
+      - name: Exercise Darwin pthread adapter ownership on both ISAs
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          gcc -O2 -Wall -Wextra -Werror -pthread tools/verification/fixtures/darwin_threads.c -o /tmp/darwin-threads-x64
+          timeout -k 2s 40s /tmp/darwin-threads-x64 > darwin/adapter-x64.txt
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Werror -static -pthread tools/verification/fixtures/darwin_threads.c -o /tmp/darwin-threads-arm64
+          timeout -k 2s 40s qemu-aarch64 /tmp/darwin-threads-arm64 > darwin/adapter-arm64.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fresh-macos-images
@@ -223,11 +234,22 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: python3 -B tools/verification/macos_guest.py --arch "$ARCH" --artifact "darwin/$ARCH" --output macos-guest.json
+      - name: Native Apple fixed point, modules, generics and pthread contracts
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          target=macos
+          if [ "$ARCH" = arm64 ]; then target=macos-arm64; fi
+          cp "darwin/$ARCH-rt.sov" "compilers/apple/$target/rt.sov"
+          chmod +x "darwin/$ARCH-compiler"
+          python3 -B tools/verification/apple_language.py "darwin/$ARCH-compiler" native-apple-language.json "darwin/$ARCH-native.sov"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: macos-execution-${{ matrix.arch }}
           path: |
             macos-guest.json
+            native-apple-language.json
             darwin/*inputs.txt
           if-no-files-found: error

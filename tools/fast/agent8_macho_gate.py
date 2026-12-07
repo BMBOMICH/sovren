@@ -55,6 +55,44 @@ def inspect(blob,spec):
     assert all(p&6!=6 for p in pages.values())
     text=next(s for s in mapped if s["name"]=="__TEXT")
     assert entry is not None and entry<text["file_bytes"] and text["protection"]==5
+    bindoff,bindlen=struct.unpack_from("<II",blob,commands[0x80000022]+16)
+    bindings=[]
+    if bindlen:
+        assert bindoff+bindlen<=len(blob)
+        cursor=bindoff;end=bindoff+bindlen;segment=offset=symbol=None
+        ordinal=kind=None
+        def uleb():
+            nonlocal cursor
+            value=shift=0
+            while cursor<end:
+                byte=blob[cursor];cursor+=1
+                assert shift<64
+                value|=(byte&127)<<shift
+                if not byte&128:return value
+                shift+=7
+            raise AssertionError("truncated bind ULEB")
+        while cursor<end:
+            byte=blob[cursor];cursor+=1;op=byte&240;imm=byte&15
+            if op==0:
+                assert byte==0 and cursor==end
+            elif op==16:ordinal=imm
+            elif op==64:
+                assert imm==0
+                stop=blob.index(0,cursor,end);symbol=blob[cursor:stop].decode();cursor=stop+1
+            elif op==80:kind=imm
+            elif op==112:segment=imm;offset=uleb()
+            elif op==128:offset+=uleb()
+            elif op==144:
+                assert byte==144 and ordinal==1 and kind==1 and segment==2 and symbol
+                data=segments[segment]
+                assert data["name"]=="__DATA" and data["protection"]==3
+                assert offset%8==0 and offset+8<=data["file_bytes"]
+                assert blob[data["offset"]+offset:data["offset"]+offset+8]==bytes(8)
+                bindings.append(dict(symbol=symbol,data_offset=offset))
+                offset+=4 if short else 8
+            else:raise AssertionError(("unexpected bind opcode",byte))
+        assert [row["symbol"] for row in bindings]==build_macho.macho_threads.IMPORTS
+        assert all(row["data_offset"]==bindings[0]["data_offset"]+i*8 for i,row in enumerate(bindings))
     sigoff,siglen=struct.unpack_from("<II",blob,commands[29]+8)
     assert sigoff+siglen==len(blob)
     magic,total,count,kind,cdoff=struct.unpack_from(">5I",blob,sigoff)
@@ -75,7 +113,7 @@ def inspect(blob,spec):
                 material_text_end=end,signature_offset=sigoff,signature_bytes=siglen,
                 sha256_pages_checked=count,pie=True,wx=True,nx_stack=True,
                 no_heap_execution=True,ad_hoc_runtime_signature=True,
-                platform=platform,cpu=cpu,subtype=sub,segments=segments)
+                platform=platform,cpu=cpu,subtype=sub,segments=segments,bindings=bindings)
 
 def posix_payload(blob,info,out,arch):
     data=bytearray(blob)

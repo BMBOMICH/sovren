@@ -2,6 +2,17 @@
 
 ## December 7 completion work in progress
 
+The private Apple writer now emits dyld bindings for a pthread adapter, with
+pthread-specific runtime state, guarded worker stacks and read-only import
+storage after initialization. The production adapter passes 640 workers and
+6.4 million isolated TLS reads on each of native x64 Linux and ARM64 QEMU.
+All twelve profiles retain their four Mach-O/signature/instruction controls.
+All 116 language compile/refusal cases pass on Apple x64. ARM64 passes 115;
+the added sibling `mod` case exposes missing expansion in its maintained
+frontend. Native macOS loader, fixed-point and language CI has been added and
+remains pending. These are private checks before driver/pin promotion. See
+current-validation/apple-threads-checkpoint.json and apple-compile-initial.json.
+
 The private Windows backend now provides real VirtualLock protection, WER
 memory exclusions, restricted process access and protected alternate stacks.
 Native execution passes secret scalar/aggregate publication, alternate-stack
