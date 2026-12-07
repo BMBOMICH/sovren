@@ -29,6 +29,7 @@ def derive(name):
   s=once(s,f'    poke4(flat, {off}, {old})\n',f'    poke4(flat, {off}, {new})\n')
  return s
 def main():
+ raise SystemExit("Retired frontend derivation; use tools/fast/build_macho.py from native_core*.sov")
  p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');p.add_argument('--target',choices=list(TARGETS));a=p.parse_args()
  failed=False
  for name in ([a.target] if a.target else TARGETS):

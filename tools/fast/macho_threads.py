@@ -222,14 +222,14 @@ def arm_tls(core):
         return """  a64_sub_imm(31,31,32)
   a64_str_x(8,31,0)
   a64_str_x(30,31,8)
-  emit4(3577438728)
+  emit4(3577430536)
   a64_str_x(8,31,16)
   a64_num_x(8,65538)
   dummy: mp_syscall()
 """
     def finish():
         return """  a64_ldr_x(8,31,16)
-  emit4(3575341576)
+  emit4(3575333384)
   a64_ldr_x(8,31,0)
   a64_ldr_x(30,31,8)
   a64_add_imm(31,31,32)

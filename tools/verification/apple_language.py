@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/fast"))
 from native_fleet import invoke, native_image
 from security_desktop import macho
-from windows_language import fixtures
+from windows_language import fixtures, prepare_files
 
 
 def sha(path):
@@ -60,8 +60,7 @@ def main():
         try:
             if valid and signature["rc"] == 0:
                 for case in fixtures():
-                    module_path = tmp / case["sibling"] if case.get("sibling") else module
-                    module_path.write_text(case["module"], encoding="utf-8")
+                    prepare_files(case, tmp, module)
                     src = tmp / "case.sov"
                     src.write_text(case["source"].replace("WT7_MODULE", module.stem), encoding="utf-8")
                     image = tmp / "case"

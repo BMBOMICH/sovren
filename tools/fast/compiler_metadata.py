@@ -40,6 +40,8 @@ def main():
     _, dependencies = generate_with_dependencies()
     guards = set().union(*dependencies.values())
     guards.update(set().union(*PASS_HELPER_GUARDS.values()))
+    guards.update(set(NAMES.values()) - {"native_init"})
+    guards.update(("native_installed", "native_init_installed"))
     assembly_dependencies = {PASS_NAMES[k]: set(v) for k, v in PASS_HELPER_GUARDS.items()}
     at, symbols, pool = 0, [], []
     expected_pool = bytearray()

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 
-from windows_language import fixtures
+from windows_language import fixtures, prepare_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,8 +44,7 @@ def main():
         module = ROOT / "library" / ("wasm_gate_" + uuid.uuid4().hex + ".sov")
         try:
             for case in fixtures():
-                module_path = tmp / case["sibling"] if case.get("sibling") else module
-                module_path.write_text(case["module"])
+                prepare_files(case, tmp, module)
                 source = tmp / "case.sov"
                 source.write_text(case["source"].replace("WT7_MODULE", module.stem))
                 image = tmp / "case.wasm"

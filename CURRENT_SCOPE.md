@@ -2,16 +2,25 @@
 
 ## December 7 completion work in progress
 
-The private Apple writer now emits dyld bindings for a pthread adapter, with
+The private ARM64 frontend now expands sibling `mod` imports and resolves
+qualified public declarations with separate module ownership. The shared
+cross-platform language inventory has 137 cases, including nested modules,
+public generics, module-local field access and distinct secret-flow owners.
+All 137 cases pass natively on Linux x64 and under ARM64 QEMU. Both private
+compilers reach a fixed point and pass 233 canonical conformance cases each.
+All twelve Apple profiles compile/refuse the same 137 cases and retain four
+Mach-O payload controls each. Full driver/pin promotion remains pending.
+See current-validation/modules-checkpoint.json and its raw receipts.
+
+The private Apple writer emits dyld bindings for a pthread adapter, with
 pthread-specific runtime state, guarded worker stacks and read-only import
 storage after initialization. The production adapter passes 640 workers and
 6.4 million isolated TLS reads on each of native x64 Linux and ARM64 QEMU.
-All twelve profiles retain their four Mach-O/signature/instruction controls.
-All 116 language compile/refusal cases pass on Apple x64. ARM64 passes 115;
-the added sibling `mod` case exposes missing expansion in its maintained
-frontend. Native macOS loader, fixed-point and language CI has been added and
-remains pending. These are private checks before driver/pin promotion. See
-current-validation/apple-threads-checkpoint.json and apple-compile-initial.json.
+Native macOS x64 passes all 116 cases in its previous inventory and three
+identical self-build generations. Native ARM64 CI exposed incorrect NZCV
+instruction encodings in the new TLS preservation sequence. GNU assembler
+independently confirms the corrected encodings; native CI must be rerun.
+No native ARM64 pass is claimed at this checkpoint.
 
 The private Windows backend now provides real VirtualLock protection, WER
 memory exclusions, restricted process access and protected alternate stacks.

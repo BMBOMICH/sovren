@@ -1,4 +1,15 @@
 p5_dynamic: 0
+am_enabled: 0
+am_files: 0
+am_aliases: 0
+am_alias_n: 0
+am_table: 0
+am_bounds: 0
+am_bound_n: 0
+am_root: 0
+am_source_n: 0
+am_alias_cap: 2048
+am_bound_cap: 256
 arm_ex_type: 0
 pw_addr: 0
 P3_ENUMCAP: 64
@@ -1168,14 +1179,25 @@ sym_probe p n add:
     probe: probe + 1
   return 0
 sym_intern p n:
+  if am_enabled is 1
+    return am_resolve(p,n,1)
   return sym_probe(p,n,1)
 sym_find p n:
+  if am_enabled is 1
+    return am_resolve(p,n,0)
   return sym_probe(p,n,0)
 kind_of id:
   return peek_byte(n_kinds,id)
 # N08: copy the interned name of `id` to dst, returning the byte count.  Only
 # the diagnostic path pays the linear scan over the bounded symbol table.
 sym_text id dst:
+  if am_enabled is 1
+    i: 0
+    as long as i <= TAB_MASK
+      row: am_table + i * 32
+      if peek_i32(row,16) is id
+        return copy_str(peek_i64(row,0),peek_i32(row,8),dst)
+      i: i + 1
   i: 0
   as long as i <= TAB_MASK
     base: i * 16
@@ -2009,6 +2031,10 @@ source_lines p n st g:
         if c is 117 and f + 3 <= le
           if kw_at(p,f,"use",3) is 1
             psc: bor(psc,1)
+        if c is 109 and f is lo and f + 3 <= le
+          if kw_at(p,f,"mod",3) is 1
+            psc: bor(psc,1)
+            am_enabled: 1
         if f is lo
           dummy: line_hdr(p,lo,le)
       if bad is 0
@@ -2442,6 +2468,9 @@ fwd_chain tp:
     pass: pass + 1
   return 0
 expand root bn:
+  am_files: p3_region(0,0,64)
+  am_aliases: p3_region(0,0,65536)
+  am_table: p3_region(0,0,(TAB_MASK + 1) * 32)
   # Expanded bytes live away from compiler metadata and root mappings.
   view: syscall(222,0,INPUT_LEN,3,34,0 - 1,0)
   if view < 0
@@ -2509,6 +2538,11 @@ expand root bn:
         if c0 is 117
           if kw_at(bp, q, "use", 3) is 1 
                hit: 2
+        if c0 is 109 and ind is 0
+          if kw_at(bp,q,"mod",3) is 1
+            hit: 3
+            if am_enabled is 0
+              am_enabled: 1
       if hit is 0
         if root_marked is 0
           if top is 0
@@ -2550,6 +2584,15 @@ expand root bn:
               sug_kind: 3
             sug_n: sug_n + 1
             bad: 1
+        if hit is 3
+          saw_use: 1
+          ns: skip_at(bp,q + 3,le)
+        name_end: ns
+        as long as name_end < le
+          nc: peek_byte(bp,name_end)
+          if is_sp(nc) is 1 or nc is 35
+            leave
+          name_end: name_end + 1
         if hit is not 0
           dummy: p3_file_room()
           if bad != 0
@@ -2561,14 +2604,27 @@ expand root bn:
             if not
               d: dir_of(fpath_tab + fi * 320, path_len(fpath_tab + fi * 320), tp)
               file_of(bp + ns, tp, d)
-          if hit > 1
+          if hit is 2
             # The prefix length is not a constant any more: N26 makes it an
             # exe-relative path, and the old 24-byte cap silently truncated it.
             st: cat_lit(libprefix, path_len(libprefix), tp, 0)
             st: file_of(bp + ns, tp, st)
             st: cat_lit(libsuffix, 8, tp, st)
             poke_byte(tp,st,0)
-          dummy: fwd_chain(tp)
+          if hit is 3
+            st: dir_of(fpath_tab + fi * 320,path_len(fpath_tab + fi * 320),tp)
+            if st + name_end - ns + 5 >= 320
+              bad: 42
+              return 0
+            st: file_of(bp + ns,tp,st)
+            if name_end - ns < 4
+              st: cat_lit(".sov",4,tp,st)
+            if not
+              if str_eq(bp + name_end - 4,".sov",4) is 0
+                st: cat_lit(".sov",4,tp,st)
+            poke_byte(tp,st,0)
+          if hit is 2
+            dummy: fwd_chain(tp)
           found: 0
           found_i: 0
           i: 0
@@ -2578,6 +2634,11 @@ expand root bn:
                  found_i: i
             i: i + 1
           if found is 1
+            if hit > 1
+              if peek_byte(am_files,found_i) is not hit - 2
+                bad: 1
+                return 0
+              dummy: am_alias_add(peek_byte(frame_mod,fi),found_i,bp + ns,name_end - ns)
             if hit is 1 
                  bad: 40
             if hit > 1
@@ -2610,6 +2671,9 @@ expand root bn:
               bad: 45
             if bad is 0
               new_i: exp_nf
+              if hit > 1
+                poke_byte(am_files,new_i,hit - 2)
+                dummy: am_alias_add(peek_byte(frame_mod,fi),new_i,bp + ns,name_end - ns)
               dummy: mod_base(tp,mod_name + new_i * 64,0)
               poke_i64(flen_tab,exp_nf * 8,m)
               poke_i64(stk_f,exp_sp * 8,exp_nf)
@@ -2631,6 +2695,7 @@ expand root bn:
                  poke_i64(stk_p,top * 8,le + 1)
   if bad is 0
     dummy: canonical_modules()
+    am_source_n: exp_out
     m: load_into(rtpath, fbuf_tab, 3145727)
     if m > 0
       span_cp(fbuf_tab, 0, m)
@@ -2672,6 +2737,178 @@ word_len q n:
          return i
     i: i + 1
   return i
+am_rank file:
+  i: 0
+  as long as i < exp_nf
+    if peek_byte(mod_order,i) is file
+      return i
+    i: i + 1
+  return 255
+am_private rank:
+  if am_enabled is 0 or rank is 255
+    return 0
+  return peek_byte(am_files,peek_byte(mod_order,rank))
+am_owner pointer:
+  if am_enabled is 0 or am_bounds is 0
+    return cur_mod
+  if pointer < src or pointer >= src + am_source_n
+    return 255
+  at: pointer - src
+  lo: 0
+  hi: am_bound_n
+  as long as lo + 1 < hi
+    middle: (lo + hi) / 2
+    if peek_i64(am_bounds,middle * 16) <= at
+      lo: middle
+    if not
+      hi: middle
+  return peek_i64(am_bounds,lo * 16 + 8)
+am_prepare n:
+  am_bounds: p3_region(0,0,am_bound_cap * 16)
+  am_root: am_rank(0)
+  poke_i64(am_bounds,0,0)
+  poke_i64(am_bounds,8,am_root)
+  am_bound_n: 1
+  p: 0
+  as long as p < am_source_n
+    e: line_end(p,n)
+    if p + 2 < e and peek_byte(src,p) is 35 and peek_byte(src,p + 1) is 64
+      if am_bound_n >= am_bound_cap
+        am_bounds: p3_region(am_bounds,am_bound_cap * 16,am_bound_cap * 32)
+        am_bound_cap: am_bound_cap * 2
+      poke_i64(am_bounds,am_bound_n * 16,p)
+      poke_i64(am_bounds,am_bound_n * 16 + 8,num_at(p + 2,e))
+      am_bound_n: am_bound_n + 1
+    p: e + 1
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    poke_i64(row,0,am_rank(peek_i64(row,0)))
+    poke_i64(row,8,am_rank(peek_i64(row,8)))
+    i: i + 1
+  return 0
+am_alias_add owner target p n:
+  first: 0
+  i: 0
+  as long as i < n
+    if peek_byte(p,i) is 47
+      first: i + 1
+    i: i + 1
+  if n - first > 4 and str_eq(p + n - 4,".sov",4) is 1
+    n: n - 4
+  p: p + first
+  n: n - first
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    if peek_i64(row,0) is owner and peek_i64(row,24) is n
+      if str_eq(peek_i64(row,16),p,n) is 1
+        if peek_i64(row,8) is not target
+          bad: 1
+        return 0
+    i: i + 1
+  if n <= 0
+    bad: 1
+    return 0
+  if am_alias_n >= am_alias_cap
+    am_aliases: p3_region(am_aliases,am_alias_cap * 32,am_alias_cap * 64)
+    am_alias_cap: am_alias_cap * 2
+  row: am_aliases + am_alias_n * 32
+  poke_i64(row,0,owner)
+  poke_i64(row,8,target)
+  poke_i64(row,16,p)
+  poke_i64(row,24,n)
+  am_alias_n: am_alias_n + 1
+  return 0
+am_alias_in owner p n:
+  i: 0
+  as long as i < am_alias_n
+    row: am_aliases + i * 32
+    if peek_i64(row,0) is owner and peek_i64(row,24) is n
+      if str_eq(peek_i64(row,16),p,n) is 1
+        return peek_i64(row,8)
+    i: i + 1
+  return 0 - 1
+am_word_len q n:
+  count: word_len(q,n)
+  if am_enabled is 0 or count is 0 or q + count >= n
+    return count
+  if peek_byte(src,q + count) is not 46
+    return count
+  if loc_find(src + q,count) >= 0
+    return count
+  if am_alias_in(am_owner(src + q),src + q,count) < 0
+    return count
+  as long as q + count < n and peek_byte(src,q + count) is 46
+    part: word_len(q + count + 1,n)
+    if part is 0
+      return count
+    count: count + 1 + part
+  return count
+am_probe p n owner add:
+  slot: band(id_hash(p,n) + owner * 131,TAB_MASK)
+  probe: 0
+  as long as probe <= TAB_MASK
+    row: am_table + band(slot + probe,TAB_MASK) * 32
+    length: peek_i32(row,8)
+    if length is 0
+      if add is 0
+        return 0
+      if nsym >= 4095
+        bad: 65
+        bad_at: epos
+        return 0
+      nsym: nsym + 1
+      poke_i64(row,0,p)
+      poke_i32(row,8,n)
+      poke_i32(row,12,owner)
+      poke_i32(row,16,nsym)
+      poke_byte(id_sov,nsym,is_sov(p,n))
+      return nsym
+    if length is n and peek_i32(row,12) is owner
+      if str_eq(peek_i64(row,0),p,n) is 1
+        return peek_i32(row,16)
+    probe: probe + 1
+  bad: 65
+  return 0
+am_resolve p n add:
+  if n <= 0
+    return 0
+  if is_sov(p,n) is 1
+    return am_probe(p,n,255,add)
+  owner: am_owner(p)
+  rank: owner
+  start: 0
+  i: 0
+  dotted: 0
+  as long as i < n
+    if peek_byte(p,i) is 46
+      rank: am_alias_in(rank,p + start,i - start)
+      if rank < 0
+        bad: 1
+        return 0
+      dotted: 1
+      start: i + 1
+    i: i + 1
+  if dotted is 1
+    id: am_probe(p + start,n - start,rank,add)
+    if id is 0 and am_private(rank) is 0
+      id: am_probe(p + start,n - start,255,0)
+    if id > 0 and peek_byte(n_priv,id) is 1 and peek_byte(n_mod,id) is not owner
+      bad: 1
+      return 0
+    return id
+  if am_private(owner) is 1
+    id: am_probe(p,n,owner,0)
+    if id > 0
+      return id
+    # Declarations and forward calls inside an explicit module share a key.
+    if add is 1
+      return am_probe(p,n,owner,1)
+  id: am_probe(p,n,255,0)
+  if id > 0 or add is 0
+    return id
+  return am_probe(p,n,255,1)
 # literal compare vs constant
 kw_is q lit n:
   i: 0
@@ -4685,12 +4922,12 @@ primary:
     mov_imm(0)
     return 0
   wp: ep
-  wl: word_len(ep, eend)
+  wl: am_word_len(ep, eend)
   ep: ep + wl
   epos: wp
   if kw_is(wp, "addr_of", 7) is 1
     eskip()
-    w2: word_len(ep, eend)
+    w2: am_word_len(ep, eend)
     addr_name(ep, w2)
     ep: ep + w2
     return 0
@@ -5389,7 +5626,7 @@ is_text q lim:
   # so the type bit must agree or `print t` printed the address (N13/N40).
   if kw_is(a, "as", 2) is 1 
        return 1
-  wl: word_len(a, lim)
+  wl: am_word_len(a, lim)
   if wl is 0 
        return 0
   r: skip_space(a + wl, lim)
@@ -5416,7 +5653,7 @@ is_text q lim:
 # N31: the enum owner (id+1) of a declaration initializer or variable.
 enum_of q lim:
   a: skip_space(q,lim)
-  wl: word_len(a,lim)
+  wl: am_word_len(a,lim)
   if wl is 0 
        return 0
   s: loc_find(src + a, wl)
@@ -5645,7 +5882,7 @@ st_defer q lim:
     bad: 49
   if kw_is(a,"leave",5) is 1 or kw_is(a,"stop",4) is 1 or kw_is(a,"unsafe",6) is 1 or kw_is(a,"secret",6) is 1
     bad: 49
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   r: skip_space(a + n,lim)
   if peek_byte(src,r) is 58
     existing: loc_find(src + a,n)
@@ -5764,12 +6001,12 @@ st_match q lim:
           if mxo_count >= 64
             bad: 1
             return lim
-          mxo_w: word_len(mxo_q,mxo_e)
+          mxo_w: am_word_len(mxo_q,mxo_e)
           mxo_r: skip_space(mxo_q + mxo_w,mxo_e)
           mxo_bind: mxo_r
           mxo_bn: 0
           if peek_byte(src,mxo_r) is not 58
-            mxo_bn: word_len(mxo_r,mxo_e)
+            mxo_bn: am_word_len(mxo_r,mxo_e)
             mxo_r: skip_space(mxo_r + mxo_bn,mxo_e)
           poke_i64(mxo_as,mxo_count * 48 + 32,mxo_bind)
           poke_i64(mxo_as,mxo_count * 48 + 40,mxo_bn)
@@ -5842,7 +6079,7 @@ st_match q lim:
   as long as mxo_j < mxo_count
     if mxo_j is not mxo_catch
       mxo_q: peek_i64(mxo_as,mxo_j * 48)
-      mxo_id: sym_find(src + mxo_q,word_len(mxo_q,slen))
+      mxo_id: sym_find(src + mxo_q,am_word_len(mxo_q,slen))
       if mxo_owner > 0
         if ge_owner(mxo_id,mxo_owner) is 0
           bad: 1
@@ -6049,7 +6286,14 @@ raw_builtin p n:
     return 1
   return 0
 raw_node p n:
+  if am_enabled is 1
+    identity: sym_intern(p,n)
+    if identity > 0
+      p: identity
+      n: 0 - 1
   h: band(dce_slot(p,n),32767)
+  if n is 0 - 1
+    h: band(p * 131,32767)
   tries: 0
   as long as tries < 32768
     b: raw_state + h * 24
@@ -6057,8 +6301,13 @@ raw_node p n:
       poke_i64(b,0,p)
       poke_i64(b,8,n)
       return h
-    if peek_i64(b,8) is n and str_eq(peek_i64(b,0),p,n) is 1
-      return h
+    if peek_i64(b,8) is n
+      if n is 0 - 1
+        if peek_i64(b,0) is p
+          return h
+      if not
+        if str_eq(peek_i64(b,0),p,n) is 1
+          return h
     h: band(h + 1,32767)
     tries: tries + 1
   bad: 68
@@ -6099,7 +6348,9 @@ raw_analyze n:
         owner: 0 - 1
         if kw_is(q,"private",7) is 1
           q: skip_space(q + 7,le)
-        wl: word_len(q,le)
+        if kw_is(q,"pub",3) is 1
+          q: skip_space(q + 3,le)
+        wl: am_word_len(q,le)
         r: q + wl
         as long as r < le and peek_byte(src,r) is not 58
           r: r + 1
@@ -6119,7 +6370,7 @@ raw_analyze n:
             if c is 34 or c is 39
               i: quote_end(i,le) + 1
             if not
-              wl: word_len(i,le)
+              wl: am_word_len(i,le)
               if wl > 0
                 r: skip_space(i + wl,le)
                 if kw_is(i,"unsafe",6) is 1 or kw_is(i,"addr_of",7) is 1 or kw_is(i,"wipe",4) is 1
@@ -6163,7 +6414,16 @@ raw_analyze n:
 sec_node owner q n add:
   if sec_state is 0
     return 0
+  # Global keys use the same module identity as calls. Keep each declaration's
+  # source offset in the record: parameter and local owners still depend on it.
+  if owner is 0 and am_enabled is 1
+    identity: sym_intern(src + q,n)
+    if identity < 1
+      return 0
+    owner: 0 - identity
   h: band(dce_slot(src + q,n) + owner * 33,32767)
+  if owner < 0
+    h: band((0 - owner) * 131,32767)
   tries: 0
   as long as tries < 32768
     b: sec_state + 4096 + h * 48
@@ -6174,8 +6434,10 @@ sec_node owner q n add:
       poke_i64(b,8,n)
       poke_i64(b,16,owner)
       return b
-    if peek_i64(b,8) is n
-      if peek_i64(b,16) is owner
+    if peek_i64(b,16) is owner
+      if owner < 0
+        return b
+      if peek_i64(b,8) is n
         if str_eq(src + peek_i64(b,0) - 1,src + q,n) is 1
           return b
     h: band(h + 1,32767)
@@ -6241,7 +6503,7 @@ sec_expr owner q lim:
         index_depth: index_depth + 1
       if c is 93 and index_depth > 0
         index_depth: index_depth - 1
-      wl: word_len(i,lim)
+      wl: am_word_len(i,lim)
       if wl is 0
         i: i + 1
       if not
@@ -6276,10 +6538,10 @@ sec_expr owner q lim:
                   if sec_expr(owner,arg,j) is 1
                     args_secret: 1
                     if pp > 0 and pp < pend
-                      pn: word_len(pp,pend)
+                      pn: am_word_len(pp,pend)
                       dummy: sec_set(sec_node(peek_i64(callee,0),pp,pn,1))
                   if pp > 0 and pp < pend
-                    pp: skip_space(pp + word_len(pp,pend),pend)
+                    pp: skip_space(pp + am_word_len(pp,pend),pend)
                     if peek_byte(src,pp) is 44
                       pp: skip_space(pp + 1,pend)
                   arg: j + 1
@@ -6335,7 +6597,9 @@ sec_walk n mode:
         task: 0
         if kw_is(q,"private",7) is 1
           q: skip_space(q + 7,le)
-        wl: word_len(q,le)
+        if kw_is(q,"pub",3) is 1
+          q: skip_space(q + 3,le)
+        wl: am_word_len(q,le)
         # Type/trait headers are not executable task names. Treating each
         # "struct" as one shared callee falsely rejects independent types
         # whenever a separate task owns a secret.
@@ -6384,7 +6648,7 @@ sec_walk n mode:
           if kw_is(q,"secret",6) is 1
             explicit: 1
             q: skip_space(q + 6,le)
-          wl: word_len(q,le)
+          wl: am_word_len(q,le)
           r: skip_space(q + wl,le)
           if wl > 0 and r < le and peek_byte(src,r) is 58
             b: sec_node(0,q,wl,0)
@@ -6435,7 +6699,7 @@ sec_analyze n:
         q: skip_space(q + 5,le)
       if kw_is(q,"secret",6) is 1
         sq: skip_space(q + 6,le)
-        sn: word_len(sq,le)
+        sn: am_word_len(sq,le)
         sc: skip_space(sq + sn,le)
         if sn > 0 and sc < le and peek_byte(src,sc) is 58
           present: 1
@@ -6471,7 +6735,7 @@ sec_local q n:
 # evaluating a replacement, so rejected writes have no emitted side effects.
 st_immutable q lim:
   a: skip_space(q + 9,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   r: skip_space(a + n,lim)
   if n < 1 or r >= lim or peek_byte(src,r) is not 58 or loc_find(src + a,n) >= 0 or sym_find(src + a,n) > 0
     bad: 1
@@ -6598,7 +6862,7 @@ st_secret q lim:
   if af_task is 1
     return tx_error()
   a: skip_space(q + 6, lim)
-  wl: word_len(a, lim)
+  wl: am_word_len(a, lim)
   if wl is 0
     bad_at: a
     bad: 1
@@ -6790,7 +7054,7 @@ stmt_at q lim:
   c: peek_byte(src,q)
   if c is 35 
        return lim
-  wl: word_len(q, lim)
+  wl: am_word_len(q, lim)
   if wl is 0 
        return q + 1
   if kw_is(q,"try",3) is 1
@@ -7269,7 +7533,7 @@ open_task q wl np_pos colon ln:
   i: 0
   a: skip_space(np_pos, colon)
   as long as a < colon
-    pw: word_len(a, colon)
+    pw: am_word_len(a, colon)
     if pw > 0
       if i >= 7
         bad: 37
@@ -8372,7 +8636,7 @@ lir_a_ret cs:
 lower_ir_arm64:
   if stop_seen is not 0
     return 0
-  lao_wl: word_len(task_src,slen)
+  lao_wl: am_word_len(task_src,slen)
   if is_sov(src + task_src,lao_wl) is 1
     return 0
   if hc_at is not 0
@@ -9463,7 +9727,7 @@ cprimary:
       return v2
   if is_wordc(c) is 1
     wp: cep
-    wl: word_len(cep, cend)
+    wl: am_word_len(cep, cend)
     cep: cep + wl
     id: sym_find(src + wp, wl)
     if id > 0
@@ -9479,7 +9743,7 @@ ceval q lim:
 top_line q lim ln:
   tx_state: band(tx_state,0 - 65536)
   dummy: gp_close()
-  task_private: 0
+  task_private: am_private(am_owner(src + q))
   gp_open: 0
   ge_open: 0
   if enum_open is 1 
@@ -9498,6 +9762,9 @@ top_line q lim ln:
   if kw_is(q, "private", 7) is 1
     task_private: 1
     q: skip_space(q + 7, lim)
+  if kw_is(q,"pub",3) is 1
+    task_private: 0
+    q: skip_space(q + 3,lim)
   af_pending: 0
   if kw_is(q,"async",5) is 1
     dummy: close_task()
@@ -9509,10 +9776,7 @@ top_line q lim ln:
   if kw_is(q,"extern",6) is 1
     dummy: close_task()
     return ff_decl(q,lim)
-  if kw_is(q,"pub",3) is 1
-    task_private: 0
-    q: skip_space(q + 3,lim)
-  wl: word_len(q, lim)
+  wl: am_word_len(q, lim)
   if wl is 0 
        return 0
   if tx_reserved(q,wl) is 1
@@ -9537,7 +9801,7 @@ top_line q lim ln:
     return tx_struct_open(q,lim,ln)
   if kw_is(q,"enum",4) is 1
     generic_name: skip_space(q + 4,lim)
-    generic_after: skip_space(generic_name + word_len(generic_name,lim),lim)
+    generic_after: skip_space(generic_name + am_word_len(generic_name,lim),lim)
     if peek_byte(src,generic_after) is 91
       dummy: close_task()
       return ge_header(generic_name,generic_after,lim,ln)
@@ -9548,7 +9812,7 @@ top_line q lim ln:
     p3_enum_room()
     enum_id: enum_n
     ename: skip_space(q + 4,lim)
-    enw: word_len(ename,lim)
+    enw: am_word_len(ename,lim)
     er: skip_space(ename + enw,lim)
     if enw < 1 or peek_byte(src,er) is not 58 or skip_space(er + 1,lim) is not lim
       return tx_error()
@@ -9753,6 +10017,8 @@ dce_scan n:
     if fl is 112
       if kw_at(src,p,"private",7) is 1
         k: skip_space(p + 7,line_end(p,n))
+      if kw_at(src,p,"pub",3) is 1
+        k: skip_space(p + 3,line_end(p,n))
     eol: 0
     as long as k < n
       c: peek_byte(src, k)
@@ -10049,7 +10315,7 @@ arm_frontend_install:
   if arm_frontend_match(af_source_lf,"source_lf p lo n:\n  as long as lo + 8 <= n\n    w: bxor(peek_i64(p,lo),723401728380766730)\n    if band(band(wrap_sub(w,72340172838076673),bxor(w,0 - 1)),9259542123273814144) is not 0\n      leave\n    lo: lo + 8\n  as long as lo < n\n    if peek_byte(p,lo) is 10\n      return lo\n    lo: lo + 1\n  return n\nsource_maybe_sugar p q z:\n",326) is not 1
     return 0
   af_word_len: sym_find("word_len",8)
-  if arm_frontend_match(af_word_len,"word_len q n:\n  i: 0\n  as long as q + i < n\n    if peek_byte(cls,peek_byte(src,q + i)) is not 1 \n         return i\n    i: i + 1\n  return i\n# literal compare vs constant\nkw_is q lit n:\n",184) is not 1
+  if arm_frontend_match(af_word_len,"word_len q n:\n  i: 0\n  as long as q + i < n\n    if peek_byte(cls,peek_byte(src,q + i)) is not 1 \n         return i\n    i: i + 1\n  return i\nam_rank file:\n",153) is not 1
     return 0
   af_kw_is: sym_find("kw_is",5)
   if arm_frontend_match(af_kw_is,"kw_is q lit n:\n  i: 0\n  as long as i < n\n    if peek_byte(src,q + i) != peek_byte(lit,i) \n         return 0\n    i: i + 1\n  if is_wordc(peek_byte(src,q + n)) is 1 \n       return 0\n  return 1\nnum_at q n:\n",202) is not 1
@@ -10430,7 +10696,7 @@ body_line q lim:
   if enum_open is 1
     if q < lim
       if peek_byte(src,q) is not 35
-        wl: word_len(q,lim)
+        wl: am_word_len(q,lim)
         if wl > 0
           if enum_vcnt >= 0
             id: sym_intern(src + q, wl)
@@ -12315,6 +12581,8 @@ main argc argv:
   if loc_op is 1
     return report(53)
   lmsk: 63
+  if am_enabled is 1
+    dummy: am_prepare(nlen)
   if has_sov(src,nlen) is 1
     psc: bor(psc,2)
   arm_auxv_used: arm_hw_scan(nlen)
@@ -15745,7 +16013,7 @@ arm_ex_except q lim:
     bad: 1
     return lim
   a: skip_space(q + 6,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   end: skip_space(a + n,lim)
   t: 0
   if end < lim
@@ -15827,7 +16095,9 @@ text_prescan n:
           owner: 0
           if kw_is(q,"private",7) is 1
             q: skip_space(q + 7,e)
-          w: word_len(q,e)
+          if kw_is(q,"pub",3) is 1
+            q: skip_space(q + 3,e)
+          w: am_word_len(q,e)
           if w > 0
             if kw_is(q,"enum",4) is 0 and kw_is(q,"struct",6) is 0 and kw_is(q,"extern",6) is 0
               c: q + w
@@ -15845,7 +16115,7 @@ text_prescan n:
             if first is 34 or first is 39 or kw_is(a,"blank",5) is 1 or kw_is(a,"as",2) is 1
               value: 1
             if value is 0
-              w: word_len(a,e)
+              w: am_word_len(a,e)
               c: skip_space(a + w,e)
               if w > 0 and c < e and peek_byte(src,c) is 40
                 id: sym_find(src + a,w)
@@ -15919,7 +16189,7 @@ tx_read_type q lim:
   return result
 
 tx_read_inner q lim:
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   generic: sym_find(src + q,n)
   if generic > 0
     if kind_of(generic) is 7
@@ -15951,10 +16221,10 @@ tx_read_inner q lim:
     if peek_byte(src,a) is not 91
       return 0
     a: skip_space(a + 1,lim)
-    target: sym_find(src + a,word_len(a,lim))
+    target: sym_find(src + a,am_word_len(a,lim))
     if target < 1 or peek_i64(arena + AF_DECL + target * 64,0) is not 1
       return 0
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
     if peek_byte(src,a) is not 93
       return 0
     return FUT_BASE + target + 1
@@ -15976,8 +16246,8 @@ tx_read_inner q lim:
     if peek_byte(src,a) is not 91
       return 0
     a: skip_space(a + 1,lim)
-    t: tx_scalar(a,word_len(a,lim))
-    if t < 0 or peek_byte(src,skip_space(a + word_len(a,lim),lim)) is not 93
+    t: tx_scalar(a,am_word_len(a,lim))
+    if t < 0 or peek_byte(src,skip_space(a + am_word_len(a,lim),lim)) is not 93
       return 0
     return 131073 + t
   eo: 1
@@ -16003,7 +16273,7 @@ tx_read_inner q lim:
   return 0
 
 tx_type_end q lim:
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   q: skip_space(q + n,lim)
   if peek_byte(src,q) is not 91
     return q
@@ -16366,7 +16636,7 @@ tx_access address:
     if c is 46
       ep: skip_space(ep + 1,eend)
       a: ep
-      n: word_len(a,eend)
+      n: am_word_len(a,eend)
       ep: a + n
       if t >= ITER_BASE
         if address is 1 or kw_is(a,"more",4) is not 1
@@ -16427,7 +16697,7 @@ tx_store q lim:
   eend: lim
   edepth: 0
   sdepth: 0
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   ep: skip_space(q + n,lim)
   dummy: load_name(q,n)
   dummy: tx_access(1)
@@ -16463,7 +16733,7 @@ tx_argument id index actual:
 
 tx_struct_open q lim ln:
   q: skip_space(q + 6,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   r: skip_space(q + n,lim)
   if n < 1 or peek_byte(src,r) is not 58 or skip_space(r + 1,lim) is not lim
     return tx_error()
@@ -16488,7 +16758,7 @@ tx_struct_field q lim:
     return 0
   id: band(tx_state,65535)
   b: arena + TX_STRUCT + id * 16
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   r: skip_space(q + n,lim)
   t: tx_read_type(r,lim)
   if n < 1 or t < 1 or tx_fields >= 4096
@@ -16734,7 +17004,7 @@ tx_bind_arm depth index:
   if loc_find(src + q,n) >= 0
     return tx_error()
   vq: peek_i64(ap,0)
-  variant: sym_find(src + vq,word_len(vq,slen))
+  variant: sym_find(src + vq,am_word_len(vq,slen))
   t: ge_payload(variant,peek_i64(state,136)) - 1
   slot: peek_i64(arena + MX_STATE + depth * 160,128)
   if slot < 0
@@ -16849,7 +17119,7 @@ tx_verify_calls:
 tx_fn_target:
   ep: skip_space(ep + 1,eend)
   q: ep
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   id: sym_find(src + q,n)
   if id < 1
     dummy: tx_error()
@@ -16883,7 +17153,7 @@ tx_fn_type q lim:
   if peek_byte(src,q) is not 91
     return 0
   q: skip_space(q + 1,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   id: sym_find(src + q,n)
   if id < 1
     return 0
@@ -17184,7 +17454,7 @@ tx_runtime_call id argc:
   return 0
 
 ge_header name a lim ln:
-  n: word_len(name,lim)
+  n: am_word_len(name,lim)
   id: sym_intern(src + name,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(name,n) is 1
     return tx_error()
@@ -17199,7 +17469,7 @@ ge_header name a lim ln:
   count: 0
   a: skip_space(a + 1,lim)
   as long as count < 2
-    n: word_len(a,lim)
+    n: am_word_len(a,lim)
     if n < 1
       return tx_error()
     poke_i64(d,24 + count * 16,src + a)
@@ -17230,7 +17500,7 @@ ge_line q lim:
   d: arena + GE_DECL + ge_open * 128
   if ge_variants >= 4096 or peek_i64(d,64) >= 64
     return tx_error()
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   id: sym_intern(src + q,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(q,n) is 1
     return tx_error()
@@ -17239,8 +17509,8 @@ ge_line q lim:
   if a < lim
     i: 0
     as long as i < peek_i64(d,0)
-      if word_len(a,lim) is peek_i64(d,32 + i * 16)
-        if str_eq(src + a,peek_i64(d,24 + i * 16),word_len(a,lim)) is 1
+      if am_word_len(a,lim) is peek_i64(d,32 + i * 16)
+        if str_eq(src + a,peek_i64(d,24 + i * 16),am_word_len(a,lim)) is 1
           payload: 2147483646 - i
       i: i + 1
     if payload is 0
@@ -17249,7 +17519,7 @@ ge_line q lim:
         return tx_error()
       a: tx_type_end(a,lim)
     if not
-      a: skip_space(a + word_len(a,lim),lim)
+      a: skip_space(a + am_word_len(a,lim),lim)
   if a is not lim
     return tx_error()
   set_kind(id,9)
@@ -17322,7 +17592,7 @@ ge_instance id t0 t1:
   as long as i < count
     v: peek_i64(arena + GE_VARS,(peek_i64(d,56) + i) * 8)
     name: peek_i64(arena + GE_VARIANT + v * 16,8)
-    size: word_len(name - src,slen)
+    size: am_word_len(name - src,slen)
     # Canonical Option/Result names identify primitive propagation slots.
     if peek_i32(eb,4) is 1
       if size is 4 and str_eq(name,"Some",4) is 1
@@ -17518,7 +17788,7 @@ gp_node kind data a b:
 gp_pattern:
   eskip()
   q: ep
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   if gp_var(q,n) is 1
     ep: skip_space(ep + n,eend)
     return 2147483647
@@ -17885,7 +18155,7 @@ nt_chan:
   hi: 1
   ep: skip_space(ep + 1,eend)
   a: ep
-  n: word_len(a,eend)
+  n: am_word_len(a,eend)
   t: tx_scalar(a,n)
   if t < 0
     return tx_error()
@@ -18636,12 +18906,12 @@ gp_var q n:
 gp_header q lim ln:
   if kw_is(q,"impl",4) is 1
     a: skip_space(q + 4,lim)
-    trait: sym_find(src + a,word_len(a,lim))
+    trait: sym_find(src + a,am_word_len(a,lim))
     if trait < 1 or kind_of(trait) is not 8 or gp_impls >= 128
       return tx_error()
     if peek_byte(n_priv,trait) is 1 and peek_byte(n_mod,trait) is not cur_mod
       return tx_error()
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
     if kw_is(a,"for",3) is not 1
       return tx_error()
     a: skip_space(a + 3,lim)
@@ -18666,7 +18936,7 @@ gp_header q lim ln:
     return 0
   generic: kw_is(q,"generic",7)
   a: skip_space(q + 5 + generic * 2,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   id: sym_intern(src + a,n)
   if n < 1 or kind_of(id) is not 0 or tx_reserved(a,n) is 1
     return tx_error()
@@ -18689,7 +18959,7 @@ gp_header q lim ln:
   if peek_byte(src,a) is not 91
     return tx_error()
   a: skip_space(a + 1,lim)
-  n: word_len(a,lim)
+  n: am_word_len(a,lim)
   if n < 1
     return tx_error()
   poke_i64(d,0,src + a)
@@ -18698,12 +18968,12 @@ gp_header q lim ln:
   bound: 0
   if peek_byte(src,a) is 58
     a: skip_space(a + 1,lim)
-    bound: sym_find(src + a,word_len(a,lim))
+    bound: sym_find(src + a,am_word_len(a,lim))
     if bound < 1 or kind_of(bound) is not 8
       return tx_error()
     if peek_byte(n_priv,bound) is 1 and peek_byte(n_mod,bound) is not cur_mod
       return tx_error()
-    a: skip_space(a + word_len(a,lim),lim)
+    a: skip_space(a + am_word_len(a,lim),lim)
   poke_i64(d,16,bound)
   if peek_byte(src,a) is not 93
     return tx_error()
@@ -18712,13 +18982,13 @@ gp_header q lim ln:
   as long as peek_byte(src,a) is not 58 and a < lim
     if count >= 6
       return tx_error()
-    n: word_len(a,lim)
+    n: am_word_len(a,lim)
     if n < 1
       return tx_error()
     i: 0
     as long as i < count
       old: peek_i64(d,64 + i * 8)
-      if word_len(old - src,lim) is n and str_eq(old,src + a,n) is 1
+      if am_word_len(old - src,lim) is n and str_eq(old,src + a,n) is 1
         return tx_error()
       i: i + 1
     poke_i64(d,64 + count * 8,src + a)
@@ -18743,7 +19013,7 @@ gp_method trait q n:
   i: 0
   as long as i < peek_i64(d,24)
     p: peek_i64(d,64 + i * 8)
-    if word_len(p - src,slen) is n and str_eq(p,src + q,n) is 1
+    if am_word_len(p - src,slen) is n and str_eq(p,src + q,n) is 1
       return i
     i: i + 1
   return 0 - 1
@@ -18767,14 +19037,14 @@ gp_line q lim:
   if gp_mode is 2
     d: arena + GP_DECL + gp_open * 192
     count: peek_i64(d,24)
-    n: word_len(q,lim)
+    n: am_word_len(q,lim)
     if count >= 8 or n < 1 or gp_method(gp_open,q,n) >= 0
       return tx_error()
     poke_i64(d,64 + count * 8,src + q)
     a: skip_space(q + n,lim)
     arity: 0
     as long as a < lim and kw_is(a,"returns",7) is 0
-      n: word_len(a,lim)
+      n: am_word_len(a,lim)
       if n < 1 or arity >= 6
         return tx_error()
       a: skip_space(a + n,lim)
@@ -18792,11 +19062,11 @@ gp_line q lim:
     return 0
   r: arena + GP_IMPL + (gp_open - 1) * 96
   trait: peek_i64(r,0)
-  method: gp_method(trait,q,word_len(q,lim))
+  method: gp_method(trait,q,am_word_len(q,lim))
   if method < 0 or peek_i64(r,24 + method * 8) is not 0
     return tx_error()
-  a: skip_space(q + word_len(q,lim),lim)
-  n: word_len(a,lim)
+  a: skip_space(q + am_word_len(q,lim),lim)
+  n: am_word_len(a,lim)
   target: sym_find(src + a,n)
   if target < 1 or kind_of(target) is not 1 or skip_space(a + n,lim) is not lim
     return tx_error()
@@ -18832,7 +19102,7 @@ gp_atom:
     value: num_at(ep,eend)
     ep: ep + num_len(ep,eend)
     return gp_node(2,value,0,0)
-  n: word_len(q,eend)
+  n: am_word_len(q,eend)
   if n < 1
     return tx_error()
   ep: skip_space(ep + n,eend)
@@ -18849,10 +19119,10 @@ gp_atom:
       if cast is not 0 - 1
         return tx_error()
       ep: skip_space(ep + 1,eend)
-      m: gp_method(peek_i64(d,16),ep,word_len(ep,eend))
+      m: gp_method(peek_i64(d,16),ep,am_word_len(ep,eend))
       if m < 0
         return tx_error()
-      ep: skip_space(ep + word_len(ep,eend),eend)
+      ep: skip_space(ep + am_word_len(ep,eend),eend)
       if peek_byte(src,ep) is not 40
         return tx_error()
       ep: ep + 1
@@ -18884,7 +19154,7 @@ gp_atom:
   i: 0
   as long as i < peek_i64(d,24)
     p: peek_i64(d,64 + i * 8)
-    if word_len(p - src,eend) is n and str_eq(p,src + q,n) is 1
+    if am_word_len(p - src,eend) is n and str_eq(p,src + q,n) is 1
       return gp_post(gp_node(1,i,0,0))
     i: i + 1
   return tx_error()
@@ -18905,7 +19175,7 @@ gp_post root:
   if peek_byte(src,ep) is 46
     ep: skip_space(ep + 1,eend)
     a: ep
-    n: word_len(a,eend)
+    n: am_word_len(a,eend)
     ep: ep + n
     return gp_post(gp_node(5,n,root,a))
   return root
@@ -19091,8 +19361,8 @@ gp_dce n:
         in_impl: kw_is(q,"impl",4)
       if not
         if in_impl is 1
-          q: skip_space(q + word_len(q,e),e)
-          count: word_len(q,e)
+          q: skip_space(q + am_word_len(q,e),e)
+          count: am_word_len(q,e)
           if count > 0
             dummy: dce_seed(src + q,count)
     p: e + 1
@@ -19289,7 +19559,7 @@ sec_fresh q lim:
     if c is 34 or c is 39
       q: quote_end(q,lim) + 1
     if not
-      n: word_len(q,lim)
+      n: am_word_len(q,lim)
       if n > 0
         slot: loc_find(src + q,n)
         if slot >= 0
@@ -19570,7 +19840,7 @@ ff_decl q lim:
     ff_libs: ff_libs + 1
     lib: ff_libs
   q: skip_space(end + 1,lim)
-  n: word_len(q,lim)
+  n: am_word_len(q,lim)
   if n < 1 or tx_reserved(q,n) is 1
     return tx_error()
   id: sym_intern(src + q,n)
@@ -19589,19 +19859,19 @@ ff_decl q lim:
   as long as q < lim
     if kw_is(q,"returns",7) is 1
       leave
-    pn: word_len(q,lim)
+    pn: am_word_len(q,lim)
     q: skip_space(q + pn,lim)
-    t: tx_scalar(q,word_len(q,lim))
+    t: tx_scalar(q,am_word_len(q,lim))
     if pn < 1 or t < 0 or count >= 6
       return tx_error()
     poke_i32(rec,40 + count * 4,t)
     count: count + 1
-    q: skip_space(q + word_len(q,lim),lim)
+    q: skip_space(q + am_word_len(q,lim),lim)
   if kw_is(q,"returns",7) is not 1
     return tx_error()
   q: skip_space(q + 7,lim)
-  t: tx_scalar(q,word_len(q,lim))
-  if t < 0 or skip_space(q + word_len(q,lim),lim) is not lim
+  t: tx_scalar(q,am_word_len(q,lim))
+  if t < 0 or skip_space(q + am_word_len(q,lim),lim) is not lim
     return tx_error()
   poke_i32(rec,28,t)
   poke_i32(rec,32,count)

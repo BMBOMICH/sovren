@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/fast"))
 from native_windows import memory_job, run
 from security_desktop import pe
+from module_fixtures import fixtures as module_fixtures, prepare_files
 
 
 def sha(path):
@@ -44,7 +45,7 @@ def fixtures():
         rows.append(dict(group="modules", name=name, source=source,
             module="hidden:\n    return 7\npub answer:\n    return hidden() + 35\n",
             sibling="peer.sov", stdout="42\n", reject=reject, trap=False, rc=0))
-    return rows
+    return rows + module_fixtures()
 
 
 def main():
@@ -67,8 +68,7 @@ def main():
         module = ROOT / "library" / ("windows_gate_" + uuid.uuid4().hex + ".sov")
         try:
             for case in fixtures():
-                module_path = tmp / case["sibling"] if case.get("sibling") else module
-                module_path.write_text(case["module"], encoding="utf-8")
+                prepare_files(case, tmp, module)
                 source = tmp / "case.sov"
                 source.write_text(case["source"].replace("WT7_MODULE", module.stem), encoding="utf-8")
                 image = tmp / "case.exe"
