@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Measure the complete shipped compiler; never substitute an extracted payload.
+"""Measure the exact shipped core executable; never substitute an extracted payload.
+
+The core budget is distinct from complete backend and installed-profile sizes,
+which tools/verification/size_inventory.py reports without excluding any packs.
 
 Exit nonzero when the footprint or current hardening floor fails. The JSON is
 written even on failure so a failed target cannot disappear behind a stale
@@ -94,7 +97,8 @@ def main():
                   target=a.target, host=platform.platform(), cpu_pin=cpu,
                   git_head=run(["git", "rev-parse", "HEAD"])["stdout"].strip(),
                   artifact=str(path.relative_to(ROOT)), bytes=len(data), sha256=sha(data),
-                  limit_bytes=LIMIT, size_target_met=len(data)<=LIMIT,
+                  limit_bytes=LIMIT, budget_scope="packaged core executable",
+                  size_target_met=len(data)<=LIMIT,
                   sources=inputs, samples=a.samples, checks=[], errors=[])
     try:
         result["hardening"] = elf(data) if a.target=="linux" else pe(data)

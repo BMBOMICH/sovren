@@ -3,6 +3,47 @@
 November 29, 2026. Baseline: merged PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`.
 Branch: `compiler/modular-driver-packs`.
 
+## December 7 E27 budget decision and exact byte inventory
+
+For E27, the accepted packaging baseline is **100,000 bytes per core
+executable**. A core discovers the installation, authenticates a complete
+backend, and dispatches it; the backend contains the frontend, optimizers,
+emitters and runners. The complete compiler distribution and installed
+profiles exceed 100,000 bytes. This explicitly resolves the core-only
+rebaseline; it does not claim that splitting files makes a complete compiler
+fit the original whole-compiler budget. Complete-backend size remains a
+separate reported measurement, and neither compression nor deduplication
+changes the executable bytes that must be authenticated before execution.
+
+The reproducible command is `python3 -B tools/verification/size_inventory.py`.
+It records each file's SHA-256, exact lengths, compression parameters and
+round-trip checks. This snapshot precedes final driver promotion and must be
+refreshed with the final artifacts. The raw receipt is
+`evidence/final-completion/current-validation/size-inventory.json`.
+
+| Current artifact | Exact bytes |
+| --- | ---: |
+| `compilers/linux/compiler` | 87,934 |
+| `compilers/linux/arm64/compiler.arm64` | 99,976 |
+| `compilers/windows/compiler.exe` | 76,800 |
+| Complete Linux x64 backend | 1,419,940 |
+| All 41 pack files | 49,517,334 |
+| 39 unique complete pack images | 48,384,197 |
+| Deduplicated pack images compressed with XZ preset 6 | 3,962,072 |
+| Full Linux backend compressed with reversible filters and LZMA1 | 598,466 |
+| `linux-arm64` selected installed payload (508 files) | 4,901,331 |
+| `linux-x64` selected installed payload (571 files) | 53,797,910 |
+| `windows-x64` selected installed payload (511 files) | 5,353,137 |
+
+Installed payload totals include all selected core/runtime/pack files, common
+metadata/tooling, and every pinned library source. They exclude generated
+launcher shims, installation metadata, filesystem allocation and the Python
+interpreter. XZ is measured over unique complete images sorted by SHA-256 and
+concatenated once, without archive overhead. The LZMA measurement includes the
+entire backend image before reversible filtering; its nine-byte experimental
+envelope is reported separately. Neither compressed result is the production
+package format. These measurements certify byte accounting only.
+
 ## Result and scope
 
 All three core executables meet the unchanged 100,000-byte ceiling. The final
