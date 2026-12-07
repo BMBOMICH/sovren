@@ -46,6 +46,11 @@ def cases():
         (b'probe:\n  middle()\nmiddle:\n  probe()', 0),
         (b'probe:\n  return 1\nother:\n  unsafe', 0),
         (b'private probe:\n  wipe 0', 1),
+        (b'pub probe:\n  unsafe:\n    return 42', 1),
+        (b'async probe:\n  unsafe:\n    return 42', 1),
+        (b'pub async probe:\n  unsafe:\n    return 42', 1),
+        (b'private async probe:\n  wipe 0', 1),
+        (b'pub probe:\n  return 42', 0),
     ]
     return rows
 

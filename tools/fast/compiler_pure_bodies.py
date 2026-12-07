@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import resource
+import shutil
 import subprocess
 import tempfile
 
@@ -32,9 +33,11 @@ def cases():
         'popcount': 2, 'iabs': 6,
     }
     rows = []
-    def add(name, body, *, opaque=1, text=0, out=None, reject=False, before='', after=''):
+    def add(name, body, *, opaque=1, text=0, out=None, reject=False, before='', after='', unsafe_main=False):
         source = (before + 'probe a b:\n' + ''.join('  ' + line + '\n' for line in body.splitlines())
                   + after + 'main:\n  print probe(6,3)\n  return 0\n')
+        if unsafe_main:
+            source = source.replace('main:\n  print probe(6,3)', 'main:\n  unsafe:\n    print probe(6,3)')
         rows.append(dict(name=name, source=source, opaque=opaque, text=text,
                          stdout=out, reject=reject))
     for name, answer in binary.items():
@@ -106,6 +109,64 @@ def cases():
     add('qualified-nested-raw', 'return peer.bxor(a,peek_i64(0,0))', reject=True,
         before='mod peer\n')
     rows[-1]['files'] = {'peer.sov': 'pub bxor a b:\n  return a + b\n'}
+    # A lexical unsafe block remains an effect even when its body contains
+    # only constants. Exercise the real module loader and effect closure.
+    add('unsafe-scalar-body', 'unsafe:\n  return 42', reject=True)
+    add('unsafe-parameter-shadow', 'unsafe:\n  return 42', reject=True)
+    rows[-1]['source'] = rows[-1]['source'].replace('probe a b:', 'probe unsafe b:')
+    add('unsafe-token-prefix-local', 'unsafe_suffix: a\nreturn unsafe_suffix',
+        opaque=0, out='6\n')
+    raw_leaf = 'pub pid value:\n  unsafe:\n    return 42\n'
+    safe_leaf = 'pub pid value:\n  return 42\n'
+    for mode in ('mod', 'use'):
+        call = 'peer.pid(a)' if mode == 'mod' else 'pid(a)'
+        for authorized in (False, True):
+            add(mode + '-public-raw-' + str(authorized),
+                ('unsafe:\n  ' if authorized else '') + 'return ' + call,
+                reject=not authorized, out='42\n' if authorized else None, unsafe_main=authorized,
+                before=mode + ' peer\n')
+            rows[-1]['files'] = {'peer.sov': raw_leaf}
+        add(mode + '-public-safe', 'return ' + call, out='42\n',
+            before=mode + ' peer\n')
+        rows[-1]['files'] = {'peer.sov': safe_leaf}
+    # The public owner and the qualified transitive edge must join, including
+    # an alias chain and a legacy use facade that re-exports another module.
+    for authorized in (False, True):
+        for kind in ('transitive', 'alias-chain', 'facade'):
+            if kind == 'transitive':
+                peer = 'mod leaf\npub hop value:\n  unsafe:\n    return leaf.pid(value)\n'
+                call = 'peer.hop(a)'
+            elif kind == 'alias-chain':
+                peer = 'mod leaf\npub harmless value:\n  return value\n'
+                call = 'peer.leaf.pid(a)'
+            else:
+                peer = 'use leaf\npub facade_marker: 1\n'
+                call = 'peer.leaf.pid(a)'
+            add('qualified-' + kind + '-' + str(authorized),
+                ('unsafe:\n  ' if authorized else '') + 'return ' + call,
+                reject=not authorized, out='42\n' if authorized else None, unsafe_main=authorized,
+                before='mod peer\n')
+            rows[-1]['files'] = {'peer.sov': peer, 'leaf.sov': raw_leaf}
+    add('qualified-raw-in-scalar-condition',
+        'if peer.pid(a) > 0\n  return a\nreturn b', reject=True,
+        before='mod peer\n')
+    rows[-1]['files'] = {'peer.sov': raw_leaf}
+    for name in ('wrap_add', 'wrap_sub', 'wrap_mul'):
+        add('qualified-checked-name-raw-' + name,
+            'return peer.' + name + '(a,b)', reject=True, before='mod peer\n')
+        rows[-1]['files'] = {'peer.sov': 'pub ' + name + ' a b:\n  unsafe:\n    return 42\n'}
+        add('qualified-checked-name-safe-' + name,
+            'return peer.' + name + '(a,b)', out='42\n', before='mod peer\n')
+        rows[-1]['files'] = {'peer.sov': 'pub ' + name + ' a b:\n  return 42\n'}
+    add('qualified-safe-in-scalar-condition',
+        'if peer.pid(a) > 0\n  return a\nreturn b', out='6\n',
+        before='mod peer\n')
+    rows[-1]['files'] = {'peer.sov': safe_leaf}
+    add('same-export-spelling-different-effects', 'return peer.pid(a)', out='42\n',
+        before='mod peer\nmod other\n')
+    rows[-1]['files'] = {'peer.sov': safe_leaf, 'other.sov': raw_leaf}
+    add('private-transitive-raw', 'return peer.pid(a)', reject=True, before='mod peer\n')
+    rows[-1]['files'] = {'peer.sov': 'pub pid value:\n  unsafe:\n    return hidden(value)\nprivate hidden value:\n  unsafe:\n    return 42\n'}
     return rows
 
 
@@ -144,12 +205,20 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix='sov-pure-bodies-') as tmp:
         tmp = Path(tmp)
-        compilers = {'production': a.compiler.resolve()}
+        # A complete private source/runtime layout lets use fixtures resolve
+        # from library/ without touching the repository's library tree.
+        (tmp / 'tools/fast').mkdir(parents=True)
+        (tmp / 'library').mkdir()
+        shutil.copy2(ROOT / 'tools/fast/rt.sov', tmp / 'tools/fast/rt.sov')
+        shutil.copy2(ROOT / 'library/sys.sov', tmp / 'library/sys.sov')
+        shutil.copy2(a.compiler.resolve(), tmp / 'production')
+        compilers = {'production': tmp / 'production'}
         sig = signature(core, 'p3_mod_refs')
         for lane in ('native-trace', 'source-trace'):
             source = trace_source(core)
             if lane == 'source-trace':
-                for name in ('p3_mod_refs', 'p3_worker_word', 'p3_pure_end'):
+                for name in ('p3_mod_refs', 'p3_worker_word', 'p3_pure_end',
+                             'raw_analyze', 'raw_node', 'raw_required', 'raw_check'):
                     source = source.replace(name, 'reference_' + name)
             source_path, image = tmp / (lane + '.sov'), tmp / lane
             source_path.write_text(source)
@@ -158,14 +227,19 @@ def main():
             assert built.returncode == 0, (lane, built.returncode, built.stderr[-2000:])
             selected = sig in image.read_bytes()
             assert selected == (lane == 'native-trace'), (lane, 'native selection', selected)
+            effect_names = ('raw_analyze', 'raw_node')
+            effect_selected = [signature(core, name) in image.read_bytes() for name in effect_names]
+            assert effect_selected == [lane == 'native-trace'] * len(effect_names), (lane, 'effect selection', effect_selected)
             compilers[lane] = image
         if a.baseline:
-            compilers['baseline'] = a.baseline.resolve()
+            shutil.copy2(a.baseline.resolve(), tmp / 'baseline')
+            compilers['baseline'] = tmp / 'baseline'
         for row in rows:
             src = tmp / 'input.sov'
             src.write_text(row['source'])
             for name, text in row.get('files', {}).items():
                 (tmp / name).write_text(text)
+                (tmp / 'library' / name).write_text(text)
             outcomes = {}
             images = {}
             for lane, compiler in compilers.items():
