@@ -2,6 +2,14 @@
 
 ## December 7 completion work in progress
 
+Socket address temporaries are now freed after bind/connect on both success
+and failure. Two word stores replace byte-by-byte address clearing. Native
+x64 and ARM64 QEMU each pass 256 independent byte layouts, allocator reuse
+controls, syscall failure paths and CAP_NET denials. The previous source
+fails the same reuse control. HTTP64 remains open: this targeted 15-sample
+run is 1.00105x GCC, above its unchanged 1.0 ceiling. Receipts are in
+`current-validation/socket-address-release/`; no driver/pin promotion occurred.
+
 The current private compiler passes all sixteen Goose workloads against fresh
 C, JavaScript and Python implementations on native x64 and ARM64 QEMU, with
 three executions per implementation (Goose-48 references on each lane).
