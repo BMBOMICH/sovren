@@ -507,7 +507,9 @@ def main():
         lanes["edited-helper"] = dict(bytes_checked=len(helper_actual),
             output_sha256=hashlib.sha256(helper_actual).hexdigest(),
             source_native_equal=True, replacements_declined=["copies", "dce"])
-    result = dict(passed=True, cases=counts, lanes=lanes,
+        from compiler_bce_state import verify as verify_bce
+        bce = verify_bce(core, a.compiler, t)
+    result = dict(passed=True, cases=counts, lanes=lanes, bce_driver=bce,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:

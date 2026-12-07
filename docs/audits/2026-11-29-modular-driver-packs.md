@@ -6,6 +6,27 @@ Branch: `compiler/modular-driver-packs`.
 
 ## December 7 optimizer qualification
 
+The bounds driver now uses the existing conservative backward-edge feature
+summary to construct interval/label tables only when loop proofs need them.
+Acyclic bodies retain range folding. Private generations 3/4/5 and maintained
+generations 1/2 match at 1,139,976 bytes, SHA-256
+`e6c630a17bcb97984183a3ab3268828fc3236f41e18c6d5391e70e9aae85fd75`.
+The targeted owner TCC gate passes small/medium/large at 0.338x/0.840x/0.995x;
+this supersedes the range-only failure below, with a narrow large-case margin.
+Paired self-build is 34.592 ms; jobs1/jobs4 are 2024.694/1057.049 ms (1.92x).
+Startup, self-build, worker scaling, HTTP64 and six atomic timing requirements
+remain open. Correctness receipts cover 233 conformance, 248 library, 736
+full-state optimizer cases per source/native lane, 768 range cases per
+candidate mutation lane, 21 range/trap/forwarding checks and 512 complete-state
+bounds-driver cases per baseline/candidate source/native lane. The latter
+checks the real feature summary and identical eager-model loop-proof traces.
+The combined verifier initially failed on missing fixture constants; after
+fixing them, the new bounds oracle passed separately. No combined successful
+run is claimed yet. The lazy row-walk predecessor remains rejected.
+See `current-validation/feature-bce-checkpoint.json` and
+`current-validation/feature-bce-qualification/`. These are pre-promotion
+receipts; no full sweep or release qualification has occurred.
+
 The range-fact pass now reads both operand bounds only for arithmetic
 consumers. Literal, comparison, load and control rows retain their previous
 state semantics. The maintained fixed point is 1,139,976 bytes, SHA-256

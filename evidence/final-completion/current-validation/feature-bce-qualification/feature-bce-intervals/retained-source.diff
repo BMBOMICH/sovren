@@ -1,0 +1,75 @@
+--- f3215c7689538841896fed03815a2f140b28e271
++++ feature-bce-intervals
+@@ -1,29 +1,32 @@
+-lir_x_bce f n:
++lir_x_bce f n features:
+   if n <= f
+     return 0
+   dummy: lir_x_rng_init()
+-  dummy: lir_x_ivals(f,n)
+   lbe_changed: 0
+-  lbe_i: f
+-  as long as lbe_i < n
+-    lbe_p: ir_base + lbe_i * 16
+-    lbe_w0: peek_i64(lbe_p,0)
+-    lbe_w1: peek_i64(lbe_p,8)
+-    lbe_op: band(lbe_w0,255)
+-    lbe_t: 0
+-    if lbe_op is IROP_JMP
+-      lbe_t: band(bshr(lbe_w1,8),16777215)
+-    if lbe_op is IROP_BR
+-      lbe_t: band(bshr(lbe_w1,8),16777215)
+-    if lbe_t > 0
+-      lbe_b: lbe_t - ir_lab_base
+-      if lbe_b >= 1
+-        if lbe_b <= cfg_n
+-          lbe_h: peek_i64(arena + IR_LROW_AT,lbe_b * 8)
+-          if lbe_h > 0
+-            if lbe_h < lbe_i
+-              lbe_changed: lir_x_bc_loop(f,n,lbe_h,lbe_i) + lbe_changed
+-    lbe_i: lbe_i + 1
++  # The caller already proved the backward-edge feature during its opcode
++  # walk. Acyclic range folding needs no interval or label-row construction.
++  if band(features,2305843009213693952) is not 0
++    dummy: lir_x_ivals(f,n)
++    lbe_i: f
++    as long as lbe_i < n
++      lbe_p: ir_base + lbe_i * 16
++      lbe_w0: peek_i64(lbe_p,0)
++      lbe_w1: peek_i64(lbe_p,8)
++      lbe_op: band(lbe_w0,255)
++      lbe_t: 0
++      if lbe_op is IROP_JMP
++        lbe_t: band(bshr(lbe_w1,8),16777215)
++      if lbe_op is IROP_BR
++        lbe_t: band(bshr(lbe_w1,8),16777215)
++      if lbe_t > 0
++        lbe_b: lbe_t - ir_lab_base
++        if lbe_b >= 1
++          if lbe_b <= cfg_n
++            lbe_h: peek_i64(arena + IR_LROW_AT,lbe_b * 8)
++            if lbe_h > 0
++              if lbe_h < lbe_i
++                lbe_changed: lir_x_bc_loop(f,n,lbe_h,lbe_i) + lbe_changed
++      lbe_i: lbe_i + 1
+   dummy: lir_x_rng_fold(f,n)
+   return lbe_changed
+ # Resolve a nonnegative integer constant through immutable value copies.
+@@ -54,7 +57,7 @@
+   if SR_PASS is 1 and band(ot_bits,211106232532992) is not 0
+     dummy: lir_x_sr(ir_fn_start,ir_body_n)
+   if BCE_PASS is 1 and band(ot_bits,4611686018429288448) is not 0
+-    dummy: lir_x_bce(ir_fn_start,ir_body_n)
++    dummy: lir_x_bce(ir_fn_start,ir_body_n,ot_bits)
+   dummy: lir_x_copies(ir_fn_start,ir_body_n)
+   if band(ot_bits,17179869184) is 0
+     ir_body_n: lir_x_deadstores(ir_fn_start,ir_body_n)
+@@ -83,7 +86,7 @@
+       if not
+         dummy: lir_x_cse(ir_fn_start,ir_body_n)
+     if BCE_PASS is 1 and band(ot_bits,4611686018429288448) is not 0
+-      dummy: lir_x_bce(ir_fn_start,ir_body_n)
++      dummy: lir_x_bce(ir_fn_start,ir_body_n,ot_bits)
+     if DCE_PASS is 1
+       ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
+       ir_n: ir_body_n
