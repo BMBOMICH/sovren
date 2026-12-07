@@ -3,6 +3,31 @@
 November 29, 2026. Baseline: merged PR #95, `78f29cdcf28cb37338733db90bc1381a2fd19408`.
 Branch: `compiler/modular-driver-packs`.
 
+
+## December 7 native Apple qualification
+
+Native macOS ARM64 and x64 each pass 137/137 current language contracts,
+including 25/25 thread/channel cases, and three byte-identical self-build
+generations at revision `e13e25d`. The ARM64 pthread bridge now starts on a
+4 KiB boundary so local ADRP/ADD function addresses match the linked origin.
+[CI run 47804535669](https://github.com/BMBOMICH/sovren/actions/runs/47804535669)
+contains both passing execution jobs. An earlier ARM64 attempt was cancelled
+before a runner was acquired; it is not counted as executed evidence. Exact
+JSON receipts and hashes are in
+`evidence/final-completion/current-validation/completion-native-apple-e13.json`
+and its adjacent raw-receipt directory. This qualifies the private source
+revision; coordinated driver/pin promotion and final qualification are pending.
+
+Loader performance is still open. A private eight-lane SHA-256 kernel takes
+0.739 ms just to hash the 1,139,976-byte current backend. A separate private
+BLAKE3 loader reduces complete packaged hello compilation from 3.210 ms to
+1.333 ms in 21 rotating native-child trials, but exceeds the 0.600 ms limit.
+Its relocated kernel matches an independent oracle on 219 input sizes through
+CPU-selected and portable paths, including the 64 MiB size bound and capacity
+refusals. Neither authentication trial is adopted. The existing full SHA-256,
+read lease, sealed snapshot and descriptor execution protections remain in
+production sources. See `current-validation/parallel-authentication-rejected.json`.
+
 ## December 7 E27 budget decision and exact byte inventory
 
 For E27, the accepted packaging baseline is **100,000 bytes per core

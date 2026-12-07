@@ -2,6 +2,36 @@
 
 ## December 7 completion work in progress
 
+The current private compiler passes all sixteen Goose workloads against fresh
+C, JavaScript and Python implementations on native x64 and ARM64 QEMU, with
+three executions per implementation (Goose-48 references on each lane).
+Receipt: `current-validation/completion-goose48-current.json`.
+
+The fresh private 64-row domain validator passes 57/64 predicates with no input
+drift. Regex, LZ4 and TLS qualify. The HTTP 64-byte row and six atomic
+contention parity rows still exceed their unchanged ceilings. These remain
+additional performance requirements before promotion; independent correctness
+oracles pass in all four domains. Full same-sweep qualification remains due
+on the final promoted artifacts. Raw reports are in
+`current-validation/completion-domains-current/`.
+
+The current private SovrenOS smoke, protected-program and extended-ABI
+checks pass under a real emulated kernel with separately pinned compiler,
+legacy runtime and kernel inputs. The repository's retired root runtime stays
+absent. The ARM64 BTI control passes with a valid landing pad and raises SIGILL
+without it under QEMU `-cpu max`; this is explicitly emulated enforcement.
+Receipts: `current-validation/completion-sovrenos-current.json` and
+`current-validation/completion-bti-emulated.json`.
+
+Private authentication trials do not close packaged startup. Eight-lane
+AVX2 SHA-256 takes 0.739 ms for the 1,139,976-byte current backend. A private
+BLAKE3 loader passes 219 independent input sizes through both portable and
+CPU-selected paths, but complete packaged hello compilation is 1.333 ms
+against the unchanged 0.600 ms limit (paired SHA-256 loader: 3.210 ms).
+Both trials are rejected; maintained loader authentication, drivers and pins
+retain their existing implementation. See
+`current-validation/parallel-authentication-rejected.json`.
+
 The private ARM64 frontend now expands sibling `mod` imports and resolves
 qualified public declarations with separate module ownership. The shared
 cross-platform language inventory has 137 cases, including nested modules,
@@ -16,11 +46,13 @@ The private Apple writer emits dyld bindings for a pthread adapter, with
 pthread-specific runtime state, guarded worker stacks and read-only import
 storage after initialization. The production adapter passes 640 workers and
 6.4 million isolated TLS reads on each of native x64 Linux and ARM64 QEMU.
-Native macOS x64 passes all 116 cases in its previous inventory and three
-identical self-build generations. Native ARM64 CI exposed incorrect NZCV
-instruction encodings in the new TLS preservation sequence. GNU assembler
-independently confirms the corrected encodings; native CI must be rerun.
-No native ARM64 pass is claimed at this checkpoint.
+Native macOS ARM64 and x64 now each pass all 137 shared language contracts
+and three identical self-build generations at `e13e25d`. This includes all 25
+thread/channel cases on the native macOS kernel and dyld. The ARM64 bridge
+starts on a 4 KiB boundary, preserving its linked ADRP/ADD function addresses.
+CI run 47804535669 completed both execution jobs successfully; its earlier
+ARM64 attempt received no runner. Raw receipts are retained in
+`current-validation/completion-native-apple-e13/`.
 
 The private Windows backend now provides real VirtualLock protection, WER
 memory exclusions, restricted process access and protected alternate stacks.
@@ -43,8 +75,8 @@ See current-validation/windows-secrets-checkpoint.json. Promotion, complete
 performance qualification, Apple loader scope and final merge remain pending.
 
 
-The private Wasm fleet now passes all 116 maintained language cases in each
-of ten profiles (1,160 total), including modules, generics, threads and
+The private Wasm fleet now passes all 137 maintained language cases in each
+of ten profiles (1,370 total), including modules, generics, threads and
 exceptions. A private static memory guard checks scalar, vector, stack, REP
 and atomic accesses against protected page permissions. All 220 independent
 native-instruction guard controls pass across the ten profiles. Four engine
@@ -96,9 +128,10 @@ The emulator source is pinned; hosted CI builds it before running the gate.
 Receipt: `evidence/final-completion/current-validation/cet-emulated-selected.json`.
 The unfinished value-length inlining trial was completed privately, measured,
 and rejected without promoting compiler or driver bytes. Startup, self-build,
-large TCC parity, four-worker scaling and the complete-backend size budget
-remain open. Final driver/pin promotion, full qualification and PR #100 merge
-have not occurred.
+large TCC parity and four-worker scaling remain open. E27 explicitly budgets
+each packaged core at 100,000 bytes; complete backend and installation sizes
+are reported separately and exceed that budget. Final driver/pin promotion,
+full qualification and PR #100 merge have not occurred.
 
 The byte regex library now uses a bounded DFA for graphs of at most 64
 nodes and at most 256 subset states, with the original Thompson matcher
