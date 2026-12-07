@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ChaCha eight-lane kernel versus independent rounds and original alias order."""
+"""ChaCha vector kernels versus independent rounds and original alias order."""
 import argparse,hashlib,json,resource,subprocess,tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
@@ -71,13 +71,15 @@ def main():
         t=Path(td);c=t/'check.c';c.write_text(HARNESS);cur=t/'new.S';cur.write_text(select(asm));prev=t/'old.S';prev.write_text(select(old).replace('k_chacha20','k_chacha20_old'));out=t/'check'
         run(['gcc','-O2','-no-pie',c,cur,prev,'-o',out]);count,evex_lane=map(int,run([out]).stdout.split())
         mutants=[('counter',select(asm).replace('    addl $8,624(%rsp)','    addl $4,624(%rsp)',1)),('overlap',select(asm).replace('    cmp %rsi,%r8\n    ja .Lcha_base','    cmp %rsi,%r8\n    nop',1))]
+        if evex_lane:
+            mutants.append(('counter16',select(asm).replace('    addl $16,48(%rsp)','    addl $8,48(%rsp)',1)))
         for name,source in mutants:
             assert source!=select(asm),name
             cur.write_text(source);run(['gcc','-O2','-no-pie',c,cur,prev,'-o',out])
             p=subprocess.run(['timeout','-k','2s','15s',out],cwd=ROOT,capture_output=True,timeout=18)
             assert p.returncode!=0,(name,'mutation survived')
 
-    report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),kernel_sha256=hashlib.sha256(asm.encode()).hexdigest(),original_commit=BASE,cases=count,native_evex_rotate_lane_executed=bool(evex_lane),rejected_mutants=2,oracle='independent scalar arbitrary-state ChaCha rounds; original four-block overlap/store order',passed=True)
+    report=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),kernel_sha256=hashlib.sha256(asm.encode()).hexdigest(),original_commit=BASE,cases=count,native_evex_rotate_lane_executed=bool(evex_lane),native_sixteen_block_lane_executed=bool(evex_lane),rejected_mutants=len(mutants),oracle='independent scalar arbitrary-state ChaCha rounds; original four-block overlap/store order',passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(report,indent=2)+'\n')
     print(count,'independent state, counter, bounds, alignment and original overlap cases')
 if __name__=='__main__':main()

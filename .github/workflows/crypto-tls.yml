@@ -29,7 +29,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc gcc-aarch64-linux-gnu binutils binutils-aarch64-linux-gnu qemu-user openssl libssl-dev python3 python3-cryptography strace valgrind util-linux
 
+      - name: Qualify maintained ChaCha20 emission
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sovren-private-chacha
+          compilers/linux/compiler tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g1 --unsafe --allow-fs
+          /tmp/sovren-private-chacha/g1 tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g2 --unsafe --allow-fs
+          /tmp/sovren-private-chacha/g2 tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g3 --unsafe --allow-fs
+          cmp /tmp/sovren-private-chacha/g2 /tmp/sovren-private-chacha/g3
+          sha256sum /tmp/sovren-private-chacha/g2 | tee chacha-private-emission.log
+          python3 -B tools/fast/agent2_chacha8.py --compiler /tmp/sovren-private-chacha/g2 --output chacha-private-kernel.json
+          python3 -B tests/gates/crypto_performance_gate.py chacha20 --compiler /tmp/sovren-private-chacha/g2 | tee -a chacha-private-emission.log
+
       - name: Wycheproof, dudect, emitted assembly, PKIX and live TLS
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           git worktree add --detach /tmp/sovren-crypto-acceptance "$GITHUB_SHA"
@@ -44,6 +57,8 @@ jobs:
           path: |
             R6-ci-evidence.json
             chacha-native-kernel.json
+            chacha-private-kernel.json
+            chacha-private-emission.log
           if-no-files-found: error
 
   linux-arm64:
