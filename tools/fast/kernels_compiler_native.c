@@ -530,14 +530,26 @@ static inline __attribute__((always_inline)) I compiler_syscall(I nr,I a,I b,I c
 G(psc); G(cls); G(lno); G(LINE_MAX);
 extern I sov_source_lf(I,I,I),sov_quote_span(I,I,I,I),sov_intrinsic_id(I,I);
 static inline __attribute__((always_inline)) I compiler_mark_next(I p,I i,I n){
-  const V16 mask={-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85};
-  const V16 group={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
+  const V16 hash={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
   const V16 quote={34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34};
+  const V16 single={39,39,39,39,39,39,39,39,39,39,39,39,39,39,39,39};
   const V16 a={97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97};
+  const V16 c={99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99};
+  const V16 e={101,101,101,101,101,101,101,101,101,101,101,101,101,101,101,101};
+  const V16 r={114,114,114,114,114,114,114,114,114,114,114,114,114,114,114,114};
+  const V16 s={115,115,115,115,115,115,115,115,115,115,115,115,115,115,115,115};
+  const V16 t={116,116,116,116,116,116,116,116,116,116,116,116,116,116,116,116};
+  const V16 w={119,119,119,119,119,119,119,119,119,119,119,119,119,119,119,119};
   const V16 under={95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95};
-  for(;i+16<=n;i+=16){
-    V16 v=*(const V16*)(p+i);
-    V16 hit=((v&mask)==group)|(v==quote)|(v==a)|(v==under);
+  /* A second byte rejects unrelated identifier heads. Retain all quote and
+   * comment events; exact token boundaries and full spellings still decide.
+   * The shifted load needs seventeen available bytes, including at a guard. */
+  for(;i+17<=n;i+=16){
+    V16 v=*(const V16*)(p+i),next=*(const V16*)(p+i+1);
+    V16 hit=(v==hash)|(v==quote)|(v==single)|
+      ((v==under)&((next==s)|(next==r)))|
+      ((v==s)&((next==c)|(next==e)))|
+      ((v==w)&(next==r))|((v==a)&(next==t));
     unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
     if(bits)return i+__builtin_ctz(bits);
   }
