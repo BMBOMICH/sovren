@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import resource
 import signal
 import shlex
 import subprocess
@@ -221,6 +220,7 @@ case('typed-float-parameter-conversion','add a f32 b f64:\n    return f64(a) + b
 
 
 def main():
+    import resource
     signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(SystemExit(124)))
     parser=argparse.ArgumentParser()
     parser.add_argument('--compiler',default='compilers/linux/compiler')

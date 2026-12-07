@@ -338,11 +338,15 @@ jobs:
           fetch-depth: 1
       - name: Native PowerShell installation and PE execution
         run: python -B tools/verification/native_windows.py --output native-windows.json
+      - name: Native Windows language, generics, threads and exception contracts
+        run: python -B tools/verification/windows_language.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-windows-package-evidence
-          path: native-windows.json
+          path: |
+            native-windows.json
+            native-windows-language.json
           if-no-files-found: error
 
   release:

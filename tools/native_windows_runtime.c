@@ -16,7 +16,8 @@ enum {
  A_PID, A_TID, A_TICK, A_QPC, A_QPF, A_SLEEP, A_TIME,
  A_END, A_FLUSH, A_ERROR, A_MODULE, A_INFO, A_ATTR, A_SETATTR,
  A_VEH, A_TEMP, A_DELETE, A_QUERY, A_CREATE, A_WAIT, A_EXITCODE, A_INHERIT,
- A_MOVE, A_SETINFO, A_KERNEL_END, A_RANDOM, A_ADVAPI_END
+ A_MOVE, A_SETINFO, A_CTHREAD, A_TLSALLOC, A_TLSGET, A_TLSSET, A_KERNEL_END,
+ A_WAITADDR, A_WAKEONE, A_WAKEALL, A_SYNCH_END, A_RANDOM, A_ADVAPI_END
 };
 typedef U (MS *F0)(void);
 typedef U (MS *F1)(U);
@@ -34,7 +35,19 @@ typedef struct {
  U veh;
  U startup[2];
  U stack_top;
+ U tls_index;
+ U thread_index;
 } State;
+typedef struct {
+ U *api;
+ State *state;
+ U entry;
+ U argument;
+ U stack_top;
+} Thread;
+extern H U wp_thread_call(U entry,U argument,U stack_top);
+extern H MS U wp_thread_entry(U opaque);
+
 extern H MS U wp_veh_entry(U exception);
 static U allocate(U *api,U n) {
  return API(A_ALLOC,F4)(0,n,0x3000,4);
@@ -44,6 +57,9 @@ static State *state(U *api, U *slot) {
  if(!*slot) {
   State *s=(State*)allocate(api,sizeof(State));
   if(!s) return 0;
+  U tls=API(A_TLSALLOC,F0)(),thread=API(A_TLSALLOC,F0)();
+  if((D)tls==0xffffffff||(D)thread==0xffffffff) {release(api,(U)s);return 0;}
+  s->tls_index=tls;s->thread_index=thread;
   s->fd[0]=API(A_STD,F1)((D)-10);
   s->fd[1]=API(A_STD,F1)((D)-11);
   s->fd[2]=API(A_STD,F1)((D)-12);
@@ -133,7 +149,9 @@ static I stat_handle(U *api,U h,U out) {
  * Windows' loader frames above the generated program's entry stack intact,
  * and query current protection without committing or changing guard pages. */
 static U wipe_span(U *api,State *s,U address,U length) {
- if(address>=s->stack_top)return 0;
+ Thread *thread=(Thread*)API(A_TLSGET,F1)(s->thread_index);
+ U stack_top=thread?thread->stack_top:s->stack_top;
+ if(address>=stack_top)return 0;
  B region[48];
  if(API(A_QUERY,F3)(address,(U)region,sizeof(region))!=sizeof(region))return 0;
  U base=*(U*)region,size=*(U*)(region+24);
@@ -142,7 +160,7 @@ static U wipe_span(U *api,State *s,U address,U length) {
  if(address<base || address-base>=size)return 0;
  U available=size-(address-base);
  if(length>available)length=available;
- if(length>s->stack_top-address)length=s->stack_top-address;
+ if(length>stack_top-address)length=stack_top-address;
  return length&~7ULL;
 }
 static I launch(U *api,State *s,U path,U arguments,U count) {
@@ -197,11 +215,56 @@ H U wp_exception(U exception,U *slot) {
  if(s->signals[sig]>1) ((void(*)(U))s->signals[sig])(sig);
  return 0;
 }
+/* Windows owns each worker's guarded native stack. WaitForSingleObject
+ * joins the actual kernel thread before the parent closes its handle. */
+H MS U wp_thread_main(U opaque) {
+ Thread *t=(Thread*)opaque;U *api=t->api;State *s=t->state;
+ if(!API(A_TLSSET,F2)(s->thread_index,(U)t)) {API(A_EXIT,F1)(80);return 0;}
+ U result=wp_thread_call(t->entry,t->argument,(U)&t->stack_top);
+ API(A_TLSSET,F2)(s->tls_index,0);
+ API(A_TLSSET,F2)(s->thread_index,0);
+ release(api,(U)t);return result;
+}
 H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
  (void)f;
  State *s=state(api,slot);if(!s)return -12;
  if(n==65536)return (I)wipe_span(api,s,a,b);
  if(n==65537)return launch(api,s,a,b,c);
+ if(n==65538)return API(A_TLSGET,F1)(s->tls_index);
+ if(n==158) {
+  if(a!=4097||!b)return -22;
+  return API(A_TLSSET,F2)(s->tls_index,b)?0:error(api);
+ }
+ if(n==65539) {
+  if(!a||!b)return -22;
+  Thread *t=(Thread*)allocate(api,sizeof(Thread));if(!t)return -12;
+  t->api=api;t->state=s;t->entry=a;t->argument=b;t->stack_top=0;
+  D tid=0;U h=API(A_CTHREAD,F6)(0,1048576,(U)&wp_thread_entry,(U)t,0,(U)&tid);
+  if(!h){I err=error(api);release(api,(U)t);return err;}
+  ((U*)b)[1]=h;return tid;
+ }
+ if(n==65540) {
+  if(!a||!((U*)a)[1])return -22;
+  U h=((U*)a)[1];U waited=API(A_WAIT,F2)(h,0xffffffff);
+  if(waited!=0)return waited==0xffffffff?error(api):-5;
+  if(!API(A_CLOSE,F1)(h))return error(api);
+  ((U*)a)[1]=0;return 0;
+ }
+ if(n==202) {
+  if(!a||(a&3))return -22;
+  U op=b&~128ULL;
+  if(op==0) {
+   if(d)return -95;
+   D expected=(D)c;
+   if(__atomic_load_n((D*)a,__ATOMIC_ACQUIRE)!=expected)return -11;
+   return API(A_WAITADDR,F4)(a,(U)&expected,4,0xffffffff)?0:error(api);
+  }
+  if(op==1) {
+   if(!c)return 0;
+   API(c==1?A_WAKEONE:A_WAKEALL,F1)(a);return 0;
+  }
+  return -38;
+ }
  if(n==0||n==1) {
   U h=handle(s,a);if(!h)return -9;
   if(c>0xffffffff) c=0xffffffff;
@@ -369,7 +432,7 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   return done;
  }
  /* Unsupported services report an error. Fork-based compiler work falls back
-  * to serial translation; host thread/process support is still tracked work. */
+  * to serial translation; Windows thread services above use kernel threads. */
  return -38;
 }
 H U wp_start(U *api,U *slot,U stack_top) {

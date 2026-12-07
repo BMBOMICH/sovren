@@ -70,8 +70,8 @@ or executable; the program arguments start at index 1.
 | `as long as 1` | loop forever (`leave` exits) |
 | `scoped` | block whose arena cursor is restored on exit |
 | `use <module>` | import `library/<module>.sov` (column 0 only) |
-| `mod <module>` | native Linux x86-64 import beside the current file (column 0 only) |
-| `pub <declaration>` | native Linux x86-64 export of a top-level task or global |
+| `mod <module>` | native Linux x86-64 and Windows x64 import beside the current file (column 0 only) |
+| `pub <declaration>` | native Linux x86-64 and Windows x64 export of a top-level task or global |
 | `private <declaration>` | keep a top-level task or global inside its module |
 | `include <path> [start count]` | textual include (column 0 only) |
 | `name: <expr>` | declare or assign a local/global |
@@ -240,7 +240,7 @@ implicit conversion in either direction.
 
 ## Modules and includes
 
-On native Linux x86-64, `mod peer` loads `peer.sov` beside the importing file
+On native Linux x86-64 and Windows x64, `mod peer` loads `peer.sov` beside the importing file
 and binds the file-local alias `peer`. A file loaded through `mod` has its own
 namespace. Its declarations are private by default; `pub` exports a task or
 global for qualified access. `private` makes the default explicit.
@@ -589,7 +589,7 @@ raise a new value explicitly. Secret-derived values cannot be raised. Deferred
 statements must be nonthrowing; a conservative direct/indirect call graph
 rejects calls that can raise, even if a callee catches its own exception.
 
-### OS threads and typed channels (Linux x86-64)
+### OS threads and typed channels (Linux x86-64 and Windows x64)
 
 ```sov
 worker request chan[i64] reply chan[i64]:
@@ -605,7 +605,7 @@ main:
     print join(thread)
 ```
 
-`spawn(task, arguments...)` starts a clone/futex OS thread with a private
+On Linux, `spawn(task, arguments...)` starts a clone/futex OS thread with a private
 32 MiB arena and guarded 1 MiB stack. The target must already be declared and
 has at most six parameters. Arguments are exact scalar copies or typed channel
 handles; arena references and secrets cannot cross this boundary. A worker
@@ -614,11 +614,20 @@ stack and child allocator mappings, and returns the typed result. Scalar
 exceptions propagate at join. A handle may be joined once; copied handles
 share that restriction and a repeat join terminates with exit 80.
 
+On Windows x64, the same source contract uses `CreateThread`, a guarded
+1 MiB kernel thread stack, a private 32 MiB arena, Win32 TLS slots, and
+`WaitForSingleObject` for join. Windows keeps its GS/TEB intact. Worker state
+is wiped before the thread returns; the join waits for kernel termination
+and closes the thread handle. The source entry uses the existing CFG dispatch
+slot, and the native bridge entry is included in the CFG target table.
+
 `chan(type, capacity)` creates a bounded shared FIFO for an exact scalar type;
 capacity is 1..1048576. `send(channel, value)` blocks until it publishes the
 message and returns i64 1; `recv(channel)` blocks and returns a scalar of the
 channel's element type. Lock-prefixed atomics and futex waits provide release
-and acquire synchronization. Channels and small thread descriptors remain
+and acquire synchronization on Linux; Windows uses `WaitOnAddress` and
+`WakeByAddressSingle`/`WakeByAddressAll` with the same atomic protocol.
+Channels and small thread descriptors remain
 owned by the process until exit. Worker call graphs cannot access mutable
 ordinary global cells or return/raise borrowed aggregate values. Runtime
 allocator cells are addressed through per-thread GS storage. Thread programs

@@ -2,6 +2,20 @@
 
 ## December 7 completion work in progress
 
+The private Windows backend now implements native `spawn`/`join`, typed
+channels, allocator/exception TLS through Win32 TLS slots, and sibling
+`mod` imports with Windows path separators. Native Windows execution passes
+8 module cases, 41 generic cases, 25 thread/channel cases and 42 exception/
+semantic cases. All emitted images pass the PE hardening inspector; native
+self-build generations match. Platform argv/entropy/filesystem controls also
+pass. These are private implementation receipts, preceding final promotion.
+An expanded value probe found that secret aggregate allocation still refuses
+publication because Windows memory protection services are incomplete. That
+existing gap remains open and its protection has not been bypassed. See
+`current-validation/windows-threads-checkpoint.json` and
+`current-validation/windows-expanded-values-open.json`.
+
+
 The targeted `acceptance-cfi-hardware` sweep now passes with explicitly
 emulated x86-64 architectural CET enforcement in Bochs. Eight executions
 cover valid and invalid IBT and SHSTK control flow with enforcement enabled

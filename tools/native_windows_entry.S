@@ -66,4 +66,23 @@ wp_state_veh: .long 0
  pop %rdi
  pop %rbp
  ret
+/* Source tasks use the existing SysV register convention. The immutable
+ * bridge reaches their entry through the same Windows CFG dispatch slot. */
+.global wp_thread_entry,wp_thread_call,wp_cfg_thread
+.hidden wp_thread_entry,wp_thread_main
+wp_thread_entry:
+ endbr64
+ jmp wp_thread_main
+.hidden wp_thread_call
+wp_thread_call:
+ endbr64
+ sub $8,%rsp
+ lea -8(%rsp),%rcx
+ mov %rcx,(%rdx)
+ mov %rdi,%rax
+ mov %rsi,%rdi
+ .byte 0xff,0x15
+wp_cfg_thread: .long 0
+ add $8,%rsp
+ ret
 .section .note.GNU-stack,"",@progbits
