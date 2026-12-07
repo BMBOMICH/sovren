@@ -147,12 +147,12 @@ NAMES += ['af_await', 'af_call', 'af_close', 'af_complete', 'af_count_patch', 'a
 INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind",
           "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
           "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom",
-          "skip_space", "kw_is", "word_len", "safe_checks", "nt_hot_offset", "lir_x_commutative")
+          "skip_space", "kw_is", "word_len", "line_end", "safe_checks", "nt_hot_offset", "lir_x_commutative")
 
 # Keep frequently nested frontend and relocation work in one native walk.
 # Every inlined retained body remains part of the caller's transitive guards.
 EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
-                "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
+                "source_maybe_sugar", "dce_fact", "has_rt_word",
                 "p3_dce_slot", "p3_dce_findat", "p3_dce_putat", "p3_dce_word", "dce_add", "is_sp",
                 "intrinsic_id", "p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "loc_hash", "p3_prelude_word")
 # Keep these short raw-safety predicates within their native caller. Their

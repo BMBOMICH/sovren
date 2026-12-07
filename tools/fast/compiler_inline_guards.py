@@ -77,23 +77,26 @@ def main():
         from compiler_descriptor import signature as kernel_signature
         expected=t/'reference-target'
         run([cc,ROOT/'tests/tccbench/s.sov','-o',expected])
-        mod_signature=kernel_signature(core,'p3_mod_refs')
-        assert mod_signature in cc.read_bytes(), 'selected reference walk missing'
-        for dependency in ('p3_local_update','p3_loc_find'):
-            old=function(core,dependency)
-            changed=old.replace('\n','\n  # exact dependency guard mutant\n',1)
-            assert changed != old, 'guard fixture mutation was empty'
-            probe=core.replace(old,changed,1)
-            src,out=t/'dependency.sov',t/'dependency'
-            src.write_text(probe)
-            stage_relative_includes(ROOT/'tools/fast/native_core.sov',t,probe)
-            run([cc,src,'-o',out,'--unsafe','--allow-fs'])
-            assert mod_signature not in out.read_bytes(), (dependency,'inlined guard accepted edited dependency')
-            actual=t/'mutant-target'
-            run([out,ROOT/'tests/tccbench/s.sov','-o',actual])
-            assert actual.read_bytes()==expected.read_bytes(), (dependency,'fallback target changed')
-            rows.append(dict(inlined_dependency=dependency,native_reference_walk_declined=True,exact_target_preserved=True))
+        for caller,dependencies in (
+                ('p3_mod_refs',('p3_local_update','p3_loc_find')),
+                ('gp_dce',('line_end','source_lf'))):
+            selected_signature=kernel_signature(core,caller)
+            assert selected_signature in cc.read_bytes(), (caller,'selected caller missing')
+            for dependency in dependencies:
+                old=function(core,dependency)
+                changed=old.replace('\n','\n  # exact dependency guard mutant\n',1)
+                assert changed != old, 'guard fixture mutation was empty'
+                probe=core.replace(old,changed,1)
+                src,out=t/'dependency.sov',t/'dependency'
+                src.write_text(probe)
+                stage_relative_includes(ROOT/'tools/fast/native_core.sov',t,probe)
+                run([cc,src,'-o',out,'--unsafe','--allow-fs'])
+                assert selected_signature not in out.read_bytes(), (caller,dependency,'inlined guard accepted edited dependency')
+                actual=t/'mutant-target'
+                run([out,ROOT/'tests/tccbench/s.sov','-o',actual])
+                assert actual.read_bytes()==expected.read_bytes(), (caller,dependency,'fallback target changed')
+                rows.append(dict(caller=caller,inlined_dependency=dependency,native_caller_declined=True,exact_target_preserved=True))
     report=dict(passed=True,checks=rows,compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
-    print('16 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases; 2 local-probe dependency declines')
+    print('16 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases; 4 local/line-scan dependency declines')
 if __name__=='__main__':main()
