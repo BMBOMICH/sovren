@@ -243,7 +243,9 @@ def arm_bridge(d, short):
         assembly.append(" ldp x"+str(i)+",x"+str(i+1)+",[sp,#"+str((i-1)*8)+"]")
     assembly+=[" ldr x30,[sp,#144]"," add sp,sp,#160"," ret",'.section .note.GNU-stack,"",@progbits']
     raw,symbols=macho_threads.compile_bridge(d,"arm64_32" if short else "arm64",runtime,"\n".join(assembly)+"\n")
-    lines=["mp_bridge:","  poke_i64(arena,500000,clen + "+str(symbols["bp_syscall_entry"])+")"]
+    lines=["mp_call_fixes: 0", "mp_call_count: 0", "mp_call_capacity: 0",
+           "mp_bridge:", "  mp_entry: clen + "+str(symbols["bp_syscall_entry"]),
+           "  poke_i64(arena,500000,mp_entry + 1)"]
     at=0
     while at<len(raw):
         if at==symbols["mp_import_ref"]:
@@ -252,8 +254,26 @@ def arm_bridge(d, short):
         else:
             lines.append("  emit4("+str(int.from_bytes(raw[at:at+4],"little"))+")")
             at+=4
-    lines+=["  return 0","mp_syscall:","  pos: peek_i64(arena,500000)",
-            "  emit4(2483027968 + band(bshr(pos - clen,2),67108863))","  return 0"]
+    # Startup emits exception TLS reads before the prelude emits this bridge.
+    # Resolve those calls only after its actual saved-register entry is known.
+    lines += ["  mp_i: 0", "  as long as mp_i < mp_call_count",
+              "    mp_site: peek_i64(mp_call_fixes,mp_i * 8)",
+              "    poke_i32(code,mp_site,2483027968 + band(bshr(mp_entry - mp_site,2),67108863))",
+              "    mp_i: mp_i + 1", "  mp_call_count: 0", "  return 0",
+              "mp_syscall:", "  pos: peek_i64(arena,500000)",
+              "  if pos > 0",
+              "    emit4(2483027968 + band(bshr(pos - 1 - clen,2),67108863))",
+              "    return 0",
+              "  if mp_call_count >= mp_call_capacity",
+              "    capacity: mp_call_capacity * 2",
+              "    if capacity < 16", "      capacity: 16",
+              "    mp_saved_p: p",
+              "    mp_call_fixes: p3_region(mp_call_fixes,mp_call_capacity * 8,capacity * 8)",
+              "    p: mp_saved_p",
+              "    mp_call_capacity: capacity",
+              "  poke_i64(mp_call_fixes,mp_call_count * 8,clen)",
+              "  mp_call_count: mp_call_count + 1", "  emit4(2483027968)",
+              "  return 0"]
     return "\n".join(lines)+"\n",raw
 
 def arm_process_tls(core):

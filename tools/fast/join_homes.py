@@ -144,18 +144,31 @@ def proof(data):
             assert len(stores)>=2 and len(loads)>=2
             first=min(i for i,_ in stores)
             end=max([i for i,_ in stores+loads]+[t['values'][v][1] for i,v in loads])
+            # A persistent local also occupies its home after its last
+            # textual use, until every intersected loop has retired. Compute
+            # that lifetime from the independently decoded control-flow
+            # edges, including nested loops, before checking other values.
+            backedges=[(labels[u0],i) for i,op,d,u0,u1 in rows
+                       if op in (39,40) and u0 in labels and labels[u0]<=i]
+            while True:
+                extended=max([end]+[edge for head,edge in backedges if head<=end<edge])
+                if extended==end:break
+                end=extended
             for i,v in loads:
                 assert i>first and blocks[first] in dom.get(blocks[i],set()),'first store does not dominate load'
                 assert not any(i<j<t['values'][v][1] for j,_ in stores),'snapshot crosses a store'
             assert not any(first<=i<=end and op in CALLS for i,op,*_ in rows),'call crosses local home'
-            enclosing=[]
-            for i,op,d,u0,u1 in rows:
-                if op in (39,40) and u0 in labels and labels[u0]<=i:
-                    head=labels[u0]
-                    assert not(first<=i<=end or first<=head<=end),'back edge intersects local home'
-                    assert not any(head<=j<=i and opcode in CALLS for j,opcode,*_ in rows),'call in a loop task promoted'
-                    if head<first and end<i:enclosing.append((head,i))
-            assert enclosing,'local home is not inside a loop iteration'
+            loops=[]
+            for head,edge in backedges:
+                assert not any(head<=j<=edge and opcode in CALLS for j,opcode,*_ in rows),'call in a loop task promoted'
+                if head<first and end<edge:
+                    loops.append((head,edge))
+                elif first<=edge and head<=end:
+                    assert first<=head,'loop returns before local initialization'
+                    assert blocks[first] in dom.get(blocks[head],set()),'first store does not dominate loop header'
+                    assert edge<=end,'persistent home released before back edge'
+                    loops.append((head,edge))
+            assert loops,'local home has no proved loop lifetime'
             related={v for _,v in loads}
             for v,(d,last) in t['values'].items():
                 if t['homes'][v]!=h or d<0 or last<d or d>end or last<first:continue
@@ -255,6 +268,8 @@ def main():
             assert images['normal']==images['trace']==images['SSA'],(name,'image mismatch')
             assert verified['tasks'][0]['promotions'] or minimum==0,(name,'no user promotion')
             assert verified['promotions']>=minimum
+            if minimum:
+                assert images['normal']!=images['off'],(name,'promotion did not change emitted code')
             results.append(dict(name=name,source_sha256=hashlib.sha256(source.encode()).hexdigest(),image_sha256=hashlib.sha256(images['normal']).hexdigest(),disabled_image_sha256=hashlib.sha256(images['off']).hexdigest(),proof=verified,passed=True))
             print('ok',name,verified['promotions'],'independently checked homes',flush=True)
         body='''f p n:
@@ -276,7 +291,7 @@ main:
     poke_i64(p,16,19)
     print f(p,NN)
 '''
-        for n in (0,1,2,7):case('join-loop-'+str(n),body.replace('NN',str(n)),(str(sum(7+(11 if i>0 else 0)+(19 if i<n-1 else 0) for i in range(n)))+'\n').encode())
+        for n in (0,1,2,7):case('join-loop-'+str(n),body.replace('NN',str(n)),(str(sum(7+(11 if i>0 else 0)+(19 if i<n-1 else 0) for i in range(n)))+'\n').encode(),minimum=1)
         case('join-true','main argc argv:\n    x: argc\n    if argc is 1\n        x: x + 7\n    print x\n    if argc > 0\n        x: x + 3\n    print x\n',b'8\n11\n')
         case('join-false','main argc argv:\n    x: argc\n    if argc is 1\n        x: x + 7\n    print x\n    if argc > 0\n        x: x + 3\n    print x\n',b'2\n5\n',argv=('a',))
         # Direct SSA sources and local loads must keep their old value until
@@ -293,7 +308,9 @@ main:
             src='f p n:\n    x: peek_i64(p,0)\n    y: peek_i64(p,8)\n    if n > 0\n        x: '+expr+'\n    if n < 9\n        x: x + 1\n    print x\nmain argc argv:\n    p: _sov_alloc(16)\n    poke_i64(p,0,'+lit+')\n    poke_i64(p,8,'+str(y)+')\n    f(p,argc)\n'
             case('checked-trap-'+str(op),src,b'',trap=True)
         blur=(ROOT/'tests/goose/blur.sov').read_text()
-        snapshot=blur.replace('w: 256','w: 17').replace('h: 256','h: 4').replace('                s: peek_i64(a, idx)','                s: peek_i64(a, idx)\n                saved: s').replace('poke_i64(b, idx, s)','poke_i64(b, idx, s + saved)')
+        snapshot_anchor='                    s: peek_i64(a, idx)'
+        assert blur.count(snapshot_anchor)==blur.count('poke_i64(b, idx, s)')==1
+        snapshot=blur.replace('w: 256','w: 17').replace('h: 256','h: 4').replace(snapshot_anchor,snapshot_anchor+'\n                    saved: s').replace('poke_i64(b, idx, s)','poke_i64(b, idx, s + saved)')
         values=[i%251 for i in range(68)]
         for _ in range(3):values=[values[y*17+x]+(values[y*17+x]+(values[y*17+x-1] if x else 0)+(values[y*17+x+1] if x<16 else 0))//3 for y in range(4) for x in range(17)]
         case('stencil-source-snapshot',snapshot,(str(sum(v%1000 for v in values))+'\n').encode())
@@ -303,7 +320,10 @@ main:
             for _ in range(passes):
                 values=[(values[y*w+x]+(values[y*w+x-1] if x>0 else 0)+(values[y*w+x+1] if x<w-1 else 0))//3 for y in range(h) for x in range(w)]
             case(f'stencil-{w}-{h}-{passes}',src,(str(sum(v%1000 for v in values))+'\n').encode())
-        case('goose-blur',blur,b'8140433\n',minimum=1)
+        # Earlier induction promotion/stencil lowering may consume every
+        # eligible blur local. The scalar join-loop controls above must
+        # independently prove this pass changes user code and preserves it.
+        case('goose-blur',blur,b'8140433\n')
         helper=helper_probe(cc,t,core)
         mutants=mutation_probe(cc,t,core)
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),cases=results,helper_probe=helper,mutants=mutants,passed=True)

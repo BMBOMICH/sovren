@@ -60,9 +60,18 @@ def eager_features(source):
     """Trace every applicability bailout, including the paths now skipped."""
     call = '  ot_bits: lir_x_features(ir_fn_start,ir_body_n)\n'
     assert source.count(call) == 2
-    # Force both the initial walk and the post-transformation refresh. All
-    # presence bits are set and LEA_LOC is clear, so every call executes.
-    return source.replace(call, '  ot_bits: 9223372019674906623\n')
+    # Force every presence bailout, including the post-transformation refresh.
+    # GVN versus block CSE selects a distinct optimization algorithm; retain
+    # the real loop fact for those two choices while forcing applicability.
+    forced = source.replace(call, '  ot_bits: 9223372019674906623\n')
+    selectors = [
+        '    if BREADTH_PASS is 1 and band(ot_bits,2305843009213693952) is not 0\n      dummy: lir_x_gvn',
+        '      if band(ot_bits,2305843009213693952) is not 0\n        dummy: lir_x_gvn',
+    ]
+    for selector in selectors:
+        assert forced.count(selector) == 1
+        forced = forced.replace(selector, selector.replace('ot_bits', 'lir_x_features(ir_fn_start,ir_body_n)'), 1)
+    return forced
 
 
 def main():
@@ -72,8 +81,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     core = CORE.read_text()
-    # Both normal and diagnostic builds now keep the declaration index,
-    # dependency scan and verifier. Only runtime-tail scheduling differs.
+    # Keep the declaration index, dependency scan and verifier in both lanes.
     assert core.count('  p3_mod_index(nlen)\n') == 1
     assert core.count('  dummy: dce_scan(nlen)\n') == 1
     tail = '      if root_tail > 0\n'
@@ -102,6 +110,19 @@ main argc argv:
         src.write_text(forced)
         p = run([CC, src, '-o', eager, '--unsafe', '--allow-fs'])
         assert p.returncode == 0, p.stderr
+        # An edited compiler cannot install the canonical complete template
+        # table. Compare the full compiler in the same source-seed state on
+        # both sides, then require both results to recover the shipped image.
+        seed_compilers = {}
+        install = 'native_install_ok:\n'
+        assert core.count(install) == forced.count(install) == 1
+        for lane, text in [('normal', core), ('forced', forced)]:
+            src = tmp / ('seed-' + lane + '.sov')
+            src.write_text(text.replace(install, install + '  return 0\n', 1))
+            compiler = tmp / ('seed-' + lane)
+            p = run([CC, src, '-o', compiler, '--unsafe', '--allow-fs'])
+            assert p.returncode == 0, (lane, p.stderr)
+            seed_compilers[lane] = compiler
         for name, text, expected in cases:
             src = tmp / (name + '.sov'); src.write_text(unsafe_tasks(text))
             images, hashes = [], {}
@@ -114,12 +135,11 @@ main argc argv:
             assert len(set(images)) == 1, (name, 'image bytes differ beyond source build ID')
             results.append(dict(name=name, output_sha256=hashes, executable_sha256=images[0], passed=True))
             print('ok', name, flush=True)
-        # The real core and every Goose source must retain their executable
-        # bytes with every pipeline call forced on. Runtime-tail source IDs
-        # may differ, which executable_sha validates and excludes explicitly.
+        # Compare every executable byte except the validated source build ID.
         for source in [CORE, *sorted((ROOT / 'tests/goose').glob('*.sov'))]:
             hashes = []; bins = []
-            for lane, cc in [('shipped', CC), ('forced', eager)]:
+            compilers = seed_compilers.items() if source == CORE else [('shipped', CC), ('forced', eager)]
+            for lane, cc in compilers:
                 out = tmp / ('corpus.' + lane)
                 p = run([cc, source, '-o', out, '--unsafe', '--allow-fs'])
                 assert p.returncode == 0, (source.name, lane, p.stderr)
@@ -128,8 +148,22 @@ main argc argv:
                 assert source.name == 'tree.sov', (source.name, 'scheduling changed emitted code')
                 ra, rb = run([bins[0]]), run([bins[1]])
                 assert (ra.returncode, ra.stdout) == (rb.returncode, rb.stdout), (source.name, 'forced scheduling changed behavior')
+            recovery = []
+            if source == CORE:
+                for lane, compiler in zip(seed_compilers, bins):
+                    previous = compiler
+                    stages = []
+                    for generation in range(3):
+                        image = tmp / ('recovery-' + lane + '-' + str(generation))
+                        p = run([previous, CORE, '-o', image, '--unsafe', '--allow-fs'])
+                        assert p.returncode == 0, (lane, generation, p.stderr)
+                        stages.append(hashlib.sha256(image.read_bytes()).hexdigest())
+                        previous = image
+                    assert previous.read_bytes() == CC.read_bytes(), (lane, 'canonical compiler did not recover')
+                    assert stages[-1] == stages[-2], (lane, 'canonical recovery is not stable')
+                    recovery.append(dict(lane=lane, generation_sha256=stages, passed=True))
             results.append(dict(name=str(source.relative_to(ROOT)),
-                                executable_sha256=hashes[0], passed=True))
+                                executable_sha256=hashes[0], recovery=recovery, passed=True))
     report = dict(compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(CORE.read_bytes()).hexdigest(),
                   exact_trait_answers=trait_count, cases=results, passed=True)
