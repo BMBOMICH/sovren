@@ -118,7 +118,9 @@ def cross(d):
             rows.append(dict(target='windows-x64',case=name,sample=sample,compiler_sha256=sha(cc),**proof))
         manifest[image.name]=dict(kind='pe',case=name,sha256=sha(image))
     rows.append(dict(target='windows-native-compiler',**pe(ROOT/'compilers/windows/compiler.exe')))
-    backend_source=ROOT/'compilers/windows/native_backend.sov'
+    # The promoted engine is built from this maintained derived frontend.
+    # native_backend.sov is a retired snapshot and cannot qualify its bytes.
+    backend_source=ROOT/'compilers/windows/compiler.sov'
     shutil.copyfile(backend_source,d/'windows-backend.sov')
     manifest['windows-backend.sov']=dict(kind='source',sha256=sha(backend_source))
     # Mutations fail the same production inspectors.
@@ -176,7 +178,7 @@ def windows(d):
             out=Path(td)/f'gen-{generation}.exe'
             run([seed,source,'-o',out,'--unsafe','--allow-fs'])
             digest=sha(out)
-            if expected is not None:assert digest==expected
+            if expected is not None:assert digest==expected, (generation, str(source), digest, expected)
             expected=digest
             rows.append(dict(name='native-Windows-fixed-point',generation=generation,sha256=digest,source_sha256=sha(source)))
             seed=out
