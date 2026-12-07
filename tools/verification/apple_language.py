@@ -37,6 +37,7 @@ def main():
     rows, bootstrap = [], []
     valid, detail = native_image(compiler, "Darwin", arch == "arm64")
     signature = invoke(["codesign", "--verify", "--strict", compiler])
+    diagnostics = None
     with tempfile.TemporaryDirectory(prefix="sov-apple-language-", dir=output.parent) as directory:
         tmp = Path(directory)
         if valid and signature["rc"] == 0 and source:
@@ -49,6 +50,9 @@ def main():
                 bootstrap.append(dict(generation=generation, build=build, verify=verify,
                     sha256=sha(image) if image.is_file() else None, passed=passed))
                 if not passed:
+                    diagnostics = invoke(["lldb", "--batch", "-o", "run", "-k", "thread backtrace",
+                        "-k", "register read", "-k", "disassemble --pc --count 12", "--",
+                        compiler, source, "-o", image, "--unsafe"])
                     break
                 image.chmod(0o755)
                 seed = image
@@ -93,7 +97,7 @@ def main():
     fixed = not source or len(bootstrap) == 3 and all(row["passed"] for row in bootstrap) and len({before, *(row["sha256"] for row in bootstrap)}) == 1
     report = dict(schema=1, host=platform.platform(), architecture=arch, execution="Native macOS kernel and dyld",
         compiler=str(compiler), compiler_sha256=before, compiler_drift=sha(compiler) != before,
-        container=detail, compiler_signature=signature, bootstrap=bootstrap, fixed_point=fixed,
+        container=detail, compiler_signature=signature, bootstrap=bootstrap, fixed_point=fixed, diagnostics=diagnostics,
         groups=groups, rows=rows, passed=sum(row["passed"] for row in rows), total=len(rows),
         pass_all=valid and signature["rc"] == 0 and fixed and bool(rows) and all(row["passed"] for row in rows) and sha(compiler) == before)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

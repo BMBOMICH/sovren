@@ -243,7 +243,7 @@ def arm_bridge(d, short):
         assembly.append(" ldp x"+str(i)+",x"+str(i+1)+",[sp,#"+str((i-1)*8)+"]")
     assembly+=[" ldr x30,[sp,#144]"," add sp,sp,#160"," ret",'.section .note.GNU-stack,"",@progbits']
     raw,symbols=macho_threads.compile_bridge(d,"arm64_32" if short else "arm64",runtime,"\n".join(assembly)+"\n")
-    lines=["mp_bridge:","  poke_i64(arena,500000,clen)"]
+    lines=["mp_bridge:","  poke_i64(arena,500000,clen + "+str(symbols["bp_syscall_entry"])+")"]
     at=0
     while at<len(raw):
         if at==symbols["mp_import_ref"]:
