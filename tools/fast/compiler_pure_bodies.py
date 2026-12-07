@@ -167,6 +167,17 @@ def cases():
     rows[-1]['files'] = {'peer.sov': safe_leaf, 'other.sov': raw_leaf}
     add('private-transitive-raw', 'return peer.pid(a)', reject=True, before='mod peer\n')
     rows[-1]['files'] = {'peer.sov': 'pub pid value:\n  unsafe:\n    return hidden(value)\nprivate hidden value:\n  unsafe:\n    return 42\n'}
+    # These outcomes inspect whether the production reference walk retains
+    # the full effect scan. Ordinary call edges alone do not introduce raw
+    # effects; lexical unsafe blocks and transitive raw seeds always do.
+    absent = {'bor', 'nested-scalars', 'local-update',
+              'ordinary-call', 'scalar-cycle-unseeded'}
+    present = {'nested-raw', 'nested-syscall', 'nested-address', 'raw-cast',
+               'transitive-raw', 'unsafe-scalar-body', 'unsafe-parameter-shadow',
+               'qualified-raw-in-scalar-condition', 'private-transitive-raw'}
+    for row in rows:
+        if row['name'] in absent | present:
+            row['raw_scan_pending'] = int(row['name'] in present)
     return rows
 
 
@@ -182,6 +193,7 @@ def trace_source(core):
   print p3_pure_end(pv_q,line_end(pv_q,nlen)) > 0
   dummy: text_prescan(nlen)
   print band(peek_byte(id_t,pv_id),1)
+  print p3_raw_pending
 '''
     assert core.count(before) == 1
     return core.replace(before, after)
@@ -249,9 +261,12 @@ def main():
                 trace = b''
                 if lane.endswith('-trace'):
                     expected = (8, row['opaque'], 1 - row['opaque'], row['text'])
-                    trace = b''.join(f'{x}\n'.encode() for x in expected)
-                    assert result.stdout == trace, (row['name'], lane, result.returncode,
-                                                     result.stdout, expected, result.stderr[-1000:])
+                    values = tuple(map(int, result.stdout.split()))
+                    assert len(values) == 5 and values[:4] == expected and values[4] in (0, 1), (
+                        row['name'], lane, result.returncode, result.stdout, expected, result.stderr[-1000:])
+                    if 'raw_scan_pending' in row:
+                        assert values[4] == row['raw_scan_pending'], (row['name'], lane, values)
+                    trace = result.stdout
                 else:
                     assert not result.stdout, (row['name'], lane, result.stdout)
                 if row['reject']:
