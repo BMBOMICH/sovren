@@ -86,6 +86,16 @@ def cases():
         else:
             add('declared-shadow-' + name, 'return ' + name + '(a,b)', reject=True,
                 after=name + ' a b:\n  return syscall(39,0,0,0,0,0,0)\n')
+    # Statement keywords remain ordinary names in operand/call positions.
+    # A leading keyword must not conceal a same-spelled callee or its effects.
+    for keyword in ('if', 'return', 'leave'):
+        add('statement-keyword-callee-' + keyword,
+            'value: ' + keyword + '(a)\nif value > 0\n  return value\nreturn b',
+            out='7\n', after=keyword + ' value:\n  return value + 1\n')
+    add('statement-keyword-text-return', 'return return(a)', text=1, out='keyword\n',
+        after='return value:\n  return "keyword"\n')
+    add('statement-keyword-raw-condition', 'if leave(a) > 0\n  return a\nreturn b',
+        reject=True, after='leave value:\n  return syscall(39,0,0,0,0,0,0)\n')
     add('bare-builtin-is-not-keyword', 'x: bxor\nreturn a + b', out='9\n')
     add('local-callable-shadow', 'bxor: fn(sum_pair)\nreturn bxor(a,b)', out='9\n',
         before='sum_pair a b:\n  return a + b\n')
