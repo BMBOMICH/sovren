@@ -12,7 +12,7 @@ END = "# END generated text find kernels\n"
 
 
 def run(*args):
-    return subprocess.check_output(["timeout", "-k", "2s", "15s", *map(str, args)])
+    return subprocess.check_output(["timeout", "-k", "2s", "15s", *map(str, args)], cwd=ROOT)
 
 
 def main():
@@ -27,6 +27,25 @@ def main():
         blob_path = Path(tmp) / "find.text"
         run("objcopy", "-O", "binary", "--only-section=.text", obj, blob_path)
         blob = blob_path.read_bytes()
+        c3_obj = Path(tmp) / "c3.o"
+        c3_text_path = Path(tmp) / "c3.text"
+        run("as", "--64", "-o", c3_obj, ROOT / "kernels_c3.S")
+        run("objcopy", "-O", "binary", "--only-section=.text", c3_obj, c3_text_path)
+        c3_text = c3_text_path.read_bytes()
+
+        def symbol_bytes(obj_path, text, symbol):
+            matches = []
+            for line in run("nm", "-S", "--defined-only", obj_path).decode().splitlines():
+                fields = line.split()
+                if len(fields) == 4 and fields[3] == symbol:
+                    matches.append((int(fields[0], 16), int(fields[1], 16)))
+            if len(matches) != 1:
+                raise SystemExit(f"expected one {symbol} symbol")
+            offset, size = matches[0]
+            return text[offset:offset + size]
+
+        if symbol_bytes(obj, blob, "k_byte_find") != symbol_bytes(c3_obj, c3_text, "k_find"):
+            raise SystemExit("kernels_c3 k_find and text-find k_byte_find differ")
         emitters = []
         for line in run("nm", "-S", "--defined-only", obj).decode().splitlines():
             off, size, _, name = line.split()

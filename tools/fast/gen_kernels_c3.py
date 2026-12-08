@@ -68,6 +68,7 @@ def main():
         sys.exit('usage: gen_kernels_c3.py [--check]')
     lines = []
     checked = {}
+    find_kernel = None
     for sym, (off, size) in sorted(syms.items(), key=lambda kv: kv[1][0]):
         if sym in FOLDED:
             continue
@@ -78,6 +79,8 @@ def main():
             other = ENTRY[sym][0]
             size = all_syms[other][0] + all_syms[other][1] - off
         chunk = text[off:off + size]
+        if sym == "k_find":
+            find_kernel = chunk
         if sym in ('k_chacha20', 'k_avx2cap'):
             checked[field] = chunk
         i = 0
@@ -105,6 +108,11 @@ def main():
         lines += ["  return 0", ""]
     if sys.argv[1:] == ['--check']:
         core = (ROOT/'tools/fast/native_core.sov').read_text()
+        if find_kernel is not None:
+            marker = core.index("# BEGIN generated text find kernels")
+            start = core.index("emit_find:\n", marker)
+            end = core.index("\nemit_text_find:\n", start)
+            assert instruction_bytes(core[start:end]) == find_kernel, "find emitter is stale"
         fields = list(checked)
         for j, field in enumerate(fields):
             start = core.index('  '+field+': clen\n')

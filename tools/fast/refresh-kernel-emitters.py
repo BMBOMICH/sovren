@@ -20,7 +20,7 @@ def refreshed():
         for i, match in enumerate(headers)
     }
     core = (ROOT / 'tools/fast/native_core.sov').read_text()
-    for name in ('emit_strlen', 'emit_vset', 'emit_copy', 'emit_veq', 'emit_find'):
+    for name in ('emit_strlen', 'emit_vset', 'emit_copy', 'emit_veq'):
         pattern = re.compile(rf'(?ms)^{name}:\n.*?(?=^[A-Za-z_][A-Za-z0-9_]*(?: [^\n:]*)?:\n|\Z)')
         assert len(list(pattern.finditer(core))) == 1, name
         core = pattern.sub(lambda _: blocks[name] + '\n', core, count=1)
@@ -53,7 +53,7 @@ def main():
         print('7/7 maintained C3 kernel emitters match their assembly')
     else:
         path.write_text(updated)
-        print('refreshed strlen, set, copy, equality, find, ChaCha20 and CPU-state emitters')
+        print('refreshed strlen, set, copy, equality, ChaCha20 and CPU-state emitters; find is owned by the text-find generator')
 
 
 if __name__ == '__main__':

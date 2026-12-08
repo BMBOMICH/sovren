@@ -29,6 +29,11 @@ now p:
     unsafe:
         syscall(228,1,p,0,0,0,0)
         return peek_i64(p,0) * 1000000000 + peek_i64(p,8)
+recv_wait_all fd buf n:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+            return 0 - 1
+        return syscall(45,fd,buf,n,256,0,0)
 '''
 SOV='use tls\n'+IO+r'''main:
     unsafe:
@@ -42,27 +47,34 @@ SOV='use tls\n'+IO+r'''main:
             return 2
         cert: _sov_alloc(cn + 1)
         readn(cert,cn)
-        tc: tl_context_new()
+        tc: 0
         if mode > 0
+            tc: tl_context_new()
             if tl_trust_add(tc,cert,cn) is not 1
                 return 3
         out: _sov_alloc(cap + 1)
         ts: _sov_alloc(16)
+        addr: sock_addr4(127,0,0,1,port)
         start: now(ts)
-        fd: sock_connect(127,0,0,1,port)
+        fd: sys_socket(2,1,0)
         if fd < 0
+            _sov_free(addr)
+            return 4
+        if sys_connect(fd,addr,16) < 0
+            sys_close(fd)
+            _sov_free(addr)
             return 4
         req: "GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n"
         n: 0
         if mode is 0
             sent: 0
             as long as sent < 40
-                r: sock_send_raw(fd,req + sent,40 - sent)
+                r: sys_send(fd,req + sent,40 - sent)
                 if r <= 0
                     return 5
                 sent: sent + r
             as long as n < cap
-                r: sock_recv_raw(fd,out + n,cap - n)
+                r: recv_wait_all(fd,out + n,cap - n)
                 if r <= 0
                     leave
                 n: n + r
@@ -70,9 +82,11 @@ SOV='use tls\n'+IO+r'''main:
             n: tl_client_ctx(tc,fd,"localhost",req,out,cap)
         if mode is 2
             n: tl13_client_ctx(tc,fd,"localhost",req,out,cap)
-        sock_close(fd)
-        tl_context_free(tc)
+        sys_close(fd)
+        if mode > 0
+            tl_context_free(tc)
         elapsed: now(ts) - start
+        _sov_free(addr)
         poke_i64(h,0,elapsed)
         poke_i64(h,8,n)
         transport_write(h,16)
@@ -118,7 +132,7 @@ extern const char *X509_verify_cert_error_string(long);
 static void rd(void*v,int n){char*p=v;while(n){int k=read(0,p,n);if(k<=0)exit(2);p+=k;n-=k;}}
 static void wr(const void*v,int n){const char*p=v;while(n){int k=write(1,p,n);if(k<=0)exit(2);p+=k;n-=k;}}
 static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}
-int main(int argc,char**argv){if(argc!=2)return 2;int64_t h[4];rd(h,32);int port=h[0],mode=h[1],cap=h[2],cn=h[3];if(port<1||port>65535||cap<1||cap>2097152||cn<0||cn>16384)return 2;char*cert=malloc(cn+1),*out=malloc(cap+1);rd(cert,cn);SSL_CTX*ctx=0;SSL*s=0;uint64_t start=now();if(mode){ctx=SSL_CTX_new(TLS_client_method());if(!ctx||!SSL_CTX_load_verify_locations(ctx,argv[1],0))return 3;SSL_CTX_set_verify(ctx,SSL_VERIFY_PEER,0);int v=mode==1?TLS1_2_VERSION:TLS1_3_VERSION;if(!SSL_CTX_set_min_proto_version(ctx,v)||!SSL_CTX_set_max_proto_version(ctx,v))return 3;}int fd=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};if(fd<0||connect(fd,(void*)&a,sizeof a))return 4;if(mode){s=SSL_new(ctx);if(!s||!SSL_set_fd(s,fd)||!SSL_set_tlsext_host_name(s,"localhost")||!SSL_set1_host(s,"localhost")||SSL_connect(s)!=1){ERR_print_errors_fp(stderr);fprintf(stderr,"verify: %s\n",X509_verify_cert_error_string(SSL_get_verify_result(s)));return 5;}}const char req[]="GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n";int sent=0,r,n=0;while(sent<sizeof(req)-1){r=mode?SSL_write(s,req+sent,sizeof(req)-1-sent):send(fd,req+sent,sizeof(req)-1-sent,0);if(r<=0)return 6;sent+=r;}while(n<cap){r=mode?SSL_read(s,out+n,cap-n):recv(fd,out+n,cap-n,0);if(r<=0)break;n+=r;}close(fd);if(s)SSL_free(s);if(ctx)SSL_CTX_free(ctx);h[0]=now()-start;h[1]=n;wr(h,16);wr(out,n);return n?0:7;}
+int main(int argc,char**argv){if(argc!=2)return 2;int64_t h[4];rd(h,32);int port=h[0],mode=h[1],cap=h[2],cn=h[3];if(port<1||port>65535||cap<1||cap>2097152||cn<0||cn>16384)return 2;char*cert=malloc(cn+1),*out=malloc(cap+1);rd(cert,cn);SSL_CTX*ctx=0;SSL*s=0;struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};uint64_t start=now();if(mode){ctx=SSL_CTX_new(TLS_client_method());if(!ctx||!SSL_CTX_load_verify_locations(ctx,argv[1],0))return 3;SSL_CTX_set_verify(ctx,SSL_VERIFY_PEER,0);int v=mode==1?TLS1_2_VERSION:TLS1_3_VERSION;if(!SSL_CTX_set_min_proto_version(ctx,v)||!SSL_CTX_set_max_proto_version(ctx,v))return 3;}int fd=socket(AF_INET,SOCK_STREAM,0);if(fd<0||connect(fd,(void*)&a,sizeof a))return 4;if(mode){s=SSL_new(ctx);if(!s||!SSL_set_fd(s,fd)||!SSL_set_tlsext_host_name(s,"localhost")||!SSL_set1_host(s,"localhost")||SSL_connect(s)!=1){ERR_print_errors_fp(stderr);fprintf(stderr,"verify: %s\n",X509_verify_cert_error_string(SSL_get_verify_result(s)));return 5;}}const char req[]="GET /audit HTTP/1.0\r\nHost: localhost\r\n\r\n";int sent=0,r,n=0;while(sent<sizeof(req)-1){r=mode?SSL_write(s,req+sent,sizeof(req)-1-sent):send(fd,req+sent,sizeof(req)-1-sent,0);if(r<=0)return 6;sent+=r;}while(n<cap){r=mode?SSL_read(s,out+n,cap-n):recv(fd,out+n,cap-n,MSG_WAITALL);if(r<=0)break;n+=r;}close(fd);if(s)SSL_free(s);if(ctx)SSL_CTX_free(ctx);h[0]=now()-start;h[1]=n;wr(h,16);wr(out,n);return n?0:7;}
 '''
 def sha(b):return hashlib.sha256(b).hexdigest()
 def run(cmd,data=None):
