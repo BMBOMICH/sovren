@@ -2,6 +2,7 @@
 """DWARF v4 locals and statement stepping from current compiler locations."""
 import argparse
 import hashlib
+import os
 import re
 import struct
 import subprocess
@@ -94,6 +95,10 @@ def main():
         for name, text in SOURCES.items():
             source, image = directory / (name + ".sov"), directory / name
             source.write_text(text)
+            # GDB compares whole seconds; keep source older than images even
+            # when a filesystem rounds the executable timestamp down.
+            source_ns = source.stat().st_mtime_ns - 2_000_000_000
+            os.utime(source, ns=(source_ns, source_ns))
             if name == "locals":
                 default, symbolic = directory / "default", directory / "symbolic"
                 run([args.compiler, source, "-o", default])

@@ -58,8 +58,13 @@ lcr_mask: 0
 lir_x_ucnt f n:
   return 0
 '''
-        names = ['lreg', 'vreg', 'clobbers', 'regsafe', 'reuse', 'victim', 'take']
+        globals += 'lir_task_atomic: 0\nn_kinds: 0\np3_symnames: 0\np3_argcounts: 0\n'
+        names = ['lreg', 'vreg', 'clobbers', 'regsafe', 'reuse', 'victim', 'take',
+                 'iscall', 'atomic_callrow', 'atomic_name']
     source = constants+'\n'+globals+'\n'.join(function(core, prefix+name) for name in names)
+    if not arm:
+        # Extract the allocator dependency closure from the maintained compiler.
+        source += '\n'.join(function(core, name) for name in ('kind_of', 'p3_argc', 'str_eq'))
     source += '''main:
   unsafe:
     arena: _sov_alloc(16384)
@@ -126,6 +131,28 @@ lir_x_ucnt f n:
     print {prefix}vreg(0)
     return 0
 '''
+    if not arm:
+        source = source.removesuffix("    return 0\n") + """    n_kinds: arena + 8192
+    p3_symnames: arena + 9000
+    poke_i64(p3_symnames,16,"atomic_add")
+    poke_i32(p3_symnames,24,10)
+    poke_i64(ir_base,16,IROP_CALL)
+    poke_i64(ir_base,24,12884902400)
+    print lir_x_atomic_callrow(1)
+    lir_task_atomic: 1
+    print lir_x_atomic_callrow(1)
+    poke_byte(n_kinds,1,1)
+    print lir_x_atomic_callrow(1)
+    poke_byte(n_kinds,1,0)
+    poke_i64(ir_base,24,17179869696)
+    print lir_x_atomic_callrow(1)
+    poke_i64(ir_base,24,12884902400)
+    poke_i32(p3_symnames,24,9)
+    print lir_x_atomic_callrow(1)
+    poke_i64(ir_base,16,IROP_ST_GLOB)
+    print lir_x_atomic_callrow(1)
+    return 0
+"""
     src = folder/(architecture+'.sov')
     image = folder/architecture
     src.write_text(source)
@@ -135,10 +162,12 @@ lir_x_ucnt f n:
     expected = [value for h, register in enumerate(physicals) for value in (h+1,register)]
     expected += [h+1 if (14 <= h < 24 if arm else 4 <= h < 9) else 0 for h in range(count)]
     expected += [1,0,0,1,-1]
+    if not arm:
+        expected += [1,0,1,1,1,1]
     assert values == expected, (architecture, values, expected)
     return dict(architecture=architecture, compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
                 forced_homes=count, physical_registers=physicals, call_bank_cases=count,
-                spill_cost_cases=2, invalid_home_checked=True, passed=True)
+                spill_cost_cases=2, invalid_home_checked=True, atomic_call_cases=0 if arm else 6, passed=True)
 
 
 def main():

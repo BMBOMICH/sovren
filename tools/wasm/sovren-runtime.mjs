@@ -101,6 +101,7 @@ export class Runtime {
     }
     this.instance=await WebAssembly.instantiate(this.module,imports);
     this.exports=this.instance.exports;this.memory=this.exports.memory;
+    this.directIR=typeof this.exports.context!=='function';
     try{this.memory.grow(0);this.memory64=false;}
     catch(error){if(!(error instanceof TypeError))throw error;this.memory64=true;}
     return this;
@@ -117,6 +118,10 @@ export class Runtime {
   }
   check(pointer,length,permission) {
     const [first,last]=this.pageRange(pointer,length);
+    // Direct semantic-IR modules own fixed Wasm data memory and have no
+    // translated address space or page table. Wasm keeps code separate;
+    // host reads/writes must still fit entirely within that data memory.
+    if(this.directIR){if(Number(pointer)+Number(length)>this.memory.buffer.byteLength)throw new RangeError('invalid guest memory');return;}
     const table=new Uint8Array(this.memory.buffer,0x5000000,0x400000);
     for(let page=first;page<last;page++)if((table[page]&permission)!==permission)throw new RangeError('protected guest memory');
   }
