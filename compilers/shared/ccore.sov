@@ -1034,9 +1034,6 @@ sf_extra t:
              r: r + sf_extra(peek_i64(ps, 16 + pk * 8))
             pk: pk + 1
         return r
-    if sf_arrow(t) = 1
-        pp: look(t, ' -> ')
-        return 1 + sf_extra(strip(cut(t, pp + 4, length(t))))
     e: sf_run_count(t) 
      if e > 0 
          return e
@@ -1051,17 +1048,7 @@ include inc/px00.sov 960 4 (sf_extra_all src ls lines_of src ins 0 d 0)
         i: i + 1
     return d
 sf_arrow t:
-    # is this line a one-line 'if ...' / 'as long as ...' with a ' -> ' body?
-    pp: look(t, ' -> ')
-    if pp < 0 
-         return 0 
-         if length(strip(cut(t, pp + 4, length(t)))) = 0 
-             return 0
-    hd: strip(cut(t, 0, pp))
-    if _sov_starts_with(hd, 'if ') = 1 
-         return 1
-    if _sov_starts_with(hd, 'as long as ') = 1 
-         return 1
+    # Arrow bodies are retired; the maintained grammar rejects them.
     return 0
 sf_qend l inp:
     # inside a quoted string, so the next line is still string text.
@@ -1141,84 +1128,13 @@ sf_seg s a b ind:
     dummy6: poke_byte(buf, ind + sn, 0)
     return buf
 sf_exp_push out, l, ind, keep:
-    # one line of the long form: a one-line if becomes two lines.  a piece of
-    # a packed line is put back at the indent of the line it came from; a line
-    # that was not packed is handed on exactly as it was written, so odd
-    # spacing still reaches the part of the compiler that judges it.
-    if cfind1(l, 62) < 0
-        if keep = 1 
-             out: _sov_list_add(out, l)
-            return out
-        t: l
-        if peek_byte(l, 0) < 33
-            t: sf_trim(l)
-        out: _sov_list_add(out, sf_cat2(sf_sp(ind), t))
-        return out
+    # Preserve the authored line. Never expand retired arrow bodies.
+    if keep = 1
+        return _sov_list_add(out, l)
     t: l
     if peek_byte(l, 0) < 33
         t: sf_trim(l)
-    # fused arrow test + split: one ' -> ' probe, bound scans for the two
-    # trimmed halves, two single-allocation pieces.  Same verdict as
-    # sf_arrow (header must start with 'if ' / 'as long as ', body must not
-    # be empty) with the cut/strip round trips gone.
-    pp: look(t, ' -> ')
-    if pp > 0 - 1
-        a0: 0
-        ah: pp
-        as long as a0 < pp
-            if peek_byte(t, a0) < 33
-                a0: a0 + 1
-            if not
-                ah: a0
-                a0: pp
-        a1: pp
-        ad: 0
-        as long as ad = 0
-            if a1 > ah
-                if peek_byte(t, a1 - 1) < 33
-                    a1: a1 - 1
-                if not
-                    ad: 1
-            if not
-                ad: 1
-        b0: pp + 4
-        bn: length(t)
-        bh: b0
-        as long as bh < bn
-            if peek_byte(t, bh) < 33
-                bh: bh + 1
-            if not
-                b0: bh
-                bh: bn
-        b1: bn
-        ad: 0
-        as long as ad = 0
-            if b1 > b0
-                if peek_byte(t, b1 - 1) < 33
-                    b1: b1 - 1
-                if not
-                    ad: 1
-            if not
-                ad: 1
-        if a1 > ah 
-             if b1 > b0
-            k1: sf_starts_at(t, ah, 'if ')
-            k2: 0
-            if k1 = 0 
-                 k2: sf_starts_at(t, ah, 'as long as ')
-            if k1 = 1
-                out: _sov_list_add(out, sf_seg(t, ah, a1, ind))
-                out: _sov_list_add(out, sf_seg(t, b0, b1, ind + 4))
-                return out
-            if k2 = 1
-                out: _sov_list_add(out, sf_seg(t, ah, a1, ind))
-                out: _sov_list_add(out, sf_seg(t, b0, b1, ind + 4))
-                return out
-    if keep = 1 
-         out: _sov_list_add(out, l)
-        return out
-    out: _sov_list_add(out, sf_cat2(sf_sp(ind), t)) 
-     return out
+    return _sov_list_add(out, sf_cat2(sf_sp(ind), t))
 u2_conv c:
     # chained one-liner arrows: split each piece once more, in order, the
     # way the old second whole-text pass did.  input list is consumed; the
@@ -1515,12 +1431,8 @@ std_forms_part source:
                         if blk = 7 
                              out: _sov_list_add(out, sf_cat4(sf_sp(bind), 'print ', tn, ''))
                         if blk = 6
-                            pp6: look(t, ' -> ')
                             ea6: t
                             eb6: ''
-                            if pp6 > 0 - 1 
-                                 ea6: cut(t, 0, pp6)
-                                eb6: cut(t, pp6 + 4, length(t))
                             acc6: sf_cat5(sf_sp(bind), btgt, ': ', bfn, '(')
                             acc6: str_cat(acc6, str_cat(btgt, str_cat(', ', ea6)))
                             if length(eb6) > 0 

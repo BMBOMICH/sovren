@@ -85,18 +85,19 @@ find_root exe:
   if n < 0
     return 0 - 1
   n: parent(dir,n)
-  tries: 0
-  as long as tries < 16 and n > 0
+  as long as n > 0
     dummy: copy(probe,dir)
     dummy: copy(probe + n,"compilers/drivers/index.json")
     fd: syscall(S_OPEN,0 - 100,probe,OPEN_FLAGS,0,0,0)
     if fd >= 0
       syscall(S_CLOSE,fd,0,0,0,0,0)
       return n
+    # An inaccessible installation must never redirect to the working tree.
+    if fd is not 0 - 2 and fd is not 0 - 20
+      return 0 - 1
     if n <= 1
       leave
     n: parent(dir,n - 1)
-    tries: tries + 1
   fd: syscall(S_OPEN,0 - 100,"compilers/drivers/index.json",OPEN_FLAGS,0,0,0)
   if fd < 0
     return 0 - 1

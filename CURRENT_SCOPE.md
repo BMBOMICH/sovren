@@ -1,5 +1,40 @@
 # Current verification scope
 
+## December 8 audit remediation: governing scope
+
+This amendment resolves the audit's R-CONFLICT rows. Historical sections below
+remain dated evidence; they do not certify this candidate or supersede these rules.
+
+| Requirement | Governing interpretation |
+| --- | --- |
+| R-CONFLICT-TIMINGS | Keep startup (hello <=0.6 ms), end-to-end throughput (30 MB/s floor and 50 MB/s fleet goal), self-build/assembler parity, and the <=2 ms/1,000-line frontend goal as separate predicates. The historical 5.5 ms/1,000-line report is an observation, not a replacement ceiling. Optimizations and safety checks stay enabled. A missed goal remains failed. |
+| R-CONFLICT-ALLOC-WIPE | Reclaimed/scope/task/free storage is wiped under the current allocator contract, including ordinary allocations. Secret storage additionally requires locked/non-dumpable pages, publication restrictions, scope retirement and guaranteed wipe. P0.8's permission to omit ordinary wiping is superseded by the stronger rule; no fast path may bypass secret wiping. |
+| R-CONFLICT-INPUT-LIMIT | The 32 MiB limit applies to one physical source file. Expanded aggregate source uses growable bounded regions; the 200 MB scale fixture spans files. The 6.28 MB data figure is a historical fixed arena snapshot, not a source-file limit; there is no 4 MiB aggregate expansion cap. Allocation failure must fail closed with a diagnostic. |
+| R-CONFLICT-COUNTS | Canonical conformance 233 and core profile 58 are independent suites. Corpus 82 retains its historical file identities and output/refusal oracles. Historical 131/155 source populations need their own manifests and cannot be claimed from either current suite. Library inventory is 230 direct plus 18 nonportable facades, with 498 transitive source pins; 233/240 are historical revisions. QNX is removed: 39 registered targets remain. |
+| R-CONFLICT-TINY | The insecure historical tiny mode is removed. One hardened production mode requires W^X, PIE, DEP/NX and ASLR. The hardened 282-byte Z1 proof and ordinary size goals are separate fixtures, not permission to drop protections. |
+| R-CONFLICT-CORE-INSTALL | Each installed compiler core must be <100,000 bytes. Complete backend packs and the full installation have separate sizes. Every loaded pack must still match its exact byte count and SHA-256, host and sealed execution policy. |
+| R-CONFLICT-GRAMMAR | Zero sugar is mandatory. Legacy arrow bodies, for/switch sugar and former packed forms are rejected. match is a direct parser construct; its O(1) jump-table requirement remains a distinct obligation. |
+| R-CONFLICT-TARGETS | Registration, build/emit, load, execute and native execution are distinct capabilities for each of 39 targets. Cross compilation and QEMU observations never certify a foreign native kernel. |
+| R-CONFLICT-ARM-ARTIFACT | Preserve compilers/linux/compiler.old-cport and compilers/linux/arm64/compiler byte-for-byte at the audited baseline. The latter's full SHA-256 is 66bc69cc32b94138cbff6afc895d8c9b1030a46f982f6c1d540e50b8843c6002 (601,040 bytes); the former is 4a2861c3502b18a10a4dd44f2fa69701a107146a52d7afcfa6603c1b589314e7 (320,304 bytes). These identify retained bytes, not recovered proof of the plan's truncated digest. Build maintained ARM64 engines separately. |
+
+The local runner is WSL2/Linux on Intel Core i3-10100, four physical cores
+and eight logical CPUs. Native Intel CET/IBT/SHSTK acceptance is **BLOCKED**:
+this 10th-generation CPU lacks the required CET hardware. Landing pads and
+emulated architectural faults remain separate evidence. Eight-physical-core
+3.5x scaling and contention qualification is **BLOCKED** on this runner;
+retain correctness and measured performance without changing ceilings or
+claiming that logical CPUs are physical cores. Historical local timing misses
+remain observations, not hardware certification.
+
+Native macOS, ARM64, Windows and BSD kernel execution is **UNVERIFIED locally**;
+a current matching GitHub runner receipt is required for each. TCC comparison
+is **BLOCKED locally** because TCC is absent. MenuetOS and windows/store current
+source rebuilds are **BLOCKED** because maintained builders are absent: preserve
+their existing packs, state their old identities and do not call them rebuilt.
+An unavailable runner never counts as PASS. A complete 1,663-row sweep means
+every row was observed; it does not mean 1,663 passes or native certification.
+
+
 ## December 8 PR #100 completion handoff
 
 This is the current receipt summary; the dated checkpoints below retain their

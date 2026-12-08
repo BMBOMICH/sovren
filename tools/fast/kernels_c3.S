@@ -231,9 +231,10 @@ k_mcopy:
     movq %rdi, %rax
     testq %rdx, %rdx
     jle 9f
-    cmpq $1048576, %rdx
+    cmpq $4194304, %rdx
     jb 5f
-    # Interleaved stores change the stream order; only disjoint regions qualify.
+    # Stream large disjoint copies without allocating destination cache lines.
+    # Forward overlap keeps the ordered temporal path.
     cmpq %rsi,%rdi
     jae .Lafter_src
     movq %rsi,%rcx
@@ -247,19 +248,24 @@ k_mcopy:
     cmpq %rdx,%rcx
     jb 5f
 .Ldisjoint:
-    # Disjoint streams interleave two complete pages. Each 128-byte group
-    # stays inside its page; the final partial pair uses bounded REP MOVSB.
-    # Forward-overlapping ranges retain the original ordered path above.
+    # Align stores to a cache line, then stream complete pages in 256-byte
+    # groups. Source prefetch hints overlap read latency with the stores;
+    # all actual loads and stores remain inside the requested interval.
+    # Fence before the bounded REP MOVSB tail and before returning.
     movl %edi,%ecx
     negl %ecx
     andl $63,%ecx
     subq %rcx,%rdx
     rep movsb
     movq %rdx,%r8
-    andq $-8192,%r8
+    andq $-4096,%r8
 .Lpageouter:
     movl $4096,%ecx
 .Lpageinner:
+    prefetcht0 512(%rsi)
+    prefetcht0 576(%rsi)
+    prefetcht0 640(%rsi)
+    prefetcht0 704(%rsi)
     vmovdqu 0(%rsi),%ymm0
     vmovdqu 32(%rsi),%ymm1
     vmovdqu 64(%rsi),%ymm2
@@ -268,24 +274,22 @@ k_mcopy:
     vmovntdq %ymm1,32(%rdi)
     vmovntdq %ymm2,64(%rdi)
     vmovntdq %ymm3,96(%rdi)
-    vmovdqu 4096(%rsi),%ymm0
-    vmovdqu 4128(%rsi),%ymm1
-    vmovdqu 4160(%rsi),%ymm2
-    vmovdqu 4192(%rsi),%ymm3
-    vmovntdq %ymm0,4096(%rdi)
-    vmovntdq %ymm1,4128(%rdi)
-    vmovntdq %ymm2,4160(%rdi)
-    vmovntdq %ymm3,4192(%rdi)
-    addq $128,%rsi
-    addq $128,%rdi
-    subl $128,%ecx
+    vmovdqu 128(%rsi),%ymm0
+    vmovdqu 160(%rsi),%ymm1
+    vmovdqu 192(%rsi),%ymm2
+    vmovdqu 224(%rsi),%ymm3
+    vmovntdq %ymm0,128(%rdi)
+    vmovntdq %ymm1,160(%rdi)
+    vmovntdq %ymm2,192(%rdi)
+    vmovntdq %ymm3,224(%rdi)
+    addq $256,%rsi
+    addq $256,%rdi
+    subl $256,%ecx
     jnz .Lpageinner
-    addq $4096,%rsi
-    addq $4096,%rdi
-    subq $8192,%r8
+    subq $4096,%r8
     jnz .Lpageouter
     sfence
-    andq $8191,%rdx
+    andq $4095,%rdx
     movq %rdx,%rcx
     rep movsb
     vzeroupper

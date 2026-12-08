@@ -883,7 +883,7 @@ core_init:
   npaths: 0
   src_out: arena + OUT_AT
   fbuf_tab: arena + FBUF
-  fpath_tab: arena + FPATH
+  fpath_tab: p3_region(0,0,P3_FILECAP * 4096)
   fptr_tab: arena + FPTR
   flen_tab: arena + FLEN
   stk_f: arena + STK_F
@@ -1856,7 +1856,7 @@ cat_lit lit n dst st:
   return st + i
 file_of p dst st:
   i: 0
-  as long as i < 300
+  as long as st + i < 4095
     c: peek_byte(p,i)
     if c is 0 
          leave
@@ -1872,6 +1872,9 @@ file_of p dst st:
          leave
     poke_byte(dst,st + i,c)
     i: i + 1
+  if st + i >= 4095
+    bad: 42
+    return 0
   poke_byte(dst,st + i,0)
   return st + i
 # Column-0 line header rule: a ':' with no space before it makes the line a
@@ -2252,14 +2255,15 @@ mod_base p dst st:
          leave
     i: i + 1
   i: a
-  as long as i < b
+  as long as i < b and st < 63
     poke_byte(dst,st,peek_byte(p,i))
     st: st + 1
     i: i + 1
+  poke_byte(dst,st,0)
   return st
 path_lt a b:
   i: 0
-  as long as i < 320
+  as long as i < 4096
     x: peek_byte(a,i)
     y: peek_byte(b,i)
     if x < y
@@ -2350,7 +2354,7 @@ canonical_modules:
             if best < 0
               best: i
             if best >= 0
-              if path_lt(fpath_tab + i * 320,fpath_tab + best * 320) is 1
+              if path_lt(fpath_tab + i * 4096,fpath_tab + best * 4096) is 1
                 best: i
       i: i + 1
     if best < 0
@@ -2428,7 +2432,7 @@ module_fwd_target tb n tp:
   if seen is 0
     return 0
   pn: path_len(libprefix)
-  if ns1 <= ns0 or pn + ns1 - ns0 + 4 >= 320
+  if ns1 <= ns0 or pn + ns1 - ns0 + 4 >= 4096
     return 0
   st: cat_lit(libprefix,pn,tp,0)
   j: ns0
@@ -2479,7 +2483,7 @@ expand root bn:
     return 0
   syscall(28, view, INPUT_LEN, 15, 0, 0, 0)
   src_out: view
-  cpyn(in_path, fpath_tab, 300)
+  cpyn(in_path, fpath_tab, 4096)
   poke_i64(fptr_tab,0,root)
   poke_i64(flen_tab,0,bn)
   exp_nf: 1
@@ -2597,12 +2601,12 @@ expand root bn:
           dummy: p3_file_room()
           if bad != 0
             return 0
-          tp: fpath_tab + exp_nf * 320
+          tp: fpath_tab + exp_nf * 4096
           if hit is 1
             if peek_byte(bp,ns) is 47 
                  file_of(bp + ns,tp,0)
             if not
-              d: dir_of(fpath_tab + fi * 320, path_len(fpath_tab + fi * 320), tp)
+              d: dir_of(fpath_tab + fi * 4096, path_len(fpath_tab + fi * 4096), tp)
               file_of(bp + ns, tp, d)
           if hit is 2
             # The prefix length is not a constant any more: N26 makes it an
@@ -2612,8 +2616,8 @@ expand root bn:
             st: cat_lit(libsuffix, 8, tp, st)
             poke_byte(tp,st,0)
           if hit is 3
-            st: dir_of(fpath_tab + fi * 320,path_len(fpath_tab + fi * 320),tp)
-            if st + name_end - ns + 5 >= 320
+            st: dir_of(fpath_tab + fi * 4096,path_len(fpath_tab + fi * 4096),tp)
+            if st + name_end - ns + 5 >= 4096
               bad: 42
               return 0
             st: file_of(bp + ns,tp,st)
@@ -2629,7 +2633,7 @@ expand root bn:
           found_i: 0
           i: 0
           as long as i < exp_nf
-            if streq(tp, fpath_tab + i * 320) is 1 
+            if streq(tp, fpath_tab + i * 4096) is 1
                  found: 1
                  found_i: i
             i: i + 1
@@ -11873,7 +11877,7 @@ flush_image out csz dsz:
     return 1
   oi: 0
   as long as oi < exp_nf
-    if same_input_inode(out,fpath_tab + oi * 320) is 1
+    if same_input_inode(out,fpath_tab + oi * 4096) is 1
       return 1
     oi: oi + 1
   tp: arena + TEMPBUF
@@ -18977,7 +18981,7 @@ p3_file_room:
   p3f_old: P3_FILECAP
   p3f_new: P3_FILECAP_MAX
   fbuf_tab: p3_region(fbuf_tab,p3f_old * 65536,p3f_new * 65536)
-  fpath_tab: p3_region(fpath_tab,p3f_old * 320,p3f_new * 320)
+  fpath_tab: p3_region(fpath_tab,p3f_old * 4096,p3f_new * 4096)
   fptr_tab: p3_region(fptr_tab,p3f_old * 8,p3f_new * 8)
   flen_tab: p3_region(flen_tab,p3f_old * 8,p3f_new * 8)
   frame_mod: p3_region(frame_mod,p3f_old,p3f_new)

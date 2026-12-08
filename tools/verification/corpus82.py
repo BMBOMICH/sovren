@@ -176,8 +176,10 @@ def check_manifest(output=None, shard=None):
                 fresh, problem = make_row(src, cwd)
                 passed = (fresh['kind'] == 'execute' and fresh['image_sha256'] == row['image_sha256']
                           and fresh['stdout_sha256'] == row['stdout_sha256'] and fresh['run_rc'] == row['run_rc'])
-                detail = (problem or ('image ' + row['image_sha256'][:12] + ' stdout '
-                                        + str(row['stdout_bytes']) + ' B'))
+                detail = (problem or ('image expected=' + row['image_sha256'][:12]
+                          + ' actual=' + fresh.get('image_sha256', '<none>')[:12]
+                          + '; stdout_equal=' + str(fresh.get('stdout_sha256') == row['stdout_sha256'])
+                          + '; returncode_equal=' + str(fresh.get('run_rc') == row['run_rc'])))
             results.append(dict(name=row['name'], kind=row['kind'], passed=passed, detail=detail,
                                 source_sha256=row['source_sha256'], flags=row['flags']))
     counts = {k: sum(r['kind'] == k for r in results) for k in ('execute', 'refuse', 'fault')}
@@ -200,13 +202,49 @@ def check_manifest(output=None, shard=None):
     return 0 if report['pass_all'] else 1
 
 
+
+def refresh_images():
+    """Adopt deterministic image bytes only after preserving every output oracle."""
+    manifest = json.loads(MANIFEST.read_text())
+    assert len(manifest['rows']) == 82
+    updates, failures = [], []
+    with tempfile.TemporaryDirectory(prefix='corpus82-verify-') as td:
+        cwd = Path(td)
+        wrapper = cwd / 'sovren'
+        wrapper.write_text('#!/bin/sh\nexec ' + str(COMPILER) + ' "$@"\n')
+        wrapper.chmod(0o755)
+        for expected in manifest['rows']:
+            fresh, problem = make_row(ROOT / expected['source'], cwd)
+            keys = ['source_sha256', 'kind', 'error_line'] if expected['kind'] == 'refuse' else [
+                'source_sha256', 'kind', 'stdout_sha256', 'stdout_bytes', 'stderr_bytes', 'run_rc']
+            drift = [key for key in keys if fresh.get(key) != expected.get(key)]
+            if problem or drift or not fresh.get('passed'):
+                failures.append(dict(source=expected['source'], problem=problem, changed=drift))
+            updates.append(fresh)
+    if failures:
+        for row in failures:
+            print('REFUSED refresh: ' + json.dumps(row), file=sys.stderr)
+        return 1
+    # Keep the existing semantic oracle and source metadata. Only independently
+    # reproduced image identities and measured build/run costs are derived.
+    for expected, fresh in zip(manifest['rows'], updates):
+        for key in ('image_sha256', 'compile_ms', 'run_ms', 'rss_kb'):
+            if key in fresh:
+                expected[key] = fresh[key]
+    MANIFEST.write_text(json.dumps(manifest, indent=2) + '\n')
+    print('corpus82: verified all 82 existing output/refusal oracles before image refresh')
+    return 0
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--write', action='store_true')
+    ap.add_argument('--refresh-images', action='store_true')
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--output')
     ap.add_argument('--shard')
     a = ap.parse_args()
+    if a.refresh_images:
+        return refresh_images()
     if a.write:
         return write_manifest()
     return check_manifest(a.output, a.shard)
