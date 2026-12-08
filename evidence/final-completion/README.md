@@ -1,10 +1,41 @@
 # Final completion evidence
 
-Scope: completion pass on branch `agent/full-completion` (PR #100, draft).
+Scope: PR #100 completion handoff on branch `agent/full-completion`.
+The December 8 entry below supersedes earlier current-status summaries.
 Revisions are recorded honestly; **no gate is waived, no row is relabeled, and
 no tag, Release, signing, attestation, upload or publication exists**.
 
-## Final master run — 23f8425
+## December 8 PR #100 completion handoff
+
+This is the current receipt summary; the dated checkpoints below retain their
+historical scope. The saved full master stdout reports **53 PASS / 4 NEW FAIL /
+0 KNOWN OPEN / 0 UNVERIFIED in 333.7 s**. The regressions are `lock`,
+`retained-corpus`, `language-fleet` and `translation`. Its original JSON was not
+found; the preserved log and explicitly derived JSON retain the exact 57 rows.
+
+The background full sweep exited before completing. Its atomic JSON checkpoint
+records **1,477 PASS / 23 FAIL across 1,500/1,663 required rows**,
+`complete_sweep=false`, `input_drift=false`, `pass_all=false`. The saved log
+continues through **1,520/1,663**, with 20 additional PASS rows available only
+in stdout. The last 143 rows have no completion observation. The checkpoint's
+input pins match the recovered candidate; its commit field is `cf4b772` with
+the existing source/artifact edits present. The sweep was not rerun.
+
+**Post-merge Master Plan item: parallel scaling.** The observed ceiling on this
+**4-core/8-thread Intel Core i3-10100** is **1.89x** (exact
+1.8918012317194721x), below the unchanged `-j 4` target of **3.5x**.
+Three-sample medians are 2,158.901354 ms (`-j 1`) and 1,141.188259 ms (`-j 4`).
+Correctness, worker isolation and byte-identical images pass; performance remains
+failed. Profile and improve scaling after merge, then remeasure this retained
+workload. This measured candidate/host ceiling is not a universal hardware limit.
+
+The four master regressions, 23 saved sweep failures, missing sweep evidence
+and fresh CI/release qualification also remain post-merge work. The merge does
+not imply green master or complete-sweep qualification. Exact diagnostics, raw
+receipts, hashes and the complete open-item list are in
+`evidence/final-completion/current-validation/completion-20261208-resumed/README.md`.
+
+## Historical final master run — 23f8425
 
 - **57/57 PASS** (0 FAIL, 0 UNVERIFIED) in **195.55 s**, `dirty=[]`:
   `master-final2.json` / `master-final2.log`.
@@ -19,7 +50,7 @@ The delivered revision `509efef` differs from `23f8425` only in evidence/docs
 plus regenerated registry and release pins (no core, compiler or runtime bytes
 changed), so this 57/57 receipt remains valid for the delivered tree.
 
-## Final cold sweep — delivered revision 509efef
+## Historical final cold sweep — delivered revision 509efef
 
 - **1,571 / 1,629 PASS; 58 FAIL; `complete_sweep=true`; `input_drift=false`;
   `pass_all=false`** (`cold-final3.json` / `cold-final3.log`; started
@@ -97,4 +128,5 @@ changed), so this 57/57 receipt remains valid for the delivered tree.
   release qualification.
 - ARM64 execution is QEMU emulation, not native throughput.
 - Hash identity is not independent security certification.
-- `main` remains at 0927bb6; PR #100 stays draft while 58 cold rows are red.
+- The earlier draft/main status was historical. The December 8 handoff
+  retains its current failures and incomplete sweep as post-merge Master Plan work.

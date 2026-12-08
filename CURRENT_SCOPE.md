@@ -1,5 +1,35 @@
 # Current verification scope
 
+## December 8 PR #100 completion handoff
+
+This is the current receipt summary; the dated checkpoints below retain their
+historical scope. The saved full master stdout reports **53 PASS / 4 NEW FAIL /
+0 KNOWN OPEN / 0 UNVERIFIED in 333.7 s**. The regressions are `lock`,
+`retained-corpus`, `language-fleet` and `translation`. Its original JSON was not
+found; the preserved log and explicitly derived JSON retain the exact 57 rows.
+
+The background full sweep exited before completing. Its atomic JSON checkpoint
+records **1,477 PASS / 23 FAIL across 1,500/1,663 required rows**,
+`complete_sweep=false`, `input_drift=false`, `pass_all=false`. The saved log
+continues through **1,520/1,663**, with 20 additional PASS rows available only
+in stdout. The last 143 rows have no completion observation. The checkpoint's
+input pins match the recovered candidate; its commit field is `cf4b772` with
+the existing source/artifact edits present. The sweep was not rerun.
+
+**Post-merge Master Plan item: parallel scaling.** The observed ceiling on this
+**4-core/8-thread Intel Core i3-10100** is **1.89x** (exact
+1.8918012317194721x), below the unchanged `-j 4` target of **3.5x**.
+Three-sample medians are 2,158.901354 ms (`-j 1`) and 1,141.188259 ms (`-j 4`).
+Correctness, worker isolation and byte-identical images pass; performance remains
+failed. Profile and improve scaling after merge, then remeasure this retained
+workload. This measured candidate/host ceiling is not a universal hardware limit.
+
+The four master regressions, 23 saved sweep failures, missing sweep evidence
+and fresh CI/release qualification also remain post-merge work. The merge does
+not imply green master or complete-sweep qualification. Exact diagnostics, raw
+receipts, hashes and the complete open-item list are in
+`evidence/final-completion/current-validation/completion-20261208-resumed/README.md`.
+
 ## December 7 audit checkout integrity correction
 
 CI at `97b0db9` exposed two JSON receipts whose CRLF working-tree bytes had

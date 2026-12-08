@@ -112,7 +112,7 @@ def main():
     end = int.from_bytes(bytes.fromhex('41 59 41 58 59 5a 5e 5f'),'little')
     preserve = f'    poke_i64(code,clen,{begin})\n    clen: clen + 8\n    dummy: lir_x_call(lxo_begid,0)\n    poke_i64(code,clen,{end})\n    clen: clen + 8\n'
     assert core.count(preserve) == 1
-    assert core.count(OPAQUE) == 6
+    assert core.count(OPAQUE) == 5
     assert core.count(SKIP) == 1
     arch_start = core.index('      if kid is 29\n')
     arch_end = core.index('      #-- hardware atomics:',arch_start)
@@ -144,7 +144,7 @@ def main():
         want_trace = b'981\n981\n982\n7654321\n981\n982\n15\n982\n'
         assert (r.returncode,r.stdout) == (0,want_trace),(r.returncode,r.stdout[:500])
         mutants = [
-            ('lost-atomic-effects',core.replace(OPAQUE,'',6),'atomics',False),
+            ('lost-atomic-effects',core.replace(OPAQUE,'',5),'atomics',False),
             ('missing-platform-value',core[:arch_start]+arch.replace(ARCH,'',1)+core[arch_end:],'platform',False),
             ('clobbered-entry-arguments',core.replace(preserve,'    dummy: lir_x_call(lxo_begid,0)\n',1),'arena',False),
             ('duplicate-arena-begin',core.replace(SKIP,'',1),'arena',True),

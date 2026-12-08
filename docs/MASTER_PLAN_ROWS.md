@@ -1,5 +1,25 @@
 # Master plan row evidence — 2026-11-28
 
+## Post-merge Master Plan — PR #100, December 8
+
+Parallel compiler scaling remains open on the 4-core/8-thread Intel Core
+i3-10100 host. The final candidate's observed ceiling is **1.89x** (exactly
+1.8918012317194721x), below the unchanged four-worker **3.5x** target.
+Three-sample medians are 2,158.901354 ms at `-j 1` and 1,141.188259 ms at
+`-j 4`. Correctness, worker isolation and byte-identical images pass.
+Profile and improve scaling after merge, then remeasure the retained workload.
+This candidate/host measurement does not establish a universal hardware limit.
+
+The exact saved master is **53 PASS / 4 regressions** (`lock`,
+`retained-corpus`, `language-fleet`, `translation`) in 333.7 s. The interrupted
+sweep's JSON retains **1,477 PASS / 23 FAIL at 1,500/1,663**, without input
+drift; its log continues to 1,520 with 20 additional PASS observations only.
+Resolve these failures and obtain the missing structured results plus fresh
+complete master/sweep and CI receipts. These requirements remain open after
+merge. See the [December 8 receipts and exact open-item list](../evidence/final-completion/current-validation/completion-20261208-resumed/README.md).
+
+## Historical November 28 evidence
+
 > Historical snapshot: use the [November 28 independent audit](audits/2026-11-28-independent-master-plan.md) for the refreshed measurements and their limits.
 
 R16 reports a complete capability inventory, not universal execution. Each row records the three local pinned runs and the generated image bytes. None of these rows represents a successful GitHub Actions run or native target certification.

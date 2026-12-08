@@ -196,6 +196,9 @@ IROP_LD_LOC: 27
 IROP_ST_LOC: 26
 IROP_MOV: 36
 lir_sr_raw: 0
+BREADTH_PASS: 1
+ir_cshared: 0
+IROP_CONST_I: 31
 '''+sr.group()+val.group()+'''main:
     arena: _sov_alloc(4096)
     ir_base: arena + 1024
