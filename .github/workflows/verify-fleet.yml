@@ -24,6 +24,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Install native verification tools
@@ -60,7 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2022
+          - runner: windows-2025
             profile: windows-x64
           - runner: windows-11-arm
             profile: windows-arm64
@@ -75,10 +76,23 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Native architecture, compile, execution and full conformance
         run: python -B tools/verification/native_fleet.py --profile '${{ matrix.profile }}' --output native-fleet.json
+      - name: Install Windows SDK build tools (MakeAppx)
+        if: matrix.profile == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'sdkbuild'
+          $zip = Join-Path $env:RUNNER_TEMP 'sdkbuild.zip'
+          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools/10.0.22621.3233' -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem -LiteralPath $dir -Filter MakeAppx.exe -File -Recurse | Where-Object { (Split-Path -Path $_.DirectoryName -Leaf) -eq 'x64' } | Select-Object -First 1
+          if (-not $exe) { throw 'MakeAppx.exe was not found in the SDK BuildTools package.' }
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Verify Store MSIX with the native Windows SDK
         if: always() && matrix.profile == 'windows-x64'
         run: python -B tools/verification/store_package.py --output store-package.json --package-dir store-artifacts
@@ -97,6 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
@@ -116,12 +131,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3
         with:
           usesh: true
-          prepare: pkg_add python3
+          prepare: pkg_add python%3
           run: python3 -B tools/verification/native_fleet.py --profile openbsd-x64 --output native-fleet.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -135,6 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
@@ -155,7 +172,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Install the ARM64 cross toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-user
       - name: Cross-compile hello for both macOS ISAs
         run: |
           set -euo pipefail
@@ -171,7 +191,18 @@ jobs:
             sha256sum "$driver" "$source" > "darwin/$arch-inputs.txt"
             timeout -k 2s 15s "$driver" "$source" -o "darwin/$arch"
             sha256sum "darwin/$arch" | cut -d ' ' -f 1 > "darwin/$arch.sha256"
+            python3 -B tools/fast/build_macho.py "$target" -o "darwin/$arch-cross" --native-source-output "darwin/$arch-native.sov"
+            timeout -k 2s 15s "darwin/$arch-cross" "darwin/$arch-native.sov" -o "darwin/$arch-compiler" --unsafe --allow-fs
+            cp "compilers/apple/$target/rt.sov" "darwin/$arch-rt.sov"
           done
+      - name: Exercise Darwin pthread adapter ownership on both ISAs
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          gcc -O2 -Wall -Wextra -Werror -pthread tools/verification/fixtures/darwin_threads.c -o /tmp/darwin-threads-x64
+          timeout -k 2s 40s /tmp/darwin-threads-x64 > darwin/adapter-x64.txt
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Werror -static -pthread tools/verification/fixtures/darwin_threads.c -o /tmp/darwin-threads-arm64
+          timeout -k 2s 40s qemu-aarch64 /tmp/darwin-threads-arm64 > darwin/adapter-arm64.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fresh-macos-images
@@ -193,6 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -202,11 +234,22 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: python3 -B tools/verification/macos_guest.py --arch "$ARCH" --artifact "darwin/$ARCH" --output macos-guest.json
+      - name: Native Apple fixed point, modules, generics and pthread contracts
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          target=macos
+          if [ "$ARCH" = arm64 ]; then target=macos-arm64; fi
+          cp "darwin/$ARCH-rt.sov" "compilers/apple/$target/rt.sov"
+          chmod +x "darwin/$ARCH-compiler"
+          python3 -B tools/verification/apple_language.py "darwin/$ARCH-compiler" native-apple-language.json "darwin/$ARCH-native.sov"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: macos-execution-${{ matrix.arch }}
           path: |
             macos-guest.json
+            native-apple-language.json
             darwin/*inputs.txt
           if-no-files-found: error

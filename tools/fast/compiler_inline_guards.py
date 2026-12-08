@@ -10,6 +10,7 @@ import subprocess
 from compiler_rows import support,run
 from compiler_native import longest_signature
 from gen_compiler_native import compile_kernels
+from driver_packs import backend
 from keyword_ids import function
 ROOT=Path(__file__).resolve().parents[2]
 CASES=[('_sov_alloc',2,0),('"_sov_alloc"',0,0),("# _sov_alloc",0,0),('_raw_pointer',2,2),('secret',2,2),('wrap_add',0,0),('wrap_unknown',2,2),('atomic_add',0,0),('atomic_unknown',2,2),('ordinary_name',0,0),('_abc',0,0)]
@@ -39,9 +40,9 @@ def entry_fixture(core, dump, check):
     return text
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--output',type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--output',type=Path);ap.add_argument('--compiler',type=Path,default=backend());a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    core=(ROOT/'tools/fast/native_core.sov').read_text();cc=ROOT/'compilers/linux/compiler'
+    core=(ROOT/'tools/fast/native_core.sov').read_text();cc=a.compiler.resolve()
     data,relocs=compile_kernels()['auto_sov_mark'];signature=longest_signature(data,relocs)
     rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-inline-guards-') as td:
@@ -72,7 +73,31 @@ def main():
                 result=subprocess.run(['timeout','-k','2s','15s',str(out)],capture_output=True,timeout=18)
                 assert result.returncode==int(bool(dump or check)),('native entry',lane,dump,check,result.returncode)
                 rows.append(dict(lane=lane,entry_selector='explicit root',cfg_dump=dump,ssa_check=check,exit_status=result.returncode))
+        # Inlining must retain exact transitive guards for both local probes.
+        from source_dependencies import stage_relative_includes
+        from compiler_descriptor import signature as kernel_signature
+        expected=t/'reference-target'
+        run([cc,ROOT/'tests/tccbench/s.sov','-o',expected])
+        for caller,dependencies in (
+                ('p3_mod_refs',('p3_local_update','p3_loc_find')),
+                ('gp_dce',('line_end','source_lf'))):
+            selected_signature=kernel_signature(core,caller)
+            assert selected_signature in cc.read_bytes(), (caller,'selected caller missing')
+            for dependency in dependencies:
+                old=function(core,dependency)
+                changed=old.replace('\n','\n  # exact dependency guard mutant\n',1)
+                assert changed != old, 'guard fixture mutation was empty'
+                probe=core.replace(old,changed,1)
+                src,out=t/'dependency.sov',t/'dependency'
+                src.write_text(probe)
+                stage_relative_includes(ROOT/'tools/fast/native_core.sov',t,probe)
+                run([cc,src,'-o',out,'--unsafe','--allow-fs'])
+                assert selected_signature not in out.read_bytes(), (caller,dependency,'inlined guard accepted edited dependency')
+                actual=t/'mutant-target'
+                run([out,ROOT/'tests/tccbench/s.sov','-o',actual])
+                assert actual.read_bytes()==expected.read_bytes(), (caller,dependency,'fallback target changed')
+                rows.append(dict(caller=caller,inlined_dependency=dependency,native_caller_declined=True,exact_target_preserved=True))
     report=dict(passed=True,checks=rows,compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+'\n')
-    print('16 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases')
+    print('16 dependency lanes, preceding/forward definitions; 6 source/native explicit-root entry cases; 4 local/line-scan dependency declines')
 if __name__=='__main__':main()

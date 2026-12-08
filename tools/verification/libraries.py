@@ -21,8 +21,8 @@ FACADE_REASONS = {
     "ui": "unavailable winx11 platform provider",
     "mmio": "privileged per-OS raw-memory facade",
     "discord": "retained application integration, not standard library",
-    "suite": "legacy standalone self-test program",
-    "testrun": "legacy self-test harness with runtime global initialization",
+    "suite": "legacy self-test checks split into source files within 64 KiB; complete archived behavior unqualified",
+    "testrun": "legacy self-test harness; lazy source-list initialization and selected APIs qualified separately",
 }
 def main():
     p = argparse.ArgumentParser(description=__doc__)

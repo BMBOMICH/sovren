@@ -29,6 +29,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/verification'))
+from goose_twins import qualify as qualify_twins
 SOV_DIR = ROOT / 'tests' / 'goose'
 C_DIR = ROOT / 'tools' / 'fast' / 'twins' / 'goose'
 EVIDENCE = ROOT / 'tools' / 'fast' / 'evidence' / 'goose16.json'
@@ -94,6 +96,14 @@ def main():
                 print(f'  c  : {rc.stdout[:120]!r}')
                 ok = False
                 continue
+            language_twins = qualify_twins(name, rc.stdout.decode('utf-8'))
+            if not all(twin['passed'] for twin in language_twins):
+                print(f'FAIL {name}: JavaScript/Python twin output or exit differs')
+                for twin_result in language_twins:
+                    if not twin_result['passed']:
+                        print(twin_result)
+                ok = False
+                continue
             row = {
                 'name': name,
                 'source': str(src.relative_to(ROOT)),
@@ -106,6 +116,7 @@ def main():
                 'stdout_sha256': sha(rs.stdout),
                 'stdout_bytes': len(rs.stdout),
                 'verified': True,
+                'language_twins': language_twins,
             }
             if not a.verify_only:
                 ts, tc, osz, csz = [], [], 0, 0
@@ -132,7 +143,9 @@ def main():
         'compiler_sha256': sha(Path(a.compiler).read_bytes()),
         'rows': rows,
         'summary': {'rows': len(rows), 'verified': all(r['verified'] for r in rows),
-                    'corpus_ok': ok and len(rows) == len(names)},
+                    'corpus_ok': ok and len(rows) == len(names),
+                    'language_implementations': len(rows) * 3,
+                    'goose48_passed': ok and len(rows) == len(names)},
     }
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)

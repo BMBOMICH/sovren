@@ -1,0 +1,17 @@
+--- 5e866f4ef8a272a46bc9eb6269646da238ef6829:source_parens
++++ literal-delimiters:source_parens
+@@ -19,6 +19,14 @@
+             p3_scan_features: bor(p3_scan_features,8)
+       if c is 34 or c is 39
+         quote: c
++        # Complete literals cannot contain delimiter or thread-token facts.
++        # The bounded scanner handles escapes; incomplete spans retain the
++        # byte walk below so multiline quote/escape state stays exact.
++        close: quote_span(p,q,z,0)
++        if close < z
++          q: close
++          quote: 0
++          c: 0
+       if c is 40
+         depth: depth + 1
+       if c is 41

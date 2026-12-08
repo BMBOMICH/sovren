@@ -2,6 +2,8 @@
 """Exercise mapped and stream input at EOF page boundaries."""
 import argparse
 import mmap
+import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +16,44 @@ CC = ROOT / "compilers/linux/compiler"
 def run(*cmd, data=None):
     return subprocess.run(["timeout", "-k", "2s", "15s", *map(str, cmd)],
                           cwd=ROOT, input=data, capture_output=True, timeout=18)
+
+
+
+def mapped_inputs(trace, paths):
+    """Attribute mmap/read using traced descriptor lifetime, including exec.
+
+    PR_SET_DUMPABLE=0 can prevent /proc/<pid>/fd decoration even while a
+    tracer can inspect its own child's syscall arguments. openat/close give
+    the descriptor identity directly and retain the same mapping assertion.
+    """
+    wanted = {str(p): [] for p in paths}
+    descriptors = {}
+    for line in trace:
+        match = re.match(r"^(\d+)\s+(.*)$", line)
+        if not match:
+            continue
+        pid, event = match.groups()
+        table = descriptors.setdefault(pid, {})
+        opened = re.match(r'openat\([^,]+, ("(?:[^"\\]|\\.)*"), .*\) = (\d+)', event)
+        if opened:
+            name, fd = opened.groups()
+            table[int(fd)] = json.loads(name)
+            continue
+        closed = re.match(r"close\((\d+)", event)
+        if closed:
+            table.pop(int(closed.group(1)), None)
+            continue
+        mapped = re.match(r"mmap\([^,]+, [^,]+, [^,]+, ([^,]+), (\d+)", event)
+        read = re.match(r"read\((\d+)", event)
+        if mapped or read:
+            fd = int(mapped.group(2) if mapped else read.group(1))
+            path = table.get(fd)
+            if path in wanted:
+                wanted[path].append(event)
+    for path, events in wanted.items():
+        assert any("mmap(" in e and "MAP_PRIVATE|MAP_FIXED" in e and re.search(r"\) = 0x[0-9a-f]+(?:\s|$)", e) for e in events), (path, events)
+        assert not any(e.startswith("read(") for e in events), (path, events)
+    return wanted
 
 
 def main():
@@ -81,13 +121,13 @@ def main():
         assert (p.returncode, p.stdout) == (0, b"42\n")
         assert dep.read_bytes() == data
         if not args.arm64 and shutil.which("strace"):
-            p = run("strace", "-yy", "-o", log, "-e", "trace=mmap,read", CC, src, "-o", img)
+            # The small-input path intentionally reads into its arena slice.
+            # Trace the large-input policy for both root and imported source.
+            src.write_bytes(src.read_bytes() + b"#" + b" " * 65536 + b"\n")
+            p = run("strace", "-f", "-yy", "-o", log, "-e", "trace=openat,close,mmap,read", CC, src, "-o", img)
             assert p.returncode == 0, p.stderr
             trace = log.read_text().splitlines()
-            for path in (src, dep):
-                lines = [s for s in trace if str(path) in s]
-                assert any(s.startswith("mmap(") and "MAP_PRIVATE|MAP_FIXED" in s for s in lines), lines
-                assert not any(s.startswith("read(") for s in lines), lines
+            mapped_inputs(trace, (src, dep))
             print("strace: root and imported file were privately mapped without read copies")
         src.write_text("include /proc/self/fd/0\nmain:\n    print answer()\n")
         p = run(*cc, src, "-o", img, data=b"answer:\n    return 42\n")

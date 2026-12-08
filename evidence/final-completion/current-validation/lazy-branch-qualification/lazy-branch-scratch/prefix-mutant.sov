@@ -1,0 +1,322 @@
+src: 0
+slen: 4096
+cls: 0
+source_avx: 0
+lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
+core_init:
+  return 0
+compile_src n:
+  return n
+build_classes:
+  i: 0
+  as long as i < 256
+    c: 0
+    if i > 47
+      if i < 58 
+           c: 1
+    if i > 64
+      if i < 91 
+           c: 1
+    if i > 96
+      if i < 123 
+           c: 1
+    if i is 95 or i is 46
+         c: 1
+    if i is 32 
+         c: 3
+    if i is 9 
+         c: 3
+    if i is 13 
+         c: 3
+    if i is 39 
+         c: 7
+    if i is 34 
+         c: 7
+    if i is 35 
+         c: 7
+    if i is 59 
+         c: 7
+    if i is 45 
+         c: 7
+    if i is 10 
+         c: 5
+    poke_byte(cls,i,c)
+    i: i + 1
+  # DCE's local-only integer lexer has one exact byte-class lookup per
+  # operator/decimal byte. Unsupported syntax still uses the full lexer.
+  p3_localops: p3_initial(256)
+  i: 0
+  as long as i < 256
+    if i >= 48 and i <= 57 or i is 32 or i is 9 or i is 13 or i is 40 or i is 41 or i is 43 or i is 45 or i is 42 or i is 47 or i is 37 or i is 60 or i is 62 or i is 61 or i is 33 or i is 38 or i is 124 or i is 94
+      poke_byte(p3_localops,i,1)
+    i: i + 1
+  return 0
+is_wordc c:
+  return peek_byte(cls,c) is 1
+skip_space q n:
+  i: q
+  as long as i + 8 <= n
+    if peek_i64(src,i) is not 2314885530818453536
+      leave
+    i: i + 8
+  as long as i < n
+    if peek_byte(cls,peek_byte(src,i)) is not 3 
+         return i
+    i: i + 1
+  return i
+word_len q n:
+  i: 0
+  as long as q + i + 8 <= n
+    w: peek_i64(src,q + i)
+    lo: band(w,9187201950435737471)
+    lower: bor(lo,2314885530818453536)
+    letters: band(wrap_sub(bor(lower,9259542123273814144),7016996765293437281),bnot(wrap_add(lower,361700864190383365)))
+    digits: band(wrap_sub(bor(lo,9259542123273814144),3472328296227680304),bnot(wrap_add(lo,5063812098665367110)))
+    underscore: bnot(wrap_add(bxor(lo,6872316419617283935),9187201950435737471))
+    dots: bnot(wrap_add(bxor(lo,3327647950551526958),9187201950435737471))
+    good: band(bor(bor(bor(letters,digits),underscore),dots),bnot(w))
+    wls_stop: band(bnot(good),9259542123273814144)
+    if wls_stop is not 0
+      return i + ctz(wls_stop) / 8
+    i: i + 8
+  as long as q + i < n
+    if peek_byte(cls,peek_byte(src,q + i)) is not 1
+      return i
+    i: i + 1
+  return i
+# Bounded packed compares read only complete chunks in source and literal.
+kw_is q lit n:
+  if q < 0 or q + n > slen
+    return 0
+  i: 0
+  as long as i + 8 <= n
+    if peek_i64(src,q + i) is not peek_i64(lit,i)
+      return 0
+    i: i + 8
+  if i + 4 <= n
+    if peek_i32(src,q + i) is not peek_i32(lit,i)
+      return 0
+    i: i + 4
+  as long as i < n
+    if peek_byte(src,q + i) is not peek_byte(lit,i)
+      return 0
+    i: i + 1
+  if peek_byte(cls,peek_byte(src,q + n)) is 1
+    return 0
+  return 1
+# stmt_at already scanned the token extent. Exact lengths imply the identifier
+# boundary, so a packed keyword id replaces repeated spelling/boundary probes.
+oracle_init:
+  dummy: core_init()
+  dummy: compile_src(0)
+  source_avx: hw_avx2_have()
+  cls: _sov_alloc(256)
+  src: _sov_alloc(4096)
+  dummy: build_classes()
+  dummy: is_wordc(65)
+  dummy: skip_space(0,0)
+  dummy: word_len(0,0)
+  dummy: kw_is(0,"if",2)
+  return 0
+IROP_LABEL: 1
+IROP_ENTER: 2
+IROP_RET: 25
+IROP_ST_LOC: 26
+IROP_LD_LOC: 27
+IROP_ST_GLOB: 28
+IROP_LD_GLOB: 29
+IROP_PARAM: 30
+IROP_CONST_I: 31
+IROP_CONST_F: 32
+IROP_LEA_GLOB: 33
+IROP_LEA_LOC: 34
+IROP_LEA_FN: 35
+IROP_MOV: 36
+IROP_NEG: 37
+IROP_NOT: 38
+IROP_BR: 39
+IROP_JMP: 40
+IROP_CALL: 41
+IROP_INTR: 42
+IROP_SYSCALL: 43
+IROP_CONV: 44
+IROP_PHI: 45
+IROP_MEM_LD: 46
+IROP_MEM_ST: 47
+IROP_FADD: 48
+IROP_FSUB: 49
+IROP_FMUL: 50
+IROP_FDIV: 51
+IROP_FCMP: 52
+IROP_FSQRT: 53
+IROP_F2I: 54
+IROP_I2F: 55
+IROP_FLT: 56
+IROP_FEQ: 57
+IROP_WRITE: 58
+IROP_PRINT: 59
+IROP_PSTR: 60
+IROP_MAX: 60
+F_IFZ: 2
+F_IFNZ: 4
+arena: 0
+ir_base: 0
+ir_vn: 63
+IR_VMAX: 64
+IR_KNOWN_AT: 2048
+P3_CFG_843776: 3072
+IPS_TMP: 4096
+lir_iv_ok: 0
+ips_recfg f n:
+  at: peek_i64(arena,0)
+  poke_i64(arena,8192 + at * 16,f)
+  poke_i64(arena,8192 + at * 16 + 8,n)
+  poke_i64(arena,0,at + 1)
+  lir_iv_ok: 0
+  return 0
+ips_value v:
+  if v > 0
+    if v <= ir_vn + 1
+      if v <= IR_VMAX
+        return peek_i64(arena + IR_KNOWN_AT,v * 8)
+  return 0 - 1
+ips_put base pos w0 w1:
+  poke_i64(base,pos * 16,w0)
+  poke_i64(base,pos * 16 + 8,w1)
+  return pos + 1
+# Pure binary64 rows may be cloned with their exact types and flags. They
+# are never evaluated by the integer constant interpreter. A generic FCMP
+# lacks its source operator, so it remains outside the summary whitelist.
+lir_x_deadbranches f n:
+  ldb_out: 0
+  ldb_changed: 0
+  ldb_i: f
+  as long as ldb_i < n
+    ldb_p: ir_base + ldb_i * 16
+    ldb_w0: peek_i64(ldb_p,0)
+    ldb_w1: peek_i64(ldb_p,8)
+    ldb_keep: 1
+    if band(ldb_w0,255) is IROP_BR
+      ldb_cv: ips_value(band(bshr(ldb_w1,32),16777215))
+      ldb_fl: band(bshr(ldb_w0,16),255)
+      if ldb_cv >= 0 and (ldb_fl is F_IFZ or ldb_fl is F_IFNZ)
+        # The scratch stream is needed only when a branch actually folds.
+        # Materialize the unchanged prefix at the first changed row.
+        if ldb_changed is 0
+          ldb_j: f
+          as long as ldb_j < f
+            ldb_q: ir_base + ldb_j * 16
+            ldb_out: ips_put(arena + IPS_TMP,ldb_out,peek_i64(ldb_q,0),peek_i64(ldb_q,8))
+            ldb_j: ldb_j + 1
+        ldb_taken: 0
+        if ldb_fl is F_IFZ and ldb_cv is 0
+          ldb_taken: 1
+        if ldb_fl is F_IFNZ and ldb_cv is not 0
+          ldb_taken: 1
+        ldb_changed: 1
+        if ldb_taken is 0
+          ldb_keep: 0
+        if not
+          ldb_b: band(bshr(ldb_w0,24),16777215)
+          ldb_w0: IROP_JMP + ldb_b * 16777216
+          ldb_w1: band(bshr(ldb_w1,8),16777215) * 256
+          if ldb_out > 0
+            ldb_prev: arena + IPS_TMP + (ldb_out - 1) * 16
+            ldb_v0: peek_i64(ldb_prev,0)
+            if band(ldb_v0,255) is IROP_LABEL
+              if band(bshr(ldb_v0,24),16777215) is not ldb_b
+                ldb_v1: peek_i64(ldb_prev,8)
+                poke_i64(ldb_prev,0,ldb_w0)
+                poke_i64(ldb_prev,8,ldb_w1)
+                ldb_w0: ldb_v0
+                ldb_w1: ldb_v1
+    if ldb_changed is 1 and ldb_keep is 1
+      ldb_out: ips_put(arena + IPS_TMP,ldb_out,ldb_w0,ldb_w1)
+    ldb_i: ldb_i + 1
+  if ldb_changed is 0
+    return n
+  # An unconditional transfer makes physical fallthrough dead until
+  # the next label; retain every label because it may be an external edge.
+  ldb_i: 0
+  ldb_live: 1
+  ldb_compact: 0
+  as long as ldb_i < ldb_out
+    ldb_src: arena + IPS_TMP + ldb_i * 16
+    ldb_op: band(peek_i64(ldb_src,0),255)
+    if ldb_op is IROP_LABEL
+      ldb_live: 1
+    if ldb_live is 1
+      dummy: ips_put(arena + IPS_TMP,ldb_compact,peek_i64(ldb_src,0),peek_i64(ldb_src,8))
+      ldb_compact: ldb_compact + 1
+    if ldb_op is IROP_JMP or ldb_op is IROP_RET
+      ldb_live: 0
+    ldb_i: ldb_i + 1
+  ldb_out: ldb_compact
+  ldb_i: 0
+  as long as ldb_i < ldb_out
+    poke_i64(ir_base + (f + ldb_i) * 16,0,peek_i64(arena + IPS_TMP,ldb_i * 16))
+    poke_i64(ir_base + (f + ldb_i) * 16,8,peek_i64(arena + IPS_TMP,ldb_i * 16 + 8))
+    ldb_i: ldb_i + 1
+  n: f + ldb_out
+  dummy: ips_recfg(f,n)
+  ldb_out: f
+  ldb_i: f
+  as long as ldb_i < n
+    ldb_p: ir_base + ldb_i * 16
+    ldb_w0: peek_i64(ldb_p,0)
+    ldb_b: band(bshr(ldb_w0,24),16777215)
+    if peek_i32(arena + P3_CFG_843776 + ldb_b * 4,0) is 1
+      poke_i64(ir_base + ldb_out * 16,0,ldb_w0)
+      poke_i64(ir_base + ldb_out * 16,8,peek_i64(ldb_p,8))
+      ldb_out: ldb_out + 1
+    ldb_i: ldb_i + 1
+  dummy: ips_recfg(f,ldb_out)
+  lir_iv_ok: 0
+  return ldb_out
+
+# Reclaim a bounded temporary whose address has exactly one use: strlen.
+# The closed process entry permits no allocator/global/raw-memory observers,
+# and concatenation arguments must be immutable addresses. The allocation
+# and all byte materialization still occur; only its dead lifetime is ended.
+# A single-predecessor, forward-only path makes release execute exactly once
+# per allocation, even when the surrounding counted loop executes repeatedly.
+# A single private local definition can forward the allocation to strlen.
+# All stores/loads and uses are checked by the caller before ending lifetime.
+main:
+  dummy: oracle_init()
+  ir_vn: 63
+  IR_VMAX: 64
+  IR_KNOWN_AT: 2048
+  P3_CFG_843776: 3072
+  IPS_TMP: 4096
+  input: _sov_alloc(12607488)
+  got: 0
+  as long as got < 12607488
+    k: syscall(0,0,input + got,12607488 - got,0,0,0)
+    if k <= 0
+      return 3
+    got: got + k
+  at: 0
+  as long as at < 12607488
+    rec: input + at
+    f: peek_i64(rec,0)
+    n: peek_i64(rec,8)
+    lir_iv_ok: 71
+    arena: rec + 32
+    ir_base: arena + 512
+    result: lir_x_deadbranches(f,n)
+    poke_i64(rec,0,result)
+    poke_i64(rec,8,lir_iv_ok)
+    sent: 0
+    as long as sent < 16416
+      k: syscall(1,1,rec + sent,16416 - sent,0,0,0)
+      if k <= 0
+        return 4
+      sent: sent + k
+    at: at + 16416
+  return 0

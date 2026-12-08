@@ -7,20 +7,17 @@ is one production optimization mode; no noopt control is used for acceptance.
 
 Targets from the master plan:
   hello               <= 4.3 KB        (W^X, PIE, NX preserved)
-  hello (zero data)     1 page         (RX-only image)
+  hello layout         2 PT_LOADs     (RX + sealed data, RELRO)
   use string          <= 2 KB          (needs a runtime-free library)
   use f64            <= 1.5 KB         (needs a runtime-free library)
   self-compile        <= 3.4 ms        (sa class)
   hello compile       <= 0.6 ms
   front end           >= 50 MB/s       (decimal source MB)
 
-What the layout row proves (P4.2, Option B): an image whose stream names no
-runtime helper has exactly one PT_LOAD - read+exec, at file offset 0 - so the
-ELF header, the program headers, the notes, the syscall table and the data all
-ride in the code page: no writable mapping exists, one page is touched, and no
-page is W+X.  An image that does reach the runtime keeps the two-load shape:
-one RW page holding header+data at 0, one RX page of code at 0x1000.  The two
-programs the row builds pin both shapes down.
+The normal hello retains exactly two PT_LOADs: immutable headers/code/literals
+in RX and a separate canary page, seeded then sealed read-only. PT_GNU_RELRO
+records that page. An attempted write must fault. Mutable runtime globals
+retain a separate RW load; no page may have writable/executable aliases.
 
 The module rows intentionally do not call anything from their imports.  They
 pin true `use` DCE: dead module tasks and their runtime edges must disappear.
@@ -40,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers' / 'linux' / 'compiler'
+BACKEND = ROOT / 'compilers' / 'drivers' / 'sovren-backend-linux-x64.pack'
 CORE = ROOT / 'tools' / 'fast' / 'native_core.sov'
 
 # tools/fast/native_core.sov: DAT_AT.  The bytes before it in the first load are
@@ -121,40 +119,68 @@ def case_sizes(tmp):
 
 
 def case_layout(tmp):
-    """P4.2: runtime-free -> one RX load; runtime -> RW page + RX code page."""
-    hello = build(tmp, 'hello', (ROOT / 'tests' / 'hello.sov').read_text())
+    """Two-load hello with enforced sealing, plus working mutable runtime data."""
+    hello = build(tmp, 'hello', (ROOT / 'tests/hello.sov').read_text())
     b = hello.read_bytes()
     loads = elf_loads(b)
-    bad = []
-    if len(loads) != 1:
-        return f'{len(loads)} PT_LOADs in the runtime-free image, want 1'
-    off, va, fsz, flags = loads[0]
-    if (flags & 3) != 1:
-        bad.append(f'runtime-free load flags {flags:#x}, want R+X')
-    if off != 0 or va != 0:
-        bad.append(f'runtime-free load at file {off:#x} va {va:#x}, want 0')
-    if fsz != len(b):
-        bad.append(f'load filesz {fsz} != file size {len(b)}')
-    if fsz <= HDR:
-        bad.append(f'image {fsz} B has no data past the {HDR} B header')
-    # the runtime image keeps header+data in one RW page and code in an RX one
+    if struct.unpack_from('<H', b, 16)[0] != 3:
+        return 'hello is not PIE (ET_DYN)'
+    if len(loads) != 2:
+        return f'{len(loads)} PT_LOADs in hello, want exactly 2'
+    rx = [l for l in loads if l[3] == 5]
+    rw = [l for l in loads if l[3] == 6]
+    if len(rx) != 1 or len(rw) != 1 or rx[0][:2] != (0, 0):
+        return 'hello must have an RX first load and a separate RW initialization load'
+    if rw[0][0] % 4096 or rw[0][1] % 4096:
+        return 'hello data load is not page aligned'
+    if (rx[0][1] + rx[0][2] + 4095) // 4096 > rw[0][1] // 4096:
+        return 'hello RX and RW pages alias'
+    phoff = struct.unpack_from('<Q', b, 32)[0]
+    ent, count = struct.unpack_from('<HH', b, 54)
+    ph = [struct.unpack_from('<IIQQQQQQ', b, phoff+i*ent) for i in range(count)]
+    if not any(p[0] == 0x6474e551 and p[1] == 6 for p in ph):
+        return 'RW nonexecutable GNU_STACK missing'
+    if not any(p[0] == 0x6474e552 and p[1] == 4 and p[3] == rw[0][1]
+               and p[6] >= rw[0][2] for p in ph):
+        return 'canary-page GNU_RELRO missing'
+    # Change a normal canary load into a store to the same address. A sealed
+    # page faults with SIGSEGV before the ordinary canary checker could trap.
+    sites = []
+    for pos in range(HDR, rx[0][2] - 7):
+        if b[pos:pos+3] == bytes.fromhex('488b05'):
+            target = pos + 7 + struct.unpack_from('<i', b, pos+3)[0]
+            if rw[0][1] <= target < rw[0][1]+rw[0][2]:
+                sites.append(pos)
+    if len(sites) != 1:
+        return f'expected one canary load for sealing probe, got {len(sites)}'
+    bad = bytearray(b)
+    bad[sites[0]+1] = 0x89
+    probe = tmp / 'hello-sealed-store'
+    probe.write_bytes(bad)
+    probe.chmod(0o700)
+    r = subprocess.run([probe], capture_output=True, timeout=5)
+    if r.returncode != -11:
+        return f'write to the sealed canary page did not SIGSEGV: {r.returncode}'
+    r = subprocess.run([hello], capture_output=True, timeout=5)
+    if r.returncode != 0:
+        return f'normal hello failed: {r.returncode}'
     rt = build(tmp, 's_runtime', RUNTIME_PROG)
     rloads = elf_loads(rt.read_bytes())
-    rw = [l for l in rloads if (l[3] & 3) == 2]
-    rx = [l for l in rloads if (l[3] & 3) == 1]
-    if len(rw) != 1 or len(rx) != 1:
-        bad.append('runtime image is not one RW and one RX load')
-    else:
-        if rw[0][0] != 0 or rw[0][2] > 4096:
-            bad.append('runtime header+data is not one page at file 0')
-        if rx[0][0] != 4096 or rx[0][1] != 4096:
-            bad.append('runtime code is not at file 0x1000 va 0x1000')
-    if any((l[3] & 3) == 3 for l in loads + rloads):
-        bad.append('a load is both writable and executable')
-    if bad:
-        return '; '.join(bad)
-    return (f'pass rt-free: one RX load, {HDR} B header + {fsz - HDR} B data in '
-            f'one page, 0 RW mappings; runtime: RW page 0 + RX page 0x1000')
+    if len(rloads) != 2 or sorted(l[3] for l in rloads) != [5, 6]:
+        return 'runtime image is not separate RX and RW loads'
+    pages = {}
+    for off, va, size, flags in rloads:
+        if off % 4096 != va % 4096:
+            return 'runtime segment file/virtual alignment mismatch'
+        for page in range(va // 4096, (va+size+4095) // 4096):
+            pages[page] = pages.get(page, 0) | flags
+    if any(flags & 3 == 3 for flags in pages.values()):
+        return 'runtime writable/executable page alias'
+    r = subprocess.run([rt], capture_output=True, timeout=5)
+    if r.returncode != 0 or r.stdout != b'hello\n':
+        return f'runtime data/relocations failed: {r.returncode}, {r.stdout!r}'
+    return (f'pass hello: exactly 2 PT_LOADs, {len(b)} B, PIE/W^X/NX; '
+            'GNU_RELRO canary page sealed against writes; mutable runtime executes')
 
 
 SPEED_REPORT = {}
@@ -186,16 +212,16 @@ def case_speed(tmp):
         rows[name]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
         if name == 'self':
             # Compare the complete deterministic envelope and its raw payload.
-            # Packing remains a measured build stage; do not compare a raw ELF
-            # directly to the shipped compressed in-memory ELF envelope.
+            # The shipped launcher is a separate core; the production compiler
+            # payload is the backend pack built from native_core.sov.
             from pack_compiler import unpack, pack
-            if out.read_bytes() != unpack(CC):
+            if out.read_bytes() != unpack(BACKEND):
                 return 'production self output differs from the shipped raw payload'
             packed = tmp / 'perf-self-packed'
             start = __import__('time').perf_counter_ns()
             receipt = pack(out.read_bytes(), packed)
             packaging_ms = (__import__('time').perf_counter_ns() - start) / 1e6
-            if packed.read_bytes() != CC.read_bytes():
+            if packed.read_bytes() != BACKEND.read_bytes():
                 return 'production deterministic envelope differs from the shipped compiler'
             rows[name]['packaging_ms'] = packaging_ms
             rows[name]['packaged_bytes'] = receipt['bytes']

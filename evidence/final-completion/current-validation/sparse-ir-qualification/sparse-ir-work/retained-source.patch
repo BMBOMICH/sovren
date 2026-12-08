@@ -1,0 +1,30 @@
+--- maintained-before
++++ sparse-ir-work
+@@ -39,7 +39,10 @@
+         lcp_w1: lcp_w1 - bshl(lcp_u1,32)
+         lcp_w1: lcp_w1 + bshl(lcp_b,32)
+         lcp_changed: lcp_changed + 1
+-    poke_i64(lcp_p,8,lcp_w1)
++    # Keep unchanged rows read-only in the copy walk. Only resolved
++    # operands need a store; the chain and change-count rules are unchanged.
++    if lcp_w1 is not peek_i64(lcp_p,8)
++      poke_i64(lcp_p,8,lcp_w1)
+     if lcp_op is IROP_MOV
+       if lcp_d > 0
+         if lcp_d <= lcp_top
+@@ -85,8 +88,13 @@
+     if lrf_op >= 3
+       if lrf_op <= 10
+         lrf_max: 1
+-    lrf_a: lir_x_rng_get(lrf_u0)
+-    lrf_b: lir_x_rng_get(lrf_u1)
++    # Only arithmetic consumers read both nonnegative operand bounds.
++    # Literal, comparison, load and control rows do not consume these facts.
++    lrf_a: 0 - 1
++    lrf_b: 0 - 1
++    if lrf_op is 16 or lrf_op is 18 or lrf_op is 19 or lrf_op is 20 or lrf_op is 22 or lrf_op is 24
++      lrf_a: lir_x_rng_get(lrf_u0)
++      lrf_b: lir_x_rng_get(lrf_u1)
+     if lrf_op is 13
+       lrf_mask: lir_x_imv(lrf_u1)
+       if lrf_mask >= 0

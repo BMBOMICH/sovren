@@ -8,7 +8,7 @@ Replicates main()'s pipeline up to the parse input:
   2. one '# pad line ...' line prepended
   3. pull_uses BFS over `use` lines (whole-module pulls, alias renaming
      for `use name:` binding blocks), chunks prepended in BFS order
-  4. runtime.sov text + the _sov_thread_exit tail prepended (need=1)
+  4. tools/fast/rt.sov text + the _sov_thread_exit tail prepended (need=1)
 
 Provenance: every output line maps to [file, 1-based line].  Renames and
 blanking do not move lines, so err_line-1 from a failed compile indexes
@@ -206,7 +206,7 @@ def assemble(kit, need=True):
 
     out, oprov = [], []
     if need:
-        rtp = os.path.join(ROOT, 'runtime.sov')
+        rtp = os.path.join(ROOT, 'tools', 'fast', 'rt.sov')
         with open(rtp, encoding='utf-8', errors='replace') as f:
             rt = f.read().split('\n')  # raw split: trailing newline -> one empty element
         for i, l in enumerate(rt):

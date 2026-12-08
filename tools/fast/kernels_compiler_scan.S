@@ -678,8 +678,10 @@ k_compiler_locfind:
     movq rax,xmm0
 .Llocal_next:
     inc r9
-    cmp r9,512
-    jae .Llocal_absent
+    /* Probe every bucket exactly once, matching k <= lmsk in the source.
+     * A fixed ceiling can miss a present name in a valid collision chain. */
+    cmp r9,rcx
+    ja .Llocal_absent
     inc rax
     and rax,rcx
     jmp .Llocal_probe

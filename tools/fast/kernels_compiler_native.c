@@ -28,20 +28,23 @@ G(P3_CFG_557056);
 G(P3_CFG_819200);
 G(P3_CFG_843776);
 G(arena); G(ir_base); G(ir_vn); G(IR_VMAX); G(lir_iv_ok); G(loc_n); G(loc_t);
-G(IR_LROW_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
+G(IR_LROW_AT); G(IR_SFORWARD_AT); G(IPS_TMP); G(IPS_FACT); G(IR_KNOWN_AT); G(CONST_PASS);
 G(cfg_base); G(cfg_n); G(NONE32); G(task_id); G(ir_fn_start); G(ir_n);
 G(ir_fail); G(IROP_MAX); G(ir_lab_base); G(ir_side_n); G(ir_fn_clen); G(ir_over);
 G(IR_VDEF_AT); G(IR_VLU_AT); G(IR_ARG_AT); G(IR_ARG_PV); G(CFG_MAX);
 G(lir_iv_t); G(lir_iv_f); G(lir_iv_n); G(lir_iv_v);
 G(IR_VLOC_AT); G(IR_ROCC_AT); G(LIR_REGN); G(lcr_mask); G(lcr_pad);
 G(lir_ip_home); G(lir_ip_hold);
-G(lir_cost_ready); G(lir_cost_first); G(lir_cost_limit);
+G(lir_cost_ready); G(lir_cost_first); G(lir_cost_limit); G(lir_task_atomic);
 extern I sov_lir_x_cnst(I,I);
 extern I sov_lir_x_ivals(I,I);
 extern I sov_lir_x_sr1(I,I,I);
 extern I sov_lir_x_argscan(I,I);
 extern I sov_lir_x_lprom(I,I,I);
 extern I sov_lir_x_pprom(I,I);
+extern I sov_lir_x_atomic_pprom(I,I);
+extern I sov_lir_x_atomic_iprom(I,I);
+extern I sov_lir_x_atomic_callrow(I);
 extern I sov_lir_x_fvals(I,I);
 extern I sov_lir_x_take(I,I,I,I,I);
 extern I sov_lir_x_iprom(I,I);
@@ -58,6 +61,7 @@ static inline __attribute__((always_inline)) int dominates(I a,I b){
   /* Same bounded immediate-dominator walk as lir_x_dominates. */
   if(a<0||a>=cfg_n||b<0||b>=cfg_n)return 0;
   if(r32(arena+P3_CFG_843776,a*4)!=1||r32(arena+P3_CFG_843776,b*4)!=1)return 0;
+  if(a==0||a==b)return 1;
   for(I guard=0;guard<cfg_n;++guard){
     if(a==b)return 1;
     if(b==0||b==NONE32)return 0;
@@ -66,7 +70,7 @@ static inline __attribute__((always_inline)) int dominates(I a,I b){
   return 0;
 }
 I k_compiler_sforward(I f,I n){
-  I table=arena+IR_LROW_AT+131072,top=minimum(loc_n,4096);
+  I table=arena+IR_SFORWARD_AT,top=minimum(loc_n,4096);
   for(I i=0;i<top;++i)w64(table,i*8,0);
   for(I i=f;i<n;++i){
     I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;
@@ -156,12 +160,15 @@ I k_compiler_alloc(I f,I n,I features){
   I top=minimum(ir_vn+1,IR_VMAX);
   for(I i=0;i<=top;++i)w32(arena+IR_VLOC_AT,i*4,0);
   for(I r=0;r<LIR_REGN;++r)w64(arena+IR_ROCC_AT,r*8,0);
-  sov_lir_x_lprom(f,n,features);sov_lir_x_pprom(f,n);sov_lir_x_fvals(f,n);
+  sov_lir_x_lprom(f,n,features);
+  if(lir_task_atomic==1)sov_lir_x_atomic_pprom(f,n);else sov_lir_x_pprom(f,n);
+  if(lir_task_atomic==1){for(I promoted=0;promoted<5;++promoted)if(!sov_lir_x_atomic_iprom(f,n))break;}
+  sov_lir_x_fvals(f,n);
   I nc=f;
-  while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;
+  while(nc<n&&!(lir_task_atomic?sov_lir_x_atomic_callrow(nc):iscall(r64(ir_base+nc*16,0)&255)))++nc;
   I expire=f;
   for(I i=f;i<n;++i){
-    while(nc<i){++nc;while(nc<n&&!iscall(r64(ir_base+nc*16,0)&255))++nc;}
+    while(nc<i){++nc;while(nc<n&&!(lir_task_atomic?sov_lir_x_atomic_callrow(nc):iscall(r64(ir_base+nc*16,0)&255)))++nc;}
     I p=ir_base+i*16;U a=r64(p,0),b=r64(p,8);I op=a&255;
     if(i>=expire){
       expire=n;
@@ -184,7 +191,7 @@ I k_compiler_alloc(I f,I n,I features){
     }
   }
   lir_ip_home=0;lir_ip_hold=0;
-  if(((U)features&((U)1<<61))&&!((U)features&((U)1<<34)))sov_lir_x_iprom(f,n);
+  if(((U)features&((U)1<<61))&&lir_task_atomic==0&&!((U)features&((U)1<<34)))sov_lir_x_iprom(f,n);
   return 0;
 }
 
@@ -349,12 +356,15 @@ I k_compiler_movimm(I value){
   }
   w32(code,clen,47176);clen+=2;w64(code,clen,value);clen+=8;return 0;
 }
+extern I sov_ir_const_seen(I);
+extern I sov_ir_const_note(I,I);
 I k_compiler_consti(I value){
-  I v=-1;
+  I v=sov_ir_const_seen(value);
+  if(v>=0)return v;
   if(value>=0&&value<16777214)v=sov_p3_ir_row(31,TW_I64,0,-2,value,-1,cfg_cur);
   if(v<0){I side=sov_ir_side_add(value);v=sov_p3_ir_row(31,TW_I64,F_SIDE,-2,-1,side,cfg_cur);}
   if(v>=0&&v+1<=IR_VMAX&&value>=0&&value<16777214)w64(arena+IR_KNOWN_AT,(v+1)*8,value);
-  return v;
+  return sov_ir_const_note(value,v);
 }
 I k_compiler_constf(I value){
   I side=sov_ir_side_add(value);
@@ -529,14 +539,26 @@ static inline __attribute__((always_inline)) I compiler_syscall(I nr,I a,I b,I c
 G(psc); G(cls); G(lno); G(LINE_MAX);
 extern I sov_source_lf(I,I,I),sov_quote_span(I,I,I,I),sov_intrinsic_id(I,I);
 static inline __attribute__((always_inline)) I compiler_mark_next(I p,I i,I n){
-  const V16 mask={-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85,-85};
-  const V16 group={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
+  const V16 hash={35,35,35,35,35,35,35,35,35,35,35,35,35,35,35,35};
   const V16 quote={34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34};
+  const V16 single={39,39,39,39,39,39,39,39,39,39,39,39,39,39,39,39};
   const V16 a={97,97,97,97,97,97,97,97,97,97,97,97,97,97,97,97};
+  const V16 c={99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99};
+  const V16 e={101,101,101,101,101,101,101,101,101,101,101,101,101,101,101,101};
+  const V16 r={114,114,114,114,114,114,114,114,114,114,114,114,114,114,114,114};
+  const V16 s={115,115,115,115,115,115,115,115,115,115,115,115,115,115,115,115};
+  const V16 t={116,116,116,116,116,116,116,116,116,116,116,116,116,116,116,116};
+  const V16 w={119,119,119,119,119,119,119,119,119,119,119,119,119,119,119,119};
   const V16 under={95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95};
-  for(;i+16<=n;i+=16){
-    V16 v=*(const V16*)(p+i);
-    V16 hit=((v&mask)==group)|(v==quote)|(v==a)|(v==under);
+  /* A second byte rejects unrelated identifier heads. Retain all quote and
+   * comment events; exact token boundaries and full spellings still decide.
+   * The shifted load needs seventeen available bytes, including at a guard. */
+  for(;i+17<=n;i+=16){
+    V16 v=*(const V16*)(p+i),next=*(const V16*)(p+i+1);
+    V16 hit=(v==hash)|(v==quote)|(v==single)|
+      ((v==under)&((next==s)|(next==r)))|
+      ((v==s)&((next==c)|(next==e)))|
+      ((v==w)&(next==r))|((v==a)&(next==t));
     unsigned bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
     if(bits)return i+__builtin_ctz(bits);
   }
@@ -580,6 +602,15 @@ static inline __attribute__((always_inline)) I compiler_sov_mark(I p,I n){
     }
   }
   return 0;
+}
+
+/* The seed retains the full portable decoder. In an installed compiler the
+ * exact guarded initializer consumes a bounded table sharing immutable text.
+ * Relocations are reapplied on every emission; no translated input is cached. */
+extern I sov_native_installed(void);
+extern I sov_native_init_installed(I);
+I k_compiler_installedinit(void){
+  return sov_native_init_installed(sov_native_installed());
 }
 
 #include "kernels_compiler_algorithms.inc"

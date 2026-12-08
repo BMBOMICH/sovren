@@ -15,7 +15,7 @@ def inventory():
                 (lane, "aes", i) for lane in ("x86", "arm64") for i in range(10)]
 def check_id(lane, cipher, index):
     return f"security-dudect-{lane}-{cipher}-{index:02}"
-def source(cipher, index):
+def cycle_source(cipher, index):
     if cipher == "p256":
         return f"""use p256
 main:
@@ -72,6 +72,26 @@ main:
     return 0
 """
 
+def source(cipher, index, monotonic=False):
+    text = cycle_source(cipher, index)
+    if not monotonic:
+        return text
+    # QEMU's emulated architectural counter can move backwards on a
+    # virtualized host. Use the guest kernel's monotonic clock for this
+    # explicitly emulated screen; native lanes retain hardware cycles.
+    helper = """timing_now timer:
+    unsafe:
+        rc: syscall(113,1,timer,0,0,0,0)
+        if rc is not 0
+            trap()
+        return peek_i64(timer,0) * 1000000000 + peek_i64(timer,8)
+"""
+    text = text.replace("main:\n", "main:\n    timer: _sov_heap_alloc(16)\n", 1)
+    text = text.replace("c1: hw_cycles()", "c1: timing_now(timer)")
+    text = text.replace("c2: hw_cycles()", "c2: timing_now(timer)")
+    return helper + text
+
+
 def aggregate(path, before):
     evidence = json.loads(path.read_bytes())
     if evidence.get("input_sha256") != before or not evidence.get("same_sweep"):
@@ -81,6 +101,7 @@ def aggregate(path, before):
     if set(checks) != expected:
         raise ValueError("all current timing sample processes are required")
     groups = {(lane, cipher): [[], []] for lane in ("x86", "arm64") for cipher in ("p256", "aes")}
+    counters = {key: set() for key in groups}
     bad = []
     for lane, cipher, index in inventory():
         name = check_id(lane, cipher, index)
@@ -89,23 +110,33 @@ def aggregate(path, before):
         if not entry["passed"] or not payload.get("pass_all"):
             bad.append(name)
             continue
-        for cls, cycles in payload["samples"]:
-            groups[lane, cipher][cls].append(cycles)
+        counter = payload.get("timing_counter")
+        unit = payload.get("timing_unit")
+        if (counter, unit) not in (("hw_cycles", "cycles"), ("CLOCK_MONOTONIC", "ns")):
+            raise ValueError("sample has an unknown timing counter or unit: " + name)
+        counters[lane, cipher].add((counter, unit))
+        for cls, elapsed in payload["samples"]:
+            groups[lane, cipher][cls].append(elapsed)
     rows = []
     if bad:
         rows.append(dict(name="complete-current-samples", passed=False, unavailable=bad))
     for (lane, cipher), values in groups.items():
+        units = counters[lane, cipher]
+        if len(units) > 1:
+            raise ValueError("mixed timing counters in " + lane + "-" + cipher)
+        counter, unit = next(iter(units)) if units else (None, None)
         needed = (10 if lane == "x86" else 6) if cipher == "p256" else 1000
         count = list(map(len, values))
         row = dict(name=lane + "-" + cipher, passed=False, samples_per_class=count,
-                   minimum_per_class=needed, threshold_abs_t=4.5)
+                   minimum_per_class=needed, threshold_abs_t=4.5,
+                   timing_counter=counter, timing_unit=unit)
         if min(count) >= needed:
             means = list(map(statistics.mean, values))
             variances = list(map(statistics.variance, values))
             denominator = math.sqrt(sum(v / len(g) for v, g in zip(variances, values)))
             t = (means[0] - means[1]) / denominator if denominator else (
                 0.0 if means[0] == means[1] else math.inf)
-            row.update(mean_cycles=means, welch_t=t if math.isfinite(t) else str(t),
+            row.update(mean_elapsed=means, welch_t=t if math.isfinite(t) else str(t),
                        passed=math.isfinite(t) and abs(t) <= 4.5)
         rows.append(row)
     return rows
@@ -129,12 +160,13 @@ def main():
     if (a.lane, a.cipher, a.index) not in inventory():
         p.error("a valid lane, cipher and sample index are required")
     cpu = min(os.sched_getaffinity(0)); os.sched_setaffinity(0, {cpu})
-    text = source(a.cipher, a.index)
     compiler = ROOT / ("compilers/linux/compiler" if a.lane == "x86"
                        else "compilers/linux/arm64/compiler.arm64")
     import platform
     native_arm = platform.machine().lower() in ("aarch64","arm64")
     runner = [] if a.lane == "x86" or native_arm else ["qemu-aarch64"]
+    monotonic = bool(runner)
+    text = source(a.cipher, a.index, monotonic=monotonic)
     with tempfile.TemporaryDirectory(prefix="sov-timing-sample-") as td:
         src = Path(td) / "sample.sov"; image = Path(td) / "program"
         src.write_text(text)
@@ -154,6 +186,9 @@ def main():
             ok = False
         row = dict(name=check_id(a.lane, a.cipher, a.index), passed=ok, build=build, execute=execution)
     return report("timing-sample", [row], a.output, before, lane=a.lane, cipher=a.cipher,
-                  sample_index=a.index, runner=runner, native_arm64=a.lane == "arm64" and native_arm, samples=samples, pinned_cpu=cpu, source_sha256=sha(text.encode()))
+                  sample_index=a.index, runner=runner, native_arm64=a.lane == "arm64" and native_arm, samples=samples, pinned_cpu=cpu, source_sha256=sha(text.encode()),
+                  timing_counter="CLOCK_MONOTONIC" if monotonic else "hw_cycles",
+                  timing_unit="ns" if monotonic else "cycles",
+                  scope="QEMU timing screen" if monotonic else "native hardware timing screen")
 if __name__ == "__main__":
     raise SystemExit(main())

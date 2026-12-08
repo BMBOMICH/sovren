@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path)
+    ap.add_argument("--compiler", type=Path, default=ROOT / "compilers/linux/compiler")
     a = ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -70,7 +71,7 @@ def main():
                 text = text.replace(function(text, "emit_hex"), "emit_hex p n:\n  return 0\n")
             path, out = t / "probe.sov", t / "probe"
             path.write_text(text)
-            run([ROOT / "compilers/linux/compiler", path, "-o", out, "--unsafe", "--allow-fs"])
+            run([a.compiler.resolve(), path, "-o", out, "--unsafe", "--allow-fs"])
             for signature in signatures:
                 assert (signature in out.read_bytes()) == (lane == "native"), (lane, "native literal selection")
             got = run([out]).stdout
@@ -80,7 +81,7 @@ def main():
             lanes[lane] = dict(emitters=len(cases), offsets=5, state_sha256=hashlib.sha256(got).hexdigest())
     report = dict(passed=True, lanes=lanes,
                   guard="each actual emitter output ends exactly at PROT_NONE; prefix and pre-offset bytes preserved",
-                  compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
+                  compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:
         a.output.write_text(json.dumps(report, indent=2) + "\n")

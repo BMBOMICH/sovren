@@ -6,6 +6,7 @@ import shutil
 import statistics
 from common import ROOT, run, sha
 from goose_arm64 import NAMES
+from goose_twins import qualify as qualify_twins
 
 
 def qualify(compiler, runner, scratch):
@@ -32,10 +33,13 @@ def qualify(compiler, runner, scratch):
                 samples.append(dict(index=index, execute=actual, oracle=oracle,
                     passed=(actual['rc'],actual['stdout'],actual['stderr']) == (0,oracle['stdout'],'') and oracle['rc'] == 0 and not oracle['stderr']))
         passed = len(samples) == 3 and all(r['passed'] for r in samples)
+        language_twins = qualify_twins(name, samples[0]['oracle']['stdout'], repetitions=3) if passed else []
+        passed = passed and len(language_twins)==2 and all(twin['passed'] for twin in language_twins)
         row = dict(name=name, source=source.relative_to(ROOT).as_posix(), source_sha256=sha(source.read_bytes()),
             source_bytes=source.stat().st_size, twin=twin.relative_to(ROOT).as_posix(), twin_sha256=sha(twin.read_bytes()),
             compiler_command=list(map(str, build_command)), twin_command=list(map(str, twin_command)),
-            build=build, twin_build=twin_build, signature=signature, samples=samples, passed=passed,
+            build=build, twin_build=twin_build, signature=signature, samples=samples,
+            language_twins=language_twins, passed=passed,
             scope='Three independent executions per implementation; exact output/exit comparison. QEMU timings remain emulation measurements.')
         if passed:
             row.update(stdout_sha256=sha(samples[0]['execute']['stdout'].encode()),
@@ -43,6 +47,7 @@ def qualify(compiler, runner, scratch):
                 reference_median_ms=1000*statistics.median(r['oracle']['seconds'] for r in samples))
         rows.append(row)
         print(f"{len(rows)}/16 {'PASS' if passed else 'FAIL'} {name}", flush=True)
-    return rows, 16, dict(current_combined_inventory=16, samples_per_implementation=3,
+    return rows, 16, dict(current_combined_inventory=16, language_implementations=48,
+        goose48_passed=all(row['passed'] for row in rows), samples_per_implementation=3,
         reference_host=platform.platform(), reference_compiler=cc,
         limitation='QEMU ARM64 execution is not native hardware qualification or native throughput parity; C twins run on the actual host ISA. No result/build cache is reused.')

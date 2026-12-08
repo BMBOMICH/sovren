@@ -1,0 +1,236 @@
+src: 0
+slen: 4096
+cls: 0
+source_avx: 0
+lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
+core_init:
+  return 0
+compile_src n:
+  return n
+build_classes:
+  i: 0
+  as long as i < 256
+    c: 0
+    if i > 47
+      if i < 58 
+           c: 1
+    if i > 64
+      if i < 91 
+           c: 1
+    if i > 96
+      if i < 123 
+           c: 1
+    if i is 95 or i is 46
+         c: 1
+    if i is 32 
+         c: 3
+    if i is 9 
+         c: 3
+    if i is 13 
+         c: 3
+    if i is 39 
+         c: 7
+    if i is 34 
+         c: 7
+    if i is 35 
+         c: 7
+    if i is 59 
+         c: 7
+    if i is 45 
+         c: 7
+    if i is 10 
+         c: 5
+    poke_byte(cls,i,c)
+    i: i + 1
+  # DCE's local-only integer lexer has one exact byte-class lookup per
+  # operator/decimal byte. Unsupported syntax still uses the full lexer.
+  p3_localops: p3_initial(256)
+  i: 0
+  as long as i < 256
+    if i >= 48 and i <= 57 or i is 32 or i is 9 or i is 13 or i is 40 or i is 41 or i is 43 or i is 45 or i is 42 or i is 47 or i is 37 or i is 60 or i is 62 or i is 61 or i is 33 or i is 38 or i is 124 or i is 94
+      poke_byte(p3_localops,i,1)
+    i: i + 1
+  return 0
+is_wordc c:
+  return peek_byte(cls,c) is 1
+skip_space q n:
+  i: q
+  as long as i + 8 <= n
+    if peek_i64(src,i) is not 2314885530818453536
+      leave
+    i: i + 8
+  as long as i < n
+    if peek_byte(cls,peek_byte(src,i)) is not 3 
+         return i
+    i: i + 1
+  return i
+word_len q n:
+  i: 0
+  as long as q + i + 8 <= n
+    w: peek_i64(src,q + i)
+    lo: band(w,9187201950435737471)
+    lower: bor(lo,2314885530818453536)
+    letters: band(wrap_sub(bor(lower,9259542123273814144),7016996765293437281),bnot(wrap_add(lower,361700864190383365)))
+    digits: band(wrap_sub(bor(lo,9259542123273814144),3472328296227680304),bnot(wrap_add(lo,5063812098665367110)))
+    underscore: bnot(wrap_add(bxor(lo,6872316419617283935),9187201950435737471))
+    dots: bnot(wrap_add(bxor(lo,3327647950551526958),9187201950435737471))
+    good: band(bor(bor(bor(letters,digits),underscore),dots),bnot(w))
+    wls_stop: band(bnot(good),9259542123273814144)
+    if wls_stop is not 0
+      return i + ctz(wls_stop) / 8
+    i: i + 8
+  as long as q + i < n
+    if peek_byte(cls,peek_byte(src,q + i)) is not 1
+      return i
+    i: i + 1
+  return i
+# Bounded packed compares read only complete chunks in source and literal.
+kw_is q lit n:
+  if q < 0 or q + n > slen
+    return 0
+  i: 0
+  as long as i + 8 <= n
+    if peek_i64(src,q + i) is not peek_i64(lit,i)
+      return 0
+    i: i + 8
+  if i + 4 <= n
+    if peek_i32(src,q + i) is not peek_i32(lit,i)
+      return 0
+    i: i + 4
+  as long as i < n
+    if peek_byte(src,q + i) is not peek_byte(lit,i)
+      return 0
+    i: i + 1
+  if peek_byte(cls,peek_byte(src,q + n)) is 1
+    return 0
+  return 1
+# stmt_at already scanned the token extent. Exact lengths imply the identifier
+# boundary, so a packed keyword id replaces repeated spelling/boundary probes.
+oracle_init:
+  dummy: core_init()
+  dummy: compile_src(0)
+  source_avx: hw_avx2_have()
+  cls: _sov_alloc(256)
+  src: _sov_alloc(4096)
+  dummy: build_classes()
+  dummy: is_wordc(65)
+  dummy: skip_space(0,0)
+  dummy: word_len(0,0)
+  dummy: kw_is(0,"if",2)
+  return 0
+arena: 0
+ir_base: 0
+ir_lab_base: 0
+cfg_n: 0
+IR_LROW_AT: 2048
+IROP_LABEL: 1
+IROP_JMP: 39
+IROP_BR: 40
+lir_x_rng_init:
+  poke_i64(arena,0,peek_i64(arena,0) + 1)
+  return 0
+lir_x_ivals f n:
+  poke_i64(arena,8,peek_i64(arena,8) + 1)
+  i: 0
+  as long as i <= cfg_n
+    poke_i64(arena + IR_LROW_AT,i * 8,0)
+    i: i + 1
+  i: f
+  as long as i < n
+    if band(peek_i64(ir_base,i * 16),255) is IROP_LABEL
+      id: band(bshr(peek_i64(ir_base,i * 16 + 8),8),16777215) - ir_lab_base
+      if id >= 1 and id <= cfg_n
+        poke_i64(arena + IR_LROW_AT,id * 8,i)
+    i: i + 1
+  return 0
+lir_x_bc_loop f n head edge:
+  at: peek_i64(arena,24)
+  p: arena + 4096 + at * 32
+  poke_i64(p,0,f)
+  poke_i64(p,8,n)
+  poke_i64(p,16,head)
+  poke_i64(p,24,edge)
+  poke_i64(arena,24,at + 1)
+  return edge - head
+lir_x_rng_fold f n:
+  poke_i64(arena,16,peek_i64(arena,16) + 1)
+  return 0
+lir_x_bce f n features:
+  if n <= f
+    return 0
+  dummy: lir_x_rng_init()
+  lbe_changed: 0
+  # The caller already proved the backward-edge feature during its opcode
+  # walk. Acyclic range folding needs no interval or label-row construction.
+  if band(features,2305843009213693952) is not 0
+    dummy: lir_x_ivals(f,n)
+    lbe_i: f
+    as long as lbe_i < n
+      lbe_p: ir_base + lbe_i * 16
+      lbe_w0: peek_i64(lbe_p,0)
+      lbe_w1: peek_i64(lbe_p,8)
+      lbe_op: band(lbe_w0,255)
+      lbe_t: 0
+      if lbe_op is IROP_JMP
+        lbe_t: band(bshr(lbe_w1,8),16777215)
+      if lbe_op is IROP_BR
+        lbe_t: band(bshr(lbe_w1,8),16777215)
+      if lbe_t > 0
+        lbe_b: lbe_t - ir_lab_base
+        if lbe_b >= 1
+          if lbe_b <= cfg_n
+            lbe_h: peek_i64(arena + IR_LROW_AT,lbe_b * 8)
+            if lbe_h > 0
+              if lbe_h < lbe_i
+                lbe_changed: lir_x_bc_loop(f,n,lbe_h,lbe_i) + lbe_changed
+      lbe_i: lbe_i + 1
+  dummy: lir_x_rng_fold(f,n)
+  return lbe_changed
+# Resolve a nonnegative integer constant through immutable value copies.
+# Wide constants live in the side table and are not IR_KNOWN facts.
+main:
+  dummy: oracle_init()
+  IROP_LABEL: 1
+  IROP_JMP: 39
+  IROP_BR: 40
+  records: _sov_alloc(4227072)
+  got: 0
+  as long as got < 4227072
+    part: syscall(0,0,records + got,4227072 - got,0,0,0)
+    if part <= 0
+      return 4
+    got: got + part
+  at: 0
+  as long as at < 4227072
+    rec: records + at
+    first: peek_i64(rec,0)
+    end: peek_i64(rec,8)
+    cfg_n: peek_i64(rec,16)
+    ir_lab_base: peek_i64(rec,24)
+    arena: rec + 64
+    ir_base: arena + 512
+    poke_i64(arena,0,0)
+    poke_i64(arena,8,0)
+    poke_i64(arena,16,0)
+    poke_i64(arena,24,0)
+    result: lir_x_bce(first,end,peek_i64(rec,56))
+    poke_i64(rec,0,result)
+    poke_i64(rec,8,peek_i64(arena,0))
+    poke_i64(rec,16,peek_i64(arena,8))
+    poke_i64(rec,24,peek_i64(arena,16))
+    poke_i64(rec,32,cfg_n)
+    poke_i64(rec,40,ir_lab_base)
+    poke_i64(rec,48,peek_i64(arena,24))
+    sent: 0
+    as long as sent < 8256
+      part: syscall(1,1,rec + sent,8256 - sent,0,0,0)
+      if part <= 0
+        return 5
+      sent: sent + part
+    at: at + 8256
+  return 0

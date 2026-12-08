@@ -48,7 +48,9 @@ def main():
         case('callee-record-unrelated-heap-observer',helper+entry+'    q: _sov_alloc(8)\n    poke_i64(q,0,77)\n    print peek_i64(q,0)\n','33\n77\n',False)
         case('callee-record-opaque-observer',helper+entry+'    unused: syscall(39,0,0,0,0,0,0)\n','33\n',False)
         case('callee-record-two-calls',helper+entry+'    print record(2)\n','33\n34\n',False)
-        case('callee-record-in-nonentry',helper+'wrap x:\n    return record(x)\nmain argc argv:\n    print wrap(argc)\n    print _sov_span_count()\n','33\n0\n',False)
+        # Raw wrappers have no managed arena retirement. The unpromoted
+        # auxiliary allocation remains registered after either wrapper returns.
+        case('callee-record-in-nonentry',helper+'wrap x:\n    return record(x)\nmain argc argv:\n    print wrap(argc)\n    print _sov_span_count()\n','33\n1\n',False)
         case('callee-record-branch',helper.replace('    return peek_i64','    if x > 1\n        poke_i64(p,0,77)\n    return peek_i64')+entry,'33\n',True)
         case('callee-record-loop',helper.replace('    return peek_i64','    i: 0\n    as long as i < x + 3\n        poke_i64(p,0,peek_i64(p,0) + i)\n        i: i + 1\n    return peek_i64')+entry,'39\n',True)
         case('fallback-entry-retains-heap',base.replace('main argc argv:','#~\nlaunch argc argv:'),'33\n',False)

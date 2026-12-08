@@ -4,11 +4,13 @@ The Windows loader replaces the guard dispatch slot on CFG systems. The default
 stub preserves execution on older kernels. Source task targets are sorted RVAs;
 every VA in the load configuration and guard slots has a DIR64 relocation.
 """
+import re
 from build_shared import replace_task
 
 STUBS='''pe_cfg_check: 0
 pe_cfg_dispatch: 0
 pe_cfg_veh: 0
+pe_cfg_thread: 0
 emit_pe_cfg_stubs:
   pe_cfg_check: clen
   dummy: emit_hex("f30f1efac3",5)
@@ -39,8 +41,8 @@ def instrument(core):
         # Both production bridge variants end at the TLS shim wrapper.
         old='sec_at: tls_start\n'
         assert body.count(old)==2
-        return body.replace(old,old+'    dummy: emit_pe_cfg_stubs()\n',1).replace(
-            '  sec_at: tls_start\n  return 0','  sec_at: tls_start\n  dummy: emit_pe_cfg_stubs()\n  return 0',1)
+        return re.sub(r"(?m)^([ ]*)sec_at: tls_start\n",
+            lambda match: match.group(0) + match.group(1) + "dummy: emit_pe_cfg_stubs()\n", body)
     return replace_task(core,'emit_target_bridge',bridge)+'\n'+STUBS
 
 def writer(body,size):
@@ -73,6 +75,8 @@ def writer(body,size):
       cfg_i: cfg_i + 1
     if pe_cfg_veh > cfg_prev and pe_cfg_veh < cfg_next
       cfg_next: pe_cfg_veh
+    if pe_cfg_thread > cfg_prev and pe_cfg_thread < cfg_next
+      cfg_next: pe_cfg_thread
     if cfg_next is 2147483647
       cfg_next: 0 - 1
     if not

@@ -22,6 +22,22 @@ def inventory():
     names.update("tools/fast/evidence/" + name for name in HISTORICAL)
     names.discard("security/audit/manifest.json")
     names.discard("tools/fast/evidence/P7-2026-11-28.json")
+    # A Windows receipt can be clean in Git while its CRLF checkout bytes
+    # differ from the LF blob CI receives. Refuse to pin that transient form.
+    paths = "\n".join(sorted(names)) + "\n"
+    filtered = subprocess.check_output(
+        ["git", "hash-object", "--stdin-paths"], cwd=ROOT, input=paths.encode(),
+    ).splitlines()
+    raw = subprocess.check_output(
+        ["git", "hash-object", "--no-filters", "--stdin-paths"], cwd=ROOT, input=paths.encode(),
+    ).splitlines()
+    if len(filtered) != len(names) or len(raw) != len(names):
+        raise ValueError("Incomplete Git checkout-byte inventory")
+    drift = [name for name, actual, canonical in zip(sorted(names), raw, filtered)
+             if actual != canonical]
+    if drift:
+        raise ValueError("Noncanonical checkout bytes; normalize line endings before "
+                         "refreshing the audit manifest: " + ", ".join(drift))
     files = {}
     for name in sorted(names):
         path = ROOT / name

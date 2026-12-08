@@ -1,0 +1,35 @@
+--- f3215c7689538841896fed03815a2f140b28e271
++++ lazy-bce-intervals
+@@ -2,7 +2,10 @@
+   if n <= f
+     return 0
+   dummy: lir_x_rng_init()
+-  dummy: lir_x_ivals(f,n)
++  # Interval and label tables are needed only by a backward-edge proof.
++  # Acyclic range folding reads constants and its own freshly cleared bounds.
++  lbe_intervals: 0
++  lbe_label: 0 - 1
+   lbe_changed: 0
+   lbe_i: f
+   as long as lbe_i < n
+@@ -10,12 +13,19 @@
+     lbe_w0: peek_i64(lbe_p,0)
+     lbe_w1: peek_i64(lbe_p,8)
+     lbe_op: band(lbe_w0,255)
++    if lbe_op is IROP_LABEL
++      lbe_here: band(bshr(lbe_w1,8),16777215)
++      if lbe_here > lbe_label
++        lbe_label: lbe_here
+     lbe_t: 0
+     if lbe_op is IROP_JMP
+       lbe_t: band(bshr(lbe_w1,8),16777215)
+     if lbe_op is IROP_BR
+       lbe_t: band(bshr(lbe_w1,8),16777215)
+-    if lbe_t > 0
++    if lbe_t > 0 and lbe_t <= lbe_label
++      if lbe_intervals is 0
++        dummy: lir_x_ivals(f,n)
++        lbe_intervals: 1
+       lbe_b: lbe_t - ir_lab_base
+       if lbe_b >= 1
+         if lbe_b <= cfg_n

@@ -20,24 +20,46 @@ jobs:
     steps:
       - name: Check out the tree
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The kernel oracle compares against a pinned historical revision.
+          fetch-depth: 0
 
       - name: Install fresh gate dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc gcc-aarch64-linux-gnu binutils binutils-aarch64-linux-gnu qemu-user openssl libssl-dev python3 python3-cryptography strace valgrind util-linux
 
-      - name: Wycheproof, dudect, emitted assembly, PKIX and live TLS
+      - name: Qualify maintained ChaCha20 emission
         run: |
           set -euo pipefail
-          git worktree add --detach /tmp/sovren-crypto-acceptance "$GITHUB_SHA"
+          mkdir -p /tmp/sovren-private-chacha
+          compilers/linux/compiler tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g1 --unsafe --allow-fs
+          /tmp/sovren-private-chacha/g1 tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g2 --unsafe --allow-fs
+          /tmp/sovren-private-chacha/g2 tools/fast/native_core.sov -o /tmp/sovren-private-chacha/g3 --unsafe --allow-fs
+          cmp /tmp/sovren-private-chacha/g2 /tmp/sovren-private-chacha/g3
+          sha256sum /tmp/sovren-private-chacha/g2 | tee chacha-private-emission.log
+          python3 -B tools/fast/agent2_chacha8.py --compiler /tmp/sovren-private-chacha/g2 --output chacha-private-kernel.json
+          python3 -B tests/gates/crypto_performance_gate.py chacha20 --compiler /tmp/sovren-private-chacha/g2 | tee -a chacha-private-emission.log
+
+      - name: Wycheproof, dudect, emitted assembly, PKIX and live TLS
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach /tmp/sovren-crypto-acceptance HEAD
           cd /tmp/sovren-crypto-acceptance
+          /usr/bin/python3 -B tools/fast/agent2_chacha8.py --output "$GITHUB_WORKSPACE/chacha-native-kernel.json"
           /usr/bin/python3 -B tools/fast/security_evidence.py --profile crypto --runs 1 --output "$GITHUB_WORKSPACE/R6-ci-evidence.json"
       - name: Retain all 367 bounded gate results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: crypto-tls-acceptance
-          path: R6-ci-evidence.json
+          path: |
+            R6-ci-evidence.json
+            chacha-native-kernel.json
+            chacha-private-kernel.json
+            chacha-private-emission.log
           if-no-files-found: error
 
   linux-arm64:
@@ -49,6 +71,7 @@ jobs:
       - name: Check out the measured sources
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install native timing dependencies
         run: |

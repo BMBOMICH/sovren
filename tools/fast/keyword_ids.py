@@ -74,7 +74,7 @@ def main():
                '      poke_byte(src,4095,0)\n      print word_len(4087,4096)\n'
                '      byte_pos: byte_pos + 1\n    byte_value: byte_value + 1\n')
     for value in range(256):
-        valid = value in b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789'
+        valid = value in b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789.'
         expected += [8 if valid else pos for pos in range(8)]
     source += '  return 0\n'
     with tempfile.TemporaryDirectory(prefix='sov-keyword-ids-') as td:

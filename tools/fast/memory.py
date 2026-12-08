@@ -140,12 +140,19 @@ def case_churn(tmp):
     return f'pass ({churn_ms:.1f} ms, peak RSS {rss} KB, target {TARGET_MS:.0f} ms)'
 
 
+def case_strcat_growth(tmp):
+    from runtime_strcat_growth import qualify
+    report = qualify(CC)
+    return f"pass ({len(report['cases'])} whole-mapping growth cases, {report['assertions']} assertions)"
+
+
 CASES = [
     ('P0.3  out of memory', case_oom),
     ('P0.2  double free', case_double_free),
     ('P0.2  misaligned free', case_misaligned),
     ('P0.2  null free', case_null_free),
     ('P0.8  1M x 32 B churn', case_churn),
+    ('self-append ownership', case_strcat_growth),
 ]
 
 

@@ -183,6 +183,14 @@ int main(void) {
         check_set(n, 0, 1);
         check_copy(n, 0, 0, 1); /* matching page offsets enable the NT path */
     }
+    /* Retain the original 8 MiB controls and also exercise the actual
+       1 MiB copy crossover, including misaligned prefixes and guarded ends. */
+    for (size_t i = 0; i < sizeof delta / sizeof delta[0]; ++i) {
+        size_t n = (size_t)((int64_t)1048576 + delta[i]);
+        check_copy(n, 0, 0, 1);
+        check_copy(n, 29, 29, 0);
+        check_copy(n, 1, 29, 0);
+    }
     check_set(8388608 + 257, 29, 0);
     check_copy(8388608 + 257, 29, 29, 0); /* aligned congruent NT prefix */
     check_copy(8388608 + 257, 1, 29, 0);  /* incongruent ordinary path */
@@ -272,7 +280,7 @@ def main() -> int:
                                     for name, data in actual.items()},
             'embedded_bytes_equal': True,
             'harness': output,
-            'guard_pages': 'leading/trailing PROT_NONE pages; small exhaustive tails, page edges, 8 MiB NT threshold and 128-byte unroll boundaries',
+            'guard_pages': 'leading/trailing PROT_NONE pages; small exhaustive tails, page edges, actual 1 MiB copy crossover, retained 8 MiB controls and 128-byte unroll boundaries',
             'copy_overlap': 'excluded by design; runtime checks overlap before calling the forward-only SIMD kernel',
             'child_limits': 'serial GNU timeout -k 2s 15s; RLIMIT_AS 1 GiB; RLIMIT_CORE 0',
         }

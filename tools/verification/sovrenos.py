@@ -4,6 +4,8 @@ import argparse,hashlib,json,os,re,shutil,struct,subprocess,tempfile
 from pathlib import Path
 from common import ROOT,constrain,pins,report,run
 FIXTURES=ROOT/"tools/verification/fixtures/sovrenos"
+# Names the local kernel imports with `use`; each must resolve to one file.
+KERNEL_LIBRARIES=("khandle", "kdriver", "kirq", "kdisplay", "ksurface", "kusb", "kblock", "kio", "kdefer", "kdma", "kacpi", "kiommu", "kpci", "sovsys_kernel_abi", "kfont8", "sovservice_contracts")
 def h(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def boot_disk(source,kernel,output):
     chunks=re.findall(r'^BT\d: "([0-9a-f]+)"$',source.read_text(),re.M)
@@ -35,10 +37,25 @@ def check(osroot, case="smoke"):
     with tempfile.TemporaryDirectory(prefix="sov-sxe-kernel-") as td:
         d=Path(td)
         for name in inventory["files"]:
-            if name.startswith("kernel/"):
-                target=d/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(osroot/name,target)
+            target=d/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(osroot/name,target)
         patched=run(["patch","--batch","--fuzz=0","-p1","-i",FIXTURES/"local-kernel.patch"],cwd=d)
         assert patched["rc"]==0,patched
+        # The compiler opens `library/<name>.sov` under its working
+        # directory, and the local kernel imports khandle, kdriver, kirq,
+        # kdisplay, ksurface, kusb, kblock, kio, kdefer, kdma, kacpi,
+        # kiommu, kpci, sovsys_kernel_abi, kfont8 and sovservice_contracts.
+        # Use the current project library tree for all sixteen kernel imports.
+        # The archived compiler and its adjacent legacy runtime are separate,
+        # pinned compatibility inputs, staged on ext4 with the kernel sources.
+        # They do not restore the retired runtime at this repository's root.
+        libraries=ROOT/"library"
+        assert libraries.is_dir(),f"no library tree at {libraries}"
+        missing=[name for name in KERNEL_LIBRARIES if not (libraries/(name+".sov")).is_file()]
+        assert not missing,f"library tree lacks {missing}"
+        library_inputs={name:h(libraries/(name+".sov")) for name in KERNEL_LIBRARIES}
+        (d/"library").symlink_to(libraries,target_is_directory=True)
         compiler=ROOT/"compilers/operating-systems/sovrenos/compiler"
         app=d/"smoke.sxe"
         built=run([compiler,FIXTURES/(case+".sov"),"-o",app,"--unsafe"])
@@ -46,8 +63,14 @@ def check(osroot, case="smoke"):
         b=app.read_bytes()
         assert struct.unpack_from("<2Q",b)==(4544595,1),"Not SXE v1"
         kernel=d/"kernel.img"
-        compiled=run([osroot/"toolchain/compiler",d/"kernel/integrated_kernel.sov","--kernel","-o",kernel])
-        assert compiled["rc"]==0,compiled
+        archived=d/"toolchain/compiler"
+        compiled=run([archived,d/"kernel/integrated_kernel.sov","--kernel","-o",kernel],cwd=d)
+        if compiled["rc"]!=0:
+            return dict(id="native-sxe-application",passed=False,
+                reason="pinned archived kernel build failed",
+                archived_compiler_sha256=h(archived),compile=compiled,
+                os_inputs=measured,scope=inventory["scope"],
+                native_hardware_verified=False)
         boot=d/"boot.dsk";volume=d/"package.dsk"
         boot_disk(d/"kernel/build_boot.sov",kernel,boot);package(app,volume)
         result=run(["timeout","-k","2s","8s","qemu-system-x86_64","-machine","pc","-accel","tcg,thread=single","-cpu","qemu64,+rdrand","-m","64M","-smp","1",
@@ -61,13 +84,29 @@ def check(osroot, case="smoke"):
             expected="SOVREN COMMON INTEGRATED KERNEL\n4209\n1\napp.sxe\n1337\n-38\n9 NATIVE PACKAGE EXIT\n"
         return dict(id="native-sxe-application",passed=result["rc"]==99 and result["stdout"]==expected,
             compiler_sha256=h(compiler),app_sha256=h(app),kernel_sha256=h(kernel),boot_disk_sha256=h(boot),
-            os_inputs=measured,patch_sha256=h(FIXTURES/"local-kernel.patch"),result=result,expected_stdout=expected,
+            os_inputs=measured,library_inputs=library_inputs,library_root=str(libraries),
+            patch_sha256=h(FIXTURES/"local-kernel.patch"),result=result,expected_stdout=expected,
             execution="QEMU system emulation, real SovrenOS ring-3 loader/process/int80 service path",
             native_hardware_verified=False,scope=inventory["scope"])
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument("--os-root",type=Path,default=Path(os.environ.get("SOVRENOS_ROOT","/mnt/c/Users/Elxan/Desktop/sovrenos")));ap.add_argument("--case",choices=("smoke","protected","extended-abi"),default="smoke");ap.add_argument("--output",type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("--os-root",type=Path,default=os.environ.get("SOVRENOS_ROOT"));ap.add_argument("--case",choices=("smoke","protected","extended-abi"),default="smoke");ap.add_argument("--output",type=Path);a=ap.parse_args()
     constrain();before=pins()
-    try:row=check(a.os_root,a.case)
+    try:
+        if a.os_root:
+            row=check(a.os_root,a.case)
+        else:
+            # CI and local verification consume the same bounded, individually
+            # pinned compatibility inputs. Every kernel/application build is
+            # fresh in an ext4 temporary directory.
+            from ci_inputs import unpack_sovrenos
+            inventory=json.loads((FIXTURES/"inputs.json").read_bytes())
+            bundle=FIXTURES/inventory["bundle"]["path"]
+            assert h(bundle)==inventory["bundle"]["sha256"],"SovrenOS fixture archive drift"
+            with tempfile.TemporaryDirectory(prefix="sovrenos-inputs-") as td:
+                osroot=Path(td)/"inputs"
+                unpack_sovrenos(bundle,osroot)
+                row=check(osroot,a.case)
+            row["input_bundle_sha256"]=h(bundle)
     except Exception as e:row=dict(id="native-sxe-application",passed=False,error=repr(e))
     return report("sovrenos-local",[row],a.output,before)
 if __name__=="__main__":raise SystemExit(main())

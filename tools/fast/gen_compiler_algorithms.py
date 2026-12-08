@@ -28,7 +28,7 @@ NAMES = ["p3_id_hash", "p3_ir_row", "p3_sym_probe", "source_parens", "p3_mod_ind
          "native_reloc", "native_graphref", "native_body", "native_one",
          "native_callfix", "native_add", "emit_compiler_native", "native_entryid", "native_ref", "native_gslot", "native_dependency", "native_span_reset", "native_spanok", "native_graphdata", "emit_hex"]
 NAMES += ['lir_x_vdag_base', 'lir_x_vdag_mem', 'lir_x_vdag_node', 'lir_x_vdag_alloc', 'lir_x_vdag_match', 'lir_x_vdag_slot', 'lir_x_vdag_stack', 'lir_x_vdag_saved', 'lir_x_vdag_get', 'lir_x_vdag_exit', 'lir_x_vdag_operand', 'lir_x_vdag_emit']
-NAMES += ["lir_x_udimm"]
+NAMES += ["lir_x_udimm", "p3_text_return", "p3_text_finish"]
 # Additional bounded integer pass drivers retain their source implementations.
 NAMES += ["dce_runtime_roots", "cfg_new", "cfg_edge", "cfg_rpo", "cfg_dom", "cfg_inter",
           "cfg_reset", "cfg_leave", "cfg_intervals", "cfg_need_iv",
@@ -144,19 +144,35 @@ NAMES += ['p3_resolve', 'p3_value_len', 'p3_name_len', 'p3_prelude_word', 'text_
 # Native fallback coverage for retained integer parser, optimizer, and emitter
 # tasks. Each template uses the same exact body and dependency guards.
 NAMES += ['af_await', 'af_call', 'af_close', 'af_complete', 'af_count_patch', 'af_entry', 'af_handle', 'af_poll', 'af_scan', 'af_suspend', 'af_yield', 'bounds_validate', 'buf_append_globals_ok', 'buf_append_source_ok', 'count_bytes_globals_ok', 'count_bytes_source_ok', 'definite_assignment', 'diag_remap', 'diag_span_add', 'diag_warn_scan', 'diag_warning', 'div_auto', 'emit_print_direct', 'emit_rt_small', 'ewrite', 'ex_check', 'ex_defer_call', 'ex_edge', 'ex_epilogue', 'ex_except', 'ex_jump', 'ex_raise', 'ex_route', 'ex_scan', 'ex_target', 'ex_tls_decl', 'ex_tls_load', 'ex_tls_store', 'ex_try', 'ex_verify', 'fb_add', 'fb_cmp', 'fb_half', 'fb_mul', 'fb_sub', 'ff_call', 'ff_callback', 'ff_decl', 'ff_enter', 'ff_finish', 'ff_header', 'ff_leave', 'ff_runtime', 'ff_runtime_one', 'ff_space', 'ff_string', 'ff_tag', 'ff_thread_address', 'ff_thread_calls', 'ff_xmm', 'fmap', 'fwd_once', 'ge_call', 'ge_header', 'ge_instance', 'ge_line', 'ge_owner', 'ge_payload', 'ge_type', 'gp_atom', 'gp_call', 'gp_close', 'gp_dce', 'gp_emit', 'gp_expr', 'gp_header', 'gp_impl', 'gp_line', 'gp_method', 'gp_node', 'gp_pattern', 'gp_post', 'gp_question', 'gp_resolve', 'gp_sum_atom', 'gp_sum_emit', 'gp_var', 'hot_fix_task', 'ips_ce', 'ips_harg', 'ips_hloop', 'ips_hoist', 'ips_hpure', 'ips_record_entry', 'ips_record_summary', 'ir_meta_grow', 'is_sov', 'is_sp', 'is_wordc', 'it_new', 'it_next', 'jns_f', 'kind_of', 'kw_is', 'legacy_apply_op', 'legacy_do_call', 'line_end', 'lir_x_abi', 'lir_x_aconst', 'lir_x_acvalue', 'lir_x_affine', 'lir_x_bc_stride', 'lir_x_bl_inv', 'lir_x_breadth_licm', 'lir_x_callargs', 'lir_x_callstores', 'lir_x_checked_load', 'lir_x_checked_store', 'lir_x_cold_overflow', 'lir_x_coldblocks', 'lir_x_deadbranches', 'lir_x_defs', 'lir_x_entry_leaf', 'lir_x_entry_path', 'lir_x_frame_compact', 'lir_x_gvn_flow', 'lir_x_gvn_h', 'lir_x_gvn_same', 'lir_x_hoist', 'lir_x_hread', 'lir_x_hregion', 'lir_x_leaf_value', 'lir_x_mdisp', 'lir_x_memdisp', 'lir_x_overstores', 'lir_x_path_get', 'lir_x_path_keep', 'lir_x_path_try', 'lir_x_path_value', 'lir_x_pure', 'lir_x_record', 'lir_x_record_flow', 'lir_x_record_set', 'lir_x_records', 'lir_x_textlife', 'lir_x_ucopy', 'lir_x_umark', 'lir_x_unroll_tail', 'lir_x_vec_byte', 'lir_x_vec_code12', 'lir_x_vec_code13', 'lir_x_vec_code14', 'lir_x_vec_linear', 'lir_x_vec_slice', 'lir_x_vec_small', 'loc_hash', 'native_b64val', 'nt_chan', 'nt_edge', 'nt_foreign', 'nt_global', 'nt_hot_offset', 'nt_hot_tls', 'nt_join', 'nt_maybe', 'nt_recv', 'nt_scan', 'nt_send', 'nt_spawn', 'nt_start', 'nt_verify', 'num_into_globals_ok', 'num_into_source_ok', 'p3_alias_add', 'p3_batch_begin', 'p3_batch_exit', 'p3_batch_skip', 'p3_batch_wait', 'p3_block_room', 'p3_calls_room', 'p3_cfg_edges', 'p3_cfg_room', 'p3_code_room', 'p3_data_room', 'p3_dce_edge_room', 'p3_dce_findat', 'p3_dce_params', 'p3_dce_slot', 'p3_dep', 'p3_diag_owner', 'p3_emit_front_hot', 'p3_emit_sym_hot', 'p3_enum_room', 'p3_expand_room', 'p3_export_add', 'p3_external', 'p3_fields_room', 'p3_file_room', 'p3_fx_room', 'p3_heap_add', 'p3_heap_pop', 'p3_initial', 'p3_io', 'p3_ir_room', 'p3_ir_side_room', 'p3_job_at', 'p3_job_begin', 'p3_job_cpu', 'p3_job_cpu_restore', 'p3_job_done', 'p3_job_inside', 'p3_job_link', 'p3_job_link_copy', 'p3_job_map', 'p3_job_spawn', 'p3_job_wait', 'p3_loc_find', 'p3_loc_room', 'p3_local_update', 'p3_many_call', 'p3_mod_declare', 'p3_oom', 'p3_packed', 'p3_path_add', 'p3_path_find', 'p3_print_room', 'p3_ptr_hash', 'p3_pure_end', 'p3_region', 'p3_result_map', 'p3_rf_room', 'p3_signature', 'p3_source_check', 'p3_source_copy', 'p3_source_map', 'p3_span_add', 'p3_use_closure', 'p3_worker_word', 'prepare_output', 'quote_end', 'raw_analyze', 'raw_builtin', 'raw_check', 'raw_node', 'raw_required', 'raw_safe', 'report', 'run_image_fd', 'same_input_inode', 'scv_binary', 'scv_bound', 'scv_operand', 'scv_push', 'scv_store', 'sec_analyze', 'sec_body', 'sec_expr', 'sec_fresh', 'sec_local', 'sec_node', 'sec_pure', 'sec_set', 'sec_value', 'sec_walk', 'set_kind', 'set_val', 'skip_space', 'st_immutable', 'startup_exec', 'str_eq', 'str_eq_n', 'tx_access', 'tx_argument', 'tx_array', 'tx_binary', 'tx_bind_arm', 'tx_capture_reg', 'tx_closure', 'tx_construct', 'tx_convert', 'tx_error', 'tx_field', 'tx_fn', 'tx_fn_target', 'tx_fn_type', 'tx_forever', 'tx_has_struct', 'tx_hidden', 'tx_invoke', 'tx_isarray', 'tx_jcc', 'tx_load', 'tx_owned', 'tx_param_add', 'tx_param_type', 'tx_pop', 'tx_postfix', 'tx_print_u64', 'tx_print_utf8', 'tx_publish_local', 'tx_push', 'tx_question', 'tx_range', 'tx_read_inner', 'tx_read_type', 'tx_region_bind', 'tx_repeat', 'tx_reserved', 'tx_return_check', 'tx_round', 'tx_runtime', 'tx_runtime_call', 'tx_scalar', 'tx_scope_allowed', 'tx_size', 'tx_slice', 'tx_store', 'tx_struct_field', 'tx_struct_open', 'tx_sum', 'tx_sum_schema', 'tx_type_end', 'tx_utf8', 'tx_utf8_index', 'tx_verify_calls', 'tx_write', 'val_of', 'word_len', 'xexec', 'z1_entry_ir', 'z1_write_image', 'z1_zero_return']
+NAMES += ["native_init_installed"]
+NAMES += ["ir_const_seen", "ir_const_note", "ir_const_hoist"]
+
 INLINE = ("native_b64val", "is_wordc", "kind_of", "val_of", "set_val", "set_kind",
           "is_sov", "lir_x_defs", "lir_x_reads", "lir_x_pure",
           "lir_x_lreg", "lir_x_vreg", "lir_x_lhom", "lir_x_xhom",
-          "skip_space", "kw_is", "word_len", "safe_checks", "nt_hot_offset", "lir_x_commutative")
+          "skip_space", "kw_is", "word_len", "line_end", "safe_checks", "nt_hot_offset", "lir_x_commutative")
 
 # Keep frequently nested frontend and relocation work in one native walk.
 # Every inlined retained body remains part of the caller's transitive guards.
 EXTRA_INLINE = ("str_eq", "kw_at", "dce_spaces", "dce_mix", "native_hex",
-                "line_end", "source_maybe_sugar", "dce_fact", "has_rt_word",
+                "source_maybe_sugar", "dce_fact", "has_rt_word",
                 "p3_dce_slot", "p3_dce_findat", "p3_dce_putat", "p3_dce_word", "dce_add", "is_sp",
                 "intrinsic_id", "p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "loc_hash", "p3_prelude_word")
+# Keep these short raw-safety predicates within their native caller. Their
+# retained source/dependency guards still qualify the complete generated body.
+EXTRA_INLINE += ("str_eq_n", "native_ref", "native_gslot", "p3_line_room",
+                 "p3_source_discard", "p3_ir_room", "p3_ir_row")
+EXTRA_INLINE += ("lir_x_stimm", "p3_worker_word", "raw_builtin")
+# A reference walk repeatedly probes locals and recognizes local updates.
+# Keep those exact retained bodies inside the walk with transitive guards.
+EXTRA_INLINE += ("p3_local_update", "p3_loc_find", "p3_index_line")
 SPECIAL_INLINE = {
-    "p3_mod_refs": ("p3_prelude_word",),
+    "str_eq_n": ("str_eq",),
+    "raw_safe": ("str_eq_n",),
+    "raw_builtin": ("str_eq_n", "str_eq"),
+    "raw_node": ("p3_dce_slot", "str_eq"),
+    "p3_mod_refs": ("p3_prelude_word", "p3_worker_word", "p3_local_update", "p3_loc_find", "raw_builtin", "str_eq_n"),
+    "p3_local_update": ("p3_loc_find",),
     "p3_sym_probe": ("p3_ptr_hash", "p3_shard", "p3_scope_hash", "p3_signature", "p3_id_hash", "str_eq"),
     "p3_loc_find": ("loc_hash", "str_eq"),
     "p3_scope_hash": ("p3_id_hash",),
@@ -174,14 +190,30 @@ SPECIAL_INLINE = {
     "p3_dce_putat": ("str_eq",),
     "p3_dce_word": ("dce_mix",),
     "p3_dce_slot": ("dce_mix",),
-    "native_reloc": ("native_hex",),
+    "native_reloc": ("native_hex", "native_ref", "native_gslot"),
+    "p3_ir_row": ("p3_ir_room",),
     "native_body": ("str_eq",),
     "native_spanok": ("line_end",),
 }
 
+
+# Fuse the checked row builder into its compact constructors. The complete
+# retained row-builder/growth bodies remain transitive source guards.
+NAMES += ["definite_assignment_fast"]
+SPECIAL_INLINE["lower_ir_x64"] = (*SPECIAL_INLINE.get("lower_ir_x64", ()), "lir_x_stimm")
+
+for _constructor in ("ir_const_i", "ir_const_f", "ir_rec_bin2", "ir_rec_un",
+                     "ir_br_pend", "ld_lod", "st_lod", "st_abs", "ld_abs",
+                     "ir_mem2", "ir_mem3", "ir_mem4", "ir_call_rec"):
+    SPECIAL_INLINE[_constructor] = (*SPECIAL_INLINE.get(_constructor, ()), "p3_ir_row")
+
 PREC = {"or":1,"and":2,"=":3,"is":3,"!=":3,"<":3,">":3,"<=":3,">=":3,
         "|":4,"^":5,"&":6,"<<":7,">>":7,"+":8,"-":8,"*":9,"/":9,"%":9}
 TOKEN = re.compile(r'\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*|[0-9]+|!=|<=|>=|<<|>>|[^\s])')
+
+# Inline atomics use the normal effectful call rows and register allocator.
+ATOMIC_NAMES = ('lir_x_hasatomic', 'lir_x_atomic_pprom', 'lir_x_atomic_iprom', 'lir_x_ipupdate', 'lir_x_atomic_name', 'lir_x_atomic_emit', 'lir_x_atomic_ipval', 'lir_x_atomic_callrow', 'lir_x_relax')
+NAMES += ATOMIC_NAMES
 
 class Lower:
     def __init__(self, globals, signatures):
@@ -357,10 +389,12 @@ class Lower:
             result = c_kernel("intrinsic_id", INTRINSICS)
         if name == "sov_mark":
             result = "I k_compiler_auto_sov_mark(I p,I n){return compiler_sov_mark(p,n);}"
+        if name == "root_runtime_words":
+            result = (ROOT / "kernels_compiler_runtime_words.inc").read_text()
         if name == "source_parens":
             result = (ROOT / "kernels_compiler_parens.inc").read_text()
         if name == "source_lines":
-            self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard"))
+            self.dependencies[name].update(("source_parens", "p3_line_room", "p3_source_discard", "p3_index_line"))
             # The maintained walk fuses the exact LF and sugar-candidate scans.
             # Lowering above already collected callback and inline dependencies.
             result = (ROOT / "kernels_compiler_lines.inc").read_text()
@@ -388,6 +422,8 @@ class Lower:
   I tail=compiler_scalar_b64(p+consumed,n-consumed,out+written,cap-written);
   return tail<0?tail:written+tail;
 }"""
+        if name in ("p3_mod_refs", "p3_sym_probe", "root_runtime_words"):
+            result = result.replace("I k_compiler_auto_", '__attribute__((optimize("O2"))) I k_compiler_auto_', 1)
         return result
 
 def generate_with_dependencies():

@@ -24,7 +24,15 @@ import rehost_arm64
 VERIFY_ONLY = False
 def promote(source, destination):
     if VERIFY_ONLY:
-        assert destination.is_file() and source.read_bytes() == destination.read_bytes(), ("stale shipped driver", str(destination))
+        # The installed target is a pack launcher. Reproduction compares its
+        # current native engine with the indexed pack for that target.
+        from driver_packs import verify_index, PACKS
+        relative = destination.relative_to(ROOT).as_posix()
+        rows = [row for row in verify_index()['packs']
+                if row['host'] == 'linux-x64' and row.get('original_entry') == relative]
+        expected = PACKS / rows[0]['file'] if rows else destination
+        assert len(rows) <= 1, ("ambiguous driver pack", relative)
+        assert expected.is_file() and source.read_bytes() == expected.read_bytes(), ("stale shipped driver", str(expected))
         return
     shutil.copy2(source, destination)
 
@@ -37,9 +45,9 @@ def run(args, **kwargs):
         raise AssertionError((list(map(str, args)), p.returncode, p.stdout[-800:], p.stderr[-800:]))
     return p
 
-def elf(path, machine):
+def elf(path, machine, etype=3):
     b = path.read_bytes()
-    assert b[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", b, 16) == (3, machine)
+    assert b[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", b, 16) == (etype, machine)
     phoff = struct.unpack_from("<Q", b, 32)[0]
     phsize, count = struct.unpack_from("<HH", b, 54)
     headers = [struct.unpack_from("<IIQQQQQQ", b, phoff + i * phsize) for i in range(count)]
@@ -54,7 +62,7 @@ def elf(path, machine):
             page_flags[page] = page_flags.get(page, 0) | p[1]
     assert all(flags & 3 != 3 for flags in page_flags.values()), "W/X alias page"
     return {"bytes": len(b), "sha256": sha(b), "machine": machine, "osabi": b[7],
-            "pie": True, "wx": True, "nx_stack": True}
+            "pie": etype == 3, "wx": True, "nx_stack": True}
 
 def core(d):
     compiler = ROOT / "compilers/linux/compiler"
@@ -62,7 +70,7 @@ def core(d):
     previous = compiler
     for i in range(2):
         out = d / ("compiler-" + str(i))
-        run([previous, ROOT / "tools/fast/native_core.sov", "-o", out, "--unsafe", "--allow-fs"])
+        run([previous, ROOT / "tools/fast/core_driver.sov", "-o", out, "--unsafe", "--allow-fs", "--driver-core"])
         generations.append(out.read_bytes())
         previous = out
     import pack_compiler
@@ -73,6 +81,14 @@ def core(d):
     pack_compiler.pack(generations[0], packed)
     assert packed.read_bytes() == compiler.read_bytes()
     assert compiler.stat().st_size <= 100000
+    # The full backend pack is the second fixed point: the shipped pack must
+    # rebuild native_core.sov into the identical complete envelope.
+    backend_pack = ROOT / "compilers/drivers/sovren-backend-linux-x64.pack"
+    raw = d / "backend.raw"
+    run([backend_pack, ROOT / "tools/fast/native_core.sov", "-o", raw, "--unsafe", "--allow-fs"])
+    repacked = d / "backend"
+    pack_compiler.pack(raw.read_bytes(), repacked)
+    assert repacked.read_bytes() == backend_pack.read_bytes(), "stale shipped backend pack"
     sizes = {}
     for name, source, expected in (("empty", "main:\n    return 0\n", b""),
                                    ("hello", "main:\n    print 42\n    return 0\n", b"42\n"),
@@ -137,7 +153,9 @@ def shared(d):
 
 def foreign(d, target):
     driver, out = d / "compiler", d / "hello"
-    row = build_foreign.build(target, driver)
+    # Shipped engines use the canonical target runtime path and retain their
+    # transformed source. Reproduce that exact builder configuration in scratch.
+    row = build_foreign.build(target, driver, d / "compiler.sov")
     run([driver, ROOT / "tools/fast/fixtures/rollout_hello.sov", "-o", out])
     if target == "sovrenos":
         b = out.read_bytes()
@@ -152,7 +170,8 @@ def foreign(d, target):
         image = dict(format="SXE", version=version, entry=entry,
                      segments=segments, bytes=len(b), sha256=sha(b))
     else:
-        image = elf(out, 62)
+        # The pinned Redox exec loader accepts static ET_EXEC, not ET_DYN.
+        image = elf(out, 62, 2 if target == "redox" else 3)
         assert image["osabi"] == build_foreign.OSABI[target]
     destination = ROOT / "compilers/operating-systems" / target / "compiler"
     promote(driver, destination)
@@ -173,15 +192,19 @@ def pe(d, export_dir):
         pe = struct.unpack_from("<I", b, 60)[0]
         opt = pe + 24
         assert b[:2] == b"MZ" and b[pe:pe + 4] == b"PE\0\0"
-        assert struct.unpack_from("<H", b, opt + 70)[0] == 0x160
+        assert struct.unpack_from("<H", b, opt + 70)[0] & 0x4160 == 0x4160
+        load_rva, load_bytes = struct.unpack_from("<II", b, opt + 112 + 10 * 8)
+        reloc_rva, reloc_bytes = struct.unpack_from("<II", b, opt + 112 + 5 * 8)
+        assert load_rva and load_bytes, "CFG requires a load-config directory"
+        assert reloc_rva and reloc_bytes, "ASLR requires base relocations"
         n = struct.unpack_from("<H", b, pe + 6)[0]
         for i in range(n):
             chars = struct.unpack_from("<I", b, opt + 240 + i * 40 + 36)[0]
             assert chars & 0xa0000000 != 0xa0000000
         assert b"SystemFunction036\0" in b
-        assert struct.unpack_from("<II", b, opt + 152)[1] == 12
+        assert struct.unpack_from("<II", b, opt + 152)[1] >= 12
         if name == "hello":
-            assert len(b) <= 2048
+            assert len(b) <= 4096
         outputs[name] = {"bytes": len(b), "sha256": sha(b), "dll_characteristics": "0x160"}
         if export_dir:
             export_dir.mkdir(parents=True, exist_ok=True)

@@ -71,7 +71,7 @@ def fixture(core):
                     rng.randrange(8),rng.randrange(8),rng.randrange(8),rng.randrange(8))
             records+=struct.pack("<12Q",*header)+low
     fields=set(re.findall(r"\bG\((\w+)\)",(ROOT/"tools/fast/kernels_compiler_native.c").read_text()))-{"name"}
-    values=dict(IR_VMAX=63,IR_LROW_AT=720000,P3_LROW_SLOTS=851072,IPS_TMP=16384,IPS_FACT=24576,
+    values=dict(IR_VMAX=63,IR_LROW_AT=716800,IR_SFORWARD_AT=901120,P3_LROW_SLOTS=901120,IPS_TMP=16384,IPS_FACT=24576,
                 IR_KNOWN_AT=65024,IR_VDEF_AT=65536,IR_VLU_AT=66048,
                 IR_VLOC_AT=66560,IR_ROCC_AT=67072,LIR_REGN=9,NONE32=0xffffffff,
                 CONST_PASS=1,CFG_MAX=2048,
@@ -83,10 +83,10 @@ def fixture(core):
     fields -= set(re.findall(r"^([A-Za-z_]\w*): [^\n]*$",text,re.M))
     text+="".join(f"{name}: {value}\n" for name,value in values.items() if (name.startswith("IROP_") or name=="P3_LROW_SLOTS") and name not in fields)
     text+="".join(f"{name}: {values.get(name,0)}\n" for name in sorted(fields))
-    text+="mock: 0\n"
+    text+="mock: 0\natomic_prom_step: 0\n"
     text+="".join(re.sub(r"^[A-Za-z_]\w*: [^\n]*\n","",function(core,name),flags=re.M) for name in
                   ("lir_x_dominates","lir_x_defs","lir_x_iscall",
-                   "lir_x_sforward","lir_x_bforward","lir_x_sr","lir_x_alloc"))
+                   "lir_x_sforward","lir_x_bforward","lir_x_sr","lir_x_alloc","lir_x_atomic_callrow"))
     text+="""mock_log tag a b c d e:
   if mock < 64
     p: arena + 512 + mock * 48
@@ -108,6 +108,20 @@ lir_x_lprom f n bits:
   return mock_log(4,f,n,bits,0,0)
 lir_x_pprom f n:
   return mock_log(9,f,n,0,0,0)
+lir_x_atomic_pprom f n:
+  return mock_log(10,f,n,0,0,0)
+lir_x_atomic_iprom f n:
+  atomic_prom_step: atomic_prom_step + 1
+  lir_ip_home: 7
+  lir_ip_hold: 11
+  dummy: mock_log(11,f,n,atomic_prom_step,0,0)
+  if atomic_prom_step <= f % 6
+    return 1
+  return 0
+lir_x_atomic_name id pk:
+  if id >= 0 and id % 2 is 0 and pk % 2 is 0
+    return 1
+  return 0
 lir_x_fvals f n:
   return mock_log(5,f,n,0,0,0)
 lir_x_take i d end n nc:
@@ -124,13 +138,17 @@ lir_x_sr1 i word kind:
 """
     text+="""main:
   dummy: oracle_init()
-  # The maintained native sforward uses IR_LROW_AT plus 131072.
-  # Keep that descriptor live when the retained body uses P3_LROW_SLOTS.
-  if IR_LROW_AT + 131072 is not P3_LROW_SLOTS
+  # Source and native forwarding share their own exact slot region. A moved
+  # label descriptor must not redirect that scratch into another allocation.
+  if IR_SFORWARD_AT is not P3_LROW_SLOTS
     return 6
   arena: syscall(9,0,1048576,3,34,0 - 1,0)
   if arena < 0
     return 3
+  # The obsolete label-relative address is a guard page: native templates
+  # that still derive scratch from IR_LROW_AT fail before comparison.
+  if syscall(10,arena + IR_LROW_AT + 131072,4096,0,0,0,0) is not 0
+    return 7
   ir_base: arena + 4096
   loc_t: arena + 67584
   cfg_base: arena + 131072
@@ -155,6 +173,8 @@ lir_x_sr1 i word kind:
     lir_sr_scale: peek_i64(rec,80)
     lir_sr_guard: peek_i64(rec,88)
     ir_n: n
+    lir_task_atomic: band(lir_iv_ok,1)
+    atomic_prom_step: 0
     mock: 0
     i: 0
 """
@@ -211,27 +231,32 @@ def main():
     kernels=compile_kernels();outputs={};lanes={}
     with tempfile.TemporaryDirectory(prefix="sov-native-state-") as td:
         t=Path(td)
-        for lane in ("source","native"):
+        for lane in ("source","native","bootstrap"):
             src,out=t/(lane+".sov"),t/lane
-            src.write_text(source if lane=="native" else source.replace("compile_src","probe_compile"))
-            run([a.compiler,src,"-o",out,"--unsafe","--allow-fs"])
-            for key in ("sforward","bforward","sr","alloc"):
-                data,relocs=kernels[key]
-                assert (longest_signature(data,relocs) in out.read_bytes())==(lane=="native"),(lane,key,"missing native body")
+            src.write_text(source.replace("compile_src","probe_compile") if lane=="source" else source)
+            # A retained seed may select an older native body. The protected
+            # label-relative scratch page must also hold for that first build.
+            cc=ROOT/"compilers/linux/compiler" if lane=="bootstrap" else a.compiler
+            run([cc,src,"-o",out,"--unsafe","--allow-fs"])
+            if lane!="bootstrap":
+                for key in ("sforward","bforward","sr","alloc"):
+                    data,relocs=kernels[key]
+                    assert (longest_signature(data,relocs) in out.read_bytes())==(lane=="native"),(lane,key,"missing native body")
             result=run([out],payload)
             outputs[lane]=result.stdout
             assert len(result.stdout)==256*LOW,(lane,len(result.stdout))
             lanes[lane]=dict(bytes=len(result.stdout),sha256=hashlib.sha256(result.stdout).hexdigest())
-        if outputs["source"]!=outputs["native"]:
-            for i,(x,y) in enumerate(zip(outputs["source"],outputs["native"])):
-                if x!=y:
-                    case,offset=divmod(i,LOW)
-                    raise AssertionError(("native state mismatch","kind",case//64,"case",case%64,"offset",offset,"source",x,"native",y))
+        for lane in ("native","bootstrap"):
+            if outputs["source"]!=outputs[lane]:
+                for i,(x,y) in enumerate(zip(outputs["source"],outputs[lane])):
+                    if x!=y:
+                        case,offset=divmod(i,LOW)
+                        raise AssertionError(("native state mismatch",lane,"kind",case//64,"case",case%64,"offset",offset,"source",x,"actual",y))
     result=dict(passed=True,cases=256,lanes=lanes,callbacks="ordered ABI arguments and observable state",
                 source_sha256=hashlib.sha256(core.encode()).hexdigest(),
                 compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest())
     if a.output:a.output.write_text(json.dumps(result,indent=2)+"\n")
-    print("256 complete-state source/native pass cases; 18 MiB compared in each lane")
+    print("256 complete-state source/native/bootstrap pass cases; 18 MiB compared in each lane")
 
 if __name__=="__main__":
     main()

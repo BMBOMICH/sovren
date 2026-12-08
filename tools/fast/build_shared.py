@@ -55,36 +55,54 @@ shared_dynamic dsz:
 """
 
 def shared_source(core):
+    compact = "# Compact W^X layout:" in core
     # The Linux process-exit stub is not a target ABI or a shared object.
-    core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
+    # The canonical ARM64 source predates the Linux exit stub and
+    # therefore has no such task to neutralise.
+    if re.search(r"^z1_zero_return(?:[ \t]+[^:\n]+)?:", core, re.M):
+        core = replace_task(core, "z1_zero_return", lambda _: "z1_zero_return csz dsz:\n  return 0\n")
     def header(body):
         body = re.sub(r"(?m)^([ \t]*)n: (\d+)$",
                       lambda m: m[1] + "n: " + str(int(m[2]) + 1), body)
-        needle = "  poke_i64(img,ph + 48,8)\n  return 0\n"
-        # The final GNU-property phdr uses 8-byte alignment.
+        # Append after the actual final header, including optional RELRO.
+        # Current x64 places code before data; ARM64 retains data first.
+        dynamic = "DAT_AT + dsz - 256"
+        if compact:
+            dynamic = "db + dsz - rp - 256"
+        needle = "  return 0\n"
         if needle not in body:
             raise ValueError("ELF final program-header seam changed")
-        body = body.replace(needle, """  poke_i64(img,ph + 48,8)
-  ph: ph + 56
-  phdr(img,ph,2,6,DAT_AT + dsz - 256,DAT_AT + dsz - 256,96)
+        prefix, suffix = body.rsplit(needle, 1)
+        if any(line.strip() and not line.startswith("#") for line in suffix.splitlines()):
+            raise ValueError("ELF final return has executable trailing text")
+        return prefix + f"""  ph: ph + 56
+  phdr(img,ph,2,6,{dynamic},{dynamic},96)
   poke_i64(img,ph + 48,8)
   poke_i64(img,24,0)
   return 0
-""", 1)
-        return body
+""" + suffix
     core = replace_task(core, "elf_header", header)
     def writer(body):
-        body = body.replace("write_image_fd fd csz dsz:\n", """write_image_fd fd csz dsz:
+        setup = """write_image_fd fd csz dsz:
   if dsz > DATA_CAP - 256
     return 1
   dummy: shared_dynamic(dsz)
   dsz: dsz + 256
-""", 1)
+"""
+        if compact:
+            setup = setup.replace("  dummy: shared_dynamic(dsz)\n",
+                "  dat_mut: 1\n  dummy: shared_dynamic(dsz,csz)\n")
+        body = body.replace("write_image_fd fd csz dsz:\n", setup, 1)
         body = body.replace("  if rf_n is 0\n    dd: 0\n", "")
         body = body.replace("  if dd > 0\n    if dat_mut is 0\n      ro: 1\n", "")
         return body
     core = replace_task(core, "write_image_fd", writer)
-    return core + "\n" + DYNAMIC
+    dynamic = DYNAMIC
+    if compact:
+        dynamic = dynamic.replace("shared_dynamic dsz:\n  base: DAT_AT + dsz\n  co: band(DAT_AT + dsz + 256 + 4095,0 - 4096)\n",
+            "shared_dynamic dsz csz:\n  rp: elf_ro_prefix()\n"
+            "  base: band(DAT_AT + csz + rp + 4095,0 - 4096) + dsz - rp\n  co: DAT_AT\n")
+    return core + "\n" + dynamic
 
 def build(arch, output):
     if arch == "arm64":

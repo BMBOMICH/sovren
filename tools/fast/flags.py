@@ -2,7 +2,7 @@
 """CLI surface and atomic output (Sub-batch A / N09, N27, N28, N44).
 
 There is exactly one compiler mode.  Anything that would select a different
-one - -O0/-O1/-O2/-O3/-Os/--release/--debug/-g - and any unknown option is an
+one - -O0/-O1/-O2/-O3/-Os/--release/--debug - and any unknown option is an
 error with exit 2 and a plain message, never an output file.  The accepted
 flags are the five the contract names, and nothing else.
 
@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CC = ROOT / 'compilers' / 'linux' / 'compiler'
 HELLO = ROOT / 'tests' / 'hello.sov'
 
-REJECT = ['-O0', '-O1', '-O2', '-O3', '-Os', '-Oz', '--release', '--debug', '-g',
+REJECT = ['-O0', '-O1', '-O2', '-O3', '-Os', '-Oz', '--release', '--debug',
           '--optimize', '--fast', '-fno-check']
-ACCEPT = ['--unsafe', '--no-simd', '--allow-fs', '--allow-net']
+ACCEPT = ['--unsafe', '--no-simd', '--allow-fs', '--allow-net', '-g']
 
 
 def run(args, cwd=ROOT):
@@ -53,6 +53,10 @@ def case_accept(tmp):
     for flag in ACCEPT:
         out = tmp / f'ok{flag.replace("-", "_")}'
         r = run([str(HELLO), '-o', str(out), flag])
+        if flag == '-g' and r.returncode == 0 and out.is_file():
+            # The engine returns positioned metadata; the CLI attaches DWARF.
+            if not r.stdout.startswith(b'SOVDBG2\n') or not r.stdout.endswith(b'END\n'):
+                bad.append('-g: missing debug metadata')
         if r.returncode != 0 or not out.is_file():
             bad.append(f'{flag}: exit {r.returncode} {(r.stderr or r.stdout).decode()[:60]!r}')
     if bad:

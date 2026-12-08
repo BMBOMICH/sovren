@@ -39,10 +39,7 @@ copy dst p:
   n: length(p)
   if n < 0
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(dst,i,peek_byte(p,i))
-    i: i + 1
+  dummy: driver_copy_tail(dst,p,n + 1)
   return n
 
 parent p n:
@@ -60,6 +57,34 @@ error message:
   syscall(S_WRITE,2,message,length(message),0,0,0)
   syscall(S_WRITE,2,"\n",1,0,0,0)
   return 2
+
+# The kernel-supplied AT_EXECFN names the resolved executable for both an
+# absolute launch and a PATH launch. Reading it from the initial stack keeps
+# the loader free of /proc, /etc and environment reads.
+exec_path out capacity argc argv:
+  p: argv + (argc + 1) * 8
+  count: 0
+  as long as peek_i64(p,0) is not 0
+    if count >= 1048576
+      return 0 - 1
+    p: p + 8
+    count: count + 1
+  p: p + 8
+  count: 0
+  as long as count < 128
+    tag: peek_i64(p,0)
+    if tag is 0
+      return 0 - 1
+    if tag is 31
+      value: peek_i64(p,8)
+      n: length(value)
+      if n <= 0 or n >= capacity
+        return 0 - 1
+      dummy: driver_copy_tail(out,value,n + 1)
+      return n
+    p: p + 16
+    count: count + 1
+  return 0 - 1
 
 # Find one installation, then fail closed within it. A missing selected pack
 # never causes a search of PATH, user configuration, or another installation.
@@ -177,7 +202,7 @@ main argc argv:
   if select_target(target) is not 1
     return error("unknown target or backend unavailable on this host")
   exe: arena + 131072
-  n: self_exe(exe,32767)
+  n: exec_path(exe,32767,argc,argv)
   if n <= 0 or n >= 32767
     return error("cannot resolve driver executable")
   poke_byte(exe,n,0)
@@ -217,108 +242,108 @@ default_target:
 select_target target:
   if equal(target,"android") is 1
     pack_name: "sovren-backend-android-linux-x64.pack"
-    pack_hash: "25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba"
-    pack_size: 566063
+    pack_hash: "66bc69cc32b94138cbff6afc895d8c9b1030a46f982f6c1d540e50b8843c6002"
+    pack_size: 601040
     return 1
   if equal(target,"android/shared-object") is 1
     pack_name: "sovren-backend-android-shared-object-linux-x64.pack"
-    pack_hash: "3605a5f6cea83eeaec105eb08c3c038b3fa2313da22a0f69e5aa9b7444dccc9e"
-    pack_size: 567074
+    pack_hash: "a57ce3f3db9055fcb17d50e2dc266dd165a452318759dd004a4d5f866410cc66"
+    pack_size: 601056
     return 1
   if equal(target,"apple/arm64_32") is 1
     pack_name: "sovren-backend-apple-arm64_32-linux-x64.pack"
-    pack_hash: "53672eba98781a2b6cbcd813388f4f2273cfbcf0cc9f09d88e367ebd067ba378"
-    pack_size: 581386
+    pack_hash: "49f4a49265952e2ac03a7e36a7d5c5b3f967871b3d3925c6396b5cab657be91a"
+    pack_size: 632208
     return 1
   if equal(target,"apple/arm64e") is 1
     pack_name: "sovren-backend-apple-arm64e-linux-x64.pack"
-    pack_hash: "359b5bd4c7dee7495f172b0de01a1261e54f24fc2e040a5e346b0315849e9eae"
-    pack_size: 580863
+    pack_hash: "e37799d85366c6c069d048e9e0ade3a4b55b9ba516991e34d13fab4b5927dce1"
+    pack_size: 628352
     return 1
   if equal(target,"apple/ios") is 1
     pack_name: "sovren-backend-apple-ios-linux-x64.pack"
-    pack_hash: "385f0c1cdab642d801b0877b82dd90e301afb78f90f20337ff6798ef8e491491"
-    pack_size: 580863
+    pack_hash: "cfbcb62e7f77fe8b8a282869da26c6b321f6d954d3e21c0ba81d220f7e4df123"
+    pack_size: 628352
     return 1
   if equal(target,"apple/ios-simulator") is 1
     pack_name: "sovren-backend-apple-ios-simulator-linux-x64.pack"
-    pack_hash: "4df234fc8d01f11eeccaa63b8af4191b261f6dcb725ef53d652f9e38969ec926"
-    pack_size: 580863
+    pack_hash: "4abeb2f64f8f18359dca066890fa905feb87b79b3ecf6cb17b8edce57b52a538"
+    pack_size: 628360
     return 1
   if equal(target,"apple/macos") is 1 or equal(target,"macos-x64") is 1
     pack_name: "sovren-backend-apple-macos-linux-x64.pack"
-    pack_hash: "59fb6aa2e90e2c158f48f8f8aab51dced072e2b728041939445da7a8a35b9ecf"
-    pack_size: 1445460
+    pack_hash: "240111b41c64a9e2048d9d44a590cfa18b9c343cc34addc5de06a237c3ff18b5"
+    pack_size: 908504
     return 1
   if equal(target,"apple/macos-arm64") is 1 or equal(target,"macos-arm64") is 1
     pack_name: "sovren-backend-apple-macos-arm64-linux-x64.pack"
-    pack_hash: "c13c1f40e185ab4ba44137e3641bf381e180f7bed26364ceeb5ab44699adbbba"
-    pack_size: 580863
+    pack_hash: "6b3938f2e5658798748ebbc797a54eb420d300fab381629c263d66a1d7215825"
+    pack_size: 628360
     return 1
   if equal(target,"apple/tvos") is 1
     pack_name: "sovren-backend-apple-tvos-linux-x64.pack"
-    pack_hash: "6ed29a7860a7fd53c12d77f1ebe6a5cb003055eb7e1545bf345d1c1abc99f442"
-    pack_size: 580863
+    pack_hash: "94b2138a80dc60e0740114ea4c528a529f877b51caac57299ffcdd863e7bceef"
+    pack_size: 628352
     return 1
   if equal(target,"apple/tvos-simulator") is 1
     pack_name: "sovren-backend-apple-tvos-simulator-linux-x64.pack"
-    pack_hash: "487a2f68916f431573b67333865a92884608005cc8541a9767d63f917e0592a9"
-    pack_size: 580863
+    pack_hash: "8552e3d3e8b286ddee1b408becb3b72aee12eefcaf45c039fc3699bdbc8c8648"
+    pack_size: 628360
     return 1
   if equal(target,"apple/visionos") is 1
     pack_name: "sovren-backend-apple-visionos-linux-x64.pack"
-    pack_hash: "7f074957f3c1984fd8aafd86aaaaf936b589d602bc70b84187e9fe703f43f47c"
-    pack_size: 580863
+    pack_hash: "138ee0417273edd760e44054339b91ad34440d41d9c959dd7ca51ee109b6a94d"
+    pack_size: 628352
     return 1
   if equal(target,"apple/visionos-simulator") is 1
     pack_name: "sovren-backend-apple-visionos-simulator-linux-x64.pack"
-    pack_hash: "f77c8fc729d8e07e913a73c9207312213164bc80b4cae6fb11d016fc3ec9bcb0"
-    pack_size: 580863
+    pack_hash: "59906d242f4027e5e3ed3ef23c1e5f0a5a35c223e36ff0d680e1ad7b077c3d55"
+    pack_size: 628368
     return 1
   if equal(target,"apple/watchos") is 1
     pack_name: "sovren-backend-apple-watchos-linux-x64.pack"
-    pack_hash: "a8225859299c688ff0b5886897b153178162a4e98b1ccae55c4eb773cb205688"
-    pack_size: 580863
+    pack_hash: "450bb8efd7dd2326c52a1f3acb82664e464de1b455b0c22ee154b012f46c67e7"
+    pack_size: 628352
     return 1
   if equal(target,"apple/watchos-simulator") is 1
     pack_name: "sovren-backend-apple-watchos-simulator-linux-x64.pack"
-    pack_hash: "7dbcd26a8e9e2f305c073c572f2d576068ea78540d62e1262654b8a458bdc113"
-    pack_size: 580863
+    pack_hash: "bd71cb350fa47c2c0db06f1a260e45d23c60a670af2ae2a4ee8f3b489a87a8f0"
+    pack_size: 628368
     return 1
   if equal(target,"linux/arm64") is 1 or equal(target,"linux-arm64") is 1
     pack_name: "sovren-backend-linux-arm64-linux-x64.pack"
-    pack_hash: "25ed6e01234f8365947e718ce36a9d8431a27349b13ff2705fb17ae6252e90ba"
-    pack_size: 566063
+    pack_hash: "66bc69cc32b94138cbff6afc895d8c9b1030a46f982f6c1d540e50b8843c6002"
+    pack_size: 601040
     return 1
   if equal(target,"linux/arm64-shared-object") is 1
     pack_name: "sovren-backend-linux-arm64-shared-object-linux-x64.pack"
-    pack_hash: "3605a5f6cea83eeaec105eb08c3c038b3fa2313da22a0f69e5aa9b7444dccc9e"
-    pack_size: 567074
+    pack_hash: "a57ce3f3db9055fcb17d50e2dc266dd165a452318759dd004a4d5f866410cc66"
+    pack_size: 601056
     return 1
   if equal(target,"linux") is 1 or equal(target,"linux-x64") is 1 or equal(target,"linux-x86_64") is 1
     pack_name: "sovren-backend-linux-x64.pack"
-    pack_hash: "04b08d0dbec3ecac560d97b50747cb68982e5200562f72de2a724c62eaa8cc20"
-    pack_size: 1388916
+    pack_hash: "6945ed249edfcd2c83ad2ced0e23ba201acf9383a806ca090a92f20c84c4cdc0"
+    pack_size: 1518440
     return 1
   if equal(target,"operating-systems/dragonfly") is 1 or equal(target,"dragonfly-x64") is 1
     pack_name: "sovren-backend-operating-systems-dragonfly-linux-x64.pack"
-    pack_hash: "115f65645bc16b13875afebdf54c381bbdd3595a50d82c4251b015dee7936df5"
-    pack_size: 1263940
+    pack_hash: "d95410a328a9be40e44706fe10b02b8a5c49d96f5f110230381b09e31637d392"
+    pack_size: 1315952
     return 1
   if equal(target,"operating-systems/freebsd") is 1 or equal(target,"freebsd-x64") is 1
     pack_name: "sovren-backend-operating-systems-freebsd-linux-x64.pack"
-    pack_hash: "928e081afe1f0d94f3c95ab0c2930662648354bcbf40db5c0d1eb05b7e5a225f"
-    pack_size: 1263988
+    pack_hash: "f5e27180f501b94bc78ef5c472a7ef2992a2782aa064205762841e3c2c541e10"
+    pack_size: 1316304
     return 1
   if equal(target,"operating-systems/haiku") is 1 or equal(target,"haiku-x64") is 1
     pack_name: "sovren-backend-operating-systems-haiku-linux-x64.pack"
-    pack_hash: "39a8747316ea566f9658b07eb262c2875aefd6febae5f7fde377f541e67e0559"
-    pack_size: 1251524
+    pack_hash: "90eb7ddd6e086232c09b675ce04aa8bfa53cd87951ddee3b22335d374548e23f"
+    pack_size: 1303848
     return 1
   if equal(target,"operating-systems/illumos") is 1 or equal(target,"illumos-x64") is 1
     pack_name: "sovren-backend-operating-systems-illumos-linux-x64.pack"
-    pack_hash: "e695e8595ab2f351a02467afe4e15e20f096a7a7cd4888df10f691b88b6d93f2"
-    pack_size: 1259620
+    pack_hash: "7aa5f601b7826fcab8c826b4c1c96a63120e3cd2f6ae3816bd462cf8eb2eae79"
+    pack_size: 1310256
     return 1
   if equal(target,"operating-systems/menuetos") is 1
     pack_name: "sovren-backend-operating-systems-menuetos-linux-x64.pack"
@@ -327,93 +352,89 @@ select_target target:
     return 1
   if equal(target,"operating-systems/netbsd") is 1 or equal(target,"netbsd-x64") is 1
     pack_name: "sovren-backend-operating-systems-netbsd-linux-x64.pack"
-    pack_hash: "5245f13423f64f2ea6b177e37e00515dcd1daf2a7d2ca450d786f426fb55edb8"
-    pack_size: 1264132
+    pack_hash: "d41323265c0935b2a0cfe6fe7f338277969b63a83effb903cd27d22f74979044"
+    pack_size: 1315976
     return 1
   if equal(target,"operating-systems/openbsd") is 1 or equal(target,"openbsd-x64") is 1
     pack_name: "sovren-backend-operating-systems-openbsd-linux-x64.pack"
-    pack_hash: "fa860c6470ed9f27bae6012566cd762d5dfc6372e5bc58263cd90d9ad01bd8f4"
-    pack_size: 1259444
+    pack_hash: "53ef847065d48d730cfe4a14220a562f74a4fbc62aa8147e305fcfe0f18d3ea9"
+    pack_size: 1311896
     return 1
   if equal(target,"operating-systems/redox") is 1 or equal(target,"redox-x64") is 1
     pack_name: "sovren-backend-operating-systems-redox-linux-x64.pack"
-    pack_hash: "ad15d4cc1a7a482c36e6305352eb6001125b238aad2995a65de19456eb9ee78f"
-    pack_size: 1259924
+    pack_hash: "39648ef84f98abcdc37d878fbe076c984d1848293a3e8bc5984a0f8fbf73682d"
+    pack_size: 1312360
     return 1
   if equal(target,"operating-systems/serenityos") is 1
     pack_name: "sovren-backend-operating-systems-serenityos-linux-x64.pack"
-    pack_hash: "a2b01b31c502922e456a10d3c3dbeab5fd4167063e125f837c348006e78f4387"
-    pack_size: 1254948
+    pack_hash: "26b523e279a82ef3be1aaab92f15f224add96572d3a2599787387c1907c86d4d"
+    pack_size: 1305376
     return 1
   if equal(target,"operating-systems/sovrenos") is 1 or equal(target,"sovrenos-x64") is 1
     pack_name: "sovren-backend-operating-systems-sovrenos-linux-x64.pack"
-    pack_hash: "662ffe123def6b6865628093f705cb8441b3049c087fa99b94f6d4a27c50a09b"
-    pack_size: 1048084
+    pack_hash: "f968ca881a6e4fc7811ebf2ab66299527c8287e145ae669a7217d517b6711d5f"
+    pack_size: 1292072
     return 1
   if equal(target,"webassembly/browser") is 1
     pack_name: "sovren-backend-webassembly-browser-linux-x64.pack"
-    pack_hash: "94ce7c88a280821b40584a43314443e19a64abdddfff300c5fef5b0101bb8f50"
-    pack_size: 2092036
+    pack_hash: "9efc9ed42056e4eb9ab670d031c22e684b82b909cb4abe396abfa200a6b7e7d8"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/component-model") is 1
     pack_name: "sovren-backend-webassembly-component-model-linux-x64.pack"
-    pack_hash: "bb12b713dd0a5f5f0b2f57e4e68497e3b2c45ed23ee35a5965bc1c6057ca7122"
-    pack_size: 2092036
+    pack_hash: "2f47c5868bc334ff995e0a1bb2a4a1175af9622d35afef682bbf50672066c9b7"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/edge") is 1
     pack_name: "sovren-backend-webassembly-edge-linux-x64.pack"
-    pack_hash: "b22eb78fe61240fab51554c2a49d88c06da2589a21f2a73d637055b9e016745d"
-    pack_size: 2092036
+    pack_hash: "cb5288798e157f126b59bf78044f6e4018a8550b092813b84b240bbbbaa1ff9b"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/emscripten") is 1
     pack_name: "sovren-backend-webassembly-emscripten-linux-x64.pack"
-    pack_hash: "4e4437de82be25dc757ad11d4f2ff14f7879a92bccbc1fce60a6173a661e4dba"
-    pack_size: 2092036
+    pack_hash: "abe6fe2dddd22372315da4e6b0eb9c7ccf05c782da214e92b74d1734b11d058a"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/wasm32-single-instruction-multiple-data") is 1
     pack_name: "sovren-backend-webassembly-wasm32-single-instruction-multiple-data-linux-x64.pack"
-    pack_hash: "9f980115cf77113c36538d82df6fb94b0dc41fe12965b65a6193e0c2e5e463bf"
-    pack_size: 2092036
+    pack_hash: "7a039e81f54d4726aa3dd88f9a0fbae03eb92946a17824400c5c36eabc972a90"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/wasm32-threads-atomics") is 1
     pack_name: "sovren-backend-webassembly-wasm32-threads-atomics-linux-x64.pack"
-    pack_hash: "4865b11ca42d14fad78abe37e3111b3fc430fe0795629c2b1a4f5d61205615e6"
-    pack_size: 2092036
+    pack_hash: "8add330ace16e096e9ea44623956ecf0ec868909f1246a3117101fe15914993e"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/wasm32-unknown-unknown") is 1
     pack_name: "sovren-backend-webassembly-wasm32-unknown-unknown-linux-x64.pack"
-    pack_hash: "f2637c68512ac25cb480e253b5ccf25a0ca7f66d37f40f0c808a870ef0d24cee"
-    pack_size: 2092036
+    pack_hash: "197737e367c5646a4a6f64fa78ad8b5c283b1bc16be1cc22002c194ff86472fa"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/wasm64-memory64") is 1
     pack_name: "sovren-backend-webassembly-wasm64-memory64-linux-x64.pack"
-    pack_hash: "e23e6f06d8f180a73dfb23a3eb46ce497c30c60027f0170fac2fe2955a51da52"
-    pack_size: 2092036
+    pack_hash: "c404a473c295ec170a3c95cfbef70f2dac2bdd8574d40d6a6090fd03ffb964d0"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/webassembly-system-interface") is 1 or equal(target,"wasm32") is 1 or equal(target,"wasi") is 1
     pack_name: "sovren-backend-webassembly-webassembly-system-interface-linux-x64.pack"
-    pack_hash: "98fa88938dc9f52d4ee800f795f5de18e9aa977af03c6357b30ba9a51ab387c6"
-    pack_size: 2092036
+    pack_hash: "374676e0c15ffde8906b499c0d2bcff789baf3ff0c5ce2b1a9bfd4053603c053"
+    pack_size: 2132744
     return 1
   if equal(target,"webassembly/webassembly-text") is 1
     pack_name: "sovren-backend-webassembly-webassembly-text-linux-x64.pack"
-    pack_hash: "5d0712efe4deeed6b744c114ba0ae48f4a737a34800fde263efd951f2ae06881"
-    pack_size: 2092036
+    pack_hash: "907f789d02ce67992956c8f31c3389106ba8972749ad1dc70d385bd7874eb175"
+    pack_size: 2132744
     return 1
   if equal(target,"windows") is 1 or equal(target,"windows-x64") is 1 or equal(target,"win-x64") is 1
     pack_name: "sovren-backend-windows-linux-x64.pack"
-    pack_hash: "194e86ed12475acb9838d9bbee9a8a5f7235425c75f563a49b44b3d1af932292"
-    pack_size: 852324
+    pack_hash: "674a5fb37018781bea759b8116230f327f392ab1e55a0650e62a60ea88096983"
+    pack_size: 936400
     return 1
   if equal(target,"windows/store") is 1
     pack_name: "sovren-backend-windows-store-linux-x64.pack"
     pack_hash: "fc1b0bbd7f91c72d5c1c50b48d36f64154c87a145e2074c940ed4a702c4f18fd"
     pack_size: 1425952
     return 1
-  return 0
-
-self_exe out capacity:
-  return syscall(89,"/proc/self/exe",out,capacity,0,0,0)
 self_cwd out capacity:
   n: syscall(79,out,capacity,0,0,0,0)
   return n - 1
@@ -572,27 +593,17 @@ bid_bytes data n out:
     poke_i32(st, 28, 1541459225)
     bid_kinit()
     p3bh_hw: hw_sha_have()
-    p3bh_at: 0
-    as long as p3bh_at < blocks
-      p3bh_n: blocks - p3bh_at
-      if p3bh_n > 1024
-        p3bh_n: 1024
-      if p3bh_hw is 1
-        hw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      if not
-        sw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      p3bh_at: p3bh_at + p3bh_n
+    if p3bh_hw is 1
+      hw_sha256(st,data,blocks,bid_k32)
+    if not
+      sw_sha256(st,data,blocks,bid_k32)
     if p3bh_hw is 1
       hw_sha256(st,buf,tot / 64,bid_k32)
     if not
       sw_sha256(st,buf,tot / 64,bid_k32)
     i: 0
-    as long as i < 8
-        w: peek_i32(st, i * 4)
-        poke_byte(out, i * 4, band(w / 16777216, 255))
-        poke_byte(out, i * 4 + 1, band(w / 65536, 255))
-        poke_byte(out, i * 4 + 2, band(w / 256, 255))
-        poke_byte(out, i * 4 + 3, band(w, 255))
+    as long as i < 32
+        poke_byte(out,i,peek_byte(st,(i / 4) * 4 + 3 - i % 4))
         i: i + 1
     return out
 

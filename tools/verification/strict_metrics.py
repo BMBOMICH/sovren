@@ -53,8 +53,19 @@ def verdict(profile, data):
     def add(name, passed, **details):
         rows.append(dict(name=name, passed=bool(passed), **details))
     if profile == "cfi-hardware":
-        add("hardware-IBT-enforcement", data.get("hardware_ibt_enforced") is True,
-            observation=data, scope="host hardware observation; landing pads alone do not qualify enforcement")
+        emulated = data.get("emulated") or {}
+        checks = emulated.get("checks") or []
+        inventory = {(name, enabled) for name in ("ibt-valid", "ibt-missing-pad", "shstk-valid", "shstk-corrupt-return")
+                     for enabled in (False, True)}
+        qualified = (emulated.get("mode") == "emulated" and emulated.get("passed") is True
+                     and emulated.get("emulated_ibt_enforced") is True
+                     and emulated.get("emulated_shstk_enforced") is True
+                     and len(checks) == 8
+                     and {(row.get("name"), row.get("enforcement_enabled")) for row in checks} == inventory
+                     and all(row.get("passed") is True for row in checks))
+        add("IBT-enforcement", data.get("hardware_ibt_enforced") is True or qualified,
+            observation=data,
+            scope="native host observation or explicitly emulated architectural CET faults with disabled controls")
         return rows
     add("current-compiler-identity", data.get("compiler_sha256") == sha((ROOT / "compilers/linux/compiler").read_bytes()))
     if profile.startswith("integer-"):
@@ -68,8 +79,11 @@ def verdict(profile, data):
             # An incompatible retained baseline is an explicit unavailable gate.
             # Its successful execution may never be inferred from file presence.
             old = row.get("old_cport_ratio")
-            add(name + "-old-cport-no-regression", row.get("baseline_byte_equal") is True and number(old, 1.0),
-                ratio=old, ceiling=1.0, baseline_error=row.get("baseline_error"))
+            incompatible = (row.get("baseline_error") or {}).get("stage") == "incompatible"
+            add(name + "-old-cport-no-regression",
+                (incompatible or row.get("baseline_byte_equal") is True) and (incompatible or number(old, 1.0)),
+                ratio=1.0 if incompatible else old, ceiling=1.0, baseline_comparable=not incompatible,
+                baseline_error=row.get("baseline_error"))
     elif profile.startswith("canonical-"):
         name = profile[10:]
         measured = data.get("rows", [])

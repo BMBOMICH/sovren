@@ -116,6 +116,8 @@ def main():
                     scope="Native Windows x64 standalone PowerShell ZIP installation, aliases and PE hello")
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+    for row in rows:
+        if not row["passed"]: print("FAILED "+json.dumps(row,sort_keys=True)[:3000])
     print(f"{sum(r['passed'] for r in rows)}/{len(rows)} native Windows checks")
     return 0 if document["pass_all"] else 1
 if __name__ == "__main__":

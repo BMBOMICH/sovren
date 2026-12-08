@@ -1,0 +1,17 @@
+--- 5e866f4ef8a272a46bc9eb6269646da238ef6829:optimize_task
++++ early-dead-rows:optimize_task
+@@ -2,6 +2,14 @@
+   if BREADTH_PASS is 1
+     dummy: lir_x_identities(ir_fn_start,ir_body_n)
+     dummy: lir_x_copies(ir_fn_start,ir_body_n)
++  # Retire dead temporary chains before the passes that stream whole rows.
++  # Declarations and effectful/checked rows retain the ordinary DCE proof.
++  if DCE_PASS is 1
++    ot_before: ir_body_n
++    ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
++    ir_n: ir_body_n
++    if ir_body_n is not ot_before
++      dummy: ips_recfg(ir_fn_start,ir_body_n)
+   ir_body_n: lir_x_deadbranches(ir_fn_start,ir_body_n)
+   ir_n: ir_body_n
+   if BREADTH_PASS is 1

@@ -55,6 +55,44 @@ def inspect(blob,spec):
     assert all(p&6!=6 for p in pages.values())
     text=next(s for s in mapped if s["name"]=="__TEXT")
     assert entry is not None and entry<text["file_bytes"] and text["protection"]==5
+    bindoff,bindlen=struct.unpack_from("<II",blob,commands[0x80000022]+16)
+    bindings=[]
+    if bindlen:
+        assert bindoff+bindlen<=len(blob)
+        cursor=bindoff;end=bindoff+bindlen;segment=offset=symbol=None
+        ordinal=kind=None
+        def uleb():
+            nonlocal cursor
+            value=shift=0
+            while cursor<end:
+                byte=blob[cursor];cursor+=1
+                assert shift<64
+                value|=(byte&127)<<shift
+                if not byte&128:return value
+                shift+=7
+            raise AssertionError("truncated bind ULEB")
+        while cursor<end:
+            byte=blob[cursor];cursor+=1;op=byte&240;imm=byte&15
+            if op==0:
+                assert byte==0 and cursor==end
+            elif op==16:ordinal=imm
+            elif op==64:
+                assert imm==0
+                stop=blob.index(0,cursor,end);symbol=blob[cursor:stop].decode();cursor=stop+1
+            elif op==80:kind=imm
+            elif op==112:segment=imm;offset=uleb()
+            elif op==128:offset+=uleb()
+            elif op==144:
+                assert byte==144 and ordinal==1 and kind==1 and segment==2 and symbol
+                data=segments[segment]
+                assert data["name"]=="__DATA" and data["protection"]==3
+                assert offset%8==0 and offset+8<=data["file_bytes"]
+                assert blob[data["offset"]+offset:data["offset"]+offset+8]==bytes(8)
+                bindings.append(dict(symbol=symbol,data_offset=offset))
+                offset+=4 if short else 8
+            else:raise AssertionError(("unexpected bind opcode",byte))
+        assert [row["symbol"] for row in bindings]==build_macho.macho_threads.IMPORTS
+        assert all(row["data_offset"]==bindings[0]["data_offset"]+i*8 for i,row in enumerate(bindings))
     sigoff,siglen=struct.unpack_from("<II",blob,commands[29]+8)
     assert sigoff+siglen==len(blob)
     magic,total,count,kind,cdoff=struct.unpack_from(">5I",blob,sigoff)
@@ -75,7 +113,7 @@ def inspect(blob,spec):
                 material_text_end=end,signature_offset=sigoff,signature_bytes=siglen,
                 sha256_pages_checked=count,pie=True,wx=True,nx_stack=True,
                 no_heap_execution=True,ad_hoc_runtime_signature=True,
-                platform=platform,cpu=cpu,subtype=sub,segments=segments)
+                platform=platform,cpu=cpu,subtype=sub,segments=segments,bindings=bindings)
 
 def posix_payload(blob,info,out,arch):
     data=bytearray(blob)
@@ -83,16 +121,21 @@ def posix_payload(blob,info,out,arch):
     # Only this differential harness changes Darwin write/exit traps to Linux.
     # The promoted Mach-O bytes and their signature remain untouched.
     if arch=="x64":
-        for darwin,linux in ((0x2000004,1),(0x2000001,60)):
+        for darwin,linux in ((0x2000004,1),(0x2000001,60),(0x20001f4,318)):
             before=b"\xb8"+struct.pack("<I",darwin)
             after=b"\xb8"+struct.pack("<I",linux)
             count+=data.count(before)
             data=data.replace(before,after)
     else:
+        entropy_sites=[]
         for at in range(info["entry_offset"],next(s["file_bytes"] for s in info["segments"] if s["name"]=="__TEXT")-4,4):
             word,nextword=struct.unpack_from("<II",data,at)
             if nextword==0xd4001001 and word&0xffe0001f==0xd2800010:
                 number=(word>>5)&65535
+                if number==500:
+                    entropy_sites.append(at)
+                    count+=1
+                    continue
                 mapped={1:93,4:64}.get(number)
                 if mapped is None:raise ValueError(("unexpected inline Darwin trap",number))
                 struct.pack_into("<II",data,at,0xd2800008+(mapped<<5),0xd4000001)
@@ -102,6 +145,19 @@ def posix_payload(blob,info,out,arch):
     data[:16]=b"\x7fELF\x02\x01\x01"+bytes(9)
     mapped=[s for s in info["segments"] if s["name"] not in ("__PAGEZERO","__LINKEDIT")]
     stub=(info["material_text_end"]+31)//16*16
+    if arch!="x64":
+        for site in entropy_sites:
+            # Branch without link: a syscall must preserve the seed's x30.
+            # Linux returns a byte count/negative errno; Darwin getentropy
+            # returns zero/positive errno and reports errors in carry.
+            struct.pack_into("<II",data,site,0x14000000|(((stub-site)//4)&0x3ffffff),0xd503201f)
+            words=[0xd2800008+(278<<5),0xd2800002,0xd4000001,0xf100001f,
+                   0x5400008b,0xd2800000,0xb100001f,
+                   0x14000000|(((site+8-(stub+28))//4)&0x3ffffff),
+                   0xcb0003e0,0xeb1f03ff,
+                   0x14000000|(((site+8-(stub+40))//4)&0x3ffffff)]
+            struct.pack_into("<"+"I"*len(words),data,stub,*words)
+            stub=(stub+len(words)*4+15)//16*16
     lowbase=65536 if arch=="arm64_32" else 0
     extra=None
     if arch=="x64":

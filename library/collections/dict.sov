@@ -100,7 +100,7 @@ _sov_dict_set_slow d k v:
                 if dc >= 0 and dc <= 3074457345618258602
                     if dn is peek_i64(vs,8)
                         if dn < peek_i64(ks,0) and dn < peek_i64(vs,0)
-                            if (dn + 1) * 4 <= dc * 3
+                            if (dn + 1) * 2 <= dc
                                 poke_i64(ks,16 + dn * 8,k)
                                 poke_i64(vs,16 + dn * 8,v)
                                 poke_i64(ks,8,dn + 1)
@@ -117,7 +117,7 @@ _sov_dict_set_slow d k v:
                 return dictx_rebuild(d, 64)
             return d
         cap: peek_i64(idx, 0)
-        if cnt * 4 > cap * 3
+        if cnt * 2 > cap
             # Quadrupling amortizes rebuild/hash work at small and medium sizes.
             # Keep the same power-of-two index and its stable public layout.
             # Very large metadata retains the original checked doubling path.

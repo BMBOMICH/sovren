@@ -66,6 +66,15 @@ def cases():
                     "return B"))
         lines += ["main:", f"  return node_{rng.randrange(count)}(A)"]
         rows.append(("\n".join(lines) + "\n").encode())
+    # Candidate lists cross their first capacity boundary and preserve enum
+    # members, indented module/entry markers, tabs/CR and impl obligations.
+    rows += [("enum Wide:\n" + "".join(f"  member_{i}\n" for i in range(300))
+              + "main:\n  return 0\n").encode(),
+             ("".join(f"node_{i}:\n  return {i}\n" for i in range(300))
+              + "main:\n  return node_299()\n").encode(),
+             b"impl Trait Type:\n  invoke target\ntarget:\n  return 42\nmain:\n  return 0\n",
+             b"impl Trait Type:\n  invoke target\n  #@0\nmain:\n  return 0\ntarget:\n  return 1\n",
+             b"dead:\n  x: 1\n  #~\n\t#@0\nmain:\r\n  return 0\n"]
     return rows
 
 def fixture(core):
@@ -138,7 +147,8 @@ def fixture(core):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output",type=Path);ap.add_argument("--shard",default="1/1")
-    a=ap.parse_args();part,total=map(int,a.shard.split("/"));assert 1<=part<=total
+    ap.add_argument("--compiler",type=Path,default=ROOT/"compilers/linux/compiler")
+    a=ap.parse_args();cc=a.compiler.resolve();part,total=map(int,a.shard.split("/"));assert 1<=part<=total
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     core=CORE.read_text();rows=[(r,0) for r in cases()]
     rows += [(b"A_B: 1\nnode_one:\n  return A_B + node_two()\nnode_two:\n  return 2\nmain:\n  return node_one()\n",1),
@@ -148,15 +158,18 @@ def main():
     sig=signature(core,"dce_scan");source=fixture(core);lanes={};reference=[]
     with tempfile.TemporaryDirectory(prefix="sov-compiler-graph-") as td:
         d=Path(td)
-        for lane in ("source","native","body-mutant"):
+        for lane in ("source-full","source","native","body-mutant"):
             probe=source
-            if lane=="source":probe=probe.replace("dce_scan","graph_reference_scan")
+            if lane.startswith("source"):
+                probe=probe.replace("dce_scan","graph_reference_scan")
+            if lane=="source-full":
+                probe=probe.replace("  p3_mod_index(slen)\n", "  p3_index_ready: 0\n  p3_mod_index(slen)\n", 1)
             if lane=="body-mutant":
                 old=function(probe,"dce_scan")
                 probe=probe.replace(old,old.replace("\n","\n  # exact-body guard mutant\n",1),1)
             path,out=d/"probe.sov",d/"probe";path.write_text(probe)
             stage_relative_includes(ROOT/"tools/fast/native_core.sov",d,probe)
-            run([ROOT/"compilers/linux/compiler",path,"-o",out,"--unsafe","--allow-fs"])
+            run([cc,path,"-o",out,"--unsafe","--allow-fs"])
             assert (sig in out.read_bytes())==(lane=="native"),(lane,"native graph selection")
             digest=hashlib.sha256();size=0
             for index,(i,row,shape,cap) in enumerate(work):
@@ -165,14 +178,14 @@ def main():
                 assert len(state)>=104
                 count,edges=struct.unpack_from("<2Q",state,88)
                 assert len(state)==104+count*56+edges*16,(lane,i,len(state),count,edges)
-                if lane=="source":reference.append(state)
+                if lane=="source-full":reference.append(state)
                 assert state==reference[index],(lane,i,cap,"complete graph state")
                 digest.update(state);size+=len(state)
             lanes[lane]=dict(graphs=len(work),state_bytes=size,sha256=digest.hexdigest())
     report=dict(passed=True,corpus_cases=len(rows),shard=a.shard,
         initial_line_capacities=[3,16,131072],state="all flags, every stable-ID record, every live edge byte",
-        lanes=lanes,compiler_sha256=hashlib.sha256((ROOT/"compilers/linux/compiler").read_bytes()).hexdigest(),
+        lanes=lanes,compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),
         source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+"\n")
-    print(len(work),"complete ID-indexed graph states in source/native/body-mutant lanes")
+    print(len(work),"complete ID-indexed graph states in full-walk/source/native/body-mutant lanes")
 if __name__=="__main__":main()

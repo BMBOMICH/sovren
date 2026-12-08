@@ -69,10 +69,16 @@ def frontend_policy(core):
  # The combined pure-Sovren writer exceeds the historical dynamic bootstrap
  # buffer before legacy emitters can grow it. Keep this target within the
  # existing fixed-layout ceiling without changing other compiler targets.
- old="    CODE_CAP: 67108864\n    code: p3_initial(CODE_CAP)"
- new="    CODE_CAP: 268435456\n    code: p3_initial(CODE_CAP)"
+ old="    CODE_CAP: 67108864\n"
+ new="    CODE_CAP: 268435456\n    code: p3_initial(CODE_CAP)\n"
  if core.count(old)!=1:raise ValueError("dynamic code-capacity initializer changed")
  core=core.replace(old,new,1)
+ # The larger writer owns a separate mapping, so release the whole old
+ # source/code window rather than retaining the native 64 MiB code slice.
+ old_unmap="    syscall(11,arena + 67108864,67108864,0,0,0,0)"
+ new_unmap="    syscall(11,arena + 67108864,134217728,0,0,0,0)"
+ if core.count(old_unmap)!=1:raise ValueError("native code reservation changed")
+ core=core.replace(old_unmap,new_unmap,1)
  core=replace_task(core,"main",lambda body:body.replace("  simd_off: 0\n","  simd_off: 1\n",1).replace("  dummy: dce_scan(nlen)\n","  dummy: dce_scan(nlen)\n  buf_on: 0\n",1))
  core=replace_task(core,"emit_simd",lambda body:body.replace("      dummy: emit_bcopy()\n","      dummy: emit_bcopy()\n      dummy: wb_emit_sse_eq()\n",1))
  # Linux prctl/seccomp cannot install a policy inside a Wasm instance.
@@ -121,26 +127,40 @@ def source_for(variant):
       ro: 1
   elf_header(hdr,csz,dd,ro)
   co: DAT_AT
+  db: DAT_AT
+  rp: 0
   if dd > 0
     if ro is 1
       co: DAT_AT + dd
     if ro is 0
-      co: band(DAT_AT + dd + 4095,0 - 4096)
+      rp: elf_ro_prefix()
+      db: band(DAT_AT + csz + rp + 4095,0 - 4096)
   k: 0
   as long as k < rf_n
     rpos: peek_i64(arena + RF_POS,k * 8)
     roff: peek_i64(arena + RF_OFF,k * 8)
-    poke_i32(code,rpos,DAT_AT + roff - co - rpos - 4)
+    rv: db + roff - rp
+    if roff < rp
+      rv: DAT_AT + csz + roff
+    poke_i32(code,rpos,rv - co - rpos - 4)
     k: k + 1
   dummy: wb_init()
-  img: wb_alloc_callback(co + csz)
-  dummy: copy_str(hdr,DAT_AT,img)
-  dummy: copy_str(dbuf,dd,img + DAT_AT)
-  dummy: copy_str(code,csz,img + co)
+  total: co + csz
+  if dd > 0 and ro is 0
+    total: db + dd - rp
+  img: wb_alloc_callback(total)
+  dummy: wb_zero(img,total)
+  dummy: wb_copy(img,hdr,DAT_AT)
+  if dd > 0 and ro is 0
+    dummy: wb_copy(img + co + csz,dbuf,rp)
+    dummy: wb_copy(img + db,dbuf + rp,dd - rp)
+  if not
+    dummy: wb_copy(img + DAT_AT,dbuf,dd)
+  dummy: wb_copy(img + co,code,csz)
   state: wb_alloc_callback(80)
   poke_i64(state,64,VARIANT)
   wb_fd: fd
-  result: wb_sov_wasm_backend(state,img,co + csz,fd)
+  result: wb_sov_wasm_backend(state,img,total,fd)
   if result > 0
     return 0
   print peek_i64(state,40)

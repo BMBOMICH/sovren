@@ -56,7 +56,8 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--compiler',default='compilers/linux/compiler');ap.add_argument('--output');a=ap.parse_args()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/a.compiler;core=(ROOT/'tools/fast/native_core.sov').read_text();rows=[]
-    asm=(ROOT/'tools/fast/kernels_small_runtime.S').read_text();asm=asm[asm.index('# Spare-capacity eight-byte append.'):]+'\n    jmp bufappend_slow\n'
+    asm=(ROOT/'tools/fast/kernels_small_runtime.S').read_text();asm=asm[asm.index('# Spare-capacity eight-byte append.'):]
+    asm=asm.replace('.Lbaslow:'+chr(10),' .Lbaslow:'+chr(10)+' jmp bufappend_slow'+chr(10),1)
     with tempfile.TemporaryDirectory(prefix='sov-buf-append-') as td:
         t=Path(td);c=t/'oracle.c';c.write_text(HARNESS)
         for lane,source in [('native',asm),('mutant-short-copy',asm.replace('    mov [rdi+r9],r10','    mov [rdi+r9],r10d',1)),('mutant-length',asm.replace('    mov [rdi+8],r8','    nop',1)),('mutant-offset-overflow',asm.replace('    add r9,16\n    jo .Lbaslow','    add r9,16',1))]:

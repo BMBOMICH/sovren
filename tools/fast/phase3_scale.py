@@ -73,8 +73,18 @@ class Pending(RuntimeError):
     pass
 
 
+def address_ceiling():
+    """Declared scale envelope clipped to the maximum this process may hold."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    return ADDRESS_LIMIT if hard < 0 else min(ADDRESS_LIMIT, hard)
+
+
 def child_limits():
-    resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_LIMIT, ADDRESS_LIMIT))
+    # Raising an inherited hard ceiling is never permitted, so the bound that is
+    # applied is the address ceiling and the evidence records that effective value.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    ceiling = address_ceiling()
+    resource.setrlimit(resource.RLIMIT_AS, (ceiling, hard))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
@@ -1052,6 +1062,14 @@ def parallel_jobs(cc, directory, worker_counts=(1, 2, 4), target_workers=4, affi
                 or absolute == str((ROOT / "tools/fast/rt.sov").resolve())
                 or absolute.startswith(str((ROOT / "library").resolve()) + "/")
                 or ("= -1 " in line and absolute.endswith("/tools/fast/rt.sov"))
+                # A shipped installation is a small launcher plus its sealed
+                # backend pack. Reading that pair is the compiler's own code,
+                # not a compilation cache: no source translation is reused.
+                or absolute == str((ROOT / "compilers/drivers/index.json").resolve())
+                # Ancestor probing opens the installation marker; a failed
+                # probe reads nothing and is how the launcher finds its root.
+                or ("= -1 " in line and absolute.endswith("/compilers/drivers/index.json"))
+                or absolute.startswith(str((ROOT / "compilers/drivers").resolve()) + "/")
                 or absolute.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))
                 or absolute in ("/etc/ld.so.cache", "/etc/ld.so.preload", "/dev/null")
             )
@@ -1211,8 +1229,8 @@ def case_enums(cc, directory):
         'E79V129: 129\ne10: 10\nchosenUpper: E79V129\nchosenLower: e10\n'
         'mantissa: 1.25\nexponent: 1e2\nmain:\n'
         '    print chosenUpper\n    print chosenLower\n'
-        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n',
-        '129\n10\n4608308318706860032\n4636737291354636288\n', 'numeric-name-initializers')
+        '    print bits_of_float(mantissa)\n    print bits_of_float(exponent)\n print bits_of_float(float_of_bits(4607182418800017408))\n print bits_of_float(float_of_bits(4611686018427387904))\n',
+        '129\n10\n4608308318706860032\n4636737291354636288\n4607182418800017408\n4611686018427387904\n', 'numeric-name-initializers')
     return {'numeric_name_initializers': numeric_names,
             'owners': owners, 'variants_per_owner': variants,
             'global_and_local_owner_preserved': accepted,
@@ -1275,11 +1293,25 @@ SYMBOL_KEYS_MAIN = """main argc argv:
     poke_i32(sk_p,508,sk_n)
     if sym_intern(sk_p,sk_n) is not sk_i + 1
       return 11
+    sk_types: arena + IPS_TYPES + (sk_i + 1) * IPS_LMAX
+    poke_i64(sk_types,0,sk_i + 11)
+    poke_i64(sk_types,8,sk_i * 3 + 13)
+    poke_i64(sk_types,16,sk_i * 5 + 17)
+    poke_i64(sk_types,24,sk_i * 7 + 19)
     sk_i: sk_i + 1
   sk_i: 0
   as long as sk_i < sk_count
     sk_p: sk_names + sk_i * 512
     sk_n: peek_i32(sk_p,508)
+    sk_types: arena + IPS_TYPES + (sk_i + 1) * IPS_LMAX
+    if peek_i64(sk_types,0) is not sk_i + 11
+      return 25
+    if peek_i64(sk_types,8) is not sk_i * 3 + 13
+      return 26
+    if peek_i64(sk_types,16) is not sk_i * 5 + 17
+      return 27
+    if peek_i64(sk_types,24) is not sk_i * 7 + 19
+      return 28
     copy_str(sk_p,sk_n,sk_copy)
     if sym_find(sk_copy,sk_n) is not sk_i + 1
       return 12
@@ -1332,9 +1364,27 @@ def case_symbolkeys(cc, directory):
     measured = run([executable])
     if measured['stdout'] != '35003\n':
         raise CheckFailed(f'symbol key integrity: {measured!r}')
+    # The historical half-width copy loses upper summary type rows at the
+    # first grow. Its retained body must fail the independent byte patterns.
+    correct = 'IPS_TYPES: p3_region(arena + IPS_TYPES,P3_SYMCAP * IPS_LMAX,p3s_cap * IPS_LMAX) - arena'
+    mutant = 'IPS_TYPES: p3_region(arena + IPS_TYPES,P3_SYMCAP * 16,p3s_cap * 16) - arena'
+    text = source.read_text()
+    if text.count(correct) != 1:
+        raise CheckFailed('summary type growth descriptor is not unique')
+    mutant_source, mutant_image = directory / 'half_width.sov', directory / 'half_width'
+    mutant_source.write_text(text.replace(correct, mutant))
+    mutant_compiled = compile_source(cc, mutant_source, mutant_image)
+    mutant_execution = run([mutant_image], allow_error=True)
+    if mutant_execution['returncode'] == 0:
+        raise CheckFailed('half-width summary type copy mutant survived')
     return {'same_prefix_names': 30000, 'maximum_name_bytes': 410,
             'copied_and_original_pointer_lookups': True, 'separate_scopes': 5000,
             'empty_and_one_two_three_byte_names_checked': True,
+            'summary_type_rows': 30000, 'summary_type_bytes_per_row': 32,
+            'all_four_summary_type_words_preserved': True,
+            'half_width_mutant_rejected': True,
+            'half_width_mutant_compile': mutant_compiled,
+            'half_width_mutant_execution': mutant_execution,
             'compile': compiled, 'execution': measured}
 
 
@@ -1384,6 +1434,7 @@ def case_library(cc, directory):
     (mirror / 'compilers/linux').mkdir(parents=True)
     (mirror / 'tools/fast').mkdir(parents=True)
     (mirror / 'library').mkdir()
+    (mirror / 'compilers/drivers').symlink_to(ROOT / 'compilers/drivers', target_is_directory=True)
     mirrored_cc = mirror / 'compilers/linux/compiler'
     shutil.copyfile(cc, mirrored_cc)
     mirrored_cc.chmod(0o755)
@@ -1423,9 +1474,14 @@ def expect_default_program(cc, directory, text, expected, name):
 
 
 def audit_output_mutations(trace, output):
-    """Check both writable opens and actual data/metadata mutation targets."""
+    """Check mutations using decoded paths or their observed FD provenance.
+
+    PR_SET_DUMPABLE=0 can prevent strace -yy from reading /proc/PID/fd even
+    when the syscall itself is traced. Successful opens/memfd_create and
+    fork inheritance still establish the actual descriptor origin.
+    """
     output = str(output.resolve())
-    paths, calls = set(), {}
+    paths, calls, descriptors = set(), {}, {}
 
     def check(path):
         absolute = str((ROOT / path).resolve())
@@ -1433,32 +1489,74 @@ def audit_output_mutations(trace, output):
             raise CheckFailed(f"disk mutation outside requested output: {absolute}")
         paths.add(absolute)
 
-    for line in trace.splitlines():
-        found = re.search(r"\b(openat|open|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", line)
+    for line in complete_strace_calls(trace).splitlines():
+        prefix = re.match(r"^(?:\[pid\s+)?([0-9]+)(?:\])?\s+(.*)$", line)
+        pid, call = (int(prefix.group(1)), prefix.group(2)) if prefix else (0, line)
+        table = descriptors.setdefault(pid, {})
+        found = re.search(r"\b(openat|open|memfd_create|clone3|clone|fork|vfork|close|dup3|dup2|dup|fcntl|write|writev|pwrite64|ftruncate|fchmod|rename|unlink|mkdir|mkdirat)\(", call)
         if not found:
             continue
-        name = found.group(1)
+        name, tail = found.group(1), call[found.end():]
+        result = re.search(r"\)\s+=\s+(-?[0-9]+)", tail)
+        returned = int(result.group(1)) if result else -1
+        quoted = re.findall(r'"(?:\\.|[^"\\])*"', tail)
+        if name in ('clone3', 'clone', 'fork', 'vfork'):
+            if returned > 0:
+                descriptors[returned] = table if 'CLONE_FILES' in tail else table.copy()
+            continue
+        if name == 'close':
+            if returned == 0:
+                descriptor = re.match(r"([0-9]+)", tail)
+                if descriptor:
+                    table.pop(int(descriptor.group(1)), None)
+            continue
+        if name in ('dup', 'dup2', 'dup3') or (name == 'fcntl' and 'F_DUPFD' in tail):
+            if returned >= 0:
+                source_fd = re.match(r"([0-9]+)", tail)
+                origin = table.get(int(source_fd.group(1))) if source_fd else None
+                if origin is None:
+                    table.pop(returned, None)
+                else:
+                    table[returned] = origin
+            continue
+        if name == 'memfd_create':
+            if returned >= 0 and quoted:
+                table[returned] = ('memfd', json.loads(quoted[0]))
+            continue
         calls[name] = calls.get(name, 0) + 1
-        tail = line[found.end():]
         if name in ('open', 'openat'):
+            if returned >= 0 and quoted:
+                table[returned] = ('disk', json.loads(quoted[0]))
             if not re.search(r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", tail):
                 continue
         if name in ('write', 'writev', 'pwrite64', 'ftruncate', 'fchmod'):
-            target = re.match(r"[0-9]+<([^>]+)>", tail)
-            if target is None:
-                raise CheckFailed(f"mutation fd has no decoded target: {line}")
-            path = target.group(1)
-            if path.startswith('/memfd:sovren-compile'):
+            descriptor = re.match(r"([0-9]+)(?:<([^>]+)>)?", tail)
+            if descriptor is None:
+                raise CheckFailed(f"mutation fd has no observed origin: {line}")
+            number, decoded = int(descriptor.group(1)), descriptor.group(2)
+            origin = table.get(number)
+            if origin and origin[0] == 'memfd':
+                if decoded is not None and decoded not in ('/memfd:' + origin[1], '/memfd:' + origin[1] + ' (deleted)'):
+                    raise CheckFailed(f"descriptor origin disagrees with decoded target: {line}")
+                if origin[1] not in ('sovren-compile', 'sovren-backend-v1'):
+                    raise CheckFailed(f"unexpected anonymous intermediate: {line}")
                 continue
-            check(path)
+            if decoded is not None:
+                # A decoded memfd name alone is not proof that it is anonymous:
+                # require the successful creation or inherited FD above.
+                check(decoded)
+            elif origin and origin[0] == 'disk':
+                check(origin[1])
+            else:
+                raise CheckFailed(f"mutation fd has no observed origin: {line}")
         else:
-            for quoted in re.findall(r'"(?:\\.|[^"\\])*"', tail):
-                check(json.loads(quoted))
+            for text in quoted:
+                check(json.loads(text))
     if not paths or not calls.get('write') or not calls.get('rename'):
         raise CheckFailed('mutation audit did not observe a complete output write/rename')
     return {'only_requested_output_and_its_atomic_temporary': True,
             'zero_mutations_outside_output': True, 'disk_mutation_paths': sorted(paths),
-            'observed_syscalls': calls,
+            'observed_syscalls': calls, 'descriptor_origins_traced': True,
             'trace_sha256': hashlib.sha256(trace.encode()).hexdigest()}
 
 
@@ -1580,11 +1678,17 @@ def case_workers(cc, directory):
 """), '139\n', 'link_copy_bounds')
     audit_image, audit_trace = directory / 'audited-output', directory / 'mutations.trace'
     audit_compile = run(['strace', '-f', '-qq', '-yy', '-s', '128', '-o', audit_trace,
-                         '-e', 'trace=open,openat,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
+                         '-e', 'trace=open,openat,memfd_create,clone,clone3,fork,vfork,close,dup,dup2,dup3,fcntl,write,writev,pwrite64,ftruncate,fchmod,rename,unlink,mkdir,mkdirat',
                          cc, 'build', root_source, '-j', 8, '-o', audit_image])
     if audit_image.read_bytes() != reference:
         raise CheckFailed('filesystem mutation audit changed the final image')
-    mutation_audit = audit_output_mutations(audit_trace.read_text(), audit_image)
+    raw_audit = audit_trace.read_text()
+    mutation_audit = audit_output_mutations(raw_audit, audit_image)
+    undecoded_audit = re.sub(r"([0-9]+)<[^>\n]*>", r"\1", complete_strace_calls(raw_audit))
+    opaque = audit_output_mutations(undecoded_audit, audit_image)
+    if opaque['disk_mutation_paths'] != mutation_audit['disk_mutation_paths']:
+        raise CheckFailed('opaque descriptor audit changed the mutation inventory')
+    mutation_audit['all_descriptor_paths_hidden_control'] = True
     # A delayed worker must retain its assigned files, including at the
     # module boundary that previously lost the -j 2 root entry.
     idle_core = native_core_source()
@@ -1883,7 +1987,7 @@ def main():
         "core_sha256": hashlib.sha256(
             (ROOT / "tools/fast/native_core.sov").read_bytes()
         ).hexdigest(),
-        "address_space_limit_bytes": ADDRESS_LIMIT,
+        "address_space_limit_bytes": address_ceiling(),
         "test_timeout": "timeout -k 2s 15s",
         "cache_policy": "no persisted build or result caches",
         "artifact_path": str(args.output.resolve()) if args.output else None,

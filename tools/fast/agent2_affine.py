@@ -64,7 +64,7 @@ main:
             print('ok',name,flush=True)
         case('wide-lcg-x4',[(6364136223846793005,1442695040888963407)]*4)
         case('shared-first-stage',[(17,11),(31,23),(7,13)],observe=True)
-        case('identity-and-zero',[(17,11),(0,0),(1,0),(0,19)])
+        case('identity-and-zero',[(17,11),(0,0),(1,0),(0,19)],contract=False)
         case('negative-and-min-retains-checked-negation',[(17,-1),(-1,7),(-(1<<63),-17),(7,0)],contract=False)
         for i in range(8):case('random-'+str(i),[(rng.randrange(1,1<<63),rng.randrange(0,1<<63)) for _ in range(2+i%7)])
         case('checked-retains-trap',[(17,11),(31,23)],checked=True)

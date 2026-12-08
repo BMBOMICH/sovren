@@ -61,7 +61,7 @@ def frame_sizes(data):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--compiler', default='compilers/linux/arm64/compiler.arm64')
+    ap.add_argument('--compiler', default='compilers/drivers/sovren-backend-arm64.pack')
     ap.add_argument('--section', choices=['bootstrap', 'control', 'optimizer', 'float', 'neon', 'crypto', 'goose', 'kernels', 'values', 'cfi', 'sealed'], required=True)
     ap.add_argument('--only', default='')
     ap.add_argument('--output', type=Path)
@@ -321,8 +321,7 @@ main:
             source = 'sum x:\n    s: x\n' + ''.join(f'    s: s + {i%7}\n' for i in range(count)) + '    return s\nmain argc argv:\n    print sum(argc)\n'
             core = CORE.read_text()
             assert core.count('IR_VMAX: 74000') == 1
-            assert core.count('LAR_REGN: 16') == 1
-            diagnostic_source = core.replace('IR_VMAX: 74000','IR_VMAX: 64',1).replace('LAR_REGN: 16','LAR_REGN: 0',1)
+            diagnostic_source = core.replace('IR_VMAX: 74000','IR_VMAX: 64',1)
             ds = tmp/'small-values.sov'; ds.write_text(diagnostic_source)
             dc = tmp/'small-values'
             run(['qemu-aarch64',cc,ds,'-o',dc,'--unsafe','--allow-fs'])

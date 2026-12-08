@@ -1,0 +1,260 @@
+# Explicit research slice: parameterless task, one straight-line borrowed block.
+# Table kinds: 1 owner, 2 shared, 3 unique, 4 moved/ended. No aliases escape.
+bc_table: 0
+bc_count: 0
+bc_regions: 0
+bc_region_count: 0
+bc_fail at:
+  bad: 210
+  bad_at: at
+  return 0
+bc_find q n:
+  bcfi: 1
+  as long as bcfi <= bc_count
+    bcfr: bc_table + bcfi * 64
+    if peek_i64(bcfr,8) is n
+      if str_eq(src + q,src + peek_i64(bcfr,0),n) is 1
+        return bcfi
+    bcfi: bcfi + 1
+  return 0
+bc_new q n kind owner:
+  if bc_count >= 64 or bc_find(q,n) is not 0 or sym_find(src + q,n) > 0
+    dummy: bc_fail(q)
+    return 0
+  bc_count: bc_count + 1
+  bcnr: bc_table + bc_count * 64
+  poke_i64(bcnr,0,q)
+  poke_i64(bcnr,8,n)
+  poke_i64(bcnr,16,kind)
+  poke_i64(bcnr,24,owner)
+  poke_i64(bcnr,32,0)
+  poke_i64(bcnr,40,0)
+  return bc_count
+bc_digits q lim:
+  bcdn: num_len(q,lim)
+  if bcdn < 1
+    dummy: bc_fail(q)
+    return lim
+  return skip_space(q + bcdn,lim)
+bc_access id write at:
+  if id < 1
+    return bc_fail(at)
+  bcar: bc_table + id * 64
+  bcak: peek_i64(bcar,16)
+  if bcak is 4 or (write is 1 and bcak is 2)
+    return bc_fail(at)
+  if bcak is 1
+    if peek_i64(bcar,40) > 0 or (write is 1 and peek_i64(bcar,32) > 0)
+      return bc_fail(at)
+  return 0
+bc_index q lim write:
+  bcinq: q
+  bcinn: word_len(q,lim)
+  bcinid: bc_find(q,bcinn)
+  dummy: bc_access(bcinid,write,q)
+  q: skip_space(q + bcinn,lim)
+  if peek_byte(src,q) is not 91
+    dummy: bc_fail(q)
+    return lim
+  q: bc_digits(skip_space(q + 1,lim),lim)
+  if peek_byte(src,q) is not 93
+    dummy: bc_fail(q)
+    return lim
+  return skip_space(q + 1,lim)
+bc_statement q lim:
+  if kw_is(q,"print",5) is 1
+    q: bc_index(skip_space(q + 5,lim),lim,0)
+    if q is not lim
+      return bc_fail(q)
+    return 0
+  if kw_is(q,"borrow_end",10) is 1
+    q: skip_space(q + 10,lim)
+    if peek_byte(src,q) is not 40
+      return bc_fail(q)
+    q: skip_space(q + 1,lim)
+    bcen: word_len(q,lim)
+    bcei: bc_find(q,bcen)
+    if bcei < 1
+      return bc_fail(q)
+    bcer: bc_table + bcei * 64
+    bcek: peek_i64(bcer,16)
+    if bcek is not 2 and bcek is not 3
+      return bc_fail(q)
+    bceowner: bc_table + peek_i64(bcer,24) * 64
+    if bcek is 2
+      poke_i64(bceowner,32,peek_i64(bceowner,32) - 1)
+    if not
+      poke_i64(bceowner,40,0)
+    poke_i64(bcer,16,4)
+    q: skip_space(q + bcen,lim)
+    if peek_byte(src,q) is not 41 or skip_space(q + 1,lim) is not lim
+      return bc_fail(q)
+    return 0
+  bcsq: q
+  bcsn: word_len(q,lim)
+  if bcsn < 1
+    return bc_fail(q)
+  q: skip_space(q + bcsn,lim)
+  if peek_byte(src,q) is 91
+    q: bc_index(bcsq,lim,1)
+    if peek_byte(src,q) is not 58
+      return bc_fail(q)
+    q: skip_space(q + 1,lim)
+    if kw_is(q,"u8",2) is not 1
+      return bc_fail(q)
+    q: skip_space(q + 2,lim)
+    if peek_byte(src,q) is not 40
+      return bc_fail(q)
+    q: bc_digits(skip_space(q + 1,lim),lim)
+    if peek_byte(src,q) is not 41 or skip_space(q + 1,lim) is not lim
+      return bc_fail(q)
+    return 0
+  if peek_byte(src,q) is not 58
+    return bc_fail(q)
+  q: skip_space(q + 1,lim)
+  if kw_is(q,"array",5) is 1
+    q: skip_space(q + 5,lim)
+    if peek_byte(src,q) is not 40
+      return bc_fail(q)
+    q: skip_space(q + 1,lim)
+    if kw_is(q,"u8",2) is not 1
+      return bc_fail(q)
+    q: skip_space(q + 2,lim)
+    if peek_byte(src,q) is not 44
+      return bc_fail(q)
+    q: bc_digits(skip_space(q + 1,lim),lim)
+    if peek_byte(src,q) is not 41 or skip_space(q + 1,lim) is not lim
+      return bc_fail(q)
+    dummy: bc_new(bcsq,bcsn,1,0)
+    return 0
+  bcsk: 0
+  bcsw: word_len(q,lim)
+  if kw_is(q,"borrow_shared",13) is 1
+    bcsk: 2
+  if kw_is(q,"borrow_unique",13) is 1
+    bcsk: 3
+  if kw_is(q,"borrow_move",11) is 1
+    bcsk: 1
+  if bcsk is 0
+    return bc_fail(q)
+  q: skip_space(q + bcsw,lim)
+  if peek_byte(src,q) is not 40
+    return bc_fail(q)
+  q: skip_space(q + 1,lim)
+  bcsarg: word_len(q,lim)
+  bcsid: bc_find(q,bcsarg)
+  if bcsid < 1
+    return bc_fail(q)
+  bcsowner: bc_table + bcsid * 64
+  if peek_i64(bcsowner,16) is not 1 or peek_i64(bcsowner,40) > 0
+    return bc_fail(q)
+  if bcsk is not 2 and peek_i64(bcsowner,32) > 0
+    return bc_fail(q)
+  q: skip_space(q + bcsarg,lim)
+  if peek_byte(src,q) is not 41 or skip_space(q + 1,lim) is not lim
+    return bc_fail(q)
+  dummy: bc_new(bcsq,bcsn,bcsk,bcsid)
+  if bcsk is 2
+    poke_i64(bcsowner,32,peek_i64(bcsowner,32) + 1)
+  if bcsk is 3
+    poke_i64(bcsowner,40,1)
+  if bcsk is 1
+    poke_i64(bcsowner,16,4)
+  return 0
+bc_finish at:
+  bcfin: 1
+  as long as bcfin <= bc_count
+    bcfr: bc_table + bcfin * 64
+    if peek_i64(bcfr,32) > 0 or peek_i64(bcfr,40) > 0
+      return bc_fail(at)
+    bcfin: bcfin + 1
+  return 0
+bc_validate:
+  bcvp: 0
+  bcvactive: 0
+  bcvbefore: 0
+  bcvdone: 0
+  bcvparameterless: 0
+  bcvbody: 0
+  as long as bcvp < slen and bad is 0
+    bcve: line_end(bcvp,slen)
+    bcvq: skip_space(bcvp,bcve)
+    bcvi: bcvq - bcvp
+    bcvcomment: bcvq
+    as long as bcvcomment < bcve
+      if peek_byte(src,bcvcomment) is 35
+        bcve: bcvcomment
+      bcvcomment: bcvcomment + 1
+    as long as bcve > bcvq and peek_byte(src,bcve - 1) is 32
+      bcve: bcve - 1
+    if bcvq < bcve
+      if bcvactive is 1 and bcvi <= 4
+        dummy: bc_finish(bcvq)
+        poke_i64(bc_regions,(bc_region_count - 1) * 16 + 8,bcvp)
+        bcvactive: 0
+        bcvdone: 1
+      if bcvi is 0
+        bcvbefore: 0
+        bcvdone: 0
+        bcvn: word_len(bcvq,bcve)
+        bcvafter: skip_space(bcvq + bcvn,bcve)
+        bcvparameterless: 0
+        if peek_byte(src,bcvafter) is 58 and skip_space(bcvafter + 1,bcve) is bcve
+          bcvparameterless: 1
+      if not
+        if kw_is(bcvq,"borrowed",8) is 1
+          bcvafter: skip_space(bcvq + 8,bcve)
+          if cli_unsafe is 1 or bcvi is not 4 or bcvparameterless is 0 or bcvbefore is 1 or bcvdone is 1 or bc_region_count >= 512
+            return bc_fail(bcvq)
+          if peek_byte(src,bcvafter) is not 58 or skip_space(bcvafter + 1,bcve) is not bcve
+            return bc_fail(bcvq)
+          if bc_table is 0
+            bc_table: _sov_alloc(8192)
+            bc_regions: _sov_alloc(8192)
+          bc_count: 0
+          bcvactive: 1
+          bcvbody: 0
+          poke_i64(bc_regions,bc_region_count * 16,bcvp)
+          poke_i64(bc_regions,bc_region_count * 16 + 8,slen)
+          bc_region_count: bc_region_count + 1
+        if not
+          if bcvactive is 1
+            if bcvbody is 0
+              bcvbody: bcvi
+            if bcvi is not bcvbody
+              return bc_fail(bcvq)
+            dummy: bc_statement(bcvq,bcve)
+          if not
+            if bcvdone is 1
+              if bcvi is not 4 or kw_is(bcvq,"return",6) is not 1
+                return bc_fail(bcvq)
+              bcvafter: bc_digits(skip_space(bcvq + 6,bcve),bcve)
+              if bcvafter is not bcve
+                return bc_fail(bcvq)
+            if not
+              bcvbefore: 1
+    bcvp: line_end(bcvp,slen) + 1
+  if bcvactive is 1
+    dummy: bc_finish(slen - 1)
+  return 0
+bc_inside at:
+  bcini: 0
+  as long as bcini < bc_region_count
+    if at >= peek_i64(bc_regions,bcini * 16) and at < peek_i64(bc_regions,bcini * 16 + 8)
+      return 1
+    bcini: bcini + 1
+  return 0
+tx_borrow ending:
+  if bc_inside(ep) is 0
+    return bc_fail(ep)
+  ep: ep + 1
+  expr_lvl(1)
+  eskip()
+  if peek_byte(src,ep) is not 41
+    return bc_fail(ep)
+  ep: ep + 1
+  if ending is 1
+    dummy: mov_imm(0)
+    tx_type: 0
+    ex_k: 0
+  return 0

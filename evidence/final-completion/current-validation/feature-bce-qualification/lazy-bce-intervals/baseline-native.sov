@@ -1,0 +1,262 @@
+src: 0
+slen: 4096
+cls: 0
+source_avx: 0
+lmsk: 63
+p3_localops: 0
+p3_region old bytes need:
+  return _sov_alloc(need)
+p3_initial need:
+  return _sov_alloc(need)
+core_init:
+  return 0
+compile_src n:
+  return n
+build_classes:
+  i: 0
+  as long as i < 256
+    c: 0
+    if i > 47
+      if i < 58 
+           c: 1
+    if i > 64
+      if i < 91 
+           c: 1
+    if i > 96
+      if i < 123 
+           c: 1
+    if i is 95 or i is 46
+         c: 1
+    if i is 32 
+         c: 3
+    if i is 9 
+         c: 3
+    if i is 13 
+         c: 3
+    if i is 39 
+         c: 7
+    if i is 34 
+         c: 7
+    if i is 35 
+         c: 7
+    if i is 59 
+         c: 7
+    if i is 45 
+         c: 7
+    if i is 10 
+         c: 5
+    poke_byte(cls,i,c)
+    i: i + 1
+  # DCE's local-only integer lexer has one exact byte-class lookup per
+  # operator/decimal byte. Unsupported syntax still uses the full lexer.
+  p3_localops: p3_initial(256)
+  i: 0
+  as long as i < 256
+    if i >= 48 and i <= 57 or i is 32 or i is 9 or i is 13 or i is 40 or i is 41 or i is 43 or i is 45 or i is 42 or i is 47 or i is 37 or i is 60 or i is 62 or i is 61 or i is 33 or i is 38 or i is 124 or i is 94
+      poke_byte(p3_localops,i,1)
+    i: i + 1
+  return 0
+is_wordc c:
+  return peek_byte(cls,c) is 1
+skip_space q n:
+  i: q
+  as long as i + 8 <= n
+    if peek_i64(src,i) is not 2314885530818453536
+      leave
+    i: i + 8
+  as long as i < n
+    if peek_byte(cls,peek_byte(src,i)) is not 3 
+         return i
+    i: i + 1
+  return i
+word_len q n:
+  i: 0
+  as long as q + i + 8 <= n
+    w: peek_i64(src,q + i)
+    lo: band(w,9187201950435737471)
+    lower: bor(lo,2314885530818453536)
+    letters: band(wrap_sub(bor(lower,9259542123273814144),7016996765293437281),bnot(wrap_add(lower,361700864190383365)))
+    digits: band(wrap_sub(bor(lo,9259542123273814144),3472328296227680304),bnot(wrap_add(lo,5063812098665367110)))
+    underscore: bnot(wrap_add(bxor(lo,6872316419617283935),9187201950435737471))
+    dots: bnot(wrap_add(bxor(lo,3327647950551526958),9187201950435737471))
+    good: band(bor(bor(bor(letters,digits),underscore),dots),bnot(w))
+    wls_stop: band(bnot(good),9259542123273814144)
+    if wls_stop is not 0
+      return i + ctz(wls_stop) / 8
+    i: i + 8
+  as long as q + i < n
+    if peek_byte(cls,peek_byte(src,q + i)) is not 1
+      return i
+    i: i + 1
+  return i
+# Bounded packed compares read only complete chunks in source and literal.
+kw_is q lit n:
+  if q < 0 or q + n > slen
+    return 0
+  i: 0
+  as long as i + 8 <= n
+    if peek_i64(src,q + i) is not peek_i64(lit,i)
+      return 0
+    i: i + 8
+  if i + 4 <= n
+    if peek_i32(src,q + i) is not peek_i32(lit,i)
+      return 0
+    i: i + 4
+  as long as i < n
+    if peek_byte(src,q + i) is not peek_byte(lit,i)
+      return 0
+    i: i + 1
+  if peek_byte(cls,peek_byte(src,q + n)) is 1
+    return 0
+  return 1
+# stmt_at already scanned the token extent. Exact lengths imply the identifier
+# boundary, so a packed keyword id replaces repeated spelling/boundary probes.
+oracle_init:
+  dummy: core_init()
+  dummy: compile_src(0)
+  source_avx: hw_avx2_have()
+  cls: _sov_alloc(256)
+  src: _sov_alloc(4096)
+  dummy: build_classes()
+  dummy: is_wordc(65)
+  dummy: skip_space(0,0)
+  dummy: word_len(0,0)
+  dummy: kw_is(0,"if",2)
+  return 0
+arena: 0
+ir_base: 0
+IR_VMAX: 0
+lir_iv_ok: 0
+IPS_TMP: 4096
+IR_KNOWN_AT: 8192
+IROP_CONST_I: 31
+IROP_MOV: 36
+F_CHK: 64
+F_WRAP: 8
+F_U31: 128
+lir_x_rng_get v:
+  if v < 1 or v > IR_VMAX
+    return 0 - 1
+  return peek_i64(arena + IPS_TMP,v * 8) - 1
+lir_x_rng_put v upper:
+  if v > 0
+    if v <= IR_VMAX
+      if upper >= 0
+        if upper <= 1152921504606846975
+          poke_i64(arena + IPS_TMP,v * 8,upper + 1)
+  return 0
+lir_x_imv v:
+  if v < 1
+    return 0 - 1
+  if v > IR_VMAX
+    return 0 - 1
+  return peek_i64(arena + IR_KNOWN_AT,v * 8)
+# "op r64, imm" -- 83 /d ib when the value fits the sign-extended byte, else
+# 81 /d id.  digit is the ModRM.reg field: 0 add, 1 or, 4 and, 5 sub, 6 xor,
+# 7 cmp.
+lir_x_rng_fold f n:
+  lrf_i: f
+  lrf_changed: 0
+  as long as lrf_i < n
+    lrf_p: ir_base + lrf_i * 16
+    lrf_w0: peek_i64(lrf_p,0)
+    lrf_w1: peek_i64(lrf_p,8)
+    lrf_op: band(lrf_w0,255)
+    lrf_d: band(bshr(lrf_w0,48),65535) + band(lrf_w1,255) * 65536
+    lrf_u0: band(bshr(lrf_w1,8),16777215)
+    lrf_u1: band(bshr(lrf_w1,32),16777215)
+    lrf_max: 0 - 1
+    if lrf_op is IROP_CONST_I
+      lrf_max: lir_x_imv(lrf_d)
+    if lrf_op is IROP_MOV
+      lrf_max: lir_x_rng_get(lrf_u0)
+    if lrf_op >= 3
+      if lrf_op <= 10
+        lrf_max: 1
+    # Only arithmetic consumers read both nonnegative operand bounds.
+    # Literal, comparison, load and control rows do not consume these facts.
+    lrf_a: 0 - 1
+    lrf_b: 0 - 1
+    if lrf_op is 16 or lrf_op is 18 or lrf_op is 19 or lrf_op is 20 or lrf_op is 22 or lrf_op is 24
+      lrf_a: lir_x_rng_get(lrf_u0)
+      lrf_b: lir_x_rng_get(lrf_u1)
+    if lrf_op is 13
+      lrf_mask: lir_x_imv(lrf_u1)
+      if lrf_mask >= 0
+        lrf_max: lrf_mask
+    if lrf_a >= 0
+      if lrf_b >= 0
+        if lrf_op is 16 or lrf_op is 22
+          if lrf_a <= 1152921504606846975 - lrf_b
+            lrf_max: lrf_a + lrf_b
+        if lrf_op is 18 or lrf_op is 24
+          if lrf_b is 0
+            lrf_max: 0
+          if not
+            if lrf_a <= 1152921504606846975 / lrf_b
+              lrf_max: lrf_a * lrf_b
+        if lrf_op is 19 or lrf_op is 20
+          lrf_div: lir_x_imv(lrf_u1)
+          if lrf_div > 0
+            if lrf_op is 19
+              lrf_max: lrf_a / lrf_div
+            if not
+              lrf_max: lrf_div - 1
+              if lrf_a < lrf_max
+                lrf_max: lrf_a
+    if lrf_op is 19 or lrf_op is 20
+      if lrf_a >= 0 and lrf_a <= 2147483647 and lir_x_imv(lrf_u1) > 0
+        poke_i64(lrf_p,0,bor(peek_i64(lrf_p,0),F_U31 * 65536))
+    if lrf_max >= 0
+      dummy: lir_x_rng_put(lrf_d,lrf_max)
+      if lrf_op is 16 or lrf_op is 18
+        lrf_new: 22
+        if lrf_op is 18
+          lrf_new: 24
+        lrf_fl: band(bshr(lrf_w0,16),255)
+        lrf_w0: lrf_w0 - lrf_op - band(lrf_fl,F_CHK) * 65536
+        if band(lrf_fl,F_WRAP) is 0
+          lrf_w0: lrf_w0 + F_WRAP * 65536
+        poke_i64(lrf_p,0,lrf_w0 + lrf_new)
+        lrf_changed: lrf_changed + 1
+    lrf_i: lrf_i + 1
+  if lrf_changed > 0
+    lir_iv_ok: 0
+  return lrf_changed
+# Prove one back-edge span, then rewrite checked accesses before its induction
+# update.  Nested control flow is allowed because every body path is dominated
+# by the loop header; writes to either proof local make the candidate fail.
+main:
+  IROP_CONST_I: 31
+  IROP_MOV: 36
+  F_CHK: 64
+  F_WRAP: 8
+  F_U31: 128
+  dummy: oracle_init()
+  records: _sov_alloc(12632064)
+  got: 0
+  as long as got < 12632064
+    part: syscall(0,0,records + got,12632064 - got,0,0,0)
+    if part <= 0
+      return 4
+    got: got + part
+  at: 0
+  as long as at < 12632064
+    rec: records + at
+    arena: rec + 64
+    ir_base: arena + 512
+    IR_VMAX: peek_i64(rec,32)
+    lir_iv_ok: peek_i64(rec,8)
+    first: peek_i64(rec,16)
+    end: peek_i64(rec,24)
+    result: lir_x_rng_fold(first,end)
+    poke_i64(rec,0,result)
+    poke_i64(rec,8,lir_iv_ok)
+    sent: 0
+    as long as sent < 16448
+      part: syscall(1,1,rec + sent,16448 - sent,0,0,0)
+      if part <= 0
+        return 5
+      sent: sent + part
+    at: at + 16448
+  return 0

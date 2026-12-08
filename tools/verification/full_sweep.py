@@ -41,13 +41,20 @@ def plan():
                 [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
         add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
         add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
-    workload_count=len(list((ROOT/"tests").glob("*.sov")))+len(list((ROOT/"tests/exec").glob("*.sov")))
-    for part in range(1,workload_count+1):
-        add(f"workloads-{part:03}",[PY,"tools/verification/workloads.py","--shard",f"{part}/{workload_count}"],json_output=True)
+    # One 82-row corpus, sharded only to stay inside the per-check watchdog.
+    # Each shard proves deterministic images/stdout or a matching refusal.
+    for part in range(1,9):
+        add(f"corpus-82-{part:02}",
+            [PY,"tools/verification/corpus82.py","--check","--shard",f"{part}/8"],json_output=True)
+    for part in range(1, 17):
+        add(f"source-population-{part:02}",
+            [PY, "tools/verification/source_population.py", "--shard", f"{part}/16"],
+            json_output=True)
     for part in range(1,5):
         add(f"fuzz-{part}",[PY,"tools/verification/fuzz.py","--shard",f"{part}/4"],json_output=True)
     for name in ("hello-compile","self-compile","startup","fib","lcg","tak"):
         add("performance-"+name,[PY,"tools/verification/performance.py","--case",name],json_output=True)
+    add("debug-dwarf-v4",[PY,"tools/verification/dwarf.py"],json_output=True)
     add("hardware-counter",[PY,"tools/verification/hardware_counter.py"],json_output=True)
     add("sanitizers",[PY,"tools/verification/sanitizers.py"],json_output=True)
     for case in ("parser","transport","https"):
@@ -66,6 +73,9 @@ def plan():
         elif cid == "compiler_graph":
             for shard in range(1,5):
                 add(f"fast-{cid}-{shard}",[*cmd,"--shard",f"{shard}/4"],description=desc)
+        elif cid == "path_independent":
+            add("fast-"+cid,cmd,description=desc,json_output=True,
+                json_argument="--evidence",artifact_parent=True)
         elif cid == "p5_scaling":
             # Preserve every sample and threshold in coordinator-owned evidence.
             # A previous side report may never stand in for the current run.
@@ -114,6 +124,9 @@ def plan():
         for part in range(1,5):
             add(f"crypto-{lane}-p256-math-{part}",[PY,"tools/verification/p256_math.py",
                 "--lane",lane,"--shard",f"{part}/4"],json_output=True)
+    add("regex-dfa-differential",[PY,"tests/gates/regex_dfa_gate.py"])
+    add("lz4-bounds-differential",[PY,"tests/gates/lz4_bounds_gate.py"])
+    add("public-montgomery-differential",[PY,"tests/gates/montgomery_public_gate.py"])
     from domains import TOOLS
     for domain in TOOLS:
         add("domain-measure-" + domain, [PY, "tools/verification/domains.py", "--case", domain],
@@ -230,6 +243,11 @@ def main():
         for i,check in enumerate(checks):
             evidence=d/"result.json";evidence.unlink(missing_ok=True)
             command=check["command"][:]
+            # The owner may retain executable probes until its result is read.
+            # Keep them inside this check's already-bounded scratch directory.
+            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
+            if check.get("artifact_parent"):
+                command.extend(["--artifact-parent", str(scratch)])
             if check.get("aggregate_timing"):
                 samples=d/"current-timing-samples.json"
                 samples.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
@@ -240,16 +258,16 @@ def main():
                 current.write_text(json.dumps(dict(same_sweep=True, input_sha256=initial,
                     checks={r["id"]:r for r in rows if r["id"].startswith("domain-measure-")})))
                 command.extend(["--aggregate", str(current)])
-            if check.get("json_output"):command.extend(["--output",str(evidence)])
+            if check.get("json_output"):
+                command.extend([check.get("json_argument", "--output"), str(evidence)])
             # Legacy owner gates may create scoped fixture modules outside TMPDIR.
             # Unwind their finally blocks on the standard watchdog's SIGTERM.
             if command[0] == PY and len(command) > 1 and command[1].endswith(".py"):
                 command = [PY, "-B", "tools/verification/bounded_python.py", *command[1:]]
             # Unique per-check TMPDIR permits whole subtree cleanup even on timeout.
-            scratch=d/"scratch";scratch.mkdir(exist_ok=True)
-            shell=("ulimit -v 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
+            shell=("ulimit -Sv 1048576; ulimit -c 0; export PYTHONDONTWRITEBYTECODE=1; "
                    f"export TMPDIR={shlex.quote(str(scratch))}; "
-                   "timeout -k 2s 15s "+shlex.join(command))
+                   "timeout -k 2s 300s "+shlex.join(command))
             t0=time.monotonic()
             lock_retries=0
             while True:

@@ -59,7 +59,7 @@ def main():
         for name,s,want in cases:
             src=t/(name+'.sov');src.write_text(s);images={}
             for lane,builder in lanes.items():
-                out=t/(name+'-'+lane);run([builder,src,'-o',out]);images[lane]=out.read_bytes()
+                out=t/(name+'-'+lane);run([builder,src,'-o',out,'--unsafe']);images[lane]=out.read_bytes()
                 got=run([out]).stdout
                 assert got==want.encode(),(name,lane,got,want)
             assert images['native']==images['ssa']==images['dump'],(name,'diagnostic drift')

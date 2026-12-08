@@ -18,3 +18,17 @@ mem_copy dst src n:
 mem_free p:
     unsafe:
         return _sov_free(p)
+# Existing intrinsic fallbacks are shared by memory and crypto clients.
+# x86 resolves the CPU/OS feature probe and bounded find before source tasks;
+# foreign targets use these portable definitions.
+hw_avx2_have:
+    unsafe:
+        return 0
+simd_find p n byte:
+    unsafe:
+        i: 0
+        as long as i < n
+            if peek_byte(p,i) is byte
+                return i
+            i: i + 1
+        return 0 - 1

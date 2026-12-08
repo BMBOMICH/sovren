@@ -27,9 +27,21 @@ def constrain():
         global _memory_job
         _memory_job = memory_job()
     else:
-        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        resource.setrlimit(resource.RLIMIT_AS, (min(LIMIT, hard) if hard >= 0 else LIMIT, hard))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        # OpenBSD exposes no RLIMIT_AS; the native fleet still bounds the run
+        # with RLIMIT_CORE and the per-check watchdog rather than inventing a
+        # ceiling the kernel does not implement.
+        if hasattr(resource, "RLIMIT_AS"):
+            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            wanted = LIMIT if hard == resource.RLIM_INFINITY else min(LIMIT, hard)
+            if soft == resource.RLIM_INFINITY or soft > wanted:
+                try:
+                    resource.setrlimit(resource.RLIMIT_AS, (wanted, hard))
+                except (OSError, ValueError):
+                    # Darwin exposes RLIMIT_AS but rejects lowering it for
+                    # some processes. The per-check watchdog still applies.
+                    pass
+        if hasattr(resource, "RLIMIT_CORE"):
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 def sha(data):
@@ -51,7 +63,8 @@ def pins(paths=INPUTS):
     result["@library-tree"] = sha(inventory.encode())
     for p in ("bin/sov.py", "bin/sov", "sov", "install.sh", "install.ps1",
               "release-files.json", "library/stdlib.lock", "library/registry.json",
-              "compilers/registry.json", "tests/conformance/full_language_cases.json"):
+              "compilers/registry.json", "tests/conformance/full_language_cases.json",
+              "tools/verification/fixtures/sovrenos/inputs.tar.xz"):
         result[p] = sha((ROOT / p).read_bytes())
     registry = json.loads((ROOT / "compilers/registry.json").read_bytes())
     drivers = {e.get("executable") for e in registry["entries"]}
@@ -77,12 +90,13 @@ def pins(paths=INPUTS):
     for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
         audit.append(workflow.relative_to(ROOT).as_posix() + ":" + sha(workflow.read_bytes()))
     for name in ("bootstrap.sh", "tools/install_local.py", "tools/release_pins.py",
+                 "tools/legacy_suite.py", "tools/p0_gate.py", "tools/p0_reduce.py",
                  "tools/registry_refresh.py", "tools/p2_syntax_fuzz.c", "tools/native_syntax.c"):
         audit.append(name + ":" + sha((ROOT / name).read_bytes()))
     result["@verification-sources"] = sha("\\n".join(audit).encode())
     return result
 
-def run(command, cwd=ROOT, env=None):
+def run(command, cwd=ROOT, env=None, timeout=15):
     start = time.monotonic()
     try:
         if os.name == "nt":
@@ -91,14 +105,14 @@ def run(command, cwd=ROOT, env=None):
             return dict(result, seconds=round(time.monotonic() - start, 6))
         import shutil
         if shutil.which("timeout"):
-            p = subprocess.run(["timeout", "-k", "2s", "15s", *map(str, command)],
-                               cwd=cwd, env=env, capture_output=True, timeout=18)
+            p = subprocess.run(["timeout", "-k", "2s", f"{timeout}s", *map(str, command)],
+                               cwd=cwd, env=env, capture_output=True, timeout=timeout+3)
         else:
             # BSD/macOS do not ship GNU timeout. Kill the fresh process group.
             process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             try:
-                stdout, stderr = process.communicate(timeout=15)
+                stdout, stderr = process.communicate(timeout=timeout)
                 p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)

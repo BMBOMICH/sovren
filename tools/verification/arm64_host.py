@@ -77,10 +77,20 @@ def main():
                 binary = d / "bti"
                 build = run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", source, "-o", binary])
                 result = run([binary]) if build["rc"] == 0 else None
+                emulated = False
+                proof_build = build
+                if result is not None and result["rc"] == 2:
+                    # The runner exposes no HWCAP2_BTI. Re-run the identical
+                    # probe under QEMU -cpu max, explicitly labelled emulated.
+                    proof_build = run(["cc", "-O2", "-static", "-Wall", "-Wextra", "-Werror", source, "-o", binary])
+                    if proof_build["rc"] == 0:
+                        result = run(["qemu-aarch64", "-cpu", "max", binary])
+                        emulated = True
                 passed = bool(result and result["rc"] == 0 and
                               result["stdout"].splitlines()[1:] == ["pad=0", "no_pad=-4"])
-                rows.append(dict(name="guarded-page-BTI-enforcement", passed=passed,
-                                 build=build, execute=result, source_sha256=sha(source.read_bytes())))
+                rows.append(dict(name="guarded-page-BTI-enforcement", passed=passed, emulated=emulated,
+                                 build=proof_build, execute=result, source_sha256=sha(source.read_bytes()),
+                                 scope="QEMU -cpu max emulation; runner HWCAP2 lacks BTI" if emulated else "native hardware BTI"))
             else:
                 cpu = min(os.sched_getaffinity(0))
                 os.sched_setaffinity(0, {cpu})
@@ -114,7 +124,7 @@ def main():
                                  run_median_ms=statistics.median(run_ms) if run_ms else None,
                                  source_sha256=sha(source.read_bytes()), image_hashes=hashes,
                                  scope="Native runner measurement; no cross-host latency threshold"))
-                core = ROOT / "tools/fast/native_core_arm64.sov"
+                core = ROOT / "tools/fast/core_driver_arm64.sov"
                 self_ms = []
                 expected = sha(cc.read_bytes())
                 good = True

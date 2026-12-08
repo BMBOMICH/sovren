@@ -27,6 +27,19 @@
  (local $tmp i32) (local $p i32) (local $q i32) (local $len i32) (local $flags i32) (local $err i32) (local $size i32) (local $end i32) (local $rights i64) (local $dir i32) (local $dir2 i32) (local $len2 i32)
  (local.set $tmp (i32.add (local.get $ctx) (i32.const 544)))
  (if (i32.or (i64.eq (local.get $n) (i64.const 60)) (i64.eq (local.get $n) (i64.const 231))) (then
+  ;; CHILD_CLEARTID releases completion after the final guest instruction.
+  (local.set $q (i32.load offset=176 (local.get $ctx)))
+  (if (local.get $q) (then
+   (drop (call $memcheck (i64.extend_i32_u (local.get $q)) (i64.const 4) (i32.const 2)))
+   (i32.store (local.get $q) (i32.const 0))
+   (local.set $p (i32.const 0))
+   (block $cleared (loop $clearwake
+    (br_if $cleared (i32.ge_u (local.get $p) (i32.sub (global.get $next_tid) (i32.const 1))))
+    (local.set $len (i32.add (i32.const 67108864) (i32.mul (local.get $p) (i32.const 4096))))
+    (if (i32.and (i32.eq (i32.load offset=140 (local.get $len)) (i32.const 1))
+                 (i32.eq (i32.load offset=152 (local.get $len)) (local.get $q)))
+     (then (i32.store offset=140 (local.get $len) (i32.const 0))))
+    (local.set $p (i32.add (local.get $p) (i32.const 1))) (br $clearwake)))))
   (i32.store offset=140 (local.get $ctx) (i32.const 2))
   (i32.store offset=148 (local.get $ctx) (i32.wrap_i64 (local.get $a)))
   (if (i64.eq (local.get $n) (i64.const 231)) (then
@@ -50,9 +63,20 @@
   (i32.store offset=140 (local.get $q) (i32.const 0))
   (i32.store offset=144 (local.get $q) (local.get $p))
   (i32.store offset=148 (local.get $q) (i32.const 0))
+  (i32.store offset=176 (local.get $q) (i32.const 0))
+  (if (i64.ne (i64.and (local.get $a) (i64.const 1048576)) (i64.const 0)) (then
+   (drop (call $memcheck (local.get $c) (i64.const 4) (i32.const 2)))
+   (i32.store (i32.wrap_i64 (local.get $c)) (local.get $p))))
+  (if (i64.ne (i64.and (local.get $a) (i64.const 16777216)) (i64.const 0)) (then
+   (drop (call $memcheck (local.get $d) (i64.const 4) (i32.const 2)))
+   (i32.store (i32.wrap_i64 (local.get $d)) (local.get $p))))
+  (if (i64.ne (i64.and (local.get $a) (i64.const 2097152)) (i64.const 0)) (then
+   (drop (call $memcheck (local.get $d) (i64.const 4) (i32.const 2)))
+   (i32.store offset=176 (local.get $q) (i32.wrap_i64 (local.get $d)))))
   (global.set $next_tid (i32.add (local.get $p) (i32.const 1)))
   (return (i64.extend_i32_u (local.get $p)))))
  (if (i64.eq (local.get $n) (i64.const 202)) (then
+  (drop (call $memcheck (local.get $a) (i64.const 4) (i32.const 1)))
   (local.set $flags (i32.and (i32.wrap_i64 (local.get $b)) (i32.const 127)))
   (if (i32.eqz (local.get $flags)) (then
    (if (i32.ne (i32.load (i32.wrap_i64 (local.get $a))) (i32.wrap_i64 (local.get $c))) (then (return (i64.const -11))))
@@ -70,6 +94,9 @@
    (return (i64.extend_i32_u (local.get $len)))))
   (return (i64.const -38))))
  (if (i32.or (i64.eqz (local.get $n)) (i64.eq (local.get $n) (i64.const 1))) (then
+  (if (i64.ne (local.get $c) (i64.const 0)) (then
+   (drop (call $memcheck (local.get $b) (local.get $c)
+    (if (result i32) (i64.eqz (local.get $n)) (then (i32.const 2)) (else (i32.const 1)))))))
   ;; The component stream adapter may return short transfers for regular
   ;; files. Accumulate them so the existing Sovren whole-file reader/writer
   ;; sees the complete transfer, with EOF and partial-error counts preserved.
@@ -98,18 +125,45 @@
   ;; Anonymous mappings only. Exhaustion is reported, never wrapped.
   (if (i32.or (i64.eqz (i64.and (local.get $d) (i64.const 32))) (i64.ne (local.get $a) (i64.const 0))) (then (return (i64.const -38))))
   (if (i64.gt_u (local.get $b) (i64.const 2147483647)) (then (return (i64.const -12))))
+  (if (i32.or (i64.eqz (local.get $b)) (i64.gt_u (local.get $c) (i64.const 3))) (then (return (i64.const -22))))
   (local.set $size (i32.and (i32.add (i32.wrap_i64 (local.get $b)) (i32.const 4095)) (i32.const -4096)))
   (local.set $p (global.get $heap))
   (local.set $end (i32.add (local.get $p) (local.get $size)))
   (if (i32.lt_u (local.get $end) (local.get $p)) (then (return (i64.const -12))))
   (if (i32.gt_u (i32.shr_u (i32.add (local.get $end) (i32.const 65535)) (i32.const 16)) (memory.size)) (then
    (if (i32.eq (memory.grow (i32.sub (i32.shr_u (i32.add (local.get $end) (i32.const 65535)) (i32.const 16)) (memory.size))) (i32.const -1)) (then (return (i64.const -12))))))
+  (local.set $q (i32.shr_u (local.get $p) (i32.const 12)))
+  (block $mapped (loop $map
+   (br_if $mapped (i32.ge_u (local.get $q) (i32.shr_u (local.get $end) (i32.const 12))))
+   (i32.store8 (i32.add (i32.const 83886080) (local.get $q)) (i32.or (i32.const 8) (i32.wrap_i64 (local.get $c))))
+   (local.set $q (i32.add (local.get $q) (i32.const 1))) (br $map)))
   (global.set $heap (local.get $end))
   (return (i64.extend_i32_u (local.get $p)))))
- (if (i64.eq (local.get $n) (i64.const 11)) (then
-  ;; Linear memory cannot shrink. Release clears the bytes; allocation is
-  ;; monotonic. This is an explicit target runtime constraint.
-  (memory.fill (i32.wrap_i64 (local.get $a)) (i32.const 0) (i32.wrap_i64 (local.get $b)))
+ ;; Page permissions are enforced by the static guest memory guard.
+ (if (i32.or (i64.eq (local.get $n) (i64.const 10)) (i64.eq (local.get $n) (i64.const 11))) (then
+  (if (i32.or (i64.gt_u (local.get $a) (i64.const 4294967295))
+       (i32.or (i64.eqz (local.get $b)) (i64.gt_u (local.get $b) (i64.const 2147483647)))) (then (return (i64.const -22))))
+  (local.set $p (i32.wrap_i64 (local.get $a)))
+  (if (i32.and (local.get $p) (i32.const 4095)) (then (return (i64.const -22))))
+  (local.set $size (i32.and (i32.add (i32.wrap_i64 (local.get $b)) (i32.const 4095)) (i32.const -4096)))
+  (local.set $end (i32.add (local.get $p) (local.get $size)))
+  (if (i32.or (i32.le_u (local.get $end) (local.get $p)) (i32.gt_u (local.get $end) (global.get $heap))) (then (return (i64.const -12))))
+  (if (i64.eq (local.get $n) (i64.const 11)) (then
+   (if (i32.lt_u (local.get $p) (i32.const 134217728)) (then (return (i64.const -22))))))
+  (if (i32.and (i64.eq (local.get $n) (i64.const 10)) (i64.gt_u (local.get $c) (i64.const 3))) (then (return (i64.const -22))))
+  (local.set $q (i32.shr_u (local.get $p) (i32.const 12)))
+  (block $valid (loop $validate
+   (br_if $valid (i32.ge_u (local.get $q) (i32.shr_u (local.get $end) (i32.const 12))))
+   (if (i32.eqz (i32.and (i32.load8_u (i32.add (i32.const 83886080) (local.get $q))) (i32.const 8))) (then (return (i64.const -12))))
+   (local.set $q (i32.add (local.get $q) (i32.const 1))) (br $validate)))
+  (local.set $q (i32.shr_u (local.get $p) (i32.const 12)))
+  (block $protected (loop $protect
+   (br_if $protected (i32.ge_u (local.get $q) (i32.shr_u (local.get $end) (i32.const 12))))
+   (i32.store8 (i32.add (i32.const 83886080) (local.get $q))
+    (if (result i32) (i64.eq (local.get $n) (i64.const 10))
+     (then (i32.or (i32.const 8) (i32.wrap_i64 (local.get $c)))) (else (i32.const 0))))
+   (local.set $q (i32.add (local.get $q) (i32.const 1))) (br $protect)))
+  (if (i64.eq (local.get $n) (i64.const 11)) (then (memory.fill (local.get $p) (i32.const 0) (local.get $size))))
   (return (i64.const 0))))
  (if (i32.or (i64.eq (local.get $n) (i64.const 2)) (i64.eq (local.get $n) (i64.const 257))) (then
   (local.set $p (i32.wrap_i64 (select (local.get $a) (local.get $b) (i64.eq (local.get $n) (i64.const 2)))))
@@ -134,12 +188,14 @@
     (local.set $len (i32.load offset=212 (local.get $tmp)))
     (local.set $err (call $path_stat (local.get $dir) (i64.ne (local.get $n) (i64.const 6)) (local.get $p) (local.get $len) (local.get $tmp)))))
   (if (local.get $err) (then (return (call $errno (local.get $err)))))
+  (drop (call $memcheck (local.get $b) (i64.const 144) (i32.const 2)))
   (call $stat_copy (local.get $tmp) (i32.wrap_i64 (local.get $b)))
   (return (i64.const 0))))
  (if (i32.or (i64.eq (local.get $n) (i64.const 74)) (i64.eq (local.get $n) (i64.const 75))) (then (return (call $errno (call $fd_sync (i32.wrap_i64 (local.get $a)))))))
  (if (i64.eq (local.get $n) (i64.const 77)) (then (return (call $errno (call $fd_size (i32.wrap_i64 (local.get $a)) (local.get $b))))))
  (if (i64.eq (local.get $n) (i64.const 79)) (then
   (if (i64.lt_u (local.get $b) (i64.const 2)) (then (return (i64.const -34))))
+  (drop (call $memcheck (local.get $a) (i64.const 2) (i32.const 2)))
   (i32.store16 (i32.wrap_i64 (local.get $a)) (i32.const 47)) (return (i64.const 2))))
  (if (i32.or (i64.eq (local.get $n) (i64.const 83)) (i32.or (i64.eq (local.get $n) (i64.const 84)) (i64.eq (local.get $n) (i64.const 87)))) (then
   (local.set $p (i32.wrap_i64 (local.get $a)))
@@ -159,6 +215,7 @@
  (if (i64.eq (local.get $n) (i64.const 228)) (then
   (local.set $err (call $clock (i32.wrap_i64 (local.get $a)) (i64.const 1) (local.get $tmp)))
   (if (local.get $err) (then (return (call $errno (local.get $err)))))
+  (drop (call $memcheck (local.get $b) (i64.const 16) (i32.const 2)))
   (i64.store (i32.wrap_i64 (local.get $b)) (i64.div_u (i64.load (local.get $tmp)) (i64.const 1000000000)))
   (i64.store offset=8 (i32.wrap_i64 (local.get $b)) (i64.rem_u (i64.load (local.get $tmp)) (i64.const 1000000000)))
   (return (i64.const 0))))
@@ -169,8 +226,10 @@
   (if (i64.eq (local.get $a) (i64.const 4098)) (then
    (i64.store offset=168 (local.get $ctx) (local.get $b)) (return (i64.const 0))))
   (if (i64.eq (local.get $a) (i64.const 4099)) (then
+   (drop (call $memcheck (local.get $b) (i64.const 8) (i32.const 2)))
    (i64.store (i32.wrap_i64 (local.get $b)) (i64.load offset=168 (local.get $ctx))) (return (i64.const 0))))
   (if (i64.eq (local.get $a) (i64.const 4100)) (then
+   (drop (call $memcheck (local.get $b) (i64.const 8) (i32.const 2)))
    (i64.store (i32.wrap_i64 (local.get $b)) (i64.load offset=160 (local.get $ctx))) (return (i64.const 0))))
   (return (i64.const -22))))
  ;; These native startup controls have no host-process authority in WASI.
@@ -184,6 +243,8 @@
         (i32.and (i64.eq (local.get $a) (i64.const 22)) (i64.eq (local.get $b) (i64.const 2)))))
       (then (return (i64.const 0))))))
  (if (i64.eq (local.get $n) (i64.const 318)) (then
+  (if (i64.ne (local.get $b) (i64.const 0)) (then
+   (drop (call $memcheck (local.get $a) (local.get $b) (i32.const 2)))))
   (local.set $err (call $random (i32.wrap_i64 (local.get $a)) (i32.wrap_i64 (local.get $b))))
   (if (local.get $err) (then (return (call $errno (local.get $err)))))
   (return (local.get $b))))

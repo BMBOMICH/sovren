@@ -435,8 +435,21 @@ def c_p16_seccomp(tmp: Path) -> tuple[str, str]:
         if mode == "vm" and platform.machine().lower() in ("aarch64", "arm64"):
             continue
         output = tmp / ("kernel-seccomp-" + mode + ".json")
-        rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
-                            "--mode", mode, "--output", output], timeout=150)
+        command = [sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
+                   "--mode", mode, "--output", output]
+        if mode == "vm" and not (os.environ.get("SOVREN_ARM64_KERNEL") and
+                                 shutil.which(os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64"))):
+            # ARM64 policy is only proven by a real AArch64 kernel. Discover the
+            # provisioned guest kernel from the gate's own scratch directory first
+            # so a fresh checkout needs no exported environment; the exported
+            # variable always wins when present.
+            for candidate in (ROOT / "tools/verification/arm64-kernel/Image",
+                              Path("/root/sovren-arm64-test-kernel")):
+                if candidate.is_file() and shutil.which("qemu-system-aarch64") and shutil.which("aarch64-linux-gnu-gcc"):
+                    command = [sys.executable, "-B", ROOT / "tools/verification/kernel_seccomp.py",
+                               "--mode", mode, "--output", output, "--kernel", candidate]
+                    break
+        rc, out, err = run(command, timeout=150)
         if rc or not output.is_file():
             return FAIL, f"{mode} kernel enforcement: {(out + err)[-240:]}"
         proof = json.loads(output.read_bytes())
@@ -539,7 +552,7 @@ def c_p14_canary(tmp: Path) -> tuple[str, str]:
     """Verify the current entropy seed/check contract on both native backends."""
     evidence = tmp / "canary-entropy.json"
     rc, out, err = run([sys.executable, ROOT / "tools/fast/canary_entropy.py",
-                        "--output", evidence], timeout=15)
+                        "--output", evidence], timeout=60)
     if rc != 0 or not evidence.is_file():
         return FAIL, f"canary entropy rc={rc}: {(out + err)[-300:]}"
     payload = json.loads(evidence.read_bytes())
@@ -550,32 +563,29 @@ def c_p14_canary(tmp: Path) -> tuple[str, str]:
 
 
 def c_corpus(tmp: Path) -> tuple[str, str]:
-    cc = ROOT / "compilers/linux/compiler"
-    srcs = sorted((ROOT / "tests").glob("*.sov")) + sorted((ROOT / "tests/exec").glob("*.sov"))
-    if not srcs:
-        return FAIL, "retained corpus is empty"
-    compiled = refused = stubbed = broken = 0
-    for s in srcs:
-        out = tmp / "c.elf"
-        out.unlink(missing_ok=True)
-        rc, _, _ = run([cc, s, "-o", out])
-        if rc == 2:
-            refused += 1
-            continue
-        if rc != 0 or not out.is_file():
-            broken += 1
-            continue
-        compiled += 1
-        b = out.read_bytes()
-        if b[:4] != b"\x7fELF":
-            broken += 1
-            continue
-        # N08 probe: an unresolved _sov_* call is patched to the 3-byte trap stub
-        if b"\xb1\xc0\xc3" in b:
-            stubbed += 1
-    if stubbed or broken:
-        return FAIL, f"{compiled} compiled, {refused} refused, {stubbed} unresolved _sov_* stubs (N08), {broken} broken"
-    return PASS, f"{len(srcs)} retained sources: {compiled} compiled, {refused} diagnostic refusals, 0 unresolved _sov_* stubs; historical 82 not reconstructed"
+    report = tmp / "corpus82.json"
+    rc, out, err = run([sys.executable, "-B", "tools/verification/corpus82.py",
+                        "--check", "--output", str(report)], timeout=300)
+    try:
+        doc = json.loads(report.read_text())
+    except (OSError, ValueError):
+        return FAIL, (out + err).strip().splitlines()[-1][:120] if (out + err).strip() else "no corpus report"
+    if rc != 0 or doc.get("pass_all") is not True or doc.get("total") != 82:
+        bad = [r["name"] for r in doc.get("rows", []) if not r["passed"]]
+        return FAIL, f'{doc.get("passed")}/{doc.get("total")} corpus rows; {", ".join(bad[:4])}'
+    locals_report = tmp / "large-locals.json"
+    rc, out, err = run([sys.executable, "-B", "tools/fast/large_locals.py",
+                        "--output", str(locals_report)], timeout=600)
+    try:
+        locals_doc = json.loads(locals_report.read_text())
+    except (OSError, ValueError):
+        return FAIL, "large-local report missing: " + (out + err).strip().splitlines()[-1][:100]
+    if rc != 0 or locals_doc.get("pass_all") is not True:
+        bad = [r["locals"] for r in locals_doc.get("rows", []) if not r["passed"]]
+        return FAIL, f"large locals failed: {bad}"
+    counts = "/".join(str(r["locals"]) for r in locals_doc["rows"])
+    return PASS, ("82 historical workloads: 75 executed with pinned image/stdout, "
+                  "7 retained legacy refusals; locals " + counts + " compiled and executed")
 
 
 def c_containers(tmp: Path) -> tuple[str, str]:
@@ -712,7 +722,7 @@ def c_hardening(tmp: Path, want_pie: bool) -> tuple[str, str]:
             bad.append(f"{label}: compile rc={rc} {err.strip()[:40]}")
             continue
         if has_data:
-            rc, stdout, stderr = run([out], timeout=15)
+            rc, stdout, stderr = run([out], timeout=60)
             if (rc, stdout, stderr) != (0, "1\n2\n", ""):
                 bad.append(f"{label}: mutable-global execution mismatch rc={rc}")
         h = _elf_hardening(out)
@@ -974,8 +984,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     # target is the assembler.  Both only exist when the binary is present.
     sa = os.environ.get("SA_BIN") or ""
     if not sa:
-        for cand in (ROOT / "sovren-assembler/sa", ROOT / "sovren-assembler/sa/sa",
-                     Path("/" + "root/sa/sa")):
+        for cand in (ROOT / "sovren-assembler/sa", ROOT / "sovren-assembler/sa/sa"):
             if cand.is_file() and os.access(cand, os.X_OK):
                 sa = str(cand)
                 break
@@ -983,7 +992,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     if sa:
         # sa is an x86 assembler: its self-build input is sa.asm, not a .sov
         # file.  Measure the reference workload it actually accepts.
-        sa_src = Path("/" + "root/sa/sa.asm")
+        sa_src = Path(sa).parent / "sa.asm"
         if not sa_src.is_file():
             sa_src = ROOT / "sovren-assembler/sa.asm"
         if sa_src.is_file():
@@ -1346,8 +1355,8 @@ def c_n10(tmp: Path) -> tuple[str, str]:
         "    poke_i64(p, 16, 99)\n"
         "    unsafe:\n"
         "        print peek_i64(p, 16)\n"
-        "        print 9223372036854775807 + 1\n"
-        "    print 7\n")
+        "        print wrap_add(9223372036854775807, 1)\n"
+        "        print 7\n")
     notes, bad = [], []
     for label, cc, runner, trap_sig, trap_bytes in targets:
         out = tmp / f"n10-{label}-positive.bin"
@@ -1424,6 +1433,20 @@ def c_n32(tmp: Path) -> tuple[str, str]:
             bad.append(f"{label} missing {names} opcode sequence")
             continue
         notes.append(f"{label} {names}, exact IEEE output")
+    # P2.10 bitcasts must preserve raw IEEE payloads and compose in native
+    # AXPY and the public matrix API on both maintained emitters.
+    for lane in ("x86", "arm64"):
+        output = tmp / ("n32-composition-" + lane + ".json")
+        rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/library_regressions.py",
+                            "--lane", lane, "--output", output], timeout=180)
+        data = json.loads(output.read_bytes()) if output.is_file() else {}
+        required = {"P2.10-exact-bitcast-all-exponents", "P2.10-native-AXPY-257-exact-elements",
+                    "P2.10-matmul-f64-composition"}
+        qualified = {row["name"] for row in data.get("rows", []) if row.get("passed")}
+        if rc or not data.get("pass_all") or not required <= qualified:
+            bad.append(lane + " P2.10: " + (out + err)[-450:])
+        else:
+            notes.append(lane + " P2.10: 16,640 exact bitcasts, 257 AXPY elements, matmul_f64")
     return (FAIL, "; ".join(bad)) if bad else (PASS, "; ".join(notes))
 
 

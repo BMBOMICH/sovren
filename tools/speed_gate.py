@@ -65,7 +65,7 @@ def run_interleaved(commands: dict[str, Command], runs: int, cwd=ROOT, runner=ch
 
 def source_manifest():
     # Evidence only: hashes never select or reuse a translation artifact.
-    paths=[ROOT/'runtime.sov', *sorted((ROOT/'compilers').rglob('*.sov')),
+    paths=[*sorted((ROOT/'tools/fast').glob('rt*.sov')), *sorted((ROOT/'compilers').rglob('*.sov')),
            *sorted((ROOT/'library').rglob('*.sov'))]
     return {str(p.relative_to(ROOT)):sha256(p) for p in paths if p.is_file()}
 

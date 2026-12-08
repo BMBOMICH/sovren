@@ -39,10 +39,7 @@ copy dst p:
   n: length(p)
   if n < 0
     return 0 - 1
-  i: 0
-  as long as i <= n
-    poke_byte(dst,i,peek_byte(p,i))
-    i: i + 1
+  dummy: driver_copy_tail(dst,p,n + 1)
   return n
 
 parent p n:
@@ -61,6 +58,27 @@ error message:
   syscall(S_WRITE,2,"\n",1,0,0,0)
   return 2
 
+# The kernel-supplied AT_EXECFN names the resolved executable for both an
+# absolute launch and a PATH launch. Reading it from the initial stack keeps
+# the loader free of /proc, /etc and environment reads.
+exec_path out capacity argc argv:
+  if argc < 1
+    return 0 - 1
+  value: peek_i64(argv,0)
+  n: length(value)
+  if n <= 2 or n >= capacity
+    return 0 - 1
+  first: peek_byte(value,0)
+  second: peek_byte(value,1)
+  absolute: 0
+  if first is 92 and second is 92
+    absolute: 1
+  if n >= 3 and second is 58 and peek_byte(value,2) is 92
+    absolute: 1
+  if absolute is not 1
+    return 0 - 1
+  dummy: driver_copy_tail(out,value,n + 1)
+  return n
 # Find one installation, then fail closed within it. A missing selected pack
 # never causes a search of PATH, user configuration, or another installation.
 find_root exe:
@@ -177,7 +195,7 @@ main argc argv:
   if select_target(target) is not 1
     return error("unknown target or backend unavailable on this host")
   exe: arena + 131072
-  n: self_exe(exe,32767)
+  n: exec_path(exe,32767,argc,argv)
   if n <= 0 or n >= 32767
     return error("cannot resolve driver executable")
   poke_byte(exe,n,0)
@@ -215,13 +233,9 @@ default_target:
 select_target target:
   if equal(target,"windows") is 1 or equal(target,"windows-x64") is 1 or equal(target,"win-x64") is 1
     pack_name: "sovren-backend-win-x64.pack"
-    pack_hash: "2e150c653005941fc80c860f5a286d6fdf60c0ce376650ffb2777ff1d5f5eccb"
-    pack_size: 1266688
+    pack_hash: "e32cd65294b6968110ae7b0df961aa8c1388cfed1f2e5d47cd267b36965ae620"
+    pack_size: 1311232
     return 1
-  return 0
-
-self_exe out capacity:
-  return syscall(89,"/proc/self/exe",out,capacity,0,0,0)
 self_cwd out capacity:
   poke_byte(out,0,46)
   poke_byte(out,1,0)
@@ -272,27 +286,17 @@ bid_bytes data n out:
     poke_i32(st, 28, 1541459225)
     bid_kinit()
     p3bh_hw: hw_sha_have()
-    p3bh_at: 0
-    as long as p3bh_at < blocks
-      p3bh_n: blocks - p3bh_at
-      if p3bh_n > 1024
-        p3bh_n: 1024
-      if p3bh_hw is 1
-        hw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      if not
-        sw_sha256(st,data + p3bh_at * 64,p3bh_n,bid_k32)
-      p3bh_at: p3bh_at + p3bh_n
+    if p3bh_hw is 1
+      hw_sha256(st,data,blocks,bid_k32)
+    if not
+      sw_sha256(st,data,blocks,bid_k32)
     if p3bh_hw is 1
       hw_sha256(st,buf,tot / 64,bid_k32)
     if not
       sw_sha256(st,buf,tot / 64,bid_k32)
     i: 0
-    as long as i < 8
-        w: peek_i32(st, i * 4)
-        poke_byte(out, i * 4, band(w / 16777216, 255))
-        poke_byte(out, i * 4 + 1, band(w / 65536, 255))
-        poke_byte(out, i * 4 + 2, band(w / 256, 255))
-        poke_byte(out, i * 4 + 3, band(w, 255))
+    as long as i < 32
+        poke_byte(out,i,peek_byte(st,(i / 4) * 4 + 3 - i % 4))
         i: i + 1
     return out
 

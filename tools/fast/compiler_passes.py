@@ -32,7 +32,7 @@ KNOWN = 16384
 FACT = 32768
 CSE = 65536
 DEFS = 288057151161630712
-NAMES = ("features", "deadstores", "copies", "dce", "cnst", "cse")
+NAMES = ("features", "deadstores", "copies", "dce", "cnst", "cse", "rng_fold")
 
 
 def qget(b, at):
@@ -90,6 +90,44 @@ def fold(op, x, y):
 
 
 def reference(kind, a, f, n, top, locals, iv, state):
+    if kind == "rng_fold":
+        maximum = (1 << 60) - 1
+        changed = 0
+        def signed(value):
+            return value - (1 << 64) if value >> 63 else value
+        def bound(value):
+            return signed(qget(a, TMP + value * 8)) - 1 if 0 < value <= top else -1
+        def immediate(value):
+            return signed(qget(a, KNOWN + value * 8)) if 0 < value <= top else -1
+        for row in range(f, n):
+            w0, w1, op, d, u0, u1 = fields(a, row)
+            upper = immediate(d) if op == 31 else bound(u0) if op == 36 else 1 if 3 <= op <= 10 else -1
+            # Read both bounds unconditionally in this independent model.
+            # The optimized pass must retain these complete state semantics.
+            left, right = bound(u0), bound(u1)
+            if op == 13 and immediate(u1) >= 0:
+                upper = immediate(u1)
+            if left >= 0 and right >= 0:
+                if op in (16, 22) and left <= maximum - right:
+                    upper = left + right
+                if op in (18, 24):
+                    if right == 0:
+                        upper = 0
+                    elif left <= maximum // right:
+                        upper = left * right
+                if op in (19, 20) and immediate(u1) > 0:
+                    upper = left // immediate(u1) if op == 19 else min(left, immediate(u1) - 1)
+            if op in (19, 20) and 0 <= left <= 2147483647 and immediate(u1) > 0:
+                qput(a, ROW + row * 16, w0 | (128 << 16))
+            if upper >= 0:
+                if 0 < d <= top and upper <= maximum:
+                    qput(a, TMP + d * 8, upper + 1)
+                if op in (16, 18):
+                    flags = (w0 >> 16) & 255
+                    qput(a, ROW + row * 16, w0 - op - ((flags & 64) << 16) +
+                         (0 if flags & 8 else 8 << 16) + (22 if op == 16 else 24))
+                    changed += 1
+        return changed, 0 if changed else iv
     if kind == "cnst":
         gen = state[0] + 1
         slots = not any(fields(a, row)[2] == 34 for row in range(f, n))
@@ -258,7 +296,8 @@ def fixture(core):
     records, expected = bytearray(), bytearray()
     counts = {}
     for k, kind in enumerate(NAMES):
-        for case in range(80):
+        case_count = 256 if kind == "rng_fold" else 80
+        for case in range(case_count):
             a = bytearray([0xA5]) * SIZE
             f = rng.randrange(1, 7)
             count = rng.choice((0, 1, 2, 15, 31, 64, 96))
@@ -269,6 +308,16 @@ def fixture(core):
             state = [case, (1 << 32) + case - 40]
             for value in range(320):
                 qput(a, KNOWN + value * 8, rng.choice((MASK, 0, 1, 2, 3, 31, 63, 64, 127, 16777213)))
+            if kind == "rng_fold":
+                bounds = (-2, -1, 0, 1, 2, 3, 2147483647, 2147483648,
+                          (1 << 59) - 1, (1 << 60) - 2, (1 << 60) - 1, 1 << 60)
+                for value in range(320):
+                    qput(a, TMP + value * 8, rng.choice(bounds) + 1)
+                    qput(a, KNOWN + value * 8, rng.choice(bounds))
+                # Preserve facts that a loop proof can seed before this pass.
+                for value, upper in enumerate(bounds, 1):
+                    qput(a, TMP + value * 8, upper + 1)
+                    qput(a, KNOWN + value * 8, upper)
             for i in range(128):
                 a[TYPES + i] = rng.randrange(16)
                 iput(a, ARG + i * 4, rng.randrange(top + 32))
@@ -294,6 +343,10 @@ def fixture(core):
                     if op in (26, 27):
                         d, u0 = rng.randrange(locals + 8), rng.randrange(locals + 8)
                     if op == 31: fl = 0
+                if kind == "rng_fold":
+                    op = case if row == f else rng.choice((rng.randrange(256), 3, 10, 13, 16, 18, 19, 20, 22, 24, 31, 36))
+                    if top >= 31 and row < f + 12:
+                        u0, u1 = (row - f) % 12 + 1, (row - f + case) % 12 + 1
                 w0 = op | (tw << 8) | (fl << 16) | (block << 24) | ((d & 65535) << 48)
                 w1 = (d >> 16) | (u0 << 8) | (u1 << 32) | (rng.randrange(256) << 56)
                 qput(a, ROW + row * 16, w0)
@@ -307,7 +360,7 @@ def fixture(core):
             records += header + a
             result, final_iv = reference(kind, a, f, n, top, locals, iv, state)
             expected += struct.pack("<8Q", result & MASK, final_iv, f, n, top, locals, *state) + a
-        counts[kind] = 80
+        counts[kind] = case_count
     globals = """arena: 0
 ir_base: 0
 ir_vn: 0
@@ -323,6 +376,8 @@ IR_LHOT_AT: 7200
 IR_VUSE_AT: 15360
 TW_F64: 83
 F_CHK: 64
+F_WRAP: 8
+F_U31: 128
 IR_KNOWN_AT: 16384
 IPS_FACT: 32768
 lir_cnst_gen: 0
@@ -330,13 +385,18 @@ IR_CSE_AT: 65536
 lir_cse_gen: 0
 ir_n: 0
 """
-    deps = ("p3_argc", "lir_x_defs", "lir_x_pure", "lir_x_reads", "lir_x_copyval", "lcn_known", "lir_x_cnst2", "lir_x_cse_bar", "lir_x_cse_pure", "lir_x_cse_h", "lir_x_cse_same")
+    deps = ("p3_argc", "lir_x_defs", "lir_x_pure", "lir_x_reads", "lir_x_copyval", "lcn_known", "lir_x_cnst2", "lir_x_cse_bar", "lir_x_cse_pure", "lir_x_cse_h", "lir_x_cse_same", "lir_x_rng_get", "lir_x_rng_put", "lir_x_imv")
     import re
     globals += "".join(line + "\n" for line in re.findall(r"^IROP_[A-Z0-9_]+: [0-9]+$", core, re.M))
     src = support(core) + globals + "".join(function(core, n) for n in deps)
     src += "".join(function(core, "lir_x_" + n) for n in NAMES)
     src += f"""main:
   dummy: oracle_init()
+  IROP_CONST_I: 31
+  IROP_MOV: 36
+  F_CHK: 64
+  F_WRAP: 8
+  F_U31: 128
   records: _sov_alloc({len(records)})
   got: 0
   as long as got < {len(records)}
@@ -382,6 +442,9 @@ ir_n: 0
 
 
 def signature(core, name):
+    if name == "rng_fold":
+        from compiler_descriptor import signature as descriptor_signature
+        return descriptor_signature(core, "lir_x_rng_fold")
     import re
     data = instruction_bytes(function(core, "emit_compiler_" + name))
     sites = [m.start() for m in re.finditer(b"[\x00-\xff]{3}\x7f", data)
@@ -444,7 +507,12 @@ def main():
         lanes["edited-helper"] = dict(bytes_checked=len(helper_actual),
             output_sha256=hashlib.sha256(helper_actual).hexdigest(),
             source_native_equal=True, replacements_declined=["copies", "dce"])
-    result = dict(passed=True, cases=counts, lanes=lanes,
+        from compiler_bce_state import verify as verify_bce
+        bce = verify_bce(core, a.compiler, t)
+        from compiler_branches_state import verify as verify_branches
+        branches = verify_branches(core, a.compiler, t)
+    result = dict(passed=True, cases=counts, lanes=lanes, bce_driver=bce,
+                  branches=branches,
                   compiler_sha256=hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
                   source_sha256=hashlib.sha256(core.encode()).hexdigest())
     if a.output:

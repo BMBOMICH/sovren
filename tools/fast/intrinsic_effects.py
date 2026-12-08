@@ -71,14 +71,14 @@ CASES = {
     'slice': (SLICE, b'platform ok\n'),
 }
 
-def run(command):
+def run(command,cwd=None):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,command)],
-                          cwd=ROOT, capture_output=True, timeout=20)
+                          cwd=cwd or ROOT, capture_output=True, timeout=20)
 
-def compile_source(cc, source, out):
+def compile_source(cc, source, out, cwd=None):
     p = out.with_suffix('.sov')
     p.write_text(source)
-    r = run([cc,p,'-o',out,'--unsafe','--allow-fs'])
+    r = run([cc,p,'-o',out,'--unsafe','--allow-fs'],cwd=cwd)
     assert r.returncode == 0 and out.is_file(), (p.name,r.returncode,r.stdout[-400:],r.stderr[-400:])
     return r.stdout
 
@@ -89,6 +89,7 @@ def private_runtime(t, cc):
     target = root / 'compilers/linux/compiler'
     shutil.copy2(cc,target)
     (root / 'library').symlink_to(ROOT / 'library',target_is_directory=True)
+    (root / 'compilers/drivers').symlink_to(ROOT / 'compilers/drivers',target_is_directory=True)
     rt = (ROOT / 'tools/fast/rt.sov').read_text()
     for a,b in [('_sov_arena_task_begin:\n','_sov_arena_task_begin:\n    print 981\n'),
                 ('_sov_arena_task_end rv:\n','_sov_arena_task_end rv:\n    print 982\n')]:
@@ -111,7 +112,7 @@ def main():
     end = int.from_bytes(bytes.fromhex('41 59 41 58 59 5a 5e 5f'),'little')
     preserve = f'    poke_i64(code,clen,{begin})\n    clen: clen + 8\n    dummy: lir_x_call(lxo_begid,0)\n    poke_i64(code,clen,{end})\n    clen: clen + 8\n'
     assert core.count(preserve) == 1
-    assert core.count(OPAQUE) == 6
+    assert core.count(OPAQUE) == 5
     assert core.count(SKIP) == 1
     arch_start = core.index('      if kid is 29\n')
     arch_end = core.index('      #-- hardware atomics:',arch_start)
@@ -138,12 +139,12 @@ def main():
                 records.append({'lane':tag,'case':name,'stdout_sha256':hashlib.sha256(r.stdout).hexdigest()})
         instrumented = private_runtime(t,cc)
         traced = t / 'traced'
-        compile_source(instrumented,ARENA,traced)
+        compile_source(instrumented,ARENA,traced,cwd=t/'runtime')
         r = run([traced])
         want_trace = b'981\n981\n982\n7654321\n981\n982\n15\n982\n'
         assert (r.returncode,r.stdout) == (0,want_trace),(r.returncode,r.stdout[:500])
         mutants = [
-            ('lost-atomic-effects',core.replace(OPAQUE,'',6),'atomics',False),
+            ('lost-atomic-effects',core.replace(OPAQUE,'',5),'atomics',False),
             ('missing-platform-value',core[:arch_start]+arch.replace(ARCH,'',1)+core[arch_end:],'platform',False),
             ('clobbered-entry-arguments',core.replace(preserve,'    dummy: lir_x_call(lxo_begid,0)\n',1),'arena',False),
             ('duplicate-arena-begin',core.replace(SKIP,'',1),'arena',True),
@@ -156,7 +157,7 @@ def main():
                 shutil.copy2(mutant,instrumented)
                 mutant = instrumented
             out = t / f'{tag}-fixture'
-            compile_source(mutant,CASES[name][0],out)
+            compile_source(mutant,CASES[name][0],out,cwd=t/'runtime' if trace_runtime else None)
             r = run([out])
             want = want_trace if trace_runtime else CASES[name][1]
             assert (r.returncode,r.stdout) != (0,want),f'{tag} escaped its regression'

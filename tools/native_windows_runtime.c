@@ -16,7 +16,8 @@ enum {
  A_PID, A_TID, A_TICK, A_QPC, A_QPF, A_SLEEP, A_TIME,
  A_END, A_FLUSH, A_ERROR, A_MODULE, A_INFO, A_ATTR, A_SETATTR,
  A_VEH, A_TEMP, A_DELETE, A_QUERY, A_CREATE, A_WAIT, A_EXITCODE, A_INHERIT,
- A_MOVE, A_SETINFO, A_KERNEL_END, A_RANDOM, A_ADVAPI_END
+ A_MOVE, A_SETINFO, A_CTHREAD, A_TLSALLOC, A_TLSGET, A_TLSSET, A_LOCK, A_UNLOCK, A_GETWS, A_SETWS, A_LOCALFREE, A_WER_EXCLUDE, A_WER_UNEXCLUDE, A_KERNEL_END,
+ A_WAITADDR, A_WAKEONE, A_WAKEALL, A_SYNCH_END, A_RANDOM, A_SDDL, A_SECURITY, A_ADVAPI_END
 };
 typedef U (MS *F0)(void);
 typedef U (MS *F1)(U);
@@ -29,12 +30,39 @@ typedef U (MS *F7)(U,U,U,U,U,U,U);
 typedef U (MS *F8)(U,U,U,U,U,U,U,U);
 typedef U (MS *F10)(U,U,U,U,U,U,U,U,U,U);
 typedef struct {
+ U *api;
  U fd[4096];
  U signals[65];
  U veh;
  U startup[2];
  U stack_top;
+ U tls_index;
+ U thread_index;
+ U private_process;
+ U alt_stack;
+ U alt_size;
+ U fault_context;
+ U fault_stack_low;
+ U service_lock;
+ U excluded_count;
+ U excluded[512][3];
 } State;
+typedef struct {
+ U *api;
+ State *state;
+ U entry;
+ U argument;
+ U stack_top;
+ U alt_stack;
+ U alt_size;
+ U fault_context;
+ U fault_stack_low;
+} Thread;
+extern H U wp_thread_call(U entry,U argument,U stack_top);
+extern H U wp_signal_call(U entry,U signal,U stack_top);
+extern H void wp_fault_call(U address,U length,U *api) __attribute__((noreturn));
+extern H MS U wp_thread_entry(U opaque);
+
 extern H MS U wp_veh_entry(U exception);
 static U allocate(U *api,U n) {
  return API(A_ALLOC,F4)(0,n,0x3000,4);
@@ -44,6 +72,9 @@ static State *state(U *api, U *slot) {
  if(!*slot) {
   State *s=(State*)allocate(api,sizeof(State));
   if(!s) return 0;
+  U tls=API(A_TLSALLOC,F0)(),thread=API(A_TLSALLOC,F0)();
+  if((D)tls==0xffffffff||(D)thread==0xffffffff) {release(api,(U)s);return 0;}
+  s->api=api;s->tls_index=tls;s->thread_index=thread;
   s->fd[0]=API(A_STD,F1)((D)-10);
   s->fd[1]=API(A_STD,F1)((D)-11);
   s->fd[2]=API(A_STD,F1)((D)-12);
@@ -66,6 +97,92 @@ static I error(U *api) {
  case 995: return -4;
  default: return -5;
  }
+}
+/* Serialize the process-wide WER registry and security descriptor. Secret
+ * allocator state and alternate stacks remain owned by each worker's TLS. */
+static void service_enter(State *s) {
+ while(__atomic_exchange_n(&s->service_lock,1,__ATOMIC_ACQUIRE))
+  __asm__ volatile("pause");
+}
+static void service_leave(State *s) {
+ __atomic_store_n(&s->service_lock,0,__ATOMIC_RELEASE);
+}
+/* Deny new unprivileged process handles the memory/debugging and DACL
+ * replacement rights used to inspect secrets. OWNER RIGHTS removes the
+ * owner's implicit WRITE_DAC grant. Existing trusted parent handles and
+ * elevated debug privileges remain outside this process-local boundary. */
+static I private_process_locked(U *api,State *s) {
+ if(s->private_process)return 0;
+ const B policy[]="D:P(D;;0x000C2BFE;;;WD)(D;;0x000C2BFE;;;OW)(A;;GA;;;OW)(A;;GA;;;SY)";
+ U descriptor=0;
+ if(!API(A_SDDL,F4)((U)policy,1,(U)&descriptor,0))return error(api);
+ U ok=API(A_SECURITY,F3)((U)-1,0x80000004,descriptor);
+ I result=ok?0:error(api);API(A_LOCALFREE,F1)(descriptor);
+ if(ok)__atomic_store_n(&s->private_process,1,__ATOMIC_RELEASE);
+ return result;
+}
+static I private_process(U *api,State *s) {
+ service_enter(s);
+ I result=private_process_locked(api,s);
+ service_leave(s);return result;
+}
+/* WER exclusions cover committed VirtualQuery regions, so repeated small
+ * allocations in one arena do not exhaust the OS exclusion registry. */
+static I exclude_memory_locked(U *api,State *s,U address,U length) {
+ if(!address||!length||length>(U)-1-address)return -22;
+ U end=address+length;
+ while(address<end) {
+  B query[48];
+  if(API(A_QUERY,F3)(address,(U)query,sizeof(query))!=sizeof(query))return error(api);
+  U base=*(U*)query,size=*(U*)(query+24);D status=*(D*)(query+32);
+  if(status!=0x1000||!size||size>0xffffffff||base>address||size<address-base||base+size<=address)return -22;
+  U found=0;
+  for(U i=0;i<s->excluded_count;++i)if(s->excluded[i][0]==base&&s->excluded[i][1]==size)found=1;
+  if(!found) {
+   if(s->excluded_count==512)return -12;
+   if((D)API(A_WER_EXCLUDE,F2)(base,size)!=0)return -5;
+   U at=s->excluded_count++;s->excluded[at][0]=base;s->excluded[at][1]=size;s->excluded[at][2]=*(U*)(query+8);
+  }
+  address=base+size;
+ }
+ return 0;
+}
+static I exclude_memory(U *api,State *s,U address,U length) {
+ service_enter(s);
+ I result=exclude_memory_locked(api,s,address,length);
+ service_leave(s);return result;
+}
+/* Caller holds service_lock across VirtualFree and removal, so another
+ * secret allocation cannot reuse a stale registry entry at the same address. */
+static void unexclude_allocation(U *api,State *s,U allocation) {
+ for(U i=0;i<s->excluded_count;) {
+  if(s->excluded[i][2]==allocation &&
+     (D)API(A_WER_UNEXCLUDE,F1)(s->excluded[i][0])==0) {
+   --s->excluded_count;
+   for(U j=0;j<3;++j)s->excluded[i][j]=s->excluded[s->excluded_count][j];
+   continue;
+  }
+  ++i;
+ }
+}
+static I release_memory(U *api,State *s,U address) {
+ service_enter(s);
+ I result=API(A_FREE,F3)(address,0,0x8000)?0:error(api);
+ if(!result)unexclude_allocation(api,s,address);
+ service_leave(s);return result;
+}
+static I lock_memory(U *api,U address,U length) {
+ if(!address||!length||length>(U)-1-address)return -22;
+ if(API(A_LOCK,F2)(address,length))return 0;
+ /* Windows charges locked pages against the minimum working set. Raise its
+  * bound only after a real lock refusal, and require the retried lock. */
+ U low=0,high=0;
+ if(!API(A_GETWS,F3)((U)-1,(U)&low,(U)&high))return error(api);
+ U extra=(length+8191)&~4095ULL;
+ if(extra<length||low>(U)-1-extra)return -12;
+ low+=extra;if(high<low)high=low;
+ if(!API(A_SETWS,F3)((U)-1,low,high))return error(api);
+ return API(A_LOCK,F2)(address,length)?0:error(api);
 }
 static U textlen(const B *p) { U n=0; while(p[n]) ++n; return n; }
 static W *wide(U *api,const B *p) {
@@ -133,7 +250,9 @@ static I stat_handle(U *api,U h,U out) {
  * Windows' loader frames above the generated program's entry stack intact,
  * and query current protection without committing or changing guard pages. */
 static U wipe_span(U *api,State *s,U address,U length) {
- if(address>=s->stack_top)return 0;
+ Thread *thread=(Thread*)API(A_TLSGET,F1)(s->thread_index);
+ U stack_top=thread?thread->stack_top:s->stack_top;
+ if(address>=stack_top)return 0;
  B region[48];
  if(API(A_QUERY,F3)(address,(U)region,sizeof(region))!=sizeof(region))return 0;
  U base=*(U*)region,size=*(U*)(region+24);
@@ -142,7 +261,7 @@ static U wipe_span(U *api,State *s,U address,U length) {
  if(address<base || address-base>=size)return 0;
  U available=size-(address-base);
  if(length>available)length=available;
- if(length>s->stack_top-address)length=s->stack_top-address;
+ if(length>stack_top-address)length=stack_top-address;
  return length&~7ULL;
 }
 static I launch(U *api,State *s,U path,U arguments,U count) {
@@ -190,18 +309,102 @@ static I launch(U *api,State *s,U path,U arguments,U count) {
 }
 H U wp_exception(U exception,U *slot) {
  State *s=(State*)*slot;if(!s) return 0;
+ U *api=s->api;
  U *ep=(U*)exception;D code=*(D*)ep[0];
  U sig=code==0xc0000005||code==0xc00000fd?11:code==0xc000001d?4:
        code==0xc0000094||code==0xc000008e?8:0;
- if(!sig||!s->signals[sig]) return 0;
- if(s->signals[sig]>1) ((void(*)(U))s->signals[sig])(sig);
+ if(!sig)return 0;
+ U handler=__atomic_load_n(&s->signals[sig],__ATOMIC_ACQUIRE);
+ if(!handler)return 0;
+ if(handler>1) {
+  Thread *thread=(Thread*)API(A_TLSGET,F1)(s->thread_index);
+  U alternate=thread?thread->alt_stack:s->alt_stack;
+  U size=thread?thread->alt_size:s->alt_size;
+  if(alternate&&size) {
+   U *context=thread?&thread->fault_context:&s->fault_context;
+   U *low=thread?&thread->fault_stack_low:&s->fault_stack_low;
+   U previous_context=*context,previous_low=*low;
+   *context=ep[1];*low=(U)&exception;
+   wp_signal_call(handler,sig,alternate+size);
+   *context=previous_context;*low=previous_low;
+  }
+  else ((void(*)(U))handler)(sig);
+ }
  return 0;
+}
+/* Windows owns each worker's guarded native stack. WaitForSingleObject
+ * joins the actual kernel thread before the parent closes its handle. */
+H MS U wp_thread_main(U opaque) {
+ Thread *t=(Thread*)opaque;U *api=t->api;State *s=t->state;
+ if(!API(A_TLSSET,F2)(s->thread_index,(U)t)) {API(A_EXIT,F1)(80);return 0;}
+ U result=wp_thread_call(t->entry,t->argument,(U)&t->stack_top);
+ /* The task epilogue has wiped all secret stack slots before returning. */
+ B query[48];
+ if(API(A_QUERY,F3)(t->stack_top,(U)query,sizeof(query))==sizeof(query)) {
+  service_enter(s);unexclude_allocation(api,s,*(U*)(query+8));service_leave(s);
+ }
+ API(A_TLSSET,F2)(s->tls_index,0);
+ API(A_TLSSET,F2)(s->thread_index,0);
+ release(api,(U)t);return result;
 }
 H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
  (void)f;
  State *s=state(api,slot);if(!s)return -12;
+ if(n==65541) {
+  Thread *thread=(Thread*)API(A_TLSGET,F1)(s->thread_index);
+  U context=thread?thread->fault_context:s->fault_context;
+  U low=thread?thread->fault_stack_low:s->fault_stack_low;
+  if(!a||b<65536||b>(U)-1-a||!context||!low)return -22;
+  /* The handler is already on its private alternate stack. Remove the
+   * interrupted Windows CONTEXT and ordinary-stack register copies before
+   * the assembly leaf wipes this final stack and enters ExitProcess. */
+  for(U i=0;i<1232;++i)((B*)context)[i]=0;
+  low&=~7ULL;
+  for(;;) {
+   U count=wipe_span(api,s,low,(U)-1);
+   if(!count)break;
+   for(U i=0;i<count;++i)((B*)low)[i]=0;
+   low+=count;
+  }
+  wp_fault_call(a,b,api);
+ }
  if(n==65536)return (I)wipe_span(api,s,a,b);
  if(n==65537)return launch(api,s,a,b,c);
+ if(n==65538)return API(A_TLSGET,F1)(s->tls_index);
+ if(n==158) {
+  if(a!=4097||!b)return -22;
+  return API(A_TLSSET,F2)(s->tls_index,b)?0:error(api);
+ }
+ if(n==65539) {
+  if(!a||!b)return -22;
+  Thread *t=(Thread*)allocate(api,sizeof(Thread));if(!t)return -12;
+  t->api=api;t->state=s;t->entry=a;t->argument=b;t->stack_top=0;t->alt_stack=0;t->alt_size=0;t->fault_context=0;t->fault_stack_low=0;
+  D tid=0;U h=API(A_CTHREAD,F6)(0,1048576,(U)&wp_thread_entry,(U)t,0,(U)&tid);
+  if(!h){I err=error(api);release(api,(U)t);return err;}
+  ((U*)b)[1]=h;return tid;
+ }
+ if(n==65540) {
+  if(!a||!((U*)a)[1])return -22;
+  U h=((U*)a)[1];U waited=API(A_WAIT,F2)(h,0xffffffff);
+  if(waited!=0)return waited==0xffffffff?error(api):-5;
+  if(!API(A_CLOSE,F1)(h))return error(api);
+  ((U*)a)[1]=0;return 0;
+ }
+ if(n==202) {
+  if(!a||(a&3))return -22;
+  U op=b&~128ULL;
+  if(op==0) {
+   if(d)return -95;
+   D expected=(D)c;
+   if(__atomic_load_n((D*)a,__ATOMIC_ACQUIRE)!=expected)return -11;
+   return API(A_WAITADDR,F4)(a,(U)&expected,4,0xffffffff)?0:error(api);
+  }
+  if(op==1) {
+   if(!c)return 0;
+   API(c==1?A_WAKEONE:A_WAKEALL,F1)(a);return 0;
+  }
+  return -38;
+ }
  if(n==0||n==1) {
   U h=handle(s,a);if(!h)return -9;
   if(c>0xffffffff) c=0xffffffff;
@@ -264,7 +467,7 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   if((c&7)&&!API(A_ALLOC,F4)(a,b,0x1000,protection(c)))return error(api);
   if(!API(A_PROTECT,F4)(a,b,protection(c),(U)&old))return error(api);return 0;
  }
- if(n==11) {if(!API(A_FREE,F3)(a,0,0x8000))return error(api);return 0;}
+ if(n==11)return release_memory(api,s,a);
  if(n==20) {
   if(c>1024)return -22;U total=0;
   for(U i=0;i<c;++i) {
@@ -277,7 +480,7 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   if(!a||!b||!c||d!=1)return -22;
   U p=API(A_ALLOC,F4)(0,c,0x3000,4);if(!p)return -12;
   U count=b<c?b:c;for(U i=0;i<count;++i)((B*)p)[i]=((B*)a)[i];
-  if(!API(A_FREE,F3)(a,0,0x8000)){release(api,p);return error(api);}return p;
+  I result=release_memory(api,s,a);if(result){release(api,p);return result;}return p;
  }
  if(n==82) {
   W *from=wide(api,(B*)a),*to=wide(api,(B*)b);
@@ -299,16 +502,54 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   if(result>=0)API(A_EXIT,F1)(result);
   return result;
  }
- if(n==28) {if(c==14||c==15||c==16||c==0)return 0;return -95;}
+ if(n==157) {
+  if(a==4&&b==0&&!c&&!d&&!e)return private_process(api,s);
+  if(a==3&&!b&&!c&&!d&&!e)return __atomic_load_n(&s->private_process,__ATOMIC_ACQUIRE)?0:1;
+  return -95;
+ }
+ if(n==149) {
+  /* Scalar secret slots may live on the ordinary native stack. Protect every
+   * locked range from WER, including ranges outside the allocator arenas. */
+  I result=exclude_memory(api,s,a,b);if(result)return result;
+  return lock_memory(api,a,b);
+ }
+ if(n==150)return API(A_UNLOCK,F2)(a,b)?0:error(api);
+ if(n==28) {
+  if(c==18)return exclude_memory(api,s,a,b);
+  /* Windows CreateProcess never copies these private pages; fork is not
+   * implemented. The memory is absent from every child by construction. */
+  if(c==14||c==15||c==16||c==0)return 0;
+  return -95;
+ }
+ if(n==131) {
+  Thread *thread=(Thread*)API(A_TLSGET,F1)(s->thread_index);
+  U *stack=thread?&thread->alt_stack:&s->alt_stack;
+  U *size=thread?&thread->alt_size:&s->alt_size;
+  if(b){((U*)b)[0]=*stack;((U*)b)[1]=0;((U*)b)[2]=*size;}
+  if(a) {
+   U base=((U*)a)[0],flags=((U*)a)[1],length=((U*)a)[2];
+   if(flags==2){*stack=0;*size=0;return 0;}
+   if(flags||!base||length<65536||length>(U)-1-base)return -22;
+   B query[48];
+   if(API(A_QUERY,F3)(base,(U)query,sizeof(query))!=sizeof(query))return error(api);
+   if(*(D*)(query+32)!=0x1000||(*(D*)(query+36)&0x101)||base<*(U*)query||
+      length>*(U*)(query+24)-(base-*(U*)query))return -22;
+   *stack=base;*size=length;
+  }
+  return 0;
+ }
  if(n==13) {
   if(a==0||a>64)return -22;
-  if(c) {for(U i=0;i<32;++i)((B*)c)[i]=0;*(U*)c=s->signals[a];}
+  if(c) {for(U i=0;i<32;++i)((B*)c)[i]=0;*(U*)c=__atomic_load_n(&s->signals[a],__ATOMIC_ACQUIRE);}
   if(b) {
-   U handler=*(U*)b;
+   U handler=*(U*)b;I result=0;
+   service_enter(s);
    if(!s->veh&&handler>1) {
-    s->veh=API(A_VEH,F2)(1,(U)&wp_veh_entry);if(!s->veh)return error(api);
+    s->veh=API(A_VEH,F2)(1,(U)&wp_veh_entry);if(!s->veh)result=error(api);
    }
-   s->signals[a]=handler;
+   if(!result)__atomic_store_n(&s->signals[a],handler,__ATOMIC_RELEASE);
+   service_leave(s);
+   if(result)return result;
   }
   return 0;
  }
@@ -356,10 +597,11 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   const B *path=(B*)a;const B expect[]="/proc/self/exe";
   U k=0;while(expect[k]&&path[k]==expect[k])++k;
   if(expect[k]||path[k])return -95;
-  W w[32768];U count=API(A_MODULE,F3)(0,(U)w,32768);if(!count||count>=32768)return -36;
+  W *w=(W*)allocate(api,65536);if(!w)return -12;
+  U count=API(A_MODULE,F3)(0,(U)w,32768);if(!count||count>=32768){release(api,(U)w);return -36;}
   U need=API(A_UTF8,F8)(65001,0,(U)w,count,0,0,0,0);
-  B *tmp=(B*)allocate(api,need+1);if(!tmp)return -12;
-  API(A_UTF8,F8)(65001,0,(U)w,count,(U)tmp,need,0,0);
+  B *tmp=(B*)allocate(api,need+1);if(!tmp){release(api,(U)w);return -12;}
+  API(A_UTF8,F8)(65001,0,(U)w,count,(U)tmp,need,0,0);release(api,(U)w);
   if(need>c)need=c;for(U i=0;i<need;++i)((B*)b)[i]=tmp[i]==92?47:tmp[i];release(api,(U)tmp);return need;
  }
  if(n==318) {
@@ -369,7 +611,7 @@ H I wp_dispatch(U *api,U *slot,U n,U a,U b,U c,U d,U e,U f) {
   return done;
  }
  /* Unsupported services report an error. Fork-based compiler work falls back
-  * to serial translation; host thread/process support is still tracked work. */
+  * to serial translation; Windows thread services above use kernel threads. */
  return -38;
 }
 H U wp_start(U *api,U *slot,U stack_top) {

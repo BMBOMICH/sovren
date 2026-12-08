@@ -17,7 +17,7 @@ ABI = ROOT / 'tools' / 'bsd_abi.json'
 
 # These ABIs require structure translation and native calling conventions.
 # Their reviewed sources are authoritative; positional forwarding is invalid.
-HANDWRITTEN = frozenset(('haiku', 'redox', 'serenityos', 'sovrenos'))
+HANDWRITTEN = frozenset(('haiku', 'openbsd', 'redox', 'serenityos', 'sovrenos'))
 
 # error convention: cf = carry flag set with positive errno (BSD style);
 # neg = plain negative errno in rax.

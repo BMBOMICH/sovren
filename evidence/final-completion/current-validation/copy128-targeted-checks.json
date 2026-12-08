@@ -1,0 +1,112 @@
+{
+  "source_candidate_only": true,
+  "compiler_sha256": "b81c25bffa40d605f5114fdc448aca4f7bcdee9adb9d13c1edc177a74fb7b42f",
+  "rows": [
+    {
+      "name": "memory",
+      "returncode": 0,
+      "seconds": 0.236,
+      "stdout": "ok   P0.3  out of memory      pass (exit 3, diagnostic)\nok   P0.2  double free        pass (exit 73)\nok   P0.2  misaligned free    pass (exit 71)\nok   P0.2  null free          pass (null free is a no-op)\nok   P0.8  1M x 32 B churn    pass (5.3 ms, peak RSS 264 KB, target 8 ms)\n\n5/5 memory cases passed\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "-c",
+        "import sys;from pathlib import Path;sys.path.insert(0,'tools/fast');import memory;memory.CC=Path('work/tmp/copy128-3').resolve();raise SystemExit(memory.main())"
+      ]
+    },
+    {
+      "name": "f64",
+      "returncode": 0,
+      "seconds": 0.094,
+      "stdout": "ok   P0.4  binary64 matrix  pass (1805 op results bit-exact)\nok   P0.4  hang + battery   pass (hangex 18 lines, fpbattery 1312 lines)\n\n2/2 f64 cases passed\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "-c",
+        "import sys;from pathlib import Path;sys.path.insert(0,'tools/fast');import f64;f64.CC=Path('work/tmp/copy128-3').resolve();raise SystemExit(f64.main())"
+      ]
+    },
+    {
+      "name": "dwarf",
+      "returncode": 0,
+      "seconds": 3.006,
+      "stdout": "ok DWARF locals locals, locations, relaxed statement stepping\nok DWARF branches locals, locations, relaxed statement stepping\nok DWARF stack locals, locations, relaxed statement stepping\nok DWARF integers locals, locations, relaxed statement stepping\nok DWARF float locals, locations, relaxed statement stepping\ndebug-dwarf-v4: 5/5\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "tools/verification/dwarf.py",
+        "--compiler",
+        "/root/sovren-fast/work/tmp/copy128-3",
+        "--output",
+        "/root/sovren-fast/evidence/final-completion/current-validation/copy128-dwarf.json"
+      ]
+    },
+    {
+      "name": "libraries",
+      "returncode": 0,
+      "seconds": 4.336,
+      "stdout": "library-qualification: 248/248\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "tools/verification/libraries.py",
+        "--compiler",
+        "/root/sovren-fast/work/tmp/copy128-3",
+        "--output",
+        "/root/sovren-fast/evidence/final-completion/current-validation/copy128-library-imports.json"
+      ]
+    },
+    {
+      "name": "registry",
+      "returncode": 0,
+      "seconds": 0.413,
+      "stdout": "498 files pinned to Git commit 1b071eeb245ef3a00852b65194db804a11cec01c\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "tools/release/registry.py",
+        "--check"
+      ]
+    },
+    {
+      "name": "canonical",
+      "returncode": 0,
+      "seconds": 2.265,
+      "stdout": "matmul256 byte-equal 524288 B kernel_us {'sov': 4565.3, 'gcc': 29667.3} ratio 0.154\nmath1000 byte-equal 8000 B kernel_us {'sov': 31.6, 'gcc': 34.9} ratio 0.905\n2/2 newly pinned canonical rows verified\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "tools/fast/canonical_roofline.py",
+        "--compiler",
+        "/root/sovren-fast/work/tmp/copy128-3",
+        "--verify-only",
+        "--output",
+        "/root/sovren-fast/evidence/final-completion/current-validation/copy128-canonical.json"
+      ]
+    },
+    {
+      "name": "p5_scaling",
+      "returncode": 1,
+      "seconds": 3.454,
+      "stdout": "cpu 1 threads: 52.202 ms, 1.00x, efficiency 100.0%\ncpu 2 threads: 27.049 ms, 1.93x, efficiency 96.5%\ncpu 4 threads: 14.421 ms, 3.62x, efficiency 90.5%\ncpu 8 threads: 8.629 ms, 6.05x, efficiency 75.6%\nblocking 1 threads: 402.792 ms, 1.00x, efficiency 100.0%\nblocking 2 threads: 202.495 ms, 1.99x, efficiency 99.5%\nblocking 4 threads: 102.203 ms, 3.94x, efficiency 98.5%\nblocking 8 threads: 52.498 ms, 7.67x, efficiency 95.9%\nc_reference 1 threads: 51.587 ms, 1.00x, efficiency 100.0%\nc_reference 2 threads: 26.968 ms, 1.91x, efficiency 95.6%\nc_reference 4 threads: 15.004 ms, 3.44x, efficiency 86.0%\nc_reference 8 threads: 8.506 ms, 6.07x, efficiency 75.8%\n",
+      "stderr": "",
+      "command": [
+        "/usr/bin/python3",
+        "-B",
+        "tools/fast/p5_scaling.py",
+        "--compiler",
+        "/root/sovren-fast/work/tmp/copy128-3",
+        "--pin",
+        "--output",
+        "/root/sovren-fast/evidence/final-completion/current-validation/copy128-p5-scaling.json"
+      ]
+    }
+  ],
+  "passed": false
+}

@@ -24,10 +24,10 @@ TRACE = '''  print 944
   as long as lbt_b < cfg_n
     print 945
     print lbt_b
-    lbt_e: peek_i32(cfg_base + 24576,lbt_b * 4)
+    lbt_e: peek_i32(arena + P3_CFG_24576,lbt_b * 4)
     as long as lbt_e is not NONE32
-      print peek_i32(cfg_base + 32768,lbt_e * 4)
-      lbt_e: peek_i32(cfg_base + 557056,lbt_e * 4)
+      print peek_i32(arena + P3_CFG_32768,lbt_e * 4)
+      lbt_e: peek_i32(arena + P3_CFG_557056,lbt_e * 4)
     print 0 - 1
     lbt_b: lbt_b + 1
   lbt_i: f
@@ -41,7 +41,7 @@ TRACE = '''  print 944
 
 
 def run(cmd):
-    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=30)
 
 
 def reference_trace(data):

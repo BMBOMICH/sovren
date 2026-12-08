@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Byte predicate reduction: scalar oracle, checked tails and rejected effects."""
-import argparse,hashlib,json,resource,subprocess,tempfile
+import argparse,hashlib,json,resource,subprocess,sys,tempfile
 from pathlib import Path
+from fixture_source import unsafe_tasks
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd):return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def main():
@@ -10,7 +11,7 @@ def main():
     cc=ROOT/a.compiler;core=(ROOT/'tools/fast/native_core.sov').read_text();rows=[]
     with tempfile.TemporaryDirectory(prefix='sov-byte-count-') as td:
         t=Path(td);lanes={'native':cc}
-        for lane,source in [('off',core.replace('  return lir_x_vec_byte(head,n)','  return 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
+        for lane,source in [('off',core.replace('  if lir_x_vec_byte(head,n) > 0','  if 0 > 0',1)),('ssa',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('dump',core.replace('CFG_DUMP: 0','CFG_DUMP: 1',1))]:
             p=t/(lane+'.sov');p.write_text(source);out=t/lane;r=run([cc,p,'-o',out,'--unsafe','--allow-fs']);assert r.returncode==0,(lane,r.returncode,r.stderr);lanes[lane]=out
         def case(name,source,want,vector=False,trap=False):
             src=t/(name+'.sov');src.write_text(source);images={}
@@ -96,10 +97,15 @@ def main():
         print count(p + i,1048576 - i,argc - 1)
         i: i + 1
 """
-        case('dense-large-lane-sums-and-all-alignments',dense,''.join(str(1048576-i)+'\n' for i in range(32)),True)
-        case('dense-large-negative-initial-accumulator',dense.replace('c: 0','c: 0 - 9223372036854775807'),''.join(str(-9223372036854775807+1048576-i)+'\n' for i in range(32)),True)
-        case('dense-large-ne-and-runtime-start',dense.replace(' is 10',' is not 10'),'0\n'*32,True)
-    result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,passed=True)
+        case('dense-large-lane-sums-and-all-alignments',unsafe_tasks(dense),''.join(str(1048576-i)+'\n' for i in range(32)),True)
+        case('dense-large-negative-initial-accumulator',unsafe_tasks(dense).replace('c: 0','c: 0 - 9223372036854775807'),''.join(str(-9223372036854775807+1048576-i)+'\n' for i in range(32)),True)
+        case('dense-large-ne-and-runtime-start',unsafe_tasks(dense).replace(' is 10',' is not 10'),'0\n'*32,True)
+        runtime_report=t/'runtime-byte-count.json'
+        subprocess.run([sys.executable,'-B',ROOT/'tools/fast/runtime_byte_count.py',
+                        '--compiler',cc,'--output',runtime_report],
+                       cwd=ROOT,check=True,timeout=90)
+        runtime=json.loads(runtime_report.read_text())
+    result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),lanes=4,cases=rows,runtime=runtime,passed=True)
     if a.output:(ROOT/a.output).write_text(json.dumps(result,indent=2)+'\n')
     print(len(rows),'byte-count cases x four lanes')
 if __name__=='__main__':main()

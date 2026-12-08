@@ -1,4 +1,85 @@
     .text
+    /* Page-safe AVX2 strlen. The 128-byte loop starts on a 128-byte
+       boundary, so all four loads stay in one readable 4 KiB page. */
+    .globl k_strlen
+    .type k_strlen,@function
+k_strlen:
+    movq %rdi, %r8
+    vpxor %ymm7, %ymm7, %ymm7
+    movl %edi, %ecx
+    andl $4095, %ecx
+    cmpl $4064, %ecx
+    ja .Lstrlen_byte
+.Lstrlen_first:
+    vpcmpeqb (%rdi), %ymm7, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    /* The initial 32 bytes are nonzero. Rounding the next cursor down to
+       32 bytes may revisit them, and cannot move before the input. */
+    addq $32, %rdi
+    andq $-32, %rdi
+.Lstrlen_align:
+    testq $127, %rdi
+    jz .Lstrlen_bulk
+    vpcmpeqb (%rdi), %ymm7, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    jmp .Lstrlen_align
+.Lstrlen_bulk:
+    vmovdqa (%rdi), %ymm0
+    vmovdqa 32(%rdi), %ymm1
+    vmovdqa 64(%rdi), %ymm2
+    vmovdqa 96(%rdi), %ymm3
+    vpminub %ymm1, %ymm0, %ymm4
+    vpminub %ymm3, %ymm2, %ymm5
+    vpminub %ymm5, %ymm4, %ymm4
+    vpcmpeqb %ymm7, %ymm4, %ymm4
+    vpmovmskb %ymm4, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_block_found
+    addq $128, %rdi
+    jmp .Lstrlen_bulk
+.Lstrlen_block_found:
+    vpcmpeqb %ymm7, %ymm0, %ymm0
+    vpmovmskb %ymm0, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm1, %ymm1
+    vpmovmskb %ymm1, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm2, %ymm2
+    vpmovmskb %ymm2, %edx
+    testl %edx, %edx
+    jnz .Lstrlen_found
+    addq $32, %rdi
+    vpcmpeqb %ymm7, %ymm3, %ymm3
+    vpmovmskb %ymm3, %edx
+.Lstrlen_found:
+    bsfl %edx, %edx
+    subq %r8, %rdi
+    leaq (%rdi,%rdx), %rax
+    vzeroupper
+    ret
+.Lstrlen_byte:
+    cmpb $0, (%rdi)
+    je .Lstrlen_byte_found
+    incq %rdi
+    testq $4095, %rdi
+    jnz .Lstrlen_byte
+    jmp .Lstrlen_bulk
+.Lstrlen_byte_found:
+    movq %rdi, %rax
+    subq %r8, %rax
+    vzeroupper
+    ret
+    .size k_strlen,.-k_strlen
+
     .globl k_mset
     .type k_mset,@function
 k_mset:
@@ -8,6 +89,56 @@ k_mset:
     movd %esi, %xmm0
     vpbroadcastb %xmm0, %ymm0
     cmpq $8388608, %rdx
+    jb 10f
+    # Keep large fills temporal while they fit the largest deterministic
+    # cache. Older CPUs without a usable cache leaf retain the 8 MiB policy.
+    # CPUID preserves no ABI arguments, so save its clobbered inputs/result.
+    pushq %rbx
+    pushq %rdx
+    pushq %rax
+    movl $4, %r9d
+    movl $0x80000000, %eax
+    xorl %ecx, %ecx
+    cpuid
+    cmpl $0x8000001d, %eax
+    jb 30f
+    movl $0x8000001d, %r9d
+30:
+    xorl %r10d, %r10d
+    movl $8388608, %r8d
+31:
+    movl %r9d, %eax
+    movl %r10d, %ecx
+    cpuid
+    movl %eax, %r11d
+    andl $31, %r11d
+    jz 33f
+    movl %ebx, %eax
+    andl $4095, %eax
+    incl %eax
+    movl %ebx, %edx
+    shrl $12, %edx
+    andl $1023, %edx
+    incl %edx
+    imulq %rdx, %rax
+    shrl $22, %ebx
+    incl %ebx
+    imulq %rbx, %rax
+    movl %ecx, %edx
+    incq %rdx
+    imulq %rdx, %rax
+    cmpq %rax, %r8
+    jae 32f
+    movq %rax, %r8
+32:
+    incl %r10d
+    cmpl $32, %r10d
+    jb 31b
+33:
+    popq %rax
+    popq %rdx
+    popq %rbx
+    cmpq %r8, %rdx
     jae 20f
 10:
     testq %rdx, %rdx
@@ -116,49 +247,66 @@ k_mcopy:
     cmpq %rdx,%rcx
     jb 5f
 .Ldisjoint:
+    # Disjoint streams interleave two complete pages. Each 128-byte group
+    # stays inside its page; the final partial pair uses bounded REP MOVSB.
+    # Forward-overlapping ranges retain the original ordered path above.
     movl %edi,%ecx
     negl %ecx
     andl $63,%ecx
     subq %rcx,%rdx
     rep movsb
     movq %rdx,%r8
-    shrq $13,%r8
-    andq $8191,%rdx
-.Lgroup:
-    movl $32,%ecx
-.Lline:
+    andq $-8192,%r8
+.Lpageouter:
+    movl $4096,%ecx
+.Lpageinner:
     vmovdqu 0(%rsi),%ymm0
     vmovdqu 32(%rsi),%ymm1
     vmovdqu 64(%rsi),%ymm2
     vmovdqu 96(%rsi),%ymm3
-    vmovdqu 4096(%rsi),%ymm4
-    vmovdqu 4128(%rsi),%ymm5
-    vmovdqu 4160(%rsi),%ymm6
-    vmovdqu 4192(%rsi),%ymm7
     vmovntdq %ymm0,0(%rdi)
     vmovntdq %ymm1,32(%rdi)
     vmovntdq %ymm2,64(%rdi)
     vmovntdq %ymm3,96(%rdi)
-    vmovntdq %ymm4,4096(%rdi)
-    vmovntdq %ymm5,4128(%rdi)
-    vmovntdq %ymm6,4160(%rdi)
-    vmovntdq %ymm7,4192(%rdi)
+    vmovdqu 4096(%rsi),%ymm0
+    vmovdqu 4128(%rsi),%ymm1
+    vmovdqu 4160(%rsi),%ymm2
+    vmovdqu 4192(%rsi),%ymm3
+    vmovntdq %ymm0,4096(%rdi)
+    vmovntdq %ymm1,4128(%rdi)
+    vmovntdq %ymm2,4160(%rdi)
+    vmovntdq %ymm3,4192(%rdi)
     addq $128,%rsi
     addq $128,%rdi
-    decl %ecx
-    jnz .Lline
+    subl $128,%ecx
+    jnz .Lpageinner
     addq $4096,%rsi
     addq $4096,%rdi
-    decq %r8
-    jnz .Lgroup
+    subq $8192,%r8
+    jnz .Lpageouter
     sfence
+    andq $8191,%rdx
+    movq %rdx,%rcx
+    rep movsb
     vzeroupper
+    ret
 5:
     cmpq $256, %rdx
     jb 1f
-    movq %rdx, %rcx
-    rep movsb
-    ret
+6:
+    vmovdqu (%rsi), %ymm0
+    vmovdqu 32(%rsi), %ymm1
+    vmovdqu 64(%rsi), %ymm2
+    vmovdqu 96(%rsi), %ymm3
+    vmovdqu %ymm0, (%rdi)
+    vmovdqu %ymm1, 32(%rdi)
+    vmovdqu %ymm2, 64(%rdi)
+    vmovdqu %ymm3, 96(%rdi)
+    addq $128, %rsi
+    addq $128, %rdi
+    subq $128, %rdx
+    cmpq $128, %rdx
+    jae 6b
 1:
     cmpq $32, %rdx
     jb 3f
@@ -170,8 +318,8 @@ k_mcopy:
     subq $32, %rdx
     cmpq $32, %rdx
     jae 2b
-    vzeroupper
 3:
+    vzeroupper
     movq %rdx, %rcx
     rep movsb
 9:
@@ -644,6 +792,32 @@ k_chacha20:
     cmp %r9,%rdx
     jb .Lcha_base
 .Lcha8_start:
+    # EVEX rotates require AVX512F/VL and OS-managed opmask/ZMM state.
+    # Preserve the complete input ABI across CPUID/XGETBV.
+    mov %rcx,%r10
+    mov %rdx,%r11
+    push %rbx
+    mov $7,%eax
+    xor %ecx,%ecx
+    cpuid
+    and $0x80010000,%ebx
+    xor %r8d,%r8d
+    cmp $0x80010000,%ebx
+    jne .Lcha8_cap_done
+    xor %ecx,%ecx
+    xgetbv
+    and $0xe6,%eax
+    cmp $0xe6,%eax
+    sete %r8b
+.Lcha8_cap_done:
+    pop %rbx
+    mov %r11,%rdx
+    mov %r10,%rcx
+    test %r8d,%r8d
+    je .Lcha8_narrow
+    cmp $1024,%rcx
+    jae .Lcha16_start
+.Lcha8_narrow:
     push %rbp
     mov %rsp,%rbp
     and $-32,%rsp
@@ -689,6 +863,8 @@ k_chacha20:
     # All sixteen state words remain live in YMM registers. Borrow word
     # zero only during the b rotations, when no quarter round consumes a.
     mov $10,%eax
+    test %r8d,%r8d
+    jne .Lcha8_round_evex
 .Lcha8_round:
     vpaddd %ymm4,%ymm0,%ymm0
     vpaddd %ymm5,%ymm1,%ymm1
@@ -828,22 +1004,115 @@ k_chacha20:
     vmovdqa 544(%rsp),%ymm0
     sub $1,%eax
     jne .Lcha8_round
+    jmp .Lcha8_feed
+.Lcha8_round_evex:
+    vpaddd %ymm4,%ymm0,%ymm0
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpaddd %ymm7,%ymm3,%ymm3
+    vpxor %ymm0,%ymm12,%ymm12
+    vpxor %ymm1,%ymm13,%ymm13
+    vpxor %ymm2,%ymm14,%ymm14
+    vpxor %ymm3,%ymm15,%ymm15
+    vprold $16,%ymm12,%ymm12
+    vprold $16,%ymm13,%ymm13
+    vprold $16,%ymm14,%ymm14
+    vprold $16,%ymm15,%ymm15
+    vpaddd %ymm12,%ymm8,%ymm8
+    vpaddd %ymm13,%ymm9,%ymm9
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpaddd %ymm15,%ymm11,%ymm11
+    vpxor %ymm8,%ymm4,%ymm4
+    vpxor %ymm9,%ymm5,%ymm5
+    vpxor %ymm10,%ymm6,%ymm6
+    vpxor %ymm11,%ymm7,%ymm7
+    vprold $12,%ymm4,%ymm4
+    vprold $12,%ymm5,%ymm5
+    vprold $12,%ymm6,%ymm6
+    vprold $12,%ymm7,%ymm7
+    vpaddd %ymm4,%ymm0,%ymm0
+    vpaddd %ymm5,%ymm1,%ymm1
+    vpaddd %ymm6,%ymm2,%ymm2
+    vpaddd %ymm7,%ymm3,%ymm3
+    vpxor %ymm0,%ymm12,%ymm12
+    vpxor %ymm1,%ymm13,%ymm13
+    vpxor %ymm2,%ymm14,%ymm14
+    vpxor %ymm3,%ymm15,%ymm15
+    vprold $8,%ymm12,%ymm12
+    vprold $8,%ymm13,%ymm13
+    vprold $8,%ymm14,%ymm14
+    vprold $8,%ymm15,%ymm15
+    vpaddd %ymm12,%ymm8,%ymm8
+    vpaddd %ymm13,%ymm9,%ymm9
+    vpaddd %ymm14,%ymm10,%ymm10
+    vpaddd %ymm15,%ymm11,%ymm11
+    vpxor %ymm8,%ymm4,%ymm4
+    vpxor %ymm9,%ymm5,%ymm5
+    vpxor %ymm10,%ymm6,%ymm6
+    vpxor %ymm11,%ymm7,%ymm7
+    vprold $7,%ymm4,%ymm4
+    vprold $7,%ymm5,%ymm5
+    vprold $7,%ymm6,%ymm6
+    vprold $7,%ymm7,%ymm7
+    vpaddd %ymm5,%ymm0,%ymm0
+    vpaddd %ymm6,%ymm1,%ymm1
+    vpaddd %ymm7,%ymm2,%ymm2
+    vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm0,%ymm15,%ymm15
+    vpxor %ymm1,%ymm12,%ymm12
+    vpxor %ymm2,%ymm13,%ymm13
+    vpxor %ymm3,%ymm14,%ymm14
+    vprold $16,%ymm15,%ymm15
+    vprold $16,%ymm12,%ymm12
+    vprold $16,%ymm13,%ymm13
+    vprold $16,%ymm14,%ymm14
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpaddd %ymm13,%ymm8,%ymm8
+    vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm10,%ymm5,%ymm5
+    vpxor %ymm11,%ymm6,%ymm6
+    vpxor %ymm8,%ymm7,%ymm7
+    vpxor %ymm9,%ymm4,%ymm4
+    vprold $12,%ymm5,%ymm5
+    vprold $12,%ymm6,%ymm6
+    vprold $12,%ymm7,%ymm7
+    vprold $12,%ymm4,%ymm4
+    vpaddd %ymm5,%ymm0,%ymm0
+    vpaddd %ymm6,%ymm1,%ymm1
+    vpaddd %ymm7,%ymm2,%ymm2
+    vpaddd %ymm4,%ymm3,%ymm3
+    vpxor %ymm0,%ymm15,%ymm15
+    vpxor %ymm1,%ymm12,%ymm12
+    vpxor %ymm2,%ymm13,%ymm13
+    vpxor %ymm3,%ymm14,%ymm14
+    vprold $8,%ymm15,%ymm15
+    vprold $8,%ymm12,%ymm12
+    vprold $8,%ymm13,%ymm13
+    vprold $8,%ymm14,%ymm14
+    vpaddd %ymm15,%ymm10,%ymm10
+    vpaddd %ymm12,%ymm11,%ymm11
+    vpaddd %ymm13,%ymm8,%ymm8
+    vpaddd %ymm14,%ymm9,%ymm9
+    vpxor %ymm10,%ymm5,%ymm5
+    vpxor %ymm11,%ymm6,%ymm6
+    vpxor %ymm8,%ymm7,%ymm7
+    vpxor %ymm9,%ymm4,%ymm4
+    vprold $7,%ymm5,%ymm5
+    vprold $7,%ymm6,%ymm6
+    vprold $7,%ymm7,%ymm7
+    vprold $7,%ymm4,%ymm4
+    sub $1,%eax
+    jne .Lcha8_round_evex
+.Lcha8_feed:
     vpaddd 0(%rsp),%ymm0,%ymm0
-    vmovdqa %ymm0,0(%rsp)
     vpaddd 32(%rsp),%ymm1,%ymm1
-    vmovdqa %ymm1,32(%rsp)
     vpaddd 64(%rsp),%ymm2,%ymm2
-    vmovdqa %ymm2,64(%rsp)
     vpaddd 96(%rsp),%ymm3,%ymm3
-    vmovdqa %ymm3,96(%rsp)
     vpaddd 128(%rsp),%ymm4,%ymm4
-    vmovdqa %ymm4,128(%rsp)
     vpaddd 160(%rsp),%ymm5,%ymm5
-    vmovdqa %ymm5,160(%rsp)
     vpaddd 192(%rsp),%ymm6,%ymm6
-    vmovdqa %ymm6,192(%rsp)
     vpaddd 224(%rsp),%ymm7,%ymm7
-    vmovdqa %ymm7,224(%rsp)
     vpaddd 256(%rsp),%ymm8,%ymm8
     vmovdqa %ymm8,256(%rsp)
     vpaddd 288(%rsp),%ymm9,%ymm9
@@ -860,14 +1129,6 @@ k_chacha20:
     vmovdqa %ymm14,448(%rsp)
     vpaddd 480(%rsp),%ymm15,%ymm15
     vmovdqa %ymm15,480(%rsp)
-    vmovdqa 0(%rsp),%ymm0
-    vmovdqa 32(%rsp),%ymm1
-    vmovdqa 64(%rsp),%ymm2
-    vmovdqa 96(%rsp),%ymm3
-    vmovdqa 128(%rsp),%ymm4
-    vmovdqa 160(%rsp),%ymm5
-    vmovdqa 192(%rsp),%ymm6
-    vmovdqa 224(%rsp),%ymm7
     vpunpckldq %ymm1,%ymm0,%ymm8
     vpunpckhdq %ymm1,%ymm0,%ymm9
     vpunpckldq %ymm3,%ymm2,%ymm10
@@ -999,6 +1260,316 @@ k_chacha20:
     .byte 2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13
 .Lcha8_rot8:
     .byte 3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14,3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14
+# Sixteen independent blocks in AVX-512 word lanes. The common entry
+# already proved disjoint/exact in-place data and disjoint state/output.
+# Keep original words in the upper register bank until feed-forward.
+.Lcha16_start:
+    push %rbp
+    mov %rsp,%rbp
+    and $-64,%rsp
+    sub $64,%rsp
+    vmovdqu64 (%rdi),%zmm0
+    vmovdqa64 %zmm0,(%rsp)
+.Lcha16_bulk:
+    vpbroadcastd 0(%rsp),%zmm16
+    vmovdqa64 %zmm16,%zmm0
+    vpbroadcastd 4(%rsp),%zmm17
+    vmovdqa64 %zmm17,%zmm1
+    vpbroadcastd 8(%rsp),%zmm18
+    vmovdqa64 %zmm18,%zmm2
+    vpbroadcastd 12(%rsp),%zmm19
+    vmovdqa64 %zmm19,%zmm3
+    vpbroadcastd 16(%rsp),%zmm20
+    vmovdqa64 %zmm20,%zmm4
+    vpbroadcastd 20(%rsp),%zmm21
+    vmovdqa64 %zmm21,%zmm5
+    vpbroadcastd 24(%rsp),%zmm22
+    vmovdqa64 %zmm22,%zmm6
+    vpbroadcastd 28(%rsp),%zmm23
+    vmovdqa64 %zmm23,%zmm7
+    vpbroadcastd 32(%rsp),%zmm24
+    vmovdqa64 %zmm24,%zmm8
+    vpbroadcastd 36(%rsp),%zmm25
+    vmovdqa64 %zmm25,%zmm9
+    vpbroadcastd 40(%rsp),%zmm26
+    vmovdqa64 %zmm26,%zmm10
+    vpbroadcastd 44(%rsp),%zmm27
+    vmovdqa64 %zmm27,%zmm11
+    vpbroadcastd 48(%rsp),%zmm28
+    vpaddd .Lcha16_inc(%rip),%zmm28,%zmm28
+    vmovdqa64 %zmm28,%zmm12
+    vpbroadcastd 52(%rsp),%zmm29
+    vmovdqa64 %zmm29,%zmm13
+    vpbroadcastd 56(%rsp),%zmm30
+    vmovdqa64 %zmm30,%zmm14
+    vpbroadcastd 60(%rsp),%zmm31
+    vmovdqa64 %zmm31,%zmm15
+    mov $10,%eax
+.Lcha16_round:
+    vpaddd %zmm4,%zmm0,%zmm0
+    vpaddd %zmm5,%zmm1,%zmm1
+    vpaddd %zmm6,%zmm2,%zmm2
+    vpaddd %zmm7,%zmm3,%zmm3
+    vpxord %zmm0,%zmm12,%zmm12
+    vpxord %zmm1,%zmm13,%zmm13
+    vpxord %zmm2,%zmm14,%zmm14
+    vpxord %zmm3,%zmm15,%zmm15
+    vprold $16,%zmm12,%zmm12
+    vprold $16,%zmm13,%zmm13
+    vprold $16,%zmm14,%zmm14
+    vprold $16,%zmm15,%zmm15
+    vpaddd %zmm12,%zmm8,%zmm8
+    vpaddd %zmm13,%zmm9,%zmm9
+    vpaddd %zmm14,%zmm10,%zmm10
+    vpaddd %zmm15,%zmm11,%zmm11
+    vpxord %zmm8,%zmm4,%zmm4
+    vpxord %zmm9,%zmm5,%zmm5
+    vpxord %zmm10,%zmm6,%zmm6
+    vpxord %zmm11,%zmm7,%zmm7
+    vprold $12,%zmm4,%zmm4
+    vprold $12,%zmm5,%zmm5
+    vprold $12,%zmm6,%zmm6
+    vprold $12,%zmm7,%zmm7
+    vpaddd %zmm4,%zmm0,%zmm0
+    vpaddd %zmm5,%zmm1,%zmm1
+    vpaddd %zmm6,%zmm2,%zmm2
+    vpaddd %zmm7,%zmm3,%zmm3
+    vpxord %zmm0,%zmm12,%zmm12
+    vpxord %zmm1,%zmm13,%zmm13
+    vpxord %zmm2,%zmm14,%zmm14
+    vpxord %zmm3,%zmm15,%zmm15
+    vprold $8,%zmm12,%zmm12
+    vprold $8,%zmm13,%zmm13
+    vprold $8,%zmm14,%zmm14
+    vprold $8,%zmm15,%zmm15
+    vpaddd %zmm12,%zmm8,%zmm8
+    vpaddd %zmm13,%zmm9,%zmm9
+    vpaddd %zmm14,%zmm10,%zmm10
+    vpaddd %zmm15,%zmm11,%zmm11
+    vpxord %zmm8,%zmm4,%zmm4
+    vpxord %zmm9,%zmm5,%zmm5
+    vpxord %zmm10,%zmm6,%zmm6
+    vpxord %zmm11,%zmm7,%zmm7
+    vprold $7,%zmm4,%zmm4
+    vprold $7,%zmm5,%zmm5
+    vprold $7,%zmm6,%zmm6
+    vprold $7,%zmm7,%zmm7
+    vpaddd %zmm5,%zmm0,%zmm0
+    vpaddd %zmm6,%zmm1,%zmm1
+    vpaddd %zmm7,%zmm2,%zmm2
+    vpaddd %zmm4,%zmm3,%zmm3
+    vpxord %zmm0,%zmm15,%zmm15
+    vpxord %zmm1,%zmm12,%zmm12
+    vpxord %zmm2,%zmm13,%zmm13
+    vpxord %zmm3,%zmm14,%zmm14
+    vprold $16,%zmm15,%zmm15
+    vprold $16,%zmm12,%zmm12
+    vprold $16,%zmm13,%zmm13
+    vprold $16,%zmm14,%zmm14
+    vpaddd %zmm15,%zmm10,%zmm10
+    vpaddd %zmm12,%zmm11,%zmm11
+    vpaddd %zmm13,%zmm8,%zmm8
+    vpaddd %zmm14,%zmm9,%zmm9
+    vpxord %zmm10,%zmm5,%zmm5
+    vpxord %zmm11,%zmm6,%zmm6
+    vpxord %zmm8,%zmm7,%zmm7
+    vpxord %zmm9,%zmm4,%zmm4
+    vprold $12,%zmm5,%zmm5
+    vprold $12,%zmm6,%zmm6
+    vprold $12,%zmm7,%zmm7
+    vprold $12,%zmm4,%zmm4
+    vpaddd %zmm5,%zmm0,%zmm0
+    vpaddd %zmm6,%zmm1,%zmm1
+    vpaddd %zmm7,%zmm2,%zmm2
+    vpaddd %zmm4,%zmm3,%zmm3
+    vpxord %zmm0,%zmm15,%zmm15
+    vpxord %zmm1,%zmm12,%zmm12
+    vpxord %zmm2,%zmm13,%zmm13
+    vpxord %zmm3,%zmm14,%zmm14
+    vprold $8,%zmm15,%zmm15
+    vprold $8,%zmm12,%zmm12
+    vprold $8,%zmm13,%zmm13
+    vprold $8,%zmm14,%zmm14
+    vpaddd %zmm15,%zmm10,%zmm10
+    vpaddd %zmm12,%zmm11,%zmm11
+    vpaddd %zmm13,%zmm8,%zmm8
+    vpaddd %zmm14,%zmm9,%zmm9
+    vpxord %zmm10,%zmm5,%zmm5
+    vpxord %zmm11,%zmm6,%zmm6
+    vpxord %zmm8,%zmm7,%zmm7
+    vpxord %zmm9,%zmm4,%zmm4
+    vprold $7,%zmm5,%zmm5
+    vprold $7,%zmm6,%zmm6
+    vprold $7,%zmm7,%zmm7
+    vprold $7,%zmm4,%zmm4
+    dec %eax
+    jne .Lcha16_round
+    vpaddd %zmm16,%zmm0,%zmm0
+    vpaddd %zmm17,%zmm1,%zmm1
+    vpaddd %zmm18,%zmm2,%zmm2
+    vpaddd %zmm19,%zmm3,%zmm3
+    vpaddd %zmm20,%zmm4,%zmm4
+    vpaddd %zmm21,%zmm5,%zmm5
+    vpaddd %zmm22,%zmm6,%zmm6
+    vpaddd %zmm23,%zmm7,%zmm7
+    vpaddd %zmm24,%zmm8,%zmm8
+    vpaddd %zmm25,%zmm9,%zmm9
+    vpaddd %zmm26,%zmm10,%zmm10
+    vpaddd %zmm27,%zmm11,%zmm11
+    vpaddd %zmm28,%zmm12,%zmm12
+    vpaddd %zmm29,%zmm13,%zmm13
+    vpaddd %zmm30,%zmm14,%zmm14
+    vpaddd %zmm31,%zmm15,%zmm15
+    # Transpose four word groups independently within each 128-bit lane.
+    vpunpckldq %zmm1,%zmm0,%zmm16
+    vpunpckhdq %zmm1,%zmm0,%zmm17
+    vpunpckldq %zmm3,%zmm2,%zmm18
+    vpunpckhdq %zmm3,%zmm2,%zmm19
+    vpunpcklqdq %zmm18,%zmm16,%zmm0
+    vpunpckhqdq %zmm18,%zmm16,%zmm1
+    vpunpcklqdq %zmm19,%zmm17,%zmm2
+    vpunpckhqdq %zmm19,%zmm17,%zmm3
+    vpunpckldq %zmm5,%zmm4,%zmm16
+    vpunpckhdq %zmm5,%zmm4,%zmm17
+    vpunpckldq %zmm7,%zmm6,%zmm18
+    vpunpckhdq %zmm7,%zmm6,%zmm19
+    vpunpcklqdq %zmm18,%zmm16,%zmm4
+    vpunpckhqdq %zmm18,%zmm16,%zmm5
+    vpunpcklqdq %zmm19,%zmm17,%zmm6
+    vpunpckhqdq %zmm19,%zmm17,%zmm7
+    vpunpckldq %zmm9,%zmm8,%zmm16
+    vpunpckhdq %zmm9,%zmm8,%zmm17
+    vpunpckldq %zmm11,%zmm10,%zmm18
+    vpunpckhdq %zmm11,%zmm10,%zmm19
+    vpunpcklqdq %zmm18,%zmm16,%zmm8
+    vpunpckhqdq %zmm18,%zmm16,%zmm9
+    vpunpcklqdq %zmm19,%zmm17,%zmm10
+    vpunpckhqdq %zmm19,%zmm17,%zmm11
+    vpunpckldq %zmm13,%zmm12,%zmm16
+    vpunpckhdq %zmm13,%zmm12,%zmm17
+    vpunpckldq %zmm15,%zmm14,%zmm18
+    vpunpckhdq %zmm15,%zmm14,%zmm19
+    vpunpcklqdq %zmm18,%zmm16,%zmm12
+    vpunpckhqdq %zmm18,%zmm16,%zmm13
+    vpunpcklqdq %zmm19,%zmm17,%zmm14
+    vpunpckhqdq %zmm19,%zmm17,%zmm15
+    # Combine four 16-byte quarters for each complete block; every
+    # source load precedes its matching in-place destination store.
+    vshufi32x4 $136,%zmm4,%zmm0,%zmm16
+    vshufi32x4 $136,%zmm12,%zmm8,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 0(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,0(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 512(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,512(%rdx)
+    vshufi32x4 $221,%zmm4,%zmm0,%zmm16
+    vshufi32x4 $221,%zmm12,%zmm8,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 256(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,256(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 768(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,768(%rdx)
+    vshufi32x4 $136,%zmm5,%zmm1,%zmm16
+    vshufi32x4 $136,%zmm13,%zmm9,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 64(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,64(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 576(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,576(%rdx)
+    vshufi32x4 $221,%zmm5,%zmm1,%zmm16
+    vshufi32x4 $221,%zmm13,%zmm9,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 320(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,320(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 832(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,832(%rdx)
+    vshufi32x4 $136,%zmm6,%zmm2,%zmm16
+    vshufi32x4 $136,%zmm14,%zmm10,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 128(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,128(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 640(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,640(%rdx)
+    vshufi32x4 $221,%zmm6,%zmm2,%zmm16
+    vshufi32x4 $221,%zmm14,%zmm10,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 384(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,384(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 896(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,896(%rdx)
+    vshufi32x4 $136,%zmm7,%zmm3,%zmm16
+    vshufi32x4 $136,%zmm15,%zmm11,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 192(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,192(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 704(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,704(%rdx)
+    vshufi32x4 $221,%zmm7,%zmm3,%zmm16
+    vshufi32x4 $221,%zmm15,%zmm11,%zmm17
+    vshufi32x4 $136,%zmm17,%zmm16,%zmm18
+    vpxord 448(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,448(%rdx)
+    vshufi32x4 $221,%zmm17,%zmm16,%zmm18
+    vpxord 960(%rsi),%zmm18,%zmm18
+    vmovdqu64 %zmm18,960(%rdx)
+    addl $16,48(%rsp)
+    add $1024,%rsi
+    add $1024,%rdx
+    sub $1024,%rcx
+    cmp $1024,%rcx
+    jae .Lcha16_bulk
+    cmp $128,%rcx
+    jb .Lcha16_wipe
+    mov %rsp,%rdi
+    call .Lcha_base
+.Lcha16_wipe:
+    vpxord %zmm0,%zmm0,%zmm0
+    vmovdqa64 %zmm0,(%rsp)
+    vpxord %zmm1,%zmm1,%zmm1
+    vpxord %zmm2,%zmm2,%zmm2
+    vpxord %zmm3,%zmm3,%zmm3
+    vpxord %zmm4,%zmm4,%zmm4
+    vpxord %zmm5,%zmm5,%zmm5
+    vpxord %zmm6,%zmm6,%zmm6
+    vpxord %zmm7,%zmm7,%zmm7
+    vpxord %zmm8,%zmm8,%zmm8
+    vpxord %zmm9,%zmm9,%zmm9
+    vpxord %zmm10,%zmm10,%zmm10
+    vpxord %zmm11,%zmm11,%zmm11
+    vpxord %zmm12,%zmm12,%zmm12
+    vpxord %zmm13,%zmm13,%zmm13
+    vpxord %zmm14,%zmm14,%zmm14
+    vpxord %zmm15,%zmm15,%zmm15
+    vpxord %zmm16,%zmm16,%zmm16
+    vpxord %zmm17,%zmm17,%zmm17
+    vpxord %zmm18,%zmm18,%zmm18
+    vpxord %zmm19,%zmm19,%zmm19
+    vpxord %zmm20,%zmm20,%zmm20
+    vpxord %zmm21,%zmm21,%zmm21
+    vpxord %zmm22,%zmm22,%zmm22
+    vpxord %zmm23,%zmm23,%zmm23
+    vpxord %zmm24,%zmm24,%zmm24
+    vpxord %zmm25,%zmm25,%zmm25
+    vpxord %zmm26,%zmm26,%zmm26
+    vpxord %zmm27,%zmm27,%zmm27
+    vpxord %zmm28,%zmm28,%zmm28
+    vpxord %zmm29,%zmm29,%zmm29
+    vpxord %zmm30,%zmm30,%zmm30
+    vpxord %zmm31,%zmm31,%zmm31
+    vzeroupper
+    mov %rbp,%rsp
+    pop %rbp
+    ret
+    .balign 64
+.Lcha16_inc:
+    .long 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
 .Lcha_base:
     cmpq $128, %rcx
     jb .Lcha_done

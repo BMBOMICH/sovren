@@ -250,7 +250,7 @@ def main() -> int:
     total_rows = 0
     for case in cases:
         out = tmp / (case.stem + '.bin')
-        r = subprocess.run([str(exe), str(case), '-o', str(out), '--unsafe'],
+        r = subprocess.run([*runner, str(exe), str(case), '-o', str(out), '--unsafe'],
                            cwd=ROOT, capture_output=True)
         if r.returncode != 0:
             print(f'FAIL {case.name}: compile {(r.stderr or r.stdout).decode()[:160]}')

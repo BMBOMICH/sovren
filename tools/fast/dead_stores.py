@@ -176,7 +176,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sov-dead-stores-', dir=os.environ.get('TMPDIR')) as td:
         t = Path(td)
         compilers = {'normal': cc}
-        for lane, source in [('trace', eager_features(core).replace(CALL, BEFORE + CALL + AFTER)),
+        for lane, source in [('trace', core.replace(CALL, BEFORE + CALL + AFTER)),
                              ('SSA', core.replace('SSA_CHECK: 0', 'SSA_CHECK: 1', 1)),
                              ('off', core.replace(CALL, '  ir_n: ir_body_n\n'))]:
             src = t / (lane + '.sov'); src.write_text(source); out = t / lane

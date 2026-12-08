@@ -36,7 +36,7 @@ main:
 '''
 def run(cmd,stdin=None):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,stdin=stdin,capture_output=True,timeout=18)
-def oracle(raw,w):
+def oracle(raw,w,wrapping=False):
     raw=bytearray(raw);a,b=struct.unpack_from('<qq',raw)
     for y in range(3):
         for x in range(w):
@@ -45,7 +45,8 @@ def oracle(raw,w):
             for off,enabled in [(-8,x>0),(8,x<w-1)]:
                 if enabled:
                     s+=struct.unpack_from('<q',raw,a+at+off)[0]
-                    if not MIN<=s<=MAX:return bytes(raw),True
+                    if wrapping:s=(s+(1<<63))%(1<<64)-(1<<63)
+                    elif not MIN<=s<=MAX:return bytes(raw),True
             q=abs(s)//3*(-1 if s<0 else 1)
             struct.pack_into('<q',raw,b+at,q)
     return bytes(raw),False
@@ -59,31 +60,32 @@ def main():
         checked_source=t/'ssa.sov';checked_source.write_text(core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1));checked=t/'ssa'
         p=run([cc,checked_source,'-o',checked,'--unsafe','--allow-fs']);assert p.returncode==0,p.stderr
         for w in map(int,args.widths.split(',')):
-            src=t/f'w{w}.sov';src.write_text(unsafe_tasks(SOURCE.replace('WIDTH',str(w))));image=t/f'w{w}'
-            for compiler,dest in [(cc,image),(checked,t/'checked')]:
-                p=run([compiler,src,'-o',dest]);assert p.returncode==0,(w,p.returncode,p.stderr)
-            data=image.read_bytes();assert (t/'checked').read_bytes()==data,('SSA image',w)
-            emitted=MARK in data
-            assert emitted == (w>=10),('stencil presence',w,emitted)
-            scalar=t/'scalar';scalar.write_bytes(data.replace(CAP,bytes.fromhex('f7c300000000')));scalar.chmod(0o755)
-            for kind,delta in [('narrow',8192),('negative',8192),('wide',8192),('exact-alias',0),('forward-alias',8),('backward-alias',-8),('overflow-first',8192),('overflow-after-strip',8192)]:
-                raw=bytearray([0xA5])*SIZE;a=4096;b=a+delta;struct.pack_into('<qq',raw,0,a,b)
-                for i in range(w*3):
-                    value=rng.randrange(1<<29) if kind=='narrow' else rng.randrange(251)
-                    if kind=='negative':value=-value
-                    if kind=='wide' and i>=12:value=(1<<60)+i
-                    struct.pack_into('<q',raw,a+i*8,value)
-                if kind.startswith('overflow'):
-                    i=0 if kind=='overflow-first' else min(14,w-2)
-                    struct.pack_into('<qq',raw,a+i*8,MAX,1)
-                want,trap=oracle(raw,w)
-                for lane,binary in [('native',image),('cpu-fallback',scalar)]:
-                    state=t/'state';state.write_bytes(raw)
-                    with state.open('r+b') as f:p=run([binary],stdin=f)
-                    assert (p.returncode in (-4,132)) if trap else p.returncode==0,(w,kind,lane,p.returncode,p.stderr)
-                    got=state.read_bytes();assert got==want,(w,kind,lane,'mapping/partial stores differ')
-                rows.append(dict(width=w,case=kind,vector_emitted=emitted,trap=trap,entire_mapping_equal=True,cpu_fallback_equal=True))
-            print('ok stencil',w,'8 runtime cases; scalar/native/SSA',flush=True)
+            for mode,flags,fixture in [('checked',[],SOURCE),('unsafe',['--unsafe'],SOURCE),('shifted',[],SOURCE.replace('    p: map_input()','    extra1: 31\n    extra2: 37\n    p: map_input()'))]:
+                src=t/f'w{w}.sov';src.write_text(unsafe_tasks(fixture.replace('WIDTH',str(w))));image=t/f'w{w}'
+                for compiler,dest in [(cc,image),(checked,t/'checked')]:
+                    p=run([compiler,src,'-o',dest,*flags]);assert p.returncode==0,(w,p.returncode,p.stderr)
+                data=image.read_bytes();assert (t/'checked').read_bytes()==data,('SSA image',w)
+                emitted=MARK in data
+                assert emitted == (w>=10),('stencil presence',w,emitted)
+                scalar=t/'scalar';scalar.write_bytes(data.replace(CAP,bytes.fromhex('f7c300000000')));scalar.chmod(0o755)
+                for kind,delta in [('narrow',8192),('negative',8192),('wide',8192),('exact-alias',0),('forward-alias',8),('backward-alias',-8),('overflow-first',8192),('overflow-after-strip',8192)]:
+                    raw=bytearray([0xA5])*SIZE;a=4096;b=a+delta;struct.pack_into('<qq',raw,0,a,b)
+                    for i in range(w*3):
+                        value=rng.randrange(1<<29) if kind=='narrow' else rng.randrange(251)
+                        if kind=='negative':value=-value
+                        if kind=='wide' and i>=12:value=(1<<60)+i
+                        struct.pack_into('<q',raw,a+i*8,value)
+                    if kind.startswith('overflow'):
+                        i=0 if kind=='overflow-first' else min(14,w-2)
+                        struct.pack_into('<qq',raw,a+i*8,MAX,1)
+                    want,trap=oracle(raw,w,mode=='unsafe')
+                    for lane,binary in [('native',image),('cpu-fallback',scalar)]:
+                        state=t/'state';state.write_bytes(raw)
+                        with state.open('r+b') as f:p=run([binary],stdin=f)
+                        assert (p.returncode in (-4,132)) if trap else p.returncode==0,(w,kind,lane,p.returncode,p.stderr)
+                        got=state.read_bytes();assert got==want,(w,kind,lane,'mapping/partial stores differ')
+                    rows.append(dict(mode=mode,width=w,case=kind,vector_emitted=emitted,trap=trap,entire_mapping_equal=True,cpu_fallback_equal=True))
+                print('ok stencil',mode,w,'8 runtime cases; scalar/native/SSA',flush=True)
         # Structural changes must retain their original scalar semantics.
         for name,old,new in [('divisor','s: s / 3','s: s / 5'),('left-edge','if x > 0','if x > 1'),('load-offset','idx - 8','idx - 16')]:
             src=t/'negative.sov';src.write_text(unsafe_tasks(SOURCE.replace('WIDTH','25').replace(old,new,1)));image=t/'negative'

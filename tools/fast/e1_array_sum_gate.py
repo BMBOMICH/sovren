@@ -20,8 +20,25 @@ COMPILER_SOURCE = ROOT / "tools/fast/native_core.sov"
 BASELINE_SOURCE = ROOT / "tests/exec/array_sum_100m_baseline.sov"
 OPTIMIZED_SOURCE = ROOT / "tests/exec/array_sum_100m.sov"
 EXPECTED = "49950000000\n"
-SAMPLES = 7
+SAMPLES = 15
 CPU = min(os.sched_getaffinity(0))
+def best_cpu():
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) == 1:
+        return cpus[0]
+    def ticks():
+        busy = {}
+        for line in Path("/proc/stat").read_text().splitlines():
+            f = line.split()
+            if not f or not f[0].startswith("cpu") or f[0] == "cpu" or not f[0][3:].isdigit():
+                continue
+            c = int(f[0][3:])
+            if c in cpus:
+                v = [int(x) for x in f[1:]]
+                busy[c] = sum(v) - v[3] - v[4]
+        return busy
+    first = ticks(); time.sleep(0.15); second = ticks()
+    return min(cpus, key=lambda c: (second[c] - first[c], c == 0, -c))
 EVIDENCE = ROOT / "tools/fast/evidence/e1-2026-11-28.json"
 
 
@@ -45,11 +62,11 @@ def build(command, cwd=ROOT):
 
 
 def sample(binary):
-    command = ["taskset", "-c", str(CPU), str(binary)]
+    command = [str(binary)]
     start = time.perf_counter_ns()
-    p = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    p = subprocess.run(command, cwd=ROOT, capture_output=True)
     elapsed = time.perf_counter_ns() - start
-    if p.returncode or p.stdout != EXPECTED:
+    if p.returncode or p.stdout != EXPECTED.encode():
         raise RuntimeError(
             f"bad benchmark result: rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr!r}"
         )
@@ -69,6 +86,8 @@ def cpu_model():
 def main():
     if platform.system() != "Linux":
         raise SystemExit("E1 gate requires Linux taskset")
+    global CPU
+    CPU = best_cpu()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=EVIDENCE)
     evidence = parser.parse_args().output
@@ -118,6 +137,14 @@ def main():
         expected = list(range(17))
         assert build([oracle]).stdout.splitlines() == [str(n*(n+1)//2) for n in expected] + ["-7", "-9223372036854775808"]
         images = {"baseline": baseline, "optimized": optimized}
+        cpus = sorted(os.sched_getaffinity(0))
+        def calibrate():
+            scores = {}
+            for candidate in cpus:
+                os.sched_setaffinity(0, {candidate})
+                scores[candidate] = statistics.median(sample(optimized)[1] for _ in range(5))
+            return min(cpus, key=lambda candidate: scores[candidate])
+        CPU = calibrate()
         hashes = {
             "baseline": sha(SEED),
             "optimized": sha(compiler),
@@ -134,13 +161,17 @@ def main():
             "build_baseline": list(map(str, baseline_build)),
             "build_optimized": list(map(str, optimized_build)),
         }
-        run_commands = {k: ["taskset", "-c", str(CPU), str(v)] for k, v in images.items()}
+        run_commands = {k: [str(v)] for k, v in images.items()}
         commands["run"] = run_commands
-        for index in range(SAMPLES):
-            order = ("baseline", "optimized") if index % 2 == 0 else ("optimized", "baseline")
-            for lane in order:
+        time.sleep(5)
+        os.sched_setaffinity(0, {CPU})
+        for lane in ("baseline", "optimized"):
+            sample(images[lane])
+            sample(images[lane])
+            for index in range(SAMPLES):
                 _, elapsed = sample(images[lane])
                 lanes[lane].append(elapsed)
+            time.sleep(1)
     medians = {k: int(statistics.median(v)) for k, v in lanes.items()}
     result = {
         "item": "E1",

@@ -9,7 +9,7 @@ state oracles. Developer-only GCC switches never enter the production CLI.
 import argparse
 from pathlib import Path
 from native_pack import packed
-from gen_compiler_algorithms import NAMES as AUTO_NAMES, generate_with_dependencies
+from gen_compiler_algorithms import ATOMIC_NAMES, NAMES as AUTO_NAMES, generate_with_dependencies
 import re
 import struct
 import subprocess
@@ -23,8 +23,11 @@ NAMES = dict(sforward="lir_x_sforward", bforward="lir_x_bforward",
              movimm="mov_imm", consti="ir_const_i",
              constf="ir_const_f", ldlod="ld_lod")
 
-NAMES.update({"auto_" + name: name for name in AUTO_NAMES})
+NAMES.update({"auto_" + name: name for name in AUTO_NAMES if name not in ATOMIC_NAMES})
 NAMES["bodyok"] = "native_bodyok"
+NAMES["installedinit"] = "native_init"
+# Preserve the established template order and append the atomic helpers.
+NAMES.update({"auto_" + name: name for name in ATOMIC_NAMES})
 
 
 def run(*command):
@@ -197,6 +200,8 @@ def generate(kernels):
     names = set(NAMES.values()) | set(PASS_NAMES.values()) | set(PASS_FIELDS)
     guard_names = set().union(*dependencies.values())
     guard_names.update(set().union(*PASS_HELPER_GUARDS.values()))
+    guard_names.update(("native_installed", "native_init_installed"))
+    guard_names.update(set(NAMES.values()) - {"native_init"})
     names.update(guard_names)
     for key, (_, relocs) in kernels.items():
         names.update(dependencies.get(NAMES[key], ()))
@@ -207,6 +212,7 @@ def generate(kernels):
     assert len(symbols) * 64 <= 1048576 - 880640, "bounded private identifier pool"
     rows = [BEGIN.rstrip(), """native_ready: 0
 native_count: 0
+native_version: 0
 native_rows: 0
 native_hash: 0
 native_print value:
@@ -245,23 +251,28 @@ native_body q nn:
     nb_i: peek_i32(native_hash,nb_h * 4)
     if nb_i is 0
       return 0
-    nb_row: native_rows + (nb_i - 1) * 48
+    nb_row: native_rows + (nb_i - 1) * 64
     if peek_i64(nb_row,8) is nn
       if str_eq(peek_i64(nb_row,0),src + q,nn) is 1
         if nn is 13 and str_eq(src + q,"native_bodyok",13) is 1
           return 0
+        if nn is 11 and str_eq(src + q,"native_init",11) is 1
+          if native_install_ok() is not 1
+            return 0
         return native_reloc(peek_i64(nb_row,32),peek_i64(nb_row,40),0,task_id,2)
     nb_h: band(nb_h + 1,4095)
     nb_guard: nb_guard + 1
   return 0
 native_add name nn hex hn meta mn:
-  na_row: native_rows + native_count * 48
+  na_row: native_rows + native_count * 64
   poke_i64(na_row,0,name)
   poke_i64(na_row,8,nn)
   poke_i64(na_row,16,hex)
   poke_i64(na_row,24,hn)
   poke_i64(na_row,32,meta)
   poke_i64(na_row,40,mn)
+  poke_i64(na_row,48,0)
+  poke_i64(na_row,56,0)
   native_count: native_count + 1
   na_h: band(p3_id_hash(name,nn),4095)
   as long as peek_i32(native_hash,na_h * 4) is not 0
@@ -434,6 +445,14 @@ native_reloc m n start owner dry:
         nr_ref: canary_data()
     nr_count: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
     nr_i: nr_i + 2
+    # Dry runs validate group dependencies and symbol kinds. Location records
+    # have no effects until application, so advance over their fixed width.
+    if dry is not 0
+      nr_width: 2
+      if nr_tag is 68 or nr_tag is 75
+        nr_width: 3
+      nr_i: nr_i + nr_count * nr_width
+      nr_count: 0
     as long as nr_count > 0
       nr_at: peek_byte(m,nr_i) + peek_byte(m,nr_i + 1) * 256
       nr_i: nr_i + 2
@@ -452,39 +471,61 @@ native_reloc m n start owner dry:
           poke_i32(code,start + nr_at,0 - nr_at - 6)
       nr_count: nr_count - 1
   return 1
-native_one name nn hex hn meta mn:
+native_one name nn hex hn meta mn retain:
   no_id: native_entryid(name,nn)
-  if no_id < 1
-    return 0
-  if kind_of(no_id) is not 1
-    return 0
-  if native_reloc(meta,mn,0,no_id,1) is 0
+  no_live: 0
+  if no_id > 0
+    if kind_of(no_id) is 1
+      no_live: native_reloc(meta,mn,0,no_id,1)
+  if nn is 11 and str_eq(name,"native_init",11) is 1
+    if retain is not 1
+      no_live: 0
+  if no_live is not 1 and retain is not 1
     return 0
   as long as band(clen + 2,15) is not 0
     poke_byte(code,clen,144)
     clen: clen + 1
   dummy: emit_hex("0f0b",2)
   no_start: clen
-  dummy: set_val(no_id,no_start)
+  if no_live is 1
+    dummy: set_val(no_id,no_start)
   dummy: native_copy(hex,hn)
-  return native_reloc(meta,mn,no_start,no_id,0)
+  if no_live is 1
+    dummy: native_reloc(meta,mn,no_start,no_id,0)
+  return no_start
 emit_compiler_native:
   if native_ready is not 1
     dummy: native_init()
+  if native_ready is not 1
+    return 0
+  ne_retain: native_install_ok()
   ne_i: 0
   as long as ne_i < native_count
-    ne_row: native_rows + ne_i * 48
+    ne_row: native_rows + ne_i * 64
     if peek_i64(ne_row,24) > 0
-      dummy: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40))
+      ne_start: native_one(peek_i64(ne_row,0),peek_i64(ne_row,8),peek_i64(ne_row,16),peek_i64(ne_row,24),peek_i64(ne_row,32),peek_i64(ne_row,40),ne_retain)
+      poke_i64(ne_row,48,ne_start)
     ne_i: ne_i + 1
-  return 0
+  return native_install_emit()
+# This retained leaf is overridden only when its exact body still matches.
+# Its installed table shares immutable native text; every external operand
+# is applied again from metadata when emitting a new image.
+native_installed:
+  # The seed reports no installed table. Keep an ordinary effectful call so
+  # source constant propagation cannot erase this late-bound entry.
+  return syscall(3,0 - 1,0,0,0,0,0)
 native_init:
   if native_ready is 1
     return 0
+  ni_installed: native_installed()
+  if ni_installed > 0
+    if peek_i64(ni_installed,32) is NATIVE_TEMPLATE_ID
+      return native_init_installed(ni_installed)
   native_count: 0
+  native_version: NATIVE_TEMPLATE_ID
   native_ready: 1
   if native_rows is 0
-    native_rows: p3_initial(49152)
+    native_rows: p3_initial(NATIVE_ROW_BYTES)
     native_hash: p3_initial(16384)
   ni_i: 0
   as long as ni_i < 16384
@@ -499,7 +540,16 @@ native_init:
         meta = metadata(relocs, symbols)
         if key != "bodyok":
             body = bodies[name]
-            meta = guard_record("G", body) + meta
+            if key == "installedinit":
+                # Its seed literal includes this metadata. Leave the seed
+                # guard ineligible, then install the exact complete source
+                # guard from the emitter outside that literal. This avoids
+                # a recursive fingerprint without blessing altered source.
+                meta = (b"G" + struct.pack("<IQH", 0, 0, 0) +
+                        b"".join(guard_record("B", bodies[dependency], dependency, symbols)
+                                 for dependency in ("native_installed", "native_init_installed")) + meta)
+            else:
+                meta = guard_record("G", body) + meta
             if key.startswith("auto_"):
                 for dependency in sorted(dependencies.get(name,set())):
                     body = bodies[dependency]
@@ -531,7 +581,10 @@ native_init:
     blob = pool + b"".join(struct.pack("<HII", symbols[name], size, len(meta)) +
                           bytes.fromhex(code) + meta
                           for name, code, size, meta in entries)
-    assert len(entries) < 1024, "bounded native implementation index"
+    # Derive row storage from the generated inventory. Keep the private hash
+    # below its established 70% load ceiling rather than truncating at 1024.
+    assert len(entries) * 10 < 4096 * 7, "bounded native implementation index"
+    rows = [row.replace("NATIVE_ROW_BYTES", str(max(1, len(entries)) * 64)) for row in rows]
     encoded = packed(blob)
     assert len(blob) <= 1048576, "bounded decoded native template slab"
     rows += [f'  ni_bytes: native_unpack("{encoded}",{len(encoded)},arena + 2097152,1048576)',
@@ -561,7 +614,158 @@ native_init:
              "    ni_at: ni_at + ni_hn", "    ni_meta: ni_blob + ni_at",
              "    ni_at: ni_at + ni_mn",
              "    dummy: native_add(ni_name,ni_nn,ni_hex,ni_hn,ni_meta,ni_mn)",
-             "  return 0", END.rstrip(), ""]
+             "  return 0"]
+    rows += [f"""native_init_installed table:
+  native_ready: 0 - 1
+  if table <= 0
+    return 0
+  if peek_i64(table,0) is not 3555676654224297806
+    return 0
+  if peek_i64(table,8) is not {len(symbols)} or peek_i64(table,16) is not {len(entries)}
+    return 0
+  ni_limit: peek_i64(table,24)
+  if ni_limit < 40 or ni_limit > 1048576
+    return 0
+  native_count: 0
+  native_version: peek_i64(table,32)
+  if native_rows is 0
+    native_rows: p3_initial({max(1, len(entries)) * 64})
+    native_hash: p3_initial(16384)
+  ni_i: 0
+  as long as ni_i < 16384
+    poke_i64(native_hash,ni_i,0)
+    ni_i: ni_i + 8
+  dummy: native_span_reset()
+  ni_at: 40
+  ni_i: 0
+  as long as ni_i < {len(symbols)}
+    if ni_at >= ni_limit
+      return 0
+    ni_nn: peek_byte(table,ni_at)
+    ni_at: ni_at + 1
+    if ni_nn > ni_limit - ni_at or ni_limit - ni_at - ni_nn < 12
+      return 0
+    ni_row: arena + 880640 + ni_i * 64
+    poke_i64(ni_row,0,table + ni_at)
+    poke_i64(ni_row,8,ni_nn)
+    ni_at: ni_at + ni_nn
+    poke_i64(ni_row,16,peek_i32(table,ni_at))
+    poke_i64(ni_row,24,peek_i64(table,ni_at + 4))
+    poke_i64(ni_row,32,0)
+    poke_i64(ni_row,40,0 - 2)
+    poke_i64(ni_row,48,0 - 1)
+    poke_i64(ni_row,56,0 - 1)
+    ni_at: ni_at + 12
+    ni_i: ni_i + 1
+  ni_i: 0
+  as long as ni_i < {len(entries)}
+    if ni_limit - ni_at < 32
+      return 0
+    ni_code: peek_i64(table,ni_at)
+    ni_hn: peek_i64(table,ni_at + 8)
+    ni_mn: peek_i64(table,ni_at + 16)
+    ni_nn: peek_i64(table,ni_at + 24)
+    ni_at: ni_at + 32
+    if ni_nn < 1 or ni_nn > 255 or ni_nn > ni_limit - ni_at
+      return 0
+    ni_name: table + ni_at
+    ni_at: ni_at + ni_nn
+    if ni_mn < 0 or ni_mn > ni_limit - ni_at or ni_hn < 0 or ni_hn > 65536
+      return 0
+    if ni_hn > 0
+      if ni_code >= 0 or ni_code + ni_hn > 0
+        return 0
+    ni_hex: table + ni_code
+    ni_meta: table + ni_at
+    ni_at: ni_at + ni_mn
+    dummy: native_add(ni_name,ni_nn,ni_hex,ni_hn,ni_meta,ni_mn)
+    ni_i: ni_i + 1
+  if ni_at is not ni_limit
+    return 0
+  native_ready: 1
+  return 0
+native_install_ok:
+  if native_ready is not 1 or native_rows <= 0
+    return 0
+  ni_complete: peek_i64(native_rows,56)
+  if ni_complete is not 0
+    return ni_complete is 1
+  poke_i64(native_rows,56,0 - 1)
+  ni_id: sym_find("native_installed",16)
+  if ni_id < 1
+    return 0
+  if kind_of(ni_id) is not 1
+    return 0
+  if native_bodyok(ni_id,INSTALLED_BODY_LENGTH,INSTALLED_BODY_HASH) is 0
+    return 0
+  # Share a complete installation only while every retained implementation
+  # has its exact source body. A partial or edited compiler keeps its seed
+  # and emits only the implementations that pass their individual guards.
+  ni_i: 0
+  as long as ni_i < {len(symbols)}
+    ni_row: arena + 880640 + ni_i * 64
+    ni_skip: 0
+    if peek_i64(ni_row,8) is 11
+      ni_skip: str_eq(peek_i64(ni_row,0),"native_init",11)
+    if peek_i64(ni_row,16) > 0 and ni_skip is 0
+      if native_dependency(ni_i,2) is 0
+        return 0
+    ni_i: ni_i + 1
+  poke_i64(native_rows,56,1)
+  return 1
+native_install_emit:
+  if native_install_ok() is not 1
+    return 0
+  ni_id: sym_find("native_installed",16)
+  as long as band(clen,15) is not 0
+    poke_byte(code,clen,144)
+    clen: clen + 1
+  dummy: set_val(ni_id,clen)
+  dummy: emit_hex("f30f1efa488d0505000000c30f0b9090",16)
+  ni_table: clen
+  p3_code_room(1048576)
+  poke_i64(code,clen,3555676654224297806)
+  poke_i64(code,clen + 8,{len(symbols)})
+  poke_i64(code,clen + 16,native_count)
+  poke_i64(code,clen + 24,0)
+  poke_i64(code,clen + 32,native_version)
+  clen: clen + 40
+  ni_i: 0
+  as long as ni_i < {len(symbols)}
+    ni_row: arena + 880640 + ni_i * 64
+    ni_nn: peek_i64(ni_row,8)
+    poke_byte(code,clen,ni_nn)
+    clen: clen + 1
+    dummy: native_copy(peek_i64(ni_row,0),ni_nn)
+    poke_i32(code,clen,peek_i64(ni_row,16))
+    poke_i64(code,clen + 4,peek_i64(ni_row,24))
+    clen: clen + 12
+    ni_i: ni_i + 1
+  ni_i: 0
+  as long as ni_i < native_count
+    ni_row: native_rows + ni_i * 64
+    poke_i64(code,clen,peek_i64(ni_row,48) - ni_table)
+    poke_i64(code,clen + 8,peek_i64(ni_row,24))
+    poke_i64(code,clen + 16,peek_i64(ni_row,40))
+    poke_i64(code,clen + 24,peek_i64(ni_row,8))
+    clen: clen + 32
+    dummy: native_copy(peek_i64(ni_row,0),peek_i64(ni_row,8))
+    ni_meta_out: clen
+    dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
+    if peek_i64(ni_row,8) is 11
+      if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
+        poke_i32(code,ni_meta_out + 1,INIT_BODY_LENGTH)
+        poke_i64(code,ni_meta_out + 5,INIT_BODY_HASH)
+    ni_i: ni_i + 1
+  poke_i64(code,ni_table + 24,clen - ni_table)
+  return 0"""]
+    rows = [row.replace("INSTALLED_BODY_LENGTH", str(len(bodies["native_installed"])))
+                .replace("INSTALLED_BODY_HASH", str(fingerprint(bodies["native_installed"]))) for row in rows]
+    rows = [row.replace("NATIVE_TEMPLATE_ID", str(fingerprint(blob))) for row in rows]
+    init_body = all_body_bytes("\n".join(rows))["native_init"]
+    rows = [row.replace("INIT_BODY_LENGTH", str(len(init_body)))
+                .replace("INIT_BODY_HASH", str(fingerprint(init_body))) for row in rows]
+    rows += [END.rstrip(), ""]
     return "\n".join(rows)
 
 

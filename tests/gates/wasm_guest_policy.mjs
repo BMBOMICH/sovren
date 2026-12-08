@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { Runtime, MemoryFS } from '../../tools/wasm/sovren-runtime.mjs';
 
 const r = new Runtime({filesystem:new MemoryFS()});
-r.memory = new WebAssembly.Memory({initial:1});
-const ctx=0, call=(n,...args)=>r.syscall(ctx,BigInt(n),...[...args,...Array(6).fill(0)].slice(0,6).map(BigInt));
+r.memory = new WebAssembly.Memory({initial:1600});
+// The synthetic service fixture owns one guest page; contexts and the
+// protection map retain the same private locations as a generated module.
+new Uint8Array(r.memory.buffer,0x5000000,0x400000)[0]=11;
+const ctx=0x4000000, call=(n,...args)=>r.syscall(ctx,BigInt(n),...[...args,...Array(6).fill(0)].slice(0,6).map(BigInt));
 assert.equal(call(157,4,0),0n);
 assert.equal(call(157,4,1),-22n);
 assert.equal(call(158,0x1001,2048),0n);

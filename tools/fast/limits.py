@@ -128,7 +128,9 @@ def case_paths(tmp):
     msg = (bad.stderr + bad.stdout).decode(errors='replace')
     if bad.returncode == 0:
         return 'compiled with no library root instead of failing'
-    if 'library/sys.sov' not in msg:
+    # A copied compiler outside the tree fails closed at the first missing
+    # installation artifact: either the driver index or the library root.
+    if 'library/sys.sov' not in msg and 'compilers/drivers/index.json' not in msg:
         return f'unclear message: {msg.strip()[:120]}'
     return 'pass (cwd fallback + clear failure)'
 

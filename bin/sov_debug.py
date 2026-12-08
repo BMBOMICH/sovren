@@ -1,7 +1,7 @@
 """Append deterministic DWARF v4 task locations and ELF symbols.
 
-Only the compiler's final symbol addresses are used. Optimized statements and
-locals without a location map are deliberately not assigned invented locations.
+Final compiler addresses are authoritative. SOVDBG2 supplies parser statement
+and stack-home maps for explicit debug builds; SOVDBG1 remains symbol-only.
 The added sections have no SHF_ALLOC flag and cannot change load protections.
 """
 from pathlib import Path
@@ -41,7 +41,7 @@ def sources(source, root):
             continue
         seen.add(p)
         for line, text in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            m = re.match(r"^(?:private\s+)?([A-Za-z_]\w*)(?:\s+[^:#]+)?:\s*(?:#.*)?$", text)
+            m = re.match(r"^(?:(?:pub|private|async)\s+)*([A-Za-z_]\w*)(?:\s+[^:#]+)?:\s*(?:#.*)?$", text)
             if m and m[1] not in ("enum", "unsafe"):
                 result.setdefault(m[1], []).append((p, line))
             m = re.match(r"^(use|include)\s+([^\s#]+)", text)
@@ -55,11 +55,49 @@ def sources(source, root):
                 pending.extend(next(([q] for q in options if q.is_file()), []))
     return {name: places[0] for name, places in result.items() if len(places) == 1}
 
-def append_debug(path, source, metadata, root):
+def parse_metadata(metadata):
     parts = metadata.decode("utf-8").splitlines()
-    if not parts or parts[0] != "SOVDBG1" or (len(parts) - 2) % 3:
-        raise ValueError("compiler did not produce a complete final symbol map")
+    if len(parts) < 2 or parts[0] not in ("SOVDBG1", "SOVDBG2"):
+        raise ValueError("compiler did not produce a final debug map")
     csz = int(parts[1])
+    functions, statements, variables = [], {}, {}
+    if parts[0] == "SOVDBG1":
+        if (len(parts) - 2) % 3:
+            raise ValueError("incomplete final symbol map")
+        functions = [tuple(parts[i:i + 3]) for i in range(2, len(parts), 3)]
+    else:
+        i = 2
+        while i < len(parts) and parts[i] != "END":
+            tag = parts[i]
+            count = {"F": 3, "L": 4, "V": 8}.get(tag)
+            if count is None or i + count >= len(parts):
+                raise ValueError("incomplete compiler location record")
+            record = parts[i + 1:i + count + 1]
+            if tag == "F":
+                functions.append(tuple(record))
+            elif tag == "L":
+                name, relative, pc, high = record
+                statements.setdefault(name, []).append((int(relative), int(pc), int(high)))
+            else:
+                name, local, relative, low, high, displacement, dtype, parameter = record
+                values = list(map(int, (relative, low, high, displacement, dtype, parameter)))
+                if not re.fullmatch(r"[A-Za-z_]\w*", local) or values[4] < 0 or values[5] not in (0, 1):
+                    raise ValueError("invalid compiler local record")
+                variables.setdefault(name, []).append((local, *values))
+            i += count + 1
+        if i != len(parts) - 1 or parts[i] != "END":
+            raise ValueError("missing compiler location-map terminator")
+    symbols = []
+    for name, declaration, pc in functions:
+        off = int(pc)
+        if not re.fullmatch(r"[A-Za-z_]\w*", name) or not 0 <= off < csz:
+            raise ValueError("invalid compiler symbol map entry")
+        symbols.append((off, name))
+    return csz, sorted(set(symbols)), statements, variables
+
+
+def append_debug(path, source, metadata, root):
+    csz, symbols, statements, variables = parse_metadata(metadata)
     data = bytearray(path.read_bytes())
     if data[:6] != b"\x7fELF\x02\x01" or len(data) < 64:
         raise ValueError("DWARF emission currently requires little-endian ELF64")
@@ -76,29 +114,29 @@ def append_debug(path, source, metadata, root):
     if textoff is None or textoff + csz > len(data):
         raise ValueError("compiler symbol map does not fit executable segment")
     locations = sources(source, root)
-    symbols = []
-    for i in range(2, len(parts), 3):
-        name, _, off = parts[i:i + 3]
-        off = int(off)
-        if not re.fullmatch(r"[A-Za-z_]\w*", name) or not 0 <= off < csz:
-            raise ValueError("invalid compiler symbol map entry")
-        symbols.append((off, name))
-    symbols = sorted(set(symbols))
-    sized = [(off, name, (symbols[i + 1][0] if i + 1 < len(symbols) else csz) - off)
-             for i, (off, name) in enumerate(symbols)]
+    sized = []
+    for i, (off, name) in enumerate(symbols):
+        limit = symbols[i + 1][0] if i + 1 < len(symbols) else csz
+        ends = {end for _, pc, end in statements.get(name, ()) if off <= pc < end <= limit}
+        if len(ends) == 1:
+            limit = ends.pop()
+        sized.append((off, name, limit - off))
     # DW_TAG_compile_unit: producer/string, language/data2, name/string,
     # comp_dir/string, stmt_list/sec_offset, low_pc/addr, high_pc/data8.
     abbrev = bytearray()
     for code, tag, children, attrs in (
-        (1, 0x11, 1, ((0x25, 8), (0x13, 5), (3, 8), (0x1b, 8), (0x10, 0x17), (0x11, 1), (0x12, 7))),
-        (2, 0x2e, 0, ((3, 8), (0x3a, 0x0f), (0x3b, 0x0f), (0x11, 1), (0x12, 7), (0x3f, 0x19))),
+        (1, 0x11, 1, ((0x25, 8), (0x13, 5), (3, 8), (0x1b, 8), (0x10, 0x17), (0x11, 1), (0x55, 0x17))),
+        (2, 0x2e, 1, ((3, 8), (0x3a, 0x0f), (0x3b, 0x0f), (0x11, 1), (0x12, 7), (0x3f, 0x19), (0x40, 0x18))),
+        (3, 0x24, 0, ((3, 8), (0x0b, 0x0b), (0x3e, 0x0b))),
+        (4, 0x34, 0, ((3, 8), (0x49, 0x13), (0x3a, 0x0f), (0x3b, 0x0f), (2, 0x17))),
+        (5, 0x05, 0, ((3, 8), (0x49, 0x13), (0x3a, 0x0f), (0x3b, 0x0f), (2, 0x17))),
     ):
         abbrev += uleb(code) + uleb(tag) + bytes([children])
         for attr, form in attrs:
             abbrev += uleb(attr) + uleb(form)
         abbrev += b"\0\0"
     abbrev += b"\0"
-    info, lines = bytearray(), bytearray()
+    info, lines, locs, ranges = bytearray(), bytearray(), bytearray(), bytearray()
     byfile = {}
     for off, name, size in sized:
         if name in locations:
@@ -113,15 +151,63 @@ def append_debug(path, source, metadata, root):
         header += b"\0" + z(p.name) + b"\0\0\0\0"
         prog = bytearray()
         for off, name, size, line in funcs:
+            # Every sequence starts at its final task address. Statement rows
+            # have already passed through the compiler's branch-relaxation map.
+            rows = {off: line}
+            for relative, pc, end in statements.get(name, ()):
+                if off <= pc < off + size and relative >= 0:
+                    rows[pc] = line + relative
             prog += b"\0" + uleb(9) + b"\x02" + struct.pack("<Q", entry + off)
-            prog += b"\x03" + sleb(line - 1) + b"\x01"
-            prog += b"\x02" + uleb(size) + b"\0\x01\x01"
+            pc, current_line = off, 1
+            for address, source_line in sorted(rows.items()):
+                if address > pc:
+                    prog += b"\x02" + uleb(address - pc)
+                if source_line != current_line:
+                    prog += b"\x03" + sleb(source_line - current_line)
+                prog += b"\x01"
+                pc, current_line = address, source_line
+            prog += b"\x02" + uleb(off + size - pc) + b"\0\x01\x01"
         body = struct.pack("<HI", 4, len(header)) + header + prog
         lines += struct.pack("<I", len(body)) + body
-        die = uleb(1) + z("Sovren final-symbol DWARF") + struct.pack("<H", 0x8000)
-        die += z(p.name) + z(str(p.parent)) + struct.pack("<IQQ", line_at, entry, csz)
+        die = uleb(1) + z("Sovren final-location DWARF") + struct.pack("<H", 0x8000)
+        # Distinct files own only their actual functions. Whole-image CU
+        # ranges overlap imported units and can hide locals from debuggers.
+        ranges_at = len(ranges)
+        for off, name, size, line in funcs:
+            if size:
+                ranges += struct.pack("<QQ", off, off + size)
+        ranges += bytes(16)
+        die += z(p.name) + z(str(p.parent)) + struct.pack("<IQI", line_at, entry, ranges_at)
+        # ref4 offsets include the compilation-unit header (11 bytes).
+        scalar_types = {}
+        # Integer subwords occupy the low bytes of their eight-byte homes.
+        # Narrow floating values use the compiler's rounded binary64 home.
+        for dtype, (type_name, width, encoding) in enumerate((
+            ("i64", 8, 5), ("u8", 1, 7), ("u16", 2, 7), ("u32", 4, 7),
+            ("u64", 8, 7), ("i8", 1, 5), ("i16", 2, 5), ("i32", 4, 5),
+            ("f16 word", 8, 4), ("f32 word", 8, 4), ("f64", 8, 4),
+        )):
+            scalar_types[dtype] = 11 + len(die)
+            die += uleb(3) + z(type_name) + bytes([width, encoding])
+        word_type = 11 + len(die)
+        die += uleb(3) + z("Sovren word") + bytes([8, 7])
         for off, name, size, line in funcs:
             die += uleb(2) + z(name) + uleb(1) + uleb(line) + struct.pack("<QQ", entry + off, size)
+            # Explicit location builds retain RBP and spill every source local.
+            die += uleb(1) + b"\x56"  # DW_OP_reg6: RBP frame base
+            for local, relative, low, high, displacement, dtype, parameter in variables.get(name, ()):
+                low, high = max(low, off), min(high, off + size)
+                if relative < 0 or high <= low:
+                    continue  # No location is invented for a replaced helper.
+                expression = b"\x91" + sleb(displacement)  # DW_OP_fbreg
+                loc_at = len(locs)
+                # DWARF v4 list pairs are offsets from this CU's low_pc.
+                locs += struct.pack("<QQH", low, high, len(expression)) + expression
+                locs += bytes(16)
+                die += uleb(5 if parameter else 4) + z(local)
+                die += struct.pack("<I", scalar_types.get(dtype, word_type))
+                die += uleb(1) + uleb(line + relative) + struct.pack("<I", loc_at)
+            die += b"\0"  # End this subprogram's local/parameter children.
         die += b"\0"
         unit = struct.pack("<HIB", 4, 0, 8) + die
         info += struct.pack("<I", len(unit)) + unit
@@ -148,8 +234,11 @@ def append_debug(path, source, metadata, root):
     section(".debug_abbrev", 1, 0, 0, abbrev)
     section(".debug_info", 1, 0, 0, info)
     section(".debug_line", 1, 0, 0, lines)
+    section(".debug_loc", 1, 0, 0, locs)
+    section(".debug_ranges", 1, 0, 0, ranges)
+    strtab_index = len(specs)
     section(".strtab", 3, 0, 0, strings)
-    section(".symtab", 2, 0, 0, symtab, link=5, extra=1, alignment=8, entsize=24)
+    section(".symtab", 2, 0, 0, symtab, link=strtab_index, extra=1, alignment=8, entsize=24)
     name_at = len(names)
     names.extend(z(".shstrtab"))
     data.extend(names)

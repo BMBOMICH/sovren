@@ -16,8 +16,10 @@ from build_windows_port import KERNEL
 def run(args,**kw):
  return subprocess.run(["timeout","-k","2s","15s",*map(str,args)],cwd=ROOT,check=True,**kw)
 def full_metadata():
- groups=[("kernel32.dll",KERNEL),("advapi32.dll",["SystemFunction036"])]
- slots=sum(len(ns)+1 for _,ns in groups);ilt=64;iat=ilt+slots*8
+ groups=[("kernel32.dll",KERNEL),
+         ("api-ms-win-core-synch-l1-2-0.dll",["WaitOnAddress","WakeByAddressSingle","WakeByAddressAll"]),
+         ("advapi32.dll",["SystemFunction036","ConvertStringSecurityDescriptorToSecurityDescriptorA","SetKernelObjectSecurity"])]
+ slots=sum(len(ns)+1 for _,ns in groups);ilt=((len(groups)+1)*20+7)//8*8;iat=ilt+slots*8
  raw=bytearray(iat+slots*8);pointers={};index=0
  for gi,(dll,names) in enumerate(groups):
   dn=len(raw);raw+=dll.encode()+b"\0"
@@ -49,10 +51,11 @@ def full_bridge(d):
  symbols={v[2]:int(v[0],16) for line in run(["nm","-n",d/"full.elf"],capture_output=True,text=True).stdout.splitlines() if len(v:=line.split())==3}
  run(["objcopy","-O","binary","-j",".blob",d/"full.elf",d/"full.bin"])
  raw=(d/"full.bin").read_bytes()
- fixnames=["wp_api_syscall","wp_state_syscall","wp_api_start","wp_state_start","wp_state_veh"]
- fixes=sorted((symbols[n],2000 if "_api_" in n else 2001) for n in fixnames)
+ fixnames=["wp_api_syscall","wp_state_syscall","wp_api_start","wp_state_start","wp_state_veh","wp_cfg_thread","wp_cfg_signal"]
+ fixes=sorted((symbols[n],3001 if "_cfg_" in n else 2000 if "_api_" in n else 2001) for n in fixnames)
  text="emit_windows_full:\n  sec_at: clen + "+str(symbols["wp_syscall_entry"])+"\n"
  text+="  pe_cfg_veh: clen + "+str(symbols["wp_veh_entry"])+"\n"
+ text+="  pe_cfg_thread: clen + "+str(symbols["wp_thread_entry"])+"\n"
  text+="  poke_i64(arena,500008,clen + "+str(symbols["wp_start_entry"])+")\n"
  pos=0
  for at,index in [*fixes,(len(raw),None)]:
@@ -85,66 +88,121 @@ def runtime_source():
    assert body.count(old)==1
    body=body.replace(old,"",1)
   return body
- return "# Windows process-local runtime; Linux BPF sandbox and native threads are unavailable.\n"+replace_task(text,"_sov_startup",startup)
+ text=replace_task(text,"_sov_startup",startup)
+ # Native Windows threads own their kernel-created guarded stacks and handles.
+ text=replace_task(text,"_sov_entry",lambda body:body.replace(
+  "        syscall(60, 0, 0, 0, 0, 0, 0)\n", ""))
+ text=replace_task(text,"_sov_spawn",lambda _:"""_sov_spawn d:
+    unsafe:
+        if d is 0
+            d: _sov_ntmem(4096)
+            poke_i64(d, 104, 8245933069871837011)
+            return d
+        if peek_i64(d, 104) is not 8245933069871837011
+            return _sov_ntdie()
+        tid: syscall(65539, peek_i64(d, 120), d, 0, 0, 0, 0)
+        if tid < 0
+            return _sov_ntdie()
+        return d
+""")
+ def joined(body):
+  begin=body.index("        tid: atomic_load(d)\n")
+  end=body.index("        tls: _sov_tls_base()\n",begin)
+  return body[:begin]+"""        if syscall(65540, d, 0, 0, 0, 0, 0) is not 0
+            return _sov_ntdie()
+        value: peek_i64(d, 16)
+"""+body[end:]
+ text=replace_task(text,"_sov_joinx",joined)
+ return "# Windows native threads, TLS slots and address-based waits; Linux BPF policy is OS-specific.\n"+text
 
 def process_tls(core):
- # Keep Windows' GS/TEB intact. The supported single-thread runtime owns an
- # image-local state pointer; unsupported thread creation is diagnosed.
- core=core.replace('"tools/fast/rt.sov"','"compilers/windows/rt.sov"')
- core="windows_tls_cell: 0\n"+core+"""
-windows_tls_data:
-  if windows_tls_cell is 0
-    windows_tls_cell: dcell() + 1
-  dat_mut: 1
-  return windows_tls_cell - 1
+ # Win32 TLS owns allocator/exception state. Keep Windows' GS/TEB untouched.
+ core="windows_tls_fixes: 0\nwindows_tls_count: 0\nwindows_tls_capacity: 0\n"+core+"""
+windows_tls_call:
+  if sec_at > 0
+    return call_at(sec_at)
+  if windows_tls_count >= windows_tls_capacity
+    capacity: windows_tls_capacity * 2
+    if capacity < 16
+      capacity: 16
+    windows_tls_fixes: p3_region(windows_tls_fixes,windows_tls_capacity * 8,capacity * 8)
+    windows_tls_capacity: capacity
+  hc: 1
+  hc_at: 1
+  poke_byte(code,clen,232)
+  clen: clen + 1
+  poke_i64(windows_tls_fixes,windows_tls_count * 8,clen)
+  windows_tls_count: windows_tls_count + 1
+  dummy: hole()
+  return 0
+windows_tls_patch:
+  i: 0
+  as long as i < windows_tls_count
+    at: peek_i64(windows_tls_fixes,i * 8)
+    poke_i32(code,at,sec_at - at - 4)
+    i: i + 1
+  windows_tls_count: 0
+  return 0
 """
- core=replace_task(core,"ex_tls_decl",lambda _:"ex_tls_decl id q n:\n  return 0\n")
- core=replace_task(core,"nt_hot_offset",lambda _:"nt_hot_offset off:\n  return 0 - 1\n")
- core=replace_task(core,"nt_spawn",lambda _:"nt_spawn:\n  return tx_error()\n")
+ core=core.replace('"tools/fast/rt.sov"','"compilers/windows/rt.sov"')
  core=replace_task(core,"ex_tls_load",lambda _:"""ex_tls_load offset:
   hi: 1
-  dummy: ld_abs(windows_tls_data())
-  dummy: w3(72,139,128)
+  dummy: emit_hex("9c514153b802000100",9)
+  dummy: windows_tls_call()
+  dummy: emit_hex("415b59488b80",6)
   poke_i32(code,clen,offset)
   clen: clen + 4
+  dummy: emit_hex("9d",1)
   ex_k: 0
   return 0
 """)
  core=replace_task(core,"ex_tls_store",lambda _:"""ex_tls_store offset:
   hi: 1
-  dummy: w3(73,137,195)
-  dummy: ld_abs(windows_tls_data())
-  dummy: w3(76,137,152)
+  dummy: emit_hex("9c50514153b802000100",10)
+  dummy: windows_tls_call()
+  dummy: emit_hex("4c8b5c24104c8998",8)
   poke_i32(code,clen,offset)
   clen: clen + 4
-  dummy: w3(76,137,216)
+  dummy: emit_hex("415b59589d",5)
   return 0
 """)
+ core=replace_task(core,"nt_hot_tls",lambda _:"""nt_hot_tls offset reg store:
+  if store is 1
+    if reg is 0
+      return ex_tls_store(offset)
+    dummy: emit_hex("504889c8",4)
+    dummy: ex_tls_store(offset)
+    dummy: emit_hex("58",1)
+    return 0
+  if reg is 0
+    return ex_tls_load(offset)
+  dummy: emit_hex("50",1)
+  dummy: ex_tls_load(offset)
+  if reg is 1
+    dummy: emit_hex("4889c1",3)
+  if reg is 2
+    dummy: emit_hex("4889c2",3)
+  if reg is 8
+    dummy: emit_hex("4989c0",3)
+  dummy: emit_hex("58",1)
+  return 0
+""")
+ # Retain the ordinary spawn parser, type/effect checks and entry rooting.
+ # The runtime selects Win32 CreateThread and a kernel-handle join.
  def bridge(body):
   at=body.index("\n")+1
-  wrapper="""  tls_start: clen
-  dummy: emit_hex("483d9e000000",6)
-  tls_other: jnz_f()
-  dummy: emit_hex("4881ff01100000",7)
-  tls_bad: jnz_f()
-  dummy: emit_hex("488935",3)
-  dummy: rf_add(windows_tls_data())
-  dummy: emit_hex("31c0c3",3)
-  dummy: patch_at(tls_bad)
-  dummy: emit_hex("48c7c0daffffffc3",8)
-  dummy: patch_at(tls_other)
-"""
-  body=body[:at]+wrapper+body[at:]
+  body=body[:at]+"  tls_start: clen\n"+body[at:]
   for indent,name in (("    ","emit_windows_full"),("  ","emit_windows_minimal")):
    old=indent+"return "+name+"()\n"
    assert body.count(old)==1
-   body=body.replace(old,indent+"dummy: "+name+"()\n"+indent+"sec_at: tls_start\n"+indent+"return 0\n",1)
+   body=body.replace(old,indent+"dummy: "+name+"()\n"+indent+"sec_at: tls_start\n"+indent+"dummy: windows_tls_patch()\n"+indent+"return 0\n",1)
   return body
  return replace_task(core,"emit_target_bridge",bridge)
 
 def source(d):
  assert (ROOT/"compilers/windows/rt.sov").read_text()==runtime_source(),"stale Windows runtime source"
  mintask,minraw=minimal.bridge(d)
+ outputtask,outputraw=minimal.bridge(d,memory_services=False)
  fulltask,fullraw=full_bridge(d)
  dispatch="""emit_target_bridge:
   if peek_i64(arena,500000) is 1
@@ -156,7 +214,25 @@ def source(d):
  # temporary build directory or a native Windows bootstrap checkout.
  core=re.sub(r"^include ([^\n]+)$",lambda m:(ROOT/"tools/fast"/m[1]).read_text(),core,flags=re.M)
 
+ # Windows source paths use both separators, including UNC checkouts.
+ core=replace_task(core,"dir_of",lambda body:body.replace(
+  "if peek_byte(p,i) is 47", "if peek_byte(p,i) is 47 or peek_byte(p,i) is 92"))
  core=windows_cfg.instrument(process_tls(core))
+ # The Linux terminal wipe intrinsic must enter the Windows service bridge.
+ # Its assembly leaf erases the final stack without fetching a return address.
+ def fault_exit(body):
+  lo=body.index('  if kw_is(wp, "rt_fault_exit", 13) is 1\n')
+  hi=body.index('  if kw_is(wp,"iabs",4) is 1\n',lo)
+  return body[:lo]+"""  if kw_is(wp, "rt_fault_exit", 13) is 1
+    hi: 1
+    dummy: two_args()
+    dummy: emit_hex("4889c74889ce",6)
+    dummy: mov_imm(65541)
+    dummy: call_at(sec_at)
+    dummy: emit_hex("0f0b",2)
+    return 0
+"""+body[hi:]
+ core=replace_task(core,"do_call",fault_exit)
  # Windows enters through its loader rather than a Linux argc/auxv stack.
  # Seed protected frames through the target's SystemFunction036 bridge.
  core=replace_task(core,"emit_canary_seed",lambda _:"""emit_canary_seed:
@@ -221,10 +297,17 @@ def source(d):
   return write_image_minimal(fd,csz,dsz)
 """
  core=replace_task(core,"write_image_fd",lambda _:entry)
- core+="\n"+mintask.replace("emit_target_bridge:","emit_windows_minimal:",1)+"\n"+fulltask+"\n"+SCANNER
+ # Without runtime or an explicit syscall token, generated code only needs
+ # output, termination and the mandatory canary entropy service. The lexical
+ # test is conservative (comments/strings can only retain extra services).
+ # The outer bridge still supplies TLS isolation and the ordinary CFG stubs.
+ core+="\n"+mintask.replace("emit_target_bridge:","emit_windows_services:",1)
+ core+="\n"+outputtask.replace("emit_target_bridge:","emit_windows_output:",1)
+ core+='\nemit_windows_minimal:\n  if pe_has("syscall",7) is 1\n    return emit_windows_services()\n  return emit_windows_output()\n'
+ core+="\n"+fulltask+"\n"+SCANNER
  core+="\n"+writer("minimal",minsize,minreloc,minimal.IAT[0])+"\n"+writer("full",fullsize,fullreloc,fulliat,True)
  core+="\n"+minmeta.replace("pe_metadata p base:","pe_metadata_minimal p base:",1)+"\n"+fullmeta
- return core,dict(minimal_bridge_bytes=len(minraw),full_bridge_bytes=len(fullraw),full_metadata_bytes=fullsize,full_iat=fulliat,argument_support="Windows UTF-16 command line parsed to UTF-8 argc/argv")
+ return core,dict(minimal_bridge_bytes=len(minraw),output_bridge_bytes=len(outputraw),full_bridge_bytes=len(fullraw),full_metadata_bytes=fullsize,full_iat=fulliat,argument_support="Windows UTF-16 command line parsed to UTF-8 argc/argv")
 def build(output,source_output=None,native_output=None):
  with tempfile.TemporaryDirectory(prefix="sov8-win-full-") as td:
   d=Path(td);text,receipt=source(d);p=d/"compiler.sov";p.write_text(text)

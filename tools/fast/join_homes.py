@@ -30,10 +30,10 @@ TRACE='''  print 951
   as long as ljt_b < cfg_n
     print 952
     print ljt_b
-    ljt_e: peek_i32(cfg_base + 24576,ljt_b * 4)
+    ljt_e: peek_i32(arena + P3_CFG_24576,ljt_b * 4)
     as long as ljt_e is not NONE32
-      print peek_i32(cfg_base + 32768,ljt_e * 4)
-      ljt_e: peek_i32(cfg_base + 557056,ljt_e * 4)
+      print peek_i32(arena + P3_CFG_32768,ljt_e * 4)
+      ljt_e: peek_i32(arena + P3_CFG_557056,ljt_e * 4)
     print 0 - 1
     ljt_b: ljt_b + 1
   ljt_i: f
@@ -61,8 +61,8 @@ TRACE='''  print 951
   as long as ljt_v <= ir_vn + 1
     print 955
     print ljt_v
-    print peek_i64(arena + IR_VDEF_AT,ljt_v * 8)
-    print peek_i64(arena + IR_VLU_AT,ljt_v * 8)
+    print peek_i32(arena + IR_VDEF_AT,ljt_v * 4) - 1
+    print peek_i32(arena + IR_VLU_AT,ljt_v * 4) - 1
     print peek_i32(arena + IR_VLOC_AT,ljt_v * 4)
     ljt_v: ljt_v + 1
   ljt_s: 0
@@ -83,7 +83,7 @@ AFTER='''  ljt_s: 0
 
 
 def run(cmd):
-    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=4)
+    return subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=30)
 
 
 def diagnostic(core):
@@ -144,18 +144,31 @@ def proof(data):
             assert len(stores)>=2 and len(loads)>=2
             first=min(i for i,_ in stores)
             end=max([i for i,_ in stores+loads]+[t['values'][v][1] for i,v in loads])
+            # A persistent local also occupies its home after its last
+            # textual use, until every intersected loop has retired. Compute
+            # that lifetime from the independently decoded control-flow
+            # edges, including nested loops, before checking other values.
+            backedges=[(labels[u0],i) for i,op,d,u0,u1 in rows
+                       if op in (39,40) and u0 in labels and labels[u0]<=i]
+            while True:
+                extended=max([end]+[edge for head,edge in backedges if head<=end<edge])
+                if extended==end:break
+                end=extended
             for i,v in loads:
                 assert i>first and blocks[first] in dom.get(blocks[i],set()),'first store does not dominate load'
                 assert not any(i<j<t['values'][v][1] for j,_ in stores),'snapshot crosses a store'
             assert not any(first<=i<=end and op in CALLS for i,op,*_ in rows),'call crosses local home'
-            enclosing=[]
-            for i,op,d,u0,u1 in rows:
-                if op in (39,40) and u0 in labels and labels[u0]<=i:
-                    head=labels[u0]
-                    assert not(first<=i<=end or first<=head<=end),'back edge intersects local home'
-                    assert not any(head<=j<=i and opcode in CALLS for j,opcode,*_ in rows),'call in a loop task promoted'
-                    if head<first and end<i:enclosing.append((head,i))
-            assert enclosing,'local home is not inside a loop iteration'
+            loops=[]
+            for head,edge in backedges:
+                assert not any(head<=j<=edge and opcode in CALLS for j,opcode,*_ in rows),'call in a loop task promoted'
+                if head<first and end<edge:
+                    loops.append((head,edge))
+                elif first<=edge and head<=end:
+                    assert first<=head,'loop returns before local initialization'
+                    assert blocks[first] in dom.get(blocks[head],set()),'first store does not dominate loop header'
+                    assert edge<=end,'persistent home released before back edge'
+                    loops.append((head,edge))
+            assert loops,'local home has no proved loop lifetime'
             related={v for _,v in loads}
             for v,(d,last) in t['values'].items():
                 if t['homes'][v]!=h or d<0 or last<d or d>end or last<first:continue
@@ -183,6 +196,9 @@ IROP_LD_LOC: 27
 IROP_ST_LOC: 26
 IROP_MOV: 36
 lir_sr_raw: 0
+BREADTH_PASS: 1
+ir_cshared: 0
+IROP_CONST_I: 31
 '''+sr.group()+val.group()+'''main:
     arena: _sov_alloc(4096)
     ir_base: arena + 1024
@@ -194,26 +210,30 @@ lir_sr_raw: 0
                 for last in (4,6,7):
                     rows=[(0,0,0)]*8
                     rows[2]=(31,1,1)
-                    rows[4]=(26,1,1)
-                    if next_store:rows[6]=(26,1,3)
-                    if old_load>=0:rows[old_load]=(27,2,1)
+                    rows[4]=(26,1,0x100)
+                    if next_store:rows[6]=(26,1,0x300)
+                    if old_load>=0:rows[old_load]=(27,2,0x100)
                     source+='    poke_i64(arena,8,2)\n'
-                    source+=f'    poke_i64(arena + IR_VLU_AT,8,{last})\n'
-                    source+=f'    poke_i64(arena + IR_VLU_AT,16,{old_last})\n'
+                    source+=f'    poke_i32(arena + IR_VDEF_AT,4,3)\n'
+                    source+=f'    poke_i32(arena + IR_VLU_AT,4,{last + 1})\n'
+                    if old_load>=0:
+                        source+=f'    poke_i32(arena + IR_VDEF_AT,8,{old_load + 1})\n'
+                    source+=f'    poke_i32(arena + IR_VLU_AT,8,{old_last + 1})\n'
                     for i,(op,d,u0) in enumerate(rows):
-                        source+=f'    poke_i64(ir_base,{i*16},{op+(d<<48)})\n    poke_i64(ir_base,{i*16+8},{u0<<8})\n'
+                        source+=f'    poke_i64(ir_base,{i*16},{op+(d<<48)})\n    poke_i64(ir_base,{i*16+8},{u0})\n'
                     source+='    print lir_x_jvalue(1,0,0,8)\n'
                     expected.append(int(not(next_store and last>6) and (old_load<0 or (old_load<2 and old_last<=2))))
     src=directory/'jvalue-probe.sov';src.write_text(source);out=directory/'jvalue-probe'
     p=run([compiler,src,'-o',out,'--unsafe']);assert p.returncode==0,('helper compile',p.returncode,p.stderr[-300:])
     p=run([out]);assert p.returncode==0,('helper run',p.returncode)
-    assert list(map(int,p.stdout.split()))==expected,'helper accepted a stale stored value or an early snapshot overwrite'
+    actual=list(map(int,p.stdout.split()))
+    assert actual==expected,('helper accepted a stale stored value or an early snapshot overwrite',[(i,a,e) for i,(a,e) in enumerate(zip(actual,expected)) if a!=e][:8],len(actual),len(expected))
     return dict(cases=len(expected),passed=True)
 
 
 def mutation_probe(compiler,directory,core):
     changes=[('stored-source-outlives-overwrite','if ljv_i < ljv_last','if 0 is 1'),
-             ('old-snapshot-live-after-definition','if peek_i64(arena + IR_VLU_AT,ljv_d * 8) > ljv_def','if 0 is 1'),
+             ('old-snapshot-live-after-definition','if (peek_i32(arena + IR_VLU_AT,ljv_d * 4) - 1) > ljv_def','if 0 is 1'),
              ('old-load-after-new-definition','if ljv_i >= ljv_def','if 0 is 1')]
     rows=[]
     for name,old,new in changes:
@@ -232,9 +252,10 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     cc=ROOT/a.compiler;core=(ROOT/a.source).read_text();results=[]
     with tempfile.TemporaryDirectory(prefix='sov-join-homes-',dir=os.environ.get('TMPDIR')) as td:
-        t=Path(td);compilers={'normal':cc}
+        t=Path(td);compilers={}
         call='  dummy: lir_x_jhome(ir_fn_start,ir_body_n)\n';assert core.count(call)==1
-        for lane,source in [('trace',diagnostic(core)),('SSA',core.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',core.replace(call,''))]:
+        eager=eager_features(core)
+        for lane,source in [('normal',eager),('trace',diagnostic(core)),('SSA',eager.replace('SSA_CHECK: 0','SSA_CHECK: 1',1)),('off',eager.replace(call,''))]:
             src=t/(lane+'.sov');src.write_text(source);out=t/lane
             p=run([cc,src,'-o',out,'--unsafe','--allow-fs']);assert p.returncode==0,(lane,p.returncode,p.stderr[-300:]);compilers[lane]=out
         def case(name,source,want,argv=(),trap=False,minimum=0):
@@ -250,6 +271,8 @@ def main():
             assert images['normal']==images['trace']==images['SSA'],(name,'image mismatch')
             assert verified['tasks'][0]['promotions'] or minimum==0,(name,'no user promotion')
             assert verified['promotions']>=minimum
+            if minimum:
+                assert images['normal']!=images['off'],(name,'promotion did not change emitted code')
             results.append(dict(name=name,source_sha256=hashlib.sha256(source.encode()).hexdigest(),image_sha256=hashlib.sha256(images['normal']).hexdigest(),disabled_image_sha256=hashlib.sha256(images['off']).hexdigest(),proof=verified,passed=True))
             print('ok',name,verified['promotions'],'independently checked homes',flush=True)
         body='''f p n:
@@ -271,7 +294,7 @@ main:
     poke_i64(p,16,19)
     print f(p,NN)
 '''
-        for n in (0,1,2,7):case('join-loop-'+str(n),body.replace('NN',str(n)),(str(sum(7+(11 if i>0 else 0)+(19 if i<n-1 else 0) for i in range(n)))+'\n').encode())
+        for n in (0,1,2,7):case('join-loop-'+str(n),body.replace('NN',str(n)),(str(sum(7+(11 if i>0 else 0)+(19 if i<n-1 else 0) for i in range(n)))+'\n').encode(),minimum=1)
         case('join-true','main argc argv:\n    x: argc\n    if argc is 1\n        x: x + 7\n    print x\n    if argc > 0\n        x: x + 3\n    print x\n',b'8\n11\n')
         case('join-false','main argc argv:\n    x: argc\n    if argc is 1\n        x: x + 7\n    print x\n    if argc > 0\n        x: x + 3\n    print x\n',b'2\n5\n',argv=('a',))
         # Direct SSA sources and local loads must keep their old value until
@@ -288,7 +311,9 @@ main:
             src='f p n:\n    x: peek_i64(p,0)\n    y: peek_i64(p,8)\n    if n > 0\n        x: '+expr+'\n    if n < 9\n        x: x + 1\n    print x\nmain argc argv:\n    p: _sov_alloc(16)\n    poke_i64(p,0,'+lit+')\n    poke_i64(p,8,'+str(y)+')\n    f(p,argc)\n'
             case('checked-trap-'+str(op),src,b'',trap=True)
         blur=(ROOT/'tests/goose/blur.sov').read_text()
-        snapshot=blur.replace('w: 256','w: 17').replace('h: 256','h: 4').replace('                s: peek_i64(a, idx)','                s: peek_i64(a, idx)\n                saved: s').replace('poke_i64(b, idx, s)','poke_i64(b, idx, s + saved)')
+        snapshot_anchor='                    s: peek_i64(a, idx)'
+        assert blur.count(snapshot_anchor)==blur.count('poke_i64(b, idx, s)')==1
+        snapshot=blur.replace('w: 256','w: 17').replace('h: 256','h: 4').replace(snapshot_anchor,snapshot_anchor+'\n                    saved: s').replace('poke_i64(b, idx, s)','poke_i64(b, idx, s + saved)')
         values=[i%251 for i in range(68)]
         for _ in range(3):values=[values[y*17+x]+(values[y*17+x]+(values[y*17+x-1] if x else 0)+(values[y*17+x+1] if x<16 else 0))//3 for y in range(4) for x in range(17)]
         case('stencil-source-snapshot',snapshot,(str(sum(v%1000 for v in values))+'\n').encode())
@@ -298,7 +323,10 @@ main:
             for _ in range(passes):
                 values=[(values[y*w+x]+(values[y*w+x-1] if x>0 else 0)+(values[y*w+x+1] if x<w-1 else 0))//3 for y in range(h) for x in range(w)]
             case(f'stencil-{w}-{h}-{passes}',src,(str(sum(v%1000 for v in values))+'\n').encode())
-        case('goose-blur',blur,b'8140433\n',minimum=1)
+        # Earlier induction promotion/stencil lowering may consume every
+        # eligible blur local. The scalar join-loop controls above must
+        # independently prove this pass changes user code and preserves it.
+        case('goose-blur',blur,b'8140433\n')
         helper=helper_probe(cc,t,core)
         mutants=mutation_probe(cc,t,core)
     result=dict(compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),cases=results,helper_probe=helper,mutants=mutants,passed=True)

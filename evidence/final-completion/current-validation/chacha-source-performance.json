@@ -1,0 +1,122 @@
+{
+  "compiler_sha256": "b96d70999f2f5a57b2081da509b07bca24a13b6e283286a3b9ed844853f6b842",
+  "openssl": "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "processes": "fresh, serial, interleaved, pinned to one allowed CPU",
+  "timing_method": "CLOCK_MONOTONIC in both lanes; kernel <= monotonic process wall; blocking communicate/waitpid with SIGALRM deadline; no timeout polling",
+  "repeat": 7,
+  "warm_iterations": 8,
+  "sov_flags": [],
+  "source_sha256": {
+    "tools/fast/rt.sov": "7b3b0e17df2c92272a7ab48883485c5999ac77553f6ead1d45adb9709666ac7c",
+    "library/crypto/sha256.sov": "9c32993b4324155993771bf7f749e1b720889a1be49b3b01343f8a951546a992",
+    "library/crypto/chacha20.sov": "c4b947d15c1b0ddd7d9041bd250b0399c318a96884c2ea197a2ffee931d2c290",
+    "library/crypto/aes.sov": "4be1ccf8a731531461ed4be8d499955600bc8d4e3a6fe82373ba88c491cbbb29"
+  },
+  "cases": [
+    {
+      "name": "chacha20",
+      "mode": "cold",
+      "iterations_per_sample": 1,
+      "sov_image_sha256": "481a4f53f5f9ca518de187e8351660666e5e0bd385955af66a5cadf796157d86",
+      "c_image_sha256": "c0bff2dfa1d875532424555865c6c16cfb8c21906832d06ca0574b11aa86de7b",
+      "sov_source_sha256": "2d20395f53d2ee0833fdd348f7a7e58041a0f0fc3ad7f7e37ad854f913ac012b",
+      "c_source_sha256": "7f186a46386124788261492a5b9878665be9147e7f1cdecc8976e7146a90beed",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "one-shot operation including allocation/key/context/provider setup; input construction and result serialization excluded",
+      "samples_ns": {
+        "sov": [
+          569600,
+          545800,
+          549900,
+          561500,
+          632900,
+          549900,
+          553000
+        ],
+        "openssl_gcc": [
+          1833700,
+          1819300,
+          1965000,
+          1841000,
+          1947900,
+          1884800,
+          1866600
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 545800,
+          "median_ns": 553000
+        },
+        "openssl_gcc": {
+          "min_ns": 1819300,
+          "median_ns": 1866600
+        }
+      },
+      "ratio_min": 0.3,
+      "ratio_median": 0.296,
+      "sov_MB_s": 1896.2,
+      "openssl_MB_s": 561.8,
+      "within_2x": true
+    },
+    {
+      "name": "chacha20",
+      "mode": "warm",
+      "iterations_per_sample": 8,
+      "sov_image_sha256": "301127488d0a3b0745e38f0f0a038fa651dc1b53cffc3faec307e0b9c4490d5f",
+      "c_image_sha256": "c0842a3827e5e47a1aec1b4e535d44e5346bec23bba994dacc783ecc501248bf",
+      "sov_source_sha256": "b922b50329d2a20c02961d31209eb37fd1b267795173b47e76b7439047489012",
+      "c_source_sha256": "f881d9e21cad746537ec46c31c16beda982735105933714b1bd308853a0f4e80",
+      "result_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+      "result_bytes": 1048576,
+      "gcc_flags": [
+        "-O3",
+        "-march=native",
+        "-l:libcrypto.so.3"
+      ],
+      "scope": "repeated public message operations after one warm-up; AES expanded key and OpenSSL contexts reused; message reset, Sovren API allocations/copies included; input construction and output excluded",
+      "samples_ns": {
+        "sov": [
+          2459000,
+          2530700,
+          2490500,
+          2542200,
+          2468500,
+          2553300,
+          2472400
+        ],
+        "openssl_gcc": [
+          2405100,
+          2403300,
+          2446600,
+          2373200,
+          2439800,
+          2373000,
+          2381100
+        ]
+      },
+      "stats": {
+        "sov": {
+          "min_ns": 2459000,
+          "median_ns": 2490500
+        },
+        "openssl_gcc": {
+          "min_ns": 2373000,
+          "median_ns": 2403300
+        }
+      },
+      "ratio_min": 1.036,
+      "ratio_median": 1.036,
+      "sov_MB_s": 3368.2,
+      "openssl_MB_s": 3490.5,
+      "within_2x": true
+    }
+  ]
+}

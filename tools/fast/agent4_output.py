@@ -2,6 +2,7 @@
 """Agent 4: actual output faults, inode aliases and concurrent atomic writes."""
 import argparse, concurrent.futures, hashlib, json, mmap, os, re, resource, subprocess, tempfile
 from pathlib import Path
+from trace_capability import qualify_fault_injector
 ROOT=Path(__file__).resolve().parents[2]
 def run(cmd, **kwargs):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18,**kwargs)
@@ -37,6 +38,7 @@ def main():
         inject=td/'inject'
         p=run(['gcc','-O2','-Wall','-Wextra','-Werror',ROOT/'tools/fast/agent4_output_fault.c','-o',inject])
         assert p.returncode==0,p.stderr
+        qualify_fault_injector(inject)
         # Host ptrace also sees QEMU's translated guest stdout writes. Shared
         # memory proves wiping happened before the exit, rather than relying
         # on process teardown or an in-child diagnostic.
@@ -70,7 +72,7 @@ def main():
                 out.write_bytes(gold)
                 p=run([inject,mode,cc,src,'-o',out])
                 assert p.returncode==(2 if mode=='io' else 0),(mode,p.returncode,p.stderr)
-                assert out.read_bytes()==gold and not list(td.glob('image.sovtmp.*'))
+                assert (not out.exists() if mode=='io' else out.read_bytes()==gold) and not list(td.glob('image.sovtmp.*'))
                 rows.append(dict(id='actual-writev-'+mode,passed=True))
             trace=td/'trace'
             p=run(['strace','-qq','-o',trace,'-e','trace=all',*cmd])
@@ -81,7 +83,7 @@ def main():
                                      ('rename','rename:error=EXDEV:when=1')]:
                 p=run(['strace','-qq','-o',trace,'-e','inject='+inject_rule,*cmd])
                 assert p.returncode==2,(name,p.returncode,p.stderr,trace.read_text()[-1000:])
-                assert out.read_bytes()==gold and not list(td.glob('image.sovtmp.*'))
+                assert (not out.exists() if mode=='io' else out.read_bytes()==gold) and not list(td.glob('image.sovtmp.*'))
                 rows.append(dict(id='compiler-'+name+'-failure',passed=True))
         # Every child still has the same per-process cap and timeout, under
         # the caller's one shared WSL lock. No compile artifacts are reused.

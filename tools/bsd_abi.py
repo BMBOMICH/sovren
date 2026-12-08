@@ -1063,7 +1063,7 @@ def flag_words(osname, lin_fcntl, lin_mman, tgt, lits=None, _pair=False):
 def tree_literals(kind):
     """Literal values the tree passes to a given syscall family."""
     import glob
-    files = [os.path.join(ROOT, 'runtime.sov')] + sorted(glob.glob(os.path.join(ROOT, 'library', '*.sov')))
+    files = [os.path.join(ROOT, 'tools/fast/rt.sov')] + sorted(glob.glob(os.path.join(ROOT, 'library', '*.sov')))
     pos = OPEN_POS if kind == 'open' else (MMAP_POS if kind == 'mmap' else ADVISE_POS)
     out = set()
     rx = re.compile(r'syscall\((\d+)\s*,\s*([^)]*)\)')
@@ -2143,7 +2143,7 @@ def expanded_tree():
         import kit_expand
     except Exception:
         return {}
-    files = [os.path.join(ROOT, 'runtime.sov'),
+    files = [os.path.join(ROOT, 'tools/fast/rt.sov'),
              os.path.join(ROOT, 'launcher.sov'),
              os.path.join(ROOT, 'bootstrap.sov')]
     files += sorted(glob.glob(os.path.join(ROOT, 'library', '*.sov')))

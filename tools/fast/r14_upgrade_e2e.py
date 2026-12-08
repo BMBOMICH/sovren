@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="sovren-r14b-") as temp:
         base = Path(temp)
-        archive = base / "sovren-linux-x64-local.zip"
+        profile = "windows-x64" if os.name == "nt" else "linux-x64"
+        archive = base / ("sovren-" + profile + "-local.zip")
         package_report = package(archive)
         payload = archive.read_bytes()
         manifest = {
@@ -62,8 +64,15 @@ def main():
         assert json.loads(manifest_path.read_text(encoding="utf-8"))["sha256"] == sha(payload)
 
         cert, key = base / "localhost-cert.pem", base / "localhost-key.pem"
+        openssl = shutil.which("openssl")
+        if openssl is None and os.name == "nt":
+            candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/usr/bin/openssl.exe"
+            if candidate.is_file():
+                openssl = str(candidate)
+        if openssl is None:
+            raise RuntimeError("OpenSSL is required to issue the ephemeral loopback certificate")
         subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", str(key), "-out", str(cert), "-days", "1",
             "-subj", "/CN=localhost",
             "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
@@ -71,7 +80,7 @@ def main():
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path != "/sovren-linux-x64-local.zip":
+                if self.path != "/" + archive.name:
                     self.send_error(404)
                     return
                 self.send_response(200)
@@ -93,7 +102,7 @@ def main():
 
         env = dict(os.environ, SSL_CERT_FILE=str(cert), PYTHONDONTWRITEBYTECODE="1")
         env.pop("SOVREN_NO_UPDATE", None)
-        url = f"https://127.0.0.1:{server.server_port}/sovren-linux-x64-local.zip"
+        url = f"https://127.0.0.1:{server.server_port}/{archive.name}"
         cli = [sys.executable, ROOT / "bin/sov.py", "upgrade", "--url", url,
                "--sha256", manifest["sha256"]]
         runs = []
@@ -101,13 +110,18 @@ def main():
             for number in range(1, 4):
                 prefix = base / f"install-{number}"
                 check = run([*cli, "--prefix", prefix, "--check"], env)
-                assert b"Verified distribution: linux-x64" in check.stdout
+                assert ("Verified distribution: " + profile).encode() in check.stdout
                 assert not prefix.exists(), "--check modified the installation prefix"
                 upgrade = run([*cli, "--prefix", prefix], env)
-                assert b"Upgraded linux-x64" in upgrade.stdout
-                version = run([prefix / "bin/sov", "version"], env)
-                hello = run([prefix / "bin/sov", "run", FIXTURE], env)
-                alias = run([prefix / "bin/sovren", "run", FIXTURE], env)
+                assert ("Upgraded " + profile).encode() in upgrade.stdout
+                def installed(name, *arguments):
+                    launcher = prefix / "bin" / (name + (".cmd" if os.name == "nt" else ""))
+                    if os.name == "nt":
+                        return run([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", launcher, *arguments], env)
+                    return run([launcher, *arguments], env)
+                version = installed("sov", "version")
+                hello = installed("sov", "run", FIXTURE)
+                alias = installed("sovren", "run", FIXTURE)
                 assert hello.stdout == alias.stdout == b"42\n"
                 assert hello.returncode == alias.returncode == 0
                 runs.append({
@@ -130,6 +144,8 @@ def main():
             "task": "R14b local bundle upgrade end-to-end verification",
             "measured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "source_head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
+            "profile": profile,
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "python": sys.version.split()[0]},
             "endpoint": "ephemeral loopback HTTPS; generated self-signed certificate trusted only by this test process",

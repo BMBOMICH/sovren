@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "utc": "2026-12-07T13:42:19.328162+00:00",
+  "base_commit": "b8811abebe077eb26b69859986ae0e14d15b1e84",
+  "dirty": true,
+  "decision": "Adopt only conditional range-fact reads for arithmetic consumers. Reject the copy-store branch after full scanner regeneration: jobs4 regresses and owner parity remains failing.",
+  "compiler_sha256": "11383767eacfd86208e2fedd7da0e2e32fecc318a622457b4ed03951241422d0",
+  "compiler_bytes": 1139976,
+  "qualification": {
+    "conformance": "233/233",
+    "libraries": "248/248; stable rerun has input_drift=false; first library run records verifier edit drift",
+    "independent_range": "768 cases in each of eight baseline/candidate source/native/edited-helper/edited-pass lanes",
+    "maintained_full_state": "736 cases each in source/native; helper/pass mutation controls; both baseline and candidate",
+    "fixed_point": "private generations 3/4/5 and maintained generations 1/2 match"
+  },
+  "timings": [
+    {
+      "case": "small",
+      "median_ms": {
+        "baseline": 0.710056,
+        "candidate": 0.691857,
+        "tcc": 1.564202
+      }
+    },
+    {
+      "case": "medium",
+      "median_ms": {
+        "baseline": 2.345154,
+        "candidate": 2.304957,
+        "tcc": 2.772828
+      }
+    },
+    {
+      "case": "large",
+      "median_ms": {
+        "baseline": 7.922408,
+        "candidate": 7.728019,
+        "tcc": 7.846213
+      }
+    },
+    {
+      "case": "self",
+      "median_ms": {
+        "baseline": 35.030222,
+        "candidate": 34.800737
+      }
+    },
+    {
+      "case": "jobs1",
+      "median_ms": {
+        "baseline": 2101.703372,
+        "candidate": 2102.731607
+      }
+    },
+    {
+      "case": "jobs4",
+      "median_ms": {
+        "baseline": 1046.026485,
+        "candidate": 1055.795579
+      }
+    }
+  ],
+  "owner_gate": {
+    "passed": false,
+    "cases": [
+      {
+        "case": "s",
+        "ratio": 0.3022034336350958,
+        "passed": true
+      },
+      {
+        "case": "m",
+        "ratio": 0.629455254828603,
+        "passed": true
+      },
+      {
+        "case": "l",
+        "ratio": 1.00296688627342,
+        "passed": false
+      }
+    ]
+  },
+  "source_sha256": {
+    "tools/fast/native_core.sov": "d3b08823c3e3fbf3de54c37836c66bf2974039d2ac8673da84b5589eb8c55147",
+    "tools/fast/kernels_compiler_algorithms.inc": "abe643d74fa9a03292bf3a0a0772ef6eeeead62eaffd486b668207c5521fe1f1",
+    "tools/fast/compiler_passes.py": "fa8f9835424419195bbcdd0799ecd1a6774689466ae589cf01122d312e27d5c9"
+  },
+  "notes": [
+    "Initial inherited sparse image had stale scanner guards; do not attribute its timings to the fully regenerated implementation.",
+    "The full copy+range candidate passes correctness but is rejected for adoption.",
+    "Owner TCC-large remains open at approximately 1.003x despite native paired improvement.",
+    "No thresholds, workload, driver packs, pins, security settings or crypto changed; no master gate or full sweep run."
+  ],
+  "promoted": false
+}

@@ -566,8 +566,7 @@ dictset:
     jg .Ldno
     lea r10,[rax+1]
     lea r11,[rcx+1]
-    lea r11,[r11+r11*2]
-    shl r10,2
+    shl r10,1
     cmp r10,r11
     jg .Ldno
     mov [r13+rax*8+16],rsi
@@ -690,8 +689,7 @@ dictdispatch:
     jg .Ldispatchno
     lea r10,[rax+1]
     lea r11,[rcx+1]
-    lea r11,[r11+r11*2]
-    shl r10,2
+    shl r10,1
     cmp r10,r11
     jg .Ldispatchno
     mov [r13+rax*8+16],rsi
@@ -938,8 +936,8 @@ numinto:
     .ascii "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
 .Lnidecline:
 
-# Exact-source bounded byte count. SSE2 plus the same POPCNT instruction
-# used by the portable source's explicit popcount intrinsic. No over-read.
+# Exact-source bounded byte count. Guarded AVX2 and baseline SSE2 reductions;
+# short tails retain the source popcount contract. Every load is length-bounded.
 .section .text.countbytes,"ax",@progbits
 .global countbytes
 countbytes:
@@ -956,6 +954,8 @@ countbytes:
 .Lcbwide:
     cmp rsi,64
     jb .Lcbvec
+    cmp rsi,256
+    jae .Lcbchoose
     movdqu xmm1,[rdi+0]
     pcmpeqb xmm1,xmm0
     pmovmskb ecx,xmm1
@@ -1003,3 +1003,126 @@ countbytes:
     jnz .Lcbbyte
 .Lcbret:
     ret
+
+.Lcbchoose:
+    # Large spans use 256-bit counters only after architectural and OS checks.
+    cmp rsi,524288
+    jb .Lcbsse_batch
+    push rbx
+    mov r10d,edx
+    xor eax,eax
+    cpuid
+    cmp eax,7
+    jb .Lcbscalar_cpu
+    mov eax,1
+    cpuid
+    and ecx,0x18000000
+    cmp ecx,0x18000000
+    jne .Lcbscalar_cpu
+    xor ecx,ecx
+    xgetbv
+    and eax,6
+    cmp eax,6
+    jne .Lcbscalar_cpu
+    mov eax,7
+    xor ecx,ecx
+    cpuid
+    test ebx,32
+    jz .Lcbscalar_cpu
+    pop rbx
+    mov edx,r10d
+    xor eax,eax
+    vpbroadcastb ymm0,xmm0
+.Lcbavx_batch:
+    cmp rsi,128
+    jb .Lcbavx_done
+    mov r8,rsi
+    shr r8,7
+    mov r9d,255
+    cmp r8,r9
+    cmova r8,r9
+    vpxor ymm2,ymm2,ymm2
+    vpxor ymm3,ymm3,ymm3
+    vpxor ymm4,ymm4,ymm4
+    vpxor ymm5,ymm5,ymm5
+.Lcbavx_loop:
+    vpcmpeqb ymm1,ymm0,[rdi]
+    vpsubb ymm2,ymm2,ymm1
+    vpcmpeqb ymm1,ymm0,[rdi+32]
+    vpsubb ymm3,ymm3,ymm1
+    vpcmpeqb ymm1,ymm0,[rdi+64]
+    vpsubb ymm4,ymm4,ymm1
+    vpcmpeqb ymm1,ymm0,[rdi+96]
+    vpsubb ymm5,ymm5,ymm1
+    add rdi,128
+    sub rsi,128
+    dec r8
+    jnz .Lcbavx_loop
+    vpxor ymm1,ymm1,ymm1
+    vpsadbw ymm2,ymm2,ymm1
+    vpsadbw ymm3,ymm3,ymm1
+    vpsadbw ymm4,ymm4,ymm1
+    vpsadbw ymm5,ymm5,ymm1
+    vpaddq ymm2,ymm2,ymm3
+    vpaddq ymm4,ymm4,ymm5
+    vpaddq ymm2,ymm2,ymm4
+    vextracti128 xmm3,ymm2,1
+    vpaddq xmm2,xmm2,xmm3
+    vmovq rcx,xmm2
+    add rax,rcx
+    vpsrldq xmm2,xmm2,8
+    vmovq rcx,xmm2
+    add rax,rcx
+    jmp .Lcbavx_batch
+.Lcbavx_done:
+    vzeroupper
+    jmp .Lcbwide
+.Lcbscalar_cpu:
+    pop rbx
+    mov edx,r10d
+    xor eax,eax
+.Lcbsse_batch:
+    # Bound each byte-lane accumulator to 255 increments before reducing.
+    # Four independent SSE2 lanes avoid a serial mask/popcount per 16 bytes.
+    cmp rsi,256
+    jb .Lcbwide
+    mov r8,rsi
+    shr r8,6
+    mov r9d,255
+    cmp r8,r9
+    cmova r8,r9
+    pxor xmm2,xmm2
+    pxor xmm3,xmm3
+    pxor xmm4,xmm4
+    pxor xmm5,xmm5
+.Lcbreduce_loop:
+    movdqu xmm1,[rdi+0]
+    pcmpeqb xmm1,xmm0
+    psubb xmm2,xmm1
+    movdqu xmm1,[rdi+16]
+    pcmpeqb xmm1,xmm0
+    psubb xmm3,xmm1
+    movdqu xmm1,[rdi+32]
+    pcmpeqb xmm1,xmm0
+    psubb xmm4,xmm1
+    movdqu xmm1,[rdi+48]
+    pcmpeqb xmm1,xmm0
+    psubb xmm5,xmm1
+    add rdi,64
+    sub rsi,64
+    dec r8
+    jnz .Lcbreduce_loop
+    pxor xmm1,xmm1
+    psadbw xmm2,xmm1
+    psadbw xmm3,xmm1
+    psadbw xmm4,xmm1
+    psadbw xmm5,xmm1
+    paddq xmm2,xmm3
+    paddq xmm4,xmm5
+    paddq xmm2,xmm4
+    movq rcx,xmm2
+    add rax,rcx
+    psrldq xmm2,8
+    movq rcx,xmm2
+    add rax,rcx
+    jmp .Lcbsse_batch

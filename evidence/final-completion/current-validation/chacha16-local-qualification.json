@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "measured_utc": "2026-12-07T00:01:17.539293+00:00",
+  "base_commit": "df202b63fa97a4bd45e7ec99870f6d741a912476",
+  "scope": "Private unpromoted compiler; local AVX2 fallback only, native AVX-512 qualification pending hosted CI",
+  "maintained_inputs": {
+    "tools/fast/kernels_c3.S": "18531b92f58b587570644f8d4c6a773658abcf09a9854af3096813f02cdec126",
+    "tools/fast/native_core.sov": "3b7874477eefe0947d2ff9eef59e1b1e9d8b22582e460fbff548ae606a9002da",
+    "tools/fast/agent2_chacha8.py": "a40614ac2f2e2454850ff92b398a8e8fb4e05283410b8eef364e381f051ab96b"
+  },
+  "chain": [
+    {
+      "command": [
+        "/dev/shm/sov-bootstrap-scratch-3",
+        "tools/fast/native_core.sov",
+        "-o",
+        "/dev/shm/sov-chacha16-1",
+        "--unsafe",
+        "--allow-fs"
+      ],
+      "returncode": 0,
+      "seconds": 0.061705820000497624,
+      "stdout": "",
+      "stderr": "",
+      "bytes": 1425552,
+      "sha256": "c0e01b7ec8a8ec0666c667aa3c63263f208c9538bdbbf1d3ed78d2d8d82a061f"
+    },
+    {
+      "command": [
+        "/dev/shm/sov-chacha16-1",
+        "tools/fast/native_core.sov",
+        "-o",
+        "/dev/shm/sov-chacha16-2",
+        "--unsafe",
+        "--allow-fs"
+      ],
+      "returncode": 0,
+      "seconds": 0.06788353000592906,
+      "stdout": "",
+      "stderr": "",
+      "bytes": 1460080,
+      "sha256": "f8cf93a786f30caef59b9b6a8bffb0927129b952d1fa1f536a2559575f034d31"
+    },
+    {
+      "command": [
+        "/dev/shm/sov-chacha16-2",
+        "tools/fast/native_core.sov",
+        "-o",
+        "/dev/shm/sov-chacha16-3",
+        "--unsafe",
+        "--allow-fs"
+      ],
+      "returncode": 0,
+      "seconds": 0.05862527000135742,
+      "stdout": "",
+      "stderr": "",
+      "bytes": 1460080,
+      "sha256": "f8cf93a786f30caef59b9b6a8bffb0927129b952d1fa1f536a2559575f034d31"
+    }
+  ],
+  "direct_asm_oracle": {
+    "compiler_sha256": "f8cf93a786f30caef59b9b6a8bffb0927129b952d1fa1f536a2559575f034d31",
+    "kernel_sha256": "18531b92f58b587570644f8d4c6a773658abcf09a9854af3096813f02cdec126",
+    "original_commit": "745578ae90f059d02247faa29cc50bbc42cf0a4f",
+    "cases": 5532,
+    "native_evex_rotate_lane_executed": false,
+    "native_sixteen_block_lane_executed": false,
+    "rejected_mutants": 2,
+    "oracle": "independent scalar arbitrary-state ChaCha rounds; original four-block overlap/store order",
+    "passed": true
+  },
+  "public_wycheproof": {
+    "command": "crypto_tls_gate.aead(chacha), all available pinned 96-bit nonce / 128-bit tag cases; compiler invocation redirected to unpromoted candidate",
+    "compiler": "/dev/shm/sov-chacha16-3",
+    "stdout": "chacha: 316 Wycheproof cases 0..315 / 316 passed\n",
+    "seconds": 1.1038716620023479,
+    "passed": true
+  },
+  "relocations": {
+    "command": [
+      "as",
+      "--64",
+      "tools/fast/kernels_c3.S",
+      "-o",
+      "/tmp/sov-chacha16-current.o"
+    ],
+    "result": "\nThere are no relocations in this file.\n"
+  },
+  "transpose_review": "Symbolic labels reproduce all sixteen full blocks in word order using unpack and vshufi32x4 selection rules",
+  "performance": {
+    "command": [
+      "python3",
+      "-B",
+      "tests/gates/crypto_performance_gate.py",
+      "chacha20",
+      "--compiler",
+      "/dev/shm/sov-chacha16-3"
+    ],
+    "cold_sovren_ns": [
+      599940,
+      664510,
+      646690,
+      597190,
+      603900,
+      641300,
+      694980
+    ],
+    "cold_openssl_ns": [
+      2854170,
+      2089780,
+      2074600,
+      3386460,
+      2114640,
+      2118050,
+      1988800
+    ],
+    "repeated_sovren_ns": [
+      2840970,
+      3354670,
+      3147210,
+      2731740,
+      2697530,
+      2777170,
+      2754840
+    ],
+    "repeated_openssl_ns": [
+      2662110,
+      2672780,
+      2734930,
+      3071860,
+      2583350,
+      2568170,
+      2609750
+    ],
+    "cold_ratio": 0.30326674989596336,
+    "repeated_ratio": 1.043221354489484,
+    "limit": 2.0,
+    "complete_output_bytes": 1048576,
+    "output_sha256": "149532feb4de46b1cbc84f245db2d286fccdcb74a2926cbdd89f0c9562b1b53f",
+    "passed": true
+  },
+  "native_avx512_verified": false,
+  "driver_pin_promotion": false,
+  "final_sweeps": false
+}

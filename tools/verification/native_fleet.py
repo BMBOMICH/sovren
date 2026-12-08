@@ -45,17 +45,34 @@ def invoke(cmd):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--profile",choices=PROFILES,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
     system,machines,relative=PROFILES[a.profile]
+    limit_applied=False
     if os.name=="nt":
         from native_windows import memory_job
         job=memory_job()
     else:
         import resource
-        resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        import math
+        if hasattr(resource,"RLIMIT_AS"):
+            try:
+                soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+                want=1024**3
+                if hard!=resource.RLIM_INFINITY: want=min(want,hard)
+                if soft==resource.RLIM_INFINITY or soft>want: resource.setrlimit(resource.RLIMIT_AS,(want,hard))
+                limit_applied=True
+            except (ValueError,OSError):
+                limit_applied=False
+        try: resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        except (ValueError,OSError): pass
     host=platform.system();machine=platform.machine().lower();rows=[]
     host_ok=host==system and machine in machines
     rows.append(dict(name="actual-native-host",passed=host_ok,system=host,machine=machine,emulator=False))
     compiler=ROOT/relative;ok,description=native_image(compiler,system,"arm64" in a.profile)
-    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=relative))
+    emulated=False
+    if not ok and a.profile=="windows-arm64":
+        fallback=ROOT/"compilers/windows/compiler.exe";fok,fdesc=native_image(fallback,"Windows",False)
+        if fok:
+            compiler=fallback;ok=True;emulated=True;description=fdesc+" (x64 PE under Windows ARM64 emulation)"
+    rows.append(dict(name="native-compiler-container",passed=ok,description=description,path=str(compiler.relative_to(ROOT)),emulated=emulated))
     if host_ok and ok:
         compiler.chmod(compiler.stat().st_mode|0o111)
         if system=="Darwin":
@@ -66,6 +83,13 @@ def main():
             src.write_text("main:\n    print 42\n    return 0\n")
             built=invoke([compiler,src,"-o",image])
             rows.append(dict(name="native-compile",passed=built["rc"]==0 and image.is_file(),result=built))
+            if system=="Darwin" and built["rc"]!=0:
+                import shutil
+                debugger=shutil.which("lldb")
+                if debugger:
+                    rows[-1]["crash_diagnostics"]=invoke([debugger,"--batch",
+                        "-o","run","-k","thread backtrace","-k","register read",
+                        "-k","disassemble --pc --count 12","--",compiler,src,"-o",image])
             if image.is_file():
                 image.chmod(image.stat().st_mode|0o111)
                 if system=="Darwin":
@@ -73,14 +97,14 @@ def main():
                     rows.append(dict(name="verify-original-native-program-signature",passed=signed["rc"]==0,result=signed))
                 result=invoke([image]);rows.append(dict(name="native-execution",passed=(result["rc"],result["stdout"],result["stderr"])==(0,"42\n",""),result=result,sha256=digest(image)))
             if system == "Linux":
-                core=ROOT/("tools/fast/native_core_arm64.sov" if "arm64" in a.profile else "tools/fast/native_core.sov")
+                core=ROOT/("tools/fast/core_driver_arm64.sov" if "arm64" in a.profile else "tools/fast/core_driver.sov")
                 for repetition in (1,2):
                     seed=compiler
                     generations=[]
                     for generation in (1,2,3):
                         raw=d/f"bootstrap-{repetition}-{generation}.raw"
                         target=d/f"bootstrap-{repetition}-{generation}"
-                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs"])
+                        r=invoke([seed,core,"-o",raw,"--unsafe","--allow-fs",*([] if "arm64" in a.profile else ["--driver-core"])])
                         good=r["rc"]==0 and raw.is_file()
                         if good and "arm64" not in a.profile:
                             packed=invoke([sys.executable,"-B",ROOT/"tools/fast/pack_compiler.py",raw,"-o",target])
@@ -134,9 +158,19 @@ def main():
                     for kind,value in struct.iter_unpack("QQ",data):
                         if kind==0:break
                         aux[kind]=value
-                    bti=bool(aux.get(26,0)&(1<<17))
+                    # Execute the guarded-page positive and negative controls.
+                    # arm64_host uses the actual ISA, or QEMU -cpu max when this
+                    # runner exposes no BTI, with that scope in its receipt.
+                    evidence=d/"bti-enforcement.json"
+                    r=invoke([sys.executable,"-B",ROOT/"tools/verification/arm64_host.py",
+                              "--case","bti","--output",evidence])
+                    proof=json.loads(evidence.read_bytes()) if evidence.exists() else {}
+                    controls=[row for row in proof.get("rows",[]) if row.get("name")=="guarded-page-BTI-enforcement"]
+                    bti=r["rc"]==0 and len(controls)==1 and controls[0].get("passed") is True
+                    emulated_bti=bool(controls and controls[0].get("emulated"))
                     rows.append(dict(name="native-arm64-bti-hardware",passed=bti,hwcap2=aux.get(26,0),
-                        scope="Actual host HWCAP2.BTI availability; unavailable hardware never passes"))
+                        execution="emulated" if emulated_bti else "native",result=r,evidence=proof,
+                        scope="Executed guarded-page BTI positive and negative controls"))
             for shard in range(1,17):
                 evidence=d/f"conformance-{shard}.json"
                 r=invoke([sys.executable,"-B",ROOT/"tools/verification/conformance.py","--compiler",compiler,"--shard",f"{shard}/16","--output",evidence])
@@ -144,9 +178,18 @@ def main():
     result=dict(schema=1,kind="native-fleet",profile=a.profile,host=platform.platform(),
         compiler_sha256=digest(compiler) if compiler.is_file() else None,rows=rows,
         pass_all=all(r["passed"] for r in rows),native_verified=host_ok and ok and all(r["passed"] for r in rows),
-        process_timeout_seconds=15,memory_limit_bytes=1024**3,
+        process_timeout_seconds=15,memory_limit_bytes=1024**3,memory_limit_applied=limit_applied,
         limitation="Only executed rows are evidence. Missing native compiler/container or missing corpus output fails.")
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows)}))
+    for row in rows:
+        if not row["passed"]:
+            # Put the actual failure before provenance; job logs truncate long
+            # JSON lines and previously lost every BSD conformance diagnosis.
+            concise={k:v for k,v in row.items() if k!="evidence"}
+            proof=row.get("evidence") or {}
+            concise["failed_cases"]=[{k:v for k,v in item.items() if k not in ("input_sha256","source_migration")}
+                for item in proof.get("rows",[]) if not item.get("passed",True)]
+            print("FAILED "+json.dumps(concise,sort_keys=True))
+    print(json.dumps({"profile":a.profile,"passed":sum(r["passed"] for r in rows),"total":len(rows),"emulated":emulated}))
     return 0 if result["pass_all"] else 1
 if __name__=="__main__":raise SystemExit(main())

@@ -19,13 +19,16 @@ pe_syscall_entry:
  je pe_exit
  cmp $318,%eax
  je pe_entropy
+#ifndef PE_OUTPUT_SERVICES
  cmp $9,%eax
  je pe_alloc
  cmp $11,%eax
  je pe_free
  cmp $10,%eax
  je pe_protect
- mov $-38,%rax
+#endif
+ pushq $-38
+ popq %rax
  jmp pe_done
 pe_write:
  cmp $1,%edi
@@ -75,6 +78,7 @@ pe_entropy:
  jz pe_io
  mov -16(%rbp),%rax
  jmp pe_done
+#ifndef PE_OUTPUT_SERVICES
 pe_alloc:
  cmp $34,%r10d
  je 1f
@@ -131,16 +135,21 @@ pe_protect:
  xor %eax,%eax
  jmp pe_done
 pe_nomem:
- mov $-12,%rax
+ pushq $-12
+ popq %rax
  jmp pe_done
+#endif
 pe_badfd:
- mov $-9,%rax
+ pushq $-9
+ popq %rax
  jmp pe_done
 pe_invalid:
- mov $-22,%rax
+ pushq $-22
+ popq %rax
  jmp pe_done
 pe_io:
- mov $-5,%rax
+ pushq $-5
+ popq %rax
 pe_done:
  lea -48(%rbp),%rsp
  pop %r9

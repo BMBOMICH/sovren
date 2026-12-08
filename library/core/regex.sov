@@ -1,3 +1,4 @@
+use mem
 # Bounded byte-oriented Thompson NFA: literals, ., classes/ranges, grouping,
 # alternation, * + ?, ^ $, and escaped literals / n r t. No backtracking.
 # Braces and lazy/repeated quantifiers are rejected. A compiled context owns
@@ -185,8 +186,8 @@ rx_compile pattern:
         n: _sov_strlen(pattern)
         if n > 1024
             return 0
-        ctx: _sov_heap_alloc(96)
-        _sov_bzero(ctx,96)
+        ctx: _sov_heap_alloc(144)
+        _sov_bzero(ctx,144)
         cap: n * 6 + 8
         poke_i64(ctx,0,_sov_heap_alloc(cap * 40))
         poke_i64(ctx,16,pattern)
@@ -200,6 +201,7 @@ rx_compile pattern:
         poke_i64(ctx,48,frag / 65536)
         poke_i64(ctx,64,_sov_heap_alloc(cap * 8))
         poke_i64(ctx,88,_sov_heap_alloc(cap * 8))
+        rx_dfa_compile(ctx)
         return ctx
 rx_add ctx id pos n:
     unsafe:
@@ -223,7 +225,7 @@ rx_add ctx id pos n:
         poke_i64(peek_i64(ctx,64),count * 8,id)
         poke_i64(ctx,56,count + 1)
         return 0
-rx_contains ctx text n:
+rx_contains_nfa ctx text n:
     unsafe:
         if ctx is 0 or n < 0
             return 0
@@ -266,3 +268,243 @@ rx_contains ctx text n:
                 j: j + 1
             pos: pos + 1
             rx_add(ctx,peek_i64(ctx,48),pos,n)
+# Small graphs use an eagerly compiled, bounded deterministic automaton.
+# Larger graphs and subset overflow retain the Thompson matcher above.
+rx_closure_bits ctx bits begin end:
+    unsafe:
+        seen: 0
+        pending: bits
+        nodes: peek_i64(ctx,0)
+        as long as pending is not 0
+            id: ctz(pending)
+            bit: bshl(1,id)
+            pending: band(pending,bnot(bit))
+            if band(seen,bit) is 0
+                seen: bor(seen,bit)
+                row: nodes + id * 40
+                typ: peek_i64(row,0)
+                follow: 0
+                if typ is 0
+                    follow: 1
+                if typ is 4 and begin is 1
+                    follow: 1
+                if typ is 5 and end is 1
+                    follow: 1
+                if follow is 1
+                    a: peek_i64(row,16)
+                    b: peek_i64(row,24)
+                    if a > 0
+                        pending: bor(pending,bshl(1,a - 1))
+                    if b > 0
+                        pending: bor(pending,bshl(1,b - 1))
+        return seen
+rx_dfa_compile ctx:
+    unsafe:
+        count: peek_i64(ctx,8)
+        if count > 64
+            return 0
+        masks: _sov_alloc(2048)
+        map: _sov_alloc(1024)
+        states: _sov_alloc(2048)
+        classes: 0
+        byte: 0
+        nodes: peek_i64(ctx,0)
+        accept: 0
+        as long as byte < 256
+            mask: 0
+            id: 0
+            as long as id < count
+                row: nodes + id * 40
+                typ: peek_i64(row,0)
+                value: peek_i64(row,8)
+                matches: 0
+                if typ is 1 and byte is value
+                    matches: 1
+                if typ is 2 and byte is not 10
+                    matches: 1
+                if typ is 3
+                    matches: peek_byte(value,byte)
+                if typ is 6
+                    accept: bshl(1,id)
+                if matches is 1
+                    mask: bor(mask,bshl(1,id))
+                id: id + 1
+            class: 0
+            as long as class < classes
+                if peek_i64(masks,class * 8) is mask
+                    leave
+                class: class + 1
+            if class is classes
+                poke_i64(masks,class * 8,mask)
+                classes: classes + 1
+            poke_i32(map,byte * 4,(class + 1) * 4)
+            byte: byte + 1
+        stride: (classes + 1) * 4
+        table: _sov_alloc(256 * stride)
+        start: bshl(1,peek_i64(ctx,48) - 1)
+        restart: rx_closure_bits(ctx,start,0,0)
+        initial: rx_closure_bits(ctx,start,1,0)
+        poke_i64(states,0,initial)
+        total: 1
+        at: 0
+        overflow: 0
+        as long as at < total and overflow is 0
+            current: peek_i64(states,at * 8)
+            flags: 0
+            if band(current,accept) is not 0
+                flags: 1
+            final: rx_closure_bits(ctx,current,0,1)
+            if band(final,accept) is not 0
+                flags: bor(flags,2)
+            poke_i32(table,at * stride,flags)
+            class: 0
+            as long as class < classes and overflow is 0
+                matched: band(current,peek_i64(masks,class * 8))
+                next: 0
+                as long as matched is not 0
+                    id: ctz(matched)
+                    matched: band(matched,bnot(bshl(1,id)))
+                    dest: peek_i64(nodes,id * 40 + 16)
+                    if dest > 0
+                        next: bor(next,bshl(1,dest - 1))
+                next: bor(rx_closure_bits(ctx,next,0,0),restart)
+                index: 0
+                as long as index < total
+                    if peek_i64(states,index * 8) is next
+                        leave
+                    index: index + 1
+                if index is total
+                    if total is 256
+                        overflow: 1
+                    if not
+                        poke_i64(states,total * 8,next)
+                        total: total + 1
+                if overflow is 0
+                    target: index * stride
+                    if band(next,accept) is not 0
+                        target: bor(target,1)
+                    poke_i32(table,at * stride + (class + 1) * 4,target)
+                class: class + 1
+            at: at + 1
+        _sov_free(states)
+        _sov_free(masks)
+        if overflow is 1
+            _sov_free(table)
+            _sov_free(map)
+            return 0
+        empty: rx_closure_bits(ctx,start,1,1)
+        poke_i64(ctx,96,table)
+        poke_i64(ctx,104,map)
+        poke_i64(ctx,112,band(empty,accept))
+        poke_i64(ctx,120,total)
+        poke_i64(ctx,128,classes)
+        # Only transitions that keep the exact initial subset can be skipped.
+        # This proof also excludes any transition carrying acceptance.
+        candidates: _sov_alloc(64)
+        common_one: 255
+        any_one: 0
+        count: 0
+        byte: 0
+        as long as byte < 256
+            if peek_i32(table,peek_i32(map,byte * 4)) is not 0
+                if count < 4
+                    poke_i64(candidates,24 + count * 8,wrap_mul(byte,72340172838076673))
+                common_one: band(common_one,byte)
+                any_one: bor(any_one,byte)
+                count: count + 1
+            byte: byte + 1
+        kind: count
+        if count > 4
+            kind: 0 - 1
+        common: band(bor(common_one,bnot(any_one)),255)
+        if count > 4 and common is not 0
+            kind: 5
+        poke_i64(candidates,56,hw_avx2_have())
+        poke_i64(candidates,0,kind)
+        poke_i64(candidates,8,wrap_mul(common,72340172838076673))
+        poke_i64(candidates,16,wrap_mul(common_one,72340172838076673))
+        if kind >= 0
+            poke_i64(ctx,136,candidates)
+        if not
+            _sov_free(candidates)
+        return 1
+# A shared-bit filter may return extra candidates, but cannot skip a byte
+# whose initial-row transition changes state or accepts. All eight-byte loads
+# remain inside the input span; the first set bit of the zero mask is exact.
+rx_skip candidates text n:
+    unsafe:
+        kind: peek_i64(candidates,0)
+        if kind is 0
+            return n
+        if kind <= 4 and peek_i64(candidates,56) is 1
+            earliest: n
+            j: 0
+            as long as j < kind
+                at: simd_find(text,earliest,band(peek_i64(candidates,24 + j * 8),255))
+                if at >= 0
+                    earliest: at
+                j: j + 1
+            return earliest
+        ones: 72340172838076673
+        highs: bshl(ones,7)
+        mask: peek_i64(candidates,8)
+        value: peek_i64(candidates,16)
+        i: 0
+        as long as n - i >= 32
+            w0: band(bxor(peek_i64(text,wrap_add(i,0)),value),mask)
+            h0: band(band(wrap_sub(w0,ones),bnot(w0)),highs)
+            w1: band(bxor(peek_i64(text,wrap_add(i,8)),value),mask)
+            h1: band(band(wrap_sub(w1,ones),bnot(w1)),highs)
+            w2: band(bxor(peek_i64(text,wrap_add(i,16)),value),mask)
+            h2: band(band(wrap_sub(w2,ones),bnot(w2)),highs)
+            w3: band(bxor(peek_i64(text,wrap_add(i,24)),value),mask)
+            h3: band(band(wrap_sub(w3,ones),bnot(w3)),highs)
+            if bor(bor(h0,h1),bor(h2,h3)) is not 0
+                if h0 is not 0
+                    return i + ctz(h0) / 8
+                if h1 is not 0
+                    return i + 8 + ctz(h1) / 8
+                if h2 is not 0
+                    return i + 16 + ctz(h2) / 8
+                return i + 24 + ctz(h3) / 8
+            i: i + 32
+        as long as n - i >= 8
+            word: band(bxor(peek_i64(text,i),value),mask)
+            hits: band(band(wrap_sub(word,ones),bnot(word)),highs)
+            if hits is not 0
+                return i + ctz(hits) / 8
+            i: i + 8
+        as long as i < n
+            if band(bxor(peek_byte(text,i),band(value,255)),band(mask,255)) is 0
+                return i
+            i: i + 1
+        return n
+rx_contains ctx text n:
+    unsafe:
+        if ctx is 0 or n < 0
+            return 0
+        table: peek_i64(ctx,96)
+        if table is 0
+            return rx_contains_nfa(ctx,text,n)
+        if n is 0
+            if peek_i64(ctx,112) is not 0
+                return 1
+            return 0
+        if band(peek_i32(table,0),1) is 1
+            return 1
+        map: peek_i64(ctx,104)
+        state: 0
+        pos: 0
+        skip: peek_i64(ctx,136)
+        as long as pos < n
+            if state is 0 and skip is not 0
+                pos: pos + rx_skip(skip,text + pos,n - pos)
+                if pos is n
+                    leave
+            offset: peek_i32(map,peek_byte(text,pos) * 4)
+            state: peek_i32(table,state + offset)
+            if band(state,1) is 1
+                return 1
+            state: band(state,0 - 4)
+            pos: pos + 1
+        return bshr(band(peek_i32(table,state),2),1)

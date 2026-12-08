@@ -2,7 +2,10 @@
 pk_deadline tc:
     unsafe:
         end: peek_i64(tc, 320)
-        return end is 0 or time_now() <= end
+        if end is 0
+            return 1
+        now: tl_deadline_clock()
+        return now >= 0 and now <= end
     # RFC 5280 path processing. All pointers refer to registered certificate spans.
     # Limits are acceptance/resource limits, never implicit trust decisions.
 pk_oid_eq tc p a q b:

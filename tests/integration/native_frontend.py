@@ -15,7 +15,7 @@ def run(b,src,out,extra=()):
 records=[]
 with tempfile.TemporaryDirectory(prefix='sovren-verify-') as d:
  W=pathlib.Path(d)
- sugar=[*sorted((R/'library').glob('*.sov')),R/'runtime.sov',R/'compilers/linux/compiler.sov']
+ sugar=[*sorted((R/'library').glob('*.sov')),R/'tools/fast/rt.sov',R/'compilers/linux/compiler.sov']
  for src in sugar:
   # --mksug dropped: sug-learning caches were removed tree-wide (purge); plain-compile equivalence is the gate
   rr=[run(b,src,W/str(j)) for j,b in enumerate(B)]

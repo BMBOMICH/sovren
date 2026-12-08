@@ -4,6 +4,7 @@ Legacy all/fast execution is a separate required integration result, not hidden 
 """
 import argparse,hashlib,importlib.util,json,subprocess,tempfile,os,signal,re,struct,random,math
 from pathlib import Path
+from legacy_suite import read_suite
 R=Path(__file__).resolve().parents[1]
 def digest(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def main():
@@ -58,7 +59,7 @@ def main():
     o=d/'regression';b,ok=build(p,o,flags);e=run([o],10) if ok else None
     record(name+str(flags),ok and e.returncode==0 and e.stdout.decode(errors='replace')==expected,compile_rc=b.returncode,run_rc=e.returncode if e else None,actual=e.stdout.decode(errors='replace') if e else b.stdout.decode(errors='replace')[-400:])
   thread_names={'thread slot round trip','thread join waits for the job','thread six value spawn','thread eight way sum','mutex serialises two threads','thread allocates from its private context','thread free list recycles the block','context exhaustion falls back to the global heap','eight threads churn private contexts'}
-  for name,src,expected in re.findall(r'tr_thread_expect\("([^"\n]+)", ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)',(R/'library/nonportable/suite.sov').read_text()):
+  for name,src,expected in re.findall(r'tr_thread_expect\("([^"\n]+)", ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)',read_suite(R)):
    if name not in thread_names:continue
    p=d/'thread.sov';p.write_text(json.loads(src))
    for flags in [[],['--no-dce']]:
@@ -106,7 +107,8 @@ def main():
   envdir=d/'repl-environment';(envdir/'compilers/linux').mkdir(parents=True)
   (envdir/'compilers/linux/compiler').symlink_to(compiler)
   (envdir/'library').symlink_to(R/'library',target_is_directory=True)
-  (envdir/'runtime.sov').symlink_to(R/'runtime.sov')
+  (envdir/'tools/fast').mkdir(parents=True)
+  (envdir/'tools/fast/rt.sov').symlink_to(R/'tools/fast/rt.sov')
   script=d/'repl.script';script.write_text('1+2\n2*21\nuse string\nstr_cat("a","b")\n')
   e=run([repl,script],20,cwd=envdir) if rok else None
   record('repl-fresh-script',rok and e.returncode==0 and e.stdout.decode().strip()=='3\n42\nok\nab',actual=e.stdout.decode(errors='replace') if e else rb.stdout.decode(errors='replace')[-300:])

@@ -79,7 +79,7 @@ for f in battery:
     # --flat canary compares the CLASSIC parse input: stash the rtobj so the
     # new driver loads the runtime text (the rtobj path excludes it from `all`
     # by design - bodies come from the object, not the text).
-    robbed = R + '/runtime.sov.rtobj'
+    robbed = R + '/tools/fast/rt.sov.rtobj'
     stash = '/tmp/g_rtobj.stash'
     robbed_now = False
     if os.path.exists(robbed):

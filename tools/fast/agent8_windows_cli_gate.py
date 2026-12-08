@@ -36,7 +36,9 @@ def main():
         d = Path(td)
         prefix = d / "package with spaces"
         bindir, count, profile = sov_install.install(prefix, ROOT)
-        assert profile == "windows-x64" and count == 477
+        expected_count, expected_profile = sov_install.validate(ROOT)
+        assert profile == expected_profile == "windows-x64"
+        assert count == expected_count and count >= 494
         releases = list((prefix / "lib/sovren").iterdir())
         assert len(releases) == 1
         release = releases[0]
@@ -57,7 +59,7 @@ def main():
         rows.append(dict(check="installed hello", bytes=image.stat().st_size,
                          image_sha256=hashlib.sha256(image.read_bytes()).hexdigest()))
         argv_source = d / "args.sov"
-        argv_source.write_text("use arg\nmain:\n    print arg_count()\n    print arg_at(1)\n    print arg_at(2)\n    print arg_at(3)\n", encoding="utf-8")
+        argv_source.write_text("use arg\nmain:\n    unsafe:\n        print arg_count()\n        print arg_at(1)\n        print arg_at(2)\n        print arg_at(3)\n", encoding="utf-8")
         p = run([*cli, "run", argv_source, "--", "alpha beta", "", "Ə🙂"], d)
         assert (p.stdout, p.stderr) == ("4\nalpha beta\n\nƏ🙂\n".encode(), b"")
         run([*cli, "check", argv_source], d)

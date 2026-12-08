@@ -33,6 +33,20 @@ def fixture(core):
         expected += [ident,len(table),0,0,int(bool(ident) and name.startswith(b"_sov_"))]
         records += struct.pack("<4Q",add,scope,len(name),100000+index)+name.ljust(40,b"\0")
     expected += [table.get((0,b"y"*n),0) for n in range(513)]
+    # Reuse each exact address with different lengths and scopes. The earlier
+    # guard queries missed; inserting now must not reuse a cached miss. A
+    # second reverse walk must retrieve every stable ID from the pointer cache.
+    for scope in range(33):
+        for length in range(129):
+            key = (scope, b"y" * length)
+            ident = table.get(key, 0)
+            if length and not ident:
+                ident = len(table) + 1
+                table[key] = ident
+            expected.extend((ident, ident, int(bool(scope and length))))
+    for scope in reversed(range(33)):
+        for length in reversed(range(129)):
+            expected.append(table.get((scope, b"y" * length), 0))
     body=f"""main argc argv:
   if core_init() is not 0
     return 3
@@ -70,12 +84,31 @@ def fixture(core):
       index: index + 1
     print p3_sym_probe(guard + 4096 - length,length,0)
     length: length + 1
+  scope: 0
+  as long as scope < 33
+    p3_scope_key: scope
+    length: 0
+    as long as length <= 128
+      print p3_sym_probe(guard + 4096 - length,length,1)
+      p3_mod_any: 0
+      print p3_sym_probe(guard + 4096 - length,length,1)
+      print p3_mod_any
+      length: length + 1
+    scope: scope + 1
+  scope: 32
+  as long as scope >= 0
+    p3_scope_key: scope
+    length: 128
+    as long as length >= 0
+      print p3_sym_probe(guard + 4096 - length,length,0)
+      length: length - 1
+    scope: scope - 1
   return 0
 """
-    return main_variant(core,body),records,expected,len(queries),len(table)
+    return main_variant(core,body),records,expected,len(queries)+3*33*129,len(table)
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--output",type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--output",type=Path);ap.add_argument("--compiler",type=Path,default=CC);a=ap.parse_args();cc=a.compiler.resolve()
     resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     core=(ROOT/"tools/fast/native_core.sov").read_text()
     source,data,expected,count,population=fixture(core);sig=signature(core,"p3_sym_probe")
@@ -86,7 +119,7 @@ def main():
             probe=source.replace("p3_sym_probe","symbol_reference_probe") if lane=="source" else source
             path,out=d/"probe.sov",d/"probe";path.write_text(probe)
             stage_relative_includes(ROOT/"tools/fast/native_core.sov",d,probe)
-            run([CC,path,"-o",out,"--unsafe","--allow-fs"])
+            run([cc,path,"-o",out,"--unsafe","--allow-fs"])
             # The symbol probe now includes the pointer identity fast path, so
             # its source body is no longer byte-identical to the historical
             # native leaf descriptor. The renamed source lane must still avoid
@@ -98,8 +131,8 @@ def main():
             assert actual==expected,(lane,next(((i,x,y) for i,(x,y) in enumerate(zip(actual,expected)) if x!=y),("length",len(actual),len(expected))))
             lanes[lane]=dict(answers=len(actual),sha256=hashlib.sha256(result.stdout).hexdigest(),native_signature_present=native_signature_present)
     report=dict(passed=True,queries=count,stable_ids=population,scopes=33,
-        former_4095_limit_crossed=True,guarded_lengths=list(range(513)),lanes=lanes,
-        compiler_sha256=hashlib.sha256(CC.read_bytes()).hexdigest(),input_sha256=hashlib.sha256(data).hexdigest())
+        former_4095_limit_crossed=True,reused_pointer_keys=33*129,miss_then_insert_then_hit=True,repeated_intern_hits=True,scope_flag_restored_on_cached_intern=True,guarded_lengths=list(range(513)),lanes=lanes,
+        compiler_sha256=hashlib.sha256(cc.read_bytes()).hexdigest(),input_sha256=hashlib.sha256(data).hexdigest())
     if a.output:a.output.write_text(json.dumps(report,indent=2)+"\n")
     print(count,"independent scoped symbol queries; 513 guard-page lengths; both lanes")
 if __name__=="__main__":main()

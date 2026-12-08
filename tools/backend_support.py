@@ -38,7 +38,7 @@ def select(name,allow_experimental=False,features=()):
    if profile.get('features',{}).get(feature)!='tested':raise ValueError('required feature is not certified: '+feature)
  return entry
 def source_snapshot():
- paths=[ROOT/'runtime.sov']
+ paths=[ROOT/'tools/fast/rt.sov']
  for root in ['compilers','library','frontend','runtime']:
   paths.extend(p for p in (ROOT/root).rglob('*.sov') if p.is_file() and not p.is_symlink())
  return {p.relative_to(ROOT).as_posix():digest(p) for p in sorted(set(paths))}

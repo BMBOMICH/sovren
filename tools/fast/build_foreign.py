@@ -476,6 +476,9 @@ sov_tls_data:
     core=replace_task(core,'nt_spawn',lambda _:"""nt_spawn:
   return tx_error()
 """)
+    # The x86 hot allocator uses Linux FS-relative TLS encodings. Foreign
+    # processes use image-local TLS, so retain the complete portable checker.
+    core=replace_task(core,'emit_rt_hot',lambda _: 'emit_rt_hot:\n  return 0\n')
     def tls_bridge(body):
         at=body.index('\n')+1
         wrapper="""  tls_start: clen
@@ -528,8 +531,8 @@ def sovrenos_source(core):
         return body
     return replace_task(core,"main",entry)
 
-def foreign_runtime(target):
-    runtime = (ROOT / "tools/fast/rt.sov").read_text()
+def foreign_runtime(target, arm64=False):
+    runtime = (ROOT / ("tools/fast/rt_arm64.sov" if arm64 else "tools/fast/rt.sov")).read_text()
     # Linux BPF and prctl do not describe a foreign kernel policy. The foreign
     # startup initializes arguments and process-local TLS; an explicit attempt
     # to install the Linux sandbox remains unsupported and fails honestly.

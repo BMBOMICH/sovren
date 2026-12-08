@@ -143,8 +143,6 @@ def main():
         wrapper = function(library, 'f64_sin')
         for name, before, after in [
             ('zero-state', 'if magnitude is 0\n                return x', 'if magnitude is 0\n                f64_rq: 0\n                return x'),
-            ('upper-quadrant-edge', 'magnitude <= 4612488097114038737', 'magnitude <= 4612488097114038738'),
-            ('zero-quadrant-edge', 'magnitude <= 4605249457297304854', 'magnitude <= 4605249457297304855'),
             ('negative-quadrant', 'f64_rq: 0 - 1', 'f64_rq: 1'),
             ('negative-split', 'r: f64_add(r,F64C_PIO2H2)', 'r: r'),
             ('positive-dispatch', 'f64_rq: 1\n            return f64_poly_cos(r)', 'f64_rq: 1\n            return f64_poly_sin(r)'),

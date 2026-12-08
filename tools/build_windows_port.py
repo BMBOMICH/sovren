@@ -14,8 +14,13 @@ KERNEL = ['GetStdHandle','ReadFile','WriteFile','CreateFileW','CloseHandle',
  'GetSystemTimeAsFileTime','SetEndOfFile','FlushFileBuffers','GetLastError',
  'GetModuleFileNameW','GetFileInformationByHandle','GetFileAttributesW',
  'SetFileAttributesW','AddVectoredExceptionHandler','GetTempPathW','DeleteFileW','VirtualQuery',
- 'CreateProcessW','WaitForSingleObject','GetExitCodeProcess','SetHandleInformation','MoveFileExW','SetFileInformationByHandle']
-GROUPS = [('KERNEL32.dll',KERNEL),('ADVAPI32.dll',['SystemFunction036'])]
+ 'CreateProcessW','WaitForSingleObject','GetExitCodeProcess','SetHandleInformation','MoveFileExW','SetFileInformationByHandle',
+ 'CreateThread','TlsAlloc','TlsGetValue','TlsSetValue',
+ 'VirtualLock','VirtualUnlock','GetProcessWorkingSetSize','SetProcessWorkingSetSize','LocalFree',
+ 'WerRegisterExcludedMemoryBlock','WerUnregisterExcludedMemoryBlock']
+GROUPS = [('KERNEL32.dll',KERNEL),
+ ('api-ms-win-core-synch-l1-2-0.dll',['WaitOnAddress','WakeByAddressSingle','WakeByAddressAll']),
+ ('ADVAPI32.dll',['SystemFunction036','ConvertStringSecurityDescriptorToSecurityDescriptorA','SetKernelObjectSecurity'])]
 
 def task_span(text,name):
  m=re.search(r'^'+re.escape(name)+r'(?:[ \t]+[^:\n]+)?:[ \t]*\n',text,re.M)
@@ -310,6 +315,7 @@ def header_source(blob_info):
  return '\n'.join(lines)+'\n'
 
 def generate(root,blob_info):
+ raise SystemExit("Retired frontend derivation; use tools/fast/build_windows_full.py from native_core.sov")
  linux=(root/'compilers/linux/compiler.sov').read_text()
  shared='\n'.join((root/f'compilers/shared/cx86_p{i}.sov').read_text() for i in range(1,8))
  shared=one(shared,'    if tid is kid_sysc_raw -> return emit_nt_e2(15, 5)\n','')
@@ -334,7 +340,7 @@ def generate(root,blob_info):
  # the allocator's entire 16x headroom exhausts Windows' commit budget.
  old_alloc='    map: syscall(9, 0, res, 3, 16418, 0 - 1, 0)'
  new_alloc='    map: syscall(9, 0, res, 0, 16418, 0 - 1, 0)\n    dummy: syscall(10, map, total, 3, 0, 0, 0)'
- runtime=one((root/'runtime.sov').read_text(),old_alloc,new_alloc)
+ runtime=one((root/'tools/fast/rt.sov').read_text(),old_alloc,new_alloc)
  (root/'compilers/windows/runtime.sov').write_text(runtime)
  driver=one(driver,'        rt: load_file("runtime.sov")',
   '        rt: load_file("compilers/windows/runtime.sov")')
@@ -470,6 +476,7 @@ def generate(root,blob_info):
   'target_c0':c0receipt,'target_uscan':usreceipt}
 
 def main():
+ raise SystemExit("Retired frontend derivation; use tools/fast/build_windows_full.py")
  parser=argparse.ArgumentParser();parser.add_argument('--root',type=pathlib.Path)
  args=parser.parse_args();root=args.root or pathlib.Path(__file__).resolve().parents[1]
  receipt={'schema':1,'no_translation_result_cache':True,'full_parity_complete':False}

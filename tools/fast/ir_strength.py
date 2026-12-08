@@ -37,7 +37,8 @@ def encoder_probe(cc, tmp, core, values, constants):
         assert end, name
         return core[match.start():match.end() + end.start()]
 
-    source = 'code: 0\nclen: 0\n' + ''.join(task(n) for n in ('pow2_k', 'lir_x_movrr', 'lir_x_muli'))
+    regn = next(l for l in core.splitlines() if l.startswith('LIR_REGN:'))
+    source = 'code: 0\nclen: 0\n' + regn + '\n' + ''.join(task(n) for n in ('pow2_k', 'lir_x_movrr', 'lir_x_muli'))
     body = ['main:', '  code: _sov_alloc(64)', '  hs: _sov_alloc(80)', f'  ks: _sov_alloc({8*len(constants)})']
     body += [f'  poke_i64(hs, {i*8}, {v})' for i, v in enumerate(homes)]
     body += [f'  poke_i64(ks, {i*8}, {v})' for i, v in enumerate(constants)]
@@ -185,7 +186,7 @@ def main():
             result=[signed(values[i]*constants[2+i%11]) for i in range(live)]+values[:live]
             case('live-homes-'+str(live),'\n'.join(body)+'\n',''.join(str(v)+'\n' for v in result).encode(),markers=True)
         for c in (2,3,4,5,8,9,256):
-            source=f'mul p:\n    return peek_i64(p, 0) * {c}\nmain:\n    p: _sov_alloc(8)\n    poke_i64(p, 0, 9223372036854775807)\n    print mul(p)\n'
+            source=f'main argc argv:\n    x: argc * 9223372036854775807\n    print x * {c}\n'
             case('checked-overflow-'+str(c),source,b'',trap=True)
         case('dead-checked-overflow','main argc argv:\n    x: argc * 9223372036854775807\n    unused: x * 2\n    print 42\n',b'',trap=True)
         needed={2,3,4,5,8,9,16,64,256,65536,8388608}

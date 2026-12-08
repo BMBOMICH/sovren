@@ -4,20 +4,23 @@ import argparse,hashlib,json,os,resource,statistics,subprocess,tempfile,zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 N=16*1024*1024
-SOV='''use crc32
+SOV='''# unsafe-module
+use crc32
 use mem
 now ts:
-    dummy: syscall(228,1,ts,0,0,0,0)
-    return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)
+    unsafe:
+        dummy: syscall(228,1,ts,0,0,0,0)
+        return peek_i64(ts,0) * 1000000000 + peek_i64(ts,8)
 main:
-    p: mem_new(16777216)
-    mem_zero(p,16777216)
-    ts: _sov_alloc(16)
-    t0: now(ts)
-    c: crc32_bytes(p,16777216)
-    elapsed: now(ts) - t0
-    print elapsed
-    print c
+    unsafe:
+        p: mem_new(16777216)
+        mem_zero(p,16777216)
+        ts: _sov_alloc(16)
+        t0: now(ts)
+        c: crc32_bytes(p,16777216)
+        elapsed: now(ts) - t0
+        print elapsed
+        print c
 '''
 C=r'''#include <stdint.h>
 #include <stdio.h>

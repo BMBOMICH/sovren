@@ -57,6 +57,9 @@ def compile_one(compiler, cwd, output_name):
 
 
 def run(evidence_path, artifact_parent):
+    # Output bytes must not depend on the scheduler; isolate the gate on one CPU.
+    if hasattr(os, 'sched_setaffinity'):
+        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else []
     if len(affinity) != 1:
         raise SystemExit(f'pin this gate to one CPU; current affinity={affinity}')
@@ -196,9 +199,13 @@ def aggregate(evidence_path, runs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--evidence', type=Path, required=True)
-    parser.add_argument('--artifact-parent', type=Path, required=True)
+    parser.add_argument('--evidence', type=Path)
+    parser.add_argument('--artifact-parent', type=Path)
     args = parser.parse_args()
+    if args.evidence is None:
+        args.evidence = Path(tempfile.mkdtemp(prefix='r20-evidence-')) / 'R20.json'
+    if args.artifact_parent is None:
+        args.artifact_parent = Path(tempfile.mkdtemp(prefix='r20-artifacts-'))
     runs = []
     for run_number in range(1, 4):
         run_dir = args.artifact_parent / f'gate-run-{run_number}'

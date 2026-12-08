@@ -25,11 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install native C toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc binutils
+          sudo apt-get install -y --no-install-recommends gcc binutils qemu-user
       - name: Verify seccomp on the native ARM64 kernel
         if: matrix.case == 'bti'
         run: python3 -B tools/verification/kernel_seccomp.py --mode native --output native-arm64-seccomp.json
@@ -60,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Qualify available cores and measure 1, 2, 4 and 8 workers
         run: |
@@ -92,6 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Verify emitted CET structure before hardware enforcement
         run: python3 -B tools/verification/security_cet.py --output cet-structure.json

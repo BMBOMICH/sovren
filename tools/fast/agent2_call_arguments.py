@@ -3,7 +3,7 @@
 import argparse, hashlib, itertools, json, resource, subprocess, tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
-CALL='              dummy: lir_x_callargs(lxe_ac,lxe_k)\n'
+CALL='                dummy: lir_x_callargs(lxe_ac,lxe_k)\n'
 OLD='''      lxe_j: 0
       as long as lxe_j < lxe_ac
         lir_x_get((peek_i32(arena + IR_ARG_AT,lxe_k * 4) + 1))
@@ -17,7 +17,7 @@ OLD='''      lxe_j: 0
           dummy: pop_reg(lxe_j)
         lxe_j: lxe_j + 1
 '''
-OLD=''.join('        '+line if line.strip() else line for line in OLD.splitlines(True))
+OLD=''.join('          '+line if line.strip() else line for line in OLD.splitlines(True))
 def run(cmd):
     return subprocess.run(['timeout','-k','2s','15s',*map(str,cmd)],cwd=ROOT,capture_output=True,timeout=18)
 def fixture():

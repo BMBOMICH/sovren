@@ -62,8 +62,9 @@ def metadata():
 """
     return task, len(data), reloc
 
-def bridge(d):
-    run(["gcc", "-c", ROOT / "tools/fast/windows_syscall.S", "-o", d / "bridge.o"])
+def bridge(d, *, memory_services=True):
+    flags = [] if memory_services else ["-DPE_OUTPUT_SERVICES"]
+    run(["gcc", "-c", *flags, ROOT / "tools/fast/windows_syscall.S", "-o", d / "bridge.o"])
     symbols = run(["nm", "-n", d / "bridge.o"], capture_output=True, text=True).stdout
     syms = {line.split()[2]: int(line.split()[0], 16) for line in symbols.splitlines() if len(line.split()) == 3}
     run(["objcopy", "-O", "binary", "-j", ".text", d / "bridge.o", d / "bridge.bin"])
@@ -71,7 +72,10 @@ def bridge(d):
     if b"There are no relocations" not in run(["readelf", "-r", d / "bridge.o"], capture_output=True).stdout:
         raise ValueError("PE bridge must contain no object relocations")
     task = "emit_target_bridge:\n  sec_at: clen + " + str(syms["pe_syscall_entry"]) + "\n"
-    fixes = sorted((syms[name], FIX[name]) for name in FIX)
+    required = set(FIX) if memory_services else {"pe_fix_exit", "pe_fix_write", "pe_fix_handle", "pe_fix_entropy"}
+    if not required.issubset(syms):
+        raise ValueError("PE bridge is missing a required import fixup")
+    fixes = sorted((syms[name], FIX[name]) for name in required)
     pos = 0
     for at, index in [*fixes, (len(raw), None)]:
         while pos < at:

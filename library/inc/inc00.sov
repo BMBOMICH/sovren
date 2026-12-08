@@ -227,18 +227,12 @@ if bare_mode = 1
      need: 0
 if need = 1 
      mmap_sz: 1073741824
-    rt: load_file('runtime.sov') 
-     rtsug: 0
-    if rt = 0 
-         rt: load_file('linux/runtime.sov')
-    if rt = 0 
+     # Prefer a retained driver's own ABI runtime before the native fallback.
+     rt: load_file(join(self_dir, '/rt.sov'))
+     if rt = 0
          rt: load_file(join(self_dir, '/runtime.sov'))
-    if rt = 0 
-         rt: load_file(join(self_dir, '/../runtime.sov'))
-    if rt = 0 
-         rt: load_file(join(dirname(dirname(self_dir)), '/runtime.sov')) 
-         if rt != 0 
-             rt: std_forms(rt)
+     if rt = 0
+         rt: load_file('tools/fast/rt.sov')
 shift_rows:
     unsafe:
         t0: peek_byte(S + 1, 0)

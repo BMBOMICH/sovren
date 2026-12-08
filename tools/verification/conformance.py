@@ -20,6 +20,25 @@ from common import ROOT, constrain, pins, report, run, sha
 
 RETIRED = {"--syntax-reference", "--legacy-syntax", "--syntax-tree", "--no-dce", "--plain"}
 
+def trap_statuses():
+    """Process statuses that mean "the checked trap fired" on this host.
+
+    Windows has no SIGTRAP, and a trapped image leaves as an NTSTATUS rather
+    than a POSIX signal, so the exact status the kernel reports is accepted
+    instead of a translated approximation.
+    """
+    statuses = set()
+    for name in ("SIGILL", "SIGTRAP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            statuses.add(-number)
+            statuses.add(128 + number)
+    if platform.system() == "Windows":
+        statuses.update({0xC000001D, 0x80000003})
+    return frozenset(statuses)
+
+TRAP_STATUSES = trap_statuses()
+
 def removed(source):
     quote = None
     escaped = False
@@ -126,7 +145,7 @@ def main():
                 reason = oracle["reason"]
                 expectation = oracle["kind"]
                 if expectation == "checked trap":
-                    allowed = {-signal.SIGILL, -signal.SIGTRAP, 128+signal.SIGILL, 128+signal.SIGTRAP}
+                    allowed = TRAP_STATUSES
                     ok = bool(execute and execute["rc"] in allowed and execute["stdout"] == "")
                 elif expectation == "execute":
                     ok = bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) ==
@@ -137,7 +156,7 @@ def main():
                 ok = build["rc"] == 2 and bool(build["stderr"]) and not image.exists()
                 expectation = "reject"
             elif case.get("stdout") == "trap\n" and case.get("rc") == 1:
-                allowed = {-signal.SIGILL, -signal.SIGTRAP, 128+signal.SIGILL, 128+signal.SIGTRAP}
+                allowed = TRAP_STATUSES
                 ok = bool(execute and execute["rc"] in allowed and execute["stdout"] == "")
                 expectation = "checked trap"
             else:
