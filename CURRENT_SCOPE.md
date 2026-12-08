@@ -1,5 +1,19 @@
 # Current verification scope
 
+## December 8 PR #101 completed sweep
+
+Candidate e4c6d7e passes strict master 57/57. Its complete local sweep is
+**1,653 PASS / 7 FAIL / 3 BLOCKED**, and its complete hosted sweep is
+**1,648 PASS / 12 FAIL / 3 BLOCKED**, each across 1,663 rows with no input drift.
+A complete sweep does not establish release acceptance: GitHub CI still fails.
+
+The current [audit summary](evidence/final-completion/current-validation/pr101-wrapup-20261208/README.md)
+and [target capability matrix](evidence/final-completion/current-validation/pr101-wrapup-20261208/TARGET_CAPABILITY_MATRIX.md)
+preserve the measured software/timing failures, missing native CET and eight-core
+qualification, absent TCC, local foreign-kernel limits, and retained
+MenuetOS/Windows Store builders. Matching remote platform evidence has its
+own exact compiler/image hashes and fixture scope.
+
 ## December 8 audit remediation: governing scope
 
 This amendment resolves the audit's R-CONFLICT rows. Historical sections below
