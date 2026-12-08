@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Rebuild both complete backend packs and the small installed cores, in lockstep.
+"""Rebuild complete backend packs and installed cores in lockstep.
 
-Every sub-batch rebuilds the x86-64 and ARM64 compilers from
-`tools/fast/native_core*.sov` and installs the *second* generation, because
-`bootstrap.sh` requires `shipped == gen1 == gen2 == gen3`.
-
-  seed -> g1 -> g2 ; install g2 ; bootstrap.sh proves the fixed point
+Each backend advances through a bounded self-hosted generation chain and installs only a byte-identical fixed point. The small host cores are then rebuilt against the refreshed pack hashes.
 
 The ARM64 compiler must be an AArch64 ELF and can only be built by an AArch64
 compiler running under qemu; feeding `native_core_arm64.sov` to the x86-64
@@ -40,7 +36,7 @@ def e_machine(path):
 
 def build(prefix, compiler, core, out, label):
     cmd = prefix + f'{compiler} {core} -o {out} --unsafe --allow-fs'
-    r = subprocess.run(cmd, shell=True, cwd=ROOT, capture_output=True)
+    r = subprocess.run(cmd, shell=True, cwd=ROOT, capture_output=True, timeout=120)
     if r.returncode != 0 or not Path(out).is_file():
         sys.stderr.write((r.stdout + r.stderr).decode(errors='replace')[-2000:])
         raise SystemExit(f'FAIL {label}')
@@ -50,20 +46,29 @@ def build(prefix, compiler, core, out, label):
 def chain(tag, core, shipped, want_machine, prefix):
     got = e_machine(shipped)
     if got != want_machine:
-        raise SystemExit(f'FAIL {tag}: {shipped} is not the expected ELF machine '
-                         f'(e_machine={got!r}, want {want_machine})')
-    tmp = Path(tempfile.mkdtemp(prefix=f'sov-{tag}-'))
+        raise SystemExit(f"FAIL {tag}: {shipped} is not the expected ELF machine "
+                         f"(e_machine={got!r}, want {want_machine})")
+    tmp = Path(tempfile.mkdtemp(prefix=f"sov-{tag}-"))
     try:
-        g1, g2 = tmp / 'g1', tmp / 'g2'
-        build(prefix, shipped, core, g1, f'{tag} gen1')
-        if e_machine(g1) != want_machine:
-            raise SystemExit(f'FAIL {tag}: gen1 has e_machine={e_machine(g1)!r}')
-        build(prefix, g1, core, g2, f'{tag} gen2')
-        if g1.read_bytes() != g2.read_bytes():
-            print(f'  note: {tag} gen1 != gen2 (source changed); installing gen2')
-        shutil.copyfile(g2, shipped)
+        current = Path(shipped)
+        stable = None
+        max_generations = 8
+        for generation in range(1, max_generations + 1):
+            out = tmp / f"gen{generation}"
+            build(prefix, current, core, out, f"{tag} gen{generation}")
+            machine = e_machine(out)
+            if machine != want_machine:
+                raise SystemExit(f"FAIL {tag}: gen{generation} has e_machine={machine!r}")
+            if out.read_bytes() == current.read_bytes():
+                stable = out
+                print(f"  {tag:<10} reached a byte-identical fixed point at generation {generation}")
+                break
+            current = out
+        if stable is None:
+            raise SystemExit(f"FAIL {tag}: no byte-identical fixed point within {max_generations} generations")
+        shutil.copyfile(stable, shipped)
         os.chmod(shipped, 0o755)
-        print(f'  {tag:<10} shipped <- gen2')
+        print(f"  {tag:<10} shipped <- verified fixed point")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from common import ROOT,pins,sha
+from runner_boundary import host as runner_host, disposition
 
 PY=sys.executable
 def plan():
@@ -235,7 +236,7 @@ def main():
     unknown=wanted-set(all_ids)
     if unknown:ap.error("unknown checks: "+",".join(sorted(unknown)))
     checks=[c for c in checks if c["id"] in wanted]
-    initial=pins();rows=[]
+    initial=pins();rows=[];runner=runner_host()
     initial_commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     started=datetime.datetime.now(datetime.timezone.utc).isoformat()
     with tempfile.TemporaryDirectory(prefix="sov-final-suite-") as td:
@@ -274,11 +275,12 @@ def main():
                 try:
                     # Exit 200 is reserved for a lock conflict; the test never ran.
                     p=subprocess.run(["flock","-E","200","-w","300","/tmp/sovren_wsl.lock","bash","-lc",shell],
-                                     cwd=ROOT,capture_output=True)
+                                     cwd=ROOT,capture_output=True,timeout=610)
                     if p.returncode==200:
                         lock_retries+=1
-                        print(f"WAIT {check['id']}: lock timed out; retry {lock_retries}",flush=True)
-                        continue
+                        if lock_retries < 3:
+                            print(f"WAIT {check['id']}: lock timed out; retry {lock_retries}/3",flush=True)
+                            continue
                     rc=p.returncode
                     log=(p.stdout+p.stderr).decode(errors="replace").replace(td,"<scratch>")
                 except (OSError,subprocess.TimeoutExpired) as exc:
@@ -294,14 +296,21 @@ def main():
             if check.get("fleet"):
                 fleet=payload.get("rows",[]) if payload else []
                 passed=passed and len(fleet)==1 and fleet[0]["emit"]=="yes"
-            row=dict(id=check["id"],passed=passed,rc=rc,seconds=round(time.monotonic()-t0,4),
+            measured_passed=passed
+            status,reason=disposition(check["id"],payload,measured_passed,runner)
+            if rc == 200:
+                status,reason="BLOCKED","Verification lock unavailable after three bounded waits; check did not execute"
+            passed=status == "PASS"
+            row=dict(id=check["id"],passed=passed,status=status,boundary_note=reason,
+                     measurement_passed=measured_passed,rc=rc,seconds=round(time.monotonic()-t0,4),
                      command=check["command"],tail=log.splitlines()[-16:],lock_retries=lock_retries)
             row.update({key:check[key] for key in ("vector_count","vector_population") if key in check})
             if payload is not None:
                 # Evidence is retained as audit output only; never an input to a test.
                 row["evidence"]=payload
             rows.append(row)
-            print(f"{i+1}/{len(checks)} {'PASS' if passed else 'FAIL'} {check['id']} {row['seconds']:.2f}s",flush=True)
+            print(f"{i+1}/{len(checks)} {status} {check['id']} {row['seconds']:.2f}s",flush=True)
+            if reason:print("  "+reason,flush=True)
             if not passed:
                 for line in row["tail"][-3:]:print("  "+line,flush=True)
             import shutil
@@ -318,9 +327,10 @@ def main():
             doc=dict(schema=1,started_utc=started,input_sha256=initial,input_drift=drift,
                      complete_sweep=not a.only and len(rows)==len(checks) and not drift,required_checks=all_ids,
                      passed=sum(r["passed"] for r in rows),total=len(rows),checks=rows,
+                     runner=runner,status_counts={s:sum(r["status"]==s for r in rows) for s in ("PASS","FAIL","BLOCKED","UNVERIFIED")},
                      pass_all=len(rows)==len(all_ids) and all(r["passed"] for r in rows) and final==initial,
-                     guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,
-                                     timeout_seconds=15,kill_grace_seconds=2,vm_kib=1048576,
+                     guardrails=dict(lock="/tmp/sovren_wsl.lock",lock_wait_seconds=300,max_lock_attempts=3,
+                                     timeout_seconds=300,kill_grace_seconds=2,vm_kib=1048576,
                                      result_cache=False,python_sigterm_cleanup=True),git_commit=initial_commit)
             if drift:
                 doc["aborted_reason"]=input_error or "verification inputs changed during the sweep"

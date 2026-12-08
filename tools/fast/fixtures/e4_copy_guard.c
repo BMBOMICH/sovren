@@ -28,7 +28,7 @@ int main(void){
  }
  munmap(a,12288);munmap(b,12288);
  for(int off=0;off<32;off++)for(int tail=0;tail<4;tail++){
-  size_t n=1048576+tail,span=((n+8191)/4096)*4096;
+  size_t n=4194304+tail,span=((n+8191)/4096)*4096;
   a=mmap(0,span+8192,0,0x22,-1,0);b=mmap(0,span+8192,0,0x22,-1,0);
   if(a==(void*)-1||b==(void*)-1||mprotect(a+4096,span,3)||mprotect(b+4096,span,3))return 7;
   unsigned char *src=a+4096+span-n,*dst=b+4096+off;
@@ -38,12 +38,12 @@ int main(void){
   if(dst[n]!=0xa7)return 10;
   munmap(a,span+8192);munmap(b,span+8192);count++;
  }
- // Complete and partial two-page groups at every cache-line alignment,
+ // Complete and partial page groups at every cache-line alignment,
  // with source and destination independently ending at an inaccessible page.
  const size_t tails[]={0,1,31,63,64,127,128,4095,4096,4097,8191,8192,8193,16383};
  for(int side=0;side<2;side++)for(int off=0;off<64;off++)
  for(size_t ti=0;ti<sizeof(tails)/sizeof(tails[0]);ti++){
-  size_t n=1048576+tails[ti],span=((n+8191)/4096)*4096;
+  size_t n=4194304+tails[ti],span=((n+8191)/4096)*4096;
   a=mmap(0,span+8192,0,0x22,-1,0);b=mmap(0,span+8192,0,0x22,-1,0);
   if(a==(void*)-1||b==(void*)-1||mprotect(a+4096,span,3)||mprotect(b+4096,span,3))return 13;
   unsigned char *src=a+4096+(side?off:span-n),*dst=b+4096+(side?span-n:off);
@@ -56,7 +56,7 @@ int main(void){
  }
  // Large forward overlap must keep stream order even at page-sized offsets.
  for(int delta=1;delta<=8192;delta*=2){
-  size_t n=1024*1024+384, len=n+(size_t)delta;
+  size_t n=4*1024*1024+384, len=n+(size_t)delta;
   unsigned char *data=malloc(len),*want=malloc(len);
   if(!data||!want)return 11;
   for(size_t i=0;i<len;i++)data[i]=want[i]=(unsigned char)((i*13+i/4093)%251);

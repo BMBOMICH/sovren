@@ -76,12 +76,17 @@ main:
   # Real root-owned installation and an ordinary uid; do not substitute a
   # privileged read lease for the unprivileged fallback being qualified.
   if os.geteuid()==0:
-   isolated=t/'install';isolated.mkdir();out=t/'user-output';out.mkdir();out.chmod(0o777)
-   for rel in [dp.HOSTS['linux-x64'],'compilers/drivers/index.json','compilers/drivers/'+dp.BACKENDS['linux-x64'],'tools/fast/rt.sov','library/sys.sov']:
-    dest=isolated/rel;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/rel,dest)
-   p=run(['setpriv','--reuid=65534','--regid=65534','--clear-groups',isolated/dp.HOSTS['linux-x64'],fixture,'-o',out/'zero'],cwd=isolated,preexec_fn=bounded)
-   assert p.returncode==0,p.stderr
-   report['unprivileged_install']=dict(uid=65534,pack_uid=0,limit_bytes=1048576,returncode=p.returncode,output_sha256=sha(out/'zero'))
+   # The coordinator's TMPDIR has private ancestors. Give uid 65534 a
+   # genuinely traversable installation, without changing their permissions.
+   with tempfile.TemporaryDirectory(prefix='sov-driver-user-',dir='/tmp') as user_temp:
+    public=Path(user_temp);public.chmod(0o755)
+    isolated=public/'install';isolated.mkdir();out=public/'user-output';out.mkdir();out.chmod(0o777)
+    user_fixture=public/'zero.sov';user_fixture.write_text(fixture.read_text())
+    for rel in [dp.HOSTS['linux-x64'],'compilers/drivers/index.json','compilers/drivers/'+dp.BACKENDS['linux-x64'],'tools/fast/rt.sov','library/sys.sov']:
+     dest=isolated/rel;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/rel,dest)
+    p=run(['setpriv','--reuid=65534','--regid=65534','--clear-groups',isolated/dp.HOSTS['linux-x64'],user_fixture,'-o',out/'zero'],cwd=isolated,preexec_fn=bounded)
+    assert p.returncode==0,p.stderr
+    report['unprivileged_install']=dict(uid=65534,pack_uid=0,limit_bytes=1048576,returncode=p.returncode,output_sha256=sha(out/'zero'))
   # A backend/user program installs ordinary policy after loader detach.
   program=t/'ordinary.sov';program.write_text('# unsafe-module\nmain:\n  print syscall(101,0,0,0,0,0,0)\n  return 7\n')
   p=run(['strace','-o',t/'run.trace','-e','trace=fcntl,ptrace,wait4','-e','inject=fcntl:error=EACCES:when=1',core,'run',program,'--unsafe'],cwd=ROOT,preexec_fn=bounded)

@@ -1,9 +1,25 @@
 # Final completion evidence
 
-Scope: PR #100 completion handoff on branch `agent/full-completion`.
-The December 8 entry below supersedes earlier current-status summaries.
+Scope: PR #101 audit remediation on branch `fix/audit-blockers-20261208`.
+The PR #101 receipt below supersedes the earlier current-status summaries.
 Revisions are recorded honestly; **no gate is waived, no row is relabeled, and
 no tag, Release, signing, attestation, upload or publication exists**.
+
+## December 8 PR #101 final verification receipts
+
+Candidate e4c6d7e passes strict master 57/57; E4 copy is 29.606222 ms against
+the unchanged 30.0 ms ceiling. The complete local cold sweep is
+**1,653 PASS / 7 FAIL / 3 BLOCKED across 1,663 rows**, with no input drift.
+The complete GitHub cold sweep is **1,648 PASS / 12 FAIL / 3 BLOCKED**.
+GitHub Actions is not green; merge and Desktop synchronization are not complete.
+
+The [final audit receipt](current-validation/pr101-wrapup-20261208/README.md)
+retains both full sweeps, exact failure diagnostics and 33 platform receipts.
+The [39-target capability matrix](current-validation/pr101-wrapup-20261208/TARGET_CAPABILITY_MATRIX.md)
+records 37 current-source promotions and two retained builders. It keeps
+registration, format inspection, load, execution, native kernel and native ISA
+qualification separate. The protected legacy ARM64 hash is unchanged.
+No threshold was weakened in this wrap-up.
 
 ## December 8 PR #100 completion handoff
 

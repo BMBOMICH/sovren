@@ -1057,6 +1057,8 @@ ir_n: 0
 ir_cpool: 0
 ir_cgen: 0
 ir_cshared: 0
+ir_cpool_task: 0
+ir_cpool_parallel: 0
 ir_fn_start: 0
 ir_over: 0
 ir_fail: 0
@@ -1271,28 +1273,41 @@ ir_side_add v:
     ir_side_n: ir_side_n + 1
     return irr_o
 # A constant: inline when it fits the operand field, else in the side table.
-# Reuse integer literal values within this task only. Exact constants are
-# pure and the close pass puts their definitions in the entry block before
-# any original body row. The direct-mapped table is only a bounded shortcut;
-# a collision keeps ordinary fresh values, never an approximate answer.
+# Reuse integer literal values only within their stable task identity.
+# Exact constants are pure and the close pass puts their definitions in the
+# entry block before any original body row. A collision keeps fresh values.
 ir_const_seen v:
   unsafe:
-    if task_id is 0 or NOOPT is 1
+    # Worker-eligible large tasks retain serial/worker-identical literal ids.
+    # Their lexical proof and size facts already exist before task parsing.
+    if task_id is not 0 and ir_cpool_task is not task_id
+      ir_cpool_task: task_id
+      ir_cpool_parallel: 0
+      if task_id < p3_dce_n
+        ir_cpool_facts: peek_i64(arena + DCE_HASH,task_id * 32 + 16)
+        if band(ir_cpool_facts,1048576) is 0
+          if band(bshr(ir_cpool_facts,21),511) >= 256
+            ir_cpool_parallel: 1
+    if ir_cpool_parallel is 1
+      return 0 - 1
+    # Small tasks retain their canonical IR shapes; share literals only after
+    # the task has enough body rows for pooling to amortize the extra entry work.
+    if task_id is 0 or NOOPT is 1 or ir_n - ir_fn_start < 2048
       return 0 - 1
     if ir_cpool is 0
       ir_cpool: p3_initial(24576)
     ics_slot: ir_cpool + band(bxor(v,bshr(v,10)),1023) * 24
-    if peek_i64(ics_slot,0) is ir_cgen and peek_i64(ics_slot,8) is v
+    if peek_i64(ics_slot,0) is task_id and peek_i64(ics_slot,8) is v
       ir_cur: peek_i64(ics_slot,16)
       ir_cshared: 1
       return ir_cur
     return 0 - 1
 ir_const_note v id:
   unsafe:
-    if task_id is 0 or NOOPT is 1 or id < 0
+    if task_id is 0 or NOOPT is 1 or ir_cpool_parallel is 1 or ir_n - ir_fn_start < 2048 or ir_cpool is 0 or id < 0
       return id
     ics_slot: ir_cpool + band(bxor(v,bshr(v,10)),1023) * 24
-    poke_i64(ics_slot,0,ir_cgen)
+    poke_i64(ics_slot,0,task_id)
     poke_i64(ics_slot,8,v)
     poke_i64(ics_slot,16,id)
     return id
@@ -2207,7 +2222,7 @@ p3_file_room:
     if exp_nf < P3_FILECAP and exp_sp < P3_FILECAP
       return 0
     p3f_cap: P3_FILECAP * 2
-    fpath_tab: p3_region(fpath_tab,P3_FILECAP * 320,p3f_cap * 320)
+    fpath_tab: p3_region(fpath_tab,P3_FILECAP * 4096,p3f_cap * 4096)
     fptr_tab: p3_region(fptr_tab,P3_FILECAP * 8,p3f_cap * 8)
     flen_tab: p3_region(flen_tab,P3_FILECAP * 8,p3f_cap * 8)
     frame_mod: p3_region(frame_mod,P3_FILECAP * 4,p3f_cap * 4)
@@ -2312,7 +2327,7 @@ p3_source_copy file at n out:
     n: n - p3sc_head
     p3sc_full: n / 4096 * 4096
     if p3sc_full > 0
-      p3sc_fd: syscall(257,0 - 100,fpath_tab + file * 320,0,0,0,0)
+      p3sc_fd: syscall(257,0 - 100,fpath_tab + file * 4096,0,0,0,0)
       if p3sc_fd < 0
         bad: 42
         return out
@@ -2344,7 +2359,7 @@ p3_heap_add fi:
     as long as p3q_i > 0
       p3q_p: (p3q_i - 1) / 2
       p3q_v: peek_i32(p3_heap,p3q_p * 4)
-      if path_lt(fpath_tab + fi * 320,fpath_tab + p3q_v * 320) is 0
+      if path_lt(fpath_tab + fi * 4096,fpath_tab + p3q_v * 4096) is 0
         leave
       poke_i32(p3_heap,p3q_i * 4,p3q_v)
       p3q_i: p3q_p
@@ -2361,10 +2376,10 @@ p3_heap_pop:
       if p3q_c + 1 < p3_heapn
         p3q_a: peek_i32(p3_heap,p3q_c * 4)
         p3q_b: peek_i32(p3_heap,(p3q_c + 1) * 4)
-        if path_lt(fpath_tab + p3q_b * 320,fpath_tab + p3q_a * 320) is 1
+        if path_lt(fpath_tab + p3q_b * 4096,fpath_tab + p3q_a * 4096) is 1
           p3q_c: p3q_c + 1
       p3q_a: peek_i32(p3_heap,p3q_c * 4)
-      if path_lt(fpath_tab + p3q_a * 320,fpath_tab + p3q_v * 320) is 0
+      if path_lt(fpath_tab + p3q_a * 4096,fpath_tab + p3q_v * 4096) is 0
         leave
       poke_i32(p3_heap,p3q_i * 4,p3q_a)
       p3q_i: p3q_c
@@ -2506,7 +2521,7 @@ core_init:
     cyc_n: 0
     src_out: arena + OUT_AT
     fbuf_tab: arena + FBUF
-    fpath_tab: arena + FPATH
+    fpath_tab: p3_region(0,0,P3_FILECAP * 4096)
     fptr_tab: arena + FPTR
     flen_tab: arena + FLEN
     stk_f: arena + STK_F
@@ -4090,7 +4105,7 @@ cat_lit lit n dst st:
 file_of p dst st:
   unsafe:
     i: 0
-    as long as i < 300
+    as long as st + i < 4095
       c: peek_byte(p,i)
       if c is 0 
            leave
@@ -4106,6 +4121,9 @@ file_of p dst st:
            leave
       poke_byte(dst,st + i,c)
       i: i + 1
+    if st + i >= 4095
+      bad: 42
+      return 0
     poke_byte(dst,st + i,0)
     return st + i
 # Column-0 line header rule: a ':' with no space before it makes the line a
@@ -4614,7 +4632,7 @@ mod_base p dst st:
 path_lt a b:
   unsafe:
     i: 0
-    as long as i < 320
+    as long as i < 4096
       x: peek_byte(a,i)
       y: peek_byte(b,i)
       if x < y
@@ -4714,7 +4732,7 @@ canonical_modules:
               p3m_read: peek_i64(flen_tab,p3m_file * 8)
               p3m_view: peek_i64(fptr_tab,p3m_file * 8)
             if not
-              p3m_read: load_module(fpath_tab + p3m_file * 320,p3m_file)
+              p3m_read: load_module(fpath_tab + p3m_file * 4096,p3m_file)
               if p3m_read is not peek_i64(flen_tab,p3m_file * 8)
                 bad: 42
                 return 0
@@ -4793,7 +4811,7 @@ module_fwd_target tb n tp:
     if seen is 0
       return 0
     pn: path_len(libprefix)
-    if ns1 <= ns0 or pn + ns1 - ns0 + 4 >= 320
+    if ns1 <= ns0 or pn + ns1 - ns0 + 4 >= 4096
       return 0
     st: cat_lit(libprefix,pn,tp,0)
     j: ns0
@@ -4836,16 +4854,16 @@ fwd_chain tp:
     as long as bad is 0
       p3fw_i: 0
       as long as p3fw_i < p3fw_n
-        if streq(tp,p3fw_seen + p3fw_i * 320) is 1
+        if streq(tp,p3fw_seen + p3fw_i * 4096) is 1
           bad: 62
           leave
         p3fw_i: p3fw_i + 1
       if bad is not 0
         leave
-      if (p3fw_n + 1) * 320 > p3fw_cap
+      if (p3fw_n + 1) * 4096 > p3fw_cap
         p3fw_seen: p3_region(p3fw_seen,p3fw_cap,p3fw_cap * 2)
         p3fw_cap: p3fw_cap * 2
-      cpyn(tp,p3fw_seen + p3fw_n * 320,320)
+      cpyn(tp,p3fw_seen + p3fw_n * 4096,4096)
       p3fw_n: p3fw_n + 1
       if fwd_once(tp) is 0
         leave
@@ -4903,7 +4921,7 @@ p3_path_find path:
       p3pf_id: peek_i32(p3_pathhash,p3pf_s * 4)
       if p3pf_id is 0
         return 0 - 1
-      if streq(path,fpath_tab + (p3pf_id - 1) * 320) is 1
+      if streq(path,fpath_tab + (p3pf_id - 1) * 4096) is 1
         return p3pf_id - 1
       p3pf_s: band(p3pf_s + 1,P3_PATHMASK)
     return 0 - 1
@@ -4914,7 +4932,7 @@ p3_path_add fi:
       p3pa_new: p3_region(0,0,(p3pa_mask + 1) * 4)
       p3pa_i: 0
       as long as p3pa_i < exp_nf
-        p3pa_path: fpath_tab + p3pa_i * 320
+        p3pa_path: fpath_tab + p3pa_i * 4096
         p3pa_s: band(p3_id_hash(p3pa_path,path_len(p3pa_path)),p3pa_mask)
         as long as peek_i32(p3pa_new,p3pa_s * 4) is not 0
           p3pa_s: band(p3pa_s + 1,p3pa_mask)
@@ -4923,7 +4941,7 @@ p3_path_add fi:
       syscall(11,p3_pathhash,(P3_PATHMASK + 1) * 4,0,0,0,0)
       p3_pathhash: p3pa_new
       P3_PATHMASK: p3pa_mask
-    p3pa_path: fpath_tab + fi * 320
+    p3pa_path: fpath_tab + fi * 4096
     p3pa_s: band(p3_id_hash(p3pa_path,path_len(p3pa_path)),P3_PATHMASK)
     as long as peek_i32(p3_pathhash,p3pa_s * 4) is not 0
       if peek_i32(p3_pathhash,p3pa_s * 4) is fi + 1
@@ -4937,7 +4955,7 @@ expand root bn:
     # Canonical emission later maps one span's file at a time and creates the
     # single source view consumed by the existing multi-pass frontend.
     p3_stream: 1
-    cpyn(in_path, fpath_tab, 300)
+    cpyn(in_path, fpath_tab, 4096)
     poke_i64(fptr_tab,0,root)
     poke_i64(flen_tab,0,bn)
     exp_nf: 0
@@ -5052,13 +5070,13 @@ expand root bn:
             name_end: name_end + 1
           if hit is not 0
             p3_file_room()
-            tp: fpath_tab + exp_nf * 320
+            tp: fpath_tab + exp_nf * 4096
             if hit is 1
               if peek_byte(bp,ns) is 47 
                    st: file_of(bp + ns,tp,0)
                    poke_byte(tp,st,0)
               if not
-                d: dir_of(fpath_tab + fi * 320, path_len(fpath_tab + fi * 320), tp)
+                d: dir_of(fpath_tab + fi * 4096, path_len(fpath_tab + fi * 4096), tp)
                 st: file_of(bp + ns, tp, d)
                 poke_byte(tp,st,0)
             if hit is 2
@@ -5069,8 +5087,8 @@ expand root bn:
               st: cat_lit(libsuffix, 8, tp, st)
               poke_byte(tp,st,0)
             if hit is 3
-              st: dir_of(fpath_tab + fi * 320,path_len(fpath_tab + fi * 320),tp)
-              if st + name_end - ns + 5 >= 320
+              st: dir_of(fpath_tab + fi * 4096,path_len(fpath_tab + fi * 4096),tp)
+              if st + name_end - ns + 5 >= 4096
                 bad: 42
                 return 0
               st: file_of(bp + ns,tp,st)
@@ -29958,7 +29976,7 @@ native_init_installed table:
       return 0
     if peek_i64(table,0) is not 3555676654224297806
       return 0
-    if peek_i64(table,8) is not 1905 or peek_i64(table,16) is not 1039
+    if peek_i64(table,8) is not 1906 or peek_i64(table,16) is not 1039
       return 0
     ni_limit: peek_i64(table,24)
     if ni_limit < 40 or ni_limit > 1048576
@@ -29975,7 +29993,7 @@ native_init_installed table:
     dummy: native_span_reset()
     ni_at: 40
     ni_i: 0
-    as long as ni_i < 1905
+    as long as ni_i < 1906
       if ni_at >= ni_limit
         return 0
       ni_nn: peek_byte(table,ni_at)
@@ -30040,7 +30058,7 @@ native_install_ok:
     # has its exact source body. A partial or edited compiler keeps its seed
     # and emits only the implementations that pass their individual guards.
     ni_i: 0
-    as long as ni_i < 1905
+    as long as ni_i < 1906
       ni_row: arena + 880640 + ni_i * 64
       ni_skip: 0
       if peek_i64(ni_row,8) is 11
@@ -30064,13 +30082,13 @@ native_install_emit:
     ni_table: clen
     p3_code_room(1048576)
     poke_i64(code,clen,3555676654224297806)
-    poke_i64(code,clen + 8,1905)
+    poke_i64(code,clen + 8,1906)
     poke_i64(code,clen + 16,native_count)
     poke_i64(code,clen + 24,0)
     poke_i64(code,clen + 32,native_version)
     clen: clen + 40
     ni_i: 0
-    as long as ni_i < 1905
+    as long as ni_i < 1906
       ni_row: arena + 880640 + ni_i * 64
       ni_nn: peek_i64(ni_row,8)
       poke_byte(code,clen,ni_nn)
@@ -30093,8 +30111,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,625641)
-          poke_i64(code,ni_meta_out + 5,1475987001472637060)
+          poke_i32(code,ni_meta_out + 1,626057)
+          poke_i64(code,ni_meta_out + 5,8186994563080718913)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0
@@ -32037,6 +32055,7 @@ emit_hw:
     hw_avx_cap_addr: clen
     dummy: emit_hex("f30f1efa5331c00fa283f8077239b8010000000fa281e10000001c81f90000001c752431c90f01d083e00683f8067517b80700000031c90fa2f7c3200000000f95c00fb6c05bc331c05bc3",75)
     return 0
+
 emit_reduce:
   unsafe:
     vr_base: clen
@@ -32051,8 +32070,9 @@ emit_reduce:
 emit_find:
   unsafe:
     vfd_addr: clen
-    dummy: emit_hex("4531c04885f67e7e4883fe207256c5f96ec2c4e27d78c04883fe407228c4a17d740c07c4a17d74540720c5fdd7c1c57dd7ca49c1e1204c09c8753c4983c0404883ee40ebd24883fe207216c4a17d740c07c5fdd7c185c0751e4983c0204883ee20c5f8774885f6741d42381407741349ffc048ffceebed480fbcc04c01c0c5f877c34c89c0c348c7c0ffffffffc3",142)
+    dummy: emit_hex("48c7c0ffffffff4885f60f8e86000000660f6ec2c4e27d78c04531c04883fe20725d89f981e1ff0f000081f9e00f00007729c5fe6f0fc5f574c8c5fdd7c985c9750e4883c7204983c0204883ee20ebcc0fbcc94c89c04801c8eb3b4885f6743689f981e1ff0f000081f9e00f000076ac3817741f48ffc749ffc048ffceebdc4885f674123817740b48ffc749ffc048ffceebec4c89c0c5f877c3",154)
     return 0
+
 emit_text_find:
   unsafe:
     vmm_addr: clen
@@ -32146,8 +32166,8 @@ emit_vset:
 emit_copy:
   unsafe:
     vcp_addr: clen
-    dummy: emit_hex("4889f84885d20f8e6c0100004881fa000010000f82ea0000004839f773114889f14829f94839d10f82d6000000eb0f4889f94829f14839d10f82c500000089f9f7d983e13f4829caf3a44989d04981e000e0ffffb900100000c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fde707c5fde74f20c5fde75740c5fde75f60c5fe6f8600100000c5fe6f8e20100000c5fe6f9640100000c5fe6f9e60100000c5fde78700100000c5fde78f20100000c5fde79740100000c5fde79f601000004881c6800000004881c78000000081e98000000075844881c6001000004881c7001000004981e8002000000f8564ffffff0faef84881e2ff1f00004889d1f3a4c5",256)
-    dummy: emit_hex("f877c34881fa000100007244c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fe7f07c5fe7f4f20c5fe7f5740c5fe7f5f604881c6800000004881c7800000004881ea800000004881fa8000000073bc4883fa20721ac5fe6f06c5fe7f074883c6204883c7204883ea204883fa2073e6c5f8774889d1f3a4c3",121)
+    dummy: emit_hex("4889f84885d20f8e7e0100004881fa000040000f82fc0000004839f773114889f14829f94839d10f82e8000000eb0f4889f94829f14839d10f82d700000089f9f7d983e13f4829caf3a44989d04981e000f0ffffb9001000000f188e000200000f188e400200000f188e800200000f188ec0020000c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fde707c5fde74f20c5fde75740c5fde75f60c5fe6f8680000000c5fe6f8ea0000000c5fe6f96c0000000c5fe6f9ee0000000c5fde78780000000c5fde78fa0000000c5fde797c0000000c5fde79fe00000004881c6000100004881c70001000081e9000100000f8564ffffff4981e8001000000f8552ff",256)
+    dummy: emit_hex("ffff0faef84881e2ff0f00004889d1f3a4c5f877c34881fa000100007244c5fe6f06c5fe6f4e20c5fe6f5640c5fe6f5e60c5fe7f07c5fe7f4f20c5fe7f5740c5fe7f5f604881c6800000004881c7800000004881ea800000004881fa8000000073bc4883fa20721ac5fe6f06c5fe7f074883c6204883c7204883ea204883fa2073e6c5f8774889d1f3a4c3",139)
     return 0
 
 emit_veq:
@@ -32156,7 +32176,6 @@ emit_veq:
     dummy: emit_hex("4839f70f8488000000c5e5efdb89f981e1ff0f000081f9e00f0000774c89f181e1ff0f000081f9e00f0000773cc5fe6f07c5fe6f0ec5f574d0c5fd74c3c5fdd7caf7d1c5fdd7d085d2741085c974420fbcd20fbcc939d17632eb3685c9752c4883c7204883c620eba40fb60f0fb61639d1751885c9741a48ffc748ffc689f981e1ff0f000085c975e0eb82c5f87731c0c3c5f877b801000000c3",154)
     return 0
 
-# three AVX2 arguments: rdi = arg1, rsi = arg2, rdx = arg3
 simd2 t:
   unsafe:
     hi: 1
@@ -33349,7 +33368,7 @@ flush_image out csz dsz:
         return 1
       oi: 0
       as long as oi < exp_nf
-        if same_input_inode(out,fpath_tab + oi * 320) is 1
+        if same_input_inode(out,fpath_tab + oi * 4096) is 1
           return 1
         oi: oi + 1
     tp: arena + TEMPBUF
@@ -33541,7 +33560,7 @@ diag_remap at:
       return 0
     file: peek_i64(row,16)
     original: peek_i64(row,24) + at - start
-    path: fpath_tab + file * 320
+    path: fpath_tab + file * 4096
     fd: syscall(257,0 - 100,path,0,0,0,0)
     if fd < 0
       return 0
@@ -33832,7 +33851,7 @@ p3_diag_owner rank out:
   unsafe:
     if rank >= 0 and rank < exp_nf
       p3do_fi: peek_i32(mod_order,rank * 4)
-      p3do_path: fpath_tab + p3do_fi * 320
+      p3do_path: fpath_tab + p3do_fi * 4096
       return copy_str(p3do_path,path_len(p3do_path),out)
     if rank is 4294967294
       return copy_str(rtpath,path_len(rtpath),out)

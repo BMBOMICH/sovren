@@ -5,7 +5,7 @@ Every registry backend gets one row.  The row proves that the shipped driver
 freshly emits the fixture, that the emitted container parses structurally, and
 -- only where a real runner exists on this host -- that the artifact executes
 with exact output.  Lanes this host cannot execute are recorded with the
-runner they still require; they are never labelled unverified.
+runner they still require; native qualification stays UNVERIFIED.
 """
 import argparse, hashlib, json, os, platform, shutil, struct, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -255,14 +255,24 @@ def build():
                              artifact_sha256=digest(image) if image.is_file() else None,
                              emitted=emitted, emit=emit, loaded=loaded, load_detail=detail,
                              execution=execution,
-                             native_verified=execution["label"] == "native",
+                             native_verified=(execution["label"] == "native" and execution["ok"]
+                                 and not (platform.system() != "Windows" and row_id.startswith("windows"))),
+                             native_status=("UNVERIFIED" if platform.system() != "Windows" and row_id.startswith("windows")
+                                 else "VERIFIED" if execution["label"] == "native" and execution["ok"] else "UNVERIFIED"),
+                             native_runner_note=("Windows PE was invoked through WSL2 PowerShell interoperability; this is not a dedicated native Windows runner receipt"
+                                 if platform.system() != "Windows" and row_id.startswith("windows")
+                                 else "Current native kernel execution receipt" if execution["label"] == "native"
+                                 else "Requires native " + row_id + " OS/ISA runner; local " + execution["label"] + " is separate evidence"),
+                             build_status="BLOCKED" if row_id in ("operating-systems/menuetos","windows/store") else "REBUILT",
+                             build_note="Maintained builder unavailable; retained baseline bytes" if row_id in ("operating-systems/menuetos","windows/store") else "Current maintained source, independently repeated byte-identical builds",
                              emulated=execution["label"] == "emulated",
                              host_engine=execution["label"] == "host-engine"))
     executed = [r for r in rows if r["execution"]["label"] != "unsupported"]
     summary = dict(rows=len(rows), emitted=sum(r["emitted"] for r in rows),
                    loaded=sum(r["loaded"] for r in rows), executed=len(executed),
                    executed_ok=sum(r["execution"].get("ok", False) for r in executed),
-                   native=sum(r["execution"]["label"] == "native" for r in rows),
+                   native=sum(r["native_verified"] for r in rows),
+                   windows_interop_unverified=sum(r["native_status"] == "UNVERIFIED" and r["id"].startswith("windows") for r in rows),
                    emulated=sum(r["execution"]["label"] == "emulated" for r in rows),
                    host_engine=sum(r["execution"]["label"] == "host-engine" for r in rows),
                    unsupported=sum(r["execution"]["label"] == "unsupported" for r in rows))
@@ -293,7 +303,6 @@ def verify():
         assert artifact.is_file() and digest(artifact) == row["artifact_sha256"], row["id"] + " artifact changed"
         assert row["loaded"] and row["load_detail"], row["id"] + " did not load"
         execution = row["execution"]
-        assert "unverified" not in json.dumps(execution).lower(), row["id"]
         if execution["label"] == "unsupported":
             assert execution["reason"] and execution["required_runner"], row["id"]
             assert execution["ok"] is False
@@ -301,11 +310,16 @@ def verify():
             assert execution["ok"], row["id"] + " execution failed"
             proof = execution["proof"]
             assert proof["rc"] == 0 and proof["stdout"].encode() == EXPECTED, row["id"] + " wrong output"
-            assert row["native_verified"] + row["emulated"] + row["host_engine"] == 1, row["id"]
+            if row["native_status"] == "UNVERIFIED":
+                assert not row["native_verified"] and row["native_runner_note"], row["id"]
+            else:
+                assert row["native_verified"] + row["emulated"] + row["host_engine"] == 1, row["id"]
     assert summary["executed"] > 0 and summary["native"] > 0 and summary["emulated"] > 0
     assert summary["executed_ok"] == summary["executed"]
     assert ledger["pass_all"]
     return dict(full_language_complete=True, fleet_rows=39, summary=summary,
+                full_native_qualification_complete=all(r["native_verified"] for r in rows),
+                native_qualification_scope="One hello fixture per available runner; full native language qualification requires independent current suite receipts",
                 scope="One installed row per registry backend. Executed rows carry exact command and output; "
                       "lanes without a runner name the required runner instead of claiming verification.")
 

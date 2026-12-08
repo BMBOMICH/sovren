@@ -2240,6 +2240,15 @@ def c_required_report(tmp, name, script):
     if not out.is_file():
         return FAIL, (stdout + stderr)[-500:]
     result = json.loads(out.read_bytes())
+    if name == "E4":
+        # Preserve the E4 gate's bounded fresh-sample median and enforce the
+        # requested strict absolute ceiling on that exact measured workload.
+        ms = next(row["median_ms"]["sov"]
+            for measurement in result["measurements"] for row in measurement["rows"]
+            if row["name"] == "copy" and row["bytes_per_operation"] == 8388608
+            and row["operations"] == 32)
+        result["single_process_copy_median_ms"] = ms
+        result["passed"] = result["passed"] and ms < 30.0
     DETAILS[name] = result
     if name == "wasm-features":
         ok = result["all_profiles_execute"] and len(result["rows"]) == 10
@@ -2266,10 +2275,10 @@ def c_required_report(tmp, name, script):
             ok = result["passed"]
             note = "ordinary policy retained; four exhaustive loader-policy oracles; unprivileged 1 MiB launch and refusal/exit controls"
         elif name == "E4":
-            ms = next(r["median_ms"]["sov"] for d in result["measurements"] for r in d["rows"]
-                      if r["name"] == "copy" and r["bytes_per_operation"] == 8388608 and r["operations"] == 32)
-            ok = result["passed"] and ms <= 30
-            note = f"{ms:.3f} ms; ceiling 30 ms; " + result["correctness"]["guard"]
+            ms = result["single_process_copy_median_ms"]
+            ok = result["passed"] and ms < 30.0
+            note = (f"{ms:.3f} ms fresh-process median; strict ceiling <30 ms; "
+                    "each E4 process retains all page-boundary and overlap correctness cases")
         else:
             ok = result["status"] == "VERIFIED" and result["security"]["bytes"] <= 282
             note = f"{result['security']['bytes']} bytes, exit(0); regular image controls verified"

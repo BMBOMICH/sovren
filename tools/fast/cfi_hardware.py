@@ -89,6 +89,11 @@ def main():
     result.update(mode="emulated" if emulated["passed"] else "native",
                   emulated=emulated,
                   passed=result.get("hardware_ibt_enforced") is True or emulated["passed"])
+    # Architectural emulation is useful, but it never certifies native CET.
+    result['native_passed']=result.get('hardware_ibt_enforced') is True
+    result['native_status']=('VERIFIED' if result['native_passed'] else
+        'BLOCKED' if result.get('probe',{}).get('cpu_ibt') == 0 else 'UNVERIFIED')
+    result['native_runner_note']='Requires CET-capable CPU and native kernel enforcement; emulated observations remain separate'
     if args.output:args.output.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result),flush=True)
     return 0 if result['passed'] else 1

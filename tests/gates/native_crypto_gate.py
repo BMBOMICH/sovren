@@ -11,24 +11,31 @@ def run(args):
     p=subprocess.run(list(map(str,args)),capture_output=True,timeout=12)
     assert p.returncode==0,(args,p.stderr.decode());return p.stdout
 def audit(elf,prefix):
-    dis=run([prefix+'objdump','-d',elf]).decode()
-    symbols=run([prefix+'nm','-n','-S','--defined-only',elf]).decode()
+    # One bounded binutils process supplies both symbols and instructions.
+    # CI previously stalled in a second nm invocation before comparing bytes.
+    dis=run([prefix+'objdump','-t','-d',elf]).decode()
     # Decode each disassembly row once. Retain every symbol/instruction check
     # without rescanning and reparsing the complete dump for each function.
     decoded=[]
     for row in dis.splitlines():
         m=re.match(r'\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,8}\s+)+(.+)',row)
         if m:decoded.append((int(m[1],16),m[2]))
-    for line in symbols.splitlines():
+    audited=0
+    for line in dis.splitlines():
         fields=line.split()
-        if len(fields)!=4 or fields[2] not in ['t','T']:continue
-        start,size=int(fields[0],16),int(fields[1],16);name=fields[3]
+        if '.text' not in fields or not re.fullmatch(r'[0-9a-f]+', fields[0]):continue
+        section=fields.index('.text')
+        if len(fields)<section+3:continue
+        start,size=int(fields[0],16),int(fields[section+1],16);name=fields[-1]
+        if not size:continue
+        audited+=1
         inst=[text for address,text in decoded if start<=address<start+size]
         branches=[x for x in inst if re.match(r'(?:j(?!mp)\w+|b\.\w+|cbn?z|tbn?z)\b',x)]
         divides=[x for x in inst if re.match(r'(?:i?div|[su]div)\b',x)]
         assert not divides,(name,'native crypto division',divides)
         print(('ARM64' if prefix else 'x86-64'),name,len(inst),'instructions;',len(branches),'conditional branches; no divides')
         for branch in branches:print('  ',branch)
+    assert audited, 'missing native crypto text symbols'
 
 def build(arm=False,decode=False,xonly=False,report=False):
     with tempfile.TemporaryDirectory(prefix='sovren-wt5-kernel-') as temp:

@@ -103,8 +103,8 @@ main:
 def threads_of(pid):
  try:return int(Path(f'/proc/{pid}/status').read_text().split('Threads:')[1].split()[0])
  except (OSError,IndexError):return None
-def run(cmd):
- p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=120)
+def run(cmd,timeout=120):
+ p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=timeout)
  if p.returncode:raise RuntimeError((cmd,p.returncode,p.stdout[-2000:],p.stderr[-2000:]))
  return p.stdout.decode()
 def main():
@@ -118,7 +118,8 @@ def main():
  with tempfile.TemporaryDirectory(prefix='sovren-e4-',dir='/tmp') as td:
   t=Path(td);guard=t/'guard'
   run(['gcc','-O2','tools/fast/fixtures/e4_copy_guard.c','tools/fast/kernels_c3.S','-o',guard])
-  checks=run(['taskset','-c',cpu,guard]).strip()
+  # Streaming cases cover the 4 MiB threshold at every alignment.
+  checks=run(['taskset','-c',cpu,guard],timeout=240).strip()
   reports=[]
   for size,count in [(8388608,32),(67108864,1)]:
    attempts=[]
