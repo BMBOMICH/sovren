@@ -11,12 +11,12 @@ from goose_arm64 import NAMES
 from goose_twins import qualify as qualify_twins
 
 
-def qualify(compiler, runner, scratch):
+def qualify(compiler, runner, scratch, *, kernel=None):
     reference_cc = os.environ.get('CC')
     cc = shlex.split(reference_cc) if reference_cc else [shutil.which('cc') or shutil.which('gcc') or shutil.which('clang') or 'cc']
     rows = []
     guest = None
-    kernel = os.environ.get('SOVREN_ARM64_KERNEL')
+    kernel = kernel or os.environ.get('SOVREN_ARM64_KERNEL')
     header=Path(compiler).read_bytes()[:20]
     is_arm64=len(header)==20 and header[:4]==b'\x7fELF' and int.from_bytes(header[18:20],'little')==183
     if is_arm64 and not native_arm64() and kernel:

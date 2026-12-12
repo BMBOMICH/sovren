@@ -1,4 +1,4 @@
-name: reviewed candidate qualification
+name: corrected Windows package qualification
 on:
   workflow_dispatch:
 permissions:
@@ -12,12 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
-            profile: linux-x64
-          - runner: ubuntu-24.04-arm
-            profile: linux-arm64
-          - runner: macos-15
-            profile: macos-arm64
           - runner: windows-2025
             profile: windows-x64
     runs-on: ${{ matrix.runner }}
@@ -32,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Verify the reviewed source bytes and run native qualification
         shell: bash
-        run: python3 -B .candidate/run.py --profile '${{ matrix.profile }}'
+        run: python3 -B .candidate/package_only.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -50,7 +50,8 @@ def plan():
             add(f"library-public-surface-{lane}-{part:02}",
                 [PY,"tools/verification/library_surface.py","--lane",lane,"--shard",f"{part}/16"],json_output=True)
         add("public-arena-"+lane,[PY,"tools/verification/arena_api.py","--lane",lane],json_output=True)
-        add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane],json_output=True)
+        kernel_args=["--arm64-kernel",arm_kernel] if lane=="arm64" else []
+        add("public-library-regressions-"+lane,[PY,"tools/verification/library_regressions.py","--lane",lane,*kernel_args],json_output=True)
     # One 82-row corpus, sharded only to stay inside the per-check watchdog.
     # Each shard proves deterministic images/stdout or a matching refusal.
     for part in range(1,9):

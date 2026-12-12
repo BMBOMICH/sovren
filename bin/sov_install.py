@@ -71,11 +71,13 @@ def locked_library(root, release):
             raise ValueError("invalid library working-state snapshot identity")
     else:
         raise ValueError("unsupported library source identity")
+    if not isinstance(registry.get("files"), dict) or not isinstance(library.get("files"), dict):
+        raise ValueError("library pins must be file maps")
     if set(registry["files"]) != set(library["files"]):
         raise ValueError("registry and lockfile inventories differ")
     for name, digest in library["files"].items():
         spec = registry["files"][name]
-        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or
+        if (not isinstance(spec, dict) or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or
                 spec.get("sha256") != digest or type(spec.get("bytes")) is not int or spec["bytes"] < 0 or
                 not re.fullmatch(r"[a-f0-9]{40}", str(spec.get("git_blob", "")))):
             raise ValueError("invalid or inconsistent library pin: " + name)

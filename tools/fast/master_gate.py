@@ -1309,7 +1309,7 @@ def c_goose(tmp: Path) -> tuple[str, str]:
     for label, compiler, runner, _signal, _opcode in _wave2_targets():
         scratch = tmp / ("goose-" + label)
         scratch.mkdir(exist_ok=True)
-        measured, expected, population = qualify(compiler, " ".join(runner), scratch)
+        measured, expected, population = qualify(compiler, " ".join(runner), scratch, kernel=GUEST_KERNEL if label == "arm64" else None)
         DETAILS.setdefault("goose", []).append(dict(lane=label, compiler_sha256=sha(compiler),
             runner=runner, rows=measured, population=population))
         passed = sum(r["passed"] for r in measured)
@@ -1616,8 +1616,9 @@ def c_n32(tmp: Path) -> tuple[str, str]:
     # AXPY and the public matrix API on both maintained emitters.
     for lane in ("x86", "arm64"):
         output = tmp / ("n32-composition-" + lane + ".json")
+        kernel_args = ["--arm64-kernel", GUEST_KERNEL] if lane == "arm64" else []
         rc, out, err = run([sys.executable, "-B", ROOT / "tools/verification/library_regressions.py",
-                            "--lane", lane, "--output", output], timeout=180)
+                            "--lane", lane, *kernel_args, "--output", output], timeout=180)
         data = json.loads(output.read_bytes()) if output.is_file() else {}
         required = {"P2.10-exact-bitcast-all-exponents", "P2.10-native-AXPY-257-exact-elements",
                     "P2.10-matmul-f64-composition"}
@@ -1780,7 +1781,7 @@ def c_conformance(tmp: Path) -> tuple[str, str]:
         report = tmp / f"conformance-{label}.json"
         argv = [sys.executable, script, "--native", cc, "--output", report]
         if crunner:
-            argv += ["--compiler-runner", crunner, "--runner", runner]
+            argv += ["--compiler-runner", crunner, "--runner", runner, "--arm64-kernel", GUEST_KERNEL]
         rc, out, err = run(argv, timeout=900)
         if report.is_file():
             DETAILS.setdefault("native_conformance", []).append(dict(lane=label, report=json.loads(report.read_text())))
