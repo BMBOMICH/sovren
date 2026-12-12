@@ -17,6 +17,10 @@ from security_common import ROOT, elf, file_at, floor, pin, receipt, run, sha
 
 FIXTURE = ROOT/'tests/gates/fixtures/security/arm64_runtime.sov'
 DEFAULT_COMPILER = ROOT/'compilers/linux/arm64/compiler.arm64'
+MODES = (('none', [], False, False), ('fs', ['--allow-fs'], False, True),
+         ('net', ['--allow-net'], True, False),
+         ('both', ['--allow-net','--allow-fs'], True, True))
+
 HEADER_SHA = '3fb3b2bd7f9e17ae34b7c92518c1311c67342c56facc80da925d85f121b649da'
 
 def inspect(path):
@@ -85,25 +89,27 @@ def guest_runtime(d, a, cc, source):
     inputs[compiler]=cc
     args=[];exports=[]
     for sample in range(1,4):
-        name=f'runtime{sample}'
-        exports.append(name)
-        args.extend(([f'/job/{compiler}', str(FIXTURE.relative_to(ROOT)), '-o', name],
-                     [f'/job/{name}'], [f'/job/{name}', '--allow-net', '--allow-fs']))
+        for mode,flags,net,fs in MODES:
+            name=f'runtime{sample}-{mode}'
+            exports.append(name)
+            args.extend(([f'/job/{compiler}', str(FIXTURE.relative_to(ROOT)), '-o', name, *flags],
+                         [f'/job/{name}'], [f'/job/{name}', '--allow-net', '--allow-fs']))
     args.extend(([f'/job/{compiler}', 'aes.sov', '-o', 'aes'], ['/job/aes']))
     result, blobs=run_guest(kernel=a.kernel,inputs=inputs,commands=args,exports=[*exports,'aes'],
                            evidence=a.output.with_suffix('.guest'))
     for i,row in enumerate(result):
         if row['rc'] or row['status']!='exit' or row['stderr']:
             raise AssertionError((args[i], row))
-    assert all(blobs), 'guest must return all four emitted images'
+    assert len(blobs)==len(exports)+1 and all(blobs), 'guest must return every emitted image'
     results=[]
-    for sample, raw in enumerate(blobs[:3],1):
-        image=d/exports[sample-1];image.write_bytes(raw);image.chmod(0o755)
-        results.append((image,[result[3*(sample-1)+j]['stdout'] for j in (1,2)]))
-    aes=d/'aes';aes.write_bytes(blobs[3]);aes.chmod(0o755)
+    for index, raw in enumerate(blobs[:-1]):
+        image=d/exports[index];image.write_bytes(raw);image.chmod(0o755)
+        _,_,net,fs=MODES[index % len(MODES)]
+        results.append((image,[result[3*index+j]['stdout'] for j in (1,2)],net,fs))
+    aes=d/'aes';aes.write_bytes(blobs[-1]);aes.chmod(0o755)
     return results, aes, int(result[-1]['stdout'])
 
-def check_runtime(d, image, observed, native):
+def check_runtime(d, image, observed, native, net_allowed, fs_allowed):
     proof=inspect(image)
     raw=d/'text.bin';data,info=elf(image)
     segment=next(s for s in info['segments'] if s['type']==1 and s['flags']&1)
@@ -111,15 +117,18 @@ def check_runtime(d, image, observed, native):
     dis=run(['objdump' if native else 'aarch64-linux-gnu-objdump','-D','-b','binary','-m','aarch64',raw]).stdout
     assert b'bti\tc' in dis
     rows=[]
-    for allowed,stdout in zip((False,True),observed):
+    assert len(observed)==2
+    for runtime_flags,stdout in zip((False,True),observed):
         values=list(map(int,stdout.split()))
         assert len(values)==11,values
         sock,fd,locked,unlocked,dump,nnp,sec,addr,wiped,net,fs=values
-        assert net==fs==int(allowed),values
-        assert ((sock>=0 and fd>=0) if allowed else (sock==-1 and fd==-1)),values
+        assert net==int(net_allowed) and fs==int(fs_allowed),values
+        assert (sock>=0 if net_allowed else sock==-1),values
+        assert (fd>=0 if fs_allowed else fd==-1),values
         assert locked==unlocked==dump==wiped==0,values
         assert nnp==1 and sec==2,values
-        rows.append((addr,dict(name='runtime',capabilities=allowed,values=values,**proof)))
+        rows.append((addr,dict(name='runtime',baked_net=net_allowed,baked_fs=fs_allowed,
+                               runtime_flags=runtime_flags,values=values,**proof)))
     return rows
 
 def qemu_user_refusal(d, image):
@@ -139,6 +148,7 @@ def main():
                    help='AArch64 Linux boot image for --mode qemu')
     p.add_argument('--compiler',type=Path,default=DEFAULT_COMPILER)
     p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--runtime-only',action='store_true',help='Qualify kernel/runtime controls; native BTI remains a separate mandatory hardware gate')
     a=p.parse_args();native=a.mode=='native'
     if native and (platform.system()!='Linux' or platform.machine() not in ('aarch64','arm64')):
         p.error('native Linux ARM64 required')
@@ -159,18 +169,19 @@ def main():
         if native:
             results=[]
             for sample in range(1,4):
-                image=d/f'runtime{sample}'
-                run([cc,FIXTURE,'-o',image],timeout=15)
-                results.append((image,[run([image,*flags],timeout=15).stdout for flags in
-                                       ([], ['--allow-net','--allow-fs'])]))
+                for mode,flags,net,fs in MODES:
+                    image=d/f'runtime{sample}-{mode}'
+                    run([cc,FIXTURE,'-o',image,*flags],timeout=15)
+                    results.append((image,[run([image,*runtime_flags],timeout=15).stdout
+                                           for runtime_flags in ([], ['--allow-net','--allow-fs'])],net,fs))
             aes=d/'aes'
             run([cc,source,'-o',aes],timeout=15)
             delta=int(run([aes],timeout=15).stdout)
         else:
             results,aes,delta=guest_runtime(d,a,cc,source)
             rows.append(qemu_user_refusal(d,results[-1][0]))
-        for sample,(image,values) in enumerate(results,1):
-            for addr, row in check_runtime(d,image,values,native):
+        for sample,(image,values,net,fs) in enumerate(results,1):
+            for addr, row in check_runtime(d,image,values,native,net,fs):
                 addresses.append(addr)
                 rows.append(dict(sample=sample,**row))
         if native:
@@ -187,10 +198,13 @@ def main():
             except AssertionError:pass
             else:raise AssertionError(('accepted mutant',name))
             rows.append(dict(name=name,rejected=True))
-        if native:
+        if native and not a.runtime_only:
             run([sys.executable,ROOT/'tools/verification/arm64_host.py','--case','bti','--output',d/'bti.json'])
             rows.append(dict(name='hardware-BTI-control',evidence=json.loads((d/'bti.json').read_text())))
-    receipt('P5',rows,a.output,pinned_cpu=cpu,mode=a.mode,compiler_sha256=sha(cc),
+    receipt('P5-runtime' if a.runtime_only else 'P5',rows,a.output,pinned_cpu=cpu,mode=a.mode,
+            hardware_bti_qualified=native and not a.runtime_only,
+            required_hardware_bti_gate='tools/verification/arm64_host.py --case bti',
+            compiler_sha256=sha(cc),
             fixture_sha256=sha(FIXTURE),native_kernel_qualified=native,
             kernel_sha256=sha(a.kernel) if not native else None,
             limits=['QEMU mode uses a Linux ARM64 guest for seccomp, capability and process checks; it does not qualify native hardware.',

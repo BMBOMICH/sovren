@@ -31,9 +31,28 @@ for suite in ['R2','R3','R4','R5']:
  run(suite,[py,'-B','tools/verification/qualification.py','--profile',a.profile,'--suite',suite,'--output',out/(suite+'.json')])
 if a.profile=='linux-arm64':
  for name,script,args in [('startup','security_arm64_startup.py',['--mode','native']),
-   ('arm64-policy','security_arm64.py',['--mode','native']),('kernel-seccomp','kernel_seccomp.py',['--mode','native']),
+   ('arm64-policy','security_arm64.py',['--mode','native','--runtime-only']),
    ('bti','arm64_host.py',['--case','bti'])]:
   run(name,[py,'-B','tools/verification/'+script,*args,*(['--evidence',out/'startup.evidence'] if name=='startup' else ['--output',out/(name+'.json')])])
+if a.profile.startswith('linux-'):
+ import shutil,tempfile
+ from tempfile import mkdtemp
+ private=Path(mkdtemp(prefix='candidate-kernel-',dir='/var/tmp'))
+ run('kernel-seccomp',[py,'-B','tools/verification/kernel_seccomp.py','--mode','native','--output',private/'kernel-seccomp.json'])
+ shutil.copytree(private,out/'kernel-seccomp-retained')
+ lane='arm64' if a.profile=='linux-arm64' else 'x86'
+ run('library-regressions',[py,'-B','tools/verification/library_regressions.py','--lane',lane,'--output',out/'library-regressions.json'])
+ run('library-surface',[py,'-B','tools/verification/library_surface.py','--lane',lane,'--output',out/'library-surface.json'])
+if a.profile=='macos-arm64':
+ run('apple-language',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-language.json'])
+ run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos-arm64/compiler.sov'])
+ run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','arm64','--output',out/'desktop-security.json','--artifacts',out/'desktop-artifacts'])
+if a.profile=='windows-x64':
+ run('windows-language',[py,'-B','tools/verification/windows_language.py','compilers/windows/compiler.exe',out/'windows-language.json'])
+ run('native-install',[py,'-B','tools/verification/native_windows.py','--output',out/'native-install.json'])
+ run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','windows','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',out/'desktop-artifacts'])
+if a.profile=='linux-arm64':
+ run('native-timing',[py,'-B','tools/verification/arm64_host.py','--case','timing','--output',out/'native-timing.json'])
 if a.profile=='linux-x64':
  run('C01',[py,'-B','tools/fast/limits.py'])
  run('hardware-topology',[py,'-B','tools/verification/physical_cores.py','--output',out/'physical-cores.json'])

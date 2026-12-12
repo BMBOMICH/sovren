@@ -15,12 +15,14 @@ def qualify(compiler, runner, scratch):
     manifest = json.loads((ROOT/'tools/fast/targets/bench_manifest.json').read_bytes())
     oracles = {r['source']: r for r in manifest['rows'] if r.get('source') and r.get('stdout_sha256')}
     limits = {r['path']: r for r in json.loads((ROOT/'tools/verification/legacy_sources.json').read_bytes())['rows']}
+    contracts={r['path']:r for r in json.loads((ROOT/'tools/verification/fixtures/source-population.json').read_bytes())['rows']}
     rows = []
     for source in sources:
         image = scratch / ('workload.exe' if platform.system() == 'Windows' else 'workload')
         image.unlink(missing_ok=True)
         rel = source.relative_to(ROOT).as_posix()
-        command = [*shlex.split(runner), compiler, source, '-o', image]
+        contract=contracts[rel]
+        command = [*shlex.split(runner), compiler, source, '-o', image, *contract['flags']]
         build = run(command)
         container = image.read_bytes()[:4].hex() if image.is_file() else None
         valid = build['rc'] == 0 and image.is_file()
@@ -43,8 +45,18 @@ def qualify(compiler, runner, scratch):
                    signature=signature, execute=execution, oracle=oracle,
                    scope='pinned output/exit oracle' if oracle else 'compile/container only; execution unverified',
                    passed=valid)
+        if contract['classification']=='intentional-refusal':
+            # Foreign bridges intentionally report code 42 for parser refusals;
+            # the native x64 parser retains the more specific syntax diagnostic.
+            diagnostics={contract['diagnostic'],'compile failed (code 42)'}
+            valid=(source_digest==contract['source_sha256'] and build['rc']==2
+                   and not image.exists() and not build['stdout']
+                   and any(diagnostic in build['stderr'] for diagnostic in diagnostics))
+            row.update(passed=valid,classification='intentional-refusal',contract=contract,
+                       scope='Pinned retained legacy syntax refusal; historical execution is not qualified')
         if rel in limits:
             row['source_recovery_audit'] = limits[rel]
+        valid=row['passed']
         rows.append(row)
         print(f"{len(rows)}/{len(sources)} {'PASS' if valid else 'FAIL'} {rel}", flush=True)
     metadata = dict(current_root_tests=sum(p.parent == ROOT/'tests' for p in sources),

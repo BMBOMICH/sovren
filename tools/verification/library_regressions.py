@@ -250,7 +250,9 @@ def main():
                      literal_controls=len(controls), literal_controls_sha256=digest,
                      baseline_commit=population["source_commit"], scope=population["scope"]))
     fixtures = [*CASES, fma_case(), bitcast_case(), *floating_composition_cases()]
-    if args.lane == "arm64":
+    from case_batch import native_arm64
+    is_native_arm64=args.lane == "arm64" and native_arm64()
+    if args.lane == "arm64" and not is_native_arm64:
         if not args.arm64_kernel or not args.arm64_kernel.is_file():
             p.error("the ARM64 API lane requires a full-system Linux guest kernel")
         from arm64_cases import run_cases
@@ -296,8 +298,8 @@ int main(int argc,char **argv){
                 rows.append(dict(name=name, passed=good, source_sha256=sha(text.encode()),
                                  build=build, execute=execute, expected_stdout=expected))
     return report("public-library-regressions", rows, args.output, before, lane=args.lane,
-                  execution_scope=("full-system ARM64 Linux guest; uid 65534; QEMU TCG" if args.lane=="arm64" else "native x86-64 Linux"),
-                  scope="explicit API fixtures, 198 independent libm fma comparisons; no native ARM64 hardware claim")
+                  execution_scope=("native ARM64 Linux" if is_native_arm64 else "full-system ARM64 Linux guest; uid 65534; QEMU TCG" if args.lane=="arm64" else "native x86-64 Linux"),
+                  scope="explicit API fixtures, 198 independent libm fma comparisons; native versus guest execution is recorded above")
 
 
 if __name__ == "__main__":

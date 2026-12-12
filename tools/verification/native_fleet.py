@@ -163,7 +163,8 @@ def main():
                               "--case","bti","--output",evidence])
                     proof=json.loads(evidence.read_bytes()) if evidence.exists() else {}
                     controls=[row for row in proof.get("rows",[]) if row.get("name")=="guarded-page-BTI-enforcement"]
-                    bti=r["rc"]==0 and len(controls)==1 and controls[0].get("passed") is True
+                    bti=(r["rc"]==0 and len(controls)==1 and controls[0].get("passed") is True
+                         and controls[0].get("emulated") is False)
                     emulated_bti=bool(controls and controls[0].get("emulated"))
                     rows.append(dict(name="native-arm64-bti-hardware",passed=bti,hwcap2=aux.get(26,0),
                         execution="emulated" if emulated_bti else "native",result=r,evidence=proof,

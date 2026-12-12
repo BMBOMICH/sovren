@@ -5,7 +5,6 @@ import shlex
 import shutil
 import statistics
 from pathlib import Path
-from arm64_cases import arm64_image, run_cases
 from case_batch import native_arm64, text_process
 from common import ROOT, run, sha
 from goose_arm64 import NAMES
@@ -18,7 +17,10 @@ def qualify(compiler, runner, scratch):
     rows = []
     guest = None
     kernel = os.environ.get('SOVREN_ARM64_KERNEL')
-    if arm64_image(compiler) and not native_arm64() and kernel:
+    header=Path(compiler).read_bytes()[:20]
+    is_arm64=len(header)==20 and header[:4]==b'\x7fELF' and int.from_bytes(header[18:20],'little')==183
+    if is_arm64 and not native_arm64() and kernel:
+        from arm64_cases import run_cases
         cases = [dict(name=name+'-'+str(index),source=(ROOT/f'tests/goose/{name}.sov').read_text())
                  for name in NAMES for index in range(3)]
         guest = run_cases(compiler=compiler,cases=cases,kernel=Path(kernel),
