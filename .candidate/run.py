@@ -50,6 +50,7 @@ if a.profile=='macos-arm64':
 if a.profile=='windows-x64':
  run('windows-language',[py,'-B','tools/verification/windows_language.py','compilers/windows/compiler.exe',out/'windows-language.json'])
  run('native-install',[py,'-B','tools/verification/native_windows.py','--output',out/'native-install.json'])
+ run('allocation-diagnostic',[py,'-B','.candidate/allocation_diagnostic.py'])
  run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','windows','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
 if a.profile=='linux-arm64':
  run('native-timing',[py,'-B','tools/verification/arm64_host.py','--case','timing','--output',out/'native-timing.json'])
