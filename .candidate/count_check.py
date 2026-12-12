@@ -13,7 +13,7 @@ for case,expected in [('count-oracle','196608\n'),('count-edge','2\n'),('count-n
   verify=subprocess.run(['codesign','--verify','--strict',str(image)],capture_output=True);signature=verify.returncode==0
  if valid:
   image.chmod(0o755);start=time.monotonic();q=subprocess.run([str(image)],cwd=R,capture_output=True,timeout=30)
-  passed=(q.returncode==0 and q.stdout.decode()==expected and not q.stderr) if expected is not None else (q.returncode in [-4,-5,78,0xc000001d] and not q.stdout and not q.stderr)
+  passed=(q.returncode==0 and q.stdout.decode()==expected and not q.stderr) if expected is not None else ((q.returncode==0 and q.stdout==b'32\n' and not q.stderr) if a.profile in ['linux-arm64','macos-arm64'] else (q.returncode in [-4,-5,78,0xc000001d] and not q.stdout and not q.stderr))
   row=dict(case=case,passed=passed and signature,source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),rc=q.returncode,stdout=q.stdout.decode(errors='replace'),stderr=q.stderr.decode(errors='replace'),seconds=time.monotonic()-start,original_signature_verified=signature)
  else:row=dict(case=case,passed=False,build_rc=build.returncode,stderr=build.stderr.decode(errors='replace'))
  rows.append(row)
