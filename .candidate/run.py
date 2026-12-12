@@ -33,7 +33,7 @@ if a.profile=='linux-arm64':
  for name,script,args in [('startup','security_arm64_startup.py',['--mode','native']),
    ('arm64-policy','security_arm64.py',['--mode','native']),('kernel-seccomp','kernel_seccomp.py',['--mode','native']),
    ('bti','arm64_host.py',['--case','bti'])]:
-  run(name,[py,'-B','tools/verification/'+script,*args,'--output',out/(name+'.json')])
+  run(name,[py,'-B','tools/verification/'+script,*args,*(['--evidence',out/'startup.evidence'] if name=='startup' else ['--output',out/(name+'.json')])])
 if a.profile=='linux-x64':
  run('C01',[py,'-B','tools/fast/limits.py'])
  run('hardware-topology',[py,'-B','tools/verification/physical_cores.py','--output',out/'physical-cores.json'])

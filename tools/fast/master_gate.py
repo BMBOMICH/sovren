@@ -1111,15 +1111,42 @@ def c_timing(tmp: Path) -> tuple[str, str]:
         return ts
 
     def insn(argv) -> int:
-        """Deterministic work count.  Wall time on this WSL2 host swings by 3x
-        with Windows host scheduling, so the regression guard cannot rest on
-        it; retired instructions for the same input do not move."""
-        if not shutil.which("perf"):
-            return 0
-        rc, out, err = run(["perf", "stat", "-e", "instructions"] + [str(a) for a in argv], timeout=300)
-        m = re.search(r"([\d,]+)\s+instructions", out + err)
-        return int(m.group(1).replace(",", "")) if m else 0
+        """Count the exact client path; virtual PMU counts are not calibrated.
 
+        The native run installs real policy. Only the instrumented run forces
+        seccomp installation to return success, since Valgrind needs syscalls
+        outside the client's filter. Require exact native/instrumented outputs
+        and exact emitted image bytes before using its count.
+        """
+        traces = Path(os.environ.get("SOVREN_TRACE_DIR", str(tmp / "translation-traces")))
+        traces.mkdir(parents=True, exist_ok=True)
+        native_trace = traces / "native.strace"
+        native = subprocess.run(["strace", "-qq", "-f", "-s", "80", "-o", str(native_trace),
+                                 *map(str, argv)], cwd=ROOT, capture_output=True, timeout=300)
+        if native.returncode:
+            raise RuntimeError("native instruction-control build failed")
+        image = Path(argv[argv.index("-o")+1])
+        native_image = sha(image)
+        calls = [line for line in native_trace.read_text().splitlines()
+                 if re.match(r"^(?:\d+\s+)?prctl\(", line)]
+        install = next((i for i,line in enumerate(calls,1) if "PR_SET_SECCOMP" in line), None)
+        counts = traces / "translation.callgrind"
+        command = ["valgrind", "--tool=callgrind", "--dump-instr=yes", "--collect-jumps=yes",
+                   "--compress-pos=no", "--callgrind-out-file="+str(counts),
+                   "--log-file="+str(traces / "valgrind.log"), *map(str, argv)]
+        if install:
+            command = ["strace", "-qq", "-f", "-o", str(traces / "instrumenter.strace"),
+                       "-e", f"inject=prctl:retval=0:when={install+1}", *command]
+        measured = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=300)
+        for name,value in [("native.stdout",native.stdout),("native.stderr",native.stderr),
+                           ("instrumented.stdout",measured.stdout),("instrumented.stderr",measured.stderr)]:
+            (traces / name).write_bytes(value)
+        if (measured.returncode,measured.stdout,measured.stderr) != (0,native.stdout,native.stderr) or sha(image)!=native_image:
+            raise RuntimeError("instrumentation changed translation result")
+        match = re.search(r"^summary:\s+(\d+)\s*$", counts.read_text(), re.M)
+        if not match or int(match[1])<=0:
+            raise RuntimeError("empty instruction population")
+        return int(match[1])
     # The spawn+launch floor is measured with the same harness, so the
     # self-compile row can be read against the plan's C-launcher numbers.
     floor = measure([cc, "tests/hello.sov", "-o", tmp / "f.elf"])
@@ -1134,36 +1161,28 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     timing_input = dict(source_sha256=sha(src), source_bytes=src.stat().st_size,
         includes={str(relative): sha(dependency) for relative, dependency in relative_includes(src)},
         flags=["--unsafe", "--allow-fs"], cpu=platform.processor(),
-        machine=platform.machine())
+        machine=platform.machine(), instruction_count_method="callgrind-client-Ir-v1")
     same_input = lock.get("timing_input") == timing_input
 
-    # Wave 0 asks whether translation beat the baseline, and the plan's parity
-    # target is the assembler.  Both only exist when the binary is present.
-    sa = os.environ.get("SA_BIN") or ""
-    if not sa:
-        for cand in (ROOT / "sovren-assembler/sa", ROOT / "sovren-assembler/sa/sa"):
-            if cand.is_file() and os.access(cand, os.X_OK):
-                sa = str(cand)
-                break
-    sa_note = "sa absent"
-    if sa:
-        # sa is an x86 assembler: its self-build input is sa.asm, not a .sov
-        # file.  Measure the reference workload it actually accepts.
-        sa_src = Path(sa).parent / "sa.asm"
-        if not sa_src.is_file():
-            sa_src = ROOT / "sovren-assembler/sa.asm"
-        if sa_src.is_file():
-            sa_t = measure([sa, str(sa_src), str(tmp / "sa.elf")])
-            sa_note = (f"sa self {sa_t[0]:.2f} ms on {sa_src.name} "
-                       f"({sa_src.stat().st_size} B), ratio {times[0] / max(sa_t[0], 0.01):.2f}x")
-        else:
-            sa_note = "sa binary present but sa.asm absent"
+    # Compare the assembler only on the shared semantic fixture. Its own
+    # self-build accepts a different source language and is not a parity task.
+    parity, parity_note = c_sa_parity(tmp)
+    if parity != PASS:
+        return FAIL, "matched assembler oracle failed: " + parity_note
+    sa = ROOT / "sovren-assembler/sa"
+    sov_shared = measure([cc, tmp / "sa-parity.sov", "-o", tmp / "shared-sov"])
+    sa_shared = measure([sa, tmp / "sa-parity.asm", tmp / "shared-sa"])
+    sa_note = (f"matched exit-42 fixture: sov {sov_shared[3]:.3f} ms, "
+               f"sa {sa_shared[3]:.3f} ms; identical complete exit/stdout/stderr")
 
     detail = (f"self-compile min {times[0]:.2f} ms median {med:.2f} ms "
               f"({work:,} insn), launch floor {floor[0]:.2f} ms, body ~{delta:.2f} ms; "
               + sa_note)
     if ARGS.freeze and LOCK.is_file():
         j = json.loads(LOCK.read_text())
+        if not same_input:
+            historical = {k:v for k,v in j.items() if k != "history"}
+            j["history"] = j.get("history", []) + [historical]
         j["self_compile_ms_min"] = round(times[0], 3)
         j["self_compile_ms_median"] = round(med, 3)
         j["launcher_floor_ms_min"] = round(floor[0], 3)
@@ -1180,7 +1199,9 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     DETAILS["translation"] = dict(input=timing_input, compiler_sha256=sha(cc),
         self_compile_ms=times, launcher_ms=floor, instructions=work,
         comparable_to_lock=same_input, prior_instructions=insn_lock, assembler_note=sa_note,
-        same_input_assembler_parity_proven=False)
+        same_input_assembler_parity_proven=True,
+        instruction_count_method="callgrind-client-Ir-v1", matched_fixture_ms=dict(sovren=sov_shared,sa=sa_shared),
+        instrumentation_scope="Client path under explicit counting-only seccomp injection; native timings retain actual policy")
     if not same_input:
         if ARGS.freeze:
             return PASS, detail + " (adopted changed-input baseline; prior identities/timings retained)"
@@ -1190,6 +1211,7 @@ def c_timing(tmp: Path) -> tuple[str, str]:
     if wall_lock and times[0] > wall_lock * 2.0:
         return FAIL, detail + f" (locked wall {wall_lock:.2f} ms, >2x)"
     return PASS, detail
+
 
 
 def c_noopt(tmp: Path) -> tuple[str, str]:

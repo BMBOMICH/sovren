@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Build an ELF with the installed Sovren compiler and debug its DWARF in GDB."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--interactive", action="store_true", help="open the GDB command prompt at main")
+    args = parser.parse_args()
+    gdb = shutil.which("gdb")
+    if not gdb:
+        parser.error("GDB is required for source debugging")
+    root = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="sovren-dbg-") as td:
+        image = Path(td) / "program"
+        result = subprocess.run([root / "sov", "build", args.source.resolve(), "-g", "-o", image])
+        if result.returncode:
+            return result.returncode
+        commands = [gdb, "-nx", "-q", "-iex", "set auto-load off",
+                    "-ex", "set debuginfod enabled off", "-ex", "set disable-randomization off"]
+        if not args.interactive:
+            commands += ["-batch", "--return-child-result"]
+        commands += ["-ex", "start", "-ex", "info line"]
+        if not args.interactive:
+            commands += ["-ex", "continue"]
+        return subprocess.run([*commands, "--args", image],
+                              env=dict(os.environ, DEBUGINFOD_URLS="")).returncode
+
+if __name__ == "__main__":
+    sys.exit(main())

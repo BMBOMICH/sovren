@@ -1,0 +1,697 @@
+# unsafe-module
+use arg
+use string
+use file
+use proc
+use sys
+use num
+use dir
+
+lc_version:
+    print 'Sovren 0.1.0'
+lc_help:
+    print 'Usage: sovren <file.sov> [-o out] [target]'
+    print 'Retained compiler targets:'
+    print '  --android  android'
+    print '  --android-so  android/shared-object'
+    print '  --arm64_32  apple/arm64_32'
+    print '  --arm64e  apple/arm64e'
+    print '  --ios  apple/ios'
+    print '  --ios-simulator  apple/ios-simulator'
+    print '  --mac  apple/macos'
+    print '  --macos-arm64  apple/macos-arm64'
+    print '  --tvos  apple/tvos'
+    print '  --tvos-simulator  apple/tvos-simulator'
+    print '  --visionos  apple/visionos'
+    print '  --visionos-simulator  apple/visionos-simulator'
+    print '  --watchos  apple/watchos'
+    print '  --watchos-simulator  apple/watchos-simulator'
+    print '  --linux-arm64  linux/arm64'
+    print '  --linux-arm64-so  linux/arm64-shared-object'
+    print '  --linux  linux'
+    print '  --dragonfly  operating-systems/dragonfly'
+    print '  --freebsd  operating-systems/freebsd'
+    print '  --haiku  operating-systems/haiku'
+    print '  --illumos  operating-systems/illumos'
+    print '  --menuetos  operating-systems/menuetos'
+    print '  --netbsd  operating-systems/netbsd'
+    print '  --openbsd  operating-systems/openbsd'
+    print '  --redox  operating-systems/redox'
+    print '  --serenityos  operating-systems/serenityos'
+    print '  --sovrenos  operating-systems/sovrenos'
+    print '  --wasm32-browser  webassembly/browser'
+    print '  --wasm-component  webassembly/component-model'
+    print '  --wasm32-edge  webassembly/edge'
+    print '  --wasm32-emscripten  webassembly/emscripten'
+    print '  --wasm32-simd  webassembly/wasm32-single-instruction-multiple-data'
+    print '  --wasm32-threads  webassembly/wasm32-threads-atomics'
+    print '  --wasm32  webassembly/wasm32-unknown-unknown'
+    print '  --wasm64  webassembly/wasm64-memory64'
+    print '  --wasi  webassembly/webassembly-system-interface'
+    print '  --wat  webassembly/webassembly-text'
+    print '  --windows  windows'
+    print '  --windows-store  windows/store'
+    print 'See docs/TARGETS.md for source and build availability.'
+    print 'Other options: --release, --debug, --version, --help'
+lc_pairs:
+    t: _sov_list_new()
+    t: _sov_list_add(t, '--linux')
+    t: _sov_list_add(t, 'linux')
+    t: _sov_list_add(t, '--windows')
+    t: _sov_list_add(t, 'windows')
+    t: _sov_list_add(t, '--freebsd')
+    t: _sov_list_add(t, 'operating-systems/freebsd')
+    t: _sov_list_add(t, '--netbsd')
+    t: _sov_list_add(t, 'operating-systems/netbsd')
+    t: _sov_list_add(t, '--openbsd')
+    t: _sov_list_add(t, 'operating-systems/openbsd')
+    t: _sov_list_add(t, '--bsd')
+    t: _sov_list_add(t, 'operating-systems/freebsd')
+    t: _sov_list_add(t, '--dragonfly')
+    t: _sov_list_add(t, 'operating-systems/dragonfly')
+    t: _sov_list_add(t, '--dfly')
+    t: _sov_list_add(t, 'operating-systems/dragonfly')
+    t: _sov_list_add(t, '--illumos')
+    t: _sov_list_add(t, 'operating-systems/illumos')
+    t: _sov_list_add(t, '--solaris')
+    t: _sov_list_add(t, 'operating-systems/illumos')
+    t: _sov_list_add(t, '--haiku')
+    t: _sov_list_add(t, 'operating-systems/haiku')
+    t: _sov_list_add(t, '--redox')
+    t: _sov_list_add(t, 'operating-systems/redox')
+    t: _sov_list_add(t, '--serenityos')
+    t: _sov_list_add(t, 'operating-systems/serenityos')
+    t: _sov_list_add(t, '--menuetos')
+    t: _sov_list_add(t, 'operating-systems/menuetos')
+    t: _sov_list_add(t, '--sovrenos')
+    t: _sov_list_add(t, 'operating-systems/sovrenos')
+    t: _sov_list_add(t, '--mac')
+    t: _sov_list_add(t, 'apple/macos')
+    t: _sov_list_add(t, '--macos')
+    t: _sov_list_add(t, 'apple/macos')
+    t: _sov_list_add(t, '--darwin')
+    t: _sov_list_add(t, 'apple/macos')
+    t: _sov_list_add(t, '--macos-arm64')
+    t: _sov_list_add(t, 'apple/macos-arm64')
+    t: _sov_list_add(t, '--arm64e')
+    t: _sov_list_add(t, 'apple/arm64e')
+    t: _sov_list_add(t, '--arm64_32')
+    t: _sov_list_add(t, 'apple/arm64_32')
+    t: _sov_list_add(t, '--mac-arm64')
+    t: _sov_list_add(t, 'apple/macos-arm64')
+    t: _sov_list_add(t, '--darwin-arm64')
+    t: _sov_list_add(t, 'apple/macos-arm64')
+    t: _sov_list_add(t, '--linux-arm64')
+    t: _sov_list_add(t, 'linux/arm64')
+    t: _sov_list_add(t, '--aarch64-linux')
+    t: _sov_list_add(t, 'linux/arm64')
+    t: _sov_list_add(t, '--arm64-linux')
+    t: _sov_list_add(t, 'linux/arm64')
+    t: _sov_list_add(t, '--windows-store')
+    t: _sov_list_add(t, 'windows/store')
+    t: _sov_list_add(t, '--linux-arm64-so')
+    t: _sov_list_add(t, 'linux/arm64-shared-object')
+    t: _sov_list_add(t, '--aarch64-linux-so')
+    t: _sov_list_add(t, 'linux/arm64-shared-object')
+    t: _sov_list_add(t, '--android')
+    t: _sov_list_add(t, 'android')
+    t: _sov_list_add(t, '--android-so')
+    t: _sov_list_add(t, 'android/shared-object')
+    t: _sov_list_add(t, '--wasi')
+    t: _sov_list_add(t, 'webassembly/webassembly-system-interface')
+    t: _sov_list_add(t, '--wasm32-wasi')
+    t: _sov_list_add(t, 'webassembly/webassembly-system-interface')
+    t: _sov_list_add(t, '--wasm')
+    t: _sov_list_add(t, 'webassembly/webassembly-system-interface')
+    t: _sov_list_add(t, '--wasm32')
+    t: _sov_list_add(t, 'webassembly/wasm32-unknown-unknown')
+    t: _sov_list_add(t, '--wasm32-unknown')
+    t: _sov_list_add(t, 'webassembly/wasm32-unknown-unknown')
+    t: _sov_list_add(t, '--wasm32-unknown-unknown')
+    t: _sov_list_add(t, 'webassembly/wasm32-unknown-unknown')
+    t: _sov_list_add(t, '--wasm32-simd')
+    t: _sov_list_add(t, 'webassembly/wasm32-single-instruction-multiple-data')
+    t: _sov_list_add(t, '--wasm-simd')
+    t: _sov_list_add(t, 'webassembly/wasm32-single-instruction-multiple-data')
+    t: _sov_list_add(t, '--simd-wasm')
+    t: _sov_list_add(t, 'webassembly/wasm32-single-instruction-multiple-data')
+    t: _sov_list_add(t, '--wasm64')
+    t: _sov_list_add(t, 'webassembly/wasm64-memory64')
+    t: _sov_list_add(t, '--wasm64-unknown')
+    t: _sov_list_add(t, 'webassembly/wasm64-memory64')
+    t: _sov_list_add(t, '--memory64')
+    t: _sov_list_add(t, 'webassembly/wasm64-memory64')
+    t: _sov_list_add(t, '--wasm32-threads')
+    t: _sov_list_add(t, 'webassembly/wasm32-threads-atomics')
+    t: _sov_list_add(t, '--wasm-threads')
+    t: _sov_list_add(t, 'webassembly/wasm32-threads-atomics')
+    t: _sov_list_add(t, '--threads-wasm')
+    t: _sov_list_add(t, 'webassembly/wasm32-threads-atomics')
+    t: _sov_list_add(t, '--wasm32-browser')
+    t: _sov_list_add(t, 'webassembly/browser')
+    t: _sov_list_add(t, '--wasm-browser')
+    t: _sov_list_add(t, 'webassembly/browser')
+    t: _sov_list_add(t, '--browser-wasm')
+    t: _sov_list_add(t, 'webassembly/browser')
+    t: _sov_list_add(t, '--wasm32-emscripten')
+    t: _sov_list_add(t, 'webassembly/emscripten')
+    t: _sov_list_add(t, '--emscripten')
+    t: _sov_list_add(t, 'webassembly/emscripten')
+    t: _sov_list_add(t, '--emcc-html')
+    t: _sov_list_add(t, 'webassembly/emscripten')
+    t: _sov_list_add(t, '--wasm32-edge')
+    t: _sov_list_add(t, 'webassembly/edge')
+    t: _sov_list_add(t, '--edge-wasm')
+    t: _sov_list_add(t, 'webassembly/edge')
+    t: _sov_list_add(t, '--wasm-edge')
+    t: _sov_list_add(t, 'webassembly/edge')
+    t: _sov_list_add(t, '--wasm-component')
+    t: _sov_list_add(t, 'webassembly/component-model')
+    t: _sov_list_add(t, '--component-wasm')
+    t: _sov_list_add(t, 'webassembly/component-model')
+    t: _sov_list_add(t, '--component-model')
+    t: _sov_list_add(t, 'webassembly/component-model')
+    t: _sov_list_add(t, '--wat')
+    t: _sov_list_add(t, 'webassembly/webassembly-text')
+    t: _sov_list_add(t, '--wasm-text')
+    t: _sov_list_add(t, 'webassembly/webassembly-text')
+    t: _sov_list_add(t, '--emit-wat')
+    t: _sov_list_add(t, 'webassembly/webassembly-text')
+    t: _sov_list_add(t, '--ios')
+    t: _sov_list_add(t, 'apple/ios')
+    t: _sov_list_add(t, '--iphoneos')
+    t: _sov_list_add(t, 'apple/ios')
+    t: _sov_list_add(t, '--ipados')
+    t: _sov_list_add(t, 'apple/ios')
+    t: _sov_list_add(t, '--tvos')
+    t: _sov_list_add(t, 'apple/tvos')
+    t: _sov_list_add(t, '--watchos')
+    t: _sov_list_add(t, 'apple/watchos')
+    t: _sov_list_add(t, '--visionos')
+    t: _sov_list_add(t, 'apple/visionos')
+    t: _sov_list_add(t, '--ios-simulator')
+    t: _sov_list_add(t, 'apple/ios-simulator')
+    t: _sov_list_add(t, '--tvos-simulator')
+    t: _sov_list_add(t, 'apple/tvos-simulator')
+    t: _sov_list_add(t, '--watchos-simulator')
+    t: _sov_list_add(t, 'apple/watchos-simulator')
+    t: _sov_list_add(t, '--visionos-simulator')
+    t: _sov_list_add(t, 'apple/visionos-simulator')
+    t: _sov_list_add(t, '--arm64')
+    t: _sov_list_add(t, 'android')
+    t: _sov_list_add(t, '--chromeos')
+    t: _sov_list_add(t, 'linux')
+    t: _sov_list_add(t, '--linux-musl')
+    t: _sov_list_add(t, 'linux')
+    t: _sov_list_add(t, '--linux-static')
+    t: _sov_list_add(t, 'linux')
+    t: _sov_list_add(t, '--android-tv')
+    t: _sov_list_add(t, 'android')
+    t: _sov_list_add(t, '--wear-os')
+    t: _sov_list_add(t, 'android')
+    t: _sov_list_add(t, '--wine')
+    t: _sov_list_add(t, 'windows')
+    t: _sov_list_add(t, '--reactos')
+    t: _sov_list_add(t, 'windows')
+    return t
+lc_find a:
+    t: lc_pairs()
+    i: 0
+    as long as i < _sov_list_len(t)
+        if str_eq(a, _sov_list_get(t, i)) = 1
+            return i
+        i: i + 2
+    return 0 - 1
+lc_is_target a:
+    if lc_find(a) < 0
+        return 0
+    return 1
+lc_dir_for a:
+    t: lc_pairs()
+    k: lc_find(a)
+    if k < 0
+        return as text 'linux'
+    return as text _sov_list_get(t, k + 1)
+lc_be4 buf at v:
+    poke_byte(buf, at, (v / 16777216) % 256)
+    poke_byte(buf, at + 1, (v / 65536) % 256)
+    poke_byte(buf, at + 2, (v / 256) % 256)
+    poke_byte(buf, at + 3, v % 256)
+STP: 0
+JOBS: 1
+JCDIR: 0
+BOK: 0
+BBAD: 0
+RES: 0
+lc_job cdir line argv:
+    if STP = 0
+        STP: _sov_alloc(8)
+    ln: str_len(line)
+    i: 0
+    as long as i < ln
+        if peek_byte(line, i) is not 32
+            leave
+        i: i + 1
+    s0: i
+    as long as i < ln
+        if peek_byte(line, i) is 32
+            leave
+        i: i + 1
+    src: str_cut(line, s0, i)
+    as long as i < ln
+        if peek_byte(line, i) is not 32
+            leave
+        i: i + 1
+    o0: i
+    as long as i < ln
+        if peek_byte(line, i) is 32
+            leave
+        i: i + 1
+    out: str_cut(line, o0, i)
+    as long as i < ln
+        if peek_byte(line, i) is not 32
+            leave
+        i: i + 1
+    t0: i
+    as long as i < ln
+        if peek_byte(line, i) is 32
+            leave
+        i: i + 1
+    tgt: str_cut(line, t0, i)
+    which: 'linux'
+    if str_len(tgt) > 0
+        which: lc_dir_for(tgt)
+    me: lc_unquote(as text arg_at(0))
+    rt: dir_of(me)
+    cd: str_cat(rt, '/compilers/')
+    path: str_cat(cd, which)
+    path: str_cat(path, '/compiler')
+    syscall(90, path, 493, 0, 0, 0, 0)
+    pid: proc_fork()
+    if pid = 0
+        poke_i64(argv, 0, path)
+        poke_i64(argv, 8, src)
+        poke_i64(argv, 16, '-o')
+        poke_i64(argv, 24, out)
+        poke_i64(argv, 32, 0)
+        syscall(59, path, argv, 0, 0, 0, 0)
+        sys_exit(127)
+    syscall(61, pid, STP, 0, 0, 0, 0)
+    st: peek_i64(STP, 0)
+    code: (st / 256) % 256
+    if st % 256 != 0
+        code: 128 + st % 256
+    RES: code
+lc_batch_j cdir jobs nw:
+    JCDIR: cdir
+    if STP = 0
+        STP: _sov_alloc(8)
+    data: file_read_all(jobs)
+    if data = 0
+        print "Error: cannot read the batch file"
+        sys_exit(1)
+    argv: _sov_alloc(64)
+    pids: _sov_alloc(nw * 8)
+    pi: 0
+    as long as pi < nw
+        poke_i64(pids, pi * 8, 0)
+        pi: pi + 1
+    ln: str_len(data)
+    off: 0
+    running: 0
+    as long as off < ln
+        as long as running < nw
+            if off >= ln
+                leave
+            end: off
+            as long as end < ln
+                if peek_byte(data, end) = 10
+                    leave
+                end: end + 1
+            if end > off
+                line: as text str_cut(data, off, end)
+                pid: proc_fork()
+                if pid = 0
+                    lc_job(cdir, line, argv)
+                    sys_exit(RES)
+                slot: 0
+                as long as slot < nw
+                    if peek_i64(pids, slot * 8) = 0
+                        poke_i64(pids, slot * 8, pid)
+                        leave
+                    slot: slot + 1
+                running: running + 1
+            off: end + 1
+        if running > 0
+            w: syscall(61, 0 - 1, STP, 0, 0, 0, 0)
+            slot: 0
+            as long as slot < nw
+                if peek_i64(pids, slot * 8) = w
+                    poke_i64(pids, slot * 8, 0)
+                    leave
+                slot: slot + 1
+            running: running - 1
+            st: peek_i64(STP, 0)
+            code: (st / 256) % 256
+            if st % 256 != 0
+                code: 128 + st % 256
+            if code = 0
+                BOK: BOK + 1
+            if code != 0
+                BBAD: BBAD + 1
+                write_out("FAIL ")
+    as long as running > 0
+        w: syscall(61, 0 - 1, STP, 0, 0, 0, 0)
+        running: running - 1
+        st: peek_i64(STP, 0)
+        code: (st / 256) % 256
+        if st % 256 != 0
+            code: 128 + st % 256
+        if code = 0
+            BOK: BOK + 1
+        if code != 0
+            BBAD: BBAD + 1
+            write_out("FAIL ")
+    write_out("batch: ")
+    write_out(num_text(BOK))
+    write_out(" ok, ")
+    write_out(num_text(BBAD))
+    write_out(" failed
+")
+    if BBAD = 0
+        sys_exit(0)
+    sys_exit(1)
+lc_batch cdir jobs:
+    JCDIR: cdir
+    data: file_read_all(jobs)
+    if data = 0
+        print 'Error: cannot read the batch file'
+        sys_exit(1)
+    argv: _sov_alloc(64)
+    ln: str_len(data)
+    off: 0
+    as long as off < ln
+        end: off
+        as long as end < ln
+            if peek_byte(data, end) = 10
+                leave
+            end: end + 1
+        if end > off
+            line: as text str_cut(data, off, end)
+            lc_job(cdir, line, argv)
+            if RES = 0
+                BOK: BOK + 1
+            if not
+                BBAD: BBAD + 1
+                write_out('FAIL ')
+                print as text line
+        off: end + 1
+    write_out('batch: ')
+    write_out(num_text(BOK))
+    write_out(' ok, ')
+    write_out(num_text(BBAD))
+    write_out(" failed\n")
+    if BBAD = 0
+        sys_exit(0)
+    sys_exit(1)
+lc_universal root src out:
+    uargv: _sov_alloc(64)
+    JCDIR: str_cat(root, "/compilers/")
+    tx: as text '/tmp/sov-univ-x86_64'
+    ta: as text '/tmp/sov-univ-arm64'
+    cdir: str_cat(root, '/compilers/')
+    lx: str_cat(src, ' ')
+    lx: str_cat(lx, tx)
+    lx: str_cat(lx, ' --macos')
+    lc_job(cdir, lx, uargv)
+    if RES != 0
+        write_out("Error: the x86_64 slice failed to build\n")
+        return 1
+    la: str_cat(src, ' ')
+    la: str_cat(la, ta)
+    la: str_cat(la, ' --ios')
+    lc_job(cdir, la, uargv)
+    if RES != 0
+        write_out("Error: the arm64 slice failed to build\n")
+        return 1
+    dx: file_read_all(tx)
+    if dx = 0
+        write_out("Error: cannot read the x86_64 slice\n")
+        return 1
+    da: file_read_all(ta)
+    if da = 0
+        write_out("Error: cannot read the arm64 slice\n")
+        return 1
+    fx: file_size(tx)
+    fa: file_size(ta)
+    if fx < 4096
+        write_out("Error: the x86_64 slice is too small to be real\n")
+        return 1
+    if fa < 4096
+        write_out("Error: the arm64 slice is too small to be real\n")
+        return 1
+    offx: 4096
+    offa: offx + ((fx + 4095) / 4096) * 4096
+    total: offa + ((fa + 4095) / 4096) * 4096
+    fat: _sov_alloc(total)
+    i: 0
+    as long as i < total
+        poke_byte(fat, i, 0)
+        i: i + 1
+    # fat_header: magic CAFEBABE, nfat_arch 2
+    lc_be4(fat, 0, 3405691582)
+    lc_be4(fat, 4, 2)
+    # arch 0: CPU_TYPE_X86_64 7, subtype 3, offset/size/align
+    lc_be4(fat, 8, 7)
+    lc_be4(fat, 12, 3)
+    lc_be4(fat, 16, offx)
+    lc_be4(fat, 20, fx)
+    lc_be4(fat, 24, 12)
+    # arch 1: CPU_TYPE_ARM64 16777228, subtype 0, offset/size/align
+    lc_be4(fat, 28, 16777228)
+    lc_be4(fat, 32, 0)
+    lc_be4(fat, 36, offa)
+    lc_be4(fat, 40, fa)
+    lc_be4(fat, 44, 12)
+    i: 0
+    as long as i < fx
+        poke_byte(fat, offx + i, peek_byte(dx, i))
+        i: i + 1
+    i: 0
+    as long as i < fa
+        poke_byte(fat, offa + i, peek_byte(da, i))
+        i: i + 1
+    w: file_write_bytes(out, fat, total)
+    if w = 0
+        write_out("Error: cannot write the universal binary\n")
+        return 1
+    write_out('universal: x86_64 slice ')
+    write_out(num_text(fx))
+    write_out(' bytes, arm64 slice ')
+    write_out(num_text(fa))
+    write_out(" bytes\n")
+    return 0
+main:
+    n: arg_count()
+    if n < 2
+        print 'Usage: sovren <file.sov> [-o out]'
+        print 'sovren — native x86-64, self-contained'
+        stop
+    i: 1
+    as long as i < n
+        a: as text arg_at(i)
+        if str_eq(a, '--version') = 1
+            lc_version()
+            stop
+        if str_eq(a, '-v') = 1
+            lc_version()
+            stop
+        if str_eq(a, '--help') = 1
+            lc_help()
+            stop
+        if str_eq(a, '-h') = 1
+            lc_help()
+            stop
+        i: i + 1
+    me0: lc_unquote(as text arg_at(0))
+    root: as text dir_of(me0)
+    which: 'linux'
+    so: 0
+    host_win: 0
+    host_mac: 0
+    if str_ends(me0, '.exe') = 1
+        host_win: 1
+        which: 'windows'
+    if str_has(me0, '.exe') = 1
+        host_win: 1
+        which: 'windows'
+    if host_win = 0
+        hdr: file_read_all(me0)
+        if hdr != 0
+            b0: peek_byte(hdr, 0)
+            if b0 = 77
+                host_win: 1
+                which: 'windows'
+            if b0 = 207
+                host_mac: 1
+                which: 'apple/macos'
+            if b0 = 254
+                host_mac: 1
+                which: 'apple/macos'
+    i: 1
+    as long as i < n
+        a: as text arg_at(i)
+        if str_eq(a, '--android-so') = 1
+            so: 1
+            which: 'android'
+        if lc_is_target(a) = 1
+            which: lc_dir_for(a)
+        i: i + 1
+    if so = 1
+        which: 'android/shared-object'
+    i: 1
+    as long as i < n
+        if str_eq(as text arg_at(i), '-j') = 1
+            if i + 1 < n
+                jc: str_num(as text arg_at(i + 1))
+                if jc > 0
+                    JOBS: jc
+        i: i + 1
+    i: 1
+    as long as i < n
+        if str_eq(as text arg_at(i), '--batch') = 1
+            if n < i + 2
+                print 'Usage: sovren --batch jobs.txt [-j N]'
+                stop
+            if JOBS > 1
+                lc_batch_j(str_cat(root, '/compilers/'), as text arg_at(i + 1), JOBS)
+            if not
+                lc_batch(str_cat(root, '/compilers/'), as text arg_at(i + 1))
+            stop
+        i: i + 1
+    i: 1
+    as long as i < n
+        if str_eq(as text arg_at(i), '--universal') = 1
+            usrc: as text ''
+            uout: as text ''
+            j: 1
+            as long as j < n
+                ua: as text arg_at(j)
+                if str_eq(ua, '-o') = 1
+                    if j + 1 < n
+                        uout: as text arg_at(j + 1)
+                if lc_is_target(ua) = 0
+                    if str_eq(ua, '--universal') = 0
+                        if str_len(usrc) = 0
+                            if str_eq(ua, '-o') = 0
+                                usrc: ua
+                j: j + 1
+            if str_len(usrc) = 0
+                print 'Usage: sovren <file.sov> --universal -o out'
+                stop
+            if str_len(uout) = 0
+                uout: as text 'a.universal'
+            r: lc_universal(root, usrc, uout)
+            stop
+        i: i + 1
+    path: str_cat(root, '/compilers/')
+    path: str_cat(path, which)
+    path: str_cat(path, '/compiler')
+    if host_win = 1
+        path: str_cat(path, '.exe')
+    if host_mac = 1
+        path: str_cat(path, '.macho')
+    if file_exists(path) = 0
+        if str_ends(path, '.exe') = 0
+            pexe: str_cat(path, '.exe')
+            if file_exists(pexe) = 1
+                path: pexe
+    if file_exists(path) = 0
+        write_out('Error: no compiler at ')
+        write_out(path)
+        write_out("\n")
+        stop
+    dbgf: 0
+    di: 1
+    as long as di < n
+        if str_eq(as text arg_at(di), '--debug') = 1
+            dbgf: 1
+        di: di + 1
+    if dbgf = 1
+        lc_exec_dbg(str_cat(root, '/sovren-dbg'), n)
+    lc_exec(path, n)
+lc_unquote s:
+    n: str_len(s)
+    if n = 0
+        return s
+    a: 0
+    b: n
+    if peek_byte(s, 0) = 34
+        a: 1
+    if n > a
+        if peek_byte(s, n - 1) = 34
+            b: n - 1
+    if a = 0
+        if b = n
+            return s
+    if b < a + 1
+        return s
+    return as text str_cut(s, a, b)
+_sov_win_exec path argv:
+    return 0
+dir_of p:
+    n: str_len(p)
+    if n = 0
+        return as text '.'
+    i: n
+    as long as i > 0
+        i: i - 1
+        b: peek_byte(p, i)
+        if b = 92
+            b: 47
+        if b = 47
+            if i = 0
+                return as text '/'
+            return as text str_cut(p, 0, i)
+    return as text '.'
+lc_exec_dbg path n:
+    argv: _sov_alloc((n + 1) * 8)
+    poke_i64(argv, 0, path)
+    i: 1
+    as long as i < n
+        poke_i64(argv, i * 8, as text arg_at(i))
+        i: i + 1
+    poke_i64(argv, n * 8, 0)
+    syscall(90, path, 493, 0, 0, 0, 0)
+    if str_ends(path, '.exe') = 1
+        _sov_win_exec(path, argv)
+        print 'Error: could not start the sovren-dbg'
+        return 1
+    syscall(59, path, argv, 0, 0, 0, 0)
+    print 'Error: could not start the sovren-dbg'
+    return 1
+lc_exec path n:
+    argv: _sov_alloc((n + 1) * 8)
+    poke_i64(argv, 0, path)
+    k: 1
+    i: 1
+    as long as i < n
+        a: as text arg_at(i)
+        keep: 1
+        if lc_is_target(a) = 1
+            keep: 0
+        if str_eq(a, '--android-so') = 1
+            keep: 0
+        if keep = 1
+            poke_i64(argv, k * 8, a)
+            k: k + 1
+        i: i + 1
+    poke_i64(argv, k * 8, 0)
+    syscall(90, path, 493, 0, 0, 0, 0)
+    if str_ends(path, '.exe') = 1
+        _sov_win_exec(path, argv)
+        print 'Error: could not start the compiler'
+        return 1
+    syscall(59, path, argv, 0, 0, 0, 0)
+    print 'Error: could not start the compiler'
+    return 1
