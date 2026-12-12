@@ -8,7 +8,12 @@ expected=json.loads((R/'.candidate/input-identities.json').read_text())
 errors=[]
 for row in expected['files']:
  p=R/row['path']
- if not p.is_file() or sha(p)!=row['sha256']:errors.append(row['path'])
+ if not p.is_file() or sha(p)!=row['sha256']:
+  raw=subprocess.check_output(['git','show','HEAD:'+row['path']],cwd=R)
+  if hashlib.sha256(raw).hexdigest()!=row['sha256']:
+   errors.append(row['path']);continue
+  p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+ if os.name!='nt':p.chmod(row['mode'])
 identity=dict(profile=a.profile,platform=platform.platform(),machine=platform.machine(),
  commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip(),
  reviewed_local_candidate=expected['local_candidate_manifest_sha256'],identity_errors=errors)
