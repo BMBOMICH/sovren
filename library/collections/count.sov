@@ -8,10 +8,10 @@ count_bytes s n b:
             return 0
         i: 0
         c: 0
-        repeated: band(b, 255) * 72340172838076673
-        as long as i + 8 <= n
+        repeated: wrap_mul(band(b, 255), 72340172838076673)
+        as long as n - i >= 8
             x: bxor(peek_i64(s, i), repeated)
-            mask: bnot(bor(bor(band(x, 9187201950435737471) + 9187201950435737471, x), 9187201950435737471))
+            mask: bnot(bor(bor(wrap_add(band(x, 9187201950435737471), 9187201950435737471), x), 9187201950435737471))
             c: c + popcount(mask)
             i: i + 8
         as long as i < n

@@ -256,8 +256,18 @@ _sov_span_add p n:
             if old > 4611686018427387903
                 return 0
             size: old * 2
-            b: syscall(25, rt_sr, old, size, 1, 0, 0)
+            b: syscall(9, 0, size, 3, 34, 0 - 1, 0)
             if b < 0
+                return 0
+            if _sov_secret_cover(b, size) is 0
+                syscall(11, b, size, 0, 0, 0, 0)
+                return 0
+            _sov_mem_copy(b, rt_sr, old)
+            _sov_wipe(rt_sr, old)
+            if syscall(11, rt_sr, old, 0, 0, 0, 0) is not 0
+                _sov_mem_copy(rt_sr, b, old)
+                _sov_wipe(b, size)
+                syscall(11, b, size, 0, 0, 0, 0)
                 return 0
             rt_sr: b
             poke_i64(rt_sr, 8, (size - 16) / 16)

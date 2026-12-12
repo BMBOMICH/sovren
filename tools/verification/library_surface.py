@@ -55,7 +55,8 @@ def main():
     part,total=map(int,a.shard.split("/"))
     if not 1<=part<=total<=len(files):parser.error("invalid shard")
     files=files[len(files)*(part-1)//total:len(files)*part//total]
-    runner=[] if a.lane=="x86" else ["qemu-aarch64"]
+    from case_batch import native_arm64
+    runner=[] if a.lane=="x86" or native_arm64() else ["qemu-aarch64"]
     cc=ROOT/("compilers/linux/compiler" if a.lane=="x86" else "compilers/linux/arm64/compiler.arm64")
     rows=[]
     with tempfile.TemporaryDirectory(prefix="sov-library-surface-") as td:

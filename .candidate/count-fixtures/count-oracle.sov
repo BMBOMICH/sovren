@@ -1,0 +1,37 @@
+use count
+use mem
+main:
+    unsafe:
+        p: mem_new(512)
+        i: 0
+        as long as i < 512
+            poke_byte(p, i, band(i * 73 + 19, 255))
+            i: i + 1
+        cases: 0
+        offset: 0
+        as long as offset < 8
+            length: 0
+            as long as length < 96
+                value: 0
+                as long as value < 256
+                    expected: 0
+                    j: 0
+                    as long as j < length
+                        if peek_byte(p, offset + j) is value
+                            expected: expected + 1
+                        j: j + 1
+                    if count_bytes(p + offset, length, value) is not expected
+                        return 91
+                    cases: cases + 1
+                    value: value + 1
+                length: length + 1
+            offset: offset + 1
+        if count_bytes(p, 512, 0 - 1) is not 0
+            return 92
+        if count_bytes(p, 512, 256) is not 0
+            return 93
+        if count_bytes(p, 0 - 1, 0) is not 0
+            return 94
+        print cases
+        mem_free(p)
+        return 0

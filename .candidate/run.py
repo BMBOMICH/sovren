@@ -45,16 +45,17 @@ if a.profile.startswith('linux-'):
  run('library-surface',[py,'-B','tools/verification/library_surface.py','--lane',lane,'--output',out/'library-surface.json'])
 if a.profile=='macos-arm64':
  run('apple-language',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-language.json'])
- run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos-arm64/compiler.sov'])
- run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','arm64','--output',out/'desktop-security.json','--artifacts',out/'desktop-artifacts'])
+ run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos-arm64/compiler.native.sov'])
+ run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','arm64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
 if a.profile=='windows-x64':
  run('windows-language',[py,'-B','tools/verification/windows_language.py','compilers/windows/compiler.exe',out/'windows-language.json'])
  run('native-install',[py,'-B','tools/verification/native_windows.py','--output',out/'native-install.json'])
- run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','windows','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',out/'desktop-artifacts'])
+ run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','windows','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
 if a.profile=='linux-arm64':
  run('native-timing',[py,'-B','tools/verification/arm64_host.py','--case','timing','--output',out/'native-timing.json'])
 if a.profile=='linux-x64':
  run('C01',[py,'-B','tools/fast/limits.py'])
  run('hardware-topology',[py,'-B','tools/verification/physical_cores.py','--output',out/'physical-cores.json'])
+run('count-regression',[py,'-B','.candidate/count_check.py','--profile',a.profile,'--output',out/'count-regression.json'])
 run('post-run-identity',[py,'-c',"import json,hashlib;from pathlib import Path;r=Path('.');j=json.loads((r/'.candidate/input-identities.json').read_text());bad=[x['path'] for x in j['files'] if not (r/x['path']).is_file() or hashlib.sha256((r/x['path']).read_bytes()).hexdigest()!=x['sha256']];(r/'candidate-ci/post-identity.json').write_text(json.dumps({'drift':bad}));raise SystemExit(bool(bad))"])
 raise SystemExit(int(any(r['exit_code'] for r in rows)))

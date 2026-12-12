@@ -33,7 +33,7 @@ def qualify(compiler, runner, scratch):
         execution = None
         if valid and oracle_matches_source:
             if platform.system() == 'Darwin':
-                signature = run(['codesign', '--force', '--sign', '-', image])
+                signature = run(['codesign', '--verify', '--strict', image])
                 valid = signature['rc'] == 0
             execution = run([*shlex.split(runner), image, *oracle.get('args', [])]) if valid else None
             valid = bool(execution and execution['rc'] == oracle['expect_rc'] and

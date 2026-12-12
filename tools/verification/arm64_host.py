@@ -124,7 +124,7 @@ def main():
                                  run_median_ms=statistics.median(run_ms) if run_ms else None,
                                  source_sha256=sha(source.read_bytes()), image_hashes=hashes,
                                  scope="Native runner measurement; no cross-host latency threshold"))
-                core = ROOT / "tools/fast/core_driver_arm64.sov"
+                core = ROOT / "tools/fast/native_core_arm64.sov"
                 self_ms = []
                 expected = sha(cc.read_bytes())
                 good = True

@@ -551,6 +551,34 @@ def foreign_runtime(target, arm64=False):
         g_argv: argv
         return 0
 """)
+    if target == "darwin":
+        # Darwin has no Linux mremap. Grow the private registry with a checked
+        # allocate/copy/retire transaction. The old mapping survives allocation
+        # or policy failure; secret metadata receives the same protection first.
+        mmap, munmap = (222, 215) if arm64 else (9, 11)
+        def span_growth(body):
+            old = """            b: syscall(MREMAP, rt_sr, old, size, 1, 0, 0)
+            if b < 0
+                return 0
+""".replace("MREMAP", str(216 if arm64 else 25))
+            new = """            b: syscall(MMAP, 0, size, 3, 34, 0 - 1, 0)
+            if b < 0
+                return 0
+            if _sov_secret_cover(b, size) is 0
+                syscall(MUNMAP, b, size, 0, 0, 0, 0)
+                return 0
+            _sov_mem_copy(b, rt_sr, old)
+            _sov_wipe(rt_sr, old)
+            if syscall(MUNMAP, rt_sr, old, 0, 0, 0, 0) is not 0
+                _sov_mem_copy(rt_sr, b, old)
+                _sov_wipe(b, size)
+                syscall(MUNMAP, b, size, 0, 0, 0, 0)
+                return 0
+""".replace("MMAP", str(mmap)).replace("MUNMAP", str(munmap))
+            if body.count(old) != 1:
+                raise ValueError("foreign span-growth seam changed")
+            return body.replace(old, new, 1)
+        runtime = replace_task(runtime, "_sov_span_add", span_growth)
     return "# Foreign kernel runtime: process-local TLS; Linux BPF is unsupported.\n" + runtime
 
 def derive(target, d, *, canonical_runtime):
