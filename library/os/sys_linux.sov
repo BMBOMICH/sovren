@@ -1,0 +1,317 @@
+use core/base
+# pad line so main is not first
+#
+# Linux platform facade.  Every call goes through the `syscall` builtin, whose
+# first argument is the number for the *emitting* architecture.  x86-64 and
+# AArch64 do not share numbers and, for the at-family, do not even share arity,
+# so each wrapper branches on `arch_arm64()` - a compiler builtin that folds to
+# a constant per target - and keeps both forms side by side.  One source file,
+# two correct ABIs, no divergent copy to drift.
+#
+# AArch64 has no bare open/mkdir/rmdir/unlink/rename/pipe/dup2/fork/poll, so
+# those map to openat 56, mkdirat 34, unlinkat 35 (AT_REMOVEDIR 0x200 for
+# rmdir), renameat 38, pipe2 59, dup3 24, clone 220 (SIGCHLD 17) and ppoll 73
+# with an explicit timespec.
+sys_read fd buf n:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(63, fd, buf, n, 0, 0, 0)
+        return syscall(0, fd, buf, n, 0, 0, 0)
+sys_write fd buf n:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(64, fd, buf, n, 0, 0, 0)
+        return syscall(1, fd, buf, n, 0, 0, 0)
+sys_open path flags:
+    unsafe:
+        return sys_open_mode(path, flags, 420)
+sys_open_mode path flags mode:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+            return 0 - 1
+        # All output opens refuse symlinks, including append and secret files.
+        if band(flags, 3) is not 0
+            return sys_open_native(path, bor(flags, 131072), mode)
+        return sys_open_native(path, flags, mode)
+private sys_open_native path flags mode:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(56, 0 - 100, path, sys_arm_open_flags(flags), mode, 0, 0)
+        return syscall(257, 0 - 100, path, flags, mode, 0, 0)
+
+# Relative operations keep a caller-owned directory stable across renames.
+sys_open_at dirfd path flags mode:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+            return 0 - 1
+        if band(flags, 3) is not 0
+            flags: bor(flags, 131072)
+        if arch_arm64() is 1
+            return syscall(56, dirfd, path, sys_arm_open_flags(flags), mode, 0, 0)
+        return syscall(257, dirfd, path, flags, mode, 0, 0)
+sys_unlink_at dirfd path:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+            return 0 - 1
+        if arch_arm64() is 1
+            return syscall(35, dirfd, path, 0, 0, 0, 0)
+        return syscall(263, dirfd, path, 0, 0, 0, 0)
+
+sys_close fd:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(57, fd, 0, 0, 0, 0, 0)
+        return syscall(3, fd, 0, 0, 0, 0, 0)
+sys_seek fd off whence:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(62, fd, off, whence, 0, 0, 0)
+        return syscall(8, fd, off, whence, 0, 0, 0)
+sys_exit code:
+    unsafe:
+        return _sov_exit(code)
+
+sys_mkdir path:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(34, 0 - 100, path, 493, 0, 0, 0)
+        return syscall(83, path, 493, 0, 0, 0, 0)
+sys_rmdir path:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(35, 0 - 100, path, 512, 0, 0, 0)
+        return syscall(84, path, 0, 0, 0, 0, 0)
+sys_unlink path:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(35, 0 - 100, path, 0, 0, 0, 0)
+        return syscall(87, path, 0, 0, 0, 0, 0)
+sys_rename a b:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(38, 0 - 100, a, 0 - 100, b, 0, 0)
+        return syscall(82, a, b, 0, 0, 0, 0)
+sys_chdir path:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(49, path, 0, 0, 0, 0, 0)
+        return syscall(80, path, 0, 0, 0, 0, 0)
+sys_getcwd buf n:
+    unsafe:
+        if cap_enforce(CAP_FS) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(17, buf, n, 0, 0, 0, 0)
+        return syscall(79, buf, n, 0, 0, 0, 0)
+sys_fork:
+    unsafe:
+        if cap_enforce(CAP_PROC) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(220, 17, 0, 0, 0, 0, 0)
+        return syscall(57, 0, 0, 0, 0, 0, 0)
+sys_exec path argv envp:
+    unsafe:
+        if cap_enforce(CAP_PROC) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(221, path, argv, envp, 0, 0, 0)
+        return syscall(59, path, argv, envp, 0, 0, 0)
+# Return the reaped PID, or the negative Linux errno. EINTR is retried.
+# Callers must not decode the 32-bit status or rusage after a failed wait.
+sys_wait4 pid status usage:
+    unsafe:
+        poke_i32(status, 0, 0)
+        got: 0 - 4
+        as long as got is 0 - 4
+            if arch_arm64() is 1
+                got: syscall(260, pid, status, 0, usage, 0, 0)
+            if not
+                got: syscall(61, pid, status, 0, usage, 0, 0)
+        return got
+sys_wait pid:
+    unsafe:
+        st: _sov_alloc(8)
+        got: sys_wait4(pid, st, 0)
+        if got < 0
+            return got
+        return band(peek_i32(st, 0), 4294967295)
+sys_getpid:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(172, 0, 0, 0, 0, 0, 0)
+        return syscall(39, 0, 0, 0, 0, 0, 0)
+sys_kill pid sig:
+    unsafe:
+        if cap_enforce(CAP_PROC) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(129, pid, sig, 0, 0, 0, 0)
+        return syscall(62, pid, sig, 0, 0, 0, 0)
+sys_pipe fds:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(59, fds, 0, 0, 0, 0, 0)
+        return syscall(22, fds, 0, 0, 0, 0, 0)
+sys_dup2 a b:
+    unsafe:
+        if arch_arm64() is 1
+            if a is b
+                # dup3 rejects equal fds; dup2 succeeds only for an open fd.
+                checked: syscall(25, a, 1, 0, 0, 0, 0)
+                if checked < 0
+                    return checked
+                return a
+            return syscall(24, a, b, 0, 0, 0, 0)
+        return syscall(33, a, b, 0, 0, 0, 0)
+sys_nanosleep ts:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(101, ts, 0, 0, 0, 0, 0)
+        return syscall(35, ts, 0, 0, 0, 0, 0)
+sys_clock ts:
+    unsafe:
+        # CLOCK_REALTIME is 0 on both ABIs.  Linux got clock_gettime late on
+        # x86-64 (228); AArch64 has only 113, so the fallback is x86-only.
+        if arch_arm64() is 1
+            return syscall(113, 0, ts, 0, 0, 0, 0)
+        r: syscall(228, 0, ts, 0, 0, 0, 0)
+        if r < 0
+             r: syscall(113, 0, ts, 0, 0, 0, 0)
+        return r
+sys_getrandom buf n:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(278, buf, n, 0, 0, 0, 0)
+        return syscall(318, buf, n, 0, 0, 0, 0)
+sys_ioctl fd req arg:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(29, fd, req, arg, 0, 0, 0)
+        return syscall(16, fd, req, arg, 0, 0, 0)
+sys_socket domain typ proto:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(198, domain, typ, proto, 0, 0, 0)
+        return syscall(41, domain, typ, proto, 0, 0, 0)
+sys_bind fd addr len:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(200, fd, addr, len, 0, 0, 0)
+        return syscall(49, fd, addr, len, 0, 0, 0)
+sys_listen fd backlog:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(201, fd, backlog, 0, 0, 0, 0)
+        return syscall(50, fd, backlog, 0, 0, 0, 0)
+sys_accept fd addr lenp:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(202, fd, addr, lenp, 0, 0, 0)
+        return syscall(43, fd, addr, lenp, 0, 0, 0)
+sys_connect fd addr len:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(203, fd, addr, len, 0, 0, 0)
+        return syscall(42, fd, addr, len, 0, 0, 0)
+sys_socket_unix:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(198, 1, 1, 0, 0, 0, 0)
+        return syscall(41, 1, 1, 0, 0, 0, 0)
+sys_poll fds n ms:
+    unsafe:
+        # AArch64 has no poll(2); ppoll takes a timespec.  A negative timeout means
+        # "wait forever", which is a NULL timespec on both ABIs.
+        if arch_arm64() is 1
+            if ms < 0
+                 return syscall(73, fds, n, 0, 0, 0, 0)
+            ts: _sov_alloc(16)
+            poke_i64(ts, 0, ms / 1000)
+            poke_i64(ts, 8, (ms % 1000) * 1000000)
+            return syscall(73, fds, n, ts, 0, 0, 0)
+        return syscall(7, fds, n, ms, 0, 0, 0)
+sys_ignore_broken_pipe:
+    unsafe:
+        act: _sov_alloc(64)
+        i: 0
+        as long as i < 64
+            poke_byte(act, i, 0)
+            i: i + 1
+        poke_i64(act, 0, 1)
+        poke_i64(act, 8, 67108864)
+        if arch_arm64() is 1
+            return syscall(134, 13, act, 0, 8, 0, 0)
+        return syscall(13, 13, act, 0, 8, 0, 0)
+sys_send fd buf n:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(206, fd, buf, n, 0, 0, 0)
+        return syscall(44, fd, buf, n, 0, 0, 0)
+sys_recv fd buf n:
+    unsafe:
+        if cap_enforce(CAP_NET) is 0
+             return 0 - 1
+        if arch_arm64() is 1
+            return syscall(207, fd, buf, n, 0, 0, 0)
+        return syscall(45, fd, buf, n, 0, 0, 0)
+write_str fd s:
+    unsafe:
+        return sys_write(fd, s, _sov_strlen(s))
+write_out s:
+    unsafe:
+        return write_str(1, s)
+write_err s:
+    unsafe:
+        return write_str(2, s)
+
+sys_sync_fd fd:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(82, fd, 0, 0, 0, 0, 0)
+        return syscall(74, fd, 0, 0, 0, 0, 0)
+sys_truncate_fd fd n:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(46, fd, n, 0, 0, 0, 0)
+        return syscall(77, fd, n, 0, 0, 0, 0)
+sys_stat_fd fd p:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(80, fd, p, 0, 0, 0, 0)
+        return syscall(5, fd, p, 0, 0, 0, 0)
+sys_mode_fd fd mode:
+    unsafe:
+        if arch_arm64() is 1
+            return syscall(52, fd, mode, 0, 0, 0, 0)
+        return syscall(91, fd, mode, 0, 0, 0, 0)
+
+    # The public facade accepts Linux x86 flag values used by the library.
+    # AArch64 retains ARM's different DIRECTORY/NOFOLLOW/DIRECT/LARGEFILE bits.
+sys_arm_open_flags flags:
+    rest: band(flags, 0 - 245761)
+    return rest + band(flags, 131072) / 4 + band(flags, 65536) / 4 + band(flags, 16384) * 4 + band(flags, 32768) * 4

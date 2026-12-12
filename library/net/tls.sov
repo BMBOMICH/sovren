@@ -1,0 +1,2802 @@
+use rsa
+use x509
+use hmac
+use gcm
+use aes
+use sha256
+use string
+use sock
+use net/web_base
+use x25519
+use rand
+use hkdf
+use sys
+use bit32
+use mem
+# One connection has a total wall-clock deadline as well as socket timeouts.
+tl_deadline_ok tc:
+    unsafe:
+        end: peek_i64(tc, 320)
+        if end is 0
+            return 1
+        now: tl_deadline_clock()
+        return now >= 0 and now <= end
+tl_send_all tc fd data n:
+    unsafe:
+        if n < 0 or n > 20000
+            return 0
+        sent: 0
+        as long as sent < n
+            if tl_deadline_ok(tc) is 0
+                return 0
+            take: sock_send_raw(fd, data + sent, n - sent)
+            if take < 1 or take > n - sent
+                return 0
+            sent: sent + take
+        return 1
+tl_prf out secret slen label seed slen2 want:
+    unsafe:
+        if slen < 0 or slen > 512 or slen2 < 0 or slen2 > 256 or want < 0 or want > 512 or str_len(label) > 32
+            return 0
+        llen: str_len(label)
+        a: _sov_heap_alloc(32 + slen2)
+        defer _sov_free(a)
+        j: llen
+        mem_copy(a, label, llen)
+        j: 0
+        as long as j < slen2
+            poke_byte(a, llen + j, peek_byte(seed, j))
+            j: j + 1
+        alen: llen + slen2
+        pos: 0
+        na: _sov_heap_alloc(32)
+        defer _sov_free(na)
+        defer _sov_wipe(na, 32)
+        blk: _sov_heap_alloc(32)
+        defer _sov_free(blk)
+        defer _sov_wipe(blk, 32)
+        as long as pos < want
+            hmac_raw(secret, slen, a, alen, na)
+            j: 32
+            mem_copy(a, na, 32)
+            alen: 32
+            buf: _sov_heap_alloc(32 + llen + slen2 + 1)
+            defer _sov_free(buf)
+            j: 32
+            mem_copy(buf, a, 32)
+            j: 0
+            as long as j < llen
+                poke_byte(buf, 32 + j, peek_byte(label, j))
+                j: j + 1
+            j: 0
+            as long as j < slen2
+                poke_byte(buf, 32 + llen + j, peek_byte(seed, j))
+                j: j + 1
+            hmac_raw(secret, slen, buf, 32 + llen + slen2, blk)
+            j: 0
+            as long as j < 32
+                if pos + j < want
+                     poke_byte(out, pos + j, peek_byte(blk, j))
+                j: j + 1
+            pos: pos + 32
+        return 0
+tl_rec_enc tc out typ body blen key iv:
+    unsafe:
+        crypto_state: _sov_heap_alloc(16)
+        defer _sov_free(crypto_state)
+        defer _sov_wipe(crypto_state, 16)
+        poke_i64(crypto_state, 0, iv)
+        poke_i64(crypto_state, 8, 0)
+        return tl_rec_enc_code(tc, out, typ, body, blen, key, crypto_state)
+tl_rec_enc_code tc out typ body blen key crypto_state:
+    unsafe:
+        iv: peek_i64(crypto_state, 0)
+        code: peek_i64(crypto_state, 8)
+        sq: peek_i64(tc, 248)
+        poke_byte(out, 0, typ)
+        poke_byte(out, 1, 3)
+        poke_byte(out, 2, 3)
+        clen: blen + 16 + 8
+        poke_byte(out, 3, clen / 256)
+        poke_byte(out, 4, clen % 256)
+        i: 0
+        as long as i < 8
+            poke_byte(out, 5 + i, band(bshr(sq, (7 - i) * 8), 255))
+            i: i + 1
+        aad: _sov_heap_alloc(16)
+        defer _sov_free(aad)
+        defer _sov_wipe(aad, 16)
+        i: 0
+        as long as i < 8
+            poke_byte(aad, i, band(bshr(sq, (7 - i) * 8), 255))
+            i: i + 1
+        poke_byte(aad, 8, typ)
+        poke_byte(aad, 9, 3)
+        poke_byte(aad, 10, 3)
+        poke_byte(aad, 11, blen / 256)
+        poke_byte(aad, 12, blen % 256)
+        nonce: _sov_heap_alloc(16)
+        defer _sov_free(nonce)
+        defer _sov_wipe(nonce, 16)
+        i: 4
+        mem_copy(nonce, iv, 4)
+        i: 0
+        as long as i < 8
+            poke_byte(nonce, 4 + i, band(bshr(sq, (7 - i) * 8), 255))
+            i: i + 1
+        ct: _sov_heap_alloc(blen + 16)
+        defer _sov_free(ct)
+        lengths: _sov_heap_alloc(16)
+        defer _sov_free(lengths)
+        defer _sov_wipe(lengths, 16)
+        poke_i64(lengths, 0, 13)
+        poke_i64(lengths, 8, blen)
+        gmt: gm_enc_code(key, nonce, aad, lengths, body, ct, code)
+        defer _sov_free(gmt)
+        i: 0
+        as long as i < blen
+            poke_byte(out, 13 + i, peek_byte(ct, i))
+            i: i + 1
+        i: 0
+        as long as i < 16
+            poke_byte(out, 13 + blen + i, peek_byte(gmt, i))
+            i: i + 1
+        poke_i64(tc, 248, sq + 1)
+        poke_i64(tc, 8, 5 + 8 + blen + 16)
+        return 5 + 8 + blen + 16
+tl_rec_enc_conn tc out typ body blen iv cx:
+    unsafe:
+        sq: peek_i64(tc, 248)
+        if blen < 0 or blen > 16384 or sq < 0 or sq is 9223372036854775807
+            return 0
+        clen: blen + 24
+        aad: out + 13 + blen + 16
+        poke_byte(out, 0, typ)
+        poke_byte(out, 1, 3)
+        poke_byte(out, 2, 3)
+        poke_byte(out, 3, clen / 256)
+        poke_byte(out, 4, clen % 256)
+        i: 0
+        as long as i < 8
+            b: band(bshr(sq, (7 - i) * 8), 255)
+            poke_byte(out, 5 + i, b)
+            poke_byte(aad, i, b)
+            i: i + 1
+        poke_byte(aad, 8, typ)
+        poke_byte(aad, 9, 3)
+        poke_byte(aad, 10, 3)
+        poke_byte(aad, 11, blen / 256)
+        poke_byte(aad, 12, blen % 256)
+        nonce: aad + 16
+        mem_copy(nonce, iv, 4)
+        i: 0
+        as long as i < 8
+            poke_byte(nonce, 4 + i, band(bshr(sq, (7 - i) * 8), 255))
+            i: i + 1
+        if gm_enc_ctx(cx, nonce, aad, 13, body, blen, out + 13) is 0
+            return 0
+        poke_i64(tc, 248, sq + 1)
+        poke_i64(tc, 8, 5 + clen)
+        return 5 + clen
+tl_rec_dec tc in blen typ out key iv:
+    unsafe:
+        if blen < 24 or blen > 16408
+            return 0
+        ss: peek_i64(tc, 256)
+        if ss < 0 or ss is 9223372036854775807
+            return 0
+        initial_nonce: _sov_heap_alloc(12)
+        mem_zero(initial_nonce, 12)
+        cx: gi_begin(key, 16, initial_nonce)
+        _sov_free(initial_nonce)
+        defer gi_drop(cx)
+        return tl_rec_dec_ctx(tc, in, blen, typ, out, iv, cx)
+# The context already owns the key schedule; keep the helper within both ABIs.
+tl_rec_dec_ctx tc in blen typ out iv cx:
+    unsafe:
+        if blen < 24 or blen > 16408
+            return 0
+        n: blen - 24
+        ss: peek_i64(tc, 256)
+        if ss < 0 or ss is 9223372036854775807
+            return 0
+        nonce: cx + 33440
+        defer _sov_wipe(nonce, 12)
+        mem_copy(nonce, iv, 4)
+        mem_copy(nonce + 4, in, 8)
+        aad: cx + 33456
+        defer _sov_wipe(aad, 13)
+        i: 0
+        as long as i < 8
+            poke_byte(aad, i, band(bshr(ss, (7 - i) * 8), 255))
+            i: i + 1
+        poke_byte(aad, 8, typ)
+        poke_byte(aad, 9, 3)
+        poke_byte(aad, 10, 3)
+        poke_byte(aad, 11, n / 256)
+        poke_byte(aad, 12, n % 256)
+        ok: gi_open_ctx(cx, nonce, aad, 13, in + 8, n, out)
+        if ok is 0
+            return 0
+        poke_i64(tc, 256, ss + 1)
+        return 1
+tl_client_ctx tc fd host req out outmax:
+    unsafe:
+        tl_cert_forget(tc)
+        poke_i64(tc, 232, 0)
+        started: tl_deadline_clock()
+        if started < 0
+            return 0
+        poke_i64(tc, 320, started + 15)
+        poke_i64(tc, 336, 0)
+        poke_i64(tc, 344, 0)
+        if outmax < 1 or outmax > 16777216
+            return 0
+        if web_socket_limits(fd, 5000) is 0
+            return 0
+        poke_i64(tc, 16, host)
+        poke_i64(tc, 248, 0)
+        poke_i64(tc, 256, 0)
+        poke_i64(tc, 264, 0)
+        poke_i64(tc, 272, 0)
+        rcrs: _sov_heap_alloc(64)
+        defer _sov_free(rcrs)
+        defer _sov_wipe(rcrs, 64)
+        ms: _sov_heap_alloc(48)
+        defer _sov_free(ms)
+        defer _sov_wipe(ms, 48)
+        pm: _sov_heap_alloc(48)
+        defer _sov_free(pm)
+        defer _sov_wipe(pm, 48)
+        ep: _sov_heap_alloc(32)
+        defer _sov_free(ep)
+        defer _sov_wipe(ep, 32)
+        epu: _sov_heap_alloc(32)
+        defer _sov_free(epu)
+        defer _sov_wipe(epu, 32)
+        spub: _sov_heap_alloc(32)
+        defer _sov_free(spub)
+        defer _sov_wipe(spub, 32)
+        b9: _sov_heap_alloc(32)
+        defer _sov_free(b9)
+        defer _sov_wipe(b9, 32)
+        sk: _sov_heap_alloc(16)
+        defer _sov_free(sk)
+        defer _sov_wipe(sk, 16)
+        civ: _sov_heap_alloc(4)
+        defer _sov_free(civ)
+        defer _sov_wipe(civ, 4)
+        rk: _sov_heap_alloc(16)
+        defer _sov_free(rk)
+        defer _sov_wipe(rk, 16)
+        riv: _sov_heap_alloc(4)
+        defer _sov_free(riv)
+        defer _sov_wipe(riv, 4)
+        mb: _sov_heap_alloc(528)
+        defer _sov_free(mb)
+        defer _sov_wipe(mb, 528)
+        eb: _sov_heap_alloc(8)
+        defer _sov_free(eb)
+        defer _sov_wipe(eb, 8)
+        hs: _sov_heap_alloc(20000)
+        defer _sov_free(hs)
+        defer _sov_wipe(hs, 20000)
+        hlen: 0
+        rb: _sov_heap_alloc(32)
+        defer _sov_free(rb)
+        defer _sov_wipe(rb, 32)
+        rand_bytes_into(rb, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(rcrs, i, peek_byte(rb, i))
+            i: i + 1
+        mem_zero(b9, 32)
+        poke_byte(b9, 0, 9)
+        r: tl_step_ch(tc, fd, rcrs, hs)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        r: tl_step_sh(tc, fd, rcrs, hs, hlen)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        r: tl_step_cert(tc, fd, mb, eb, hs, hlen)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        r: tl_step_ske(tc, fd, rcrs, mb, eb, spub, hs)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        r: tl_step_ep(ep, epu, spub, pm, b9)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        r: tl_step_shd(tc, fd, hs, hlen)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        flight: _sov_heap_alloc(42)
+        defer _sov_free(flight)
+        defer _sov_wipe(flight, 42)
+        r: tl_step_cke(tc, flight, epu, hs, hlen)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        sha256_bytes(hs, hlen, rb)
+        tl_prf(ms, pm, 32, "extended master secret", rb, 32, 48)
+        r: tl12_keyblock(rcrs, ms, sk, civ, rk, riv)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        tl_wipe(ep, 32)
+        tl_wipe(pm, 48)
+        poke_i64(tc, 248, 0)
+        r: tl_step_finish(tc, fd, sk, civ, ms, hs, flight)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        hlen: peek_i64(tc, 304)
+        r: tl_step_vfinish(tc, fd, rk, riv, ms, hs, hlen)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        tl_wipe(ms, 48)
+        poke_i64(tc, 248, 1)
+        r: tl_step_send(tc, fd, sk, civ, req, out, outmax)
+        if r is 0
+             return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, 0))
+        r: tl_step_read(tc, fd, rk, riv, out, outmax)
+        poke_i64(tc, 272, peek_i64(tc, 264))
+        return tl12_wipe_b(sk, civ, rk, riv, tl12_wipe_a(rcrs, ms, pm, ep, rb, peek_i64(tc, 264)))
+tl_step_send tc fd sk civ req out outmax:
+    unsafe:
+        n: str_len(req)
+        if n > 16777216
+            return 0
+        # Retain the immutable native crypto image across all records. The
+        # connection context owns the key schedule and both record buffers.
+        crypto_code: cn_open()
+        defer cn_close(crypto_code)
+        chunk: tc + 592
+        en: tc + 17000
+        defer _sov_wipe(chunk, 33040)
+        mem_zero(en + 16448, 12)
+        crypto_cx: tc + 33632
+        crypto_cx: gi_init_into(crypto_cx, sk, 16, en + 16448, crypto_code)
+        if crypto_cx is 0
+            return 0
+        defer gi_drop_into(crypto_cx)
+        sq: 1
+        i: 0
+        as long as i < n
+            cl: 16384
+            if n - i < 16384
+                 cl: n - i
+            mem_copy(chunk, req + i, cl)
+            poke_i64(tc, 248, sq)
+            rl: tl_rec_enc_conn(tc, en, 23, chunk, cl, civ, crypto_cx)
+            if rl < 1
+                return 0
+            sq: sq + 1
+            if tl_send_all(tc, fd, en, rl) is 0
+                return 0
+            i: i + cl
+        return 1
+    # Success requires an authenticated close_notify. EOF, an unknown record,
+    # a truncated stream and every bad tag fail the whole response.
+tl_step_read tc fd rk riv out outmax:
+    unsafe:
+        if outmax < 1 or outmax > 16777216
+            return 0
+        tot: 0
+        records: 0
+        # TLS 1.2's fixed IV has four bytes. Initialize the key context
+        # with a complete nonce; each authenticated record supplies its own.
+        initial_nonce: _sov_heap_alloc(12)
+        mem_zero(initial_nonce, 12)
+        cx: gi_begin(rk, 16, initial_nonce)
+        _sov_free(initial_nonce)
+        defer gi_drop(cx)
+        d: _sov_heap_alloc(20000)
+        defer _sov_free(d)
+        defer _sov_wipe(d, 20000)
+        as long as records < 4096
+            records: records + 1
+            if tl_recv(tc, fd) is not 0
+                return 0
+            typ: peek_i64(tc, 128)
+            if typ is not 23 and typ is not 21
+                return 0
+            n: peek_i64(tc, 136) - 24
+            if n < 0
+                return 0
+            if typ is 21
+                if n is not 2
+                    return 0
+                if tl_rec_dec_ctx(tc, peek_i64(tc, 120), peek_i64(tc, 136), typ, d, riv, cx) is not 1
+                    return 0
+                if peek_byte(d, 0) is not 1 or peek_byte(d, 1) is not 0
+                    return 0
+                poke_i64(tc, 264, tot)
+                return 1
+            if n > outmax - tot
+                return 0
+            if tl_rec_dec_ctx(tc, peek_i64(tc, 120), peek_i64(tc, 136), typ, out + tot, riv, cx) is not 1
+                return 0
+            tot: tot + n
+        return 0
+tl_step_ch tc fd rcrs hs:
+    unsafe:
+        ch: _sov_heap_alloc(32772)
+        defer _sov_free(ch)
+        defer _sov_wipe(ch, 32772)
+        mem_zero(ch, 512)
+        poke_byte(ch, 0, 3)
+        poke_byte(ch, 1, 3)
+        poke_byte(ch, 36, 4)
+        poke_byte(ch, 37, 192)
+        poke_byte(ch, 38, 47)
+        poke_byte(ch, 40, 255)
+        poke_byte(ch, 41, 1)
+        mem_copy(ch + 2, rcrs, 32)
+        poke_byte(ch, 46, 13)
+        poke_byte(ch, 48, 4)
+        poke_byte(ch, 50, 2)
+        poke_byte(ch, 51, 4)
+        poke_byte(ch, 52, 1)
+        poke_byte(ch, 54, 10)
+        poke_byte(ch, 56, 4)
+        poke_byte(ch, 58, 2)
+        poke_byte(ch, 60, 29)
+        poke_byte(ch, 62, 11)
+        poke_byte(ch, 64, 2)
+        poke_byte(ch, 65, 1)
+        poke_byte(ch, 68, 23)
+        hn: tl_sni_len(peek_i64(tc, 16))
+        if hn < 0
+            return 0
+        chlen: 71
+        if hn > 0
+            poke_byte(ch, 73, (hn + 5) / 256)
+            poke_byte(ch, 74, (hn + 5) % 256)
+            poke_byte(ch, 75, (hn + 3) / 256)
+            poke_byte(ch, 76, (hn + 3) % 256)
+            poke_byte(ch, 78, hn / 256)
+            poke_byte(ch, 79, hn % 256)
+            mem_copy(ch + 80, peek_i64(tc, 16), hn)
+            chlen: 80 + hn
+        poke_byte(ch, 43, (chlen - 45) / 256)
+        poke_byte(ch, 44, (chlen - 45) % 256)
+        if tl_hs_add(tc, hs, 0, 1, ch, chlen) is 0
+            return 0
+        rec: _sov_heap_alloc(600)
+        defer _sov_free(rec)
+        mem_zero(rec, 5)
+        poke_byte(rec, 0, 22)
+        poke_byte(rec, 1, 3)
+        poke_byte(rec, 2, 3)
+        n: peek_i64(tc, 304)
+        poke_byte(rec, 3, n / 256)
+        poke_byte(rec, 4, n % 256)
+        mem_copy(rec + 5, hs, n)
+        return tl_send_all(tc, fd, rec, n + 5)
+
+tl_hs_recv tc fd:
+    unsafe:
+        if peek_i64(tc, 328) is 0
+            poke_i64(tc, 328, _sov_heap_alloc(32772))
+        q: peek_i64(tc, 328)
+        have: peek_i64(tc, 336)
+        used: peek_i64(tc, 344)
+        if used > have or have > 32772
+            return 0
+        i: 0
+        as long as i < have - used
+            poke_byte(q, i, peek_byte(q, used + i))
+            i: i + 1
+        have: have - used
+        poke_i64(tc, 344, 0)
+        records: 0
+        as long as 1
+            if have >= 4
+                size: peek_byte(q, 1) * 65536 + peek_byte(q, 2) * 256 + peek_byte(q, 3)
+                if size > 16384
+                    return 0
+                if size + 4 <= have
+                    poke_i64(tc, 336, have)
+                    poke_i64(tc, 344, size + 4)
+                    poke_i64(tc, 360, q)
+                    poke_i64(tc, 368, size + 4)
+                    poke_i64(tc, 128, 22)
+                    return 1
+            records: records + 1
+            if records > 64 or tl_recv(tc, fd) is not 0
+                return 0
+            size: peek_i64(tc, 136)
+            if peek_i64(tc, 128) is not 22 or size < 1 or size > 16384 or size > 32772 - have
+                return 0
+            mem_copy(q + have, peek_i64(tc, 120), size)
+            have: have + size
+        return 0
+
+tl_step_sh tc fd rcrs hs hlen:
+    unsafe:
+        if tl_hs_recv(tc, fd) is 0
+            return 0
+        rb: peek_i64(tc, 360)
+        n: peek_i64(tc, 368)
+        if n < 44 or peek_byte(rb, 0) is not 2
+            return 0
+        sh: rb + 4
+        n: n - 4
+        if peek_byte(sh, 0) is not 3 or peek_byte(sh, 1) is not 3
+            return 0
+        sid: peek_byte(sh, 34)
+        if sid > 32 or n < 40 + sid
+            return 0
+        at: 35 + sid
+        if peek_byte(sh, at) is not 192 or peek_byte(sh, at + 1) is not 47 or peek_byte(sh, at + 2) is not 0
+            return 0
+        len: peek_byte(sh, at + 3) * 256 + peek_byte(sh, at + 4)
+        at: at + 5
+        if len is not n - at
+            return 0
+        seen: 0
+        as long as at < n
+            if n - at < 4
+                return 0
+            typ: peek_byte(sh, at) * 256 + peek_byte(sh, at + 1)
+            len: peek_byte(sh, at + 2) * 256 + peek_byte(sh, at + 3)
+            at: at + 4
+            if len > n - at
+                return 0
+            bit: 0
+            if typ is 23 and len is 0
+                bit: 1
+            if typ is 65281 and len is 1 and peek_byte(sh, at) is 0
+                bit: 2
+            if typ is 0 and len is 0
+                bit: 4
+            if typ is 11
+                if len < 2 or len > 4 or peek_byte(sh, at) is not len - 1
+                    return 0
+                formats: 0
+                j: 1
+                as long as j < len
+                    f: peek_byte(sh, at + j)
+                    if f > 2 or band(formats, bshl(1, f)) is not 0
+                        return 0
+                    formats: bor(formats, bshl(1, f))
+                    j: j + 1
+                if band(formats, 1) is 0
+                    return 0
+                bit: 8
+            if bit is 0 or band(seen, bit) is not 0
+                return 0
+            seen: bor(seen, bit)
+            at: at + len
+        if band(seen, 3) is not 3
+            return 0
+        mem_copy(rcrs + 32, sh + 2, 32)
+        return tl_hs_add(tc, hs, hlen, 2, sh, n)
+
+tl_step_cert tc fd mb eb hs hlen:
+    unsafe:
+        r: tl_hs_recv(tc, fd)
+        if r is not 1
+             return 0
+        if peek_i64(tc, 128) is not 22
+             return 0
+        if peek_i64(tc, 368) < 10 or peek_byte(peek_i64(tc, 360), 0) is not 11
+            return 0
+        cbody: peek_i64(tc, 360) + 4
+        clen: peek_byte(cbody, 3) * 65536 + peek_byte(cbody, 4) * 256 + peek_byte(cbody, 5)
+        if clen < 1 or clen > peek_i64(tc, 368) - 10
+            return 0
+        cert: cbody + 6
+        if tl_hs_add(tc, hs, hlen, 11, cbody, peek_i64(tc, 368) - 4) is 0
+            return 0
+        if tl_chain12(tc, cbody, peek_i64(tc, 368) - 4) is 0
+             return 0
+        tl_cert_key(tc, cert, clen)
+        j: peek_i64(tc, 48)
+        mem_copy(mb, peek_i64(tc, 40), peek_i64(tc, 48))
+        mem_copy(eb, peek_i64(tc, 56), peek_i64(tc, 64))
+        poke_i64(mb, 512, peek_i64(tc, 48))
+        poke_i64(mb, 520, peek_i64(tc, 64))
+        return 1
+tl_step_shd tc fd hs hlen:
+    unsafe:
+        r: tl_hs_recv(tc, fd)
+        if r is not 1
+             return 0
+        if peek_i64(tc, 128) is not 22
+             return 0
+        if peek_i64(tc, 368) is not 4 or peek_byte(peek_i64(tc, 360), 0) is not 14 or peek_byte(peek_i64(tc, 360), 1) is not 0 or peek_byte(peek_i64(tc, 360), 2) is not 0 or peek_byte(peek_i64(tc, 360), 3) is not 0
+            return 0
+        if tl_hs_add(tc, hs, hlen, 14, peek_i64(tc, 360) + 4, peek_i64(tc, 368) - 4) is 0
+            return 0
+        return 1
+tl_step_ep ep epu spub pm b9:
+    unsafe:
+        rb: _sov_heap_alloc(32)
+        defer _sov_free(rb)
+        defer _sov_wipe(rb, 32)
+        rand_bytes_into(rb, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(ep, i, peek_byte(rb, i))
+            i: i + 1
+        x19(epu, ep, b9)
+        if x19_shared(pm, ep, spub) is 0
+            return 0
+        return 1
+tl_step_ske tc fd rcrs mb eb spub hs:
+    unsafe:
+        hlen: peek_i64(tc, 304)
+        r: tl_hs_recv(tc, fd)
+        if r is not 1
+             return 0
+        if peek_i64(tc, 128) is not 22
+             return 0
+        if peek_byte(peek_i64(tc, 360), 0) is not 12
+             return 0
+        size: peek_i64(tc, 368)
+        rb: peek_i64(tc, 360)
+        if size < 44 or size > 556
+            return 0
+        if peek_byte(rb, 1) * 65536 + peek_byte(rb, 2) * 256 + peek_byte(rb, 3) is not size - 4
+            return 0
+        prm: rb + 4
+        if peek_byte(prm, 0) is not 3 or peek_byte(prm, 1) is not 0 or peek_byte(prm, 2) is not 29 or peek_byte(prm, 3) is not 32
+            return 0
+        if peek_byte(prm, 36) is not 4 or peek_byte(prm, 37) is not 1
+            return 0
+        if peek_byte(prm, 38) * 256 + peek_byte(prm, 39) is not size - 44
+            return 0
+        i: 0
+        as long as i < 32
+            poke_byte(spub, i, peek_byte(prm, 4 + i))
+            i: i + 1
+        if tl_hs_add(tc, hs, hlen, 12, peek_i64(tc, 360) + 4, peek_i64(tc, 368) - 4) is 0
+            return 0
+        hi: _sov_heap_alloc(100)
+        defer _sov_free(hi)
+        defer _sov_wipe(hi, 100)
+        i: 0
+        as long as i < 32
+            poke_byte(hi, i, peek_byte(rcrs, i))
+            poke_byte(hi, 32 + i, peek_byte(rcrs, 32 + i))
+            i: i + 1
+        i: 0
+        as long as i < 36
+            poke_byte(hi, 64 + i, peek_byte(prm, i))
+            i: i + 1
+        hb: _sov_heap_alloc(64)
+        defer _sov_free(hb)
+        defer _sov_wipe(hb, 64)
+        sha256_bytes(hi, 100, hb)
+        fseed: _sov_heap_alloc(32)
+        defer _sov_free(fseed)
+        defer _sov_wipe(fseed, 32)
+        mem_copy(fseed, hb, 32)
+        k: peek_i64(mb, 512)
+        sl: peek_byte(prm, 38) * 256 + peek_byte(prm, 39)
+        return rsa_pkcs1_sha256(mb, k, eb, peek_i64(mb, 520), prm + 40, sl, fseed)
+tl_step_cke tc flight epu hs hlen:
+    unsafe:
+        cke: _sov_heap_alloc(40)
+        defer _sov_free(cke)
+        defer _sov_wipe(cke, 40)
+        poke_byte(cke, 0, 32)
+        j: 0
+        as long as j < 32
+            poke_byte(cke, 1 + j, peek_byte(epu, j))
+            j: j + 1
+        if tl_hs_add(tc, hs, hlen, 16, cke, 33) is 0
+            return 0
+        # Stage ClientKeyExchange with the following CCS/Finished flight.
+        rec: flight
+        poke_byte(rec, 0, 22)
+        poke_byte(rec, 1, 3)
+        poke_byte(rec, 2, 3)
+        l: 4 + 33
+        poke_byte(rec, 3, l / 256)
+        poke_byte(rec, 4, l % 256)
+        poke_byte(rec, 5, 16)
+        poke_byte(rec, 6, 0)
+        poke_byte(rec, 7, 0)
+        poke_byte(rec, 8, 33)
+        j: 0
+        as long as j < 33
+            poke_byte(rec, 9 + j, peek_byte(cke, j))
+            j: j + 1
+        return 1
+tl_step_keys rcrs pm ms sk civ rk riv:
+    unsafe:
+        tl_prf(ms, pm, 32, "master secret", rcrs, 64, 48)
+        seed2: _sov_heap_alloc(64)
+        defer _sov_free(seed2)
+        defer _sov_wipe(seed2, 64)
+        j: 0
+        as long as j < 32
+            poke_byte(seed2, j, peek_byte(rcrs, 32 + j))
+            poke_byte(seed2, 32 + j, peek_byte(rcrs, j))
+            j: j + 1
+        kb: _sov_heap_alloc(40)
+        defer _sov_free(kb)
+        defer _sov_wipe(kb, 40)
+        tl_prf(kb, ms, 48, "key expansion", seed2, 64, 40)
+        j: 0
+        as long as j < 16
+            poke_byte(sk, j, peek_byte(kb, j))
+            poke_byte(rk, j, peek_byte(kb, 16 + j))
+            j: j + 1
+        j: 0
+        as long as j < 4
+            poke_byte(civ, j, peek_byte(kb, 32 + j))
+            poke_byte(riv, j, peek_byte(kb, 36 + j))
+            j: j + 1
+        return 1
+        tl_wipe(kb, 40)
+tl12_keyblock rcrs ms sk civ rk riv:
+    unsafe:
+        seed2: _sov_heap_alloc(64)
+        defer _sov_free(seed2)
+        defer _sov_wipe(seed2, 64)
+        j: 0
+        as long as j < 32
+            poke_byte(seed2, j, peek_byte(rcrs, 32 + j))
+            poke_byte(seed2, 32 + j, peek_byte(rcrs, j))
+            j: j + 1
+        kb: _sov_heap_alloc(40)
+        defer _sov_free(kb)
+        defer _sov_wipe(kb, 40)
+        tl_prf(kb, ms, 48, "key expansion", seed2, 64, 40)
+        j: 0
+        as long as j < 16
+            poke_byte(sk, j, peek_byte(kb, j))
+            poke_byte(rk, j, peek_byte(kb, 16 + j))
+            j: j + 1
+        j: 0
+        as long as j < 4
+            poke_byte(civ, j, peek_byte(kb, 32 + j))
+            poke_byte(riv, j, peek_byte(kb, 36 + j))
+            j: j + 1
+        return 1
+        tl_wipe(kb, 40)
+tl_step_finish tc fd sk civ ms hs flight:
+    unsafe:
+        # The preceding handshake stage owns the transcript length.
+        hlen: peek_i64(tc, 304)
+        hs2: _sov_heap_alloc(64)
+        defer _sov_free(hs2)
+        defer _sov_wipe(hs2, 64)
+        sha256_bytes(hs, hlen, hs2)
+        fseed: _sov_heap_alloc(32)
+        defer _sov_free(fseed)
+        defer _sov_wipe(fseed, 32)
+        mem_copy(fseed, hs2, 32)
+        fv: _sov_heap_alloc(32)
+        defer _sov_free(fv)
+        defer _sov_wipe(fv, 32)
+        poke_i64(tc, 240, 12)
+        tl_prf(fv, ms, 48, "client finished", fseed, 32, peek_i64(tc, 240))
+        fm: _sov_heap_alloc(16)
+        defer _sov_free(fm)
+        defer _sov_wipe(fm, 16)
+        poke_byte(fm, 0, 20)
+        poke_byte(fm, 1, 0)
+        poke_byte(fm, 2, 0)
+        poke_byte(fm, 3, 12)
+        j: 0
+        as long as j < 12
+            poke_byte(fm, 4 + j, peek_byte(fv, j))
+            j: j + 1
+        en: _sov_heap_alloc(64)
+        defer _sov_free(en)
+        defer _sov_wipe(en, 64)
+        poke_i64(tc, 248, 0)
+        tl_rec_enc(tc, en, 22, fm, 16, sk, civ)
+        rl: peek_i64(tc, 8)
+        both: _sov_heap_alloc(128)
+        defer _sov_free(both)
+        defer _sov_wipe(both, 128)
+        mem_copy(both, flight, 42)
+        poke_byte(both, 42, 20)
+        poke_byte(both, 43, 3)
+        poke_byte(both, 44, 3)
+        poke_byte(both, 45, 0)
+        poke_byte(both, 46, 1)
+        poke_byte(both, 47, 1)
+        i: 0
+        as long as i < rl
+            poke_byte(both, 48 + i, peek_byte(en, i))
+            i: i + 1
+        if tl_send_all(tc, fd, both, 48 + rl) is 0
+            return 0
+        if tl_hs_add(tc, hs, hlen, 20, fv, 12) is 0
+            return 0
+        return 1
+tl_step_vfinish tc fd rk riv ms hs hlen:
+    unsafe:
+        r: tl_recv(tc, fd)
+        if r is not 0
+             return 0
+        if peek_i64(tc, 128) is not 20 or peek_i64(tc, 136) is not 1 or peek_byte(peek_i64(tc, 120), 0) is not 1
+            return 0
+        r: tl_recv(tc, fd)
+        if r is not 0
+             return 0
+        if peek_i64(tc, 128) is not 22
+             return 0
+        d: _sov_heap_alloc(200)
+        defer _sov_free(d)
+        defer _sov_wipe(d, 200)
+        ok: tl_rec_dec(tc, peek_i64(tc, 120), peek_i64(tc, 136), peek_i64(tc, 128), d, rk, riv)
+        if ok is 0
+             return 0
+        hs2: _sov_heap_alloc(64)
+        defer _sov_free(hs2)
+        defer _sov_wipe(hs2, 64)
+        sha256_bytes(hs, hlen, hs2)
+        fseed: _sov_heap_alloc(32)
+        defer _sov_free(fseed)
+        defer _sov_wipe(fseed, 32)
+        mem_copy(fseed, hs2, 32)
+        sv: _sov_heap_alloc(32)
+        defer _sov_free(sv)
+        defer _sov_wipe(sv, 32)
+        poke_i64(tc, 240, 12)
+        tl_prf(sv, ms, 48, "server finished", fseed, 32, peek_i64(tc, 240))
+        if peek_i64(tc, 136) is not 40 or peek_byte(d, 0) is not 20 or peek_byte(d, 1) is not 0 or peek_byte(d, 2) is not 0 or peek_byte(d, 3) is not 12
+            return 0
+        return ct_eq(sv, d + 4, 12)
+tl_send_req_ctx tc host port req out outmax:
+    unsafe:
+        fd: web_tcp_connect(host, port)
+        if fd < 0
+             return 0
+        tot: tl_client_ctx(tc, fd, host, req, out, outmax)
+        sock_close(fd)
+        return tot
+tl_get_ctx tc host port path out outmax:
+    unsafe:
+        req: str_cat("GET ", path)
+        req: str_cat(req, " HTTP/1.1\r\nHost: ")
+        req: str_cat(req, host)
+        req: str_cat(req, "\r\nConnection: close\r\n\r\n")
+        return tl_send_req_ctx(tc, host, port, req, out, outmax)
+    # SSL 3.0 and TLS 1.0/1.1 are disabled. There is no implicit legacy fallback.
+tl10_client fd host req out outmax minor:
+    unsafe:
+        return 0
+tl10_send_req host port req out outmax minor:
+    unsafe:
+        return 0
+tl10_get host port path out outmax minor:
+    unsafe:
+        return 0
+    # sha256_bytes already returns the 32 network-order digest bytes (N49).
+tl13_pack32 src dst:
+    unsafe:
+        mem_copy(dst, src, 32)
+        return 0
+tl13_info tc out want label:
+    unsafe:
+        ln: str_len(label)
+        poke_byte(out, 0, want / 256)
+        poke_byte(out, 1, want % 256)
+        poke_byte(out, 2, 6 + ln)
+        i: 0
+        as long as i < 6
+            poke_byte(out, 3 + i, peek_byte("tls13 ", i))
+            i: i + 1
+        i: 0
+        as long as i < ln
+            poke_byte(out, 9 + i, peek_byte(label, i))
+            i: i + 1
+        o: 9 + ln
+        poke_byte(out, o, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(out, o + 1 + i, peek_byte(label, 33 + i))
+            i: i + 1
+        poke_i64(tc, 312, o + 33)
+tl13_expl tc secret label want out:
+    unsafe:
+        info: _sov_heap_alloc(128)
+        defer _sov_free(info)
+        defer _sov_wipe(info, 128)
+        tl13_info(tc, info, want, label)
+        n: peek_i64(tc, 312)
+        hkdf_expand(secret, info, n, want, out)
+tl13_derive tc secret label out:
+    unsafe:
+        tl13_expl(tc, secret, label, 32, out)
+tl13_nonce iv seq out:
+    unsafe:
+        i: 0
+        as long as i < 12
+            poke_byte(out, i, peek_byte(iv, i))
+            i: i + 1
+        s: seq
+        i: 11
+        as long as i > 3
+            poke_byte(out, i, wxor(peek_byte(iv, i), s % 256))
+            s: s / 256
+            i: i - 1
+tl13_enc out body blen key iv seq itype:
+    unsafe:
+        record_state: _sov_heap_alloc(16)
+        defer _sov_free(record_state)
+        defer _sov_wipe(record_state, 16)
+        poke_i64(record_state, 0, seq)
+        poke_i64(record_state, 8, itype)
+        return tl13_enc_code(out, body, blen, key, iv, record_state, 0)
+tl13_enc_code out body blen key iv record_state code:
+    unsafe:
+        seq: peek_i64(record_state, 0)
+        itype: peek_i64(record_state, 8)
+        if blen < 0 or blen > 16384 or seq < 0 or seq is 9223372036854775807
+            return 0
+        if itype is not 21 and itype is not 22 and itype is not 23
+            return 0
+        ct: _sov_heap_alloc(blen + 16)
+        defer _sov_free(ct)
+        aad: _sov_heap_alloc(13)
+        defer _sov_free(aad)
+        defer _sov_wipe(aad, 13)
+        poke_byte(aad, 0, 23)
+        poke_byte(aad, 1, 3)
+        poke_byte(aad, 2, 3)
+        l: blen + 1 + 16
+        poke_byte(aad, 3, l / 256)
+        poke_byte(aad, 4, l % 256)
+        inner: _sov_heap_alloc(blen + 1)
+        defer _sov_free(inner)
+        i: 0
+        as long as i < blen
+            poke_byte(inner, i, peek_byte(body, i))
+            i: i + 1
+        poke_byte(inner, blen, itype)
+        nnc: _sov_heap_alloc(12)
+        defer _sov_free(nnc)
+        defer _sov_wipe(nnc, 12)
+        tl13_nonce(iv, seq, nnc)
+        lengths: _sov_heap_alloc(16)
+        defer _sov_free(lengths)
+        defer _sov_wipe(lengths, 16)
+        poke_i64(lengths, 0, 5)
+        poke_i64(lengths, 8, blen + 1)
+        gmt: gm_enc_code(key, nnc, aad, lengths, inner, ct, code)
+        rl: 5 + blen + 1 + 16
+        poke_byte(out, 0, 23)
+        poke_byte(out, 1, 3)
+        poke_byte(out, 2, 3)
+        poke_byte(out, 3, (blen + 17) / 256)
+        poke_byte(out, 4, (blen + 17) % 256)
+        i: 0
+        as long as i < blen + 1
+            poke_byte(out, 5 + i, peek_byte(ct, i))
+            i: i + 1
+        i: 0
+        as long as i < 16
+            poke_byte(out, 5 + blen + 1 + i, peek_byte(gmt, i))
+            i: i + 1
+        _sov_free(gmt)
+        return rl
+tl13_enc_conn out body blen key iv record_state cx:
+    unsafe:
+        seq: peek_i64(record_state, 0)
+        itype: peek_i64(record_state, 8)
+        if blen < 0 or blen > 16384 or seq < 0
+            return 0
+        if itype is not 21 and itype is not 22 and itype is not 23
+            return 0
+        poke_byte(body, blen, itype)
+        l: blen + 17
+        poke_byte(out, 0, 23)
+        poke_byte(out, 1, 3)
+        poke_byte(out, 2, 3)
+        poke_byte(out, 3, l / 256)
+        poke_byte(out, 4, l % 256)
+        aad: out + 5 + blen + 1 + 16
+        poke_byte(aad, 0, 23)
+        poke_byte(aad, 1, 3)
+        poke_byte(aad, 2, 3)
+        poke_byte(aad, 3, l / 256)
+        poke_byte(aad, 4, l % 256)
+        nonce: aad + 8
+        tl13_nonce(iv, seq, nonce)
+        if gm_enc_ctx(cx, nonce, aad, 5, body, blen + 1, out + 5) is 0
+            return 0
+        return blen + 22
+tl13_dec tc in blen key iv seq out:
+    unsafe:
+        poke_i64(tc, 280, 0)
+        poke_i64(tc, 288, 0)
+        if blen < 17 or blen > 16640 or seq < 0
+            return 0
+        cx: gi_begin(key, 16, iv)
+        defer gi_drop(cx)
+        return tl13_dec_ctx(tc, in, blen, iv, seq, out, cx)
+tl13_dec_ctx tc in blen iv seq out cx:
+    unsafe:
+        poke_i64(tc, 280, 0)
+        poke_i64(tc, 288, 0)
+        if blen < 17 or blen > 16640 or seq < 0
+            return 0
+        aad: cx + 33456
+        defer _sov_wipe(aad, 5)
+        poke_byte(aad, 0, 23)
+        poke_byte(aad, 1, 3)
+        poke_byte(aad, 2, 3)
+        poke_byte(aad, 3, blen / 256)
+        poke_byte(aad, 4, blen % 256)
+        nonce: cx + 33440
+        defer _sov_wipe(nonce, 12)
+        tl13_nonce(iv, seq, nonce)
+        n: blen - 16
+        pt: _sov_heap_alloc(n)
+        defer _sov_free(pt)
+        ok: gi_open_ctx(cx, nonce, aad, 5, in, n, pt)
+        if ok is 0
+            return 0
+        m: n
+        as long as m > 0
+            if peek_byte(pt, m - 1) is not 0
+                leave
+            m: m - 1
+        if m < 1 or m > 16385
+            _sov_wipe(pt, n)
+            return 0
+        typ: peek_byte(pt, m - 1)
+        if typ is not 21 and typ is not 22 and typ is not 23
+            _sov_wipe(pt, n)
+            return 0
+        mem_copy(out, pt, m - 1)
+        poke_i64(tc, 288, typ)
+        poke_i64(tc, 280, m - 1)
+        _sov_wipe(pt, n)
+        return 1
+tl13_dec_conn tc in blen iv seq cx:
+    unsafe:
+        out: tc + 592
+        pt: tc + 17000
+        poke_i64(tc, 280, 0)
+        poke_i64(tc, 288, 0)
+        if blen < 17 or blen > 16640 or seq < 0
+            return 0
+        aad: cx + 33456
+        defer _sov_wipe(aad, 5)
+        poke_byte(aad, 0, 23)
+        poke_byte(aad, 1, 3)
+        poke_byte(aad, 2, 3)
+        poke_byte(aad, 3, blen / 256)
+        poke_byte(aad, 4, blen % 256)
+        nonce: cx + 33440
+        defer _sov_wipe(nonce, 12)
+        tl13_nonce(iv, seq, nonce)
+        n: blen - 16
+        defer _sov_wipe(pt, n)
+        ok: gi_open_ctx(cx, nonce, aad, 5, in, n, pt)
+        if ok is 0
+            return 0
+        m: n
+        as long as m > 0
+            if peek_byte(pt, m - 1) is not 0
+                leave
+            m: m - 1
+        if m < 1 or m > 16385
+            _sov_wipe(pt, n)
+            return 0
+        typ: peek_byte(pt, m - 1)
+        if typ is not 21 and typ is not 22 and typ is not 23
+            _sov_wipe(pt, n)
+            return 0
+        mem_copy(out, pt, m - 1)
+        poke_i64(tc, 288, typ)
+        poke_i64(tc, 280, m - 1)
+        _sov_wipe(pt, n)
+        return 1
+# Common application records fit directly in the remaining response buffer.
+# GCM verifies the complete tag before writing; trailers are wiped after parse.
+tl13_dec_direct tc in blen iv seq output cx:
+    unsafe:
+        out: peek_i64(output, 0)
+        outcap: peek_i64(output, 8)
+        poke_i64(tc, 280, 0)
+        poke_i64(tc, 288, 0)
+        if blen < 17 or blen > 16640 or seq < 0 or outcap < 0
+            return 0
+        aad: cx + 33456
+        defer _sov_wipe(aad, 5)
+        poke_byte(aad, 0, 23)
+        poke_byte(aad, 1, 3)
+        poke_byte(aad, 2, 3)
+        poke_byte(aad, 3, blen / 256)
+        poke_byte(aad, 4, blen % 256)
+        nonce: cx + 33440
+        defer _sov_wipe(nonce, 12)
+        tl13_nonce(iv, seq, nonce)
+        n: blen - 16
+        if n > outcap
+            return 0
+        if gi_open_ctx(cx, nonce, aad, 5, in, n, out) is 0
+            return 0 - 1
+        m: n
+        as long as m > 0
+            if peek_byte(out, m - 1) is not 0
+                leave
+            m: m - 1
+        if m < 1 or m > 16385
+            _sov_wipe(out, n)
+            return 0 - 1
+        typ: peek_byte(out, m - 1)
+        if typ is not 21 and typ is not 22 and typ is not 23
+            _sov_wipe(out, n)
+            return 0 - 1
+        if typ is not 23
+            _sov_wipe(out, n)
+            return 2
+        poke_i64(tc, 288, typ)
+        poke_i64(tc, 280, m - 1)
+        _sov_wipe(out + m - 1, n - m + 1)
+        return 1
+tl13_step_ch tc fd host hs epriv epub:
+    unsafe:
+        ch: _sov_heap_alloc(32772)
+        defer _sov_free(ch)
+        defer _sov_wipe(ch, 32772)
+        identity: _sov_heap_alloc(16384)
+        psk: _sov_heap_alloc(32)
+        defer _sov_free(identity)
+        defer _sov_free(psk)
+        defer _sov_wipe(identity, 16384)
+        defer _sov_wipe(psk, 32)
+        identity_len: tl13_session_export(tc, identity, 16384, psk)
+        has_psk: 0
+        if identity_len > 0
+            has_psk: 1
+            poke_i64(tc, 584, 1)
+        if identity_len is 0
+            poke_i64(tc, 584, 0)
+        rb: _sov_heap_alloc(32)
+        defer _sov_free(rb)
+        defer _sov_wipe(rb, 32)
+        if peek_i64(tc, 512) is 0
+            rand_bytes_into(rb, 32)
+            i: 0
+            as long as i < 32
+                poke_byte(epriv, i, peek_byte(rb, i))
+                i: i + 1
+        b9: _sov_heap_alloc(32)
+        defer _sov_free(b9)
+        defer _sov_wipe(b9, 32)
+        mem_zero(b9, 32)
+        poke_byte(b9, 0, 9)
+        x19(epub, epriv, b9)
+        poke_byte(ch, 0, 3)
+        poke_byte(ch, 1, 3)
+        if peek_i64(tc, 544) is 0
+            client_random: _sov_heap_alloc(32)
+            rand_bytes_into(client_random, 32)
+            poke_i64(tc, 544, client_random)
+            poke_i64(tc, 552, 32)
+        mem_copy(ch + 2, peek_i64(tc, 544), 32)
+        poke_byte(ch, 34, 0)
+        poke_byte(ch, 35, 0)
+        poke_byte(ch, 36, 2)
+        poke_byte(ch, 37, 19)
+        poke_byte(ch, 38, 1)
+        poke_byte(ch, 39, 1)
+        poke_byte(ch, 40, 0)
+        at: 41
+        poke_byte(ch, at, 0)
+        poke_byte(ch, at + 1, 0)
+        at: at + 2
+        hn: tl_sni_len(host)
+        if hn < 0
+            return 0
+        if hn > 0
+            poke_byte(ch, at, 0)
+            poke_byte(ch, at + 1, 0)
+            poke_byte(ch, at + 2, (hn + 5) / 256)
+            poke_byte(ch, at + 3, (hn + 5) % 256)
+            poke_byte(ch, at + 4, (hn + 3) / 256)
+            poke_byte(ch, at + 5, (hn + 3) % 256)
+            poke_byte(ch, at + 6, 0)
+            poke_byte(ch, at + 7, 0)
+            poke_byte(ch, at + 8, hn)
+            i: 0
+            as long as i < hn
+                poke_byte(ch, at + 9 + i, peek_byte(host, i))
+                i: i + 1
+            at: at + 9 + hn
+        poke_byte(ch, at, 0)
+        poke_byte(ch, at + 1, 10)
+        poke_byte(ch, at + 2, 0)
+        poke_byte(ch, at + 3, 4)
+        poke_byte(ch, at + 4, 0)
+        poke_byte(ch, at + 5, 2)
+        poke_byte(ch, at + 6, 0)
+        poke_byte(ch, at + 7, 29)
+        at: at + 8
+        poke_byte(ch, at, 0)
+        poke_byte(ch, at + 1, 13)
+        poke_byte(ch, at + 2, 0)
+        poke_byte(ch, at + 3, 6)
+        poke_byte(ch, at + 4, 0)
+        poke_byte(ch, at + 5, 4)
+        poke_byte(ch, at + 6, 8)
+        poke_byte(ch, at + 7, 4)
+        poke_byte(ch, at + 8, 8)
+        poke_byte(ch, at + 9, 7)
+        at: at + 10
+        poke_byte(ch, at, 0)
+        poke_byte(ch, at + 1, 43)
+        poke_byte(ch, at + 2, 0)
+        poke_byte(ch, at + 3, 3)
+        poke_byte(ch, at + 4, 2)
+        poke_byte(ch, at + 5, 3)
+        poke_byte(ch, at + 6, 4)
+        at: at + 7
+        poke_byte(ch, at, 0)
+        poke_byte(ch, at + 1, 51)
+        poke_byte(ch, at + 2, 0)
+        poke_byte(ch, at + 3, 38)
+        poke_byte(ch, at + 4, 0)
+        poke_byte(ch, at + 5, 36)
+        poke_byte(ch, at + 6, 0)
+        poke_byte(ch, at + 7, 29)
+        poke_byte(ch, at + 8, 0)
+        poke_byte(ch, at + 9, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(ch, at + 10 + i, peek_byte(epub, i))
+            i: i + 1
+        at: at + 42
+        cookie: peek_i64(tc, 512)
+        cookielen: peek_i64(tc, 520)
+        if cookie is not 0
+            if cookielen < 1 or cookielen > 4096
+                return 0
+            poke_byte(ch, at, 0)
+            poke_byte(ch, at + 1, 44)
+            poke_byte(ch, at + 2, (cookielen + 2) / 256)
+            poke_byte(ch, at + 3, (cookielen + 2) % 256)
+            poke_byte(ch, at + 4, cookielen / 256)
+            poke_byte(ch, at + 5, cookielen % 256)
+            mem_copy(ch + at + 6, cookie, cookielen)
+            at: at + 6 + cookielen
+        binder_len_at: 0
+        if has_psk is 1
+            poke_byte(ch, at, 0)
+            poke_byte(ch, at + 1, 45)
+            poke_byte(ch, at + 2, 0)
+            poke_byte(ch, at + 3, 2)
+            poke_byte(ch, at + 4, 1)
+            poke_byte(ch, at + 5, 1)
+            at: at + 6
+            psk_ext: at
+            identity_vec: identity_len + 6
+            psk_ext_len: identity_len + 43
+            poke_byte(ch, at, 0)
+            poke_byte(ch, at + 1, 41)
+            poke_byte(ch, at + 2, psk_ext_len / 256)
+            poke_byte(ch, at + 3, psk_ext_len % 256)
+            poke_byte(ch, at + 4, identity_vec / 256)
+            poke_byte(ch, at + 5, identity_vec % 256)
+            poke_byte(ch, at + 6, identity_len / 256)
+            poke_byte(ch, at + 7, identity_len % 256)
+            mem_copy(ch + at + 8, identity, identity_len)
+            age: ((time_now() - peek_i64(tc, 464)) * 1000 + peek_i64(tc, 480)) % 4294967296
+            age_at: at + 8 + identity_len
+            poke_byte(ch, age_at, age / 16777216)
+            poke_byte(ch, age_at + 1, age / 65536)
+            poke_byte(ch, age_at + 2, age / 256)
+            poke_byte(ch, age_at + 3, age % 256)
+            binder_len_at: age_at + 4
+            poke_byte(ch, binder_len_at, 0)
+            poke_byte(ch, binder_len_at + 1, 33)
+            poke_byte(ch, binder_len_at + 2, 32)
+            binder_at: binder_len_at + 3
+            mem_zero(ch + binder_at, 32)
+            at: binder_at + 32
+            ext_size: at - psk_ext - 4
+            poke_byte(ch, psk_ext + 2, ext_size / 256)
+            poke_byte(ch, psk_ext + 3, ext_size % 256)
+        exts: at - 43
+        poke_byte(ch, 41, exts / 256)
+        poke_byte(ch, 42, exts % 256)
+        before: peek_i64(tc, 304)
+        if tl_hs_add(tc, hs, before, 1, ch, at) is 0
+            return 0
+        if has_psk is 1
+            binder: _sov_heap_alloc(32)
+            defer _sov_free(binder)
+            defer _sov_wipe(binder, 32)
+            prefixlen: before + 4 + binder_len_at
+            if tl13_binder(tc, psk, hs, prefixlen, binder) is 0
+                return 0
+            mem_copy(hs + before + 4 + binder_len_at + 3, binder, 32)
+        rec: _sov_heap_alloc(32772)
+        defer _sov_free(rec)
+        defer _sov_wipe(rec, 32772)
+        msglen: peek_i64(tc, 304) - before
+        poke_byte(rec, 0, 22)
+        poke_byte(rec, 1, 3)
+        poke_byte(rec, 2, 3)
+        poke_byte(rec, 3, msglen / 256)
+        poke_byte(rec, 4, msglen % 256)
+        i: 0
+        as long as i < msglen
+            poke_byte(rec, 5 + i, peek_byte(hs, before + i))
+            i: i + 1
+        if tl_send_all(tc, fd, rec, 5 + msglen) is 0
+            return 0
+        return 1
+tl13_sh_parse rb rlen spub:
+    unsafe:
+        if rlen < 9
+             return 0
+        if peek_byte(rb, 0) is not 2
+             return 0
+        hl: peek_byte(rb, 1) * 65536 + peek_byte(rb, 2) * 256 + peek_byte(rb, 3)
+        if hl != rlen - 4
+             return 0
+        if hl < 40
+             return 0
+        sh: rb + 4
+        if peek_byte(sh, 0) * 256 + peek_byte(sh, 1) is not 771
+             return 0
+        # RFC 8446 4.1.3 / RFC 9846: reject both downgrade sentinels.
+        if peek_byte(sh, 26) is 68
+            if peek_byte(sh, 27) is 79
+                if peek_byte(sh, 28) is 87
+                    if peek_byte(sh, 29) is 78
+                        if peek_byte(sh, 30) is 71
+                            if peek_byte(sh, 31) is 82
+                                if peek_byte(sh, 32) is 68
+                                     return 0
+        sid: peek_byte(sh, 34)
+        if sid > 32 or 35 + sid + 5 > hl
+             return 0
+        off: 35 + sid
+        cip: peek_byte(sh, off) * 256 + peek_byte(sh, off + 1)
+        if cip is not 4865
+            return 0
+        if peek_byte(sh, off + 2) is not 0
+             return 0
+        elen: peek_byte(sh, off + 3) * 256 + peek_byte(sh, off + 4)
+        ext: off + 5
+        if ext + elen != hl
+             return 0
+        p: ext
+        pend: ext + elen
+        got13: 0
+        gotshare: 0
+        as long as p < pend
+            if p + 4 > pend
+                 return 0
+            et: peek_byte(sh, p) * 256 + peek_byte(sh, p + 1)
+            el: peek_byte(sh, p + 2) * 256 + peek_byte(sh, p + 3)
+            if p + 4 + el > pend
+                 return 0
+            if et is not 43 and et is not 51
+                return 0
+            if et is 43
+                if got13 is 1
+                    return 0
+                if el is not 2
+                     return 0
+                if peek_byte(sh, p + 4) is not 3
+                     return 0
+                if peek_byte(sh, p + 5) is not 4
+                     return 0
+                got13: 1
+            if et is 51
+                if gotshare is 1
+                    return 0
+                if el is not 36
+                     return 0
+                if peek_byte(sh, p + 4) * 256 + peek_byte(sh, p + 5) is not 29
+                     return 0
+                if peek_byte(sh, p + 6) * 256 + peek_byte(sh, p + 7) is not 32
+                     return 0
+                i: 0
+                as long as i < 32
+                    poke_byte(spub, i, peek_byte(sh, p + 8 + i))
+                    i: i + 1
+                gotshare: 1
+            p: p + 4 + el
+        if got13 is 0
+             return 0
+        if gotshare is 0
+             return 0
+        return 1
+
+tl13_hrr_parse rb rlen fields:
+    unsafe:
+        if fields is 0 or rlen < 44 or peek_byte(rb, 0) is not 2
+            return 0
+        hl: peek_byte(rb, 1) * 65536 + peek_byte(rb, 2) * 256 + peek_byte(rb, 3)
+        if hl is not rlen - 4 or hl < 40
+            return 0
+        sh: rb + 4
+        if peek_byte(sh, 0) * 256 + peek_byte(sh, 1) is not 771
+            return 0
+        random_hex: "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+        i: 0
+        as long as i < 32
+            hi: tl_hexv(peek_byte(random_hex, i * 2))
+            lo: tl_hexv(peek_byte(random_hex, i * 2 + 1))
+            if peek_byte(sh, 2 + i) is not hi * 16 + lo
+                return 0
+            i: i + 1
+        sid: peek_byte(sh, 34)
+        if sid is not 0 or 35 + sid + 5 > hl
+            return 0
+        off: 35 + sid
+        if peek_byte(sh, off) * 256 + peek_byte(sh, off + 1) is not 4865 or peek_byte(sh, off + 2) is not 0
+            return 0
+        elen: peek_byte(sh, off + 3) * 256 + peek_byte(sh, off + 4)
+        ext: off + 5
+        if ext + elen is not hl
+            return 0
+        p: ext
+        pend: ext + elen
+        got13: 0
+        gotshare: 0
+        gotcookie: 0
+        group: 0
+        cookielen: 0
+        as long as p < pend
+            if p + 4 > pend
+                return 0
+            et: peek_byte(sh, p) * 256 + peek_byte(sh, p + 1)
+            n: peek_byte(sh, p + 2) * 256 + peek_byte(sh, p + 3)
+            if n > pend - p - 4
+                return 0
+            if et is 43
+                if got13 is 1 or n is not 2 or peek_byte(sh, p + 4) is not 3 or peek_byte(sh, p + 5) is not 4
+                    return 0
+                got13: 1
+            if et is 51
+                if gotshare is 1 or n is not 2
+                    return 0
+                gotshare: 1
+                group: peek_byte(sh, p + 4) * 256 + peek_byte(sh, p + 5)
+                if group is not 23 and group is not 29
+                    return 0
+            if et is 44
+                if gotcookie is 1 or n < 3
+                    return 0
+                cookielen: peek_byte(sh, p + 4) * 256 + peek_byte(sh, p + 5)
+                if cookielen < 1 or cookielen > 4096 or cookielen is not n - 2
+                    return 0
+                gotcookie: 1
+                mem_copy(fields + 16, sh + p + 6, cookielen)
+            if et is not 43 and et is not 51 and et is not 44
+                return 0
+            p: p + 4 + n
+        if p is not pend or got13 is 0 or gotshare is 0 and gotcookie is 0
+            return 0
+        mem_zero(fields, 16)
+        poke_i64(fields, 0, group)
+        poke_i64(fields, 8, cookielen)
+        return 1
+
+tl13_hrr_retry tc fd host hs hlen epriv epub:
+    unsafe:
+        rb: peek_i64(tc, 360)
+        rlen: peek_i64(tc, 368)
+        fields: _sov_heap_alloc(4112)
+        defer _sov_free(fields)
+        defer _sov_wipe(fields, 4112)
+        if tl13_hrr_parse(rb, rlen, fields) is 0 or peek_i64(fields, 0) is not 0 or peek_i64(fields, 8) < 1
+            return 0
+        cookielen: peek_i64(fields, 8)
+        cookie: _sov_heap_alloc(cookielen)
+        mem_copy(cookie, fields + 16, cookielen)
+        if peek_i64(tc, 512) is not 0
+            tl_wipe(peek_i64(tc, 512), peek_i64(tc, 520))
+            _sov_free(peek_i64(tc, 512))
+        poke_i64(tc, 512, cookie)
+        poke_i64(tc, 520, cookielen)
+        rawhash: _sov_heap_alloc(64)
+        hash: _sov_heap_alloc(32)
+        defer _sov_free(rawhash)
+        defer _sov_free(hash)
+        defer _sov_wipe(rawhash, 64)
+        defer _sov_wipe(hash, 32)
+        sha256_bytes(hs, hlen, rawhash)
+        tl13_pack32(rawhash, hash)
+        if tl_hs_add(tc, hs, 0, 254, hash, 32) is 0
+            return 0
+        if tl_hs_add(tc, hs, peek_i64(tc, 304), 2, rb + 4, rlen - 4) is 0
+            return 0
+        return tl13_step_ch(tc, fd, host, hs, epriv, epub)
+
+tl13_step_sh tc fd hs spub:
+    unsafe:
+        r: tl_hs_recv(tc, fd)
+        if r is not 1
+             return 0
+        if peek_i64(tc, 128) is not 22
+             return 0
+        hrr: _sov_heap_alloc(4112)
+        defer _sov_free(hrr)
+        defer _sov_wipe(hrr, 4112)
+        if tl13_hrr_parse(peek_i64(tc, 360), peek_i64(tc, 368), hrr) is 1
+            return 2
+        if tl13_sh_parse(peek_i64(tc, 360), peek_i64(tc, 368), spub) is 0
+             return 0
+        if tl_hs_add(tc, hs, peek_i64(tc, 304), 2, peek_i64(tc, 360) + 4, peek_i64(tc, 368) - 4) is 0
+            return 0
+        return 1
+tl13_hs_keys tc epriv spub chs shs cts sts:
+    unsafe:
+        ss: _sov_heap_alloc(32)
+        defer _sov_free(ss)
+        defer _sov_wipe(ss, 32)
+        if x19_shared(ss, epriv, spub) is 0
+            return 0
+        zero: _sov_heap_alloc(32)
+        defer _sov_free(zero)
+        defer _sov_wipe(zero, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(zero, i, 0)
+            i: i + 1
+        early: _sov_heap_alloc(32)
+        defer _sov_free(early)
+        defer _sov_wipe(early, 32)
+        hkdf_extract(zero, 32, zero, 32, early)
+        h0r: _sov_heap_alloc(64)
+        defer _sov_free(h0r)
+        defer _sov_wipe(h0r, 64)
+        sha256_bytes(zero, 0, h0r)
+        h0: _sov_heap_alloc(32)
+        defer _sov_free(h0)
+        defer _sov_wipe(h0, 32)
+        tl13_pack32(h0r, h0)
+        lab: _sov_heap_alloc(80)
+        mem_zero(lab, 80)
+        defer _sov_free(lab)
+        defer _sov_wipe(lab, 80)
+        i: 0
+        as long as i < 7
+            poke_byte(lab, i, peek_byte("derived", i))
+            i: i + 1
+        poke_byte(lab, 7, 0)
+        i: 0
+        as long as i < 32
+            poke_byte(lab, 33 + i, peek_byte(h0, i))
+            i: i + 1
+        salt: _sov_heap_alloc(32)
+        defer _sov_free(salt)
+        defer _sov_wipe(salt, 32)
+        tl13_derive(tc, early, lab, salt)
+        hs_secret: _sov_heap_alloc(32)
+        defer _sov_free(hs_secret)
+        defer _sov_wipe(hs_secret, 32)
+        hkdf_extract(salt, 32, ss, 32, hs_secret)
+        thr: _sov_heap_alloc(64)
+        defer _sov_free(thr)
+        defer _sov_wipe(thr, 64)
+        sha256_bytes(chs, shs, thr)
+        th: _sov_heap_alloc(32)
+        defer _sov_free(th)
+        defer _sov_wipe(th, 32)
+        tl13_pack32(thr, th)
+        i: 0
+        as long as i < 13
+            poke_byte(lab, i, peek_byte("c hs traffic", i))
+            i: i + 1
+        poke_byte(lab, 13, 0)
+        i: 0
+        as long as i < 32
+            poke_byte(lab, 33 + i, peek_byte(th, i))
+            i: i + 1
+        tl13_derive(tc, hs_secret, lab, cts)
+        i: 0
+        as long as i < 13
+            poke_byte(lab, i, peek_byte("s hs traffic", i))
+            i: i + 1
+        poke_byte(lab, 13, 0)
+        tl13_derive(tc, hs_secret, lab, sts)
+        tl_wipe(ss, 32)
+        tl_wipe(early, 32)
+        tl_wipe(salt, 32)
+        tl_wipe(hs_secret, 32)
+        return 1
+tl13_info0 tc out want label:
+    unsafe:
+        ln: str_len(label)
+        poke_byte(out, 0, want / 256)
+        poke_byte(out, 1, want % 256)
+        poke_byte(out, 2, 6 + ln)
+        i: 0
+        as long as i < 6
+            poke_byte(out, 3 + i, peek_byte("tls13 ", i))
+            i: i + 1
+        i: 0
+        as long as i < ln
+            poke_byte(out, 9 + i, peek_byte(label, i))
+            i: i + 1
+        poke_byte(out, 9 + ln, 0)
+        poke_i64(tc, 312, 10 + ln)
+tl13_expand_label tc secret label context contextlen want out:
+    unsafe:
+        ln: str_len(label)
+        if ln < 1 or ln > 249 or contextlen < 0 or contextlen > 255 or want < 1 or want > 255
+            return 0
+        info: _sov_heap_alloc(512)
+        defer _sov_free(info)
+        defer _sov_wipe(info, 512)
+        mem_zero(info, 512)
+        poke_byte(info, 0, want / 256)
+        poke_byte(info, 1, want % 256)
+        poke_byte(info, 2, 6 + ln)
+        i: 0
+        as long as i < 6
+            poke_byte(info, 3 + i, peek_byte("tls13 ", i))
+            i: i + 1
+        i: 0
+        as long as i < ln
+            poke_byte(info, 9 + i, peek_byte(label, i))
+            i: i + 1
+        at: 9 + ln
+        poke_byte(info, at, contextlen)
+        i: 0
+        as long as i < contextlen
+            poke_byte(info, at + 1 + i, peek_byte(context, i))
+            i: i + 1
+        return hkdf_expand(secret, info, at + 1 + contextlen, want, out)
+tl13_key tc secret out:
+    unsafe:
+        info: _sov_heap_alloc(32)
+        defer _sov_free(info)
+        defer _sov_wipe(info, 32)
+        tl13_info0(tc, info, 16, "key")
+        n: peek_i64(tc, 312)
+        hkdf_expand(secret, info, n, 16, out)
+tl13_iv tc secret out:
+    unsafe:
+        info: _sov_heap_alloc(32)
+        defer _sov_free(info)
+        defer _sov_wipe(info, 32)
+        tl13_info0(tc, info, 12, "iv")
+        n: peek_i64(tc, 312)
+        hkdf_expand(secret, info, n, 12, out)
+tl13_fk tc secret out:
+    unsafe:
+        info: _sov_heap_alloc(32)
+        defer _sov_free(info)
+        defer _sov_wipe(info, 32)
+        tl13_info0(tc, info, 32, "finished")
+        n: peek_i64(tc, 312)
+        hkdf_expand(secret, info, n, 32, out)
+        return 0
+    # Only an empty server_name acknowledgement was offered for EE.
+tl13_extensions body n:
+    unsafe:
+        if n < 2 or peek_byte(body, 0) * 256 + peek_byte(body, 1) is not n - 2
+            return 0
+        if n is 2
+            return 1
+        return n is 6 and peek_byte(body, 2) is 0 and peek_byte(body, 3) is 0 and peek_byte(body, 4) is 0 and peek_byte(body, 5) is 0
+
+tl13_cert_request tc body n:
+    unsafe:
+        if peek_i64(tc, 568) is 1 or n < 4
+            return 0
+        ctxlen: peek_byte(body, 0)
+        if ctxlen > 255 or n < 1 + ctxlen + 2
+            return 0
+        at: 1 + ctxlen
+        extlen: peek_byte(body, at) * 256 + peek_byte(body, at + 1)
+        at: at + 2
+        if extlen is not n - at
+            return 0
+        end: at + extlen
+        got_sig: 0
+        ed_ok: 0
+        seen: _sov_heap_alloc(64)
+        defer _sov_free(seen)
+        mem_zero(seen, 64)
+        seen_count: 0
+        as long as at < end
+            if end - at < 4
+                return 0
+            et: peek_byte(body, at) * 256 + peek_byte(body, at + 1)
+            size: peek_byte(body, at + 2) * 256 + peek_byte(body, at + 3)
+            at: at + 4
+            if size > end - at
+                return 0
+            if seen_count >= 32
+                return 0
+            si: 0
+            as long as si < seen_count
+                if peek_byte(seen, si * 2) * 256 + peek_byte(seen, si * 2 + 1) is et
+                    return 0
+                si: si + 1
+            poke_byte(seen, seen_count * 2, et / 256)
+            poke_byte(seen, seen_count * 2 + 1, et % 256)
+            seen_count: seen_count + 1
+            if et is 13
+                if got_sig is 1 or size < 4
+                    return 0
+                listlen: peek_byte(body, at) * 256 + peek_byte(body, at + 1)
+                if listlen is not size - 2 or listlen < 2 or listlen % 2 is not 0
+                    return 0
+                j: 0
+                as long as j < listlen
+                    alg: peek_byte(body, at + 2 + j) * 256 + peek_byte(body, at + 3 + j)
+                    if alg is 2055
+                        ed_ok: 1
+                    j: j + 2
+                got_sig: 1
+            at: at + size
+        if at is not end or got_sig is 0
+            return 0
+        oldctx: peek_i64(tc, 528)
+        if oldctx is not 0
+            tl_wipe(oldctx, peek_i64(tc, 536))
+            _sov_free(oldctx)
+        saved: 0
+        if ctxlen > 0
+            saved: _sov_heap_alloc(ctxlen)
+            mem_copy(saved, body + 1, ctxlen)
+        poke_i64(tc, 528, saved)
+        poke_i64(tc, 536, ctxlen)
+        poke_i64(tc, 568, 1)
+        poke_i64(tc, 576, ed_ok)
+        return 1
+
+tl13_client_auth_append tc hs hlen:
+    unsafe:
+        if peek_i64(tc, 568) is 0
+            return hlen
+        ctx: peek_i64(tc, 528)
+        ctxlen: peek_i64(tc, 536)
+        have_cert: 0
+        cert: 0
+        certlen: 0
+        if peek_i64(tc, 576) is 1 and tl_client_auth_ready(tc) is 1
+            have_cert: 1
+            cert: peek_i64(tc, 416)
+            certlen: peek_i64(tc, 424)
+        body: _sov_heap_alloc(9000)
+        defer _sov_free(body)
+        defer _sov_wipe(body, 9000)
+        mem_zero(body, 9000)
+        poke_byte(body, 0, ctxlen)
+        if ctxlen > 0
+            mem_copy(body + 1, ctx, ctxlen)
+        at: 1 + ctxlen
+        listlen: 0
+        if have_cert is 1
+            listlen: certlen + 5
+        poke_byte(body, at, listlen / 65536)
+        poke_byte(body, at + 1, listlen / 256)
+        poke_byte(body, at + 2, listlen % 256)
+        at: at + 3
+        if have_cert is 1
+            poke_byte(body, at, certlen / 65536)
+            poke_byte(body, at + 1, certlen / 256)
+            poke_byte(body, at + 2, certlen % 256)
+            mem_copy(body + at + 3, cert, certlen)
+            at: at + 3 + certlen
+            poke_byte(body, at, 0)
+            poke_byte(body, at + 1, 0)
+            at: at + 2
+        if tl_hs_add(tc, hs, hlen, 11, body, at) is 0
+            return 0
+        hlen: peek_i64(tc, 304)
+        if have_cert is 0
+            return hlen
+        rawhash: _sov_heap_alloc(64)
+        hash: _sov_heap_alloc(32)
+        content: _sov_heap_alloc(130)
+        defer _sov_free(rawhash)
+        defer _sov_free(hash)
+        defer _sov_free(content)
+        defer _sov_wipe(rawhash, 64)
+        defer _sov_wipe(hash, 32)
+        defer _sov_wipe(content, 130)
+        mem_zero(content, 130)
+        sha256_bytes(hs, hlen, rawhash)
+        tl13_pack32(rawhash, hash)
+        i: 0
+        as long as i < 64
+            poke_byte(content, i, 32)
+            i: i + 1
+        label: "TLS 1.3, client CertificateVerify"
+        i: 0
+        as long as i < 33
+            poke_byte(content, 64 + i, peek_byte(label, i))
+            i: i + 1
+        poke_byte(content, 97, 0)
+        mem_copy(content + 98, hash, 32)
+        pub: ed_pub(peek_i64(tc, 432))
+        defer _sov_free(pub)
+        defer _sov_wipe(pub, 32)
+        sig: ed_sign(peek_i64(tc, 432), pub, content, 130)
+        defer _sov_free(sig)
+        defer _sov_wipe(sig, 64)
+        if sig is 0
+            return 0
+        cv: _sov_heap_alloc(68)
+        defer _sov_free(cv)
+        defer _sov_wipe(cv, 68)
+        poke_byte(cv, 0, 8)
+        poke_byte(cv, 1, 7)
+        poke_byte(cv, 2, 0)
+        poke_byte(cv, 3, 64)
+        mem_copy(cv + 4, sig, 64)
+        if tl_hs_add(tc, hs, hlen, 15, cv, 68) is 0
+            return 0
+        return peek_i64(tc, 304)
+
+tl13_flight tc fd hs hlen sts mb eb:
+    unsafe:
+        pending: _sov_heap_alloc(32772)
+        defer _sov_free(pending)
+        defer _sov_wipe(pending, 32772)
+        have: 0
+        seq: 0
+        pt: _sov_heap_alloc(20000)
+        defer _sov_free(pt)
+        defer _sov_wipe(pt, 20000)
+        body: _sov_heap_alloc(16384)
+        defer _sov_free(body)
+        defer _sov_wipe(body, 16384)
+        done: 0
+        stage: 0
+        records: 0
+        finvd: _sov_heap_alloc(32)
+        defer _sov_free(finvd)
+        defer _sov_wipe(finvd, 32)
+        as long as done is 0
+            records: records + 1
+            if records > 64
+                return 0
+            r: tl_recv(tc, fd)
+            if r is not 0
+                 return 0
+            if peek_i64(tc, 128) is 20
+                if peek_i64(tc, 136) is not 1 or peek_byte(peek_i64(tc, 120), 0) is not 1
+                    return 0
+            if not
+                if peek_i64(tc, 128) is not 23
+                     return 0
+                srk: _sov_heap_alloc(16)
+                defer _sov_free(srk)
+                defer _sov_wipe(srk, 16)
+                sriv: _sov_heap_alloc(12)
+                defer _sov_free(sriv)
+                defer _sov_wipe(sriv, 12)
+                tl13_key(tc, sts, srk)
+                tl13_iv(tc, sts, sriv)
+                ok: tl13_dec(tc, peek_i64(tc, 120), peek_i64(tc, 136), srk, sriv, seq, pt)
+                seq: seq + 1
+                tl_wipe(srk, 16)
+                tl_wipe(sriv, 12)
+                if ok is 0
+                     return 0
+                if peek_i64(tc, 288) is not 22
+                    return 0
+                pl: peek_i64(tc, 280)
+                if pl < 1 or pl > 32772 - have
+                    return 0
+                mem_copy(pending + have, pt, pl)
+                have: have + pl
+                off: 0
+                as long as have - off >= 4
+                    mt: peek_byte(pending, off)
+                    ml: peek_byte(pending, off + 1) * 65536 + peek_byte(pending, off + 2) * 256 + peek_byte(pending, off + 3)
+                    if ml > 16384
+                        return 0
+                    if ml > have - off - 4
+                        leave
+                    if mt is not 8 and mt is not 11 and mt is not 13 and mt is not 15 and mt is not 20
+                        return 0
+                    i: 0
+                    as long as i < ml
+                        poke_byte(body, i, peek_byte(pending, off + 4 + i))
+                        i: i + 1
+                    if mt is 8
+                        if stage is not 0 or ml < 2
+                            return 0
+                        if tl13_extensions(body, ml) is 0
+                            return 0
+                        stage: 1
+                        if tl_hs_add(tc, hs, hlen, 8, body, ml) is 0
+                            return 0
+                        hlen: peek_i64(tc, 304)
+                    if mt is 13
+                        if stage is not 1 or tl13_cert_request(tc, body, ml) is 0
+                            return 0
+                        if tl_hs_add(tc, hs, hlen, 13, body, ml) is 0
+                            return 0
+                        hlen: peek_i64(tc, 304)
+                    if mt is 11
+                        if stage is not 1 or ml < 9 or peek_byte(body, 0) is not 0
+                            return 0
+                        stage: 2
+                        if tl_hs_add(tc, hs, hlen, 11, body, ml) is 0
+                            return 0
+                        hlen: peek_i64(tc, 304)
+                        clen: peek_byte(body, 4) * 65536 + peek_byte(body, 5) * 256 + peek_byte(body, 6)
+                        if clen < 1 or clen > ml - 9
+                            return 0
+                        der: body + 7
+                        if tl_chain13(tc, body, ml) is 0
+                             return 0
+                        if tl_cert_key(tc, der, clen) < 0
+                            return 0
+                        if peek_i64(tc, 72) is not 0
+                            return 0
+                        tl_cert_forget(tc)
+                        mem_copy(mb, peek_i64(tc, 40), peek_i64(tc, 48))
+                        mem_copy(eb, peek_i64(tc, 56), peek_i64(tc, 64))
+                        poke_i64(mb, 512, peek_i64(tc, 48))
+                        poke_i64(mb, 520, peek_i64(tc, 64))
+                    if mt is 15
+                        if stage is not 2 or ml < 4
+                            return 0
+                        if peek_byte(body, 2) * 256 + peek_byte(body, 3) is not ml - 4
+                            return 0
+                        stage: 3
+                        thr: _sov_heap_alloc(64)
+                        defer _sov_free(thr)
+                        defer _sov_wipe(thr, 64)
+                        sha256_bytes(hs, hlen, thr)
+                        th: _sov_heap_alloc(32)
+                        defer _sov_free(th)
+                        defer _sov_wipe(th, 32)
+                        tl13_pack32(thr, th)
+                        content: _sov_heap_alloc(160)
+                        defer _sov_free(content)
+                        defer _sov_wipe(content, 160)
+                        i: 0
+                        as long as i < 64
+                            poke_byte(content, i, 32)
+                            i: i + 1
+                        sig33: "TLS 1.3, server CertificateVerify"
+                        i: 0
+                        as long as i < 33
+                            poke_byte(content, 64 + i, peek_byte(sig33, i))
+                            i: i + 1
+                        poke_byte(content, 97, 0)
+                        i: 0
+                        as long as i < 32
+                            poke_byte(content, 98 + i, peek_byte(th, i))
+                            i: i + 1
+                        hb: _sov_heap_alloc(64)
+                        defer _sov_free(hb)
+                        defer _sov_wipe(hb, 64)
+                        sha256_bytes(content, 130, hb)
+                        fseed: _sov_heap_alloc(32)
+                        defer _sov_free(fseed)
+                        defer _sov_wipe(fseed, 32)
+                        mem_copy(fseed, hb, 32)
+                        k: peek_i64(mb, 512)
+                        if k < 256 or k > 512
+                            return 0
+                        sl: peek_byte(body, 2) * 256 + peek_byte(body, 3)
+                        sg: _sov_heap_alloc(sl + 4)
+                        defer _sov_free(sg)
+                        i: 0
+                        as long as i < sl
+                            poke_byte(sg, i, peek_byte(body, 4 + i))
+                            i: i + 1
+                        alg: peek_byte(body, 0) * 256 + peek_byte(body, 1)
+                        cvok: 0
+                        if alg is 2052
+                             cvok: tl13_cv_pss(sg, sl, mb, eb, fseed)
+                        if cvok is 0
+                             return 0
+                        if tl_hs_add(tc, hs, hlen, 15, body, ml) is 0
+                            return 0
+                        hlen: peek_i64(tc, 304)
+                    if mt is 20
+                        if stage is not 3 and (stage is not 1 or peek_i64(tc, 584) is not 1) or ml is not 32 or off + ml + 4 is not have
+                            return 0
+                        stage: 4
+                        th2r: _sov_heap_alloc(64)
+                        defer _sov_free(th2r)
+                        defer _sov_wipe(th2r, 64)
+                        sha256_bytes(hs, hlen, th2r)
+                        th2: _sov_heap_alloc(32)
+                        defer _sov_free(th2)
+                        defer _sov_wipe(th2, 32)
+                        tl13_pack32(th2r, th2)
+                        fk: _sov_heap_alloc(32)
+                        defer _sov_free(fk)
+                        defer _sov_wipe(fk, 32)
+                        tl13_fk(tc, sts, fk)
+                        hmac_raw(fk, 32, th2, 32, finvd)
+                        tl_wipe(fk, 32)
+                        if ct_eq(finvd, body, 32) is 0
+                            return 0
+                        if tl_hs_add(tc, hs, hlen, 20, body, ml) is 0
+                            return 0
+                        hlen: peek_i64(tc, 304)
+                        done: 1
+                    off: off + 4 + ml
+                i: 0
+                as long as i < have - off
+                    poke_byte(pending, i, peek_byte(pending, off + i))
+                    i: i + 1
+                have: have - off
+        return 1
+tl13_app_keys tc hs_secret hs hfin cap sap:
+    unsafe:
+        zero: _sov_heap_alloc(32)
+        defer _sov_free(zero)
+        defer _sov_wipe(zero, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(zero, i, 0)
+            i: i + 1
+        h0r: _sov_heap_alloc(64)
+        defer _sov_free(h0r)
+        defer _sov_wipe(h0r, 64)
+        sha256_bytes(zero, 0, h0r)
+        h0: _sov_heap_alloc(32)
+        defer _sov_free(h0)
+        defer _sov_wipe(h0, 32)
+        tl13_pack32(h0r, h0)
+        lab: _sov_heap_alloc(80)
+        mem_zero(lab, 80)
+        defer _sov_free(lab)
+        defer _sov_wipe(lab, 80)
+        i: 0
+        as long as i < 7
+            poke_byte(lab, i, peek_byte("derived", i))
+            i: i + 1
+        poke_byte(lab, 7, 0)
+        i: 0
+        as long as i < 32
+            poke_byte(lab, 33 + i, peek_byte(h0, i))
+            i: i + 1
+        salt: _sov_heap_alloc(32)
+        defer _sov_free(salt)
+        defer _sov_wipe(salt, 32)
+        tl13_derive(tc, hs_secret, lab, salt)
+        master: _sov_heap_alloc(32)
+        defer _sov_free(master)
+        defer _sov_wipe(master, 32)
+        hkdf_extract(salt, 32, zero, 32, master)
+        thr: _sov_heap_alloc(64)
+        defer _sov_free(thr)
+        defer _sov_wipe(thr, 64)
+        sha256_bytes(hs, hfin, thr)
+        th: _sov_heap_alloc(32)
+        defer _sov_free(th)
+        defer _sov_wipe(th, 32)
+        tl13_pack32(thr, th)
+        i: 0
+        as long as i < 13
+            poke_byte(lab, i, peek_byte("c ap traffic", i))
+            i: i + 1
+        poke_byte(lab, 13, 0)
+        i: 0
+        as long as i < 32
+            poke_byte(lab, 33 + i, peek_byte(th, i))
+            i: i + 1
+        tl13_derive(tc, master, lab, cap)
+        i: 0
+        as long as i < 13
+            poke_byte(lab, i, peek_byte("s ap traffic", i))
+            i: i + 1
+        poke_byte(lab, 13, 0)
+        tl13_derive(tc, master, lab, sap)
+        tl_wipe(salt, 32)
+        tl_wipe(master, 32)
+        return 1
+tl13_step_cfin tc fd hs hfin cts:
+    unsafe:
+        if tl13_client_auth_append(tc, hs, hfin) is 0
+            return 0
+        hlen: peek_i64(tc, 304)
+        thr: _sov_heap_alloc(64)
+        defer _sov_free(thr)
+        defer _sov_wipe(thr, 64)
+        sha256_bytes(hs, hlen, thr)
+        th: _sov_heap_alloc(32)
+        defer _sov_free(th)
+        defer _sov_wipe(th, 32)
+        tl13_pack32(thr, th)
+        fk: _sov_heap_alloc(32)
+        defer _sov_free(fk)
+        defer _sov_wipe(fk, 32)
+        tl13_fk(tc, cts, fk)
+        vd: _sov_heap_alloc(32)
+        defer _sov_free(vd)
+        defer _sov_wipe(vd, 32)
+        hmac_raw(fk, 32, th, 32, vd)
+        tl_wipe(fk, 32)
+        if tl_hs_add(tc, hs, hlen, 20, vd, 32) is 0
+            return 0
+        payloadlen: peek_i64(tc, 304) - hfin
+        if payloadlen < 36 or payloadlen > 16384
+            return 0
+        payload: _sov_heap_alloc(16384)
+        defer _sov_free(payload)
+        defer _sov_wipe(payload, 16384)
+        mem_copy(payload, hs + hfin, payloadlen)
+        ckey: _sov_heap_alloc(16)
+        defer _sov_free(ckey)
+        defer _sov_wipe(ckey, 16)
+        civ: _sov_heap_alloc(12)
+        defer _sov_free(civ)
+        defer _sov_wipe(civ, 12)
+        tl13_key(tc, cts, ckey)
+        tl13_iv(tc, cts, civ)
+        en: _sov_heap_alloc(16500)
+        defer _sov_free(en)
+        defer _sov_wipe(en, 16500)
+        rl: tl13_enc(en, payload, payloadlen, ckey, civ, 0, 22)
+        tl_wipe(ckey, 16)
+        tl_wipe(civ, 12)
+        both: _sov_heap_alloc(16520)
+        defer _sov_free(both)
+        defer _sov_wipe(both, 16520)
+        poke_byte(both, 0, 20)
+        poke_byte(both, 1, 3)
+        poke_byte(both, 2, 3)
+        poke_byte(both, 3, 0)
+        poke_byte(both, 4, 1)
+        poke_byte(both, 5, 1)
+        i: 0
+        as long as i < rl
+            poke_byte(both, 6 + i, peek_byte(en, i))
+            i: i + 1
+        if tl_send_all(tc, fd, both, 6 + rl) is 0
+            return 0
+        return 1
+tl13_step_send tc fd req cap:
+    unsafe:
+        poke_i64(tc, 392, 0)
+        ckey: _sov_heap_alloc(16)
+        defer _sov_free(ckey)
+        defer _sov_wipe(ckey, 16)
+        civ: _sov_heap_alloc(12)
+        defer _sov_free(civ)
+        defer _sov_wipe(civ, 12)
+        tl13_key(tc, cap, ckey)
+        tl13_iv(tc, cap, civ)
+        n: str_len(req)
+        if n > 16777216
+            return 0
+        # One sealed code loan and GCM context serve the connection's send.
+        crypto_code: cn_open()
+        defer cn_close(crypto_code)
+        crypto_cx: tc + 33632
+        crypto_cx: gi_init_into(crypto_cx, ckey, 16, civ, crypto_code)
+        if crypto_cx is 0
+            return 0
+        defer gi_drop_into(crypto_cx)
+        chunk: tc + 592
+        en: tc + 17000
+        defer _sov_wipe(chunk, 33040)
+        record_state: _sov_heap_alloc(16)
+        defer _sov_free(record_state)
+        defer _sov_wipe(record_state, 16)
+        seq: 0
+        i: 0
+        as long as i < n
+            cl: 16384
+            if n - i < 16384
+                 cl: n - i
+            mem_copy(chunk, req + i, cl)
+            poke_i64(record_state, 0, seq)
+            poke_i64(record_state, 8, 23)
+            rl: tl13_enc_conn(en, chunk, cl, ckey, civ, record_state, crypto_cx)
+            if rl < 1
+                return 0
+            seq: seq + 1
+            if tl_send_all(tc, fd, en, rl) is 0
+                return 0
+            i: i + cl
+        poke_i64(tc, 392, seq)
+        tl_wipe(ckey, 16)
+        tl_wipe(civ, 12)
+        return 1
+    # Bounded post-handshake ticket parsing. Session identities and PSKs are
+    # owned by this context and wiped when replaced or freed.
+tl13_ticket p n:
+    unsafe:
+        if n < 13 or n > 16384
+            return 0
+        lifetime: peek_byte(p, 0) * 16777216 + peek_byte(p, 1) * 65536 + peek_byte(p, 2) * 256 + peek_byte(p, 3)
+        if lifetime > 604800
+            return 0
+        at: 9 + peek_byte(p, 8)
+        if n - at < 2
+            return 0
+        ticket: peek_byte(p, at) * 256 + peek_byte(p, at + 1)
+        at: at + 2
+        if ticket < 1 or ticket > n - at - 2
+            return 0
+        at: at + ticket
+        ext: peek_byte(p, at) * 256 + peek_byte(p, at + 1)
+        at: at + 2
+        if ext is not n - at
+            return 0
+        count: 0
+        as long as at < n
+            if n - at < 4 or count >= 32
+                return 0
+            size: peek_byte(p, at + 2) * 256 + peek_byte(p, at + 3)
+            if size > n - at - 4
+                return 0
+            at: at + 4 + size
+            count: count + 1
+        return at is n
+tl13_session_clear tc:
+    unsafe:
+        if peek_i64(tc, 440) is not 0
+            tl_wipe(peek_i64(tc, 440), peek_i64(tc, 448))
+            _sov_free(peek_i64(tc, 440))
+        if peek_i64(tc, 456) is not 0
+            tl_wipe(peek_i64(tc, 456), 32)
+            _sov_free(peek_i64(tc, 456))
+        if peek_i64(tc, 488) is not 0
+            tl_wipe(peek_i64(tc, 488), peek_i64(tc, 496))
+            _sov_free(peek_i64(tc, 488))
+        poke_i64(tc, 440, 0)
+        poke_i64(tc, 448, 0)
+        poke_i64(tc, 456, 0)
+        poke_i64(tc, 464, 0)
+        poke_i64(tc, 472, 0)
+        poke_i64(tc, 480, 0)
+        poke_i64(tc, 488, 0)
+        poke_i64(tc, 496, 0)
+        return 1
+tl13_binder tc psk hs prefixlen out:
+    unsafe:
+        if psk is 0 or hs is 0 or prefixlen < 4 or prefixlen > 32772
+            return 0
+        zero: _sov_heap_alloc(32)
+        emptyhashraw: _sov_heap_alloc(64)
+        emptyhash: _sov_heap_alloc(32)
+        early: _sov_heap_alloc(32)
+        binderkey: _sov_heap_alloc(32)
+        finishedkey: _sov_heap_alloc(32)
+        rawhash: _sov_heap_alloc(64)
+        th: _sov_heap_alloc(32)
+        defer _sov_free(zero)
+        defer _sov_free(emptyhashraw)
+        defer _sov_free(emptyhash)
+        defer _sov_free(early)
+        defer _sov_free(binderkey)
+        defer _sov_free(finishedkey)
+        defer _sov_free(rawhash)
+        defer _sov_free(th)
+        defer _sov_wipe(zero, 32)
+        defer _sov_wipe(emptyhashraw, 64)
+        defer _sov_wipe(emptyhash, 32)
+        defer _sov_wipe(early, 32)
+        defer _sov_wipe(binderkey, 32)
+        defer _sov_wipe(finishedkey, 32)
+        defer _sov_wipe(rawhash, 64)
+        defer _sov_wipe(th, 32)
+        mem_zero(zero, 32)
+        sha256_bytes(zero, 0, emptyhashraw)
+        tl13_pack32(emptyhashraw, emptyhash)
+        hkdf_extract(zero, 32, psk, 32, early)
+        if tl13_expand_label(tc, early, "res binder", emptyhash, 32, 32, binderkey) is 0
+            return 0
+        if tl13_expand_label(tc, binderkey, "finished", zero, 0, 32, finishedkey) is 0
+            return 0
+        sha256_bytes(hs, prefixlen, rawhash)
+        tl13_pack32(rawhash, th)
+        hmac_raw(finishedkey, 32, th, 32, out)
+        return 1
+tl13_ticket_cache tc rms p n:
+    unsafe:
+        if tc is 0 or rms is 0 or tl13_ticket(p, n) is 0
+            return 0
+        lifetime: peek_byte(p, 0) * 16777216 + peek_byte(p, 1) * 65536 + peek_byte(p, 2) * 256 + peek_byte(p, 3)
+        nonce_len: peek_byte(p, 8)
+        at: 9 + nonce_len
+        ticket_len: peek_byte(p, at) * 256 + peek_byte(p, at + 1)
+        if lifetime is 0 or ticket_len < 1 or ticket_len > 16384
+            return 0
+        at: at + 2
+        ticket: _sov_heap_alloc(ticket_len)
+        keybuf: _sov_heap_alloc(32)
+        noncebuf: _sov_heap_alloc(nonce_len + 1)
+        defer _sov_free(ticket)
+        defer _sov_free(keybuf)
+        defer _sov_free(noncebuf)
+        defer _sov_wipe(ticket, ticket_len)
+        defer _sov_wipe(keybuf, 32)
+        defer _sov_wipe(noncebuf, nonce_len)
+        if nonce_len > 0
+            mem_copy(noncebuf, p + 9, nonce_len)
+        mem_copy(ticket, p + at, ticket_len)
+        if tl13_expand_label(tc, rms, "resumption", noncebuf, nonce_len, 32, keybuf) is 0
+            return 0
+        tl13_session_clear(tc)
+        saved_ticket: _sov_heap_alloc(ticket_len)
+        saved_psk: _sov_heap_alloc(32)
+        saved_nonce: _sov_heap_alloc(nonce_len + 1)
+        mem_copy(saved_ticket, ticket, ticket_len)
+        mem_copy(saved_psk, keybuf, 32)
+        if nonce_len > 0
+            mem_copy(saved_nonce, noncebuf, nonce_len)
+        poke_i64(tc, 440, saved_ticket)
+        poke_i64(tc, 448, ticket_len)
+        poke_i64(tc, 456, saved_psk)
+        poke_i64(tc, 464, time_now())
+        poke_i64(tc, 472, lifetime)
+        poke_i64(tc, 480, peek_byte(p, 4) * 16777216 + peek_byte(p, 5) * 65536 + peek_byte(p, 6) * 256 + peek_byte(p, 7))
+        poke_i64(tc, 488, saved_nonce)
+        poke_i64(tc, 496, nonce_len)
+        return 1
+tl13_session_export tc identity capacity psk:
+    unsafe:
+        ticket: peek_i64(tc, 440)
+        n: peek_i64(tc, 448)
+        keyptr: peek_i64(tc, 456)
+        if ticket is 0
+            return 0
+        if keyptr is 0
+            return 0
+        if n < 1 or capacity < n
+            return 0
+        if identity is 0 or psk is 0
+            return 0
+        elapsed: time_now() - peek_i64(tc, 464)
+        if elapsed < 0 or elapsed >= peek_i64(tc, 472)
+            tl13_session_clear(tc)
+            return 0
+        mem_copy(identity, ticket, n)
+        mem_copy(psk, keyptr, 32)
+        return n
+tl_client_auth_clear tc:
+    unsafe:
+        if peek_i64(tc, 416) is not 0
+            tl_wipe(peek_i64(tc, 416), peek_i64(tc, 424))
+            _sov_free(peek_i64(tc, 416))
+        if peek_i64(tc, 432) is not 0
+            tl_wipe(peek_i64(tc, 432), 32)
+            _sov_free(peek_i64(tc, 432))
+        poke_i64(tc, 416, 0)
+        poke_i64(tc, 424, 0)
+        poke_i64(tc, 432, 0)
+        return 1
+tl_client_auth_ready tc:
+    unsafe:
+        return peek_i64(tc, 416) is not 0 and peek_i64(tc, 424) > 0 and peek_i64(tc, 432) is not 0
+tl_client_auth_set tc cert certlen seed:
+    unsafe:
+        if tc is 0 or cert is 0 or seed is 0 or certlen < 1 or certlen > 8192
+            return 0
+        verifier: tl_context_new()
+        if tl_cert_key(verifier, cert, certlen) < 0 or peek_i64(verifier, 72) is not 1
+            tl_context_free(verifier)
+            return 0
+        pub: ed_pub(seed)
+        if pub is 0 or ct_eq(pub, peek_i64(verifier, 80), 32) is 0
+            _sov_free(pub)
+            tl_context_free(verifier)
+            return 0
+        _sov_free(pub)
+        tl_context_free(verifier)
+        saved_cert: _sov_heap_alloc(certlen)
+        saved_seed: _sov_heap_alloc(32)
+        mem_copy(saved_cert, cert, certlen)
+        mem_copy(saved_seed, seed, 32)
+        tl_client_auth_clear(tc)
+        poke_i64(tc, 416, saved_cert)
+        poke_i64(tc, 424, certlen)
+        poke_i64(tc, 432, saved_seed)
+        return 1
+tl13_update tc secret:
+    unsafe:
+        next: _sov_heap_alloc(32)
+        defer _sov_free(next)
+        defer _sov_wipe(next, 32)
+        info: _sov_heap_alloc(32)
+        defer _sov_free(info)
+        tl13_info0(tc, info, 32, "traffic upd")
+        hkdf_expand(secret, info, peek_i64(tc, 312), 32, next)
+        mem_copy(secret, next, 32)
+        return 1
+tl13_update_reply tc fd cap:
+    unsafe:
+        if cap is 0
+            return 0
+        key: _sov_heap_alloc(16)
+        iv: _sov_heap_alloc(12)
+        wire: _sov_heap_alloc(64)
+        defer _sov_free(key)
+        defer _sov_free(iv)
+        defer _sov_free(wire)
+        defer _sov_wipe(key, 16)
+        defer _sov_wipe(iv, 12)
+        tl13_key(tc, cap, key)
+        tl13_iv(tc, cap, iv)
+        msg: _sov_heap_alloc(5)
+        defer _sov_free(msg)
+        poke_byte(msg, 0, 24)
+        poke_byte(msg, 1, 0)
+        poke_byte(msg, 2, 0)
+        poke_byte(msg, 3, 1)
+        poke_byte(msg, 4, 0)
+        n: tl13_enc(wire, msg, 5, key, iv, peek_i64(tc, 392), 22)
+        if n < 1 or tl_send_all(tc, fd, wire, n) is 0
+            return 0
+        tl13_update(tc, cap)
+        poke_i64(tc, 392, 0)
+        return 1
+tl13_step_read_ctx tc fd sap cap out outmax:
+    unsafe:
+        if outmax < 1 or outmax > 16777216
+            return 0
+        skey: _sov_heap_alloc(16)
+        defer _sov_free(skey)
+        defer _sov_wipe(skey, 16)
+        siv: _sov_heap_alloc(12)
+        defer _sov_free(siv)
+        defer _sov_wipe(siv, 12)
+        tl13_key(tc, sap, skey)
+        tl13_iv(tc, sap, siv)
+        pt: tc + 592
+        defer _sov_wipe(pt, 16385)
+        pending: _sov_heap_alloc(16388)
+        defer _sov_free(pending)
+        defer _sov_wipe(pending, 16388)
+        have: 0
+        seq: 0
+        tot: 0
+        records: 0
+        cx: gi_begin(skey, 16, siv)
+        defer gi_drop(cx)
+        updates: 0
+        direct_output: tc + 16984
+        defer _sov_wipe(direct_output, 16)
+        as long as records < 4096
+            records: records + 1
+            if tl_recv(tc, fd) is not 0 or peek_i64(tc, 128) is not 23
+                return 0
+            wire_len: peek_i64(tc, 136)
+            if wire_len < 17 or wire_len > 16640
+                return 0
+            poke_i64(direct_output, 0, out + tot)
+            poke_i64(direct_output, 8, outmax - tot)
+            direct: tl13_dec_direct(tc, peek_i64(tc, 120), wire_len, siv, seq, direct_output, cx)
+            if direct < 0
+                return 0
+            if direct is 1
+                n: peek_i64(tc, 280)
+                if have is not 0 or n > outmax - tot
+                    _sov_wipe(out + tot, n)
+                    return 0
+                seq: seq + 1
+                tot: tot + n
+            if direct is not 1
+                if tl13_dec_conn(tc, peek_i64(tc, 120), wire_len, siv, seq, cx) is 0
+                    return 0
+                seq: seq + 1
+                typ: peek_i64(tc, 288)
+                n: peek_i64(tc, 280)
+                if typ is 21
+                    if have is not 0 or n is not 2 or peek_byte(pt, 0) is not 1 and peek_byte(pt, 0) is not 2 or peek_byte(pt, 1) is not 0
+                        return 0
+                    poke_i64(tc, 264, tot)
+                    return 1
+                if typ is 23
+                    if have is not 0 or n > outmax - tot
+                        return 0
+                    mem_copy(out + tot, pt, n)
+                    tot: tot + n
+                if typ is 22
+                    if n < 1 or n > 16388 - have
+                        return 0
+                    mem_copy(pending + have, pt, n)
+                    have: have + n
+                    off: 0
+                    as long as have - off >= 4
+                        mt: peek_byte(pending, off)
+                        ml: peek_byte(pending, off + 1) * 65536 + peek_byte(pending, off + 2) * 256 + peek_byte(pending, off + 3)
+                        if ml > 16384 or mt is not 4 and mt is not 24
+                            return 0
+                        if ml > have - off - 4
+                            leave
+                        if mt is 4
+                            if tl13_ticket(pending + off + 4, ml) is 0
+                                return 0
+                        if mt is 24
+                            if ml is not 1 or off + 5 is not have or peek_byte(pending, off + 4) > 1 or updates >= 64
+                                return 0
+                            if peek_byte(pending, off + 4) is 1
+                                if tl13_update_reply(tc, fd, cap) is 0
+                                    return 0
+                            updates: updates + 1
+                            tl13_update(tc, sap)
+                            tl13_key(tc, sap, skey)
+                            tl13_iv(tc, sap, siv)
+                            gi_key(cx, skey, 16, siv)
+                            seq: 0
+                        off: off + ml + 4
+                    i: 0
+                    as long as i < have - off
+                        poke_byte(pending, i, peek_byte(pending, off + i))
+                        i: i + 1
+                    have: have - off
+                if typ is not 21 and typ is not 22 and typ is not 23
+                    return 0
+        return 0
+tl13_step_read tc fd sap out outmax:
+    unsafe:
+        return tl13_step_read_ctx(tc, fd, sap, 0, out, outmax)
+tl13_client_ctx tc fd host req out outmax:
+    unsafe:
+        tl_cert_forget(tc)
+        if peek_i64(tc, 512) is not 0
+            tl_wipe(peek_i64(tc, 512), peek_i64(tc, 520))
+            _sov_free(peek_i64(tc, 512))
+        if peek_i64(tc, 544) is not 0
+            tl_wipe(peek_i64(tc, 544), 32)
+            _sov_free(peek_i64(tc, 544))
+        if peek_i64(tc, 528) is not 0
+            tl_wipe(peek_i64(tc, 528), peek_i64(tc, 536))
+            _sov_free(peek_i64(tc, 528))
+        poke_i64(tc, 512, 0)
+        poke_i64(tc, 520, 0)
+        poke_i64(tc, 528, 0)
+        poke_i64(tc, 536, 0)
+        poke_i64(tc, 544, 0)
+        poke_i64(tc, 552, 0)
+        poke_i64(tc, 568, 0)
+        poke_i64(tc, 576, 0)
+        poke_i64(tc, 584, 0)
+        poke_i64(tc, 304, 0)
+        poke_i64(tc, 232, 0)
+        started: tl_deadline_clock()
+        if started < 0
+            return 0
+        poke_i64(tc, 320, started + 15)
+        poke_i64(tc, 336, 0)
+        poke_i64(tc, 344, 0)
+        if outmax < 1 or outmax > 16777216
+            return 0
+        if web_socket_limits(fd, 5000) is 0
+            return 0
+        poke_i64(tc, 16, host)
+        poke_i64(tc, 248, 0)
+        poke_i64(tc, 256, 0)
+        poke_i64(tc, 264, 0)
+        poke_i64(tc, 272, 0)
+        hs: _sov_heap_alloc(20000)
+        defer _sov_free(hs)
+        defer _sov_wipe(hs, 20000)
+        epriv: _sov_heap_alloc(32)
+        defer _sov_free(epriv)
+        defer _sov_wipe(epriv, 32)
+        epub: _sov_heap_alloc(32)
+        defer _sov_free(epub)
+        defer _sov_wipe(epub, 32)
+        spub: _sov_heap_alloc(32)
+        defer _sov_free(spub)
+        defer _sov_wipe(spub, 32)
+        cts: _sov_heap_alloc(32)
+        defer _sov_free(cts)
+        defer _sov_wipe(cts, 32)
+        sts: _sov_heap_alloc(32)
+        defer _sov_free(sts)
+        defer _sov_wipe(sts, 32)
+        cap: _sov_heap_alloc(32)
+        defer _sov_free(cap)
+        defer _sov_wipe(cap, 32)
+        sap: _sov_heap_alloc(32)
+        defer _sov_free(sap)
+        defer _sov_wipe(sap, 32)
+        hsec: 0
+        mb: _sov_heap_alloc(528)
+        defer _sov_free(mb)
+        defer _sov_wipe(mb, 528)
+        eb: _sov_heap_alloc(8)
+        defer _sov_free(eb)
+        defer _sov_wipe(eb, 8)
+        r: tl13_step_ch(tc, fd, host, hs, epriv, epub)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        hlen: peek_i64(tc, 304)
+        r: tl13_step_sh(tc, fd, hs, spub)
+        if r is 2
+            if tl13_hrr_retry(tc, fd, host, hs, peek_i64(tc, 304), epriv, epub) is 0
+                return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+            r: tl13_step_sh(tc, fd, hs, spub)
+        if r is not 1
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        hlen: peek_i64(tc, 304)
+        r: tl13_hs_keys(tc, epriv, spub, hs, hlen, cts, sts)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        poke_i64(tc, 296, 0)
+        r: tl13_flight(tc, fd, hs, hlen, sts, mb, eb)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        hfin: peek_i64(tc, 304)
+        hsec: tl13_hs_secret(tc, epriv, spub)
+        defer _sov_free(hsec)
+        defer _sov_wipe(hsec, 32)
+        if hsec is 0
+            return 0
+        r: tl13_app_keys(tc, hsec, hs, hfin, cap, sap)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        tl_wipe(epriv, 32)
+        tl_wipe(hsec, 32)
+        r: tl13_step_cfin(tc, fd, hs, hfin, cts)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        r: tl13_step_send(tc, fd, req, cap)
+        if r is 0
+             return tl13_wipe(epriv, cts, sts, cap, sap, hsec, 0)
+        r: tl13_step_read_ctx(tc, fd, sap, cap, out, outmax)
+        if r is 0
+            poke_i64(tc, 264, 0)
+            return 0
+        poke_i64(tc, 272, peek_i64(tc, 264))
+        return tl13_wipe(epriv, cts, sts, cap, sap, hsec, peek_i64(tc, 264))
+tl13_hs_secret tc epriv spub:
+    unsafe:
+        ss: _sov_heap_alloc(32)
+        defer _sov_free(ss)
+        defer _sov_wipe(ss, 32)
+        if x19_shared(ss, epriv, spub) is 0
+            return 0
+        zero: _sov_heap_alloc(32)
+        defer _sov_free(zero)
+        defer _sov_wipe(zero, 32)
+        i: 0
+        as long as i < 32
+            poke_byte(zero, i, 0)
+            i: i + 1
+        early: _sov_heap_alloc(32)
+        defer _sov_free(early)
+        defer _sov_wipe(early, 32)
+        hkdf_extract(zero, 32, zero, 32, early)
+        h0r: _sov_heap_alloc(64)
+        defer _sov_free(h0r)
+        defer _sov_wipe(h0r, 64)
+        sha256_bytes(zero, 0, h0r)
+        h0: _sov_heap_alloc(32)
+        defer _sov_free(h0)
+        defer _sov_wipe(h0, 32)
+        tl13_pack32(h0r, h0)
+        lab: _sov_heap_alloc(80)
+        mem_zero(lab, 80)
+        defer _sov_free(lab)
+        defer _sov_wipe(lab, 80)
+        i: 0
+        as long as i < 7
+            poke_byte(lab, i, peek_byte("derived", i))
+            i: i + 1
+        i: 0
+        as long as i < 32
+            poke_byte(lab, 33 + i, peek_byte(h0, i))
+            i: i + 1
+        salt: _sov_heap_alloc(32)
+        defer _sov_free(salt)
+        defer _sov_wipe(salt, 32)
+        tl13_derive(tc, early, lab, salt)
+        hssec: _sov_heap_alloc(32)
+        hkdf_extract(salt, 32, ss, 32, hssec)
+        tl_wipe(ss, 32)
+        tl_wipe(early, 32)
+        tl_wipe(salt, 32)
+        return hssec
+tl13_send_req_ctx tc host port req out outmax:
+    unsafe:
+        fd: web_tcp_connect(host, port)
+        if fd < 0
+             return 0
+        tot: tl13_client_ctx(tc, fd, host, req, out, outmax)
+        sock_close(fd)
+        return tot
+tl13_get_ctx tc host port path out outmax:
+    unsafe:
+        req: str_cat("GET ", path)
+        req: str_cat(req, " HTTP/1.1\r\nHost: ")
+        req: str_cat(req, host)
+        req: str_cat(req, "\r\nConnection: close\r\n\r\n")
+        return tl13_send_req_ctx(tc, host, port, req, out, outmax)
+tl13_only_set tc v:
+    unsafe:
+        poke_i64(tc, 24, v)
+        return 0
+tl13_mgf1 h out n:
+    unsafe:
+        c: 0
+        filled: 0
+        as long as filled < n
+            b: _sov_heap_alloc(36)
+            defer _sov_free(b)
+            defer _sov_wipe(b, 36)
+            i: 0
+            as long as i < 32
+                poke_byte(b, i, peek_byte(h, i))
+                i: i + 1
+            poke_byte(b, 32, wand(shr(c, 24), 255))
+            poke_byte(b, 33, wand(shr(c, 16), 255))
+            poke_byte(b, 34, wand(shr(c, 8), 255))
+            poke_byte(b, 35, c % 256)
+            o: _sov_heap_alloc(64)
+            defer _sov_free(o)
+            defer _sov_wipe(o, 64)
+            sha256_bytes(b, 36, o)
+            p: _sov_heap_alloc(32)
+            defer _sov_free(p)
+            defer _sov_wipe(p, 32)
+            tl13_pack32(o, p)
+            i: 0
+            as long as i < 32
+                if filled + i < n
+                     poke_byte(out, filled + i, peek_byte(p, i))
+                i: i + 1
+            filled: filled + 32
+            c: c + 1
+tl13_cv_pss sg sl mb eb hb:
+    unsafe:
+        return rsa_pss_sha256(mb, peek_i64(mb, 512), eb, peek_i64(mb, 520), sg, sl, hb)
+tl_get_best_ctx tc host port path out outmax:
+    unsafe:
+        return tl13_get_ctx(tc, host, port, path, out, outmax)
+
+tl_client fd host req out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl_client_ctx(tc, fd, host, req, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl13_client fd host req out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl13_client_ctx(tc, fd, host, req, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl_get host port path out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl_get_ctx(tc, host, port, path, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl13_get host port path out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl13_get_ctx(tc, host, port, path, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl_get_best host port path out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl_get_best_ctx(tc, host, port, path, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl_send_req host port req out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl_send_req_ctx(tc, host, port, req, out, outmax)
+        tl_context_free(tc)
+        return result
+
+tl13_send_req host port req out outmax:
+    unsafe:
+        tc: tl_context_new()
+        result: tl13_send_req_ctx(tc, host, port, req, out, outmax)
+        tl_context_free(tc)
+        return result

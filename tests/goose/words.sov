@@ -1,0 +1,39 @@
+# Goose-16 workload: tokenise and hash-count words from a generated buffer.
+main:
+    n: 262144
+    unsafe:
+        buf: _sov_alloc(n + 1)
+    i: 0
+    as long as i < n
+        k: i % 26
+        unsafe:
+            poke_byte(buf, i, 97 + k)
+        if i % 7 is 6
+            unsafe:
+                poke_byte(buf, i, 32)
+        i: i + 1
+    unsafe:
+        poke_byte(buf, n, 0)
+    unsafe:
+        counts: _sov_alloc(26 * 8)
+    i: 0
+    as long as i < 26
+        unsafe:
+            poke_i64(counts, i * 8, 0)
+        i: i + 1
+    i: 0
+    as long as i < n
+        unsafe:
+            c: peek_byte(buf, i)
+        if c >= 97
+            k: c - 97
+            unsafe:
+                poke_i64(counts, k * 8, peek_i64(counts, k * 8) + 1)
+        i: i + 1
+    s: 0
+    i: 0
+    as long as i < 26
+        unsafe:
+            s: s + peek_i64(counts, i * 8) * (i + 1)
+        i: i + 1
+    print s

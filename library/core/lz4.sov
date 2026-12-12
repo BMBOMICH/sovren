@@ -1,0 +1,242 @@
+# LZ4 block codec. Caller owns disjoint byte buffers; no frame header or disk state.
+# Encoded blocks interoperate with LZ4_compress_default/LZ4_decompress_safe.
+# Return encoded/decoded byte count, or -1 for invalid sizes/capacity/input.
+lz4_bound n:
+    if n < 0 or n > 1073741824
+        return 0 - 1
+    return n + n / 255 + 16
+lz4_hash p i:
+    unsafe:
+        return band(bshr(wrap_mul(peek_i32(p,i),2654435761),16),4095)
+# The bounded comparison never reads beyond either remaining match span.
+lz4_match_len a b n:
+    unsafe:
+        total: n
+        as long as n >= 128
+            if peek_i64(a,0) is not peek_i64(b,0)
+                leave
+            if peek_i64(a,8) is not peek_i64(b,8)
+                leave
+            if peek_i64(a,16) is not peek_i64(b,16)
+                leave
+            if peek_i64(a,24) is not peek_i64(b,24)
+                leave
+            if peek_i64(a,32) is not peek_i64(b,32)
+                leave
+            if peek_i64(a,40) is not peek_i64(b,40)
+                leave
+            if peek_i64(a,48) is not peek_i64(b,48)
+                leave
+            if peek_i64(a,56) is not peek_i64(b,56)
+                leave
+            if peek_i64(a,64) is not peek_i64(b,64)
+                leave
+            if peek_i64(a,72) is not peek_i64(b,72)
+                leave
+            if peek_i64(a,80) is not peek_i64(b,80)
+                leave
+            if peek_i64(a,88) is not peek_i64(b,88)
+                leave
+            if peek_i64(a,96) is not peek_i64(b,96)
+                leave
+            if peek_i64(a,104) is not peek_i64(b,104)
+                leave
+            if peek_i64(a,112) is not peek_i64(b,112)
+                leave
+            if peek_i64(a,120) is not peek_i64(b,120)
+                leave
+            a: wrap_add(a,128)
+            b: wrap_add(b,128)
+            n: n - 128
+        done: total - n
+        i: 0
+        as long as n - i >= 8
+            delta: bxor(peek_i64(a,i),peek_i64(b,i))
+            if delta is not 0
+                return done + i + ctz(delta) / 8
+            i: i + 8
+        as long as i < n
+            if peek_byte(a,i) is not peek_byte(b,i)
+                return done + i
+            i: i + 1
+        return done + i
+# Length extensions consist of a bounded run of 255 bytes and one tail.
+lz4_extra out op extra:
+    unsafe:
+        run: extra / 255
+        _sov_mem_set(out + op,255,run)
+        poke_byte(out,op + run,extra % 255)
+        return op + run + 1
+# Keep codec buffers in the cache through bounded temporal copy spans.
+lz4_copy dst src n:
+    unsafe:
+        at: 0
+        as long as n - at > 262144
+            _sov_mem_copy(dst + at,src + at,262144)
+            at: at + 262144
+        return _sov_mem_copy(dst + at,src + at,n - at)
+lz4_pack src n out cap:
+    unsafe:
+        bound: lz4_bound(n)
+        if bound < 0 or cap < bound
+            return 0 - 1
+        if src < out + cap and out < src + n
+            return 0 - 1
+        table: _sov_alloc(16384)
+        if table is 0
+            return 0 - 1
+        _sov_mem_set(table,0,16384)
+        pos: 0
+        anchor: 0
+        op: 0
+        attempts: 4
+        as long as pos <= n - 12
+            h: band(bshr(wrap_mul(peek_i32(src,pos),2654435761),16),4095)
+            prev: peek_i32(table,bshl(h,2)) - 1
+            poke_i32(table,bshl(h,2),pos + 1)
+            matched: 0
+            if prev >= 0
+                if pos - prev <= 65535
+                    if peek_i32(src,prev) is peek_i32(src,pos)
+                        matched: 1
+            if matched is 0
+                # Unmatched bytes remain literals. Increase the search stride
+                # on incompressible input and reset it after every match.
+                pos: wrap_add(pos,bshr(attempts,2))
+                attempts: wrap_add(attempts,1)
+            if not
+                attempts: 4
+                length: 4 + lz4_match_len(src + prev + 4,src + pos + 4,n - pos - 9)
+                lit: pos - anchor
+                token_at: op
+                op: op + 1
+                hi: lit
+                if hi > 15
+                    hi: 15
+                low: length - 4
+                if low > 15
+                    low: 15
+                poke_byte(out,token_at,hi * 16 + low)
+                if lit >= 15
+                    op: lz4_extra(out,op,lit - 15)
+                lz4_copy(out + op,src + anchor,lit)
+                op: op + lit
+                distance: pos - prev
+                poke_byte(out,op,band(distance,255))
+                poke_byte(out,op + 1,bshr(distance,8))
+                op: op + 2
+                if length >= 19
+                    op: lz4_extra(out,op,length - 19)
+                pos: pos + length
+                anchor: pos
+                if pos >= 2 and pos + 4 <= n
+                    poke_i32(table,lz4_hash(src,pos - 2) * 4,pos - 1)
+        lit: n - anchor
+        hi: lit
+        if hi > 15
+            hi: 15
+        poke_byte(out,op,hi * 16)
+        op: op + 1
+        if lit >= 15
+            op: lz4_extra(out,op,lit - 15)
+        lz4_copy(out + op,src + anchor,lit)
+        _sov_free(table)
+        return op + lit
+lz4_unpack src n out cap:
+    unsafe:
+        if n < 1 or n > 1073741824 or cap < 0 or cap > 1073741824
+            return 0 - 1
+        if src < out + cap and out < src + n
+            return 0 - 1
+        ip: 0
+        op: 0
+        as long as ip < n
+            token: peek_byte(src,ip)
+            ip: ip + 1
+            lit: bshr(token,4)
+            if lit is 15
+                as long as ip + 8 <= n
+                    if peek_i64(src,ip) is not 0 - 1
+                        leave
+                    if lit > cap - 2040
+                        return 0 - 1
+                    lit: lit + 2040
+                    ip: ip + 8
+                as long as 1
+                    if ip >= n
+                        return 0 - 1
+                    b: peek_byte(src,ip)
+                    ip: ip + 1
+                    if lit > cap - b
+                        return 0 - 1
+                    lit: lit + b
+                    if b < 255
+                        leave
+            if lit > n - ip or lit > cap - op
+                return 0 - 1
+            lz4_copy(out + op,src + ip,lit)
+            ip: ip + lit
+            op: op + lit
+            if ip is n
+                return op
+            if n - ip < 2
+                return 0 - 1
+            distance: peek_byte(src,ip) + peek_byte(src,ip + 1) * 256
+            ip: ip + 2
+            if distance is 0 or distance > op
+                return 0 - 1
+            length: band(token,15) + 4
+            if band(token,15) is 15
+                as long as ip + 8 <= n
+                    if peek_i64(src,ip) is not 0 - 1
+                        leave
+                    if length > cap - 2040
+                        return 0 - 1
+                    length: length + 2040
+                    ip: ip + 8
+                as long as 1
+                    if ip >= n
+                        return 0 - 1
+                    b: peek_byte(src,ip)
+                    ip: ip + 1
+                    if length > cap - b
+                        return 0 - 1
+                    length: length + b
+                    if b < 255
+                        leave
+            if length > cap - op
+                return 0 - 1
+            j: 0
+            if length >= 64
+                # Grow an established prefix with disjoint copies. Each
+                # destination starts after all source bytes in that copy,
+                # preserving LZ4's forward overlap for every distance.
+                first: distance
+                if first > length
+                    first: length
+                _sov_mem_copy(out + op,out + op - distance,first)
+                j: first
+                as long as j < length
+                    part: j
+                    if part > length - j
+                        part: length - j
+                    _sov_mem_copy(out + op + j,out + op,part)
+                    j: j + part
+            if distance >= 8
+                as long as j + 8 <= length
+                    poke_i64(out,op + j,peek_i64(out,op + j - distance))
+                    j: j + 8
+            if distance is 1 or distance is 2 or distance is 4
+                word: 0
+                k: 0
+                as long as k < 8
+                    word: bor(word,bshl(peek_byte(out,op - distance + k % distance),k * 8))
+                    k: k + 1
+                as long as j + 8 <= length
+                    poke_i64(out,op + j,word)
+                    j: j + 8
+            as long as j < length
+                poke_byte(out,op + j,peek_byte(out,op + j - distance))
+                j: j + 1
+            op: op + length
+        return 0 - 1

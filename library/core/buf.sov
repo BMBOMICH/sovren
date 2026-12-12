@@ -1,0 +1,72 @@
+use mem
+# C3a-2: length-tracked appends.  buf_add_n is the primitive: the caller knows
+# how many bytes it is handing over, so no terminator scan is needed.  An
+# eight-byte piece is copied with one unaligned qword move -- legal because a
+# length of eight or more means those eight bytes belong to the source.
+buf_new n:
+    unsafe:
+        if n < 16
+             n: 16
+        p: mem_new(16 + n)
+        poke_i64(p, 0, n)
+        poke_i64(p, 8, 0)
+        return p
+buf_len p:
+    unsafe:
+        return peek_i64(p, 8)
+buf_add p b:
+    unsafe:
+        cap: peek_i64(p, 0)
+        n: peek_i64(p, 8)
+        if n >= cap
+            nc: cap * 2
+            if nc < n + 1
+                 nc: n + 16
+            q: mem_new(16 + nc)
+            poke_i64(q, 0, nc)
+            poke_i64(q, 8, n)
+            mem_copy(q + 16, p + 16, n)
+            p: q
+        poke_byte(p, 16 + n, b)
+        poke_i64(p, 8, n + 1)
+        return p
+    # Capacity changes are cold. Keeping their temporary pointers in a separate
+    # task leaves the ordinary append with a small frame and one data copy.
+buf_reserve p need:
+    unsafe:
+        cap: peek_i64(p, 0)
+        if need <= cap
+            return p
+        nc: cap * 2
+        if nc < need
+            nc: need + 16
+        q: mem_new(16 + nc)
+        n: peek_i64(p, 8)
+        poke_i64(q, 0, nc)
+        poke_i64(q, 8, n)
+        mem_copy(q + 16, p + 16, n)
+        return q
+buf_add_n p s m:
+    unsafe:
+        if m is 0
+            return p
+        n: peek_i64(p, 8)
+        if n + m > peek_i64(p, 0)
+            p: buf_reserve(p, n + m)
+        if m is 8
+            poke_i64(p, 16 + n, peek_i64(s, 0))
+        if not
+            mem_copy(p + 16 + n, s, m)
+        poke_i64(p, 8, n + m)
+        return p
+buf_add_str p s:
+    unsafe:
+        m: _sov_strlen(s)
+        return buf_add_n(p, s, m)
+buf_text p:
+    unsafe:
+        n: buf_len(p)
+        s: mem_new(n + 1)
+        mem_copy(s, p + 16, n)
+        poke_byte(s, n, 0)
+        return as text s

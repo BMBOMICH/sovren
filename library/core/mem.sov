@@ -1,0 +1,37 @@
+# Leaf runtime wrappers: importing core/base here creates
+# base -> string -> mem -> base.
+mem_new n:
+    unsafe:
+        return _sov_alloc(n)
+mem_zero p n:
+    unsafe:
+        dummy: _sov_mem_set(p, 0, n)
+        return p
+mem_copy dst src n:
+    unsafe:
+        return _sov_mem_copy(dst, src, n)
+    # P0.2: the runtime's validated release had no entry point, so nothing outside
+    # rt.sov could free a block at all.  mem_free is that entry point: it returns 0
+    # for null, wipes and relinks a live block, and aborts with its own exit code
+    # (71 misaligned, 72 not a live block, 73 double free, 74 corrupt header) rather
+    # than writing through a bad pointer.
+mem_free p:
+    unsafe:
+        return _sov_free(p)
+# Existing intrinsic fallbacks are shared by memory and crypto clients.
+# x86 resolves the CPU/OS feature probe and bounded find before source tasks;
+# foreign targets use these portable definitions.
+hw_avx2_have:
+    unsafe:
+        return 0
+# Search n readable bytes for the low 8 bits of byte. A nonpositive length
+# returns -1 without touching p. The x86 leaf follows the same contract.
+simd_find p n byte:
+    unsafe:
+        wanted: band(byte,255)
+        i: 0
+        as long as i < n
+            if peek_byte(p,i) is wanted
+                return i
+            i: i + 1
+        return 0 - 1

@@ -1,0 +1,127 @@
+use sys
+use mem
+c_malloc n:
+    unsafe:
+        if n < 1
+             n: 1
+        return _sov_alloc(n)
+c_calloc n sz:
+    unsafe:
+        total: n * sz
+        if total < 1
+             total: 1
+        p: _sov_alloc(total)
+        i: 0
+        as long as i < total
+            poke_byte(p, i, 0)
+            i: i + 1
+        return p
+c_free p:
+    return 0
+c_realloc p n:
+    unsafe:
+        q: _sov_alloc(n)
+        if p is 0
+             return q
+        mem_copy(q, p, n)
+        return q
+c_memcpy d s n:
+    unsafe:
+        mem_copy(d, s, n)
+        return d
+c_memmove d s n:
+    unsafe:
+        if d < s
+             return c_memcpy(d, s, n)
+        i: n
+        as long as i > 0
+            i: i - 1
+            poke_byte(d, i, peek_byte(s, i))
+        return d
+c_memset d v n:
+    unsafe:
+        i: 0
+        as long as i < n
+            poke_byte(d, i, v)
+            i: i + 1
+        return d
+c_memcmp a b n:
+    unsafe:
+        i: 0
+        as long as i < n
+            x: peek_byte(a, i)
+            y: peek_byte(b, i)
+            if x < y
+                 return 0 - 1
+            if x > y
+                 return 1
+            i: i + 1
+c_memchr p ch n:
+    unsafe:
+        i: 0
+        as long as i < n
+            if peek_byte(p, i) is ch
+                 return p + i
+            i: i + 1
+c_strlen s:
+    unsafe:
+        return _sov_strlen(s)
+c_strcmp a b:
+    unsafe:
+        i: 0
+        as long as i < 1000000
+            x: peek_byte(a, i)
+            y: peek_byte(b, i)
+            if x < y
+                 return 0 - 1
+            if x > y
+                 return 1
+            if x is 0
+                 return 0
+            i: i + 1
+c_strcpy d s:
+    unsafe:
+        i: 0
+        as long as i < 1000000
+            b: peek_byte(s, i)
+            poke_byte(d, i, b)
+            if b is 0
+                 return d
+            i: i + 1
+        return d
+cs_open path flags mode:
+    unsafe:
+        return syscall(257, 0 - 100, path, flags, mode, 0, 0)
+cs_read fd buf n:
+    unsafe:
+        return syscall(0, fd, buf, n, 0, 0, 0)
+cs_write fd buf n:
+    unsafe:
+        return syscall(1, fd, buf, n, 0, 0, 0)
+cs_close fd:
+    unsafe:
+        return syscall(3, fd, 0, 0, 0, 0, 0)
+cs_lseek fd off whence:
+    unsafe:
+        return syscall(8, fd, off, whence, 0, 0, 0)
+c_errno_slot: 0
+c_errno_location:
+    unsafe:
+        if c_errno_slot is 0
+            c_errno_slot: _sov_alloc(16)
+            poke_i64(c_errno_slot, 0, 0)
+        return c_errno_slot
+c_stack_chk_fail:
+    unsafe:
+        print "a C library reported a stack problem"
+        syscall(60, 134, 0, 0, 0, 0, 0)
+c_abort:
+    unsafe:
+        syscall(60, 134, 0, 0, 0, 0, 0)
+c_exit code:
+    unsafe:
+        syscall(60, code, 0, 0, 0, 0, 0)
+c_snprintf_stub:
+    return 0
+c_strerror_stub:
+    return 0

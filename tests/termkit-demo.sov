@@ -1,0 +1,44 @@
+# termkit-demo - terminal widget drawing demo
+main:
+    print 'termkit demo'
+    unsafe:
+        print as text box(3, 5)
+    unsafe:
+        print as text label('name', 'value')
+    print 0
+
+box w h:
+    r: ''
+    i: 0
+    as long as i < h
+        unsafe:
+            r: sappend(r, '+')
+        j: 0
+        as long as j < w
+            unsafe:
+                r: sappend(r, '-')
+            j: j + 1
+        unsafe:
+            r: sappend(r, '+')
+        i: i + 1
+    return r
+
+label nm v:
+    unsafe:
+        return sappend(sappend(nm, '='), v)
+
+sappend s c:
+    unsafe:
+        n: _sov_strlen(s)
+    unsafe:
+        out: _sov_alloc(n + 2)
+    k: 0
+    as long as k < n
+        unsafe:
+            dummy: poke_byte(out, k, peek_byte(s, k))
+        k: k + 1
+    unsafe:
+        dummy: poke_byte(out, n, peek_byte(c, 0))
+    unsafe:
+        dummy: poke_byte(out, n + 1, 0)
+    return out

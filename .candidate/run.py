@@ -1,0 +1,36 @@
+"""Do not accept another commit or another installed compiler as this candidate."""
+from pathlib import Path
+import argparse,hashlib,json,os,platform,subprocess,sys,time
+R=Path(__file__).resolve().parents[1];out=R/'candidate-ci';out.mkdir(exist_ok=True)
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+ap=argparse.ArgumentParser();ap.add_argument('--profile',required=True);a=ap.parse_args()
+expected=json.loads((R/'.candidate/input-identities.json').read_text())
+errors=[]
+for row in expected['files']:
+ p=R/row['path']
+ if not p.is_file() or sha(p)!=row['sha256']:errors.append(row['path'])
+identity=dict(profile=a.profile,platform=platform.platform(),machine=platform.machine(),
+ commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip(),
+ reviewed_local_candidate=expected['local_candidate_manifest_sha256'],identity_errors=errors)
+(out/'identity.json').write_text(json.dumps(identity,indent=2)+'\n')
+if errors:raise SystemExit(2)
+rows=[]
+def run(name,args):
+ with (out/(name+'.log')).open('wb') as log:
+  started=time.time();p=subprocess.run([str(x) for x in args],cwd=R,stdout=log,stderr=subprocess.STDOUT)
+ rows.append(dict(name=name,exit_code=p.returncode,seconds=time.time()-started))
+ (out/'summary.json').write_text(json.dumps(dict(rows=rows,passed=all(r['exit_code']==0 for r in rows)),indent=2)+'\n')
+py=sys.executable
+run('native-fleet',[py,'-B','tools/verification/native_fleet.py','--profile',a.profile,'--output',out/'native-fleet.json'])
+for suite in ['R2','R3','R4','R5']:
+ run(suite,[py,'-B','tools/verification/qualification.py','--profile',a.profile,'--suite',suite,'--output',out/(suite+'.json')])
+if a.profile=='linux-arm64':
+ for name,script,args in [('startup','security_arm64_startup.py',['--mode','native']),
+   ('arm64-policy','security_arm64.py',['--mode','native']),('kernel-seccomp','kernel_seccomp.py',['--mode','native']),
+   ('bti','arm64_host.py',['--case','bti'])]:
+  run(name,[py,'-B','tools/verification/'+script,*args,'--output',out/(name+'.json')])
+if a.profile=='linux-x64':
+ run('C01',[py,'-B','tools/fast/limits.py'])
+ run('hardware-topology',[py,'-B','tools/verification/physical_cores.py','--output',out/'physical-cores.json'])
+run('post-run-identity',[py,'-c',"import json,hashlib;from pathlib import Path;r=Path('.');j=json.loads((r/'.candidate/input-identities.json').read_text());bad=[x['path'] for x in j['files'] if not (r/x['path']).is_file() or hashlib.sha256((r/x['path']).read_bytes()).hexdigest()!=x['sha256']];(r/'candidate-ci/post-identity.json').write_text(json.dumps({'drift':bad}));raise SystemExit(bool(bad))"])
+raise SystemExit(int(any(r['exit_code'] for r in rows)))

@@ -1,0 +1,611 @@
+use crypto/native
+# Internal field/word arithmetic uses explicit wrapping intrinsics.
+# This prevents secret-dependent checked-overflow branches in emitted code.
+use bit32
+use mem
+# Wave 5 Part A: AES-128/192/256, constant-time software path, AES-NI fast path.
+#
+# N20: the old module built a 256-byte S-box at start-up and looked it up with
+# the state byte, and the inverse S-box was a 256-iteration linear scan.  Both
+# leaked the state through the cache / branch predictor.  The S-box is now
+# computed arithmetically (GF(2^8) inversion by square-and-multiply on the
+# public exponent 254, then the affine map) and every GF multiply is a
+# mask-select, so no memory index and no branch depends on the state.
+#
+# N50: key expansion is parameterised on the key length (10/12/14 rounds), so
+# AES-256 exists at all; the round count used to be hardcoded to 10 in both
+# directions, which silently produced a wrong cipher for anything but AES-128.
+ae_xt a:
+    unsafe:
+        t: band(wrap_mul(a, 2), 255)
+        m: wrap_sub(0, band(bshr(a, 7), 1))
+        return wxor(t, band(m, 27))
+ae_gmul a b:
+    unsafe:
+        r: 0
+        i: 0
+        as long as i < 8
+            r: wxor(r, band(wrap_sub(0, band(b, 1)), a))
+            a: ae_xt(a)
+            b: bshr(b, 1)
+            i: (i + 1)
+        return r
+ae_inv b:
+    unsafe:
+        r: 1
+        a: b
+        e: 254
+        as long as e > 0
+            if e % 2 is 1
+                 r: ae_gmul(r, a)
+            a: ae_gmul(a, a)
+            e: e / 2
+        return r
+ae_rotl8 b n:
+    unsafe:
+        if n is 0
+             return band(b, 255)
+        if n > 7
+             return band(b, 255)
+        return wxor(band(bshl(b, n), 255), bshr(b, wrap_sub(8, n)))
+ae_aff b:
+    unsafe:
+        r: b
+        r: wxor(r, ae_rotl8(b, 1))
+        r: wxor(r, ae_rotl8(b, 2))
+        r: wxor(r, ae_rotl8(b, 3))
+        r: wxor(r, ae_rotl8(b, 4))
+        return wxor(r, 99)
+    # forward S-box, no table
+ae_s b:
+    unsafe:
+        return ae_aff(ae_inv(b))
+    # inverse S-box: undo the affine map, then invert
+ae_si b:
+    unsafe:
+        x: wxor(wxor(ae_rotl8(b, 1), ae_rotl8(b, 3)), ae_rotl8(b, 6))
+        return ae_inv(wxor(x, 5))
+    # Compatibility helpers retain their results without a mutable table.
+ae_build:
+    unsafe:
+        return 0
+ae_sb b:
+    unsafe:
+        return ae_s(b)
+    # Four-byte SubWord through the same audited Boolean S-box circuit.
+    # Plane packing and unpacking are fixed arithmetic, with no lookup table.
+ae_subword word q:
+    unsafe:
+        poke_i64(q, 0, band(bshr(wrap_mul(band(bshr(word, 0), 16843009), 16909320), 24), 15))
+        poke_i64(q, 8, band(bshr(wrap_mul(band(bshr(word, 1), 16843009), 16909320), 24), 15))
+        poke_i64(q, 16, band(bshr(wrap_mul(band(bshr(word, 2), 16843009), 16909320), 24), 15))
+        poke_i64(q, 24, band(bshr(wrap_mul(band(bshr(word, 3), 16843009), 16909320), 24), 15))
+        poke_i64(q, 32, band(bshr(wrap_mul(band(bshr(word, 4), 16843009), 16909320), 24), 15))
+        poke_i64(q, 40, band(bshr(wrap_mul(band(bshr(word, 5), 16843009), 16909320), 24), 15))
+        poke_i64(q, 48, band(bshr(wrap_mul(band(bshr(word, 6), 16843009), 16909320), 24), 15))
+        poke_i64(q, 56, band(bshr(wrap_mul(band(bshr(word, 7), 16843009), 16909320), 24), 15))
+        ae_bs_sbox(q)
+        result: 0
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 0), 15), 2113665), 16843009), 0))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 8), 15), 2113665), 16843009), 1))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 16), 15), 2113665), 16843009), 2))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 24), 15), 2113665), 16843009), 3))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 32), 15), 2113665), 16843009), 4))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 40), 15), 2113665), 16843009), 5))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 48), 15), 2113665), 16843009), 6))
+        result: bor(result, bshl(band(wrap_mul(band(peek_i64(q, 56), 15), 2113665), 16843009), 7))
+        return result
+
+ae_expand_k key klen rk:
+    unsafe:
+        if klen is not 16 and klen is not 24 and klen is not 32
+            return 0
+        q: _sov_heap_alloc(64)
+        defer _sov_free(q)
+        defer _sov_wipe(q, 64)
+        nr: wrap_add((klen / 4), 6)
+        mem_copy(rk, key, klen)
+        tot: wrap_mul(16, wrap_add(nr, 1))
+        rcon: 1
+        i: klen
+        as long as i < tot
+            word: peek_i32(rk, (i - 4))
+            if i % klen is 0
+                word: ae_subword(word, q)
+                word: band(bor(bshr(word, 8), bshl(word, 24)), 4294967295)
+                word: bxor(word, rcon)
+                rcon: ae_xt(rcon)
+            if not
+                if klen is 32 and i % 32 is 16
+                    word: ae_subword(word, q)
+            poke_i32(rk, i, bxor(peek_i32(rk, wrap_sub(i, klen)), word))
+            i: (i + 4)
+        return nr
+
+ae_expand key rk:
+    unsafe:
+        return ae_expand_k(key, 16, rk)
+ae_mix st c:
+    unsafe:
+        a0: peek_byte(st, wrap_mul(c, 4))
+        a1: peek_byte(st, wrap_add(wrap_mul(c, 4), 1))
+        a2: peek_byte(st, wrap_add(wrap_mul(c, 4), 2))
+        a3: peek_byte(st, wrap_add(wrap_mul(c, 4), 3))
+        poke_byte(st, wrap_mul(c, 4), wxor(wxor(wxor(ae_gmul(a0, 2), ae_gmul(a1, 3)), a2), a3))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 1), wxor(wxor(wxor(a0, ae_gmul(a1, 2)), ae_gmul(a2, 3)), a3))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 2), wxor(wxor(wxor(a0, a1), ae_gmul(a2, 2)), ae_gmul(a3, 3)))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 3), wxor(wxor(wxor(ae_gmul(a0, 3), a1), a2), ae_gmul(a3, 2)))
+        return 0
+ae_imix st c:
+    unsafe:
+        a0: peek_byte(st, wrap_mul(c, 4))
+        a1: peek_byte(st, wrap_add(wrap_mul(c, 4), 1))
+        a2: peek_byte(st, wrap_add(wrap_mul(c, 4), 2))
+        a3: peek_byte(st, wrap_add(wrap_mul(c, 4), 3))
+        poke_byte(st, wrap_mul(c, 4), wxor(wxor(wxor(ae_gmul(a0, 14), ae_gmul(a1, 11)), ae_gmul(a2, 13)), ae_gmul(a3, 9)))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 1), wxor(wxor(wxor(ae_gmul(a0, 9), ae_gmul(a1, 14)), ae_gmul(a2, 11)), ae_gmul(a3, 13)))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 2), wxor(wxor(wxor(ae_gmul(a0, 13), ae_gmul(a1, 9)), ae_gmul(a2, 14)), ae_gmul(a3, 11)))
+        poke_byte(st, wrap_add(wrap_mul(c, 4), 3), wxor(wxor(wxor(ae_gmul(a0, 11), ae_gmul(a1, 13)), ae_gmul(a2, 9)), ae_gmul(a3, 14)))
+        return 0
+ae_shift st:
+    unsafe:
+        t: peek_byte(st, 1)
+        poke_byte(st, 1, peek_byte(st, 5))
+        poke_byte(st, 5, peek_byte(st, 9))
+        poke_byte(st, 9, peek_byte(st, 13))
+        poke_byte(st, 13, t)
+        t: peek_byte(st, 2)
+        poke_byte(st, 2, peek_byte(st, 10))
+        poke_byte(st, 10, t)
+        t: peek_byte(st, 6)
+        poke_byte(st, 6, peek_byte(st, 14))
+        poke_byte(st, 14, t)
+        t: peek_byte(st, 15)
+        poke_byte(st, 15, peek_byte(st, 11))
+        poke_byte(st, 11, peek_byte(st, 7))
+        poke_byte(st, 7, peek_byte(st, 3))
+        poke_byte(st, 3, t)
+        return 0
+ae_ishift st:
+    unsafe:
+        t: peek_byte(st, 13)
+        poke_byte(st, 13, peek_byte(st, 9))
+        poke_byte(st, 9, peek_byte(st, 5))
+        poke_byte(st, 5, peek_byte(st, 1))
+        poke_byte(st, 1, t)
+        t: peek_byte(st, 2)
+        poke_byte(st, 2, peek_byte(st, 10))
+        poke_byte(st, 10, t)
+        t: peek_byte(st, 6)
+        poke_byte(st, 6, peek_byte(st, 14))
+        poke_byte(st, 14, t)
+        t: peek_byte(st, 3)
+        poke_byte(st, 3, peek_byte(st, 7))
+        poke_byte(st, 7, peek_byte(st, 11))
+        poke_byte(st, 11, peek_byte(st, 15))
+        poke_byte(st, 15, t)
+        return 0
+ae_addkey st rk r:
+    unsafe:
+        i: 0
+        as long as i < 16
+            poke_byte(st, i, wxor(peek_byte(st, i), peek_byte(rk, wrap_add(wrap_mul(r, 16), i))))
+            i: (i + 1)
+        return 0
+    # Portable eight-lane GF(2^8): each lane stays within its own byte.
+    # Neither an address nor a condition depends on state/key bytes.
+private ae_mul8 a b:
+    unsafe:
+        r: 0
+        i: 0
+        as long as i < 8
+            mask: wrap_mul(band(b, 72340172838076673), 255)
+            r: bxor(r, band(a, mask))
+            high: bshr(band(a, 9259542123273814144), 7)
+            a: bxor(band(bshl(a, 1), 18374403900871474942), wrap_mul(high, 27))
+            b: band(bshr(b, 1), 9187201950435737471)
+            i: (i + 1)
+        return r
+    # Squaring in the AES field is a linear map. Its basis images are fixed.
+private ae_square8 a:
+    unsafe:
+        r: band(a, 72340172838076673)
+        r: bxor(r, wrap_mul(band(bshr(a, 1), 72340172838076673), 4))
+        r: bxor(r, wrap_mul(band(bshr(a, 2), 72340172838076673), 16))
+        r: bxor(r, wrap_mul(band(bshr(a, 3), 72340172838076673), 64))
+        r: bxor(r, wrap_mul(band(bshr(a, 4), 72340172838076673), 27))
+        r: bxor(r, wrap_mul(band(bshr(a, 5), 72340172838076673), 108))
+        r: bxor(r, wrap_mul(band(bshr(a, 6), 72340172838076673), 171))
+        r: bxor(r, wrap_mul(band(bshr(a, 7), 72340172838076673), 154))
+        return r
+private ae_inv8 a:
+    unsafe:
+        a2: ae_square8(a)
+        a3: ae_mul8(a2, a)
+        a12: ae_square8(ae_square8(a3))
+        a15: ae_mul8(a12, a3)
+        a60: ae_square8(ae_square8(a15))
+        a240: ae_square8(ae_square8(a60))
+        return ae_mul8(ae_mul8(a240, a12), a2)
+private ae_rot8 a n:
+    unsafe:
+        low: wrap_mul(72340172838076673, wrap_sub(bshl(1, n), 1))
+        return bor(band(bshl(a, n), bxor(low, (0 - 1))), band(bshr(a, wrap_sub(8, n)), low))
+private ae_s8 b:
+    unsafe:
+        a: ae_inv8(b)
+        r: bxor(a, ae_rot8(a, 1))
+        r: bxor(r, ae_rot8(a, 2))
+        r: bxor(r, ae_rot8(a, 3))
+        r: bxor(r, ae_rot8(a, 4))
+        return bxor(r, 7161677110969590627)
+private ae_si8 b:
+    unsafe:
+        a: bxor(ae_rot8(b, 1), ae_rot8(b, 3))
+        a: bxor(a, ae_rot8(b, 6))
+        return ae_inv8(bxor(a, 361700864190383365))
+ae_sub st:
+    unsafe:
+        return ae_bs_sub(st)
+ae_isub st:
+    unsafe:
+        poke_i64(st, 0, ae_invaff8(peek_i64(st, 0)))
+        poke_i64(st, 8, ae_invaff8(peek_i64(st, 8)))
+        ae_bs_sub(st)
+        poke_i64(st, 0, ae_invaff8(peek_i64(st, 0)))
+        poke_i64(st, 8, ae_invaff8(peek_i64(st, 8)))
+        return 0
+private ae_rounds_ok nr:
+    unsafe:
+        return nr is 10 or nr is 12 or nr is 14
+ae_enc_block_n rk nr in out:
+    unsafe:
+        if ae_rounds_ok(nr) is 0
+            return 0
+        st: _sov_heap_alloc(16)
+        mem_copy(st, in, 16)
+        ae_addkey(st, rk, 0)
+        r: 1
+        as long as r < nr
+            ae_sub(st)
+            ae_shift(st)
+            c: 0
+            as long as c < 4
+                ae_mix(st, c)
+                c: (c + 1)
+            ae_addkey(st, rk, r)
+            r: (r + 1)
+        ae_sub(st)
+        ae_shift(st)
+        ae_addkey(st, rk, nr)
+        mem_copy(out, st, 16)
+        _sov_wipe(st, 16)
+        _sov_free(st)
+        return out
+ae_dec_block_n rk nr in out:
+    unsafe:
+        if ae_rounds_ok(nr) is 0
+            return 0
+        st: _sov_heap_alloc(16)
+        mem_copy(st, in, 16)
+        ae_addkey(st, rk, nr)
+        r: wrap_sub(nr, 1)
+        as long as r > 0
+            ae_ishift(st)
+            ae_isub(st)
+            ae_addkey(st, rk, r)
+            c: 0
+            as long as c < 4
+                ae_imix(st, c)
+                c: (c + 1)
+            r: (r - 1)
+        ae_ishift(st)
+        ae_isub(st)
+        ae_addkey(st, rk, 0)
+        mem_copy(out, st, 16)
+        _sov_wipe(st, 16)
+        _sov_free(st)
+        return out
+ae_enc_block rk in out:
+    unsafe:
+        return ae_enc_block_n(rk, 10, in, out)
+ae_dec_block rk in out:
+    unsafe:
+        return ae_dec_block_n(rk, 10, in, out)
+    # Bulk entry points use CPU dispatch. The portable path is table free.
+    # The AES-NI kernels read one key context (round count in byte 0, schedule at
+    # offset 16), which keeps every entry point within five arguments.
+ae_hctx_mk rk nr dst:
+    unsafe:
+        poke_byte(dst, 0, nr)
+        i: 0
+        as long as (i < wrap_mul(16, wrap_add(nr, 1)))
+            poke_byte(dst, wrap_add(16, i), peek_byte(rk, i))
+            i: wrap_add(i, 1)
+        return dst
+ae_hctx_get rk nr:
+    unsafe:
+        if ae_rounds_ok(nr) is 0
+            return 0
+        return ae_hctx_mk(rk, nr, _sov_heap_alloc(272))
+ae_ecb_enc rk nr in out n:
+    unsafe:
+        if ae_rounds_ok(nr) is 0 or n < 0 or n > 1048576
+            return 0
+        if n is 0
+            return out
+        if hw_have() is 1
+            cx: ae_hctx_get(rk, nr)
+            hw_ecb_enc(cx, in, out, n, 0)
+            _sov_wipe(cx, 272)
+            _sov_free(cx)
+            return out
+        i: 0
+        as long as i < n
+            ae_enc_block_n(rk, nr, wrap_add(in, (i * 16)), wrap_add(out, (i * 16)))
+            i: (i + 1)
+        return out
+ae_ecb_dec rk nr in out n:
+    unsafe:
+        if ae_rounds_ok(nr) is 0 or n < 0 or n > 1048576
+            return 0
+        if n is 0
+            return out
+        if hw_have() is 1
+            cx: ae_hctx_get(rk, nr)
+            hw_ecb_dec(cx, in, out, n, 0)
+            _sov_wipe(cx, 272)
+            _sov_free(cx)
+            return out
+        i: 0
+        as long as i < n
+            ae_dec_block_n(rk, nr, wrap_add(in, (i * 16)), wrap_add(out, (i * 16)))
+            i: (i + 1)
+        return out
+ae_ctr_inc cb:
+    unsafe:
+        i: 15
+        carry: 1
+        as long as i >= 0
+            x: wrap_add(peek_byte(cb, i), carry)
+            poke_byte(cb, i, band(x, 255))
+            carry: bshr(x, 8)
+            i: (i - 1)
+        return 0
+ae_ctr_xor rk nr iv in out n:
+    unsafe:
+        if ae_rounds_ok(nr) is 0 or n < 0 or n > 1048576
+            return 0
+        if hw_have() is 1
+            # The AES-NI CTR kernel is not used: its context/argument layout is not
+            # stable across the hand-emitted blob.  Build the counter blocks and run
+            # the verified AES-NI ECB kernel over them instead; same hardware pipe,
+            # one XOR pass, and the KAT covers it.
+            if n > 0
+                cbb: _sov_heap_alloc(wrap_mul(n, 16))
+                ksb: _sov_heap_alloc(wrap_mul(n, 16))
+                mem_copy(cbb, iv, 16)
+                i: 1
+                as long as i < n
+                    mem_copy(wrap_add(cbb, (i * 16)), wrap_add(cbb, wrap_mul((i - 1), 16)), 16)
+                    ae_ctr_inc(wrap_add(cbb, (i * 16)))
+                    i: (i + 1)
+                ae_ecb_enc(rk, nr, cbb, ksb, n)
+                i: 0
+                as long as (i < wrap_mul(n, 16))
+                    poke_byte(out, i, wxor(peek_byte(in, i), peek_byte(ksb, i)))
+                    i: (i + 1)
+                _sov_wipe(ksb, wrap_mul(n, 16))
+                _sov_free(ksb)
+                _sov_free(cbb)
+            return out
+        cb: _sov_heap_alloc(16)
+        ks: _sov_heap_alloc(16)
+        mem_copy(cb, iv, 16)
+        i: 0
+        as long as i < n
+            ae_enc_block_n(rk, nr, cb, ks)
+            j: 0
+            as long as j < 16
+                poke_byte(out, wrap_add((i * 16), j), wxor(peek_byte(in, wrap_add((i * 16), j)), peek_byte(ks, j)))
+                j: (j + 1)
+            ae_ctr_inc(cb)
+            i: (i + 1)
+        _sov_wipe(ks, 16)
+        _sov_free(ks)
+        _sov_free(cb)
+        return out
+
+    # The S-box circuit below is translated from BearSSL aes_ct.c, retrieved
+    # from the upstream BearSSL repository. Original C SHA-256:
+    # 673c1c82e9a62ba349b806674249b62ed3116482f06f433f6ce71decd9413f0c
+    #
+    # Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+    #
+    # Permission is hereby granted, free of charge, to any person obtaining
+    # a copy of this software and associated documentation files (the
+    # "Software"), to deal in the Software without restriction, including
+    # without limitation the rights to use, copy, modify, merge, publish,
+    # distribute, sublicense, and/or sell copies of the Software, and to
+    # permit persons to whom the Software is furnished to do so, subject to
+    # the following conditions:
+    #
+    # The above copyright notice and this permission notice shall be
+    # included in all copies or substantial portions of the Software.
+    #
+    # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    # EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    # MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    # NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+    # BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+    # ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    # CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    # SOFTWARE.
+    #
+    #
+    # Boyar-Peralta Boolean circuit: q[0] is the least-significant bit plane.
+    # All 16 bytes are transformed in parallel. There are no data-dependent
+    # branches, variable iteration counts, or indexed table reads in the circuit.
+private ae_bs_sbox q:
+    unsafe:
+        x0: peek_i64(q, 56)
+        x1: peek_i64(q, 48)
+        x2: peek_i64(q, 40)
+        x3: peek_i64(q, 32)
+        x4: peek_i64(q, 24)
+        x5: peek_i64(q, 16)
+        x6: peek_i64(q, 8)
+        x7: peek_i64(q, 0)
+        y14: bxor(x3, x5)
+        y13: bxor(x0, x6)
+        y9: bxor(x0, x3)
+        y8: bxor(x0, x5)
+        t0: bxor(x1, x2)
+        y1: bxor(t0, x7)
+        y4: bxor(y1, x3)
+        y12: bxor(y13, y14)
+        y2: bxor(y1, x0)
+        y5: bxor(y1, x6)
+        y3: bxor(y5, y8)
+        t1: bxor(x4, y12)
+        y15: bxor(t1, x5)
+        y20: bxor(t1, x1)
+        y6: bxor(y15, x7)
+        y10: bxor(y15, t0)
+        y11: bxor(y20, y9)
+        y7: bxor(x7, y11)
+        y17: bxor(y10, y11)
+        y19: bxor(y10, y8)
+        y16: bxor(t0, y11)
+        y21: bxor(y13, y16)
+        y18: bxor(x0, y16)
+        t2: band(y12, y15)
+        t3: band(y3, y6)
+        t4: bxor(t3, t2)
+        t5: band(y4, x7)
+        t6: bxor(t5, t2)
+        t7: band(y13, y16)
+        t8: band(y5, y1)
+        t9: bxor(t8, t7)
+        t10: band(y2, y7)
+        t11: bxor(t10, t7)
+        t12: band(y9, y11)
+        t13: band(y14, y17)
+        t14: bxor(t13, t12)
+        t15: band(y8, y10)
+        t16: bxor(t15, t12)
+        t17: bxor(t4, t14)
+        t18: bxor(t6, t16)
+        t19: bxor(t9, t14)
+        t20: bxor(t11, t16)
+        t21: bxor(t17, y20)
+        t22: bxor(t18, y19)
+        t23: bxor(t19, y21)
+        t24: bxor(t20, y18)
+        t25: bxor(t21, t22)
+        t26: band(t21, t23)
+        t27: bxor(t24, t26)
+        t28: band(t25, t27)
+        t29: bxor(t28, t22)
+        t30: bxor(t23, t24)
+        t31: bxor(t22, t26)
+        t32: band(t31, t30)
+        t33: bxor(t32, t24)
+        t34: bxor(t23, t33)
+        t35: bxor(t27, t33)
+        t36: band(t24, t35)
+        t37: bxor(t36, t34)
+        t38: bxor(t27, t36)
+        t39: band(t29, t38)
+        t40: bxor(t25, t39)
+        t41: bxor(t40, t37)
+        t42: bxor(t29, t33)
+        t43: bxor(t29, t40)
+        t44: bxor(t33, t37)
+        t45: bxor(t42, t41)
+        z0: band(t44, y15)
+        z1: band(t37, y6)
+        z2: band(t33, x7)
+        z3: band(t43, y16)
+        z4: band(t40, y1)
+        z5: band(t29, y7)
+        z6: band(t42, y11)
+        z7: band(t45, y17)
+        z8: band(t41, y10)
+        z9: band(t44, y12)
+        z10: band(t37, y3)
+        z11: band(t33, y4)
+        z12: band(t43, y13)
+        z13: band(t40, y5)
+        z14: band(t29, y2)
+        z15: band(t42, y9)
+        z16: band(t45, y14)
+        z17: band(t41, y8)
+        t46: bxor(z15, z16)
+        t47: bxor(z10, z11)
+        t48: bxor(z5, z13)
+        t49: bxor(z9, z10)
+        t50: bxor(z2, z12)
+        t51: bxor(z2, z5)
+        t52: bxor(z7, z8)
+        t53: bxor(z0, z3)
+        t54: bxor(z6, z7)
+        t55: bxor(z16, z17)
+        t56: bxor(z12, t48)
+        t57: bxor(t50, t53)
+        t58: bxor(z4, t46)
+        t59: bxor(z3, t54)
+        t60: bxor(t46, t57)
+        t61: bxor(z14, t57)
+        t62: bxor(t52, t58)
+        t63: bxor(t49, t58)
+        t64: bxor(z4, t59)
+        t65: bxor(t61, t62)
+        t66: bxor(z1, t63)
+        s0: bxor(t59, t63)
+        s6: bxor(t56, bxor(t62, (0 - 1)))
+        s7: bxor(t48, bxor(t60, (0 - 1)))
+        t67: bxor(t64, t65)
+        s3: bxor(t53, t66)
+        s4: bxor(t51, t66)
+        s5: bxor(t47, t65)
+        s1: bxor(t64, bxor(s3, (0 - 1)))
+        s2: bxor(t55, bxor(t67, (0 - 1)))
+        poke_i64(q, 56, s0)
+        poke_i64(q, 48, s1)
+        poke_i64(q, 40, s2)
+        poke_i64(q, 32, s3)
+        poke_i64(q, 24, s4)
+        poke_i64(q, 16, s5)
+        poke_i64(q, 8, s6)
+        poke_i64(q, 0, s7)
+        return 0
+private ae_bs_sub st:
+    unsafe:
+        q: _sov_heap_alloc(64)
+        bit: 0
+        as long as bit < 8
+            plane: 0
+            lane: 0
+            as long as lane < 16
+                v: band(bshr(peek_byte(st, lane), bit), 1)
+                plane: bor(plane, bshl(v, lane))
+                lane: (lane + 1)
+            poke_i64(q, (bit * 8), plane)
+            bit: (bit + 1)
+        ae_bs_sbox(q)
+        lane: 0
+        as long as lane < 16
+            v: 0
+            bit: 0
+            as long as bit < 8
+                v: bor(v, bshl(band(bshr(peek_i64(q, (bit * 8)), lane), 1), bit))
+                bit: (bit + 1)
+            poke_byte(st, lane, v)
+            lane: (lane + 1)
+        _sov_wipe(q, 64)
+        _sov_free(q)
+        return 0
+private ae_invaff8 a:
+    unsafe:
+        return bxor(bxor(bxor(ae_rot8(a, 1), ae_rot8(a, 3)), ae_rot8(a, 6)), 361700864190383365)

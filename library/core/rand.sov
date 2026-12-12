@@ -1,0 +1,116 @@
+use sys
+_rand_entropy_failed:
+    unsafe:
+        message: "FATAL: getrandom failed\n"
+        dummy_entropy_log: sys_write(2, message, 24)
+        sys_exit(1)
+        return 0 - 1
+
+rand_bytes_into p n:
+    unsafe:
+        # Successful return means exactly n initialized bytes. A zero-length
+        # buffer needs no pointer or entropy. Nonempty buffers are raw spans
+        # supplied by the caller.
+        if n is 0
+            return 0
+        if p is 0 or n < 0
+            return _rand_entropy_failed()
+        off: 0
+        interrupts: 0
+        as long as off < n
+            remaining: n - off
+            r: sys_getrandom(p + off, remaining)
+            if r > 0 and r <= remaining
+                off: off + r
+                interrupts: 0
+            if not
+                if r is not 0 - 4 or interrupts >= 7
+                    return _rand_entropy_failed()
+                interrupts: interrupts + 1
+        return n
+rand_bytes n:
+    unsafe:
+        if n < 0 or n is 9223372036854775807
+            dummy_bad_n: _rand_entropy_failed()
+            return 0
+        buf: _sov_alloc(n + 1)
+        if rand_bytes_into(buf, n) is not n
+            return 0
+        poke_byte(buf, n, 0)
+        return buf
+rand_u8:
+    unsafe:
+        b: rand_bytes(1)
+        return peek_byte(b, 0)
+rand_u32:
+    unsafe:
+        b: rand_bytes(4)
+        return peek_byte(b, 0) + peek_byte(b, 1) * 256 + peek_byte(b, 2) * 65536 + peek_byte(b, 3) * 16777216
+rand_u64:
+    unsafe:
+        b: rand_bytes(8)
+        return peek_i64(b, 0)
+
+# Unsigned word comparison: the upper 63 bits fit in a signed i64.
+u_lt a b:
+    ha: bshr(a, 1)
+    hb: bshr(b, 1)
+    if ha < hb 
+         return 1
+    if ha > hb 
+         return 0
+    if band(a, 1) is 0
+        if band(b, 1) is 1 
+             return 1
+    return 0
+
+# Word addition modulo 2^64. The checked additions operate on halves and
+# a carry, so neither sum can exceed 2^33-1. Only the final shift truncates.
+_rand_word_add a b:
+    low: band(a, 4294967295) + band(b, 4294967295)
+    high: bshr(a, 32) + bshr(b, 32) + bshr(low, 32)
+    return bor(bshl(high, 32), band(low, 4294967295))
+
+# Spread the uppermost set bit of n-1 downward, with no signed subtraction
+# from a sign-bit word. An internal zero width denotes the full word space.
+_rand_word_mask n:
+    t: _rand_word_add(n, bnot(0))
+    t: bor(t, bshr(t, 1))
+    t: bor(t, bshr(t, 2))
+    t: bor(t, bshr(t, 4))
+    t: bor(t, bshr(t, 8))
+    t: bor(t, bshr(t, 16))
+    return bor(t, bshr(t, 32))
+
+# For n > 1 each trial chooses one of the 2^k masked words uniformly if
+# the input word is uniform. Rejecting v >= n yields equal probabilities
+# for all admitted values, with acceptance probability above 1/2.
+_rand_word_below n:
+    unsafe:
+        if n is 0
+            return rand_u64()
+        if n is 1
+            return 0
+        mask: _rand_word_mask(n)
+        as long as 1 = 1
+            v: band(rand_u64(), mask)
+            if u_lt(v, n) is 1
+                return v
+        return 0
+
+# Public signed bound: n <= 1 returns 0 without reading entropy.
+# For n >= 2, the result is in [0, n).
+rand_below n:
+    unsafe:
+        if n < 2
+            return 0
+        return _rand_word_below(n)
+
+# Inclusive signed range, including intervals wider than INT64_MAX.
+# Equal or reversed endpoints return lo without reading entropy.
+rand_range lo hi:
+    unsafe:
+        if hi <= lo
+            return lo
+        span: _rand_word_add(_rand_word_add(hi, bnot(lo)), 2)
+        return _rand_word_add(lo, _rand_word_below(span))

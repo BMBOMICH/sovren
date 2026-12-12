@@ -1,0 +1,35 @@
+use core/base
+# pad line so main is not first
+M32: 4294967296
+M32M: 4294967295
+w32 x:
+    unsafe:
+        return band(x, 4294967295)
+wand a b:
+    return band(band(a, b), 4294967295)
+wor a b:
+    return band(bor(a, b), 4294967295)
+wxor a b:
+    return band(bxor(a, b), 4294967295)
+wnot a:
+    unsafe:
+        return bxor(w32(a), 4294967295)
+shr a n:
+    unsafe:
+        if n >= 32
+            return 0
+        if n <= 0
+            return w32(a)
+        return bshr(w32(a), n)
+shl a n:
+    unsafe:
+        if n >= 32
+            return 0
+        if n <= 0
+            return w32(a)
+        return band(bshl(w32(a), n), 4294967295)
+rotr a n:
+    unsafe:
+        return wor(shr(a, n), shl(a, 32 - n))
+wadd a b:
+    return band(a + b, 4294967295)

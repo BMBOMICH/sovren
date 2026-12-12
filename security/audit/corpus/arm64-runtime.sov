@@ -1,0 +1,32 @@
+marker: 17
+main:
+    unsafe:
+        p: _sov_alloc(4096)
+        sock: syscall(198, 2, 1, 0, 0, 0, 0)
+        fd: syscall(56, 0 - 100, "/dev/null", 0, 0, 0, 0)
+        print sock
+        print fd
+        print _sov_mlock(p, 4096)
+        print _sov_munlock(p, 4096)
+        print _sov_prctl(3, 0, 0, 0, 0)
+        print _sov_prctl(39, 0, 0, 0, 0)
+        print _sov_prctl(21, 0, 0, 0, 0)
+        print addr_of main
+        fill: 0
+        as long as fill < 4096
+            poke_byte(p, fill, 90)
+            fill: fill + 1
+        _sov_wipe(p, 4096)
+        i: 0
+        value: 0
+        as long as i < 4096
+            value: bor(value, peek_byte(p, i))
+            i: i + 1
+        print value
+        print _sov_net_allowed()
+        print _sov_fs_allowed()
+        if sock >= 0
+            syscall(57, sock, 0, 0, 0, 0, 0)
+        if fd >= 0
+            syscall(57, fd, 0, 0, 0, 0, 0)
+        return 0

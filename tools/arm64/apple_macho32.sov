@@ -1,0 +1,135 @@
+write_elf path:
+    if had_err is 1 
+         return 0
+    clen: oc_n
+    sl: _sov_buf_len(strb)
+    gfoff: (HDR + clen + 16383) / 16384 * 16384
+    sl8: (sl + 7) / 8 * 8
+    pad: _sov_list_len(glob_names) * 8
+    sbtot: 0
+    sw: 0
+    as long as sw < _sov_list_len(sbss_sizes)
+        sbtot: (sbtot + 15) / 16 * 16 + peek_i64(sbss_sizes, 16 + sw * 8)
+        sw: sw + 1
+    str_addr: BASE + gfoff
+    glob_addr: str_addr + sl8 + 8
+    codelim: (gfoff + sl8 + 8 + pad + sbtot + 16383) / 16384 * 16384
+    npages: (codelim + 4095) / 4096
+    cd_len: 96 + npages * 32
+    siglen: 20 + cd_len
+    filesz: codelim + siglen
+    flat: _sov_heap_alloc(filesz + 64)
+    _sov_bzero(flat, filesz + 64)
+    poke4(flat, 0, 4277009102)
+    poke4(flat, 4, 33554444)
+    poke4(flat, 8, 1)
+    poke4(flat, 12, 2)
+    poke4(flat, 16, 12)
+    poke4(flat, 20, 528)
+    poke4(flat, 24, 2097285)
+    poke4(flat, 28, 1)
+    poke4(flat, 32, 56)
+    mp_name(flat, 36, "__PAGEZERO")
+    poke4(flat, 52, 0)
+    poke4(flat, 56, BASE)
+    poke4(flat, 60, 0)
+    poke4(flat, 64, 0)
+    poke4(flat, 68, 0)
+    poke4(flat, 72, 0)
+    poke4(flat, 84, 1)
+    poke4(flat, 88, 56)
+    mp_name(flat, 92, "__TEXT")
+    poke4(flat, 108, BASE)
+    poke4(flat, 112, gfoff)
+    poke4(flat, 116, 0)
+    poke4(flat, 120, gfoff)
+    poke4(flat, 124, 5)
+    poke4(flat, 128, 5)
+    poke4(flat, 140, 1)
+    poke4(flat, 144, 56)
+    mp_name(flat, 148, "__DATA")
+    poke4(flat, 164, BASE + gfoff)
+    poke4(flat, 168, codelim - gfoff)
+    poke4(flat, 172, gfoff)
+    poke4(flat, 176, codelim - gfoff)
+    poke4(flat, 180, 3)
+    poke4(flat, 184, 3)
+    poke4(flat, 196, 1)
+    poke4(flat, 200, 56)
+    mp_name(flat, 204, "__LINKEDIT")
+    poke4(flat, 220, BASE + codelim)
+    poke4(flat, 224, (siglen + 16383) / 16384 * 16384)
+    poke4(flat, 228, codelim)
+    poke4(flat, 232, siglen)
+    poke4(flat, 236, 1)
+    poke4(flat, 240, 1)
+    poke4(flat, 252, 14)
+    poke4(flat, 256, 32)
+    poke4(flat, 284, 12)
+    poke4(flat, 288, 56)
+    poke4(flat, 340, 2147483688)
+    poke4(flat, 344, 24)
+    poke4(flat, 364, 2147483682)
+    poke4(flat, 368, 48)
+    poke4(flat, 412, 2)
+    poke4(flat, 416, 24)
+    poke4(flat, 436, 11)
+    poke4(flat, 440, 80)
+    poke4(flat, 516, 50)
+    poke4(flat, 520, 24)
+    poke4(flat, 540, 29)
+    poke4(flat, 544, 16)
+    poke4(flat, 260, 12)
+    mp_name(flat, 264, "/usr/lib/dyld")
+    poke4(flat, 292, 24)
+    mp_name(flat, 308, "/usr/lib/libSystem.B.dylib")
+    poke8(flat, 348, HDR)
+    poke4(flat, 524, 4)
+    poke4(flat, 528, 458752)
+    poke4(flat, 532, 720896)
+    poke4(flat, 548, codelim)
+    poke4(flat, 552, siglen)
+    _sov_blit(flat + HDR, oc, clen)
+    _sov_blit(flat + gfoff, strb + 16, sl)
+    a64_fixup_apply(flat, 0, str_addr, glob_addr)
+    if had_err is 1 
+         return 0
+    mp_be32(flat, codelim, 4208856256)
+    mp_be32(flat, codelim + 4, siglen)
+    mp_be32(flat, codelim + 8, 1)
+    mp_be32(flat, codelim + 12, 0)
+    mp_be32(flat, codelim + 16, 20)
+    cd: codelim + 20
+    mp_be32(flat, cd, 4208856066)
+    mp_be32(flat, cd + 4, cd_len)
+    mp_be32(flat, cd + 8, 132096)
+    mp_be32(flat, cd + 12, 2)
+    mp_be32(flat, cd + 16, 96)
+    mp_be32(flat, cd + 20, 88)
+    mp_be32(flat, cd + 28, npages)
+    mp_be32(flat, cd + 32, codelim)
+    poke_byte(flat, cd + 36, 32)
+    poke_byte(flat, cd + 37, 2)
+    poke_byte(flat, cd + 39, 12)
+    mp_name(flat, cd + 88, "sovren")
+    mp_be64(flat, cd + 64, 0)
+    mp_be64(flat, cd + 72, gfoff)
+    mp_be64(flat, cd + 80, 1)
+    ph: _sov_heap_alloc(64)
+    pg: 0
+    as long as pg < npages
+        plen: 4096
+        if pg * 4096 + plen > codelim 
+             plen: codelim - pg * 4096
+        sha256_bytes(flat + pg * 4096, plen, ph)
+        hj: 0
+        as long as hj < 8
+            mp_be32(flat, cd + 96 + pg * 32 + hj * 4, peek_i64(ph, hj * 8))
+            hj: hj + 1
+        pg: pg + 1
+    w: _sov_write_n(path, flat, filesz)
+    if w < 0
+        print "Error: cannot write output"
+        fail()
+    dummy: syscall(90, path, 493, 0, 0, 0)
+    return 0

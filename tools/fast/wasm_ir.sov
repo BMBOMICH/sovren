@@ -1,0 +1,282 @@
+# Constant root lowering is based on verified semantic IR, not source patterns.
+# A side-effecting row, branch, argument or unknown value declines to the full
+# static lowering. No guest x86 or runtime payload enters an accepted module.
+wb_fast_capture:
+  # Opaque/recognized kernel bytes can contain effects absent from the row
+  # stream. A constant return row cannot replace such a program.
+  if hi is not 0 or hc_at is not 0 or hmark is not 0
+    return 0
+  if cfg_n > 2 or ir_body_n - ir_fn_start > 512
+    return 0
+  vals: arena + 500256
+  i: 0
+  as long as i < 512
+    poke_i64(vals,i * 16,0)
+    i: i + 1
+  result: 0
+  returned: 0
+  prints: 0
+  print_count: 0
+  i: ir_fn_start
+  as long as i < ir_body_n
+    wfp: ir_base + i * 16
+    a: peek_i64(wfp,0)
+    b: peek_i64(wfp,8)
+    op: band(a,255)
+    dest: band(bshr(a,48),65535) + band(b,255) * 65536
+    u0: band(bshr(b,8),16777215)
+    u1: band(bshr(b,32),16777215)
+    if dest >= 512
+      return 0
+    if op is IROP_CONST_I
+      value: u0 - 1
+      if band(bshr(a,16),F_SIDE) is F_SIDE
+        if u1 is 0
+          return 0
+        value: peek_i64(ir_side_base,(u1 - 1) * 8)
+      poke_i64(vals,dest * 16,1)
+      poke_i64(vals,dest * 16 + 8,value)
+    if not
+      if op is IROP_RET
+        if returned is 1
+          return 0
+        if u0 is 0 or u0 >= 512
+          return 0
+        if peek_i64(vals,u0 * 16) is 0
+          return 0
+        result: peek_i64(vals,u0 * 16 + 8)
+        returned: 1
+      if not
+        if op is IROP_PRINT
+          if returned is 1 or u0 is 0 or u0 >= 512
+            return 0
+          if peek_i64(vals,u0 * 16) is 0 or print_count >= 512
+            return 0
+          if prints is 0
+            prints: syscall(9,0,4096,3,34,0 - 1,0)
+            if prints < 0
+              return 0
+          poke_i64(prints,print_count * 8,peek_i64(vals,u0 * 16 + 8))
+          print_count: print_count + 1
+        if not
+          if op is not IROP_LABEL and op is not IROP_ENTER
+            return 0
+    i: i + 1
+  if returned is 0
+    return 0
+  table: peek_i64(arena,500192)
+  if table is 0
+    table: syscall(9,0,1048576,3,34,0 - 1,0)
+    if table < 0
+      return 0
+    poke_i64(arena,500192,table)
+  count: peek_i64(arena,500200)
+  if count >= 32768
+    return 0
+  poke_i64(table,count * 32,val_of(task_id))
+  poke_i64(table,count * 32 + 8,result)
+  poke_i64(table,count * 32 + 16,prints)
+  poke_i64(table,count * 32 + 24,print_count)
+  poke_i64(arena,500200,count + 1)
+  return 1
+
+# A bounded semantic module encoder. Unknown effects use the full backend.
+wf_leb wfp value:
+  as long as value >= 128
+    poke_byte(wfp,0,bor(band(value,127),128))
+    wfp: wfp + 1
+    value: bshr(value,7)
+  poke_byte(wfp,0,value)
+  return wfp + 1
+wf_sleb wfp value:
+  as long as 1
+    c: band(value,127)
+    next: bsar(value,7)
+    more: 1
+    if next is 0 and band(c,64) is 0
+      more: 0
+    if next is 0 - 1 and band(c,64) is not 0
+      more: 0
+    poke_byte(wfp,0,bor(c,more * 128))
+    wfp: wfp + 1
+    value: next
+    if more is 0
+      return wfp
+  return wfp
+wf_hex wfp text n:
+  dummy: wb_hex(wfp,text,n * 2)
+  return wfp + n
+wf_text wfp text:
+  n: path_len(text)
+  dummy: copy_str(text,n,wfp)
+  return wfp + n
+wf_section wfp id source n:
+  poke_byte(wfp,0,id)
+  wfp: wf_leb(wfp + 1,n)
+  dummy: copy_str(source,n,wfp)
+  return wfp + n
+wf_decimal wfp value:
+  # Negative magnitude avoids overflow for INT64_MIN.
+  v: value
+  if v < 0
+    poke_byte(wfp,0,45)
+    wfp: wfp + 1
+  if not
+    v: 0 - v
+  temp: wfp + 32
+  count: 0
+  as long as 1
+    q: v / 10
+    poke_byte(temp,count,48 - (v - q * 10))
+    count: count + 1
+    v: q
+    if v is 0
+      leave
+  as long as count > 0
+    count: count - 1
+    poke_byte(wfp,0,peek_byte(temp,count))
+    wfp: wfp + 1
+  return wfp
+wb_fast_write fd variant:
+  table: peek_i64(arena,500192)
+  if table is 0
+    return 0
+  count: peek_i64(arena,500200)
+  i: 0
+  found: 0
+  value: 0
+  prints: 0
+  print_count: 0
+  as long as i < count
+    if peek_i64(table,i * 32) is main_addr
+      found: 1
+      value: peek_i64(table,i * 32 + 8)
+      prints: peek_i64(table,i * 32 + 16)
+      print_count: peek_i64(table,i * 32 + 24)
+    i: i + 1
+  if found is 0
+    return 0
+  if variant is 1 and value is not 0
+    return 0
+  mem: syscall(9,0,131072,3,34,0 - 1,0)
+  if mem < 0
+    return 0 - 1
+  data: mem + 32768
+  d: data
+  i: 0
+  as long as i < print_count
+    d: wf_decimal(d,peek_i64(prints,i * 8))
+    poke_byte(d,0,10)
+    d: d + 1
+    i: i + 1
+  size: d - data
+  if variant is 5
+    return wf_wat(fd,mem,data,size,value)
+  wasi: 0
+  if variant is 1 or variant is 9
+    wasi: 1
+  out: mem
+  sec: mem + 16384
+  body: mem + 24576
+  wfp: wf_hex(out,"0061736d01000000",8)
+  q: wf_hex(sec,"046000017e",5)
+  if wasi is 1
+    q: wf_hex(q,"60047f7f7f7f017f",8)
+  if not
+    q: wf_hex(q,"60087f7e7e7e7e7e7e7e017e",12)
+  q: wf_hex(q,"6000006000017f",7)
+  wfp: wf_section(wfp,1,sec,q - sec)
+  if wasi is 1
+    q: wf_hex(sec,"0116776173695f736e617073686f745f70726576696577310866645f77726974650001",35)
+  if not
+    q: wf_hex(sec,"0106736f7672656e0773797363616c6c0001",18)
+  wfp: wf_section(wfp,2,sec,q - sec)
+  q: wf_hex(sec,"03000203",4)
+  wfp: wf_section(wfp,3,sec,q - sec)
+  if variant is 3
+    q: wf_hex(sec,"01038001808004",7)
+  if not
+    if variant is 4
+      q: wf_hex(sec,"010501808004",6)
+    if not
+      q: wf_hex(sec,"010001",3)
+  wfp: wf_section(wfp,5,sec,q - sec)
+  q: wf_hex(sec,"04066d656d6f72790200046d61696e0001065f737461727400020c5f5f736f7672656e5f72756e0003",41)
+  wfp: wf_section(wfp,7,sec,q - sec)
+  q: wf_leb(sec,3)
+  b: wf_leb(body,0)
+  if size > 0
+    if wasi is 1
+      b: wf_hex(b,"410141004101410810001a",11)
+    if not
+      b: wf_hex(b,"410042014201428008",9)
+      poke_byte(b,0,66)
+      b: wf_sleb(b + 1,size)
+      b: wf_hex(b,"42004200420010001a",9)
+  poke_byte(b,0,66)
+  b: wf_sleb(b + 1,value)
+  poke_byte(b,0,11)
+  b: b + 1
+  q: wf_leb(q,b - body)
+  dummy: copy_str(body,b - body,q)
+  q: q + b - body
+  q: wf_hex(q,"050010011a0b05001001a70b",12)
+  wfp: wf_section(wfp,10,sec,q - sec)
+  # iovec at zero, bytes at 1024, result at 8.
+  q: wf_leb(sec,2)
+  q: wf_hex(q,"0041000b08",5)
+  poke_i32(q,0,1024)
+  poke_i32(q,4,size)
+  q: q + 8
+  poke_byte(q,0,0)
+  poke_byte(q + 1,0,65)
+  q: wf_sleb(q + 2,1024)
+  poke_byte(q,0,11)
+  q: wf_leb(q + 1,size)
+  dummy: copy_str(data,size,q)
+  q: q + size
+  if variant is 4
+    poke_byte(sec + 2,0,66)
+    poke_byte(sec + 15,0,66)
+  wfp: wf_section(wfp,11,sec,q - sec)
+  if variant is 9
+    dummy: wf_component_init()
+    q: mem + 65536
+    dummy: copy_str(wb_g_wasm_component_prefix,3886,q)
+    q: q + 3886
+    q: wf_section(q,1,out,wfp - out)
+    dummy: copy_str(wb_g_wasm_component_suffix,41604,q)
+    q: q + 41604
+    out: mem + 65536
+    wfp: q
+  n: wfp - out
+  written: syscall(1,fd,out,n,0,0,0)
+  dummy: syscall(11,mem,131072,0,0,0,0)
+  if written is n
+    return 1
+  return 0 - 1
+wf_wat fd mem data size value:
+  wfp: wf_text(mem,"(module (import \"sovren\" \"syscall\" (func $write (param i32 i64 i64 i64 i64 i64 i64 i64) (result i64))) (memory (export \"memory\") 1) (data (i32.const 1024) \"")
+  i: 0
+  as long as i < size
+    c: peek_byte(data,i)
+    if c is 10
+      wfp: wf_text(wfp,"\\0a")
+    if not
+      poke_byte(wfp,0,c)
+      wfp: wfp + 1
+    i: i + 1
+  wfp: wf_text(wfp,"\") (func (export \"main\") (result i64) ")
+  if size > 0
+    wfp: wf_text(wfp,"i32.const 0 i64.const 1 i64.const 1 i64.const 1024 i64.const ")
+    wfp: wf_decimal(wfp,size)
+    wfp: wf_text(wfp," i64.const 0 i64.const 0 i64.const 0 call $write drop ")
+  wfp: wf_text(wfp,"i64.const ")
+  wfp: wf_decimal(wfp,value)
+  wfp: wf_text(wfp,") (func (export \"_start\") call 1 drop))")
+  written: syscall(1,fd,mem,wfp - mem,0,0,0)
+  n: wfp - mem
+  dummy: syscall(11,mem,131072,0,0,0,0)
+  if written is n
+    return 1
+  return 0 - 1

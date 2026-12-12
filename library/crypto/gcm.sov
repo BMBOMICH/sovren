@@ -1,0 +1,379 @@
+# AES-GCM, 96-bit nonces and full 128-bit tags. All state is per operation.
+# gm_enc/gm_tag_of return an owned 16-byte tag. gm_open accepts the tag
+# appended to ciphertext and publishes no plaintext before authentication.
+use aes
+use mem
+use constant
+# Polynomial multiplication adapted from BearSSL ghash_ctmul64.c.
+# Upstream commit 7bea48e5e850ab4cafbe68d3765cdaba13a86d6f, SHA-256
+# a5a5986e621de05735fdfd257fd39f313400ff53631d575232c230d3184bc4b9.
+# Multiplication, shifts and addresses have fixed work on x86-64/AArch64.
+# Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+#
+# Permission is hereby granted, free of charge, to any person obtaining
+# a copy of this software and associated documentation files (the
+# "Software"), to deal in the Software without restriction, including
+# without limitation the rights to use, copy, modify, merge, publish,
+# distribute, sublicense, and/or sell copies of the Software, and to
+# permit persons to whom the Software is furnished to do so, subject to
+# the following conditions:
+#
+# The above copyright notice and this permission notice shall be
+# included in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+# EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+# MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+# BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+# ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+# CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+#
+gi_swap64 x:
+    unsafe:
+        return bswap64(x)
+gi_rev64 x:
+    unsafe:
+        x: bor(bshl(band(x, 6148914691236517205), 1), band(bshr(x, 1), 6148914691236517205))
+        x: bor(bshl(band(x, 3689348814741910323), 2), band(bshr(x, 2), 3689348814741910323))
+        x: bor(bshl(band(x, 1085102592571150095), 4), band(bshr(x, 4), 1085102592571150095))
+        return gi_swap64(x)
+gi_bmul x y:
+    unsafe:
+        x0: band(x, 1229782938247303441)
+        x1: band(x, 2459565876494606882)
+        x2: band(x, 4919131752989213764)
+        x3: band(x, 9838263505978427528)
+        y0: band(y, 1229782938247303441)
+        y1: band(y, 2459565876494606882)
+        y2: band(y, 4919131752989213764)
+        y3: band(y, 9838263505978427528)
+        z0: band(bxor(bxor(wrap_mul(x0, y0), wrap_mul(x1, y3)), bxor(wrap_mul(x2, y2), wrap_mul(x3, y1))), 1229782938247303441)
+        z1: band(bxor(bxor(wrap_mul(x0, y1), wrap_mul(x1, y0)), bxor(wrap_mul(x2, y3), wrap_mul(x3, y2))), 2459565876494606882)
+        z2: band(bxor(bxor(wrap_mul(x0, y2), wrap_mul(x1, y1)), bxor(wrap_mul(x2, y0), wrap_mul(x3, y3))), 4919131752989213764)
+        z3: band(bxor(bxor(wrap_mul(x0, y3), wrap_mul(x1, y2)), bxor(wrap_mul(x2, y1), wrap_mul(x3, y0))), 9838263505978427528)
+        return bor(bor(z0, z1), bor(z2, z3))
+
+gi_ld64 p o:
+    unsafe:
+        return gi_swap64(peek_i64(p, o))
+
+gi_st64 p o v:
+    unsafe:
+        poke_i64(p, o, gi_swap64(v))
+        return 0
+
+gi_ecb cx in out blocks:
+    unsafe:
+        if hw_have() is 1
+            hw_ecb_enc(cx + 344, in, out, blocks, 0)
+            return out
+        return ae_ecb_enc(cx, peek_i64(cx, 240), in, out, blocks)
+gi_begin key klen iv:
+    unsafe:
+        return gi_begin_code(key, klen, iv, 0)
+# A caller may lend an immutable native mapping for one bounded operation.
+# The caller owns its lifetime; per-record key/state and wiping remain local.
+gi_init_into cx key klen iv code:
+    unsafe:
+        if cx is 0 or klen is not 16 and klen is not 24 and klen is not 32
+            return 0
+        mem_zero(cx, 33488)
+        gi_key(cx, key, klen, iv)
+        poke_i64(cx, 624, code)
+        poke_i64(cx, 632, 0)
+        return cx
+gi_begin_code key klen iv code:
+    unsafe:
+        if klen is not 16 and klen is not 24 and klen is not 32
+            return 0
+        owned: 0
+        if code is 0
+            code: cn_open()
+            owned: 1
+        if code is 0
+            return 0
+        cx: _sov_heap_alloc(33488)
+        if gi_init_into(cx, key, klen, iv, code) is 0
+            if owned is 1
+                cn_close(code)
+            _sov_free(cx)
+            return 0
+        poke_i64(cx, 632, owned)
+        return cx
+# Key state is owned by one bounded record-reading operation. Re-keying wipes
+# the previous schedule and polynomial state; the immutable code loan remains.
+gi_key cx key klen iv:
+    unsafe:
+        _sov_wipe(cx, 624)
+        nr: ae_expand_k(key, klen, cx)
+        poke_i64(cx, 240, nr)
+        ae_hctx_mk(cx, nr, cx + 344)
+        gi_iv(cx, iv)
+        z: cx + 608
+        mem_zero(z, 16)
+        gi_ecb(cx, z, cx + 264, 1)
+        h0: gi_ld64(cx, 272)
+        h1: gi_ld64(cx, 264)
+        poke_i64(cx, 296, h0)
+        poke_i64(cx, 304, h1)
+        poke_i64(cx, 312, bxor(h0, h1))
+        h0r: gi_rev64(h0)
+        h1r: gi_rev64(h1)
+        poke_i64(cx, 320, h0r)
+        poke_i64(cx, 328, h1r)
+        poke_i64(cx, 336, bxor(h0r, h1r))
+        return cx
+gi_iv cx iv:
+    unsafe:
+        mem_copy(cx + 248, iv, 12)
+        poke_i32(cx, 260, 16777216)
+        return 0
+    # Fixed-work carryless GHASH, without secret branches or table addresses.
+gi_mul cx:
+    unsafe:
+        y0: peek_i64(cx, 288)
+        y1: peek_i64(cx, 280)
+        y0r: gi_rev64(y0)
+        y1r: gi_rev64(y1)
+        z0: gi_bmul(y0, peek_i64(cx, 296))
+        z1: gi_bmul(y1, peek_i64(cx, 304))
+        z2: gi_bmul(bxor(y0, y1), peek_i64(cx, 312))
+        z0h: gi_bmul(y0r, peek_i64(cx, 320))
+        z1h: gi_bmul(y1r, peek_i64(cx, 328))
+        z2h: gi_bmul(bxor(y0r, y1r), peek_i64(cx, 336))
+        z2: bxor(z2, bxor(z0, z1))
+        z2h: bxor(z2h, bxor(z0h, z1h))
+        z0h: bshr(gi_rev64(z0h), 1)
+        z1h: bshr(gi_rev64(z1h), 1)
+        z2h: bshr(gi_rev64(z2h), 1)
+        v0: z0
+        v1: bxor(z0h, z2)
+        v2: bxor(z1, z2h)
+        v3: z1h
+        v3: bor(bshl(v3, 1), bshr(v2, 63))
+        v2: bor(bshl(v2, 1), bshr(v1, 63))
+        v1: bor(bshl(v1, 1), bshr(v0, 63))
+        v0: bshl(v0, 1)
+        v2: bxor(v2, bxor(bxor(v0, bshr(v0, 1)), bxor(bshr(v0, 2), bshr(v0, 7))))
+        v1: bxor(v1, bxor(bxor(bshl(v0, 63), bshl(v0, 62)), bshl(v0, 57)))
+        v3: bxor(v3, bxor(bxor(v1, bshr(v1, 1)), bxor(bshr(v1, 2), bshr(v1, 7))))
+        v2: bxor(v2, bxor(bxor(bshl(v1, 63), bshl(v1, 62)), bshl(v1, 57)))
+        poke_i64(cx, 288, v2)
+        poke_i64(cx, 280, v3)
+        return 0
+
+gi_blk cx p:
+    unsafe:
+        poke_i64(cx, 280, bxor(peek_i64(cx, 280), gi_ld64(p, 0)))
+        poke_i64(cx, 288, bxor(peek_i64(cx, 288), gi_ld64(p, 8)))
+        return gi_mul(cx)
+gi_mem cx p n:
+    unsafe:
+        i: 0
+        bulk: n - n % 16
+        code: peek_i64(cx, 624)
+        if code is not 0 and bulk > 0
+            if cfunc(code, 0, cx, p, bulk, 0, 0) is 1
+                i: bulk
+        as long as n - i >= 16
+            gi_blk(cx, p + i)
+            i: i + 16
+        if i < n
+            last: cx + 640
+            mem_zero(last, 16)
+            mem_copy(last, p + i, n - i)
+            gi_blk(cx, last)
+            _sov_wipe(last, 16)
+        return 0
+gi_tag_into cx aad an ct n out:
+    unsafe:
+        poke_i64(cx, 280, 0)
+        poke_i64(cx, 288, 0)
+        gi_mem(cx, aad, an)
+        gi_mem(cx, ct, n)
+        last: cx + 640
+        gi_st64(last, 0, an * 8)
+        gi_st64(last, 8, n * 8)
+        gi_blk(cx, last)
+        gi_ecb(cx, cx + 248, out, 1)
+        gi_st64(last, 0, peek_i64(cx, 280))
+        gi_st64(last, 8, peek_i64(cx, 288))
+        i: 0
+        as long as i < 16
+            poke_byte(out, i, bxor(peek_byte(out, i), peek_byte(last, i)))
+            i: i + 1
+        _sov_wipe(last, 16)
+        return out
+gi_tag cx aad an ct n:
+    unsafe:
+        out: _sov_heap_alloc(16)
+        gi_tag_into(cx, aad, an, ct, n, out)
+        return out
+gi_ctr cx in n out:
+    unsafe:
+        code: peek_i64(cx, 624)
+        if code is not 0 and n > 0
+            if cfunc(code, 1, cx, in, out, n, 0) is 1
+                return out
+        cb: cx + 672
+        ks: cx + 17056
+        i: 0
+        iv0: peek_i64(cx, 248)
+        iv1: peek_i32(cx, 256)
+        counter: 2
+        as long as i < n
+            # Process a full TLS record per batch. Larger batches reduce
+            # repeated AES dispatch and scratch setup for authenticated reads.
+            take: 16384
+            if n - i < take
+                take: n - i
+            blocks: (take + 15) / 16
+            j: 0
+            as long as j < blocks
+                base: bshl(j, 4)
+                poke_i64(cb, base, iv0)
+                poke_i32(cb, base + 8, iv1)
+                poke_i32(cb, base + 12, bshr(bswap64(counter), 32))
+                counter: wrap_add(counter, 1)
+                j: j + 1
+            gi_ecb(cx, cb, ks, blocks)
+            j: 0
+            src: in + i
+            dst: out + i
+            as long as take - j >= 32
+                poke_i64(dst,wrap_add(j,0),bxor(peek_i64(src,wrap_add(j,0)),peek_i64(ks,wrap_add(j,0))))
+                poke_i64(dst,wrap_add(j,8),bxor(peek_i64(src,wrap_add(j,8)),peek_i64(ks,wrap_add(j,8))))
+                poke_i64(dst,wrap_add(j,16),bxor(peek_i64(src,wrap_add(j,16)),peek_i64(ks,wrap_add(j,16))))
+                poke_i64(dst,wrap_add(j,24),bxor(peek_i64(src,wrap_add(j,24)),peek_i64(ks,wrap_add(j,24))))
+                j: j + 32
+            as long as take - j >= 8
+                poke_i64(dst,j,bxor(peek_i64(src,j),peek_i64(ks,j)))
+                j: j + 8
+            as long as j < take
+                poke_byte(out, i + j, bxor(peek_byte(in, i + j), peek_byte(ks, j)))
+                j: j + 1
+            i: i + take
+        _sov_wipe(cb, 16384)
+        _sov_wipe(ks, 16384)
+        return out
+gi_drop_into cx:
+    unsafe:
+        if cx is 0
+            return 0
+        if peek_i64(cx, 632) is 1
+            cn_close(peek_i64(cx, 624))
+        _sov_wipe(cx, 33488)
+        return 0
+gi_drop cx:
+    unsafe:
+        gi_drop_into(cx)
+        _sov_free(cx)
+        return 0
+gi_lengths an n:
+    unsafe:
+        return an >= 0 and an <= 16777216 and n >= 0 and n <= 16777216
+gm_enc key iv aad an pt n ct:
+    unsafe:
+        lens: _sov_heap_alloc(16)
+        defer _sov_free(lens)
+        defer _sov_wipe(lens, 16)
+        poke_i64(lens, 0, an)
+        poke_i64(lens, 8, n)
+        return gm_enc_code(key, iv, aad, lens, pt, ct, 0)
+# A transfer may lend one immutable crypto code mapping across records. Each
+# record still receives a fresh nonce, GHASH state, tag and wiped key schedule.
+gm_enc_code key iv aad lens pt ct code:
+    unsafe:
+        an: peek_i64(lens, 0)
+        n: peek_i64(lens, 8)
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin_code(key, 16, iv, code)
+        if cx is 0
+            return 0
+        gi_ctr(cx, pt, n, ct)
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
+gm_enc_ctx cx iv aad an pt n ct:
+    unsafe:
+        if cx is 0 or gi_lengths(an, n) is 0
+            return 0
+        gi_iv(cx, iv)
+        gi_ctr(cx, pt, n, ct)
+        gi_tag_into(cx, aad, an, ct, n, ct + n)
+        return 1
+    # Key-size variant: lens points to two i64 lengths [aad length, text length].
+gm_enc_k key klen iv aad lens pt ct:
+    unsafe:
+        an: peek_i64(lens, 0)
+        n: peek_i64(lens, 8)
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        gi_ctr(cx, pt, n, ct)
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
+gm_tag_of key iv aad an ct n:
+    unsafe:
+        return gm_tag_of_k(key, 16, iv, aad, an, ct, n)
+gm_tag_of_k key klen iv aad an ct n:
+    unsafe:
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        tag: gi_tag(cx, aad, an, ct, n)
+        gi_drop(cx)
+        return tag
+    # Raw CTR is a low-level primitive. Protocol callers must use gm_open.
+gm_ctr_dec key iv ct n pt:
+    unsafe:
+        return gm_ctr_dec_k(key, 16, iv, ct, n, pt)
+gm_ctr_dec_k key klen iv ct n pt:
+    unsafe:
+        if gi_lengths(0, n) is 0
+            return 0
+        cx: gi_begin(key, klen, iv)
+        if cx is 0
+            return 0
+        gi_ctr(cx, ct, n, pt)
+        gi_drop(cx)
+        return pt
+gm_verify key iv aad an ct n tag:
+    unsafe:
+        want: gm_tag_of(key, iv, aad, an, ct, n)
+        if want is 0
+            return 0
+        ok: ct_eq(want, tag, 16)
+        _sov_free(want)
+        return ok
+gm_open key iv aad an ct n pt:
+    unsafe:
+        if gi_lengths(an, n) is 0
+            return 0
+        cx: gi_begin(key, 16, iv)
+        if cx is 0
+            return 0
+        ok: gi_open_ctx(cx, iv, aad, an, ct, n, pt)
+        gi_drop(cx)
+        return ok
+# No destination byte is written until the full tag has authenticated.
+gi_open_ctx cx iv aad an ct n pt:
+    unsafe:
+        if cx is 0 or gi_lengths(an, n) is 0
+            return 0
+        gi_iv(cx, iv)
+        want: cx + 656
+        gi_tag_into(cx, aad, an, ct, n, want)
+        ok: ct_eq(want, ct + n, 16)
+        if ok is 1
+            gi_ctr(cx, ct, n, pt)
+        return ok

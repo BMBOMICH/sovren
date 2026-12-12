@@ -1,0 +1,28 @@
+# Red reproducer: this exact call sequence hangs in library/core/f64.sov.
+# Taken verbatim from tests/exec/fpbattery.sov lines 215-232 with its 3-line
+# prologue.  Each call alone returns; the accumulated sequence never returns,
+# so the library keeps state it should not (P0.4/M2).
+#
+#   ./compilers/linux/compiler tests/gates/fixtures/f64_hang.sov -o /tmp/h --unsafe
+#   timeout 5 /tmp/h   # -> exit 124
+use f64
+use num
+main:
+    print num_text(f64_add(4607182418800017408, 9221120237041090560))
+    print num_text(f64_sub(4607182418800017408, 9221120237041090560))
+    print num_text(f64_mul(4607182418800017408, 9221120237041090560))
+    print num_text(f64_div(4607182418800017408, 9221120237041090560))
+    print num_text(f64_cmp(4607182418800017408, 9221120237041090560))
+    print num_text(f64_add(4607182418800017408, -2251799813685248))
+    print num_text(f64_sub(4607182418800017408, -2251799813685248))
+    print num_text(f64_mul(4607182418800017408, -2251799813685248))
+    print num_text(f64_div(4607182418800017408, -2251799813685248))
+    print num_text(f64_cmp(4607182418800017408, -2251799813685248))
+    print num_text(f64_add(4607182418800017408, 1))
+    print num_text(f64_sub(4607182418800017408, 1))
+    print num_text(f64_mul(4607182418800017408, 1))
+    print num_text(f64_div(4607182418800017408, 1))
+    print num_text(f64_cmp(4607182418800017408, 1))
+    print num_text(f64_add(4607182418800017408, 4503599627370495))
+    print num_text(f64_sub(4607182418800017408, 4503599627370495))
+    print num_text(f64_mul(4607182418800017408, 4503599627370495))

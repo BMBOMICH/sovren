@@ -1,0 +1,35 @@
+# IEEE binary32 bit-pattern API. Every result rounds once to nearest-even.
+# NaN arithmetic quiets the payload; conversion preserves its high payload bits.
+use core/fnarrow
+f32_from_f64 bits:
+    return fn_narrow(bits, 8, 23)
+f32_to_f64 bits:
+    return fn_widen(bits, 8, 23)
+f32_neg bits:
+    return bxor(band(bits, 4294967295), 2147483648)
+f32_abs bits:
+    return band(bits, 2147483647)
+f32_is_nan bits:
+    return band(bits, 2147483647) > 2139095040
+f32_is_inf bits:
+    return band(bits, 2147483647) is 2139095040
+f32_add a b:
+    x: fn_widen(a, 8, 23)
+    y: fn_widen(b, 8, 23)
+    return fn_narrow(f64_add(x, y), 8, 23)
+f32_sub a b:
+    x: fn_widen(a, 8, 23)
+    y: fn_widen(b, 8, 23)
+    return fn_narrow(f64_sub(x, y), 8, 23)
+f32_mul a b:
+    x: fn_widen(a, 8, 23)
+    y: fn_widen(b, 8, 23)
+    return fn_narrow(f64_mul(x, y), 8, 23)
+f32_div a b:
+    x: fn_widen(a, 8, 23)
+    y: fn_widen(b, 8, 23)
+    return fn_narrow(f64_div(x, y), 8, 23)
+f32_sqrt a:
+    return fn_narrow(f64_sqrt(fn_widen(a, 8, 23)), 8, 23)
+f32_cmp a b:
+    return f64_cmp(fn_widen(a, 8, 23), fn_widen(b, 8, 23))

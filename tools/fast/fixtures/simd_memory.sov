@@ -1,0 +1,88 @@
+check_small p q:
+    unsafe:
+        if simd_set(p,90,96) is not p
+            return 10
+        if simd_set(q,88,96) is not q
+            return 11
+        if simd_copy(q,p,96) is not q
+            return 12
+        i: 0
+        as long as i < 96
+            if peek_byte(q,i) is not 90
+                return 13
+            i: i + 1
+        poke_byte(p,96,0)
+        poke_byte(q,96,0)
+        if simd_strlen(p) is not 96
+            return 14
+        if simd_eq(p,q) is not 1
+            return 15
+        if simd_memmem(p,96,q,33) is not 0
+            return 16
+        poke_byte(q,95,88)
+        if simd_eq(p,q) is not 0
+            return 17
+        if simd_memmem(p,96,q,96) is not 0 - 1
+            return 18
+        return 0
+
+main argc argv:
+    unsafe:
+        # Linux x64 raw syscall fixture: two RW pages between two guards.
+        base: syscall(9,0,16384,0,34,0 - 1,0)
+        if base <= 0
+            return 20
+        start: base + 4096
+        end: start + 8192
+        if syscall(10,start,8192,3,0,0,0) is not 0
+            return 21
+        check: check_small(start + 512,start + 1024)
+        if check is not 0
+            return check
+        if simd_find(end,0 - 1,0) is not 0 - 1
+            return 22
+        mode: 0
+        as long as mode < 3
+            total: 0
+            count: 0
+            n: 0
+            as long as n <= 96
+                off: 0
+                as long as off < 64
+                    p: start + off
+                    if mode is 1
+                        # For an exact trailing guard, alignment is fixed by n;
+                        # off still varies the input pattern independently.
+                        p: end - n
+                    if mode is 2
+                        p: start + 4096 - off - 1
+                    seed: band(n * 7 + off * 13 + mode * 19,255)
+                    j: 0
+                    as long as j < n
+                        poke_byte(p,j,band(seed + band(j,63),255))
+                        j: j + 1
+                    byte: 0
+                    as long as byte < 256
+                        want: band(byte - seed,255)
+                        if want >= 64 or want >= n
+                            want: 0 - 1
+                        got: simd_find(p,n,byte)
+                        if got is not want
+                            print mode
+                            print n
+                            print off
+                            print byte
+                            print got
+                            print want
+                            return 23
+                        total: total + got
+                        count: count + 1
+                        byte: byte + 1
+                    off: off + 1
+                n: n + 1
+            print count
+            print total
+            mode: mode + 1
+        if syscall(11,base,16384,0,0,0,0) is not 0
+            return 24
+        return 0

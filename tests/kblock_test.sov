@@ -1,0 +1,238 @@
+# unsafe-module
+use kblock
+fixture_fail message:
+    unsafe:
+        print as text message
+        unsafe:
+            dummy: syscall(60, 1, 0, 0, 0, 0, 0)
+main:
+    unsafe:
+        request: _sov_alloc(KBLK_STRIDE)
+        buffer: _sov_alloc(4096)
+        if kblk_init(request, 7) != 1
+            fixture_fail('init')
+        generation: kio_req_generation(request)
+        if kblk_prepare(request, KBLK_READ, 12, 8, 512, buffer, 4096) != 1
+            fixture_fail('prepare')
+        if kblk_lba(request) != 12
+            fixture_fail('lba')
+        if kblk_blocks(request) != 8
+            fixture_fail('blocks')
+        if kblk_bytes(request) != 4096
+            fixture_fail('bytes')
+        if kblk_activate(request) != 1
+            fixture_fail('activate')
+        if kblk_complete(request, 0, 8) != 1
+            fixture_fail('complete')
+        if kio_req_state(request) != KIO_REQ_DONE
+            fixture_fail('done state')
+        if kio_req_transferred(request) != 4096
+            fixture_fail('transferred')
+        if kblk_complete(request, 0, 8) != 0
+            fixture_fail('double complete')
+        if kblk_init(request, 7) != 1
+            fixture_fail('reinit')
+        if kio_req_generation(request) != generation + 1
+            fixture_fail('generation')
+        if kblk_prepare(request, KBLK_WRITE, 0, 9, 512, buffer, 4096) != 0
+            fixture_fail('short buffer')
+        if kblk_prepare(request, KBLK_WRITE, 0, 1, 1000, buffer, 4096) != 0
+            fixture_fail('non-power block')
+        if kblk_prepare(request, KBLK_READ, 9223372036854775807, 2, 512, buffer, 4096) != 0
+            fixture_fail('lba overflow')
+        if kblk_prepare(request, 99, 0, 1, 512, buffer, 4096) != 0
+            fixture_fail('operation')
+        if kblk_prepare(request, KBLK_FLUSH, 0, 1, 512, 0, 0) != 1
+            fixture_fail('flush')
+        if kblk_activate(request) != 1
+            fixture_fail('flush activate')
+        if kblk_cancel(request) != 1
+            fixture_fail('cancel')
+        if kio_req_cancel_pending(request) != 1
+            fixture_fail('cancel pending')
+        if kblk_cancel_ack(request, 0) != 1
+            fixture_fail('cancel acknowledge')
+        if kio_req_state(request) != KIO_REQ_CANCELLED
+            fixture_fail('cancel state')
+        if kblk_init(request, 7) != 1
+            fixture_fail('flag init')
+        if kblk_prepare(request, KBLK_WRITE, 1, 1, 512, buffer, 4096) != 1
+            fixture_fail('flag prepare')
+        if kblk_set_flags(request, KBLK_REQ_FUA + KBLK_REQ_BARRIER) != 1
+            fixture_fail('FUA barrier flags')
+        if kblk_flags(request) != 3
+            fixture_fail('flag value')
+        if kblk_activate(request) != 1
+            fixture_fail('flag activate')
+        if kblk_cancel(request) != 1
+            fixture_fail('flag cancel')
+        if kblk_cancel_ack(request, 0) != 1
+            fixture_fail('flag cancel acknowledge')
+        if kblk_init(request, 7) != 1
+            fixture_fail('zeroes init')
+        if kblk_prepare(request, KBLK_WRITE_ZEROES, 2, 2, 512, 0, 0) != 1
+            fixture_fail('write zeroes')
+        if kblk_set_flags(request, KBLK_REQ_FUA) != 0
+            fixture_fail('zeroes FUA')
+        registry: _sov_alloc(KBLK_DEVICE_STRIDE * 2)
+        second: _sov_alloc(KBLK_STRIDE)
+        if kblk_registry_init(registry, 2) != 1
+            fixture_fail('registry init')
+        if kblk_device_register(registry, 2, 44, 512, 9223372036854775807, 1, 0) != 0
+            fixture_fail('capacity overflow')
+        if kblk_device_register(registry, 2, 44, 512, 64, 4, 64) != 0
+            fixture_fail('unknown flags')
+        device: kblk_device_register(registry, 2, 44, 512, 64, 4, KBLK_DEVICE_REMOVABLE + KBLK_DEVICE_FLUSH)
+        if device != 1
+            fixture_fail('register')
+        device_generation: kblk_device_generation(registry, 2, device)
+        if device_generation != 1
+            fixture_fail('device generation')
+        queue: _sov_alloc(KIO_QUEUE_STRIDE)
+        slots: _sov_alloc(16)
+        if kio_queue_init(queue, slots, 2) != 1 
+            fixture_fail('queue init')
+        if kblk_device_attach_queue(registry, 2, device, 45, queue) != 0
+            fixture_fail('wrong owner queue')
+        if kblk_device_attach_queue(registry, 2, device, 44, queue) != 1
+            fixture_fail('attach queue')
+        if kblk_device_online(registry, 2, device, 45) != 0
+            fixture_fail('wrong owner online')
+        if kblk_device_online(registry, 2, device, 44) != 1
+            fixture_fail('online')
+        if kblk_device_find_backend(registry, 2, 44) != device
+            fixture_fail('find backend')
+        if kblk_device_blocks(registry, 2, device) != 64
+            fixture_fail('capacity')
+        if kblk_init(request, 44) != 1
+            fixture_fail('device request init')
+        if kblk_prepare(request, KBLK_READ, 63, 1, 512, buffer, 4096) != 1
+            fixture_fail('device request prepare')
+        if kblk_set_deadline(request, 60) != 1
+            fixture_fail('active timeout deadline')
+        if kblk_device_enqueue(registry, 2, device, device_generation + 1, request) != 0
+            fixture_fail('stale enqueue')
+        if kblk_device_enqueue(registry, 2, device, device_generation, request) != 1
+            fixture_fail('enqueue')
+        if kblk_device_pending(registry, 2, device) != 1
+            fixture_fail('pending')
+        if kblk_device_dispatch(registry, 2, device, device_generation) != request
+            fixture_fail('dispatch')
+        if kblk_device_pending(registry, 2, device) != 0
+            fixture_fail('dispatched pending')
+        if kblk_device_inflight(registry, 2, device) != 1
+            fixture_fail('inflight')
+        if kblk_device_timeout(registry, 2, device, device_generation, request, 59) != 0
+            fixture_fail('early active timeout')
+        if kblk_device_timeout(registry, 2, device, device_generation, request, 60) != 1
+            fixture_fail('active timeout')
+        if kio_req_timeout_pending(request) != 1
+            fixture_fail('active timeout pending')
+        if kblk_device_inflight(registry, 2, device) != 1
+            fixture_fail('timeout retired before ack')
+        if kblk_device_timeout_ack(registry, 2, device, device_generation + 1, request, 0) != 0
+            fixture_fail('stale timeout ack')
+        if kblk_device_timeout_ack(registry, 2, device, device_generation, request, 0) != 1 
+            fixture_fail('active timeout ack')
+        if kio_req_state(request) != KIO_REQ_TIMED_OUT 
+            fixture_fail('active timeout state')
+        if kblk_device_inflight(registry, 2, device) != 0 
+            fixture_fail('timeout ack accounting')
+        if kblk_init(request, 44) != 1 
+            fixture_fail('cancel request init')
+        if kblk_prepare(request, KBLK_READ, 62, 1, 512, buffer, 4096) != 1 
+            fixture_fail('cancel request prepare')
+        if kblk_device_enqueue(registry, 2, device, device_generation, request) != 1 
+            fixture_fail('cancel enqueue')
+        if kblk_device_dispatch(registry, 2, device, device_generation) != request
+            fixture_fail('cancel dispatch')
+        if kblk_device_cancel(registry, 2, device, device_generation, request) != 1
+            fixture_fail('active cancel')
+        if kio_req_cancel_pending(request) != 1
+            fixture_fail('active cancel pending')
+        if kblk_device_inflight(registry, 2, device) != 1
+            fixture_fail('cancel retired before ack')
+        if kblk_device_cancel_ack(registry, 2, device, device_generation, request, 2) != 0
+            fixture_fail('cancel ack block overflow')
+        if kblk_device_cancel_ack(registry, 2, device, device_generation, request, 0) != 1 
+            fixture_fail('active cancel ack')
+        if kio_req_state(request) != KIO_REQ_CANCELLED 
+            fixture_fail('active cancel state')
+        if kblk_device_inflight(registry, 2, device) != 0 
+            fixture_fail('cancel ack accounting')
+        if kblk_init(request, 44) != 1 
+            fixture_fail('drain request init')
+        if kblk_prepare(request, KBLK_READ, 63, 1, 512, buffer, 4096) != 1 
+            fixture_fail('drain request prepare')
+        if kblk_device_enqueue(registry, 2, device, device_generation, request) != 1 
+            fixture_fail('drain enqueue')
+        if kblk_device_dispatch(registry, 2, device, device_generation) != request
+            fixture_fail('drain dispatch')
+        if kblk_init(second, 44) != 1
+            fixture_fail('second init')
+        if kblk_prepare(second, KBLK_READ, 1, 1, 512, buffer, 4096) != 1
+            fixture_fail('second prepare')
+        if kblk_set_deadline(second, 50) != 1
+            fixture_fail('second deadline')
+        if kblk_device_enqueue(registry, 2, device, device_generation, second) != 1
+            fixture_fail('second enqueue')
+        if kblk_device_pending(registry, 2, device) != 1
+            fixture_fail('second pending')
+        if kblk_device_offline(registry, 2, device, 44) != 0
+            fixture_fail('offline active')
+        if kblk_device_remove(registry, 2, device, 44) != 0
+            fixture_fail('remove online')
+        if kblk_device_timeout_queued(registry, 2, device, device_generation, second, 49) != 0
+            fixture_fail('early queued timeout')
+        if kblk_device_quiesce(registry, 2, device, 44) != 1
+            fixture_fail('quiesce')
+        if kblk_device_submit(registry, 2, device, device_generation, second) != 0
+            fixture_fail('submit while quiescing')
+        if kblk_device_timeout_queued(registry, 2, device, device_generation, second, 50) != 1
+            fixture_fail('queued timeout')
+        if kblk_device_pending(registry, 2, device) != 0
+            fixture_fail('timeout pending')
+        if kio_req_state(second) != KIO_REQ_TIMED_OUT
+            fixture_fail('queued timeout state')
+        if kblk_device_complete(registry, 2, device, device_generation, request, 0, 1) != 1
+            fixture_fail('drain completion')
+        if kblk_device_inflight(registry, 2, device) != 0
+            fixture_fail('drained')
+        if kblk_device_offline(registry, 2, device, 44) != 1
+            fixture_fail('offline')
+        if kblk_device_remove(registry, 2, device, 44) != 1
+            fixture_fail('remove')
+        if kblk_device_state(registry, 2, device) != KBLK_DEVICE_FREE
+            fixture_fail('free state')
+        reused: kblk_device_register(registry, 2, 44, 512, 64, 2, KBLK_DEVICE_READ_ONLY)
+        if reused != device
+            fixture_fail('reuse slot')
+        if kblk_device_generation(registry, 2, reused) != device_generation + 1
+            fixture_fail('reuse generation')
+        if kblk_device_online(registry, 2, reused, 44) != 1
+            fixture_fail('reuse online')
+        if kblk_init(second, 44) != 1
+            fixture_fail('readonly init')
+        if kblk_prepare(second, KBLK_WRITE, 0, 1, 512, buffer, 4096) != 1
+            fixture_fail('readonly prepare')
+        if kblk_device_submit(registry, 2, reused, device_generation + 1, second) != 0
+            fixture_fail('readonly submit')
+        if kblk_init(second, 44) != 1
+            fixture_fail('flush init')
+        if kblk_prepare(second, KBLK_FLUSH, 0, 1, 512, 0, 0) != 1
+            fixture_fail('flush prepare')
+        if kblk_device_submit(registry, 2, reused, device_generation + 1, second) != 0
+            fixture_fail('unsupported flush')
+        if kblk_init(second, 44) != 1
+            fixture_fail('range init')
+        if kblk_prepare(second, KBLK_READ, 64, 1, 512, buffer, 4096) != 1
+            fixture_fail('range prepare')
+        if kblk_device_submit(registry, 2, reused, device_generation + 1, second) != 0
+            fixture_fail('range submit')
+        if kblk_device_quiesce(registry, 2, reused, 44) != 1
+            fixture_fail('reuse quiesce')
+        if kblk_device_offline(registry, 2, reused, 44) != 1
+            fixture_fail('reuse offline')
+        if kblk_device_remove(registry, 2, reused, 44) != 1
+            fixture_fail('reuse remove')
+        print 'kblock OK'

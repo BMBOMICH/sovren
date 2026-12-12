@@ -1,0 +1,153 @@
+write_elf path:
+    if had_err is 1 
+         return 0
+    clen: oc_n
+    sl: _sov_buf_len(strb)
+    gfoff: (HDR + clen + 16383) / 16384 * 16384
+    sl8: (sl + 7) / 8 * 8
+    pad: _sov_list_len(glob_names) * 8
+    sbtot: 0
+    sw: 0
+    as long as sw < _sov_list_len(sbss_sizes)
+        sbtot: (sbtot + 15) / 16 * 16 + peek_i64(sbss_sizes, 16 + sw * 8)
+        sw: sw + 1
+    str_addr: BASE + gfoff
+    glob_addr: str_addr + sl8 + 8
+    codelim: (gfoff + sl8 + 8 + pad + sbtot + 16383) / 16384 * 16384
+    npages: (codelim + 4095) / 4096
+    cd_len: 96 + npages * 32
+    siglen: 20 + cd_len
+    filesz: codelim + siglen
+    flat: _sov_heap_alloc(filesz + 64)
+    _sov_bzero(flat, filesz + 64)
+    poke4(flat, 0, 4277009103)
+    poke4(flat, 4, 16777228)
+    poke4(flat, 8, 0)
+    poke4(flat, 12, 2)
+    poke4(flat, 16, 12)
+    poke4(flat, 20, 592)
+    poke4(flat, 24, 2097285)
+    # __PAGEZERO
+    poke4(flat, 32, 25)
+    poke4(flat, 36, 72)
+    mp_name(flat, 40, "__PAGEZERO")
+    poke8(flat, 64, BASE)
+    # __TEXT
+    poke4(flat, 104, 25)
+    poke4(flat, 108, 72)
+    mp_name(flat, 112, "__TEXT")
+    poke8(flat, 128, BASE)
+    poke8(flat, 136, gfoff)
+    poke8(flat, 152, gfoff)
+    poke4(flat, 160, 5)
+    poke4(flat, 164, 5)
+    # __DATA includes globals and zero-initialized static storage.
+    poke4(flat, 176, 25)
+    poke4(flat, 180, 72)
+    mp_name(flat, 184, "__DATA")
+    poke8(flat, 200, BASE + gfoff)
+    poke8(flat, 208, (codelim - gfoff + 16383) / 16384 * 16384)
+    poke8(flat, 216, gfoff)
+    poke8(flat, 224, codelim - gfoff)
+    poke4(flat, 232, 3)
+    poke4(flat, 236, 3)
+    # __LINKEDIT owns the compiler-generated ad-hoc signature.
+    poke4(flat, 248, 25)
+    poke4(flat, 252, 72)
+    mp_name(flat, 256, "__LINKEDIT")
+    poke8(flat, 272, BASE + codelim)
+    poke8(flat, 280, (siglen + 16383) / 16384 * 16384)
+    poke8(flat, 288, codelim)
+    poke8(flat, 296, siglen)
+    poke4(flat, 304, 1)
+    poke4(flat, 308, 1)
+    # Native macOS startup uses dyld and LC_MAIN. Empty symbol/rebase
+    # tables are required even when this image imports no named functions.
+    poke4(flat, 320, 14)
+    poke4(flat, 324, 32)
+    poke4(flat, 328, 12)
+    mp_name(flat, 332, "/usr/lib/dyld")
+    poke4(flat, 352, 12)
+    poke4(flat, 356, 56)
+    poke4(flat, 360, 24)
+    mp_name(flat, 376, "/usr/lib/libSystem.B.dylib")
+    poke4(flat, 408, 2147483688)
+    poke4(flat, 412, 24)
+    poke8(flat, 416, HDR)
+    poke4(flat, 432, 2147483682)
+    poke4(flat, 436, 48)
+    poke4(flat, 480, 2)
+    poke4(flat, 484, 24)
+    poke4(flat, 504, 11)
+    poke4(flat, 508, 80)
+    # LC_BUILD_VERSION: generated per retained Apple platform.
+    poke4(flat, 584, 50)
+    poke4(flat, 588, 24)
+    poke4(flat, 592, 1)
+    poke4(flat, 596, 720896)
+    poke4(flat, 600, 983040)
+    poke4(flat, 608, 29)
+    poke4(flat, 612, 16)
+    poke4(flat, 616, codelim)
+    poke4(flat, 620, siglen)
+    _sov_blit(flat + HDR, oc, clen)
+    _sov_blit(flat + gfoff, strb + 16, sl)
+    a64_fixup_apply(flat, 0, str_addr, glob_addr)
+    if had_err is 1 
+         return 0
+    mp_be32(flat, codelim, 4208856256)
+    mp_be32(flat, codelim + 4, siglen)
+    mp_be32(flat, codelim + 8, 1)
+    mp_be32(flat, codelim + 12, 0)
+    mp_be32(flat, codelim + 16, 20)
+    cd: codelim + 20
+    mp_be32(flat, cd, 4208856066)
+    mp_be32(flat, cd + 4, cd_len)
+    mp_be32(flat, cd + 8, 132096)
+    mp_be32(flat, cd + 12, 2)
+    mp_be32(flat, cd + 16, 96)
+    mp_be32(flat, cd + 20, 88)
+    mp_be32(flat, cd + 28, npages)
+    mp_be32(flat, cd + 32, codelim)
+    poke_byte(flat, cd + 36, 32)
+    poke_byte(flat, cd + 37, 2)
+    poke_byte(flat, cd + 39, 12)
+    mp_name(flat, cd + 88, "sovren")
+    mp_be64(flat, cd + 64, 0)
+    mp_be64(flat, cd + 72, gfoff)
+    mp_be64(flat, cd + 80, 1)
+    ph: _sov_heap_alloc(64)
+    pg: 0
+    as long as pg < npages
+        plen: 4096
+        if pg * 4096 + plen > codelim 
+             plen: codelim - pg * 4096
+        sha256_bytes(flat + pg * 4096, plen, ph)
+        hj: 0
+        as long as hj < 8
+            mp_be32(flat, cd + 96 + pg * 32 + hj * 4, peek_i64(ph, hj * 8))
+            hj: hj + 1
+        pg: pg + 1
+    w: _sov_write_n(path, flat, filesz)
+    if w < 0
+        print "Error: cannot write output"
+        fail()
+    dummy: syscall(90, path, 493, 0, 0, 0)
+    return 0
+mp_name buffer off name:
+    i: 0
+    as long as i < length(name)
+        poke_byte(buffer, off + i, peek_byte(name, i))
+        i: i + 1
+    return 0
+mp_be32 p off v:
+    poke_byte(p, off, band(bshr(v, 24), 255))
+    poke_byte(p, off + 1, band(bshr(v, 16), 255))
+    poke_byte(p, off + 2, band(bshr(v, 8), 255))
+    poke_byte(p, off + 3, band(v, 255))
+    return 0
+
+mp_be64 p off v:
+    mp_be32(p, off, bshr(v, 32))
+    mp_be32(p, off + 4, band(v, 4294967295))
+    return 0

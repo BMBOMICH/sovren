@@ -1,0 +1,194 @@
+# unsafe-module
+use kirq
+badn: 0
+bad m:
+    print m
+    badn: badn + 1
+main:
+    capacity: 256 
+     unsafe:
+         table: _sov_alloc(KIRQ_HEADER_SIZE + capacity * KIRQ_STRIDE)
+    unsafe:
+        _fixture_predicate_45: kirq_init(table, capacity, 48, 223) != 1 
+    if _fixture_predicate_45
+         bad('init')
+    unsafe:
+        _fixture_predicate_46: kirq_init(table, capacity, 31, 223) != 0 
+    if _fixture_predicate_46
+         bad('exception range')
+    unsafe:
+        _fixture_predicate_43: kirq_reserve(table, capacity, 128, 1) != 1 
+    if _fixture_predicate_43
+         bad('reserve syscall')
+    unsafe:
+        _fixture_predicate_44: kirq_reserve(table, capacity, 128, 1) != 0 
+    if _fixture_predicate_44
+         bad('double reserve')
+    unsafe:
+        vector: kirq_allocate(table, capacity, 6, 11)
+    if vector != 48 
+         bad('first vector')
+    unsafe:
+        generation: kirq_generation(table, capacity, vector)
+    if generation < 1 
+         bad('generation')
+    unsafe:
+        _fixture_predicate_42: kirq_owner(table, capacity, vector) != 6 
+    if _fixture_predicate_42
+         bad('owner')
+    unsafe:
+        _fixture_predicate_41: kirq_source(table, capacity, vector) != 11 
+    if _fixture_predicate_41
+         bad('source')
+    unsafe:
+        _fixture_predicate_11: kirq_enter(table, capacity, vector, generation + 1, 6) != 0 
+    if _fixture_predicate_11
+         bad('stale enter')
+    unsafe:
+        _fixture_predicate_12: kirq_enter(table, capacity, vector, generation, 7) != 0 
+    if _fixture_predicate_12
+         bad('wrong owner enter')
+    unsafe:
+        _fixture_predicate_13: kirq_enter(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_13
+         bad('enter')
+    unsafe:
+        _fixture_predicate_40: kirq_count(table, capacity, vector) != 1 
+    if _fixture_predicate_40
+         bad('count')
+    unsafe:
+        _fixture_predicate_39: kirq_inflight(table, capacity, vector) != 1 
+    if _fixture_predicate_39
+         bad('inflight')
+    unsafe:
+        _fixture_predicate_38: kirq_mask(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_38
+         bad('mask')
+    unsafe:
+        _fixture_predicate_14: kirq_enter(table, capacity, vector, generation, 6) != 0 
+    if _fixture_predicate_14
+         bad('masked enter')
+    unsafe:
+        _fixture_predicate_26: kirq_release(table, capacity, vector, generation, 6) != 0 
+    if _fixture_predicate_26
+         bad('busy release')
+    unsafe:
+        _fixture_predicate_6: kirq_leave(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_6
+         bad('leave')
+    unsafe:
+        _fixture_predicate_7: kirq_leave(table, capacity, vector, generation, 6) != 0 
+    if _fixture_predicate_7
+         bad('leave underflow')
+    unsafe:
+        _fixture_predicate_37: kirq_unmask(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_37
+         bad('unmask')
+    unsafe:
+        _fixture_predicate_35: kirq_pending(table, capacity, vector) != 1 
+    if _fixture_predicate_35
+         bad('pending')
+    unsafe:
+        _fixture_predicate_27: kirq_release(table, capacity, vector, generation, 6) != 0 
+    if _fixture_predicate_27
+         bad('pending release')
+    unsafe:
+        _fixture_predicate_15: kirq_enter(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_15
+         bad('second enter')
+    unsafe:
+        _fixture_predicate_8: kirq_leave(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_8
+         bad('second leave')
+    unsafe:
+        _fixture_predicate_16: kirq_enter(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_16
+         bad('third enter')
+    unsafe:
+        _fixture_predicate_9: kirq_leave(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_9
+         bad('third leave')
+    unsafe:
+        _fixture_predicate_31: kirq_drain_pending(table, capacity, vector, generation, 6, 0) != 0 - 1 
+    if _fixture_predicate_31
+         bad('invalid drain budget')
+    unsafe:
+        _fixture_predicate_32: kirq_drain_pending(table, capacity, vector, generation + 1, 6, 2) != 0 
+    if _fixture_predicate_32
+         bad('stale drain')
+    unsafe:
+        _fixture_predicate_33: kirq_drain_pending(table, capacity, vector, generation, 6, 2) != 2 
+    if _fixture_predicate_33
+         bad('bounded drain')
+    unsafe:
+        _fixture_predicate_36: kirq_pending(table, capacity, vector) != 1 
+    if _fixture_predicate_36
+         bad('drain remainder')
+    unsafe:
+        _fixture_predicate_28: kirq_release(table, capacity, vector, generation, 6) != 0 
+    if _fixture_predicate_28
+         bad('release with remainder')
+    unsafe:
+        _fixture_predicate_34: kirq_drain_pending(table, capacity, vector, generation, 6, 16) != 1 
+    if _fixture_predicate_34
+         bad('final drain')
+    unsafe:
+        _fixture_predicate_29: kirq_release(table, capacity, vector, generation + 1, 6) != 0 
+    if _fixture_predicate_29
+         bad('stale release')
+    unsafe:
+        _fixture_predicate_30: kirq_release(table, capacity, vector, generation, 6) != 1 
+    if _fixture_predicate_30
+         bad('release')
+    unsafe:
+        _fixture_predicate_25: kirq_state(table, capacity, vector) != KIRQ_FREE 
+    if _fixture_predicate_25
+         bad('free state')
+    unsafe:
+        reused: kirq_allocate(table, capacity, 5, 19)
+    if reused != vector 
+         bad('reuse vector')
+    unsafe:
+        _fixture_predicate_19: kirq_generation(table, capacity, reused) = generation 
+    if _fixture_predicate_19
+         bad('reuse generation')
+    unsafe:
+        _fixture_predicate_1: kirq_active_count(table, capacity) != 1 
+    if _fixture_predicate_1
+         bad('active count')
+    unsafe:
+        claimed: kirq_claim(table, capacity, 54, 8, 14)
+    if claimed != 54 
+         bad('exact claim')
+    unsafe:
+        _fixture_predicate_22: kirq_claim(table, capacity, 54, 9, 15) != 0 
+    if _fixture_predicate_22
+         bad('double exact claim')
+    unsafe:
+        claimed_generation: kirq_generation(table, capacity, claimed)
+    unsafe:
+        _fixture_predicate_3: kirq_quiesce_release(table, capacity, claimed, claimed_generation, 9, 8, 8) != 0 
+    if _fixture_predicate_3
+         bad('wrong owner quiesce')
+    unsafe:
+        _fixture_predicate_17: kirq_enter(table, capacity, claimed, claimed_generation, 8) != 1 
+    if _fixture_predicate_17
+         bad('quiesce enter')
+    unsafe:
+        _fixture_predicate_4: kirq_quiesce_release(table, capacity, claimed, claimed_generation, 8, 8, 1) != 0 
+    if _fixture_predicate_4
+         bad('inflight quiesce')
+    unsafe:
+        _fixture_predicate_10: kirq_leave(table, capacity, claimed, claimed_generation, 8) != 1 
+    if _fixture_predicate_10
+         bad('quiesce leave')
+    unsafe:
+        _fixture_predicate_5: kirq_quiesce_release(table, capacity, claimed, claimed_generation, 8, 8, 8) != 1 
+    if _fixture_predicate_5
+         bad('exact quiesce release')
+    unsafe:
+        _fixture_predicate_2: kirq_active_count(table, capacity) != 1 
+    if _fixture_predicate_2
+         bad('exact active count')
+    print 'kirq OK'
+    return badn

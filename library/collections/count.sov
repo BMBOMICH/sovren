@@ -1,0 +1,27 @@
+use core/base
+# Exact borrow-free SWAR equality: one high bit per matching byte. Unlike
+# (x-0x0101)&~x, a zero byte cannot borrow from the following byte. Loads are
+# bounded by the caller's length, including at the final mapped page.
+count_bytes s n b:
+    unsafe:
+        if b < 0 or b > 255
+            return 0
+        i: 0
+        c: 0
+        repeated: band(b, 255) * 72340172838076673
+        as long as i + 8 <= n
+            x: bxor(peek_i64(s, i), repeated)
+            mask: bnot(bor(bor(band(x, 9187201950435737471) + 9187201950435737471, x), 9187201950435737471))
+            c: c + popcount(mask)
+            i: i + 8
+        as long as i < n
+            if peek_byte(s, i) is b
+                c: c + 1
+            i: i + 1
+        return c
+count_byte s b:
+    unsafe:
+        return count_bytes(s, _sov_strlen(s), b)
+count_lines s:
+    unsafe:
+        return count_byte(s, 10)

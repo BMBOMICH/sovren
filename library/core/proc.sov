@@ -1,0 +1,136 @@
+use sys
+# cr_lastpid is written by proc_spawn and read by proc_wait/proc_kill across tasks;
+# declared here so every back end sees one definition (arm splices do not hoist).
+cr_lastpid: 0
+proc_id:
+    unsafe:
+        return sys_getpid()
+proc_fork:
+    unsafe:
+        return sys_fork()
+proc_wait:
+    unsafe:
+        return sys_wait(0 - 1)
+proc_wait_pid pid:
+    unsafe:
+        return sys_wait(pid)
+proc_kill pid:
+    unsafe:
+        return sys_kill(pid, 15)
+proc_kill9 pid:
+    unsafe:
+        return sys_kill(pid, 9)
+proc_exit code:
+    unsafe:
+        sys_exit(code)
+        return code
+# Exit results are 0..255, signal results 128+signal, and errors negative errno.
+proc_wait_code status:
+    unsafe:
+        sig: band(status, 127)
+        if sig is not 0
+            return 128 + sig
+        return band(bshr(status, 8), 255)
+proc_exec_child path:
+    unsafe:
+        av: _sov_alloc(16)
+        poke_i64(av, 0, path)
+        poke_i64(av, 8, 0)
+        sys_exec(path, av, 0)
+        sys_exit(127)
+        return 127
+proc_run path:
+    unsafe:
+        pid: proc_fork()
+        if pid < 0
+            return pid
+        if pid is 0
+            return proc_exec_child(path)
+        status: sys_wait(pid)
+        if status < 0
+            return status
+        return proc_wait_code(status)
+proc_run_us path:
+    unsafe:
+        pid: proc_fork()
+        if pid < 0
+            return pid
+        if pid is 0
+            return proc_exec_child(path)
+        st: _sov_alloc(8)
+        ru: _sov_alloc(144)
+        got: sys_wait4(pid, st, ru)
+        if got < 0
+            return got
+        status: proc_wait_code(band(peek_i32(st, 0), 4294967295))
+        if status is not 0
+            return 0 - status
+        us: peek_i64(ru, 0) * 1000000 + peek_i64(ru, 8)
+        us: us + peek_i64(ru, 16) * 1000000 + peek_i64(ru, 24)
+        return us
+# Return complete NUL-terminated stdout on successful exit; NULL on any error
+# or nonzero child result. Binary stdout can contain NUL; text readers stop there.
+proc_run_out path:
+    unsafe:
+        fds: _sov_alloc(8)
+        if sys_pipe(fds) < 0
+            return 0
+        rd: band(peek_i32(fds, 0), 4294967295)
+        wr: band(peek_i32(fds, 4), 4294967295)
+        pid: proc_fork()
+        if pid < 0
+            sys_close(rd)
+            sys_close(wr)
+            return 0
+        if pid is 0
+            # If stdout was closed, pipe may reuse fd 1 as its read end.
+            if rd is not 1
+                if sys_close(rd) is not 0
+                    sys_exit(127)
+            if sys_dup2(wr, 1) < 0
+                sys_exit(127)
+            if wr is not 1
+                if sys_close(wr) is not 0
+                    sys_exit(127)
+            return proc_exec_child(path)
+        ok: 1
+        if sys_close(wr) is not 0
+            # Do not wait for EOF while this process may retain a writer.
+            # Closing the read end lets a writing child observe EPIPE.
+            sys_close(rd)
+            sys_wait(pid)
+            return 0
+        cap: 65536
+        buf: _sov_heap_alloc(cap)
+        used: 0
+        as long as 1
+            if used >= cap - 1
+                if cap > 4611686018427387903
+                    ok: 0
+                    leave
+                bigger: _sov_heap_alloc(cap * 2)
+                _sov_mem_copy(bigger, buf, used)
+                _sov_free(buf)
+                buf: bigger
+                cap: cap * 2
+            more: sys_read(rd, buf + used, cap - used - 1)
+            if more is 0
+                leave
+            if more > 0
+                used: used + more
+            if more < 0 and more is not 0 - 4
+                ok: 0
+                leave
+        if sys_close(rd) is not 0
+            ok: 0
+        status: sys_wait(pid)
+        if status < 0
+            ok: 0
+        if status >= 0
+            if proc_wait_code(status) is not 0
+                ok: 0
+        if ok is 0
+            _sov_free(buf)
+            return 0
+        poke_byte(buf, used, 0)
+        return as text buf

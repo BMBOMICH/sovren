@@ -1,0 +1,13 @@
+# Retained three-piece reduction from 953bbb8, before small-quadrant paths.
+f64_red x:
+    # three-part pi/2: H1/H2 carry 24 significant bits each, so q*H is
+    # exact for |q| < 2^29 and the reduced argument stays accurate to
+    # ~1e-16 even at |x| ~ 1e8; full-range accuracy is not guaranteed.
+    q: f64_roundi(f64_mul(x, F64C_INVPIO2))
+    qf: f64_from_i64(q)
+    r: f64_sub(x, f64_mul(qf, F64C_PIO2H1))
+    r: f64_sub(r, f64_mul(qf, F64C_PIO2H2))
+    r: f64_sub(r, f64_mul(qf, F64C_PIO2H3))
+    f64_rq: q
+    return r
+# Preserve the previous kernels outside the bounded reduced interval.

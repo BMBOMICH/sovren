@@ -1,0 +1,1558 @@
+# arm64_core.sov — machine-task overrides for the carm2 backend.
+# Spliced by tools/build_arm64_port.py; overrides the x86 bodies by
+# task-name replacement in the generated carm2 module.
+# Register model: acc=x0, task-args x1..x7, syscall nr x8, frame anchor x28.
+# Locals live at [x28,#k] (positive scaled offsets); globals/strings are
+# reached with ADRP+ADD pairs patched by the kit's a64 finalizer.
+
+# ---------- word emission helpers ----------
+a64_w v:
+    emit4(v)
+    return 0
+a64_reg_movz rd imm hw:
+    return 3531603968 + hw * 2097152 + band(imm, 65535) * 32 + rd
+a64_reg_movk rd imm hw:
+    return 4068474880 + hw * 2097152 + band(imm, 65535) * 32 + rd
+a64_ldr_x rt rn off:
+    return 4181721088 + (off / 8) * 1024 + rn * 32 + rt
+a64_str_x rt rn off:
+    return 4177526784 + (off / 8) * 1024 + rn * 32 + rt
+a64_add_imm rd rn imm:
+    return 2432696320 + band(imm, 4095) * 1024 + rn * 32 + rd
+a64_sub_imm rd rn imm:
+    return 3506438144 + band(imm, 4095) * 1024 + rn * 32 + rd
+a64_mov_reg rd rn:
+    return 2432696320 + rn * 32 + rd
+a64_add_reg rd rn rm:
+    return 2332033024 + rm * 65536 + rn * 32 + rd
+a64_sub_reg rd rn rm:
+    return 3405774848 + rm * 65536 + rn * 32 + rd
+a64_or_reg rd rn rm:
+    return 2852126720 + rm * 65536 + rn * 32 + rd
+a64_and_reg rd rn rm:
+    return 2315255808 + rm * 65536 + rn * 32 + rd
+a64_eor_reg rd rn rm:
+    return 3388997632 + rm * 65536 + rn * 32 + rd
+a64_madd rd rn rm ra:
+    return 2600468480 + rm * 65536 + ra * 1024 + rn * 32 + rd
+a64_msub rd rn rm ra:
+    return 2600501248 + rm * 65536 + ra * 1024 + rn * 32 + rd
+a64_sdiv rd rn rm:
+    return 2596277248 + rm * 65536 + rn * 32 + rd
+a64_udiv rd rn rm:
+    return 2596276224 + rm * 65536 + rn * 32 + rd
+a64_cmp_reg rn rm:
+    return 3942645760 + rm * 65536 + rn * 32 + 31
+a64_cmp_imm rn imm:
+    return 4043309056 + band(imm, 4095) * 1024 + rn * 32 + 31
+a64_ret:
+    return 3596551104
+a64_svc:
+    return 3556769793
+a64_nop:
+    return 3573751839
+a64_b0:
+    return 335544320
+a64_bl0:
+    return 2483027968
+a64_bcond0 cond:
+    return 1409286144 + band(cond, 15)
+a64_cbz0 rt:
+    return 3019898880 + band(rt, 31)
+a64_adrp0 rt:
+    return 2415919104 + band(rt, 31)
+# ---- register-offset / sub-word load-store helpers (imm12 forms) ----
+a64_ldrb_w rt rn off:
+    return 960495616 + band(off, 4095) * 1024 + rn * 32 + rt
+a64_strb_w rt rn off:
+    return 956301312 + band(off, 4095) * 1024 + rn * 32 + rt
+a64_ldrh_w rt rn off:
+    return 2034237440 + (off / 2) * 1024 + rn * 32 + rt
+a64_strh_w rt rn off:
+    return 2030043136 + (off / 2) * 1024 + rn * 32 + rt
+a64_ldr_w rt rn off:
+    return 3107979264 + (off / 4) * 1024 + rn * 32 + rt
+a64_str_w rt rn off:
+    return 3103784960 + (off / 4) * 1024 + rn * 32 + rt
+a64_lslv rd rn rm:
+    return 2596282368 + rm * 65536 + rn * 32 + rd
+a64_lsrv rd rn rm:
+    return 2596283392 + rm * 65536 + rn * 32 + rd
+a64_asrv rd rn rm:
+    return 2596284416 + rm * 65536 + rn * 32 + rd
+a64_add_x9_x1_x2:
+    return 2332164137
+
+# ---------- immediate loader: movz/movk chain into register rd ----------
+a64_num_x rd n:
+    emit4(a64_reg_movz(rd, band(n, 65535), 0))
+    k: 1
+    as long as k < 4
+        part: band(bshr(n, k * 16), 65535)
+        if part is not 0
+            emit4(a64_reg_movk(rd, part, k))
+        k: k + 1
+    return 0
+
+# ---------- 32-bit stream read/write ----------
+a64_get32 at:
+    return peek_byte(oc, at) + peek_byte(oc, at + 1) * 256 + peek_byte(oc, at + 2) * 65536 + peek_byte(oc, at + 3) * 16777216
+a64_put32 at v:
+    poke_byte(oc, at, band(v, 255))
+    poke_byte(oc, at + 1, band(bshr(v, 8), 255))
+    poke_byte(oc, at + 2, band(bshr(v, 16), 255))
+    poke_byte(oc, at + 3, band(bshr(v, 24), 255))
+    return 0
+
+# ---------- branch patcher (arm64 immediate rewrite) ----------
+patch at:
+    delta: here() - at
+    w: a64_get32(at)
+    opc: band(bshr(w, 26), 63)
+    if opc is 5
+        a64_patch26(at, w, delta)
+        return 0
+    if opc is 37
+        a64_patch26(at, w, delta)
+        return 0
+    top: band(bshr(w, 24), 255)
+    if top is 84 or top is 180 or top is 181
+        a64_patch19(at, w, delta)
+        return 0
+    return 0
+a64_patch26 at w delta:
+    w2: band(w, 4227858432) + band(bshr(delta, 2), 67108863)
+    a64_put32(at, w2)
+    return 0
+a64_patch19 at w delta:
+    w2: band(w, 4278190080) + band(bshr(delta, 2), 524287) * 32 + band(w, 31)
+    a64_put32(at, w2)
+    return 0
+
+# ---------- VM: accumulator / arg moves ----------
+a64_rax_imm n:
+    a64_num_x(0, n)
+    return 0
+rax_wide n:
+    a64_num_x(0, n)
+    return 0
+rdi_imm n:
+    a64_num_x(1, n)
+    return 0
+rsi_imm n:
+    a64_num_x(2, n)
+    return 0
+rcx_imm n:
+    a64_num_x(4, n)
+    return 0
+mov_rdi_rax:
+    emit4(a64_mov_reg(1, 0))
+    return 0
+mov_rax_rdi:
+    emit4(a64_mov_reg(0, 1))
+    return 0
+mov_rsi_rax:
+    emit4(a64_mov_reg(2, 0))
+    return 0
+mov_rax_rsi:
+    emit4(a64_mov_reg(0, 2))
+    return 0
+mov_rcx_rax:
+    emit4(a64_mov_reg(4, 0))
+    return 0
+mov_rcx_rsi:
+    emit4(a64_mov_reg(4, 2))
+    return 0
+mov_rcx_rdx:
+    emit4(a64_mov_reg(4, 3))
+    return 0
+mov_rax_rcx:
+    emit4(a64_mov_reg(0, 4))
+    return 0
+xor_rax:
+    emit4(a64_eor_reg(0, 0, 0))
+    return 0
+test_rax:
+    emit4(a64_cmp_imm(0, 0))
+    return 0
+cmp_rax_rcx:
+    emit4(a64_cmp_reg(0, 4))
+    return 0
+cmp_rax_reg rm:
+    emit4(a64_cmp_reg(0, rm))
+    return 0
+cmp_rax_imm n:
+    if n > -1
+        if n < 4096
+            emit4(a64_cmp_imm(0, n))
+            return 0
+    a64_num_x(9, n)
+    emit4(a64_cmp_reg(0, 9))
+    return 0
+cmp_reg_imm rn n:
+    if n > -1
+        if n < 4096
+            emit4(a64_cmp_imm(rn, n))
+            return 0
+    a64_num_x(9, n)
+    emit4(a64_cmp_reg(rn, 9))
+    return 0
+cmp_reg_reg rn rm:
+    emit4(a64_cmp_reg(rn, rm))
+    return 0
+push_rax:
+    emit4(a64_sub_imm(31, 31, 16))
+    emit4(a64_str_x(0, 31, 0))
+    return 0
+pop_rax:
+    emit4(a64_ldr_x(0, 31, 0))
+    emit4(a64_add_imm(31, 31, 16))
+    return 0
+pop_rcx:
+    emit4(a64_ldr_x(4, 31, 0))
+    emit4(a64_add_imm(31, 31, 16))
+    return 0
+# arm64 branch patcher with an explicit delta (the x86 put(at,n)
+# protocol translated to AArch64): B/BL take imm26, B.cond/CBZ/CBNZ
+# take imm19; both wrap two's-complement so backward deltas work.
+a64_putrel at d:
+    w: a64_get32(at)
+    opc: band(bshr(w, 26), 63)
+    if opc is 5
+        a64_put32(at, band(w, 4227858432) + band(bshr(d, 2), 67108863))
+        return 0
+    if opc is 37
+        a64_put32(at, band(w, 4227858432) + band(bshr(d, 2), 67108863))
+        return 0
+    top: band(bshr(w, 24), 255)
+    if top is 84
+        a64_put32(at, band(w, 4278190080) + band(bshr(d, 2), 524287) * 32 + band(w, 31))
+        return 0
+    if top is 180
+        a64_put32(at, band(w, 4278190080) + band(bshr(d, 2), 524287) * 32 + band(w, 31))
+        return 0
+    if top is 181
+        a64_put32(at, band(w, 4278190080) + band(bshr(d, 2), 524287) * 32 + band(w, 31))
+        return 0
+    return 0
+# Block close: the x86 popblk protocol (while/forever/repeat/try/else
+# resolution, leave patches, and the bk/bi stack pop) with arm64 branch
+# emission. The x86 dec-rax in the repeat tail is a plain sub here
+# (its flags are not read by the loop's exit branch).
+popblk:
+    cp_gen: cp_gen + 1
+    last: _sov_list_len(bk) - 1
+    k: peek_i64(bk, 16 + last * 8)
+    kid: intern_kid(k)
+    if kid is kid_while
+        st: peek_i64(bs, 16 + last * 8)
+        thread_tail(here())
+        wcond: peek_i64(bw, 16 + last * 8)
+        tt: here()
+        zb: syntax_loop_fuse(last, wcond, 0)
+        if zb is 0 - 1
+            expr(wcond)
+            test_rax()
+            zb: jnz()
+        a64_putrel(zb, st - zb)
+        zt: peek_i64(bj, 16 + last * 8)
+        if zb < 0
+            print "PN2062"
+        a64_putrel(zt, tt - zt)
+        lx: peek_i64(bx, 16 + last * 8)
+        lxi: 0
+        as long as lxi < _sov_list_len(lx)
+            patch(peek_i64(lx, 16 + lxi * 8))
+            lxi: lxi + 1
+        if zt < 0
+            print "PN2063"
+    if not
+        if kid is kid_forever
+            st: peek_i64(bs, 16 + last * 8)
+            at: jmp()
+            a64_putrel(at, st - at)
+            lx: peek_i64(bx, 16 + last * 8)
+            lxi: 0
+            as long as lxi < _sov_list_len(lx)
+                patch(peek_i64(lx, 16 + lxi * 8))
+                lxi: lxi + 1
+            if at < 0
+                print "PN2065"
+        if not
+            if kid is kid_repeat
+                rs: peek_i64(br, 16 + last * 8)
+                load_loc(rs)
+                emit4(a64_sub_imm(0, 0, 1))
+                store_loc(rs)
+                st: peek_i64(bs, 16 + last * 8)
+                at: jmp()
+                a64_putrel(at, st - at)
+                bz2: peek_i64(bj, 16 + last * 8)
+                if bz2 > 0 - 1
+                    patch(bz2)
+                lx: peek_i64(bx, 16 + last * 8)
+                lxi: 0
+                lxi_ln: _sov_list_len(lx)
+                as long as lxi < lxi_ln
+                    patch(peek_i64(lx, 16 + lxi * 8))
+                    lxi: lxi + 1
+            if not
+                if kid is kid_try
+                    tb2: peek_i64(bs, 16 + last * 8)
+                    if tb2 is 0
+                        print "Error: try needs an except"
+                        had_err: 1
+                    if not
+                        patch(tb2)
+                if not
+                    if kid is kid_except
+                        skipme: 0
+                    if not
+                        z: peek_i64(bj, 16 + last * 8)
+                        if z > 0 - 1
+                            patch(z)
+                    je: peek_i64(be, 16 + last * 8)
+                    ji: 0
+                ji_ln: _sov_list_len(je)
+                as long as ji < ji_ln
+                    if kid is not kid_try
+                        if kid is not kid_except
+                            sk_pos: _sov_list_add(sk_pos, peek_i64(je, 16 + ji * 8))
+                            sk_to: _sov_list_add(sk_to, here())
+                    patch(peek_i64(je, 16 + ji * 8))
+                    ji: ji + 1
+    poke_i64(bk, 8, last)
+    poke_i64(bi, 8, last)
+    poke_i64(bj, 8, last)
+    poke_i64(bs, 8, last)
+    poke_i64(be, 8, last)
+    poke_i64(br, 8, last)
+    poke_i64(bx, 8, last)
+    poke_i64(bw, 8, last)
+    br_depth: br_depth - 1
+    return 0
+jmp:
+    emit4(a64_b0())
+    return here() - 4
+jz:
+    emit4(a64_bcond0(0))
+    return here() - 4
+jnz:
+    emit4(a64_bcond0(1))
+    return here() - 4
+jne:
+    emit4(a64_bcond0(1))
+    return here() - 4
+je:
+    emit4(a64_bcond0(0))
+    return here() - 4
+jb:
+    emit4(a64_bcond0(3))
+    return here() - 4
+jae:
+    emit4(a64_bcond0(2))
+    return here() - 4
+jg:
+    emit4(a64_bcond0(12))
+    return here() - 4
+jge:
+    emit4(a64_bcond0(10))
+    return here() - 4
+jl:
+    emit4(a64_bcond0(11))
+    return here() - 4
+jle:
+    emit4(a64_bcond0(13))
+    return here() - 4
+jnp:
+    emit4(a64_bcond0(0))
+    return here() - 4
+j_abv:
+    emit4(a64_bcond0(8))
+    return here() - 4
+j_par:
+    emit4(a64_bcond0(8))
+    return here() - 4
+ret:
+    emit4(a64_ret())
+    return 0
+
+# ---------- local slot machinery (all locals in the x28 frame) ----------
+lsh_reset:
+    a64_lv_at: _sov_list_new()
+    a64_lv_kind: _sov_list_new()
+    a64_lv_val: _sov_list_new()
+    return 0
+lsha2 name:
+    i: list_find(locals, name)
+    if i > -1 
+         return i
+    locals: _sov_list_add(locals, name)
+    return _sov_list_len(locals) - 1
+# lookup-only: -1 when the name is not a local of this function
+# (the x86 lshf2 contract the decision trees depend on)
+lshf2 name:
+    return list_find(locals, name)
+lsh_add2 name:
+    i: list_find(locals, name)
+    if i > -1 
+         return i
+    locals: _sov_list_add(locals, name)
+    return _sov_list_len(locals) - 1
+slot name:
+    i: list_find(locals, name)
+    if i > -1 
+         return i
+    locals: _sov_list_add(locals, name)
+    return _sov_list_len(locals) - 1
+regslot2 name:
+    return 0 - 1
+peek_home name:
+    return 0 - 1
+homereg name:
+    return 0 - 1
+peek_rax_h h:
+    return 0 - 1
+peek_reg_h d i:
+    return 0
+fold_rax_h op h:
+    return 0
+fold_mem_h op d i:
+    return 0
+accadd_rax_h h:
+    return 0
+accadd_rcx_h h:
+    return 0
+store_rdx_h h:
+    return 0
+scaled_rdx x:
+    loadv(x)
+    return 0
+scaled_rsi x:
+    loadv(x)
+    return 0
+loadv_rcx name:
+    cflush(name)
+    i: lshf2(name)
+    if i > 0 - 1
+        emit4(a64_ldr_x(4, 28, i * 8))
+        return 0
+    a64_gaddr(name)
+    emit4(a64_ldr_x(4, 9, 0))
+    return 0
+loadv_rdi name:
+    cflush(name)
+    i: lshf2(name)
+    if i > 0 - 1
+        emit4(a64_ldr_x(1, 28, i * 8))
+        return 0
+    a64_gaddr(name)
+    emit4(a64_ldr_x(1, 9, 0))
+    return 0
+loadv_rsi name:
+    cflush(name)
+    i: lshf2(name)
+    if i > 0 - 1
+        emit4(a64_ldr_x(2, 28, i * 8))
+        return 0
+    a64_gaddr(name)
+    emit4(a64_ldr_x(2, 9, 0))
+    return 0
+loadv_rdx name:
+    cflush(name)
+    i: lshf2(name)
+    if i > 0 - 1
+        emit4(a64_ldr_x(3, 28, i * 8))
+        return 0
+    a64_gaddr(name)
+    emit4(a64_ldr_x(3, 9, 0))
+    return 0
+loadv name:
+    if peek_byte(name, 0) is 98
+        if word_id(name) is kid_blank
+            rax_str("")
+            return 0
+    fl_x5: fl_expand(name)
+    if peek_byte(fl_x5, 0) is not 0
+        dummy: expr(fl_x5)
+        return 0
+    cflush(name)
+    i: lshf2(name)
+    if i > 0 - 1
+        load_loc(i)
+        return 0
+    g: gn_lookup(name)
+    if g > 0 - 1
+        load_glob(name)
+        return 0
+    print "Error: undeclared name"
+    _sov_print(name)
+    err_where()
+    had_err: 1
+    xor_rax()
+    return 0
+storev name:
+    ci: cn_lookup(name)
+    if ci > 0 - 1
+        cemt: _sov_list_set(cemt, ci, 1)
+    i: lshf2(name)
+    if i > 0 - 1
+        store_loc(i)
+        return 0
+    g: gn_lookup(name)
+    if g > 0 - 1
+        store_glob(name)
+        return 0
+    store_loc(slot(name))
+    return 0
+load_loc i:
+    emit4(a64_ldr_x(0, 28, i * 8))
+    return 0
+store_loc i:
+    emit4(a64_str_x(0, 28, i * 8))
+    return 0
+mov_rcx_reg rm:
+    emit4(a64_mov_reg(4, rm))
+    return 0
+mov_rax_mem name:
+    loadv(name)
+    return 0
+mov_rax_rcx:
+    emit4(a64_mov_reg(0, 4))
+    return 0
+add_rax_rcx:
+    a64_arith_add(4)
+    return 0
+add_rax_reg rm:
+    a64_arith_add(rm)
+    return 0
+sub_rax_reg rm:
+    a64_arith_sub(rm)
+    return 0
+sub_rax_rcx:
+    a64_arith_sub(4)
+    return 0
+and_rax_reg rm:
+    emit4(a64_and_reg(0, 0, rm))
+    return 0
+or_rax_reg rm:
+    emit4(a64_or_reg(0, 0, rm))
+    return 0
+xor_rax_reg rm:
+    emit4(a64_eor_reg(0, 0, rm))
+    return 0
+idiv_reg sl:
+    # sl is a register number (the operand register); x0 = x0 / x(sl)
+    emit4(a64_sdiv(0, 0, sl))
+    return 0
+imod_reg sl:
+    # x0 = x0 % x(sl): n rides x10, quotient x0, remainder = n - q*d
+    emit4(a64_mov_reg(10, 0))
+    emit4(a64_sdiv(0, 10, sl))
+    emit4(a64_msub(0, 0, sl, 10))
+    return 0
+imul_rax_rcx:
+    a64_arith_mul(4)
+    return 0
+imul_rax_reg sl:
+    a64_arith_mul(sl)
+    return 0
+imul_rax_reg_imm sl vv:
+    emit4(a64_mov_reg(0, sl))
+    a64_num_x(9, vv)
+    a64_arith_mul(9)
+    return 0
+imul_rax_reg_imm_a sl vv:
+    loadv(sl)
+    a64_num_x(9, vv)
+    emit4(a64_madd(0, 0, 9, 31))
+    return 0
+add_imm dest n:
+    loadv(dest)
+    a64_num_x(9, n)
+    emit4(a64_add_reg(0, 0, 9))
+    storev(dest)
+    return 0
+add_into dest src:
+    loadv(src)
+    push_rax()
+    loadv(dest)
+    pop_rcx()
+    add_rax_rcx()
+    storev(dest)
+    return 0
+add_rax_slot sl:
+    emit4(a64_ldr_x(9, 28, sl * 8))
+    emit4(a64_add_reg(0, 0, 9))
+    return 0
+add_rax_mem sl:
+    emit4(a64_ldr_x(9, 28, sl * 8))
+    emit4(a64_add_reg(0, 0, 9))
+    return 0
+sub_into dest src:
+    loadv(src)
+    push_rax()
+    loadv(dest)
+    pop_rcx()
+    sub_rax_rcx()
+    storev(dest)
+    return 0
+sub_rax_slot sl:
+    emit4(a64_ldr_x(9, 28, sl * 8))
+    emit4(a64_sub_reg(0, 0, 9))
+    return 0
+arith_imm op v:
+    # The expression walker expects 0 on emitted success, -1 on fallback.
+    if _sov_str_eq(op, "+") is 1 or _sov_str_eq(op, "wrap_add") is 1
+        a64_num_x(9, v)
+        emit4(a64_add_reg(0, 0, 9))
+        return 0
+    if _sov_str_eq(op, "-") is 1 or _sov_str_eq(op, "wrap_sub") is 1
+        a64_num_x(9, v)
+        emit4(a64_sub_reg(0, 0, 9))
+        return 0
+    return 0 - 1
+inc_var name:
+    loadv(name)
+    emit4(a64_add_imm(0, 0, 1))
+    storev(name)
+    return 0
+dec_var name:
+    loadv(name)
+    emit4(a64_sub_imm(0, 0, 1))
+    storev(name)
+    return 0
+align32:
+    return 0
+emit_lea_rax sl disp:
+    load_loc(sl)
+    a64_num_x(9, disp)
+    emit4(a64_add_reg(0, 0, 9))
+    return 0
+emit_lea_rax2 sl disp:
+    load_loc(sl)
+    a64_num_x(9, disp)
+    emit4(a64_add_reg(0, 0, 9))
+    return 0
+emit_lea_arg ai sl disp:
+    emit4(a64_ldr_x(ai + 1, 28, sl * 8))
+    a64_num_x(9, disp)
+    emit4(a64_add_reg(ai + 1, ai + 1, 9))
+    return 0
+emit_lea_rdi_xs sl disp:
+    emit4(a64_ldr_x(1, 28, sl * 8))
+    a64_num_x(9, disp)
+    emit4(a64_add_reg(1, 1, 9))
+    return 0
+emit_lea_slot2p1 sd dd:
+    load_loc(sd)
+    a64_num_x(9, 2)
+    emit4(a64_madd(0, 0, 9, 31))
+    emit4(a64_add_imm(0, 0, 1))
+    store_loc(dd)
+    return 0
+emit_mov_slot a b:
+    emit4(a64_ldr_x(9, 28, a * 8))
+    emit4(a64_str_x(9, 28, b * 8))
+    return 0
+emit_movzx_rax_bi bs i2:
+    emit4(a64_ldr_x(9, 28, bs * 8))
+    emit4(a64_ldr_x(10, 28, i2 * 8))
+    emit4(a64_add_reg(9, 9, 10))
+    emit4(a64_ldrb_w(0, 9, 0))
+    return 0
+# ---------- function frame: prolog / leave / restores ----------
+a64_lv_at: 0
+a64_lv_kind: 0
+a64_lv_val: 0
+a64_lv_reset:
+    a64_lv_at: _sov_list_new()
+    a64_lv_kind: _sov_list_new()
+    a64_lv_val: _sov_list_new()
+    return 0
+a64_lv_add kind val:
+    a64_lv_at: _sov_list_add(a64_lv_at, here() - 4)
+    a64_lv_kind: _sov_list_add(a64_lv_kind, kind)
+    a64_lv_val: _sov_list_add(a64_lv_val, val)
+    return 0
+prolog:
+    emit4(a64_sub_imm(31, 31, 16))
+    emit4(a64_str_x(29, 31, 0))
+    emit4(a64_str_x(30, 31, 8))
+    emit4(a64_sub_imm(31, 31, 16))
+    emit4(a64_str_x(19, 31, 0))
+    emit4(a64_str_x(20, 31, 8))
+    emit4(a64_sub_imm(31, 31, 16))
+    emit4(a64_str_x(21, 31, 0))
+    emit4(a64_str_x(22, 31, 8))
+    emit4(a64_sub_imm(31, 31, 16))
+    emit4(a64_str_x(23, 31, 0))
+    emit4(a64_str_x(28, 31, 8))
+    emit4(a64_sub_imm(31, 31, 0) + 4194304)
+    emit4(a64_sub_imm(31, 31, 0))
+    pro_at: here() - 4
+    br_at: _sov_list_add(br_at, pro_at)
+    br_pv: _sov_list_add(br_pv, pad_ver)
+    br_id: _sov_list_add(br_id, pro_at)
+    br_st: _sov_list_add(br_st, 0)
+    emit4(a64_mov_reg(28, 31))
+    return 0
+restores:
+    emit4(a64_ldr_x(19, 28, 0))
+    a64_lv_add(1, 32)
+    emit4(a64_ldr_x(20, 28, 0))
+    a64_lv_add(1, 40)
+    emit4(a64_ldr_x(21, 28, 0))
+    a64_lv_add(1, 16)
+    emit4(a64_ldr_x(22, 28, 0))
+    a64_lv_add(1, 24)
+    emit4(a64_ldr_x(23, 28, 0))
+    a64_lv_add(1, 0)
+    emit4(a64_ldr_x(29, 28, 0))
+    a64_lv_add(1, 48)
+    emit4(a64_ldr_x(30, 28, 0))
+    a64_lv_add(1, 56)
+    emit4(a64_add_imm(31, 28, 0))
+    a64_lv_add(3, 64)
+    emit4(a64_add_imm(31, 31, 0) + 4194304)
+    a64_lv_add(4, 64)
+    emit4(a64_ldr_x(28, 28, 0))
+    a64_lv_add(1, 8)
+    return 0
+leave:
+    restores()
+    return 0
+copyargs n:
+    i: 0
+    as long as i < n
+        if i < 7
+            emit4(a64_str_x(i + 1, 28, i * 8))
+        i: i + 1
+    return 0
+frame_wipe:
+    emit4(a64_reg_movz(9, 0, 0))
+    fw_a: here()
+    a64_lv_add(2, 0)
+    br_at: _sov_list_add(br_at, fw_a)
+    br_pv: _sov_list_add(br_pv, pad_ver)
+    br_id: _sov_list_add(br_id, fw_a)
+    br_st: _sov_list_add(br_st, 0)
+    emit4(a64_add_reg(9, 28, 9))
+    emit4(a64_mov_reg(10, 28))
+    fw_loop: here()
+    emit4(a64_cmp_reg(10, 9))
+    emit4(a64_bcond0(2))
+    fw_done: here() - 4
+    emit4(a64_str_x(31, 10, 0))
+    emit4(a64_add_imm(10, 10, 8))
+    emit4(a64_b0())
+    fw_back: here() - 4
+    a64_patch26(fw_back, a64_get32(fw_back), fw_loop - fw_back)
+    patch(fw_done)
+    return 0
+emit_stack_wipe:
+    frame_wipe()
+    return 0
+
+# ---------- canary ----------
+canary_store:
+    can_used: 1
+    a64_gaddr("g_canary")
+    emit4(a64_ldr_x(9, 9, 0))
+    emit4(a64_str_x(9, 28, 0))
+    cst2: here() - 4
+    cd_at: _sov_list_add(cd_at, cst2)
+    br_at: _sov_list_add(br_at, cst2)
+    br_pv: _sov_list_add(br_pv, pad_ver)
+    br_id: _sov_list_add(br_id, cst2)
+    br_st: _sov_list_add(br_st, 0)
+    return 0
+canary_check:
+    can_used: 1
+    a64_gaddr("g_canary")
+    emit4(a64_ldr_x(9, 9, 0))
+    emit4(a64_ldr_x(10, 28, 0))
+    cat2: here() - 4
+    cd_at: _sov_list_add(cd_at, cat2)
+    br_at: _sov_list_add(br_at, cat2)
+    br_pv: _sov_list_add(br_pv, pad_ver)
+    br_id: _sov_list_add(br_id, cat2)
+    br_st: _sov_list_add(br_st, 0)
+    emit4(a64_cmp_reg(9, 10))
+    emit4(a64_bcond0(1))
+    cat3: here() - 4
+    addp(cat3, "rel", "_sov_canary_fail")
+    return 0
+canary_die:
+    a64_num_x(0, 101)
+    emit_sys_num(60)
+    emit_sys_do()
+    return 0
+emit_canary_fail:
+    # Register the output program's canary-fail handler and emit it
+    # inline: write "stack\n" to stdout, exit 101 (mirrors the x86
+    # emit_canary_fail + canary_die pair).
+    fn_names: _sov_list_add(fn_names, "_sov_canary_fail")
+    fn_offs: _sov_list_add(fn_offs, here())
+    emit_write_lit("stack\n")
+    canary_die()
+    return 0
+emit_canary_seed:
+    return 0
+emit_crash_handler:
+    return 0
+emit_crash_install:
+    return 0
+
+# ---------- syscalls ----------
+sysc:
+    emit4(a64_svc())
+    return 0
+sysc_raw:
+    emit4(a64_svc())
+    return 0
+a64_mapsys n:
+    if n is 0 
+         return 63
+    if n is 1 
+         return 64
+    if n is 2 
+         return 56
+    if n is 3 
+         return 57
+    if n is 8 
+         return 62
+    if n is 9 
+         return 222
+    if n is 10 
+         return 226
+    if n is 11 
+         return 215
+    if n is 12 
+         return 214
+    if n is 13 
+         return 134
+    if n is 16 
+         return 29
+    if n is 23 
+         return 101
+    if n is 28 
+         return 233
+    if n is 33 
+         return 23
+    if n is 39 
+         return 172
+    if n is 57 
+         return 220
+    if n is 59 
+         return 221
+    if n is 60 
+         return 93
+    if n is 61 
+         return 260
+    if n is 80 
+         return 80
+    if n is 202 
+         return 98
+    if n is 218 
+         return 96
+    if n is 228 
+         return 113
+    if n is 257 
+         return 56
+    if n is 318 
+         return 278
+    return n
+emit_sys_num n:
+    a64_num_x(8, a64_mapsys(n))
+    return 0
+emit_sys_do:
+    sysc()
+    return 0
+emit_sys_exit:
+    emit_sys_num(93)
+    emit_sys_do()
+    return 0
+emit_nodump:
+    a64_num_x(0, 4)
+    a64_num_x(1, 0)
+    emit_sys_num(167)
+    emit_sys_do()
+    return 0
+emit_mmap:
+    win_rare()
+    a64_num_x(0, 0)
+    a64_num_x(1, mmap_sz)
+    a64_num_x(2, 3)
+    a64_num_x(3, 34)
+    a64_num_x(4, 0 - 1)
+    a64_num_x(5, 0)
+    emit_sys_num(9)
+    emit_sys_do()
+    return 0
+emit_mmap_k n:
+    a64_num_x(0, 0)
+    a64_num_x(1, n)
+    a64_num_x(2, 3)
+    a64_num_x(3, 34)
+    a64_num_x(4, 0 - 1)
+    a64_num_x(5, 0)
+    emit_sys_num(9)
+    emit_sys_do()
+    return 0
+# ---------- globals / strings ----------
+a64_gaddr name:
+    if gn_lookup(name) is 0 - 1
+        glob_names: _sov_list_add(glob_names, name)
+    emit4(a64_adrp0(9))
+    ga: here() - 4
+    emit4(a64_add_imm(9, 9, 0))
+    addp(ga, "a64gl", name)
+    return 0
+load_glob name:
+    a64_gaddr(name)
+    emit4(a64_ldr_x(0, 9, 0))
+    return 0
+store_glob name:
+    a64_gaddr(name)
+    emit4(a64_str_x(0, 9, 0))
+    return 0
+rax_str text:
+    off: par_intern(text)
+    emit4(a64_adrp0(0))
+    sa: here() - 4
+    emit4(a64_add_imm(0, 0, 0))
+    addp(sa, "a64st", off)
+    return 0
+emit_write_lit txt:
+    # Inline stdout write of a string literal (the x86 backend's
+    # print-literal fast path; the arm64 runtime splice handles the rest).
+    n: length(txt)
+    off: intern_nz(txt)
+    emit4(a64_adrp0(1))
+    ta: here() - 4
+    emit4(a64_add_imm(1, 1, 0))
+    addp(ta, "a64st", off)
+    a64_num_x(0, 1)
+    a64_num_x(2, n)
+    emit_sys_num(1)
+    emit_sys_do()
+    return 0
+
+# ---------- calls ----------
+calln name:
+    if cp_ok is 1
+        cp_kill: 1
+    cflush_globs()
+    emit4(a64_bl0())
+    at: here() - 4
+    addp(at, "rel", name)
+    return 0
+
+# ---------- runtime helper registration (no inline stubs on arm64) ----------
+emit_alloc:
+    if used_al is 1
+        if gn_lookup("heap_ptr") is 0 - 1
+            glob_names: _sov_list_add(glob_names, "heap_ptr")
+        if gn_lookup("heap_end") is 0 - 1
+            glob_names: _sov_list_add(glob_names, "heap_end")
+    return 0
+emit_strlen:
+    used_sl: 1
+    return 0
+emit_streq:
+    used_eq: 1
+    return 0
+emit_print:
+    used_pr: 1
+    return 0
+emit_print_int_stub:
+    return 0
+emit_trap_stub:
+    # Register the output program's overflow trap and emit it inline:
+    # write "trap\n" to stdout, exit 1 (mirrors the x86 leave() stub).
+    fn_names: _sov_list_add(fn_names, "_sov_trap")
+    fn_offs: _sov_list_add(fn_offs, here())
+    emit_write_lit("trap\n")
+    a64_num_x(0, 1)
+    emit_sys_num(60)
+    emit_sys_do()
+    return 0
+emit_fib_iter:
+    return 0
+emit_used:
+    if used_al is 1
+        if gn_lookup("heap_ptr") is 0 - 1
+            glob_names: _sov_list_add(glob_names, "heap_ptr")
+        emit_alloc()
+    if used_pr is 1
+        used_sl: 1
+    return 0
+
+mov_rdx_rax:
+    emit4(a64_mov_reg(3, 0))
+    return 0
+mov_r8_rax:
+    emit4(a64_mov_reg(5, 0))
+    return 0
+mov_r9_rax:
+    emit4(a64_mov_reg(6, 0))
+    return 0
+xor_rax_one:
+    emit4(a64_reg_movz(9, 1, 0))
+    emit4(a64_eor_reg(0, 0, 9))
+    return 0
+imul_rax_rax:
+    emit4(a64_madd(0, 0, 0, 31))
+    return 0
+emit_op_k oid:
+    if oid is kid_opadd
+        a64_arith_add(4)
+        chk_ov()
+        return 0
+    if oid is kid_opsub
+        a64_arith_sub(4)
+        chk_ov()
+        return 0
+    if oid is kid_opmul
+        a64_arith_mul(4)
+        chk_ov()
+        return 0
+    if oid is kid_opdiv
+        chk_zrcx()
+        chk_div_overflow(-1)
+        emit4(a64_sdiv(0, 0, 4))
+        return 0
+    if oid is kid_opmod
+        chk_zrcx()
+        chk_div_overflow(-1)
+        emit4(a64_sdiv(9, 0, 4))
+        emit4(a64_msub(0, 9, 4, 0))
+        return 0
+    if oid is kid_opband
+        emit4(a64_and_reg(0, 0, 4))
+        return 0
+    if oid is kid_opbor
+        emit4(a64_or_reg(0, 0, 4))
+        return 0
+    if oid is kid_opbxor
+        emit4(a64_eor_reg(0, 0, 4))
+        return 0
+    if oid is kid_opbshl
+        emit4(2596544512)
+        return 0
+    if oid is kid_opbshr
+        emit4(2596545536)
+        return 0
+    if oid is kid_opbsar
+        emit4(2596546560)
+        return 0
+    if oid is kid_opwadd
+        a64_arith_add(4)
+        return 0
+    if oid is kid_opwsub
+        a64_arith_sub(4)
+        return 0
+    if oid is kid_opwmul
+        a64_arith_mul(4)
+        return 0
+    cmp_rax_rcx()
+    setcc_k(oid)
+    return 0
+setcc_k oid:
+    inv: 0
+    if oid is kid_opeq 
+         inv: 1
+    if oid is kid_opne 
+         inv: 0
+    if oid is kid_oplt 
+         inv: 10
+    if oid is kid_ople 
+         inv: 12
+    if oid is kid_opgt 
+         inv: 13
+    if oid is kid_opge 
+         inv: 11
+    emit4(a64_bcond0(inv))
+    b1: here() - 4
+    emit4(a64_reg_movz(0, 1, 0))
+    emit4(a64_b0())
+    b2: here() - 4
+    patch(b1)
+    emit4(a64_reg_movz(0, 0, 0))
+    patch(b2)
+    return 0
+chk_ov:
+    if a64_check_current is 0 
+         return 0
+    if opt_nochk is 1 
+         return 0
+    used_tr: 1
+    cond: 6
+    if a64_ov_mode is 1 
+         cond: 1
+    emit4(a64_bcond0(cond))
+    addp(here() - 4, "rel", "_sov_trap")
+    return 0
+chk_zrcx:
+    if a64_check_current is 0
+        return 0
+    used_tr: 1
+    emit4(a64_cmp_imm(4, 0))
+    emit4(a64_bcond0(0))
+    at: here() - 4
+    addp(at, "rel", "_sov_trap")
+    return 0
+chk_zreg r:
+    if a64_check_current is 0
+        return 0
+    used_tr: 1
+    emit4(a64_cmp_imm(r, 0))
+    emit4(a64_bcond0(0))
+    at: here() - 4
+    addp(at, "rel", "_sov_trap")
+    return 0
+chk_div_overflow r:
+    if a64_check_current is 0 
+         return 0
+    if opt_nochk is 1 
+         return 0
+    used_tr: 1
+    divisor: r
+    if divisor < 0 
+         divisor: 4
+    a64_num_x(11, -9223372036854775808)
+    emit4(a64_cmp_reg(0, 11))
+    safe: jne()
+    a64_num_x(12, -1)
+    emit4(a64_cmp_reg(divisor, 12))
+    emit4(a64_bcond0(0))
+    addp(here() - 4, "rel", "_sov_trap")
+    patch(safe)
+    return 0
+chk_mem extra:
+    if has_vm is 1 
+         return 0
+    if a64_check_current is 0 
+         return 0
+    if opt_nochk is 1 
+         return 0
+    used_tr: 1
+    emit4(a64_cbz0(1))
+    addp(here() - 4, "rel", "_sov_trap")
+    emit4(a64_sub_imm(11, 1, 8))
+    emit4(a64_ldr_x(11, 11, 0))
+    emit4(a64_cmp_reg(11, 2))
+    emit4(a64_bcond0(9))
+    addp(here() - 4, "rel", "_sov_trap")
+    if extra > 1
+        emit4(a64_sub_reg(11, 11, 2))
+        emit4(a64_cmp_imm(11, extra))
+        emit4(a64_bcond0(3))
+        addp(here() - 4, "rel", "_sov_trap")
+    return 0
+emit n:
+    ocput(band(n, 255))
+    return 0
+
+# ---------- arm64 expression-lowering rewrites (grafted over the x86
+# memory-operand forms by tools/build_arm64_port.py) ----------
+a64_subs_imm rd rn imm:
+    return 4043309056 + band(imm, 4095) * 1024 + rn * 32 + rd
+
+emit_divmod_imm v ismod:
+    # x0 = x0 / v (ismod 0) or x0 % v (ismod 1). The x86 magic-multiply
+    # chain becomes plain SDIV/MSUB; the divisor is a small constant.
+    if ismod is 0
+        a64_num_x(9, v)
+        chk_zreg(9)
+        chk_div_overflow(9)
+        emit4(a64_sdiv(0, 0, 9))
+        return 0
+    emit4(a64_mov_reg(10, 0))
+    a64_num_x(9, v)
+    chk_zreg(9)
+    chk_div_overflow(9)
+    emit4(a64_sdiv(0, 10, 9))
+    emit4(a64_msub(0, 0, 9, 10))
+    return 0
+bin_regop_k oid sl:
+    # acc <op> register sl (sl an arm64 register number)
+    if oid is kid_opadd
+        add_rax_reg(sl)
+        chk_ov()
+        return 0
+    if oid is kid_opsub
+        sub_rax_reg(sl)
+        chk_ov()
+        return 0
+    if oid is kid_opmul
+        imul_rax_reg(sl)
+        chk_ov()
+        return 0
+    if oid is kid_opdiv
+        chk_zreg(sl)
+        chk_div_overflow(sl)
+        idiv_reg(sl)
+        return 0
+    if oid is kid_opmod
+        chk_zreg(sl)
+        chk_div_overflow(sl)
+        imod_reg(sl)
+        return 0
+    if oid is kid_opband
+        and_rax_reg(sl)
+        return 0
+    if oid is kid_opbor
+        or_rax_reg(sl)
+        return 0
+    if oid is kid_opbxor
+        xor_rax_reg(sl)
+        return 0
+    if oid is kid_opbshl
+        mov_rcx_reg(sl)
+        emit4(a64_lslv(0, 0, 4))
+        return 0
+    if oid is kid_opbshr
+        mov_rcx_reg(sl)
+        emit4(a64_lsrv(0, 0, 4))
+        return 0
+    if oid is kid_opbsar
+        mov_rcx_reg(sl)
+        emit4(a64_asrv(0, 0, 4))
+        return 0
+    if oid is kid_opwadd
+        add_rax_reg(sl)
+        return 0
+    if oid is kid_opwsub
+        sub_rax_reg(sl)
+        return 0
+    if oid is kid_opwmul
+        imul_rax_reg(sl)
+        return 0
+    cmp_rax_reg(sl)
+    setcc_k(oid)
+
+bin_memop_k oid name:
+    # acc <op> name where name is a frame local or a global: the x86
+    # one-instruction memory form becomes load-into-scratch + register
+    # operation. The accumulator never holds the operand.
+    sl: lshf2(name)
+    if sl > 0 - 1
+        emit4(a64_ldr_x(9, 28, sl * 8))
+    if not
+        a64_gaddr(name)
+        emit4(a64_ldr_x(9, 9, 0))
+    if oid is kid_opadd
+        a64_arith_add(9)
+        chk_ov()
+        return 1
+    if oid is kid_opsub
+        a64_arith_sub(9)
+        chk_ov()
+        return 1
+    if oid is kid_opmul
+        a64_arith_mul(9)
+        chk_ov()
+        return 1
+    if oid is kid_opwadd
+        a64_arith_add(9)
+        return 1
+    if oid is kid_opwsub
+        a64_arith_sub(9)
+        return 1
+    if oid is kid_opwmul
+        a64_arith_mul(9)
+        return 1
+    if oid is kid_opband
+        emit4(a64_and_reg(0, 0, 9))
+        return 1
+    if oid is kid_opbor
+        emit4(a64_or_reg(0, 0, 9))
+        return 1
+    if oid is kid_opbxor
+        emit4(a64_eor_reg(0, 0, 9))
+        return 1
+    emit4(a64_cmp_reg(0, 9))
+    setcc_k(oid)
+    return 1
+cflush name:
+    # Flush a pending deferred constant: locals get the value written
+    # into their frame slot through the scratch register (the x86 kit
+    # wrote the register home; the accumulator is never disturbed),
+    # globals take the accumulator materialization + store.
+    dhf_b: plog_str(4, name)
+    ci: cn_lookup(name)
+    if ci < 0
+        return
+    if peek_i64(cemt, 16 + ci * 8) is 1
+        return
+    vl: peek_i64(cvls, 16 + ci * 8)
+    cl: lshf2(name)
+    if cl > 0 - 1
+        a64_num_x(9, vl)
+        emit4(a64_str_x(9, 28, cl * 8))
+        cemt: _sov_list_set(cemt, ci, 1)
+        return
+    a64_rax_imm(vl)
+    cemt: _sov_list_set(cemt, ci, 1)
+    if lshf2(name) < 0
+        if gn_lookup(name) > 0 - 1
+            store_glob(name)
+    return
+
+cmp_reg_rax slot:
+    # flags from x(slot) - x0 (the x86 cmp reg, rax polarity)
+    emit4(a64_cmp_reg(slot, 0))
+    return 0
+
+emit_peek_rax:
+    # x0 = [x1 + x2*8] (mov rax, [rdi+rsi*8] mirror)
+    a64_num_x(10, 8)
+    emit4(a64_madd(9, 1, 2, 10))
+    emit4(a64_ldr_x(0, 9, 0))
+    return 0
+
+emit_mov_rcx_h h:
+    emit4(a64_mov_reg(4, h))
+    return 0
+
+# The x86 scaled/absolute memory-operand optimizations: declined on
+# arm64 (the generic expression path emits correct loads through the
+# peek_raw64 builtin in call_args), and the emitters below are safe
+# generic forms for any other caller.
+mem_scaled t:
+    return 0 - 1
+memabs_scaled t:
+    return 0 - 1
+
+a64_mem_addr i2 dp:
+    # x9 = x0 + x(i2)*8 + dp (the [rax + reg*scale + disp] mirror)
+    a64_num_x(10, 8)
+    emit4(a64_madd(9, 0, i2, 10))
+    if dp is not 0
+        emit4(a64_add_imm(9, 9, band(dp, 4095)))
+    return 0
+
+emit_rax_abs bs imm:
+    a64_num_x(9, imm)
+    if bs is 1
+        emit4(a64_ldrb_w(0, 9, 0))
+        return 0
+    if bs is 2
+        emit4(a64_ldrh_w(0, 9, 0))
+        return 0
+    emit4(a64_ldr_x(0, 9, 0))
+    return 0
+emit_rax_scaled bs i2 dp:
+    a64_mem_addr(i2, dp)
+    if bs is 1
+        emit4(a64_ldrb_w(0, 9, 0))
+        return 0
+    if bs is 2
+        emit4(a64_ldrh_w(0, 9, 0))
+        return 0
+    emit4(a64_ldr_x(0, 9, 0))
+    return 0
+emit_mov_rcx_scaled bs i2 dp:
+    a64_mem_addr(i2, dp)
+    emit4(a64_ldr_x(4, 9, 0))
+    return 0
+emit_scaled_reg bs i2 v dp:
+    a64_mem_addr(i2, dp)
+    emit4(a64_str_x(v, 9, 0))
+    return 0
+emit_store_abs bs vr imm:
+    a64_num_x(9, imm)
+    if bs is 1
+        emit4(a64_strb_w(vr, 9, 0))
+        return 0
+    if bs is 2
+        emit4(a64_strh_w(vr, 9, 0))
+        return 0
+    emit4(a64_str_x(vr, 9, 0))
+    return 0
+emit_store_abs_rax bs imm:
+    a64_num_x(9, imm)
+    if bs is 1
+        emit4(a64_strb_w(0, 9, 0))
+        return 0
+    if bs is 2
+        emit4(a64_strh_w(0, 9, 0))
+        return 0
+    emit4(a64_str_x(0, 9, 0))
+    return 0
+emit_store_scaled_rax bs i2 dp:
+    a64_mem_addr(i2, dp)
+    if bs is 1
+        emit4(a64_strb_w(0, 9, 0))
+        return 0
+    if bs is 2
+        emit4(a64_strh_w(0, 9, 0))
+        return 0
+    emit4(a64_str_x(0, 9, 0))
+    return 0
+
+bin_rslot name:
+    return 0 - 1
+thread_tail target:
+    return 0
+
+expr_call e en name argl is_spawn sx_ctree sx_cnode:
+    # Every argument is preserved on the stack while later operands run.
+    # Calls and global constant flushes may clobber the argument registers.
+    argc: _sov_list_len(argl)
+    ai: 0
+    as long as ai < argc
+        syntax_call_operand(sx_ctree, sx_cnode, ai, peek_i64(argl, 16 + ai * 8))
+        push_rax()
+        ai: ai + 1
+    if is_spawn is 1
+        if argc > 6
+            print "Error: spawn takes at most six values"
+            had_err: 1
+            return 0
+        a64_spawn(name, argc)
+        return 0
+    ca_nid: intern_kid(name)
+    call_args(name, argc, 0)
+    if nid_kat(intern_kid(name)) is 1 
+         return 1
+    return rp_type_of(name, argl, argc, 0)
+
+# Preserve the overflow result until chk_ov consumes it. Multiplication
+# compares the signed high half with the sign extension of its low half.
+# Preserve the overflow result until chk_ov consumes it. Multiplication
+# compares the signed high half with the sign extension of its low half.
+a64_ov_mode: 0
+a64_arith_add rm:
+    emit4(2868903936 + rm * 65536)
+    a64_ov_mode: 0
+    return 0
+a64_arith_sub rm:
+    emit4(3942645760 + rm * 65536)
+    a64_ov_mode: 0
+    return 0
+a64_arith_mul rm:
+    emit4(2604694538 + rm * 65536)
+    emit4(a64_madd(0, 0, rm, 31))
+    emit4(2474638347)
+    emit4(a64_cmp_reg(10, 11))
+    a64_ov_mode: 1
+    return 0
+do_print_times what nstr:
+    if gn_lookup("__pt_c") is -1
+        glob_names: _sov_list_add(glob_names, "__pt_c")
+        glob_names: _sov_list_add(glob_names, "__pt_i")
+    expr(nstr)
+    storev("__pt_c")
+    xor_rax()
+    storev("__pt_i")
+    st: here()
+    loadv("__pt_i")
+    push_rax()
+    loadv("__pt_c")
+    mov_rcx_rax()
+    pop_rax()
+    cmp_rax_rcx()
+    z: jge()
+    do_print_one(what)
+    inc_var("__pt_i")
+    jb2: jmp()
+    a64_putrel(jb2, st - jb2)
+    patch(z)
+    return 0
+
+a64_check_current: 0
+
+a64_spawn name argc:
+    ai: 0
+    as long as ai < 6
+        a64_num_x(ai + 2, 0)
+        ai: ai + 1
+    ai: argc
+    as long as ai > 0
+        emit4(a64_ldr_x(ai + 1, 31, (argc - ai) * 16))
+        ai: ai - 1
+    emit4(a64_add_imm(31, 31, argc * 16))
+    emit4(a64_adrp0(1))
+    at: here() - 4
+    emit4(a64_add_imm(1, 1, 0))
+    addp(at, "a64fn", name)
+    calln("_sov_thread_spawn")
+    return 0
+a64_atomic kind:
+    # Acquire/release exclusive operations are atomic on every ARMv8 CPU.
+    if kind is 3
+        emit4(3365927970)
+        emit4(a64_mov_reg(0, 2))
+        return 0
+    if kind is 4
+        emit4(3370122272)
+        return 0
+    lp: here()
+    emit4(3361733664)
+    if kind is 2
+        emit4(a64_cmp_reg(0, 2))
+        safe: jne()
+        emit4(3356228643)
+    if not
+        if kind is 5
+            emit4(a64_add_reg(10, 0, 2))
+            emit4(3356228650)
+        if not
+            emit4(3356228642)
+    emit4(a64_cmp_imm(11, 0))
+    again: jne()
+    a64_putrel(again, lp - again)
+    if kind is 2
+        patch(safe)
+        emit4(3573759839)
+    return 0
+
+a64_emit_abi_wrappers:
+    pn: _sov_list_len(patch_at)
+    pi: 0
+    as long as pi < pn
+        if peek_i64(patch_kind, 16 + pi * 8) is "a64fn"
+            nm: peek_i64(patch_val, 16 + pi * 8)
+            a64_abi_wrapper(nm)
+        pi: pi + 1
+    if a64_so_mode is 1
+        fi: 0
+        as long as fi < _sov_list_len(names)
+            if peek_i64(task_user, 16 + fi * 8) is 1
+                a64_abi_wrapper(peek_i64(names, 16 + fi * 8))
+            fi: fi + 1
+    return 0
+a64_source_unsafe: 0
+
+a64_so_mode: 0
+
+a64_abi_wrapper nm:
+    wn: join("__a64_abi_", nm)
+    if fn_lookup(wn) < 0
+        fn_names: _sov_list_add(fn_names, wn)
+        fn_offs: _sov_list_add(fn_offs, here())
+        # Shared-library callers supply argc/argv through the exported
+        # main ABI wrapper; they do not execute the ELF process entry stub.
+        if a64_so_mode is 1
+            if _sov_str_eq(nm, "main") is 1
+                if want_args is 1
+                    emit4(a64_adrp0(9))
+                    ga: here() - 4
+                    emit4(a64_add_imm(9, 9, 0))
+                    addp(ga, "a64gl", "g_argc")
+                    emit4(a64_str_x(0, 9, 0))
+                    emit4(a64_adrp0(9))
+                    gv: here() - 4
+                    emit4(a64_add_imm(9, 9, 0))
+                    addp(gv, "a64gl", "g_argv")
+                    emit4(a64_str_x(1, 9, 0))
+        ri: 7
+        as long as ri > 0
+            emit4(a64_mov_reg(ri, ri - 1))
+            ri: ri - 1
+        emit4(a64_b0())
+        addp(here() - 4, "rel", nm)
+    return 0

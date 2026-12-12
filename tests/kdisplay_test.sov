@@ -1,0 +1,52 @@
+# unsafe-module
+use kdisplay
+bad m:
+    print m
+main:
+    unsafe:
+        framebuffer: _sov_alloc(256) 
+         source: _sov_alloc(32)
+    if kdsp_mode_valid(8, 8, 32, 256) != 1 
+         bad('mode')
+    if kdsp_mode_valid(8, 8, 31, 256) != 0 
+         bad('unaligned pitch')
+    if kdsp_mode_valid(8, 8, 32, 255) != 0 
+         bad('short framebuffer')
+    i: 0 
+     as long as i < 8 
+         unsafe:
+             poke_raw32(source + i * 4, 0, 100 + i)
+        i: i + 1
+    unsafe:
+        _fixture_predicate_7: kdsp_span32(framebuffer, 8, 8, 0, 2, source, 8) != 8 
+    if _fixture_predicate_7
+         bad('span')
+    unsafe:
+        _fixture_predicate_3: peek_raw32(framebuffer + 64, 0) != 100 
+    if _fixture_predicate_3
+         bad('span first')
+    unsafe:
+        _fixture_predicate_4: peek_raw32(framebuffer + 92, 0) != 107 
+    if _fixture_predicate_4
+         bad('span last')
+    unsafe:
+        _fixture_predicate_8: kdsp_span32(framebuffer, 8, 8, 1, 2, source, 8) != 0 
+    if _fixture_predicate_8
+         bad('span overflow')
+    unsafe:
+        _fixture_predicate_1: kdsp_fill32(framebuffer, 8, 8, 2 + 3 * 65536, 3 + 2 * 65536, 305419896) != 6 
+    if _fixture_predicate_1
+         bad('fill')
+    unsafe:
+        _fixture_predicate_5: peek_raw32(framebuffer + 3 * 32 + 2 * 4, 0) != 305419896 
+    if _fixture_predicate_5
+         bad('fill first')
+    unsafe:
+        _fixture_predicate_6: peek_raw32(framebuffer + 4 * 32 + 4 * 4, 0) != 305419896 
+    if _fixture_predicate_6
+         bad('fill last')
+    unsafe:
+        _fixture_predicate_2: kdsp_fill32(framebuffer, 8, 8, 7 + 7 * 65536, 2 + 2 * 65536, 1) != 0 
+    if _fixture_predicate_2
+         bad('fill overflow')
+    print 'kdisplay OK'

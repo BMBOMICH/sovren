@@ -1,0 +1,66 @@
+use core/base
+# pad line so main is not first
+num_text n:
+    unsafe:
+        return as text _sov_num_text(n)
+u16_at p off:
+    unsafe:
+        a: peek_byte(p, off)
+        b: peek_byte(p, off + 1)
+        return a + b * 256
+u32_at p off:
+    unsafe:
+        a: peek_byte(p, off)
+        b: peek_byte(p, off + 1)
+        c: peek_byte(p, off + 2)
+        d: peek_byte(p, off + 3)
+        return a + b * 256 + c * 65536 + d * 16777216
+poke_u16 p off v:
+    unsafe:
+        poke_byte(p, off, v % 256)
+        poke_byte(p, off + 1, (v / 256) % 256)
+        return v
+poke_u32 p off v:
+    unsafe:
+        poke_byte(p, off, v % 256)
+        v: v / 256
+        poke_byte(p, off + 1, v % 256)
+        v: v / 256
+        poke_byte(p, off + 2, v % 256)
+        v: v / 256
+        poke_byte(p, off + 3, v % 256)
+        return 1
+htons v:
+    unsafe:
+        return (v % 256) * 256 + (v / 256)
+
+# Format into caller-owned storage (including the terminator), returning the
+# byte length or -1 for insufficient capacity. No heap allocation or cache.
+# The negative-domain division also represents INT64_MIN without negating it.
+num_text_into destination capacity n:
+    unsafe:
+        if capacity <= 0
+            return 0 - 1
+        x: n
+        if x > 0
+            x: 0 - x
+        end: capacity - 1
+        position: end
+        poke_byte(destination, end, 0)
+        as long as 1
+            if position <= 0
+                return 0 - 1
+            digit: 0 - (x % 10)
+            position: position - 1
+            poke_byte(destination, position, 48 + digit)
+            x: x / 10
+            if x is 0
+                leave
+        if n < 0
+            if position <= 0
+                return 0 - 1
+            position: position - 1
+            poke_byte(destination, position, 45)
+        length: end - position
+        _sov_mem_copy(destination, destination + position, length + 1)
+        return length

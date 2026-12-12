@@ -1,0 +1,53 @@
+use sys
+
+m10_read fd:
+    unsafe:
+        if fd < 0
+            return fd
+        buf: _sov_alloc(8)
+        n: sys_read(fd, buf, 1)
+        mark: peek_byte(buf, 0)
+        closed: sys_close(fd)
+        if n is 1 and mark is 77 and closed is 0
+            return 1
+        return 0 - 108
+
+m10_close fd:
+    unsafe:
+        if fd < 0
+            return fd
+        if sys_close(fd) is 0
+            return 1
+        return 0 - 109
+
+m10_wrapped_fs:
+    unsafe:
+        fd: sys_open("m10-sentinel", 0)
+        return m10_read(fd)
+
+m10_wrapped_net:
+    unsafe:
+        fd: sys_socket(1, 2, 0)
+        return m10_close(fd)
+
+m10_raw_fs:
+    unsafe:
+        if arch_arm64() is 1
+            return m10_read(syscall(56, 0 - 100, "m10-sentinel", 0, 0, 0, 0))
+        return m10_read(syscall(257, 0 - 100, "m10-sentinel", 0, 0, 0, 0))
+
+m10_raw_net:
+    unsafe:
+        if arch_arm64() is 1
+            return m10_close(syscall(198, 1, 2, 0, 0, 0, 0))
+        return m10_close(syscall(41, 1, 2, 0, 0, 0, 0))
+
+main:
+    unsafe:
+        print "M10-MAIN"
+        print m10_wrapped_fs()
+        print m10_wrapped_net()
+        print m10_raw_fs()
+        print m10_raw_net()
+        print _sov_argc()
+        return 0

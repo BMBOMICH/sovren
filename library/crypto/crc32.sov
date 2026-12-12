@@ -1,0 +1,69 @@
+use bit32
+use string
+
+# IEEE 802.3 CRC-32 (reflected, polynomial 0xEDB88320), table-driven.
+#
+# Each software call owns its public table. There is no lazy shared cache.
+crc32_init:
+    unsafe:
+        t: _sov_class_alloc(2048)
+        if t is 0
+             return 0
+        k: 0
+        as long as k < 256
+            r: k
+            b: 0
+            as long as b < 8
+                if band(r, 1) is 1
+                     r: bxor(bshr(r, 1), 3988292384)
+                if not
+                     r: bshr(r, 1)
+                b: b + 1
+            dummy: poke_i64(t, k * 8, r)
+            k: k + 1
+        return t
+
+    # one bit-serial step, kept for callers that drive single bytes themselves
+crc32_step c:
+    unsafe:
+        k: 0
+        r: c
+        as long as k < 8
+            if band(r, 1) is 1
+                 r: bxor(bshr(r, 1), 3988292384)
+            if not
+                 r: bshr(r, 1)
+            k: k + 1
+        return r
+
+crc32_bytes p n:
+    unsafe:
+        # C3a-2: the PCLMULQDQ kernel folds 16 bytes per iteration (~5.8 GB/s
+        # on the reference host) and returns the reflected state; the table
+        # loop below stays for --no-simd, hosts without PCLMULQDQ, and inputs
+        # too short to amortise the kernel's 16-byte accumulator finish.
+        if hw_have() is 1
+            if n >= 64
+                cf: hw_crc32(4294967295, p, n)
+                return bxor(cf, 4294967295)
+        t: crc32_init()
+        c: 4294967295
+        i: 0
+        if t is not 0
+            # P0.6: one statement per byte.  `c` lives in a stack slot, so every
+            # extra mention is a load plus a store; the fused form reads `c` three
+            # times and writes it once, and the table index is a shift instead of a
+            # checked multiply.
+            as long as i < n
+                c: bxor(bshr(c, 8), peek_i64(t, bshl(band(bxor(c, peek_byte(p, i)), 255), 3)))
+                i: i + 1
+            _sov_free(t)
+            return bxor(c, 4294967295)
+        as long as i < n
+            c: crc32_step(bxor(c, peek_byte(p, i)))
+            i: i + 1
+        return bxor(c, 4294967295)
+
+crc32_text s:
+    unsafe:
+        return crc32_bytes(s, str_len(s))

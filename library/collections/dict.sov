@@ -1,0 +1,157 @@
+use list
+use string
+# dict layout: [keys, vals, idx] -- idx is 0 or a heap block
+# [cap, mask, slot...] with slot = key position + 1 (0 = empty), an
+# open-addressing index over the keys list so find is ~O(1).  Hand-built
+# 2-element dicts still work: find falls back to a linear scan and set
+# grows the index slot lazily.
+dictx_hash k:
+    unsafe:
+        return _sov_dict_hash(k)
+dict_new:
+    unsafe:
+        d: _sov_alloc(40)
+        poke_i64(d, 0, 3)
+        poke_i64(d, 8, 3)
+        poke_i64(d, 16, list_new())
+        poke_i64(d, 24, list_new())
+        poke_i64(d, 32, 0)
+        return d
+dict_keys d:
+    unsafe:
+        return bounds_i64(d + 16, 0, peek_i64(d, 8))
+dict_vals d:
+    unsafe:
+        return bounds_i64(d + 16, 1, peek_i64(d, 8))
+dictx_idx d:
+    unsafe:
+        if peek_i64(d, 8) < 3
+            return 0
+        return bounds_i64(d + 16, 2, peek_i64(d, 8))
+dictx_probe idx ks k:
+    unsafe:
+        return _sov_dict_probe(idx,ks,k)
+dictx_slot idx ks k:
+    unsafe:
+        return _sov_dict_slot(idx,ks,k)
+dictx_rebuild d ncap:
+    unsafe:
+        ks: dict_keys(d)
+        p: _sov_heap_alloc(16 + ncap * 8)
+        dummy: _sov_bzero(p, 16 + ncap * 8)
+        dummy: poke_i64(p, 0, ncap)
+        dummy: poke_i64(p, 8, ncap - 1)
+        n: peek_i64(ks, 8)
+        if _sov_dict_reindex(p,ks) is 0
+            i: 0
+            as long as i < n
+                h: dictx_slot(p, ks, bounds_i64(ks + 16, i, peek_i64(ks, 8)))
+                dummy: poke_i64(p, 16 + h * 8, i + 1)
+                i: i + 1
+        if list_len(d) < 3
+            d: list_add(d, p)
+            return d
+        # list_set returns the value it stored, not the list (see list.sov), so it
+        # must not be assigned back over the list.
+        dummy: list_set(d, 2, p)
+        return d
+dict_find d k:
+    unsafe:
+        ks: dict_keys(d)
+        idx: dictx_idx(d)
+        if idx is not 0
+            return dictx_probe(idx, ks, k)
+        i: 0
+        as long as i < peek_i64(ks, 8)
+            if str_eq(bounds_i64(ks + 16, i, peek_i64(ks, 8)), k) is 1
+                 return i
+            i: i + 1
+        return 0 - 1
+dict_set d k v:
+    unsafe:
+        return _sov_dict_set(d,k,v)
+_sov_dict_set d k v:
+    unsafe:
+        return _sov_dict_set_slow(d,k,v)
+_sov_dict_set_slow d k v:
+    unsafe:
+        ks: dict_keys(d)
+        vs: dict_vals(d)
+        idx: dictx_idx(d)
+        h: 0
+        i: 0 - 1
+        if idx is 0
+            i: dict_find(d, k)
+        if not
+            # One probe locates either the existing key or its insertion slot.
+            # Keep the slot across list growth; the independent index is stable.
+            h: dictx_slot(idx, ks, k)
+            i: peek_i64(idx, 16 + h * 8) - 1
+        if i >= 0
+            list_set(vs, i, v)
+            return d
+        # Both vectors and the index have spare room on the common insertion
+        # path. Preserve lengths and the stable public three-list representation;
+        # legacy dictionaries and all growth paths retain the full helpers below.
+        if idx is not 0
+            dn: peek_i64(ks,8)
+            dc: peek_i64(idx,0)
+            if dn >= 0 and dn < 2305843009213693950
+                if dc >= 0 and dc <= 3074457345618258602
+                    if dn is peek_i64(vs,8)
+                        if dn < peek_i64(ks,0) and dn < peek_i64(vs,0)
+                            if (dn + 1) * 2 <= dc
+                                poke_i64(ks,16 + dn * 8,k)
+                                poke_i64(vs,16 + dn * 8,v)
+                                poke_i64(ks,8,dn + 1)
+                                poke_i64(vs,8,dn + 1)
+                                poke_i64(idx,16 + h * 8,dn + 1)
+                                return d
+        ks: list_add(ks, k)
+        vs: list_add(vs, v)
+        list_set(d, 0, ks)
+        list_set(d, 1, vs)
+        cnt: peek_i64(ks, 8)
+        if idx is 0
+            if cnt > 15
+                return dictx_rebuild(d, 64)
+            return d
+        cap: peek_i64(idx, 0)
+        if cnt * 2 > cap
+            # Quadrupling amortizes rebuild/hash work at small and medium sizes.
+            # Keep the same power-of-two index and its stable public layout.
+            # Very large metadata retains the original checked doubling path.
+            if cap <= 536870912
+                return dictx_rebuild(d, cap * 4)
+            return dictx_rebuild(d, cap * 2)
+        poke_i64(idx, 16 + h * 8, cnt)
+        return d
+dict_get d k:
+    unsafe:
+        return _sov_dict_get(d,k)
+_sov_dict_get d k:
+    unsafe:
+        return _sov_dict_get_slow(d,k)
+_sov_dict_get_slow d k:
+    unsafe:
+        i: dict_find(d, k)
+        if i < 0 
+             return 0
+        vs: dict_vals(d)
+        return bounds_i64(vs + 16, i, peek_i64(vs, 8))
+dict_has d k:
+    unsafe:
+        if dict_find(d, k) > 0 - 1 
+             return 1
+dict_len d:
+    unsafe:
+        return list_len(dict_keys(d))
+
+# Internal index rebuild ABI. Native implementations return one only after
+# rebuilding every key in source order. Other targets use the caller's loop.
+_sov_dict_reindex p ks:
+    unsafe:
+        return _sov_dict_reindex_slow(p,ks)
+_sov_dict_reindex_slow p ks:
+    unsafe:
+        return 0
