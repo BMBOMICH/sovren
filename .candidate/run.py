@@ -26,7 +26,7 @@ def run(name,args):
   except subprocess.TimeoutExpired:
    rc=124
  status='PASS' if rc==0 else 'FAIL'
- artifact=out/(name+'.json')
+ artifact=Path(args[args.index('--output')+1]) if '--output' in args else out/(name+'.json')
  if rc and artifact.is_file():
   payload=json.loads(artifact.read_text())
   failed=[row for row in payload.get('rows',[]) if row.get('passed') is not True]

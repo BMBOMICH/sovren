@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""E4 exact-copy acceptance with fixed, complete fresh-process samples.
+"""E4 exact-copy correctness and fixed fresh-process timing observations.
 
-Select the lowest allowed CPU by its identifier before measuring. Each of
-the two retained workloads gets exactly seven samples per implementation;
-the median of that complete population is the acceptance value. No timing
-sample, attempt or CPU is selected using its achieved result. Guard-page
-and overlap controls and the complete byte-output oracles remain required.
+The owner retired the 30 ms copy-time release ceiling on 2026-12-13. Keep
+the exact workload, seven-sample medians, full-byte oracles, page-boundary
+guards and overlap controls; latency is reported without a pass/fail cutoff.
+
+Select the lowest allowed CPU by its identifier before measuring. No timing
+sample, attempt or CPU is selected using its achieved result.
 """
 import argparse,hashlib,json,os,subprocess,sys,tempfile,time
 from pathlib import Path
@@ -50,8 +51,10 @@ def main():
    compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
    cpu_pin=cpu,cpu_pin_evidence=pin_evidence,scratch_parent='/tmp',no_disk_compilation_cache=True,
    historical_fixture='The original 40.6 ms source is absent; both retained exact-byte fixtures are independently reported and neither is relabeled as the historical workload.',
-   correctness=dict(passed=True,guard=checks,full_outputs_equal=True),measurements=reports,copy_ceiling_ms=30,
-   passed=all(next(r for r in d['rows'] if r['name']=='copy')['median_ms']['sov']<30 for d in reports))
+   correctness=dict(passed=True,guard=checks,full_outputs_equal=True),measurements=reports,
+   performance_ceiling_status='RETIRED',
+   scope_decision='Owner-directed retirement dated 2026-12-13; retain seven-sample timings as observations.',
+   passed=all(d.get('correct') and len(d.get('rows',[]))==2 for d in reports))
   output.parent.mkdir(parents=True,exist_ok=True)
   output.write_text(json.dumps(out,indent=2)+'\n')
   print('E4',out['passed'],checks)

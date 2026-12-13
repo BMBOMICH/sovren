@@ -75,14 +75,14 @@ def main():
                 rows.append(dict(lane=lane,entry_selector='explicit root',cfg_dump=dump,ssa_check=check,exit_status=result.returncode))
         # Inlining must retain exact transitive guards for both local probes.
         from source_dependencies import stage_relative_includes
-        from compiler_descriptor import signature as kernel_signature
+        from compiler_descriptor import signature as kernel_signature, body_matches as kernel_matches
         expected=t/'reference-target'
         run([cc,ROOT/'tests/tccbench/s.sov','-o',expected])
         for caller,dependencies in (
                 ('p3_mod_refs',('p3_local_update','p3_loc_find')),
                 ('gp_dce',('line_end','source_lf'))):
             selected_signature=kernel_signature(core,caller)
-            assert selected_signature in cc.read_bytes(), (caller,'selected caller missing')
+            assert kernel_matches(core,caller,cc.read_bytes()), (caller,'selected caller body missing')
             for dependency in dependencies:
                 old=function(core,dependency)
                 changed=old.replace('\n','\n  # exact dependency guard mutant\n',1)
@@ -92,7 +92,7 @@ def main():
                 src.write_text(probe)
                 stage_relative_includes(ROOT/'tools/fast/native_core.sov',t,probe)
                 run([cc,src,'-o',out,'--unsafe','--allow-fs'])
-                assert selected_signature not in out.read_bytes(), (caller,dependency,'inlined guard accepted edited dependency')
+                assert not kernel_matches(core,caller,out.read_bytes()), (caller,dependency,'inlined guard accepted edited dependency')
                 actual=t/'mutant-target'
                 run([out,ROOT/'tests/tccbench/s.sov','-o',actual])
                 assert actual.read_bytes()==expected.read_bytes(), (caller,dependency,'fallback target changed')

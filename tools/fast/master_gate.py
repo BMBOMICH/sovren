@@ -2426,14 +2426,15 @@ def c_required_report(tmp, name, script):
         return FAIL, (stdout + stderr)[-500:]
     result = json.loads(out.read_bytes())
     if name == "E4":
-        # Preserve the E4 gate's bounded fresh-sample median and enforce the
-        # requested strict absolute ceiling on that exact measured workload.
+        # Preserve the same fixed-sample median as a performance observation.
+        # The owner retired the 30 ms release ceiling on 2026-12-13; keep all
+        # exact-byte, page-boundary, overlap and sample-population checks.
         ms = next(row["median_ms"]["sov"]
             for measurement in result["measurements"] for row in measurement["rows"]
             if row["name"] == "copy" and row["bytes_per_operation"] == 8388608
             and row["operations"] == 32)
         result["single_process_copy_median_ms"] = ms
-        result["passed"] = result["passed"] and ms < 30.0
+        result["performance_ceiling_status"] = "RETIRED"
     DETAILS[name] = result
     if name == "wasm-features":
         ok = result["all_profiles_execute"] and len(result["rows"]) == 10
@@ -2461,9 +2462,12 @@ def c_required_report(tmp, name, script):
             note = "exhaustive ordinary capability policy; fail-closed standalone startup; unprivileged 1 MiB output and ptrace denial"
         elif name == "E4":
             ms = result["single_process_copy_median_ms"]
-            ok = result["passed"] and ms < 30.0
-            note = (f"{ms:.3f} ms fresh-process median; strict ceiling <30 ms; "
-                    "each E4 process retains all page-boundary and overlap correctness cases")
+            correctness = result.get("correctness", {})
+            ok = (result["passed"] and correctness.get("passed") is True
+                  and result.get("performance_ceiling_status") == "RETIRED")
+            note = (f"{ms:.3f} ms fresh-process median retained as an observation; "
+                    "30 ms release ceiling retired by owner; exact output, page-boundary "
+                    "and overlap checks remain required and passed")
         else:
             ok = result["status"] == "VERIFIED" and result["security"]["bytes"] <= 282
             note = f"{result['security']['bytes']} bytes, exit(0); regular image controls verified"
