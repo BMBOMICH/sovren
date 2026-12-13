@@ -31849,6 +31849,9 @@ emit_text_find_scalar:
 # probe at the call boundary, preserving the registers CPUID clobbers.
 emit_simd_guard fallback:
   at: clen
+  if fallback is vsl_addr
+    # eax = 0. Return at NUL, or enter the usual probe after 16 bytes.
+    dummy: emit_hex("31c0803c07007501c3ffc083f81072f2",16)
   if SIMD_AVX_CACHE is 1
     poke_byte(code,clen,138)     # mov al,[rip+disp32]
     poke_byte(code,clen + 1,5)

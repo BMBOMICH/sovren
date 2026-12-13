@@ -457,6 +457,18 @@ def build(target, output, source_output=None, native_source_output=None):
         if spec[3]=="x64":
             task,receipt=x64_thread_bridge(d)
             core=macho_threads.x64_tls(source_for("sovrenos",task))
+            # The foreign ABI probes AVX support at each vector call. Most
+            # string lengths fit the scalar prefix. Read one byte at a time,
+            # with the original pointer and guarded long path intact.
+            def short_length(body):
+                anchor = "  at: clen\n"
+                if body.count(anchor) != 1:
+                    raise ValueError("unexpected Intel string guard")
+                return body.replace(anchor, anchor + '''  if fallback is vsl_addr
+    # eax = 0. Return at NUL, or enter the usual probe after 16 bytes.
+    dummy: emit_hex("31c0803c07007501c3ffc083f81072f2",16)
+''', 1)
+            core=replace_task(core,"emit_simd_guard",short_length)
             core=replace_task(core,"emit_canary_seed",lambda _:foreign_seed(d))
             core=replace_task(core,"write_image_fd",lambda _:writer(spec))
             # Fast write/exit bridge; all other syscalls retain the complete

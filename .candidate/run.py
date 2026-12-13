@@ -56,6 +56,7 @@ if a.profile.startswith('linux-'):
  run('library-regressions',[py,'-B','tools/verification/library_regressions.py','--lane',lane,'--output',out/'library-regressions.json'])
  run('library-surface',[py,'-B','tools/verification/library_surface.py','--lane',lane,'--output',out/'library-surface.json'])
 if a.profile=='macos-x64':
+ run('mac-strings',[py,'-B','.candidate/mac_strings.py'])
  run('apple-language',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos/compiler.macos',out/'apple-language.json'])
  run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos/compiler.native.sov'])
  run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
