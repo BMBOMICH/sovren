@@ -55,6 +55,10 @@ if a.profile.startswith('linux-'):
  run('arena-api',[py,'-B','tools/verification/arena_api.py','--lane',lane,'--output',out/'arena-api.json'])
  run('library-regressions',[py,'-B','tools/verification/library_regressions.py','--lane',lane,'--output',out/'library-regressions.json'])
  run('library-surface',[py,'-B','tools/verification/library_surface.py','--lane',lane,'--output',out/'library-surface.json'])
+if a.profile=='macos-x64':
+ run('apple-language',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos/compiler.macos',out/'apple-language.json'])
+ run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos/compiler.native.sov'])
+ run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','x86_64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
 if a.profile=='macos-arm64':
  run('apple-language',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-language.json'])
  run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos-arm64/compiler.native.sov'])

@@ -19,7 +19,7 @@ from native_fleet import PROFILES, native_image
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--suite', choices=('R2', 'R3', 'R4', 'R5'), required=True)
-    ap.add_argument('--profile', choices=('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64'), required=True)
+    ap.add_argument('--profile', choices=('linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64'), required=True)
     ap.add_argument('--runner', default='', help='Explicit QEMU user runner; never native certification')
     ap.add_argument('--output', type=Path, required=True)
     a = ap.parse_args()

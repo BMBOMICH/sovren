@@ -2,7 +2,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,platform,time
 R=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('--profile');p.add_argument('--output',type=Path);a=p.parse_args()
-cc={'linux-x64':'compilers/linux/compiler','linux-arm64':'compilers/linux/arm64/compiler.arm64','macos-arm64':'compilers/apple/macos-arm64/compiler.macos','windows-x64':'compilers/windows/compiler.exe'}[a.profile]
+cc={'linux-x64':'compilers/linux/compiler','linux-arm64':'compilers/linux/arm64/compiler.arm64','macos-arm64':'compilers/apple/macos-arm64/compiler.macos','macos-x64':'compilers/apple/macos/compiler.macos','windows-x64':'compilers/windows/compiler.exe'}[a.profile]
 rows=[]
 for case,expected in [('count-oracle','196608\n'),('count-edge','2\n'),('count-negative',None)]:
  image=a.output.parent/(case+('.exe' if os.name=='nt' else ''))
