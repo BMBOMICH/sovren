@@ -37,7 +37,9 @@ def main():
     # Hosted vCPU counts cannot attest physical cores. The privileged runner
     # registration must also select a bare-metal eight-core machine.
     passed = relative is not None and len(topology) >= 8 and all(q >= 8 for q in quotas.values())
-    result = dict(passed=passed, distinct_cores=len(topology), affinity=affinity,
+    result = dict(passed=passed, status="PASS" if passed else "BLOCKED",
+                  requirement="At least eight physical cores; hosted virtual topology alone cannot attest physical hardware",
+                  distinct_cores=len(topology), affinity=affinity,
                   cpu_siblings=topology, cgroup_v2=relative is not None, quotas=quotas)
     a.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

@@ -107,21 +107,20 @@ def run(command, cwd=ROOT, env=None, timeout=15):
             from native_windows import run as windows_run
             result = windows_run(command)
             return dict(result, seconds=round(time.monotonic() - start, 6))
-        import shutil
-        if shutil.which("timeout"):
-            p = subprocess.run(["timeout", "-k", "2s", f"{timeout}s", *map(str, command)],
-                               cwd=cwd, env=env, capture_output=True, timeout=timeout+3)
-        else:
-            # BSD/macOS do not ship GNU timeout. Kill the fresh process group.
-            process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        # Capture only the child's streams and exact signal status. A separate
+        # timeout executable can add diagnostics of its own on a checked trap.
+        process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+            p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired:
             try:
-                stdout, stderr = process.communicate(timeout=timeout)
-                p = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-            except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
-                stdout, stderr = process.communicate(timeout=2)
-                p = subprocess.CompletedProcess(command, 124, stdout, stderr)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate(timeout=2)
+            p = subprocess.CompletedProcess(command, 124, stdout, stderr)
         return {"rc": p.returncode, "stdout": p.stdout.decode("utf-8", "replace"),
                 "stderr": p.stderr.decode("utf-8", "replace"),
                 "seconds": round(time.monotonic() - start, 6)}

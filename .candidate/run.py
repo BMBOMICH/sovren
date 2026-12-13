@@ -25,7 +25,14 @@ def run(name,args):
    rc=p.returncode
   except subprocess.TimeoutExpired:
    rc=124
- rows.append(dict(name=name,exit_code=rc,seconds=time.time()-started))
+ status='PASS' if rc==0 else 'FAIL'
+ artifact=out/(name+'.json')
+ if rc and artifact.is_file():
+  payload=json.loads(artifact.read_text())
+  failed=[row for row in payload.get('rows',[]) if row.get('passed') is not True]
+  if payload.get('status')=='BLOCKED' or (failed and all(row.get('status')=='BLOCKED' for row in failed)):
+   status='BLOCKED'
+ rows.append(dict(name=name,exit_code=rc,status=status,seconds=time.time()-started))
  (out/'summary.json').write_text(json.dumps(dict(rows=rows,passed=all(r['exit_code']==0 for r in rows)),indent=2)+'\n')
 py=sys.executable
 run('runner-environment',[py,'-B','.candidate/runner_environment.py'])
