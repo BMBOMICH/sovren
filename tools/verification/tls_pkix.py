@@ -84,11 +84,11 @@ def fixture(name, certs):
         packets = [sh(), sh(trunc=40), sh(keylen=0), sh(keylen=33),
                    sh(sentinel=b"DOWNGRD\x01"), sh(sentinel=b"DOWNGRD\x00"),
                    sh(ext=b"\x00\x2b\x00\x02\x03\x03\x00\x33\x00\x24\x00\x1d\x00\x20" + bytes(range(32)))]
-        lines = ["use tls", "main:", "    b: _sov_heap_alloc(512)", "    o: _sov_heap_alloc(64)"]
+        lines = ["use tls", "main:", "    tc: tl_context_new()", "    b: _sov_heap_alloc(512)", "    o: _sov_heap_alloc(64)"]
         for packet in packets:
             lines += [f"    poke_byte(b, {j}, {x})" for j, x in enumerate(packet)]
-            lines += [f"    print tl13_sh_parse(b, {len(packet)}, o)"]
-        return "\n".join(lines + ["    return 0", ""]), [1, 0, 0, 0, 0, 0, 0]
+            lines += [f"    print tl13_sh_parse(tc, b, {len(packet)}, o)"]
+        return "\n".join(lines + ["    tl_context_free(tc)", "    return 0", ""]), [1, 0, 0, 0, 0, 0, 0]
     _, chain, root, host, want = next(r for r in PKIX if r[0] == name)
     lines = ["use tls", HX, "main:", "    tc: tl_context_new()", "    offs: _sov_heap_alloc(64)"]
     for key in dict.fromkeys((*chain, *((root,) if root else ()))):
