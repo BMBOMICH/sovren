@@ -26,10 +26,7 @@ rt_secret_count: 0
 rt_secret_capacity: 0
 
 # ---- P0.2: block identity (kept in lockstep with tools/fast/rt.sov) --------
-# p-8 was padding; it now carries a magic word so free() can reject a global, a
-# stack address and an already-freed block instead of trusting the header out of
-# arbitrary memory (A2).  Freed blocks keep a second word: a double free is the
-# distinct code 73, never a wild write.
+# Headers retain capacity, class, free link and live/dead magic for checked free.
 RT_MAGIC: 3544415697643130707
 RT_MAGIC_DEAD: 3472358103605202771
 RT_E_MISALIGN: 71
@@ -392,7 +389,7 @@ _sov_mark p:
 _sov_new_slab k:
     unsafe:
         sz: bshl(16, k)
-        sl: 65536
+        sl: 16384
         if k >= 8
              sl: sz + 32
         base: syscall(222, 0, sl, 3, 16418, 0 - 1, 0)
@@ -704,8 +701,7 @@ _sov_block_owned p:
     unsafe:
         if p < 32
             return 0
-        # Slabs never unmap. Reuse the last validated slab range on churn, while
-        # retaining the exact slot boundary check before touching p's header.
+        # Slabs never unmap; validate range and slot before a header read.
         if rt_free_span > 0
             if p is rt_free_span + 32
                 return 1
@@ -714,11 +710,10 @@ _sov_block_owned p:
                 return 0
             cap: bshl(16, k)
             slot: cap + 32
-            size: 4096
-            if k >= 8
-                size: slot
+            # Exact registry extent, cached in reserved heap word20.
+            size: peek_i64(rt_base, 160)
             off: p - rt_free_span - 32
-            if off >= 0 and off + slot <= size
+            if off >= 0 and slot <= size and off <= size - slot
                 return off % slot is 0
         if rt_base > 0
             off: 256
@@ -752,6 +747,8 @@ _sov_block_owned p:
                     return 0
                 if p - b - 32 + slot > n
                     return 0
+                # Publish length before span.
+                poke_i64(rt_base, 160, n)
                 rt_free_span: b
                 return 1
             i: i + 1

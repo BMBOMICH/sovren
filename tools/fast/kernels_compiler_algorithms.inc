@@ -30411,7 +30411,7 @@ I k_compiler_auto_p3_ptr_find(I v_p,I v_n){
 I k_compiler_auto_p3_ptr_rehash(I v_old){
   I v_p3ph_base=0,v_p3ph_i=0,v_p3ph_id=0,v_p3ph_len=0,v_p3ph_mask=0,v_p3ph_meta=0,v_p3ph_new=0,v_p3ph_oldmask=0,v_p3ph_p=0,v_p3ph_scope=0,v_p3ph_slot=0;
   v_p3ph_oldmask=p3_ptrmask;
-  v_p3ph_mask=((I)16383UL);
+  v_p3ph_mask=((I)4095UL);
   if(({I a_54677=v_old;I a_54678=((I)0UL);(I)(a_54677!=a_54678);})){
     v_p3ph_mask=({I a_54681=({I a_54679=v_p3ph_oldmask;I a_54680=((I)2UL);(I)(a_54679*a_54680);});I a_54682=((I)1UL);(I)(a_54681+a_54682);});
 }

@@ -23,7 +23,7 @@ case('spawn-global-wrapper','g: 1\nread:\n    return g\nworker:\n    return read
 case('spawn-type-mismatch','worker value u8:\n    return value\n'+body('t: spawn(worker,42)'),reject=True)
 case('chan-mismatch',body('c: chan(u8,1)\nsend(c,42)'),reject=True)
 case('chan-capacity',body('c: chan(i64,0)'),rc=80)
-case('join-double','worker:\n    return 42\n'+body('t: spawn(worker)\nprint join(t)\nprint join(t)'),rc=80)
+case('join-double','worker:\n    return 42\n'+body('t: spawn(worker)\nprint join(t)\nprint join(t)'),'42\n',rc=80)
 case('join-type',body('print join(42)'),reject=True)
 case('chan-float',body('c: chan(f32,1)\nsend(c,f32(1.5))\nprint recv(c) is f32(1.5)'),'1\n')
 case('thread-exception','worker:\n    raise 42\n    return 0\n'+body('t: spawn(worker)\ntry\n    print join(t)\nexcept e\n    print e'),'42\n')

@@ -2917,7 +2917,8 @@ p3_ptr_hash p n scope:
 p3_ptr_rehash old:
   unsafe:
     p3ph_oldmask: p3_ptrmask
-    p3ph_mask: 16383
+    # Bounded direct cache: collisions use the authoritative declaration shards.
+    p3ph_mask: 4095
     if old is not 0
       p3ph_mask: p3ph_oldmask * 2 + 1
     p3ph_new: 0
@@ -30698,8 +30699,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,719002)
-          poke_i64(code,ni_meta_out + 5,17063379137014125852)
+          poke_i32(code,ni_meta_out + 1,719008)
+          poke_i64(code,ni_meta_out + 5,4431458206732354712)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0

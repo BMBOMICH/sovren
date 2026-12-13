@@ -41,6 +41,8 @@ def expected_stderr(name, arm64=False):
         if name in overrides:
             return overrides[name]
     messages = {
+        'iterator-exhaustion': b'sovren: exhausted iterator (0)\n',
+        'uncaught': b'sovren: uncaught exception\n',
         'array-negative': b'sovren: negative array length ()\n',
         'array-huge': b'sovren: out of memory ( bytes)\n',
         'slice-null': b'sovren: invalid slice pointer ()\n',
