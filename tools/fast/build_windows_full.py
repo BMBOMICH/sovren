@@ -220,6 +220,29 @@ def source(d):
  core=replace_task(core,"dir_of",lambda body:body.replace(
   "if peek_byte(p,i) is 47", "if peek_byte(p,i) is 47 or peek_byte(p,i) is 92"))
  core=windows_cfg.instrument(process_tls(core))
+ # Tiny strings need only scalar byte loads. Probe each byte before the next
+ # one, then retain the complete CPU/OS dispatch for longer strings. In hosted
+ # VMs repeated CPUID dominates public concatenate/length allocation loops.
+ def short_strlen(body):
+  needle="  at: clen\n"
+  assert body.count(needle)==1
+  return body.replace(needle,needle+'''  if fallback is vsl_addr
+    dummy: emit_hex("31c0",2)
+    short_i: 0
+    as long as short_i < 16
+      if short_i is 0
+        dummy: emit_hex("803f00",3)
+      if not
+        dummy: emit_hex("807f",2)
+        poke_byte(code,clen,short_i)
+        clen: clen + 1
+        poke_byte(code,clen,0)
+        clen: clen + 1
+      dummy: emit_hex("7501c3",3)
+      dummy: emit_hex("ffc0",2)
+      short_i: short_i + 1
+''',1)
+ core=replace_task(core,"emit_simd_guard",short_strlen)
  # The Linux terminal wipe intrinsic must enter the Windows service bridge.
  # Its assembly leaf erases the final stack without fetching a return address.
  def fault_exit(body):
