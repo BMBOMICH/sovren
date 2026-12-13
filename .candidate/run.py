@@ -6,14 +6,11 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 ap=argparse.ArgumentParser();ap.add_argument('--profile',required=True);a=ap.parse_args()
 expected=json.loads((R/'.candidate/input-identities.json').read_text())
 errors=[]
-for row in expected['files']:
+for row in [*expected['files'],*expected['generated_helpers']]:
  p=R/row['path']
  if not p.is_file() or sha(p)!=row['sha256']:
-  raw=subprocess.check_output(['git','show','HEAD:'+row['path']],cwd=R)
-  if hashlib.sha256(raw).hexdigest()!=row['sha256']:
-   errors.append(row['path']);continue
-  p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
- if os.name!='nt':p.chmod(row['mode'])
+  errors.append(row['path']);continue
+ if os.name!='nt' and 'mode' in row:p.chmod(row['mode'])
 identity=dict(profile=a.profile,platform=platform.platform(),machine=platform.machine(),
  commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip(),
  reviewed_local_candidate=expected['local_candidate_manifest_sha256'],identity_errors=errors)
@@ -22,10 +19,16 @@ if errors:raise SystemExit(2)
 rows=[]
 def run(name,args):
  with (out/(name+'.log')).open('wb') as log:
-  started=time.time();p=subprocess.run([str(x) for x in args],cwd=R,stdout=log,stderr=subprocess.STDOUT)
- rows.append(dict(name=name,exit_code=p.returncode,seconds=time.time()-started))
+  started=time.time()
+  try:
+   p=subprocess.run([str(x) for x in args],cwd=R,stdout=log,stderr=subprocess.STDOUT,timeout=1800)
+   rc=p.returncode
+  except subprocess.TimeoutExpired:
+   rc=124
+ rows.append(dict(name=name,exit_code=rc,seconds=time.time()-started))
  (out/'summary.json').write_text(json.dumps(dict(rows=rows,passed=all(r['exit_code']==0 for r in rows)),indent=2)+'\n')
 py=sys.executable
+run('runner-environment',[py,'-B','.candidate/runner_environment.py'])
 run('native-fleet',[py,'-B','tools/verification/native_fleet.py','--profile',a.profile,'--output',out/'native-fleet.json'])
 for suite in ['R2','R3','R4','R5']:
  run(suite,[py,'-B','tools/verification/qualification.py','--profile',a.profile,'--suite',suite,'--output',out/(suite+'.json')])
@@ -35,12 +38,14 @@ if a.profile=='linux-arm64':
    ('bti','arm64_host.py',['--case','bti'])]:
   run(name,[py,'-B','tools/verification/'+script,*args,*(['--evidence',out/'startup.evidence'] if name=='startup' else ['--output',out/(name+'.json')])])
 if a.profile.startswith('linux-'):
+ run('secret-memory',[py,'-B','tools/fast/secret_memory.py','--lane',('arm64' if a.profile=='linux-arm64' else 'x86'),'--output',out/'secret-memory.json'])
  import shutil,tempfile
  from tempfile import mkdtemp
  private=Path(mkdtemp(prefix='candidate-kernel-',dir='/var/tmp'))
  run('kernel-seccomp',[py,'-B','tools/verification/kernel_seccomp.py','--mode','native','--output',private/'kernel-seccomp.json'])
  shutil.copytree(private,out/'kernel-seccomp-retained')
  lane='arm64' if a.profile=='linux-arm64' else 'x86'
+ run('arena-api',[py,'-B','tools/verification/arena_api.py','--lane',lane,'--output',out/'arena-api.json'])
  run('library-regressions',[py,'-B','tools/verification/library_regressions.py','--lane',lane,'--output',out/'library-regressions.json'])
  run('library-surface',[py,'-B','tools/verification/library_surface.py','--lane',lane,'--output',out/'library-surface.json'])
 if a.profile=='macos-arm64':

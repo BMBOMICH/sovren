@@ -1496,6 +1496,10 @@ def _hardware_trap(rc: int, sig: int) -> bool:
     return rc in (-sig, 128 + sig)
 
 
+def _quiet_hardware_trap(rc, stdout, stderr, sig):
+    return type(rc) is int and _hardware_trap(rc, sig) and stdout == "" and stderr == ""
+
+
 def c_n10(tmp: Path) -> tuple[str, str]:
     """Checked arithmetic and indexed storage trap in hardware; unsafe bypasses."""
     targets = _wave2_targets()
@@ -1557,18 +1561,18 @@ def c_n10(tmp: Path) -> tuple[str, str]:
             if trap_bytes not in image.read_bytes():
                 bad.append(f"{label} {name} lacks machine trap opcode")
                 continue
-            rrc, rout, _ = run([*runner, image], timeout=60)
-            if not _hardware_trap(rrc, trap_sig) or rout:
+            rrc, rout, rerr = run([*runner, image], timeout=60)
+            if not _quiet_hardware_trap(rrc, rout, rerr, trap_sig):
                 bad.append(f"{label} {name} rc={rrc} out={rout!r}")
         flag_image = tmp / f"n10-{label}-unsafe-flag.bin"
         brc, _, berr = _compile_target(cc, runner, unsafe_flag, flag_image, "--unsafe")
-        rrc, rout, _ = run([*runner, flag_image], timeout=60) if brc == 0 else (brc, "", berr)
-        if rrc != 0 or rout != "-9223372036854775808\n":
+        rrc, rout, rerr = run([*runner, flag_image], timeout=60) if brc == 0 else (brc, "", berr)
+        if rrc != 0 or rout != "-9223372036854775808\n" or rerr:
             bad.append(f"{label} --unsafe rc={rrc} out={rout!r}")
         block_image = tmp / f"n10-{label}-unsafe-block.bin"
         brc, _, berr = _compile_target(cc, runner, unsafe_block, block_image)
-        rrc, rout, _ = run([*runner, block_image], timeout=60) if brc == 0 else (brc, "", berr)
-        if rrc != 0 or rout != "99\n-9223372036854775808\n7\n":
+        rrc, rout, rerr = run([*runner, block_image], timeout=60) if brc == 0 else (brc, "", berr)
+        if rrc != 0 or rout != "99\n-9223372036854775808\n7\n" or rerr:
             bad.append(f"{label} unsafe: rc={rrc} out={rout!r}")
         notes.append(f"{label} 10/10 traps + safe/unsafe positives")
     return (FAIL, "; ".join(bad[:5])) if bad else (PASS, "; ".join(notes))

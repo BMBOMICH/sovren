@@ -9,6 +9,7 @@ Explicit fixture migrations retain prior source bytes/hashes and exact oracles.
 The compiler never rewrites a fixture into another grammar.
 """
 import argparse
+from process_oracles import quiet_trap
 import json
 import re
 from pathlib import Path
@@ -193,7 +194,7 @@ def main():
                 expectation = oracle["kind"]
                 if expectation == "checked trap":
                     allowed = TRAP_STATUSES
-                    ok = bool(execute and execute["rc"] in allowed and execute["stdout"] == "")
+                    ok = quiet_trap(execute, allowed)
                 elif expectation == "execute":
                     ok = bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) ==
                               (oracle["rc"], oracle["stdout"], oracle["stderr"]))
@@ -204,7 +205,7 @@ def main():
                 expectation = "reject"
             elif case.get("stdout") == "trap\n" and case.get("rc") == 1:
                 allowed = TRAP_STATUSES
-                ok = bool(execute and execute["rc"] in allowed and execute["stdout"] == "")
+                ok = quiet_trap(execute, allowed)
                 expectation = "checked trap"
             else:
                 ok = bool(execute and (execute["rc"], execute["stdout"], execute["stderr"]) ==

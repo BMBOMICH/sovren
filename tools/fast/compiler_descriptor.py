@@ -31,26 +31,51 @@ def entries(core):
     assert at == n
     return result
 
-def signature(core, name):
-    code, meta = entries(core)[name]
-    assert code, name
+def relocation_sites(code, meta):
+    """Validate the descriptor grammar before masking four-byte relocations.
+
+    compiler_metadata.py independently compares this metadata with the assembler
+    relocations. Guard/dependency records cannot hide executable bytes.
+    """
     at, sites = 0, []
     while at < len(meta):
         tag = chr(meta[at]); at += 1
-        if tag == "G":
-            at += 12
-        elif tag in ("B", "D", "C"):
-            at += 2 + (tag == "C")
-        else:
-            assert tag in ("K", "T"), tag
+        assert tag in ("G", "B", "D", "C", "K", "T"), tag
+        width = 12 if tag == "G" else 3 if tag == "C" else 2 if tag in ("B", "D") else 0
+        assert at + width + 2 <= len(meta), (tag, at)
+        at += width
         count = struct.unpack_from("<H", meta, at)[0]; at += 2
+        assert tag not in ("G", "B") or count == 0, tag
         for _ in range(count):
-            sites.append(struct.unpack_from("<H", meta, at)[0]); at += 2
-            if tag in ("D", "K"): at += 1
+            width = 3 if tag in ("D", "K") else 2
+            assert at + width <= len(meta), (tag, at)
+            off = struct.unpack_from("<H", meta, at)[0]; at += width
+            assert off + 4 <= len(code), (tag, off, len(code))
+            sites.append(off)
     assert at == len(meta)
-    spans = []
-    start = 0
-    for off in sorted(sites):
+    sites.sort()
+    assert all(a + 4 <= b for a, b in zip(sites, sites[1:])), sites
+    return sites
+
+def body_pattern(core, name):
+    """Match the complete body, allowing only audited relocation fields to vary."""
+    code, meta = entries(core)[name]
+    assert code, name
+    pieces, start = [], 0
+    for off in relocation_sites(code, meta):
+        pieces.extend((re.escape(code[start:off]), b"[\\s\\S]{4}"))
+        start = off + 4
+    pieces.append(re.escape(code[start:]))
+    return re.compile(b"".join(pieces))
+
+def body_matches(core, name, image):
+    return [match.start() for match in body_pattern(core, name).finditer(image)]
+
+def signature(core, name):
+    code, meta = entries(core)[name]
+    assert code, name
+    spans, start = [], 0
+    for off in relocation_sites(code, meta):
         spans.append(code[start:off]); start = off + 4
     spans.append(code[start:])
     value = max(spans, key=len)

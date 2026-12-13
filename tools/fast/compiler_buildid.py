@@ -84,7 +84,7 @@ def main():
         integration = []
         for length in (32, 55, 56, 63, 64, 65, 127, 128, 129, 4095, 4096, 4097, 65536):
             # A print keeps this in the general ELF lane; Z1 intentionally
-            # emits its 282-byte exit-only image without a build-ID note.
+            # emits its 275-byte exit-only image without a build-ID note.
             base = b"main:\n    print 42\n#"
             raw = base + b"a" * (length - len(base) - 1) + b"\n"
             src, image = t / "program.sov", t / "program"

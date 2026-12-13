@@ -88,9 +88,11 @@ def main():
                         emulated = True
                 passed = bool(result and result["rc"] == 0 and
                               result["stdout"].splitlines()[1:] == ["pad=0", "no_pad=-4"])
-                rows.append(dict(name="guarded-page-BTI-enforcement", passed=passed, emulated=emulated,
+                rows.append(dict(name="guarded-page-BTI-enforcement", passed=passed and not emulated, emulated=emulated,
+                                 observation_passed=passed,
+                                 status="BLOCKED" if emulated else "PASS" if passed else "FAIL",
                                  build=proof_build, execute=result, source_sha256=sha(source.read_bytes()),
-                                 scope="QEMU -cpu max emulation; runner HWCAP2 lacks BTI" if emulated else "native hardware BTI"))
+                                 scope="QEMU -cpu max emulation; native BTI remains unavailable" if emulated else "native hardware BTI"))
             else:
                 cpu = min(os.sched_getaffinity(0))
                 os.sched_setaffinity(0, {cpu})

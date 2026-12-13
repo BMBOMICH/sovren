@@ -56,18 +56,23 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--lane',choices=('x86','arm64'),required=True)
     p.add_argument('--output',type=Path,required=True)
+    from case_batch import arguments
+    arguments(p)
     a=p.parse_args();constrain();before=pins()
     cc=ROOT/('compilers/linux/compiler' if a.lane=='x86' else 'compilers/linux/arm64/compiler.arm64')
-    runner=[] if a.lane=='x86' else ['qemu-aarch64']
-    rows=[]
-    with tempfile.TemporaryDirectory(prefix='sov-arena-api-') as td:
-        for name,text,expected in cases():
-            source=Path(td)/'arena.sov';source.write_text(text);image=Path(td)/'arena'
-            image.unlink(missing_ok=True)
-            build=run([*runner,cc,source,'-o',image]);execute=None
-            if build['rc']==0 and image.is_file():execute=run([*runner,image])
-            good=bool(execute and (execute['rc'],execute['stdout'],execute['stderr'])==(0,expected,''))
+    from case_batch import arguments, native_arm64, run_batch
+    cc=ROOT/("compilers/linux/compiler" if a.lane=="x86" else "compilers/linux/arm64/compiler.arm64")
+    fixtures=cases()
+    with tempfile.TemporaryDirectory(prefix="sov-arena-api-") as td:
+        evidence=a.artifacts or a.output.parent/(a.output.stem+"-artifacts")
+        observed=run_batch(compiler=cc,cases=[dict(name=name,source=text) for name,text,_ in fixtures],
+                           lane=a.lane,evidence=evidence,kernel=a.arm64_kernel,child_timeout=30)
+        rows=[]
+        for (name,text,expected), record in zip(fixtures,observed):
+            build,execute=record["build"],record["execute"]
+            good=bool(execute and build["rc"]==0 and (execute["rc"],execute["stdout"],execute["stderr"])==(0,expected,""))
             rows.append(dict(name=name,passed=good,source_sha256=sha(text.encode()),
-                build=build,execute=execute,expected_stdout=expected))
+                             build=build,execute=execute,expected_stdout=expected))
+    runner=[] if a.lane=="x86" or native_arm64() else ["full-system ARM64 Linux guest"]
     return report('public-arena-api',rows,a.output,before,lane=a.lane,runner=runner)
 if __name__=='__main__':raise SystemExit(main())

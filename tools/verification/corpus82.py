@@ -115,7 +115,7 @@ def make_row(src, cwd):
         row = dict(base, kind='execute', mode='run', flags=['--allow-fs'], expect_rc=0,
                    compile_ms=cms, run_ms=rms, rss_kb=max(crss, rrss),
                    image_sha256=first, run_rc=rc, stdout_sha256=sha(stdout),
-                   stdout_bytes=len(stdout), stderr_bytes=len(stderr),
+                   stdout_bytes=len(stdout), stderr_bytes=len(stderr), stderr_sha256=sha(stderr),
                    command=['setarch', platform.machine(), '-R', str(COMPILER), 'run',
                             '--allow-fs', rel],
                    passed=(rc == 0))
@@ -146,6 +146,15 @@ def write_manifest():
     return 0 if len(rows) == 82 and not why else 1
 
 
+def execution_matches(fresh, expected):
+    """Require the entire deterministic execution oracle, including quiet stderr."""
+    keys = ('kind', 'image_sha256', 'stdout_sha256', 'stdout_bytes',
+            'stderr_sha256', 'stderr_bytes', 'run_rc')
+    return (fresh.get('passed') is True and fresh.get('kind') == 'execute'
+            and all(key in fresh and key in expected and fresh[key] == expected[key]
+                    for key in keys))
+
+
 def check_manifest(output=None, shard=None):
     manifest = json.loads(MANIFEST.read_text())
     rows = manifest['rows']
@@ -174,8 +183,7 @@ def check_manifest(output=None, shard=None):
                 detail = fresh['error_line'] if passed else (problem or 'diagnostic drift')
             else:
                 fresh, problem = make_row(src, cwd)
-                passed = (fresh['kind'] == 'execute' and fresh['image_sha256'] == row['image_sha256']
-                          and fresh['stdout_sha256'] == row['stdout_sha256'] and fresh['run_rc'] == row['run_rc'])
+                passed = execution_matches(fresh, row)
                 detail = (problem or ('image expected=' + row['image_sha256'][:12]
                           + ' actual=' + fresh.get('image_sha256', '<none>')[:12]
                           + '; stdout_equal=' + str(fresh.get('stdout_sha256') == row['stdout_sha256'])
@@ -216,7 +224,7 @@ def refresh_images():
         for expected in manifest['rows']:
             fresh, problem = make_row(ROOT / expected['source'], cwd)
             keys = ['source_sha256', 'kind', 'error_line'] if expected['kind'] == 'refuse' else [
-                'source_sha256', 'kind', 'stdout_sha256', 'stdout_bytes', 'stderr_bytes', 'run_rc']
+                'source_sha256', 'kind', 'stdout_sha256', 'stdout_bytes', 'stderr_bytes', 'stderr_sha256', 'run_rc']
             drift = [key for key in keys if fresh.get(key) != expected.get(key)]
             if problem or drift or not fresh.get('passed'):
                 failures.append(dict(source=expected['source'], problem=problem, changed=drift))

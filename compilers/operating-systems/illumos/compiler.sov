@@ -18382,6 +18382,10 @@ lir_x_unroll_one f n head edge:
     return f + luo_out
 lir_x_unroll f n:
   unsafe:
+    # Atomic reduction has a checked sum after each fetch-add. Keep its body
+    # compact; unrolled scalar snapshots otherwise extend live ranges.
+    if lir_task_atomic is 1
+      return n
     if hi is not 0 or hc_at is not 0
       return n
     if n - f > 512 or cfg_n > 64
@@ -24715,11 +24719,17 @@ lower_ir_x64:
                     # last use (lir_x_immprep counted the fold before the walk started).
                     # A nonnegative power-of-two remainder has no sign
                     # correction. Keep the divisor row immutable and emit a mask.
-                    if lxe_op is 20 and band(lxe_fl,F_U31) is F_U31
+                    if lxe_op is 20
                       lxe_divisor: lir_x_uconst(lxe_u1)
-                      if lxe_divisor > 1 and lxe_divisor <= 2147483648
+                      if lxe_divisor > 1
                         if pow2_k(lxe_divisor) > 0
-                          lxe_dr: lir_x_dimm(13,lxe_d,lxe_u0,lxe_divisor - 1)
+                          if band(lxe_fl,F_U31) is F_U31 and lxe_divisor <= 2147483648
+                            lxe_dr: lir_x_dimm(13,lxe_d,lxe_u0,lxe_divisor - 1)
+                          if lxe_dr is 0
+                            lir_x_getr(0,lxe_u0)
+                            dummy: srem_pow2(pow2_k(lxe_divisor))
+                            lir_x_put((lxe_d))
+                            lxe_dr: 1
                     lxe_im: 0 - 1
                     if lxe_u1 > 0
                       lxe_im: lir_x_rhsimm(lxe_op,lxe_u1)
@@ -29126,10 +29136,6 @@ p3_mod_refs from q lim:
           if kw_is(q,"unsafe",6) is 1
             p3mr_flags: bor(p3mr_flags,1048576)
             p3_raw_pending: 1
-        if p3_local_update(q,lim) is 1
-          p3mr_row: arena + DCE_HASH + from * 32
-          poke_i64(p3mr_row,16,bor(band(peek_i64(p3mr_row,16),1048575),p3mr_flags))
-          return 0
         # Statement dispatch consumes these reserved leading words before any
         # name lookup. Their operands still take the full reference walk.
         # A same-spelled name elsewhere keeps ordinary local/module resolution.
@@ -29145,6 +29151,13 @@ p3_mod_refs from q lim:
           if p3mr_head is 108
             if kw_is(q,"leave",5) is 1
               p3mr_i: q + 5
+        # Reserved leading statements cannot be local self-updates. Dispatch
+        # them before the update recognizer to avoid scanning the same head twice.
+        if p3mr_i is q
+          if p3_local_update(q,lim) is 1
+            p3mr_row: arena + DCE_HASH + from * 32
+            poke_i64(p3mr_row,16,bor(band(peek_i64(p3mr_row,16),1048575),p3mr_flags))
+            return 0
     need_rt: 0
     pre_p: 0
     pre_v: 0
@@ -30683,8 +30696,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,724283)
-          poke_i64(code,ni_meta_out + 5,4611954667495321814)
+          poke_i32(code,ni_meta_out + 1,719002)
+          poke_i64(code,ni_meta_out + 5,17063379137014125852)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0
@@ -33868,10 +33881,11 @@ z1_zero_return csz dsz:
 z1_write_image fd img:
   unsafe:
     i: 0
-    as long as i < 282
+    as long as i < 275
       poke_byte(img,i,0)
       i: i + 1
-    # ET_DYN, x86-64, entry=232, and three program headers.
+    # ET_DYN, x86-64; all three program headers and the complete property note
+    # precede the entry. No metadata overlaps code and every extent is in file.
     poke_byte(img,0,127)
     poke_byte(img,1,69)
     poke_byte(img,2,76)
@@ -33882,42 +33896,43 @@ z1_write_image fd img:
     poke_byte(img,16,3)
     poke_byte(img,18,62)
     poke_byte(img,20,1)
-    poke_i64(img,24,232)
+    poke_i64(img,24,264)
     poke_i64(img,32,64)
     poke_byte(img,52,64)
     poke_byte(img,54,56)
     poke_byte(img,56,3)
     poke_byte(img,58,64)
-    phdr(img,64,1,5,0,0,282)
-    phdr(img,120,1685382483,4,248,248,32)
+    phdr(img,64,1,5,0,0,275)
+    phdr(img,120,1685382483,4,232,232,32)
     poke_i64(img,168,8)
     phdr(img,176,1685382481,6,0,0,0)
     poke_i64(img,224,16)
-    # ENDBR64; exit(0). No writable mapping or executable stack is needed.
-    poke_byte(img,232,243)
-    poke_byte(img,233,15)
-    poke_byte(img,234,30)
-    poke_byte(img,235,250)
-    poke_byte(img,236,49)
-    poke_byte(img,237,255)
-    poke_byte(img,238,184)
-    poke_byte(img,239,60)
-    poke_byte(img,243,15)
-    poke_byte(img,244,5)
-    # GNU_PROPERTY_X86_FEATURE_1_AND advertises IBT and SHSTK in a PT_GNU_PROPERTY segment.
-    poke_i32(img,248,4)
-    poke_i32(img,252,16)
-    poke_i32(img,256,5)
-    poke_byte(img,260,71)
-    poke_byte(img,261,78)
-    poke_byte(img,262,85)
-    poke_byte(img,263,0)
-    poke_i32(img,264,3221225474)
-    poke_i32(img,268,4)
-    poke_i32(img,272,3)
+    # Complete GNU_PROPERTY_X86_FEATURE_1_AND: IBT and SHSTK, eight-byte aligned.
+    poke_i32(img,232,4)
+    poke_i32(img,236,16)
+    poke_i32(img,240,5)
+    poke_byte(img,244,71)
+    poke_byte(img,245,78)
+    poke_byte(img,246,85)
+    poke_i32(img,248,3221225474)
+    poke_i32(img,252,4)
+    poke_i32(img,256,3)
+    # ENDBR64; xor edi,edi; push 60; pop rax; syscall. The public syscall
+    # number uses the ordinary initial stack; no writable load or RWX is added.
+    poke_byte(img,264,243)
+    poke_byte(img,265,15)
+    poke_byte(img,266,30)
+    poke_byte(img,267,250)
+    poke_byte(img,268,49)
+    poke_byte(img,269,255)
+    poke_byte(img,270,106)
+    poke_byte(img,271,60)
+    poke_byte(img,272,88)
+    poke_byte(img,273,15)
+    poke_byte(img,274,5)
     at: 0
-    as long as at < 282
-      wrote: syscall(1,fd,img + at,282 - at,0,0,0)
+    as long as at < 275
+      wrote: syscall(1,fd,img + at,275 - at,0,0,0)
       if wrote <= 0
         return 1
       at: at + wrote

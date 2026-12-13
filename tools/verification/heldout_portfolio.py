@@ -4,10 +4,11 @@ import argparse,hashlib,json,math,os,random,resource,statistics,subprocess,tempf
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-def run(cmd,timeout=60):
+def run(cmd,timeout=60,expected_stderr=None):
     start=time.perf_counter_ns()
     p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,timeout=timeout)
     if p.returncode:raise RuntimeError((list(map(str,cmd)),p.returncode,p.stderr[-2000:].decode(errors='replace')))
+    if expected_stderr is not None and p.stderr != expected_stderr:raise RuntimeError(('unexpected complete stderr',list(map(str,cmd)),p.stderr.hex()))
     return p.stdout,time.perf_counter_ns()-start
 def interval(a,b,seed=1729):
     rng=random.Random(seed);v=[]
@@ -34,6 +35,7 @@ def main():
     manifest={r['name']:r['stdout_sha256'] for r in json.loads((ROOT/'tools/fast/targets/bench_manifest.json').read_text())['rows'] if 'stdout_sha256' in r}
     for name,(_,_,_,expected) in ROWS.items():
         cases.append(dict(name='exec-'+name,source='tests/exec/'+name+'.sov',twin='tools/fast/twins/'+name+'.c',expected=hashlib.sha256(expected).hexdigest() if expected is not None else manifest[name],flags=['--allow-fs'] if name=='io' else []))
+    assert a.repeat>=7 and len(cases)==29 and len({c['name'] for c in cases})==29, 'nonempty fixed 29-case population and >=7 samples required'
     result=dict(schema=1,items=['M17','M19'],compiler_sha256=sha(compiler),checkpoint_backend_sha256=sha(old),
         native_core_sha256=sha(ROOT/'tools/fast/native_core.sov'),cpu=min(os.sched_getaffinity(0)),repeat=a.repeat,
         gcc_flags=['-O3','-march=native','-flto'],weights='equal weight per 29 predeclared retained workloads',
@@ -62,7 +64,7 @@ def main():
                 order=list(images);order=order[i%3:]+order[:i%3]
                 if i%2:order=order[::-1]
                 for lane in order:
-                    data,elapsed=run([images[lane]])
+                    data,elapsed=run([images[lane]],expected_stderr=b'')
                     if hashlib.sha256(data).hexdigest()!=case['expected']:raise ValueError((name,lane,'independent pinned output mismatch',data[:160]))
                     samples[lane].append(elapsed)
             med={k:statistics.median(v) for k,v in samples.items()}

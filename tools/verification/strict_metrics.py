@@ -63,9 +63,14 @@ def verdict(profile, data):
                      and len(checks) == 8
                      and {(row.get("name"), row.get("enforcement_enabled")) for row in checks} == inventory
                      and all(row.get("passed") is True for row in checks))
-        add("IBT-enforcement", data.get("hardware_ibt_enforced") is True or qualified,
-            observation=data,
-            scope="native host observation or explicitly emulated architectural CET faults with disabled controls")
+        # Architectural emulation is useful evidence, but cannot discharge a
+        # profile explicitly requesting native hardware enforcement.
+        native = (data.get("hardware_ibt_enforced") is True and
+                  data.get("hardware_shstk_enforced") is True)
+        add("native-CET-enforcement", native,
+            observation=data, emulated_architecture_qualified=qualified,
+            status="PASS" if native else "BLOCKED",
+            scope="Native IBT and SHSTK enforcement are both required; emulated controls remain separate evidence")
         return rows
     add("current-compiler-identity", data.get("compiler_sha256") == sha((ROOT / "compilers/linux/compiler").read_bytes()))
     if profile.startswith("integer-"):
@@ -80,10 +85,14 @@ def verdict(profile, data):
             # Its successful execution may never be inferred from file presence.
             old = row.get("old_cport_ratio")
             incompatible = (row.get("baseline_error") or {}).get("stage") == "incompatible"
-            add(name + "-old-cport-no-regression",
-                (incompatible or row.get("baseline_byte_equal") is True) and (incompatible or number(old, 1.0)),
-                ratio=1.0 if incompatible else old, ceiling=1.0, baseline_comparable=not incompatible,
-                baseline_error=row.get("baseline_error"))
+            baseline_equal = row.get("baseline_byte_equal") is True
+            baseline_measured = baseline_equal and isinstance(old, (int, float)) and not isinstance(old, bool) and math.isfinite(old) and old > 0
+            baseline_passed = not incompatible and baseline_measured and number(old, 1.0)
+            add(name + "-old-cport-no-regression", baseline_passed,
+                ratio=old, ceiling=1.0, baseline_comparable=not incompatible,
+                baseline_error=row.get("baseline_error"),
+                status="PASS" if baseline_passed else "BLOCKED" if incompatible or not baseline_measured else "FAIL",
+                reason="The retained baseline must compile and produce matching output before a measured no-regression claim is possible.")
     elif profile.startswith("canonical-"):
         name = profile[10:]
         measured = data.get("rows", [])

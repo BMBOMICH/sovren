@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fresh dual-ISA regression cases for the full retained language contract."""
 import argparse
+from process_oracles import quiet_trap
 from pathlib import Path
 import signal
 import tempfile
@@ -85,9 +86,8 @@ def main():
             passed=build["rc"]==2 and "error:" in build["stderr"] and captured['image'] is None
         else:
             if expected["trap"]:
-                passed=bool(execution and execution["rc"] in
-                    (-signal.SIGILL,-signal.SIGTRAP,128+signal.SIGILL,128+signal.SIGTRAP)
-                    and not execution["stdout"])
+                passed=quiet_trap(execution,
+                    (-signal.SIGILL,-signal.SIGTRAP,128+signal.SIGILL,128+signal.SIGTRAP))
             else:
                 passed=bool(execution and (execution["rc"],execution["stdout"],execution["stderr"]) ==
                             (expected["rc"],expected["stdout"],expected["stderr"]))

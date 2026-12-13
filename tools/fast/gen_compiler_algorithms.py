@@ -243,15 +243,17 @@ class Lower:
                        bshl="(I)((U){0}<<((U){1}&63))",bshr="(I)((U){0}>>((U){1}&63))",
                        bsar="({0}>>((U){1}&63))",wrap_add="(I)((U){0}+(U){1})",
                        wrap_sub="(I)((U){0}-(U){1})",wrap_mul="(I)((U){0}*(U){1})")
-        # A retained exact comparator with a literal operand can use bounded
-        # immediate loads. Keep its dependency guard, including edited-source
-        # fallback, and never read beyond the original comparison length.
-        if name == "str_eq" and len(args) == 3 and args[1] in self.literals:
-            raw = self.literals[args[1]]
-            match = re.fullmatch(r"\(\(I\)([0-9]+)UL\)", args[2])
+        # Literal comparisons preserve exact retained bodies as dependencies.
+        # Read only complete 8/4/1 byte chunks inside the original extent;
+        # retain each keyword's original bound and identifier boundary checks.
+        position = {"str_eq": 1, "str_eq_n": 2, "kw_is": 1, "kw_at": 2}.get(name)
+        arity = {"str_eq": 3, "str_eq_n": 4, "kw_is": 3, "kw_at": 4}.get(name)
+        if position is not None and len(args) == arity and args[position] in self.literals:
+            raw = self.literals[args[position]]
+            match = re.fullmatch(r"\(\(I\)([0-9]+)UL\)", args[-1])
             count = int(match.group(1)) if match else -1
             if 0 <= count <= len(raw):
-                self.deps.add("str_eq")
+                self.deps.add(name)
                 pointer = self.temp()
                 tests, at = [], 0
                 for width, cast in ((8, "AU"), (4, "AW"), (1, "B")):
@@ -259,7 +261,21 @@ class Lower:
                         value = int.from_bytes(raw[at:at+width], "little")
                         tests.append(f"*(const {cast}*)({pointer}+{at})=={value}UL")
                         at += width
-                return "({I " + pointer + "=" + args[0] + ";(I)(" + ("&&".join(tests) or "1") + ");})"
+                test = "&&".join(tests) or "1"
+                if name == "str_eq":
+                    return "({I " + pointer + "=" + args[0] + ";(I)(" + test + ");})"
+                if name == "str_eq_n":
+                    length=self.temp()
+                    return "({I " + pointer + "=" + args[0] + ";I " + length + "=" + args[1] + ";(I)(" + length + "==" + str(count) + "&&(" + test + "));})"
+                self.deps.add("is_wordc")
+                self.fields.add("cls")
+                offset=self.temp()
+                boundary="*(const B*)(cls+*(const B*)("+pointer+"+"+str(count)+"))!=1"
+                if name == "kw_is":
+                    self.fields.update(("src","slen"))
+                    return "({I " + offset + "=" + args[0] + ";I " + pointer + "=src+" + offset + ";(I)(" + offset + ">=0&&" + offset + "+" + str(count) + "<=slen&&(" + test + ")&&(" + boundary + "));})"
+                base=self.temp()
+                return "({I " + base + "=" + args[0] + ";I " + offset + "=" + args[1] + ";I " + pointer + "=" + base + "+" + offset + ";(I)((" + test + ")&&(" + boundary + "));})"
         if name == "emit_hex" and len(args) == 2 and args[0] in self.literals:
             raw = self.literals[args[0]]
             match = re.fullmatch(r"\(\(I\)([0-9]+)UL\)", args[1])

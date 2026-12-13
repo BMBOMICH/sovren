@@ -160,64 +160,64 @@ def fault_source(mremap):
 
 
 def main():
+    import sys
+    sys.path.insert(0, str(ROOT / "tools/verification"))
+    from case_batch import arguments, native_arm64, run_batch
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path)
+    ap.add_argument("--lane", choices=("all", "x86", "arm64"), default="all")
+    arguments(ap)
     a = ap.parse_args()
-    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
+    # Cap this controller while retaining the parent ceiling for the separately
+    # bounded full-system QEMU transport (2 GiB including guest infrastructure).
+    _, ceiling = resource.getrlimit(resource.RLIMIT_AS)
+    resource.setrlimit(resource.RLIMIT_AS, (min(1024 ** 3, ceiling) if ceiling >= 0 else 1024 ** 3, ceiling))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if a.lane in ("all", "arm64") and not native_arm64() and (not a.arm64_kernel or not a.arm64_kernel.is_file()):
+        ap.error("ARM64 secret-memory checks require native ARM64 Linux or --arm64-kernel")
     results = []
-    lanes = [("x86-64", [], "compilers/linux/compiler", 25),
-             ("arm64-qemu", ["qemu-aarch64"], "compilers/linux/arm64/compiler.arm64", 216)]
     with tempfile.TemporaryDirectory(prefix="sov-secret-memory-") as tmp:
-        tmp = Path(tmp)
-        for lane, prefix, compiler, mremap in lanes:
-            row = dict(lane=lane, compiler_sha256=hashlib.sha256(
-                (ROOT / compiler).read_bytes()).hexdigest(), checks=[])
-            for name, source, want in [("registry", REGISTRY, REGISTRY_WANT),
-                                        ("copied-key", KEYS, [1] * 6),
-                                        ("harden", HARDEN, [1, 1, 1, 0, 1])]:
-                src, out = tmp / f"{lane}-{name}.sov", tmp / f"{lane}-{name}"
-                if lane == "x86-64" and name == "harden":
-                    source = DENY + source.replace("    return 0\n", """    print deny_sys(149)
-    print secret_noswap() > 0
-    return 0
-""")
-                    want = [1, 1, 1, 0, 1, 1, 0]
-                src.write_text(source)
-                p = run([*prefix, ROOT / compiler, src, "-o", out, "--unsafe"])
-                assert p.returncode == 0, (lane, name, p.stderr)
-                p = run([*prefix, out])
-                assert p.returncode == 0 and not p.stderr, (lane, name, p.returncode, p.stderr)
-                got = list(map(int, p.stdout.split()))
-                # QEMU user mode does not install guest seccomp filters, and
-                # its mlock/prctl behavior differs; retain memory/key checks.
-                if lane == "arm64-qemu" and name == "harden":
-                    assert got[:2] == [1, 1], (lane, name, got)
-                else:
-                    assert got == want, (lane, name, got, want)
-                row["checks"].append(dict(id=name, values=got, passed=True))
-            if lane == "x86-64":
-                # A fresh process is required: once mlock is denied in secret
-                # mode even the next BPF-buffer allocation must fail closed.
-                src, out = tmp / "prctl-denied.sov", tmp / "prctl-denied"
-                src.write_text("use secret\n" + DENY + "main:\n    print deny_sys(157)\n    print secret_lockdown()\n    return 0\n")
-                p = run([ROOT / compiler, src, "-o", out, "--unsafe"])
-                assert p.returncode == 0, p.stderr
-                p = run([out])
-                assert (p.returncode, p.stdout, p.stderr) == (0, b"1\n0\n", b""), p
-                row["checks"].append(dict(id="lockdown-prctl-denied", passed=True))
-                src, out = tmp / "grow-denied.sov", tmp / "grow-denied"
-                src.write_text(fault_source(mremap))
-                p = run([ROOT / compiler, src, "-o", out, "--unsafe"])
-                assert p.returncode == 0, p.stderr
-                p = run([out])
-                assert p.returncode == 3 and b"out of memory" in p.stderr and not p.stdout, p
-                row["checks"].append(dict(id="registry-growth-denied", passed=True))
-            results.append(row)
-            print("ok", lane, [c["id"] for c in row["checks"]], flush=True)
+        work = a.artifacts or (a.output.parent / (a.output.stem + "-artifacts") if a.output else Path(tmp) / "artifacts")
+        work.mkdir(parents=True, exist_ok=False)
+        for lane, compiler, mremap in [("x86", "compilers/linux/compiler", 25),
+                                       ("arm64", "compilers/linux/arm64/compiler.arm64", 216)]:
+            if a.lane != "all" and a.lane != lane:
+                continue
+            specs = [
+                ("registry", REGISTRY, REGISTRY_WANT, 0),
+                ("copied-key", KEYS, [1] * 6, 0),
+                ("harden", HARDEN, [1, 1, 1, 0, 1], 0),
+                ("lockdown-prctl-denied", "use secret\n" + DENY + "main:\n    print deny_sys(157)\n    print secret_lockdown()\n    return 0\n" if lane == "x86" else "use secret\n" + DENY + "main:\n    print deny_sys(167)\n    print secret_lockdown()\n    return 0\n", [1, 0], 0),
+                ("registry-growth-denied", fault_source(mremap), None, 3),
+            ]
+            if lane == "x86":
+                name, source, _, code = specs[2]
+                source = DENY + source.replace("    return 0\n", "    print deny_sys(149)\n    print secret_noswap() > 0\n    return 0\n")
+                specs[2] = (name, source, [1, 1, 1, 0, 1, 1, 0], code)
+            cases = [dict(name=name, source=source, flags=["--unsafe"]) for name, source, _, _ in specs]
+            observed = run_batch(compiler=ROOT / compiler, cases=cases, lane=lane,
+                                 evidence=work / lane, kernel=a.arm64_kernel, child_timeout=30)
+            checks = []
+            for (name, _, want, code), record in zip(specs, observed):
+                build, execute = record["build"], record["execute"]
+                stdout = "".join(str(value) + "\n" for value in want) if want is not None else ""
+                good = bool(build["rc"] == 0 and execute and execute["rc"] == code
+                            and execute["stdout"] == stdout
+                            and ((not execute["stderr"]) if code == 0 else "out of memory" in execute["stderr"]))
+                checks.append(dict(id=name, passed=good, build=build, execute=execute,
+                                   expected_rc=code, expected_stdout=stdout))
+            results.append(dict(lane=lane, compiler_sha256=hashlib.sha256((ROOT / compiler).read_bytes()).hexdigest(),
+                                execution_scope="native x86-64 Linux" if lane == "x86" else "native ARM64 Linux" if native_arm64() else "full-system ARM64 Linux guest; QEMU TCG; no native hardware claim",
+                                checks=checks))
+            print(lane, sum(check["passed"] for check in checks), "/", len(checks), "secret-memory contracts", flush=True)
+    expected_lanes = 2 if a.lane == "all" else 1
+    passed = len(results) == expected_lanes and all(len(row["checks"]) == 5 and all(check["passed"] for check in row["checks"]) for row in results)
+    report = dict(passed=passed, lanes=results, expected_cases=5 * expected_lanes,
+                  scope="Full exact outputs and statuses; ARM64 compiler and program execute under an actual guest kernel or native ARM64, including hardening and failure injections.")
     if a.output:
-        a.output.write_text(json.dumps(dict(passed=True, lanes=results), indent=2) + "\n")
+        a.output.write_text(json.dumps(report, indent=2) + "\n")
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

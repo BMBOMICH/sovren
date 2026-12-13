@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
-from compiler_descriptor import signature
+from compiler_descriptor import body_pattern
 from source_dependencies import stage_relative_includes
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -182,21 +182,22 @@ def cases():
 
 
 def trace_source(core):
-    before = '''  dummy: dce_scan(nlen)
-  dummy: text_prescan(nlen)
-'''
+    # Probe immediately after DCE and after the real text prescan. Preserve
+    # intervening production passes (including pgo_prepare) in their order.
+    before = '  dummy: dce_scan(nlen)\n'
     after = '''  dummy: dce_scan(nlen)
   pv_id: sym_find("probe",5)
   print band(psc,8)
   print bshr(band(peek_i64(arena + DCE_HASH,pv_id * 32 + 16),1048576),20)
   pv_q: peek_i64(p3_symnames,pv_id * 16) - src
   print p3_pure_end(pv_q,line_end(pv_q,nlen)) > 0
-  dummy: text_prescan(nlen)
-  print band(peek_byte(id_t,pv_id),1)
-  print p3_raw_pending
 '''
-    assert core.count(before) == 1
-    return core.replace(before, after)
+    text = '  dummy: text_prescan(nlen)\n'
+    assert core.count(before) == 1 and core.count(text) == 1
+    result = core.replace(before, after, 1)
+    return result.replace(text, text + '''  print band(peek_byte(id_t,pv_id),1)
+  print p3_raw_pending
+''', 1)
 
 
 def run(command):
@@ -229,7 +230,8 @@ def main():
         shutil.copy2(ROOT / 'library/sys.sov', tmp / 'library/sys.sov')
         shutil.copy2(a.compiler.resolve(), tmp / 'production')
         compilers = {'production': tmp / 'production'}
-        sig = signature(core, 'p3_mod_refs')
+        selection_names = ('p3_mod_refs', 'raw_analyze', 'raw_node')
+        patterns = {name: body_pattern(core, name) for name in selection_names}
         for lane in ('native-trace', 'source-trace', 'lexical-trace'):
             source = trace_source(core)
             if lane in ('source-trace', 'lexical-trace'):
@@ -246,11 +248,9 @@ def main():
             stage_relative_includes(core_path, tmp, source)
             built = run([a.compiler.resolve(), source_path, '-o', image, '--unsafe', '--allow-fs'])
             assert built.returncode == 0, (lane, built.returncode, built.stderr[-2000:])
-            selected = sig in image.read_bytes()
-            assert selected == (lane == 'native-trace'), (lane, 'native selection', selected)
-            effect_names = ('raw_analyze', 'raw_node')
-            effect_selected = [signature(core, name) in image.read_bytes() for name in effect_names]
-            assert effect_selected == [lane == 'native-trace'] * len(effect_names), (lane, 'effect selection', effect_selected)
+            counts = {name: len(list(pattern.finditer(image.read_bytes())))
+                      for name, pattern in patterns.items()}
+            assert counts == {name: int(lane == 'native-trace') for name in selection_names}, (lane, 'complete body selection', counts)
             compilers[lane] = image
         if a.baseline:
             shutil.copy2(a.baseline.resolve(), tmp / 'baseline')

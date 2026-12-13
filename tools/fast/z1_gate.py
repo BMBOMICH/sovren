@@ -26,7 +26,7 @@ from driver_packs import backend
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT = ROOT / "tools/fast/evidence/artifacts/z1-zero-data"
-TARGET_BYTES = 282
+TARGET_BYTES = 275
 PAGE = 4096
 
 
@@ -40,7 +40,7 @@ def inspect(blob: bytes) -> dict:
     assert struct.unpack_from("<H", blob, 16)[0] == 3
     assert struct.unpack_from("<H", blob, 18)[0] == 62
     entry = struct.unpack_from("<Q", blob, 24)[0]
-    assert entry == 232
+    assert entry == 264
     phoff = struct.unpack_from("<Q", blob, 32)[0]
     phentsize, phnum = struct.unpack_from("<HH", blob, 54)
     assert (phoff, phentsize, phnum) == (64, 56, 3)
@@ -59,12 +59,12 @@ def inspect(blob: bytes) -> dict:
     load, note, stack = loads[0], properties[0], stacks[0]
     assert load == dict(flags=5, offset=0, vaddr=0, filesz=TARGET_BYTES, memsz=TARGET_BYTES, align=PAGE)
     assert stack["flags"] == 6 and stack["flags"] & 1 == 0
-    assert note == dict(flags=4, offset=248, filesz=32, align=8)
-    assert struct.unpack_from("<III", blob, 248) == (4, 16, 5)
-    assert blob[260:264] == b"GNU\0"
-    assert struct.unpack_from("<III", blob, 264) == (0xC0000002, 4, 3)
-    assert blob[276:] == bytes(6)
-    assert blob[232:245] == bytes.fromhex("f30f1efa31ffb83c0000000f05")
+    assert note == dict(flags=4, offset=232, filesz=32, align=8)
+    assert struct.unpack_from("<III", blob, 232) == (4, 16, 5)
+    assert blob[244:248] == b"GNU\0"
+    assert struct.unpack_from("<III", blob, 248) == (0xC0000002, 4, 3)
+    assert blob[260:264] == bytes(4)
+    assert blob[264:275] == bytes.fromhex("f30f1efa31ff6a3c580f05")
     # There is no section table, dynamic loader, writable load, or RWX page.
     assert struct.unpack_from("<Q", blob, 40)[0] == 0
     return dict(

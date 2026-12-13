@@ -12,7 +12,7 @@ from pathlib import Path
 from source_dependencies import stage_relative_includes
 from compiler_rows import support, run
 from compiler_native import longest_signature
-from compiler_descriptor import signature as descriptor_signature, main_variant
+from compiler_descriptor import body_pattern, entries, relocation_sites, main_variant
 from keyword_ids import function
 ROOT = Path(__file__).resolve().parents[2]
 WORD = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")
@@ -202,7 +202,10 @@ def main():
   return 0
 """
     source = main_variant(core,body)
-    signature = descriptor_signature(core,"source_lines")
+    code, metadata = entries(core)["source_lines"]
+    sites = relocation_sites(code, metadata)
+    selection = body_pattern(core, "source_lines")
+    selection_controls = {}
     lanes = {}
     with tempfile.TemporaryDirectory(prefix="sov-source-lines-") as td:
         t = Path(td)
@@ -218,13 +221,36 @@ def main():
             path.write_text(probe)
             stage_relative_includes(ROOT/"tools/fast/native_core.sov",t,probe)
             run([ROOT / "compilers/linux/compiler", path, "-o", out, "--unsafe", "--allow-fs"])
-            assert (signature in out.read_bytes()) == (lane == "native"), (lane, "selection")
+            offsets = [m.start() for m in selection.finditer(out.read_bytes())]
+            assert bool(offsets) == (lane == "native"), (lane, "selection", offsets)
+            if lane == "native":
+                assert len(offsets) == 1, offsets
+                relocated = bytearray(code)
+                for off in sites:
+                    for index in range(off, off + 4):
+                        relocated[index] ^= 0x5a
+                assert [m.start() for m in selection.finditer(bytes(relocated))] == [0]
+                protected = set(range(len(code))) - {i for off in sites for i in range(off, off + 4)}
+                for index in sorted(protected):
+                    changed = bytearray(relocated)
+                    changed[index] ^= 1
+                    assert selection.search(bytes(changed)) is None, index
+                for malformed in (b"B\x00\x00\x01\x00\x00\x00", b"T\x01\x00\xff\xff", metadata[:-1]):
+                    try:
+                        relocation_sites(code, malformed)
+                    except (AssertionError, struct.error):
+                        pass
+                    else:
+                        raise AssertionError("malformed relocation metadata accepted")
+                selection_controls = dict(full_body_bytes=len(code), relocated_fields=len(sites),
+                    immutable_byte_negative_controls=len(protected), malformed_metadata_controls=3,
+                    all_relocation_bytes_changed=True, unique_native_body_offset=offsets[0])
             result = run([out], bytes(records))
             assert result.stdout == expected, (lane, len(result.stdout), len(expected),
                 next(((i // 664, i % 664, x, y) for i, (x, y)
                       in enumerate(zip(result.stdout, expected)) if x != y), None))
-            lanes[lane] = dict(cases=len(rows), state_sha256=hashlib.sha256(result.stdout).hexdigest())
-    report = dict(passed=True, lanes=lanes,
+            lanes[lane] = dict(cases=len(rows), native_body_offsets=offsets, state_sha256=hashlib.sha256(result.stdout).hexdigest())
+    report = dict(passed=True, lanes=lanes, selection_controls=selection_controls,
                   guard="source plus one reserved EOF byte ends exactly at PROT_NONE",
                   state="return, exact declaration candidate list, line count/end/indent arrays, psc, epos, raw diagnostic and positioned sugar",
                   compiler_sha256=hashlib.sha256((ROOT / "compilers/linux/compiler").read_bytes()).hexdigest(),
