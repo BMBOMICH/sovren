@@ -126,15 +126,15 @@ def fixture(core):
   syscall(1,1,out,104,0,0,0)
   i: 0
   as long as i < p3_dce_n
-    row: arena + DCE_HASH + i * 32
-    name: peek_i64(row,0)
+    row: arena + DCE_HASH + i * 16
+    name: peek_i64(p3_symnames,i * 16)
     if name is not 0
       name: name - src
     poke_i64(out,0,i)
     poke_i64(out,8,name)
-    poke_i64(out,16,peek_i64(row,8))
-    poke_i64(out,24,peek_i64(row,16))
-    poke_i64(out,32,peek_i64(row,24))
+    poke_i64(out,16,peek_i32(p3_symnames,i * 16 + 8))
+    poke_i64(out,24,peek_i64(row,0))
+    poke_i64(out,32,peek_i64(row,8))
     poke_i64(out,40,peek_byte(p3_decl_kind,i))
     poke_i64(out,48,peek_i32(p3_decl_pos,i * 4))
     syscall(1,1,out,56,0,0,0)

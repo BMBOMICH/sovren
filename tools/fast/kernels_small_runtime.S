@@ -58,19 +58,25 @@ smallcat:
     mov r10,rdi
     mov ecx,r8d
 .macro copy tag
-    test cl,8
-    je .Lfour\tag
+    # 8..15 or 4..7: both source and destination ranges stay within
+    # the exact length. Load both ends before overlapping stores.
+    cmp ecx,8
+    jb .Lfour\tag
     mov rdx,[r10]
+    mov r8,[r10+rcx-8]
     mov [r11],rdx
-    add r10,8
-    add r11,8
+    mov [r11+rcx-8],r8
+    add r11,rcx
+    jmp .Ldone\tag
 .Lfour\tag:
-    test cl,4
-    je .Ltwo\tag
+    cmp ecx,4
+    jb .Ltwo\tag
     mov edx,[r10]
+    mov r8d,[r10+rcx-4]
     mov [r11],edx
-    add r10,4
-    add r11,4
+    mov [r11+rcx-4],r8d
+    add r11,rcx
+    jmp .Ldone\tag
 .Ltwo\tag:
     test cl,2
     je .Lone\tag

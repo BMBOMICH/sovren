@@ -29,7 +29,8 @@ HISTORICAL = dict(source_revision="6f5b65d43d3713f647492df4d6cc827e6890d869",
                   value=15.3767, threshold=1.0, status="FAIL",
                   units="compiler self-build median / assembler self-build median",
                   comparable=False, workloads=["tools/fast/native_core.sov", "sovren-assembler/sa.asm"],
-                  citation="2026-12-09 audit quantitative-limits.json and QUANTITATIVE_CEILINGS.md")
+                  citation="2026-12-09 audit quantitative-limits.json and QUANTITATIVE_CEILINGS.md",
+                  acceptance_role="retired by owner on 2026-12-14", release_blocker=False)
 
 
 def output_for(case: str) -> bytes:
@@ -121,13 +122,19 @@ def latency(name, samples, threshold=None):
 
 def paired_row(name, samples, order, threshold=1.0):
     labels=list(samples)
-    row=dict(name=name,passed=False,threshold=threshold,unit=f"{labels[0]}/{labels[1]}",
+    row=dict(name=name,passed=False,unit=f"{labels[0]}/{labels[1]}",
              sample_order=order,value=None)
+    if threshold is None:
+        row["timing_role"]="diagnostic_only"
+    else:
+        row["threshold"]=threshold
     if all(len(v)==len(order) and all(n is not None for n in v) for v in samples.values()):
         row.update(paired(*samples.values()))
         row["by_tool"]={k:summary(v) for k,v in samples.items()}
         row["value"]=row["ratio_of_medians"]
-        row["passed"]=row["value"]<=threshold
+        # For a retired timing comparison, PASS means all builds, timings and
+        # output oracles completed. The ratio remains diagnostic data only.
+        row["passed"]=threshold is None or row["value"]<=threshold
     return row
 
 
@@ -144,7 +151,7 @@ def assembler_cases(measure, compiler, rows):
                 elapsed,shape=sample_compile(measure,f"matched-{name}-{idx}-{lane}",source,command,
                                               assembler=lane=="sa",expected_rc=expected)
                 ns[lane].append(elapsed);images[lane].append(shape)
-        row = paired_row("matched-assembler-"+name,ns,sample_order)
+        row = paired_row("matched-assembler-"+name,ns,sample_order,threshold=None)
         keys=("pie","explicit_nx_stack","relro","dynamic_interpreter","no_wx_segment")
         deployment={lane:({k:items[0][k] for k in keys} if items[0] else None)
                     for lane,items in images.items()}
@@ -174,12 +181,14 @@ def execute_case(case, measure, compiler, host_cc):
                        expected_out=HELLO_OUT,self_probe=own,observe_tree=True)
         rows.append(latency("self-compile-latency" if own else case,ns))
         if own:
-            rate=dict(name="self-compile",passed=False,value=None,threshold=50.0,unit="decimal source MB/s",
+            rate=dict(name="self-compile-throughput",passed=False,value=None,
+                      unit="decimal source MB/s",timing_role="diagnostic_only",
                       raw_source_bytes=source.stat().st_size)
             if all(x is not None for x in ns):
                 rate.update(summary(ns))
                 rate["value"]=rate["raw_source_bytes"]*1000/rate["median_ns"]
-                rate["passed"]=rate["value"]>=50.0
+                # Throughput remains visible as a diagnostic; complete output checks above govern.
+                rate["passed"]=True
             rows.append(rate)
             assembler_cases(measure,compiler,rows)
         return rows

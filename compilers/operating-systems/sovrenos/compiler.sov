@@ -1311,7 +1311,7 @@ ir_const_seen v:
       ir_cpool_task: task_id
       ir_cpool_parallel: 0
       if task_id < p3_dce_n
-        ir_cpool_facts: peek_i64(arena + DCE_HASH,task_id * 32 + 16)
+        ir_cpool_facts: peek_i64(arena + DCE_HASH,task_id * 16 + 0)
         if band(ir_cpool_facts,1048576) is 0
           if band(bshr(ir_cpool_facts,21),511) >= 256
             ir_cpool_parallel: 1
@@ -11039,7 +11039,7 @@ p3_pure_end q lim:
     p3pe_id: p3_definition_find(src + q,word_len(q,lim))
     if p3pe_id <= 0 or peek_byte(p3_decl_kind,p3pe_id) is not 1
       return 0
-    if band(peek_i64(arena + DCE_HASH,p3pe_id * 32 + 16),1048576) is not 0
+    if band(peek_i64(arena + DCE_HASH,p3pe_id * 16 + 0),1048576) is not 0
       return 0
     return peek_i32(p3_decl_pos,p3pe_id * 4)
 
@@ -13141,7 +13141,7 @@ p3_source_job:
     if band(cli_mode,4) is 4
       return 0
     if p3_childfd < 0 and band(psc,8) is 8
-      p3sj_facts: peek_i64(arena + DCE_HASH,task_id * 32 + 16)
+      p3sj_facts: peek_i64(arena + DCE_HASH,task_id * 16 + 0)
       if band(p3sj_facts,1048576) is 0 and band(bshr(p3sj_facts,21),511) >= 256
         dummy: canary_data()
     if p3_batch is 1
@@ -13161,7 +13161,7 @@ p3_source_job:
     if band(psc,8) is 8
       # The reachability lexer has already proved these tokens local-only.
       # Reuse that proof rather than scan the complete body before forking.
-      p3sw_facts: peek_i64(arena + DCE_HASH,task_id * 32 + 16)
+      p3sw_facts: peek_i64(arena + DCE_HASH,task_id * 16 + 0)
       if band(p3sw_facts,1048576) is 0 and band(bshr(p3sw_facts,21),511) >= 256
         return p3_job_spawn()
     p3sw_n: loc_n
@@ -27629,8 +27629,8 @@ p3_batch_begin:
   unsafe:
     p3bk_i: 1
     as long as p3bk_i < p3_dce_n
-      if peek_byte(arena + DCE_HASH,p3bk_i * 32 + 16) is 1 and peek_byte(p3_decl_kind,p3bk_i) is 1
-        p3bk_facts: peek_i64(arena + DCE_HASH,p3bk_i * 32 + 16)
+      if peek_byte(arena + DCE_HASH,p3bk_i * 16 + 0) is 1 and peek_byte(p3_decl_kind,p3bk_i) is 1
+        p3bk_facts: peek_i64(arena + DCE_HASH,p3bk_i * 16 + 0)
         if band(p3bk_facts,1048576) is 0 and band(bshr(p3bk_facts,21),511) >= 256
           dummy: canary_data()
           leave
@@ -27650,9 +27650,9 @@ p3_batch_begin:
     p3bb_count: 0
     p3bb_i: 1
     as long as p3bb_i < p3_dce_n
-      if peek_byte(arena + DCE_HASH,p3bb_i * 32 + 16) is 1
+      if peek_byte(arena + DCE_HASH,p3bb_i * 16 + 0) is 1
         if peek_byte(p3_decl_kind,p3bb_i) is 1 and p3bb_i is not p3bb_entry
-          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 32 + 16)
+          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 16 + 0)
           if band(p3bb_facts,1048576) is 0 and band(bshr(p3bb_facts,21),511) >= 256
             p3bb_count: p3bb_count + 1
       p3bb_i: p3bb_i + 1
@@ -27668,9 +27668,9 @@ p3_batch_begin:
     p3bb_files: 0
     p3bb_i: 1
     as long as p3bb_i < p3_dce_n
-      if peek_byte(arena + DCE_HASH,p3bb_i * 32 + 16) is 1
+      if peek_byte(arena + DCE_HASH,p3bb_i * 16 + 0) is 1
         if peek_byte(p3_decl_kind,p3bb_i) is 1 and p3bb_i is not p3bb_entry
-          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 32 + 16)
+          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 16 + 0)
           if band(p3bb_facts,1048576) is 0 and band(bshr(p3bb_facts,21),511) >= 256
             p3bb_owner: peek_i32(n_mod,p3bb_i * 4)
             if p3bb_owner >= exp_nf
@@ -27699,9 +27699,9 @@ p3_batch_begin:
     p3_batch_maps: p3_region(0,0,p3_batch_n * 16)
     p3bb_i: 1
     as long as p3bb_i < p3_dce_n
-      if peek_byte(arena + DCE_HASH,p3bb_i * 32 + 16) is 1
+      if peek_byte(arena + DCE_HASH,p3bb_i * 16 + 0) is 1
         if peek_byte(p3_decl_kind,p3bb_i) is 1 and p3bb_i is not p3bb_entry
-          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 32 + 16)
+          p3bb_facts: peek_i64(arena + DCE_HASH,p3bb_i * 16 + 0)
           if band(p3bb_facts,1048576) is 0 and band(bshr(p3bb_facts,21),511) >= 256
             poke_i32(p3_batch_ids,p3bb_i * 4,p3_jobn + 1)
             poke_i64(p3_jobs,p3_jobn * 64 + 24,0 - 1)
@@ -28985,20 +28985,18 @@ p3_mod_index n:
     cur_mod: p3_mod_root
     return 0
 # DCE rows are indexed by stable symbol ID, including synthetic top-level 0.
+# Names and lengths already live in p3_symnames at the stable symbol ID.
+# A module node holds its 64-bit facts, four status bytes and i32 edge head.
+# Index again after a grow. No pointers into either table survive relocation.
 p3_mod_node id:
   unsafe:
     as long as id >= P3_DCECAP
-      DCE_HASH: p3_region(arena + DCE_HASH,P3_DCECAP * 32,P3_DCECAP * 64) - arena
+      DCE_HASH: p3_region(arena + DCE_HASH,P3_DCECAP * 16,P3_DCECAP * 32) - arena
       P3_DCECAP: P3_DCECAP * 2
     as long as p3_dce_n <= id
-      p3mn_b: arena + DCE_HASH + p3_dce_n * 32
+      p3mn_b: arena + DCE_HASH + p3_dce_n * 16
       poke_i64(p3mn_b,0,0)
       poke_i64(p3mn_b,8,0)
-      poke_i64(p3mn_b,16,0)
-      poke_i64(p3mn_b,24,0)
-      if p3_dce_n > 0
-        poke_i64(p3mn_b,0,peek_i64(p3_symnames,p3_dce_n * 16))
-        poke_i64(p3mn_b,8,peek_i32(p3_symnames,p3_dce_n * 16 + 8))
       p3_dce_n: p3_dce_n + 1
     return id
 p3_mod_edge from to:
@@ -29014,19 +29012,19 @@ p3_mod_edge from to:
     # These edges have two i32 fields. Keep the independent dce_add graph's
     # pair of i64 fields and its allocation policy separate.
     p3me_eb: p3_dce_edge_room(p3_mod_en)
-    p3me_b: arena + DCE_HASH + from * 32
+    p3me_b: arena + DCE_HASH + from * 16
     poke_i32(p3me_eb,p3_mod_en * 8,to)
-    poke_i32(p3me_eb,p3_mod_en * 8 + 4,peek_i32(p3me_b,28))
-    poke_i32(p3me_b,28,p3_mod_en + 1)
+    poke_i32(p3me_eb,p3_mod_en * 8 + 4,peek_i32(p3me_b,12))
+    poke_i32(p3me_b,12,p3_mod_en + 1)
     p3_mod_en: p3_mod_en + 1
     return 0
 p3_mod_seed id:
   unsafe:
     if id < 0 or id >= p3_dce_n
       return 0
-    p3ms_b: arena + DCE_HASH + id * 32
-    if peek_byte(p3ms_b,16) is 0
-      poke_byte(p3ms_b,16,1)
+    p3ms_b: arena + DCE_HASH + id * 16
+    if peek_byte(p3ms_b,0) is 0
+      poke_byte(p3ms_b,0,1)
       poke_i32(p3_mod_queue,p3_mod_qn * 4,id)
       p3_mod_qn: p3_mod_qn + 1
     return 0
@@ -29035,7 +29033,7 @@ p3_mod_flood:
     as long as p3_mod_qat < p3_mod_qn
       p3mf_id: peek_i32(p3_mod_queue,p3_mod_qat * 4)
       p3_mod_qat: p3_mod_qat + 1
-      p3mf_e: peek_i32(arena + DCE_HASH,p3mf_id * 32 + 28)
+      p3mf_e: peek_i32(arena + DCE_HASH,p3mf_id * 16 + 12)
       as long as p3mf_e > 0
         p3mf_t: peek_i32(arena + DCE_EDGE,(p3mf_e - 1) * 8)
         p3_mod_seed(p3mf_t)
@@ -29226,7 +29224,7 @@ p3_mod_refs from q lim:
     if from > 0
       if peek_byte(p3_decl_kind,from) is 1
         p3mr_worker: 1
-        p3mr_old: peek_i64(arena + DCE_HASH,from * 32 + 16)
+        p3mr_old: peek_i64(arena + DCE_HASH,from * 16 + 0)
         p3mr_count: band(bshr(p3mr_old,21),511)
         if q < lim and p3mr_count < 256
           p3mr_count: p3mr_count + 1
@@ -29257,8 +29255,8 @@ p3_mod_refs from q lim:
         # them before the update recognizer to avoid scanning the same head twice.
         if p3mr_i is q
           if p3_local_update(q,lim) is 1
-            p3mr_row: arena + DCE_HASH + from * 32
-            poke_i64(p3mr_row,16,bor(band(peek_i64(p3mr_row,16),1048575),p3mr_flags))
+            p3mr_row: arena + DCE_HASH + from * 16
+            poke_i64(p3mr_row,0,bor(band(peek_i64(p3mr_row,0),1048575),p3mr_flags))
             return 0
     need_rt: 0
     pre_p: 0
@@ -29336,7 +29334,7 @@ p3_mod_refs from q lim:
             if p3mr_id > 0
               p3_mod_edge(from,p3mr_id)
               if is_sov(src + p3mr_i,p3mr_w) is 1
-                poke_byte(arena + DCE_HASH,p3mr_id * 32 + 24,1)
+                poke_byte(arena + DCE_HASH,p3mr_id * 16 + 8,1)
             # skip_space has already classified this gap up to lim.
             p3mr_i: p3mr_after
           if not
@@ -29344,12 +29342,12 @@ p3_mod_refs from q lim:
     if p3_text_collect is 1 and p3mr_return is 1
       dummy: p3_text_return(from,q + 6,lim)
     if p3mr_worker is 1
-      p3mr_row: arena + DCE_HASH + from * 32
-      poke_i64(p3mr_row,16,bor(band(peek_i64(p3mr_row,16),1048575),p3mr_flags))
+      p3mr_row: arena + DCE_HASH + from * 16
+      poke_i64(p3mr_row,0,bor(band(peek_i64(p3mr_row,0),1048575),p3mr_flags))
     if p3mr_factdone is 1
       p3mr_fact: bshl(need_rt,8) + bshl(pre_p,9) + bshl(pre_v,10) + bshl(pre_h,12) + bshl(pre_r,13) + bshl(pre_f,14) + bshl(pre_w,18)
-      p3mr_row: arena + DCE_HASH + from * 32
-      poke_i64(p3mr_row,16,bor(peek_i64(p3mr_row,16),p3mr_fact))
+      p3mr_row: arena + DCE_HASH + from * 16
+      poke_i64(p3mr_row,0,bor(peek_i64(p3mr_row,0),p3mr_fact))
     return 0
 p3_dce_rehash:
   unsafe:
@@ -29357,8 +29355,8 @@ p3_dce_rehash:
     p3dh_new: p3_region(0,0,(p3dh_mask + 1) * 4)
     p3dh_i: 0
     as long as p3dh_i < p3_dce_n
-      p3dh_p: peek_i64(arena + DCE_HASH,p3dh_i * 32)
-      p3dh_n: peek_i64(arena + DCE_HASH,p3dh_i * 32 + 8)
+      p3dh_p: peek_i64(p3_symnames,p3dh_i * 16)
+      p3dh_n: peek_i32(p3_symnames,p3dh_i * 16 + 8)
       p3dh_s: band(p3_dce_slot(p3dh_p,p3dh_n),p3dh_mask)
       as long as peek_i32(p3dh_new,p3dh_s * 4) is not 0
         p3dh_s: band(p3dh_s + 1,p3dh_mask)
@@ -29429,7 +29427,7 @@ dce_dead p n:
     s: p3_dce_findat(p3_dce_slot(p, n), p, n)
     if s < 0 
          return 0
-    if peek_byte(arena + DCE_HASH, s * 32 + 16) is 1 
+    if peek_byte(arena + DCE_HASH, s * 16 + 0) is 1 
          return 0
     return 1
 # Fold runtime and prelude facts only from task bodies the graph marked live.
@@ -29679,9 +29677,9 @@ dce_live_scan dsn:
     p3lf_i: 0
     as long as p3lf_i < p3_mod_qn
       p3lf_id: peek_i32(p3_mod_queue,p3lf_i * 4)
-      p3lf_row: arena + DCE_HASH + p3lf_id * 32
-      if peek_byte(p3lf_row,16) is 1
-        p3lf_flags: bor(p3lf_flags,peek_i64(p3lf_row,16))
+      p3lf_row: arena + DCE_HASH + p3lf_id * 16
+      if peek_byte(p3lf_row,0) is 1
+        p3lf_flags: bor(p3lf_flags,peek_i64(p3lf_row,0))
       p3lf_i: p3lf_i + 1
     if band(p3lf_flags,256) is not 0
       need_rt: 1
@@ -29844,9 +29842,9 @@ dce_scan n:
     dcm_i: 0
     as long as dcm_i < p3_decl_count
       dcm_id: peek_i32(p3_decl_ids,dcm_i * 4)
-      poke_byte(arena + DCE_HASH,dcm_id * 32 + 25,1)
+      poke_byte(arena + DCE_HASH,dcm_id * 16 + 9,1)
       if peek_byte(p3_decl_kind,dcm_id) is 3
-        poke_byte(arena + DCE_HASH,dcm_id * 32 + 27,1)
+        poke_byte(arena + DCE_HASH,dcm_id * 16 + 11,1)
       dcm_i: dcm_i + 1
     cur_mod: p3_mod_root
     dcm_p: 0
@@ -29939,8 +29937,8 @@ dce_scan n:
     dummy: dce_live_scan(n)
     dcm_i: 1
     as long as dcm_i < p3_dce_n
-      if peek_byte(arena + DCE_HASH,dcm_i * 32 + 16) is 1
-        if peek_byte(arena + DCE_HASH,dcm_i * 32 + 24) is 1
+      if peek_byte(arena + DCE_HASH,dcm_i * 16 + 0) is 1
+        if peek_byte(arena + DCE_HASH,dcm_i * 16 + 8) is 1
           need_rt: 1
       dcm_i: dcm_i + 1
     dummy: dce_runtime_roots()
@@ -30334,15 +30332,15 @@ native_graphref p n:
     ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
     if ng_s < 0
       return 0
-    ng_b: arena + DCE_HASH + ng_s * 32
-    return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0 and peek_byte(ng_b,16) is 1
+    ng_b: arena + DCE_HASH + ng_s * 16
+    return peek_byte(ng_b,9) is 1 and peek_byte(ng_b,11) is 0 and peek_byte(ng_b,0) is 1
 native_graphdata p n:
   unsafe:
     ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
     if ng_s < 0
       return 0
-    ng_b: arena + DCE_HASH + ng_s * 32
-    return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 1 and peek_byte(ng_b,16) is 1
+    ng_b: arena + DCE_HASH + ng_s * 16
+    return peek_byte(ng_b,9) is 1 and peek_byte(ng_b,11) is 1 and peek_byte(ng_b,0) is 1
 native_body q nn:
   unsafe:
     if band(psc,8) is 0 or native_ready < 0
@@ -30496,9 +30494,9 @@ native_dependency index dry:
     if dry is 2
       nd_slot: native_gslot(index)
       if nd_slot >= 0
-        nd_row: arena + DCE_HASH + nd_slot * 32
-        if peek_byte(nd_row,25) is 1 and peek_byte(nd_row,27) is 0
-          # The graph row's +28 field is an adjacency head. Declaration lines
+        nd_row: arena + DCE_HASH + nd_slot * 16
+        if peek_byte(nd_row,9) is 1 and peek_byte(nd_row,11) is 0
+          # The graph row's +12 field is an adjacency head. Declaration lines
           # remain stable even when the DCE walk replaces p3_decl_pos with ends.
           nd_ln: peek_i32(p3_symnames,nd_slot * 16 + 12)
           if nd_ln > 0 and nd_ln < LINE_MAX
@@ -30542,14 +30540,14 @@ native_reloc m n start owner dry:
           nr_slot: native_gslot(nr_sym)
           if nr_slot < 0
             return 0
-          nr_row: arena + DCE_HASH + nr_slot * 32
-          if peek_byte(nr_row,25) is not 1 or peek_byte(nr_row,16) is not 1
+          nr_row: arena + DCE_HASH + nr_slot * 16
+          if peek_byte(nr_row,9) is not 1 or peek_byte(nr_row,0) is not 1
             return 0
           if nr_tag is 68
-            if peek_byte(nr_row,27) is not 1
+            if peek_byte(nr_row,11) is not 1
               return 0
           if not
-            if peek_byte(nr_row,27) is not 0
+            if peek_byte(nr_row,11) is not 0
               return 0
         if not
           nr_ref: native_ref(nr_sym)
@@ -30793,8 +30791,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,693117)
-          poke_i64(code,ni_meta_out + 5,6259367299682761936)
+          poke_i32(code,ni_meta_out + 1,693286)
+          poke_i64(code,ni_meta_out + 5,15651891407576851503)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0
@@ -33900,6 +33898,10 @@ elf_header img csz dsz ro:
         if 0 is 1
           data_file_n: dsz - rp
           last_page: band(data_file_n - 1,0 - 4096) + 1
+          as long as data_file_n - last_page >= 8
+            if peek_i64(dbuf,rp + data_file_n - 8) is not 0
+              leave
+            data_file_n: data_file_n - 8
           as long as data_file_n > last_page
             if peek_byte(dbuf,rp + data_file_n - 1) is not 0
               leave

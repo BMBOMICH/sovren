@@ -237,14 +237,14 @@ native_graphref p n:
   ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
   if ng_s < 0
     return 0
-  ng_b: arena + DCE_HASH + ng_s * 32
-  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 0 and peek_byte(ng_b,16) is 1
+  ng_b: arena + DCE_HASH + ng_s * 16
+  return peek_byte(ng_b,9) is 1 and peek_byte(ng_b,11) is 0 and peek_byte(ng_b,0) is 1
 native_graphdata p n:
   ng_s: p3_dce_findat(p3_dce_slot(p,n),p,n)
   if ng_s < 0
     return 0
-  ng_b: arena + DCE_HASH + ng_s * 32
-  return peek_byte(ng_b,25) is 1 and peek_byte(ng_b,27) is 1 and peek_byte(ng_b,16) is 1
+  ng_b: arena + DCE_HASH + ng_s * 16
+  return peek_byte(ng_b,9) is 1 and peek_byte(ng_b,11) is 1 and peek_byte(ng_b,0) is 1
 native_body q nn:
   if band(psc,8) is 0 or native_ready < 0
     return 0
@@ -388,9 +388,9 @@ native_dependency index dry:
   if dry is 2
     nd_slot: native_gslot(index)
     if nd_slot >= 0
-      nd_row: arena + DCE_HASH + nd_slot * 32
-      if peek_byte(nd_row,25) is 1 and peek_byte(nd_row,27) is 0
-        # The graph row's +28 field is an adjacency head. Declaration lines
+      nd_row: arena + DCE_HASH + nd_slot * 16
+      if peek_byte(nd_row,9) is 1 and peek_byte(nd_row,11) is 0
+        # The graph row's +12 field is an adjacency head. Declaration lines
         # remain stable even when the DCE walk replaces p3_decl_pos with ends.
         nd_ln: peek_i32(p3_symnames,nd_slot * 16 + 12)
         if nd_ln > 0 and nd_ln < LINE_MAX
@@ -432,14 +432,14 @@ native_reloc m n start owner dry:
         nr_slot: native_gslot(nr_sym)
         if nr_slot < 0
           return 0
-        nr_row: arena + DCE_HASH + nr_slot * 32
-        if peek_byte(nr_row,25) is not 1 or peek_byte(nr_row,16) is not 1
+        nr_row: arena + DCE_HASH + nr_slot * 16
+        if peek_byte(nr_row,9) is not 1 or peek_byte(nr_row,0) is not 1
           return 0
         if nr_tag is 68
-          if peek_byte(nr_row,27) is not 1
+          if peek_byte(nr_row,11) is not 1
             return 0
         if not
-          if peek_byte(nr_row,27) is not 0
+          if peek_byte(nr_row,11) is not 0
             return 0
       if not
         nr_ref: native_ref(nr_sym)
