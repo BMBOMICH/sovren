@@ -504,6 +504,36 @@ class Lower:
 }"""
         if name in ("p3_mod_refs", "p3_sym_probe", "root_runtime_words", "p3_mod_index", "source_parens", "source_lines", "diag_warning", "native_body", "p3_prelude_word", "emit_hex", "dmg_m", "sec_expr", "sov_mark", "p3_local_update", "source_lf", "diag_warn_scan"):
             result = result.replace("I k_compiler_auto_", '__attribute__((optimize("O2"))) I k_compiler_auto_', 1)
+        # Size optimization is local to cold front-end and emission paths.
+        if name in ("sec_walk", "gp_header", "st_match", "tx_read_inner", "gp_line",
+                    "ssa_build", "text_prescan", "ff_decl", "p3_source_check", "emit_hw",
+                    "fwd_target", "ex_tls_decl", "dce_fact", "native_unpack", "st_defer",
+                    "gp_atom", "emit_compiler_passes", "emit_rt_small", "emit_comp_hot",
+                    "emit_rt_hot", "emit_prelude", "emit_compiler_intrinsicid", "report",
+                    "p3_emit_front_hot", "gp_dce", "gp_close", "ex_scan", "af_call",
+                    "af_await", "af_suspend", "nt_scan", "ff_callback", "ff_call",
+                    "gp_declare", "tx_postfix", "tx_array", "tx_slice", "tx_read",
+                    "p3_emit_sym_hot", "lir_x_vdag_emit", "dmg_emit", "p3_job_link",
+                    "lir_x_stencil_match", "ge_line", "lir_x_vec_code13", "lir_x_vec_code12",
+                    "gp_emit", "gp_call", "ge_header", "lir_x_slp_match", "emit_compiler_cnst",
+                    "sec_analyze", "lir_x_record", "tx_access", "tx_binary", "lir_x_unroll_tail",
+                    "lir_x_atomic_iprom", "st_secret", "gp_pattern", "ex_except", "fnum_at",
+                    "tx_convert", "lir_x_path_keep", "lir_x_vdag_node", "emit_compiler_dce",
+                    "emit_compiler_copies", "emit_print_str", "lir_x_fvals", "lir_x_vec_code14",
+                    "emit_gemm_i64_kernel", "ff_finish", "emit_compiler_cse", "ge_instance",
+                    "emit_compiler_irrow", "native_init_installed", "ff_header", "fold_mem_emit",
+                    "sec_fresh", "mx_finish", "tx_invoke", "native_b64", "sec_expr",
+                    "lir_x_checked_store", "emit_compiler_ivforward", "ips_hloop", "canonical_modules",
+                    "p3_cfg_room", "lir_x_record_flow", "emit_gemm_f64_kernel", "tx_struct_open",
+                    "f64_cmp_bytes", "flt_op", "num_into_source_ok", "tx_fn_type", "emit_compiler_stmtid",
+                    "nt_chan", "lir_x_atomic_pprom", "p3_batch_wait", "tx_bind_arm", "tx_question",
+                    "tx_fn_target", "emit_sin_fma_kernel", "frac_bits", "nt_spawn", "nt_foreign",
+                    "lir_x_relax", "emit_compiler_symprobe", "p3_job_wait", "lir_x_stencil_code",
+                    "st_immutable", "lir_x_vec_slice", "tx_struct_field", "ips_harg", "tx_load",
+                    "emit_exp_fma_kernel", "lir_x_fbin", "tx_repeat", "af_scan", "af_entry",
+                    "p3_job_spawn", "bounds_lir_store", "report_sugar", "nt_start",
+                    "emit_compiler_deadstores", "emit_reduce", "p3_many_call"):
+            result = result.replace("I k_compiler_auto_", '__attribute__((optimize("Os"))) I k_compiler_auto_', 1)
         return result
 
 def generate_with_dependencies():

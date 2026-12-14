@@ -470,6 +470,8 @@ ex_dcalls: 0
 EX_EDGE: 404560000
 ex_edges: 0
 nt_enabled: 0
+nt_tls_low: 0
+nt_tls_high: 0
 nt_cabi: 0
 NT_ROOT: 404830000
 NT_EFFECT: 404847000
@@ -2748,6 +2750,8 @@ core_init:
     clen: 0
     dlen: 0
     nsym: 0
+    nt_tls_low: 0
+    nt_tls_high: 0
     b_top: 0
     pl_n: 0
     lv_n: 0
@@ -2916,7 +2920,7 @@ p3_ptr_rehash old:
   unsafe:
     p3ph_oldmask: p3_ptrmask
     # Bounded direct cache: collisions use the authoritative declaration shards.
-    p3ph_mask: 4095
+    p3ph_mask: 511
     if old is not 0
       p3ph_mask: p3ph_oldmask * 2 + 1
     p3ph_new: 0
@@ -10983,9 +10987,12 @@ raw_node p n:
         p: peek_i64(p3_symnames,raw_id * 16)
         n: peek_i32(p3_symnames,raw_id * 16 + 8)
     raw_key: n + bshl(raw_id,32)
-    h: band(p3_dce_slot(p,n) + raw_id * 33,32767)
+    # Start in six pages. On a collision chain fall back to a complete
+    # traversal from the original hash. Nodes never move or change identity.
+    full: band(p3_dce_slot(p,n) + raw_id * 33,32767)
+    h: band(full,1023)
     tries: 0
-    as long as tries < 32768
+    as long as tries < 32776
       b: raw_state + h * 24
       if peek_i64(b,0) is 0
         poke_i64(b,0,p)
@@ -10995,6 +11002,8 @@ raw_node p n:
         return h
       h: band(h + 1,32767)
       tries: tries + 1
+      if tries is 8
+        h: full
     bad: 68
     return 0
 raw_required p n:
@@ -18249,6 +18258,28 @@ lir_x_unroll_one f n head edge:
       if band(peek_i64(ir_base + luo_i * 16,0),255) is IROP_LD_LOC
         luo_snaps: luo_snaps + 1
       luo_i: luo_i + 1
+    # A straight-line wrapping recurrence can contract after copying. Only
+    # expand constant whole groups with one wrap multiply, one wrap add,
+    # the induction increment and two private stores. All original proof,
+    # row, capacity and observation checks below still apply to every copy.
+    if AFFINE_PASS is 1 and luo_count >= 16 and band(luo_count,15) is 0 and edge - luo_beg <= 12
+      luo_mul: 0
+      luo_add: 0
+      luo_store: 0
+      luo_i: luo_beg
+      as long as luo_i < edge
+        luo_kind: band(peek_i64(ir_base + luo_i * 16,0),255)
+        if luo_kind is 24
+          luo_mul: luo_mul + 1
+        if luo_kind is 22
+          luo_add: luo_add + 1
+        if luo_kind is IROP_ST_LOC
+          luo_store: luo_store + 1
+        if luo_kind is not 24 and luo_kind is not 22 and luo_kind is not 16 and luo_kind is not IROP_ST_LOC and luo_kind is not IROP_LD_LOC and luo_kind is not IROP_CONST_I and luo_kind is not IROP_MOV
+          leave
+        luo_i: luo_i + 1
+      if luo_i is edge and luo_mul is 1 and luo_add >= 1 and luo_store is 2
+        luo_factor: 16
     luo_extra: (edge - luo_beg + luo_snaps) * (luo_factor - 1)
     p3_ir_room(n + luo_extra)
     if ir_vn + luo_extra + 2 > IR_VMAX
@@ -25821,6 +25852,61 @@ lir_x_acvalue row:
     if band(bshr(peek_i64(lac_p,0),16),F_SIDE) is F_SIDE
       return peek_i64(ir_side_base,(band(bshr(lac_w1,32),16777215) - 1) * 8)
     return band(bshr(lac_w1,8),16777215) - 1
+# Only compose exact, unchecked i64 unit additions in one SSA block.
+# No definition is mutated. A live intermediate therefore keeps its value.
+lir_x_inc_chain f n:
+  unsafe:
+    if n - f > 1024 or ir_vn + 2 >= IR_VMAX
+      return n
+    p3_ir_room(n + 1)
+    dummy: lir_x_ivals(f,n)
+    endrow: n - 1
+    as long as endrow >= f
+      w0: peek_i64(ir_base + endrow * 16,0)
+      if band(w0,255) is 22
+        block: band(bshr(w0,24),16777215)
+        row: endrow
+        steps: 0
+        basev: 0
+        as long as steps < 16
+          a0: peek_i64(ir_base + row * 16,0)
+          if band(a0,65535) is not 22 + TW_I64 * 256 or band(bshr(a0,16),F_CHK) is not 0
+            leave
+          if band(bshr(a0,24),16777215) is not block
+            leave
+          a1: peek_i64(ir_base + row * 16,8)
+          c: lir_x_aconst(band(bshr(a1,32),16777215),f,row)
+          if c < 0
+            leave
+          if lir_x_acvalue(c) is not 1
+            leave
+          x: band(bshr(a1,8),16777215)
+          if x < 1 or x > IR_VMAX
+            leave
+          def: peek_i32(arena + IR_VDEF_AT,x * 4) - 1
+          if def < f or def >= row
+            leave
+          basev: x
+          steps: steps + 1
+          row: def
+        if steps is 16
+          cv: ir_vn + 2
+          ir_vn: ir_vn + 1
+          poke_i64(arena + IR_KNOWN_AT,cv * 8,steps)
+          poke_i32(arena + IR_VSRC_AT,cv * 4,0)
+          i: n
+          as long as i > endrow
+            poke_i64(ir_base + i * 16,0,peek_i64(ir_base + (i - 1) * 16,0))
+            poke_i64(ir_base + i * 16,8,peek_i64(ir_base + (i - 1) * 16,8))
+            i: i - 1
+          lic_rowptr: ir_base + endrow * 16
+          poke_i64(lic_rowptr,0,bor(IROP_CONST_I + TW_I64 * 256 + block * 16777216,bshl(band(cv,65535),48)))
+          poke_i64(lic_rowptr,8,bshr(cv,16) + (steps + 1) * 256)
+          poke_i64(lic_rowptr,24,band(peek_i64(lic_rowptr,24),255) + basev * 256 + bshl(cv,32))
+          lir_iv_ok: 0
+          return n + 1
+      endrow: endrow - 1
+    return n
 # Collapse at least two explicit wrapping multiply/add stages into one.
 # The input may be shared: ordinary DCE retains every other live observer.
 # Every traversed operation belongs to the same block; checked arithmetic,
@@ -25846,10 +25932,10 @@ lir_x_affine f n:
         la_row: la_root
         la_steps: 0
         la_x: 0
-        as long as la_steps < 8
+        as long as la_steps < 16
           la_q0: peek_i64(ir_base + la_row * 16,0)
           la_q1: peek_i64(ir_base + la_row * 16,8)
-          if band(la_q0,255) is not 22
+          if band(la_q0,65535) is not 22 + TW_I64 * 256 or band(bshr(la_q0,16),F_CHK) is not 0
             leave
           if band(bshr(la_q0,24),16777215) is not la_block
             leave
@@ -25862,7 +25948,7 @@ lir_x_affine f n:
             leave
           la_m0: peek_i64(ir_base + la_mul * 16,0)
           la_m1: peek_i64(ir_base + la_mul * 16,8)
-          if band(la_m0,255) is not 24
+          if band(la_m0,65535) is not 24 + TW_I64 * 256 or band(bshr(la_m0,16),F_CHK) is not 0
             leave
           if band(bshr(la_m0,24),16777215) is not la_block
             leave
@@ -27203,9 +27289,12 @@ optimize_task:
       dummy: lir_x_hoist(ir_fn_start,ir_body_n)
     ir_body_n: lir_x_localdse(ir_fn_start,ir_body_n)
     ir_n: ir_body_n
+    lun_expanded: 0
     if UNROLL_PASS is 1 and band(ot_bits,2305843009213693952) is not 0
       lun_end: lir_x_unroll(ir_fn_start,ir_body_n)
       if lun_end is not ir_body_n
+        if lun_end - ir_body_n >= 75
+          lun_expanded: 1
         ir_n: lun_end
         ir_body_n: lun_end
         if ot_local is 1
@@ -27228,6 +27317,14 @@ optimize_task:
         if DCE_PASS is 1
           ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
           ir_n: ir_body_n
+      if lun_expanded is 1
+        lac_end: lir_x_inc_chain(ir_fn_start,ir_body_n)
+        if lac_end is not ir_body_n
+          ir_body_n: lac_end
+          ir_n: lac_end
+          if DCE_PASS is 1
+            ir_body_n: lir_x_dce(ir_fn_start,ir_body_n)
+            ir_n: ir_body_n
       laf_end: lir_x_affine(ir_fn_start,ir_body_n)
       if laf_end is not ir_body_n
         ir_body_n: laf_end
@@ -28908,12 +29005,18 @@ p3_mod_edge from to:
   unsafe:
     if to <= 0
       return 0
-    p3_mod_node(from)
-    p3_mod_node(to)
+    # The initial index already materializes all known node IDs. Only names
+    # interned later need to extend it. Extension can move DCE_HASH.
+    if from >= p3_dce_n
+      p3_mod_node(from)
+    if to >= p3_dce_n
+      p3_mod_node(to)
+    # These edges have two i32 fields. Keep the independent dce_add graph's
+    # pair of i64 fields and its allocation policy separate.
     p3me_eb: p3_dce_edge_room(p3_mod_en)
     p3me_b: arena + DCE_HASH + from * 32
-    poke_i32(p3me_eb,p3_mod_en * 16,to)
-    poke_i32(p3me_eb,p3_mod_en * 16 + 4,peek_i32(p3me_b,28))
+    poke_i32(p3me_eb,p3_mod_en * 8,to)
+    poke_i32(p3me_eb,p3_mod_en * 8 + 4,peek_i32(p3me_b,28))
     poke_i32(p3me_b,28,p3_mod_en + 1)
     p3_mod_en: p3_mod_en + 1
     return 0
@@ -28934,9 +29037,9 @@ p3_mod_flood:
       p3_mod_qat: p3_mod_qat + 1
       p3mf_e: peek_i32(arena + DCE_HASH,p3mf_id * 32 + 28)
       as long as p3mf_e > 0
-        p3mf_t: peek_i32(arena + DCE_EDGE,(p3mf_e - 1) * 16)
+        p3mf_t: peek_i32(arena + DCE_EDGE,(p3mf_e - 1) * 8)
         p3_mod_seed(p3mf_t)
-        p3mf_e: peek_i32(arena + DCE_EDGE,(p3mf_e - 1) * 16 + 4)
+        p3mf_e: peek_i32(arena + DCE_EDGE,(p3mf_e - 1) * 8 + 4)
     return 0
 # Only words that can affect runtime/prelude selection need the existing
 # detailed classifier. Cache those facts on their graph node in this same
@@ -29116,8 +29219,6 @@ p3_worker_word p n:
 p3_mod_refs from q lim:
   unsafe:
     p3mr_i: q
-    p3mr_quote: 0
-    p3mr_escape: 0
     p3mr_factdone: 0
     p3mr_worker: 0
     p3mr_flags: 0
@@ -29168,83 +29269,78 @@ p3_mod_refs from q lim:
     pre_w: 0
     as long as p3mr_i < lim and bad is 0
       p3mr_c: peek_byte(src,p3mr_i)
-      if p3mr_quote is not 0
-        if p3mr_escape is 1
-          p3mr_escape: 0
-        if not
-          if p3mr_c is 92
-            p3mr_escape: 1
-          if p3mr_c is p3mr_quote
-            p3mr_quote: 0
-        p3mr_i: p3mr_i + 1
+      if p3mr_c is 35
+        leave
+      if p3mr_c is 34 or p3mr_c is 39
+        p3mr_flags: bor(p3mr_flags,1048576)
+        # The bounded quote scanner consumes escapes and the closing byte
+        # in one walk; no names or prelude facts occur inside a literal.
+        p3mr_i: quote_span(src,p3mr_i,lim,0) + 1
       if not
-        if p3mr_c is 35
-          leave
-        if p3mr_c is 34 or p3mr_c is 39
-          p3mr_flags: bor(p3mr_flags,1048576)
-          # The bounded quote scanner consumes escapes and the closing byte
-          # in one walk; no names or prelude facts occur inside a literal.
-          p3mr_i: quote_span(src,p3mr_i,lim,0) + 1
+        if p3mr_c >= 48 and p3mr_c <= 57
+          # Dots in numeric literals are not module separators.
+          as long as p3mr_i < lim
+            p3mr_c: peek_byte(src,p3mr_i)
+            if is_wordc(p3mr_c) is 0
+              leave
+            if p3mr_c < 48 or p3mr_c > 57
+              p3mr_flags: bor(p3mr_flags,1048576)
+            p3mr_i: p3mr_i + 1
         if not
-          if p3mr_c >= 48 and p3mr_c <= 57
-            # Dots in numeric literals are not module separators.
-            as long as p3mr_i < lim
-              p3mr_c: peek_byte(src,p3mr_i)
-              if is_wordc(p3mr_c) is 0
-                leave
-              if p3mr_c < 48 or p3mr_c > 57
-                p3mr_flags: bor(p3mr_flags,1048576)
-              p3mr_i: p3mr_i + 1
-          if not
-            # A member separator is punctuation, not an empty qualified name.
-            if is_wordc(p3mr_c) is 1 and p3mr_c is not 46
-              p3mr_w: p3_value_len(p3mr_i,lim)
-              # A false positive only retains the complete effect scan. Check
-              # every seed independently of reachability, local shadowing and
-              # call spelling, including the lexical unsafe block above.
-              if p3_raw_pending is 0
-                if raw_builtin(src + p3mr_i,p3mr_w) is 1
-                  p3_raw_pending: 1
-                if str_eq_n(src + p3mr_i,p3mr_w,"unsafe",6) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"addr_of",7) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"wipe",4) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"text",4) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"ptr",3) is 1
-                  p3_raw_pending: 1
-              if p3mr_factdone is 0
-                if p3_prelude_word(src + p3mr_i,p3mr_w) is 1
-                  dce_live_words(src + p3mr_i,lim - p3mr_i)
-                  p3mr_factdone: 1
-              p3mr_after: skip_space(p3mr_i + p3mr_w,lim)
-              p3mr_slot: p3_loc_find(src + p3mr_i,p3mr_w)
-              if p3mr_worker is 1 and peek_byte(src,p3mr_after) is 58 and p3mr_slot < 0
-                p3mr_global: p3_assignment_id(src + p3mr_i,p3mr_w)
-                if p3mr_global is 0 or peek_byte(p3_decl_kind,p3mr_global) is not 3
-                  p3mr_slot: loc_new(src + p3mr_i,p3mr_w)
-              p3mr_id: 0
-              if p3mr_slot < 0 or peek_byte(src,p3mr_after) is 40
-                p3mr_id: sym_find(src + p3mr_i,p3mr_w)
-              if p3mr_worker is 1
-                if p3mr_slot < 0 or peek_byte(src,p3mr_after) is 40
-                  p3mr_word: p3_worker_word(src + p3mr_i,p3mr_w)
-                  if peek_byte(src,p3mr_after) is 40
-                    # do_call resolves callable locals and module declarations
-                    # before these intrinsics. Preserve both shadowing paths.
-                    if p3mr_word is 2 and p3mr_slot < 0 and (p3mr_id is 0 or peek_byte(p3_decl_kind,p3mr_id) is 0)
-                      # An unshadowed scalar builtin has no declaration edge.
-                      # Keep -1 distinct from unresolved ordinary calls below.
-                      p3mr_id: 0 - 1
-                    if not
-                      p3mr_flags: bor(p3mr_flags,1048576)
+          # A member separator is punctuation, not an empty qualified name.
+          if is_wordc(p3mr_c) is 1 and p3mr_c is not 46
+            p3mr_w: p3_value_len(p3mr_i,lim)
+            # A false positive only retains the complete effect scan. Check
+            # every seed independently of reachability, local shadowing and
+            # call spelling, including the lexical unsafe block above.
+            if p3_raw_pending is 0
+              if raw_builtin(src + p3mr_i,p3mr_w) is 1
+                p3_raw_pending: 1
+              if str_eq_n(src + p3mr_i,p3mr_w,"unsafe",6) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"addr_of",7) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"wipe",4) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"text",4) is 1 or str_eq_n(src + p3mr_i,p3mr_w,"ptr",3) is 1
+                p3_raw_pending: 1
+            if p3mr_factdone is 0
+              if p3_prelude_word(src + p3mr_i,p3mr_w) is 1
+                dce_live_words(src + p3mr_i,lim - p3mr_i)
+                p3mr_factdone: 1
+            p3mr_after: skip_space(p3mr_i + p3mr_w,lim)
+            # Calls and assignments share one lookahead inside the line.
+            p3mr_next: 0
+            if p3mr_after < lim
+              p3mr_next: peek_byte(src,p3mr_after)
+            p3mr_slot: p3_loc_find(src + p3mr_i,p3mr_w)
+            if p3mr_worker is 1 and p3mr_next is 58 and p3mr_slot < 0
+              p3mr_global: p3_assignment_id(src + p3mr_i,p3mr_w)
+              if p3mr_global is 0 or peek_byte(p3_decl_kind,p3mr_global) is not 3
+                p3mr_slot: loc_new(src + p3mr_i,p3mr_w)
+            p3mr_id: 0
+            if p3mr_slot < 0 or p3mr_next is 40
+              p3mr_id: sym_find(src + p3mr_i,p3mr_w)
+            if p3mr_worker is 1
+              if p3mr_slot < 0 or p3mr_next is 40
+                p3mr_word: p3_worker_word(src + p3mr_i,p3mr_w)
+                if p3mr_next is 40
+                  # do_call resolves callable locals and module declarations
+                  # before these intrinsics. Preserve both shadowing paths.
+                  if p3mr_word is 2 and p3mr_slot < 0 and (p3mr_id is 0 or peek_byte(p3_decl_kind,p3mr_id) is 0)
+                    # An unshadowed scalar builtin has no declaration edge.
+                    # Keep -1 distinct from unresolved ordinary calls below.
+                    p3mr_id: 0 - 1
                   if not
-                    if p3mr_slot < 0 and p3mr_word is not 1
-                      p3mr_flags: bor(p3mr_flags,1048576)
-              if p3mr_id is 0 and p3mr_slot < 0
-                if peek_byte(src,p3mr_after) is 40 or is_sov(src + p3mr_i,p3mr_w) is 1
-                  p3mr_id: sym_intern(src + p3mr_i,p3mr_w)
-              if p3mr_id > 0
-                p3_mod_edge(from,p3mr_id)
-                if is_sov(src + p3mr_i,p3mr_w) is 1
-                  poke_byte(arena + DCE_HASH,p3mr_id * 32 + 24,1)
-              p3mr_i: p3mr_i + p3mr_w
-            if not
-              p3mr_i: p3mr_i + 1
+                    p3mr_flags: bor(p3mr_flags,1048576)
+                if not
+                  if p3mr_slot < 0 and p3mr_word is not 1
+                    p3mr_flags: bor(p3mr_flags,1048576)
+            if p3mr_id is 0 and p3mr_slot < 0
+              if p3mr_next is 40 or is_sov(src + p3mr_i,p3mr_w) is 1
+                p3mr_id: sym_intern(src + p3mr_i,p3mr_w)
+            if p3mr_id > 0
+              p3_mod_edge(from,p3mr_id)
+              if is_sov(src + p3mr_i,p3mr_w) is 1
+                poke_byte(arena + DCE_HASH,p3mr_id * 32 + 24,1)
+            # skip_space has already classified this gap up to lim.
+            p3mr_i: p3mr_after
+          if not
+            p3mr_i: p3mr_i + 1
     if p3_text_collect is 1 and p3mr_return is 1
       dummy: p3_text_return(from,q + 6,lim)
     if p3mr_worker is 1
@@ -29275,7 +29371,7 @@ p3_dce_rehash:
 p3_dce_edge_room en:
   unsafe:
     if en >= P3_DCEEDGECAP
-      DCE_EDGE: p3_region(arena + DCE_EDGE,P3_DCEEDGECAP * 16,P3_DCEEDGECAP * 32) - arena
+      DCE_EDGE: p3_region(arena + DCE_EDGE,P3_DCEEDGECAP * 8,P3_DCEEDGECAP * 16) - arena
       P3_DCEEDGECAP: P3_DCEEDGECAP * 2
     return arena + DCE_EDGE
 dce_mix h n:
@@ -30562,7 +30658,7 @@ native_init_installed table:
       return 0
     if peek_i64(table,0) is not 3555676654224297806
       return 0
-    if peek_i64(table,8) is not 1934 or peek_i64(table,16) is not 1044
+    if peek_i64(table,8) is not 1937 or peek_i64(table,16) is not 1044
       return 0
     ni_limit: peek_i64(table,24)
     if ni_limit < 40 or ni_limit > 1048576
@@ -30579,7 +30675,7 @@ native_init_installed table:
     dummy: native_span_reset()
     ni_at: 40
     ni_i: 0
-    as long as ni_i < 1934
+    as long as ni_i < 1937
       if ni_at >= ni_limit
         return 0
       ni_nn: peek_byte(table,ni_at)
@@ -30644,7 +30740,7 @@ native_install_ok:
     # has its exact source body. A partial or edited compiler keeps its seed
     # and emits only the implementations that pass their individual guards.
     ni_i: 0
-    as long as ni_i < 1934
+    as long as ni_i < 1937
       ni_row: arena + 880640 + ni_i * 64
       ni_skip: 0
       if peek_i64(ni_row,8) is 11
@@ -30668,13 +30764,13 @@ native_install_emit:
     ni_table: clen
     p3_code_room(1048576)
     poke_i64(code,clen,3555676654224297806)
-    poke_i64(code,clen + 8,1934)
+    poke_i64(code,clen + 8,1937)
     poke_i64(code,clen + 16,native_count)
     poke_i64(code,clen + 24,0)
     poke_i64(code,clen + 32,native_version)
     clen: clen + 40
     ni_i: 0
-    as long as ni_i < 1934
+    as long as ni_i < 1937
       ni_row: arena + 880640 + ni_i * 64
       ni_nn: peek_i64(ni_row,8)
       poke_byte(code,clen,ni_nn)
@@ -30697,8 +30793,8 @@ native_install_emit:
       dummy: native_copy(peek_i64(ni_row,32),peek_i64(ni_row,40))
       if peek_i64(ni_row,8) is 11
         if str_eq(peek_i64(ni_row,0),"native_init",11) is 1
-          poke_i32(code,ni_meta_out + 1,719008)
-          poke_i64(code,ni_meta_out + 5,4431458206732354712)
+          poke_i32(code,ni_meta_out + 1,693117)
+          poke_i64(code,ni_meta_out + 5,6259367299682761936)
       ni_i: ni_i + 1
     poke_i64(code,ni_table + 24,clen - ni_table)
     return 0
@@ -33801,6 +33897,16 @@ elf_header img csz dsz ro:
         phdr(img,ph,1,5,0,0,DAT_AT + csz + rp)
         ph: ph + 56
         phdr(img,ph,1,6,db,db,dsz - rp)
+        # File-backed writable data ends at the last nonzero byte. Never
+        # drop a mapped page, cross a segment, or change the sealed prefix.
+        if 0 is 1
+          data_file_n: dsz - rp
+          last_page: band(data_file_n - 1,0 - 4096) + 1
+          as long as data_file_n > last_page
+            if peek_byte(dbuf,rp + data_file_n - 1) is not 0
+              leave
+            data_file_n: data_file_n - 1
+          poke_i64(img,ph + 32,data_file_n)
         if elf_seal_data() is 1
           poke_i64(img,ph + 40,band(dsz - rp + 4095,0 - 4096))
     if dsz is 0
@@ -34007,6 +34113,9 @@ write_image_fd fd csz dsz:
       poke_i64(iov,56,db - co - csz - rp)
       poke_i64(iov,64,dbuf + rp)
       poke_i64(iov,72,dd - rp)
+      # For the regular Linux header only, use the exact second LOAD extent.
+      if peek_i32(hdr,120) is 1 and peek_i32(hdr,124) is 6 and peek_i64(hdr,128) is db and peek_i64(hdr,160) is dd - rp
+        poke_i64(iov,72,peek_i64(hdr,152))
       count: 5
     current: iov
     as long as count > 0
@@ -34057,7 +34166,7 @@ flush_image out csz dsz:
     olen: path_len(out)
     if olen > 4000
       return 1
-    ot: copy_str(out, path_len(out), tp)
+    ot: copy_str(out, olen, tp)
     dummy: cat_lit(".sovtmp.",8,tp,ot)
     ot: ot + 8
     ot: ot + u_dec(syscall(39,0,0,0,0,0,0),tp + ot)
@@ -34186,12 +34295,17 @@ s_len p:
     return i
 s_eq a b:
   unsafe:
-    la: s_len(a)
-    if la != s_len(b) 
-         return 0
-    if la is 0 
-         return 1
-    return str_eq(a,b,la)
+    # Stop at the first difference. Preserve the 512-byte comparison limit
+    # and never read past either terminating byte.
+    i: 0
+    as long as i < 512
+      c: peek_byte(a,i)
+      if c is not peek_byte(b,i)
+        return 0
+      if c is 0
+        return 1
+      i: i + 1
+    return 1
 # decimal text of v at dst, returns the digit count
 u_dec v dst:
   unsafe:
@@ -34609,6 +34723,13 @@ cli_version:
 # returns 0 = handled, 1 = printed help/version, 2 = error already reported
 cli_flag a argv argc:
   unsafe:
+    if s_eq(a, "-o") is 1
+      if cli_ai >= argc 
+           return cli_err("-o needs a path")
+      out_path: peek_ptr(argv, cli_ai)
+      out_set: 1
+      cli_ai: cli_ai + 1
+      return 0
     if s_eq(a,"--driver-core") is 1
       cli_driver_core: 1
       return 0
@@ -34659,13 +34780,6 @@ cli_flag a argv argc:
       if p3jv < 1 or p3jv > 2147483647
         return cli_err("-j needs a positive worker count")
       cli_jobs: p3jv
-      cli_ai: cli_ai + 1
-      return 0
-    if s_eq(a, "-o") is 1
-      if cli_ai >= argc 
-           return cli_err("-o needs a path")
-      out_path: peek_ptr(argv, cli_ai)
-      out_set: 1
       cli_ai: cli_ai + 1
       return 0
     return cli_err_arg("unknown option:", a)
@@ -34953,6 +35067,8 @@ main argc argv:
       rtpath: private_rt
       if same_input_inode(out_path,rtpath) is 1
         return cli_err("output may not overwrite driver runtime")
+    if band(cli_mode,2) is 0
+      TAB_MASK: 511
     slen: load_file(in_path)
     if slen >= 128
       source_avx: compiler_avx_have()
@@ -37123,6 +37239,12 @@ ex_tls_decl id q n:
       offset: 232
     if offset > 0
       poke_i32(arena + TX_TLS,id * 4,offset + 1)
+      # Include older IDs reused by later declarations. The search still
+      # visits candidate symbols in their original declaration order.
+      if nt_tls_low is 0 or id < nt_tls_low
+        nt_tls_low: id
+      if id > nt_tls_high
+        nt_tls_high: id
     return 0
 
 # Exception values and tags are thread-local; stack unwinding is native return
@@ -37614,8 +37736,10 @@ nt_start:
 
 nt_hot_offset off:
   unsafe:
-    i: 1
-    as long as i <= nsym
+    if nt_tls_low is 0
+      return 0 - 1
+    i: nt_tls_low
+    as long as i <= nt_tls_high and i <= nsym
       if kind_of(i) is 3 and val_of(i) is off
         t: peek_i32(arena + TX_TLS,i * 4)
         if t > 0
@@ -40237,9 +40361,8 @@ pgo_environment argc argv:
       pg_v: peek_i64(pg_env,pg_i * 8)
       if pg_v is 0
         return 0
-      pg_len: s_len(pg_v)
-      if pg_len is 20
-        if str_eq_n(pg_v,pg_len,"SOVREN_PGO_CAPTURE=1",20) is 1
+      if peek_byte(pg_v,0) is 83
+        if s_eq(pg_v,"SOVREN_PGO_CAPTURE=1") is 1
           return 1
       pg_i: pg_i + 1
     return 0

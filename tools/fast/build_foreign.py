@@ -128,6 +128,7 @@ seed_key:
 
 def source_for(target, blob_task):
     core = read_source(ROOT / "tools/fast/native_core.sov")
+    core = core.replace("if elf_seal_data() is 0 and dsz > rp", "if 0 is 1", 1)
     # Keep Linux's startup data-sealing ABI out of foreign images. Their
     # memory dispatch probes CPUID/XGETBV at the direct call boundary.
     cache = "\nSIMD_AVX_CACHE: 1\n"

@@ -65,6 +65,7 @@ if a.profile=='macos-arm64':
  run('apple-selfbuild',[py,'-B','tools/verification/apple_language.py','compilers/apple/macos-arm64/compiler.macos',out/'apple-selfbuild.json','compilers/apple/macos-arm64/compiler.native.sov'])
  run('desktop-security',[py,'-B','tools/verification/security_desktop.py','--mode','macos','--arch','arm64','--output',out/'desktop-security.json','--artifacts',R/'.candidate/security-artifacts'])
 if a.profile=='windows-x64':
+ run('store-package',[py,'-B','tools/verification/store_package.py','--output',out/'store-package.json'])
  run('windows-language',[py,'-B','tools/verification/windows_language.py','compilers/windows/compiler.exe',out/'windows-language.json'])
  run('native-install',[py,'-B','tools/verification/native_windows.py','--output',out/'native-install.json'])
  run('allocation-diagnostic',[py,'-B','.candidate/allocation_diagnostic.py'])

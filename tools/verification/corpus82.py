@@ -155,17 +155,36 @@ def execution_matches(fresh, expected):
                     for key in keys))
 
 
+def validate_population(rows):
+    expected = {r['path'] for r in inventory()}
+    if len(rows) != 82 or {r['source'] for r in rows} != expected:
+        raise SystemExit('corpus inventory mismatch or duplicate source')
+    for r in rows:
+        kind = 'refuse' if r['source'] in LEGACY else 'execute'
+        if r['name'] != r['source'] or r['kind'] != kind:
+            raise SystemExit('corpus identity or result class mismatch')
+
+
+def refusal_matches(fresh, expected, problem):
+    return (problem is None and fresh.get('passed') is True
+            and fresh.get('kind') == expected['kind'] == 'refuse'
+            and fresh.get('error_line') == expected['error_line'])
+
+
 def check_manifest(output=None, shard=None):
     manifest = json.loads(MANIFEST.read_text())
     rows = manifest['rows']
     if len(rows) != 82:
         raise SystemExit(f'manifest has {len(rows)} rows, expected 82')
+    validate_population(rows)
     selected = list(enumerate(rows))
     if shard:
         index, count = (int(x) for x in shard.split('/'))
         if index < 1 or index > count:
             raise SystemExit('shard must be i/n')
         selected = [(i, row) for i, row in selected if i % count == index - 1]
+    if not selected:
+        raise SystemExit('empty corpus shard')
     results = []
     with tempfile.TemporaryDirectory(prefix='corpus82-cwd-') as td:
         cwd = Path(td)
@@ -179,7 +198,7 @@ def check_manifest(output=None, shard=None):
                 passed, detail = False, 'source changed'
             elif row['kind'] == 'refuse':
                 fresh, problem = make_row(src, cwd)
-                passed = fresh['kind'] == 'refuse' and fresh['error_line'] == row['error_line']
+                passed = refusal_matches(fresh, row, problem)
                 detail = fresh['error_line'] if passed else (problem or 'diagnostic drift')
             else:
                 fresh, problem = make_row(src, cwd)
@@ -215,6 +234,7 @@ def refresh_images():
     """Adopt deterministic image bytes only after preserving every output oracle."""
     manifest = json.loads(MANIFEST.read_text())
     assert len(manifest['rows']) == 82
+    validate_population(manifest['rows'])
     updates, failures = [], []
     with tempfile.TemporaryDirectory(prefix='corpus82-verify-') as td:
         cwd = Path(td)

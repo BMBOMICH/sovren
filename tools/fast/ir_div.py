@@ -66,6 +66,20 @@ def main():
         assert core.count(anchor) == 1, 'missing unique constant-div lowering'
         # Test-only output before emission; these writes do not change image bytes.
         core = core.replace(anchor, '  if op is 19 or op is 20\n    print 914\n    print op\n    print v\n    dummy: lir_x_getr(0,u0)', 1)
+        # The direct power-of-two remainder case runs before lir_x_dimm.
+        # Record actual completion of that path with the same operator marker.
+        power = '                          dummy: srem_pow2(pow2_k(lxe_divisor))'
+        mask = '                          lxe_dr: lir_x_dimm(13,lxe_d,lxe_u0,lxe_divisor - 1)'
+        assert core.count(power) == core.count(mask) == 1
+        for site in (power, mask):
+            indent = ' ' * 26
+            if site == mask:
+                extra = '\n' + indent + 'if lxe_dr is 1'
+                indent += '  '
+            else:
+                extra = ''
+            core = core.replace(site, site + extra + ''.join('\n' + indent + 'print ' + v
+                                for v in ('914', 'lxe_op', 'lxe_divisor')), 1)
         diag_src = tmp / 'diag.sov'; diag_src.write_text(core)
         diag = tmp / 'diag'
         built = run([compiler, diag_src, '-o', diag, '--unsafe', '--allow-fs'])
@@ -90,9 +104,9 @@ def main():
                 assert other.read_bytes() == out.read_bytes(), (name, 'diagnostics changed image')
             p = run([out])
             if trap:
-                assert p.returncode in [-signal.SIGILL, -signal.SIGFPE], (name, 'missing trap', p.returncode, p.stdout)
+                assert p.returncode in [-signal.SIGILL, -signal.SIGFPE] and not p.stdout and not p.stderr, (name, 'missing trap', p.returncode, p.stdout)
             else:
-                assert p.returncode == 0 and p.stdout == expected, (name, p.returncode, p.stdout[:300], expected[:300], p.stderr)
+                assert p.returncode == 0 and p.stdout == expected and not p.stderr, (name, p.returncode, p.stdout[:300], expected[:300], p.stderr)
             rows.append({'name': name, 'source_sha256': hashlib.sha256(source.encode()).hexdigest(),
                          'image_sha256': hashlib.sha256(out.read_bytes()).hexdigest(), 'pass': True})
             print('ok', name)

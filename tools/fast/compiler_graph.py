@@ -139,7 +139,7 @@ def fixture(core):
     poke_i64(out,48,peek_i32(p3_decl_pos,i * 4))
     syscall(1,1,out,56,0,0,0)
     i: i + 1
-  syscall(1,1,arena + DCE_EDGE,p3_mod_en * 16,0,0,0)
+  syscall(1,1,arena + DCE_EDGE,p3_mod_en * 8,0,0,0)
   return 0
 """
     return main_variant(core,body)
@@ -177,7 +177,7 @@ def main():
                 state=result.stdout
                 assert len(state)>=104
                 count,edges=struct.unpack_from("<2Q",state,88)
-                assert len(state)==104+count*56+edges*16,(lane,i,len(state),count,edges)
+                assert len(state)==104+count*56+edges*8,(lane,i,len(state),count,edges)
                 if lane=="source-full":reference.append(state)
                 assert state==reference[index],(lane,i,cap,"complete graph state")
                 digest.update(state);size+=len(state)
