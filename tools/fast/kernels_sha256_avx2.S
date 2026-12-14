@@ -95,13 +95,13 @@ k_sha256_avx2:
     push %r13
     push %r14
     push %r15
-    sub $4152,%rsp
-    mov %rdi,4096(%rsp)
-    mov %rsi,4104(%rsp)
-    mov %rdx,4112(%rsp)
-    mov %rcx,4120(%rsp)
+    sub $2104,%rsp
+    mov %rdi,2048(%rsp)
+    mov %rsi,2056(%rsp)
+    mov %rdx,2064(%rsp)
+    mov %rcx,2072(%rsp)
 .Lsha8_batch:
-    mov 4104(%rsp),%rsi
+    mov 2056(%rsp),%rsi
     # Transpose eight complete 32-byte block halves into eight word lanes.
     # All reads stay within the eight validated blocks; no gather microcode.
     vmovdqu .Lsha8_swap(%rip),%ymm15
@@ -202,6 +202,9 @@ k_sha256_avx2:
     vmovdqu %ymm8,352(%rsp)
     vperm2i128 $49,%ymm7,%ymm3,%ymm8
     vmovdqu %ymm8,480(%rsp)
+    # W[t-16] retires immediately after W[t] consumes it. Store its
+    # biased value in the same slot. No live raw dependency is overwritten.
+    mov 2072(%rsp),%r15
     mov $512,%edx
     mov %rsp,%rsi
 .Lsha8_schedule:
@@ -227,25 +230,60 @@ k_sha256_avx2:
     vpxor %ymm0,%ymm2,%ymm2
     vpaddd %ymm2,%ymm1,%ymm1
     vpaddd -224(%rsi,%rdx),%ymm1,%ymm1
-    vpaddd -512(%rsi,%rdx),%ymm1,%ymm1
-    vmovdqu %ymm1,(%rsi,%rdx)
-    add $32,%edx
+    vmovdqu -512(%rsi,%rdx),%ymm5
+    vpaddd %ymm5,%ymm1,%ymm1
+    vmovdqu %ymm1,0(%rsi,%rdx)
+    vpbroadcastd 0(%r15),%ymm6
+    vpaddd %ymm5,%ymm6,%ymm6
+    vmovdqu %ymm6,-512(%rsi,%rdx)
+    vmovdqu -32(%rsi,%rdx),%ymm0
+    vpsrld $17,%ymm0,%ymm1
+    vpslld $15,%ymm0,%ymm2
+    vpor %ymm2,%ymm1,%ymm1
+    vpsrld $19,%ymm0,%ymm2
+    vpslld $13,%ymm0,%ymm3
+    vpor %ymm3,%ymm2,%ymm2
+    vpsrld $10,%ymm0,%ymm0
+    vpxor %ymm2,%ymm1,%ymm1
+    vpxor %ymm0,%ymm1,%ymm1
+    vmovdqu -448(%rsi,%rdx),%ymm0
+    vpsrld $7,%ymm0,%ymm2
+    vpslld $25,%ymm0,%ymm3
+    vpor %ymm3,%ymm2,%ymm2
+    vpsrld $18,%ymm0,%ymm3
+    vpslld $14,%ymm0,%ymm4
+    vpor %ymm4,%ymm3,%ymm3
+    vpsrld $3,%ymm0,%ymm0
+    vpxor %ymm3,%ymm2,%ymm2
+    vpxor %ymm0,%ymm2,%ymm2
+    vpaddd %ymm2,%ymm1,%ymm1
+    vpaddd -192(%rsi,%rdx),%ymm1,%ymm1
+    vmovdqu -480(%rsi,%rdx),%ymm5
+    vpaddd %ymm5,%ymm1,%ymm1
+    vmovdqu %ymm1,32(%rsi,%rdx)
+    vpbroadcastd 4(%r15),%ymm6
+    vpaddd %ymm5,%ymm6,%ymm6
+    vmovdqu %ymm6,-480(%rsi,%rdx)
+    add $8,%r15
+    add $64,%edx
     cmp $2048,%edx
     jne .Lsha8_schedule
-    xor %edi,%edi
-    xor %edx,%edx
-    mov 4120(%rsp),%r15
-.Lsha8_constants:
-    vpbroadcastd (%r15,%rdi,4),%ymm0
+    # Only the last sixteen columns still hold raw schedule words.
+    mov $1536,%edx
+.Lsha8_tail_keys:
+    vpbroadcastd (%r15),%ymm0
     vpaddd (%rsp,%rdx),%ymm0,%ymm0
-    vmovdqu %ymm0,2048(%rsp,%rdx)
-    inc %edi
-    add $32,%edx
-    cmp $64,%edi
-    jne .Lsha8_constants
+    vmovdqu %ymm0,(%rsp,%rdx)
+    vpbroadcastd 4(%r15),%ymm1
+    vpaddd 32(%rsp,%rdx),%ymm1,%ymm1
+    vmovdqu %ymm1,32(%rsp,%rdx)
+    add $8,%r15
+    add $64,%edx
+    cmp $2048,%edx
+    jne .Lsha8_tail_keys
     vzeroupper
-    mov 4096(%rsp),%rbp
-    lea 2048(%rsp),%rdi
+    mov 2048(%rsp),%rbp
+    mov %rsp,%rdi
 .Lsha8_compress:
     mov 0(%rbp),%eax
     mov 4(%rbp),%ebx
@@ -280,29 +318,29 @@ k_sha256_avx2:
     add %r10d,24(%rbp)
     add %r11d,28(%rbp)
     sub $2044,%rdi
-    lea 2080(%rsp),%rsi
+    lea 32(%rsp),%rsi
     cmp %rsi,%rdi
     jne .Lsha8_compress
-    addq $512,4104(%rsp)
-    subq $8,4112(%rsp)
-    cmpq $8,4112(%rsp)
+    addq $512,2056(%rsp)
+    subq $8,2064(%rsp)
+    cmpq $8,2064(%rsp)
     jge .Lsha8_batch
-    mov 4096(%rsp),%rdi
-    mov 4104(%rsp),%rsi
-    mov 4112(%rsp),%rdx
-    mov 4120(%rsp),%rcx
+    mov 2048(%rsp),%rdi
+    mov 2056(%rsp),%rsi
+    mov 2064(%rsp),%rdx
+    mov 2072(%rsp),%rcx
     vpxor %ymm0,%ymm0,%ymm0
     xor %eax,%eax
 .Lsha8_wipe:
     vmovdqu %ymm0,(%rsp,%rax)
     add $32,%eax
-    cmp $4128,%eax
+    cmp $2080,%eax
     jne .Lsha8_wipe
-    movq $0,4128(%rsp)
-    movq $0,4136(%rsp)
-    movq $0,4144(%rsp)
+    movq $0,2080(%rsp)
+    movq $0,2088(%rsp)
+    movq $0,2096(%rsp)
     vzeroall
-    add $4152,%rsp
+    add $2104,%rsp
     pop %r15
     pop %r14
     pop %r13

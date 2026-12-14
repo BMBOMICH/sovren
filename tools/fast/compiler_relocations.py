@@ -167,13 +167,13 @@ native_callfix at id owner argc:
         poke_i64(pool,32,ref)
         poke_i64(pool,40,slot)
         poke_i64(n_vals,(id + 1) * 8,100000 + (id + 1) * 16)
-        row: arena + DCE_HASH + (id + 1) * 16
+        row: arena + DCE_HASH + (id + 1) * 12
         poke_byte(row,0,1)
-        poke_byte(row,9,1)
+        poke_byte(row,5,1)
         id: id + 1
 """
     for symbol,kind in sorted(kinds.items()):
-        text+=f'      poke_byte(n_kinds,{symbol+1},{kind})\n      poke_byte(arena + DCE_HASH + {(symbol+1)*16},11,{int(kind==3)})\n'
+        text+=f'      poke_byte(n_kinds,{symbol+1},{kind})\n      poke_byte(arena + DCE_HASH + {(symbol+1)*12},7,{int(kind==3)})\n'
     text+=f"""      i: 0
       as long as i < {CODE_BYTES}
         poke_byte(code,i,165)

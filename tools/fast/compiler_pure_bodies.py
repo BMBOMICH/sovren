@@ -188,7 +188,7 @@ def trace_source(core):
     after = '''  dummy: dce_scan(nlen)
   pv_id: sym_find("probe",5)
   print band(psc,8)
-  print bshr(band(peek_i64(arena + DCE_HASH,pv_id * 16 + 0),1048576),4)
+  print bshr(band(peek_i32(arena + DCE_HASH,pv_id * 12 + 0),1048576),20)
   pv_q: peek_i64(p3_symnames,pv_id * 16) - src
   print p3_pure_end(pv_q,line_end(pv_q,nlen)) > 0
 '''

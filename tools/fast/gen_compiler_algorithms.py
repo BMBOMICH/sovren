@@ -471,6 +471,13 @@ class Lower:
     default:return 0;
   }
 }'''
+        if name == "p3_mod_refs":
+            # Lowering collected the complete reference dependencies before
+            # substituting the fused lexical walk. Keep all transitive guards.
+            self.dependencies[name].update(("loc_hash", "str_eq", "skip_space", "word_len", "p3_loc_find", "p3_value_len", "p3_local_update"))
+            result = (ROOT / "kernels_compiler_refs.inc").read_text()
+        if name == "skip_parens":
+            result = (ROOT / "kernels_skip_parens.inc").read_text()
         if name == "source_parens":
             result = (ROOT / "kernels_compiler_parens.inc").read_text()
         if name == "source_lines":

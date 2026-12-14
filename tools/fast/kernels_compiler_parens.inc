@@ -72,14 +72,16 @@ I k_compiler_auto_source_parens(I p,I q,I z,I st,I state){
         V16 v;
         if(z-q>=16)v=*(const V16*)(p+q);
         else {
-          width=8;
-          /* movq reads exactly the validated eight-byte tail and zeros the
-           * high lanes. None of the retained event bytes is zero. */
-          __asm__("movq %1,%0" : "=x"(v) : "m"(*(AU*)(p+q)));
+          /* Both reads stay within [q,z). The two eight-byte spans may
+           * overlap. Merge the masks before any state transition. */
+          width=z-q;
+          __asm__("movq %1,%0\n\tmovhps %2,%0" : "=&x"(v)
+                  : "m"(*(AU*)(p+q)), "m"(*(AU*)(p+z-8)));
         }
         V16 hit=(v==hash)|(v==dq)|(v==sq)|(v==lp)|(v==rp)|(v==slash);
         if(!(p3_scan_features&8))hit|=(v==ss)|(v==cc);
         bits=(unsigned)__builtin_ia32_pmovmskb128(hit);
+        if(width<16)bits=(bits&255U)|((bits>>8)<<(width-8));
       }
       I block=q;q+=width;
       /* Consume every event in the loaded block. Quote transitions select
