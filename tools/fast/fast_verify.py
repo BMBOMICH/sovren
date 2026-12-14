@@ -363,7 +363,7 @@ CHECKS = [
      [PY, 'tools/fast/compiler_pure_bodies.py'], 120),
     ('compiler_code_reservation', 'native code slice, lazy release, two grows and independent Wasm mapping',
      [PY, 'tools/fast/compiler_code_reservation.py'], 120),
-    ('sizes', 'image sizes and hard 3.4ms/0.6ms/50MBps production targets',
+    ('sizes', 'image sizes, correctness, diagnostic latency and throughput',
      [PY, 'tools/fast/sizes.py'], 200),
     ('intrinsic_effects', 'x86 intrinsic results, entry ABI and balanced arena tail calls',
      [PY, 'tools/fast/intrinsic_effects.py'], 120),

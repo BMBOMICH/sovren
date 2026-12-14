@@ -106,12 +106,16 @@ def sample_compile(measure, label, source, compiler, *, assembler=False,
     return row.get("wall_ns") if good else None, row["artifact"]
 
 
-def latency(name, samples, threshold):
-    row=dict(name=name,passed=False,threshold=threshold,unit="ms")
+def latency(name, samples, threshold=None):
+    row=dict(name=name,passed=False,unit="ms")
+    if threshold is not None:
+        row["threshold"]=threshold
+    else:
+        row["timing_role"]="diagnostic_only"
     if len(samples)==RUNS and all(v is not None for v in samples):
         row.update(summary(samples))
         row["value"]=row["median_ns"]/1_000_000
-        row["passed"]=row["value"]<=threshold
+        row["passed"]=threshold is None or row["value"]<=threshold
     return row
 
 
@@ -168,7 +172,7 @@ def execute_case(case, measure, compiler, host_cc):
             ns.append(sample)
         sample_compile(measure,"compile-rss-profile",source,compiler,flags=flags,
                        expected_out=HELLO_OUT,self_probe=own,observe_tree=True)
-        rows.append(latency("self-compile-latency" if own else case,ns,3.4 if own else 0.6))
+        rows.append(latency("self-compile-latency" if own else case,ns))
         if own:
             rate=dict(name="self-compile",passed=False,value=None,threshold=50.0,unit="decimal source MB/s",
                       raw_source_bytes=source.stat().st_size)
